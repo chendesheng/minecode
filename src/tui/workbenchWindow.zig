@@ -5628,6 +5628,7 @@ pub const TerminalWorkbench = struct {
             .tree_element_can_expand = if (tree_element) |state| state.can_expand else false,
             .tree_element_has_child = if (tree_element) |state| state.has_child else false,
             .tree_sticky_scroll_focused = sticky_scroll_focused,
+            .tree_find_open = self.lists.treeFindOpen(),
             .list_search_active = self.list_search.active,
             .breadcrumbs_picker_focused = self.breadcrumbs.pickerVisible(),
             .statusbar_focused = self.focus == .statusbar,

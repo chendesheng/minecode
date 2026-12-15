@@ -11478,6 +11478,73 @@ test "Workbench: listScrollAtBoundary follows the focused list scroll position" 
     try std.testing.expect(!keys.contextMatchesRules(&list_service.scroll_at_bottom_context_key));
 }
 
+test "Workbench: tree find state, filter, commands and default settings" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const alpha = try seedFile(allocator, io, &tmp, "alpha.txt", "alpha");
+    defer allocator.free(alpha);
+    const alphabet = try seedFile(allocator, io, &tmp, "alphabet.txt", "alphabet");
+    defer allocator.free(alphabet);
+    const beta = try seedFile(allocator, io, &tmp, "beta.txt", "beta");
+    defer allocator.free(beta);
+    const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer allocator.free(root);
+    const settings_path = try std.fmt.allocPrint(allocator, "{s}/settings.json", .{root});
+    defer allocator.free(settings_path);
+    const window = try TestWindow.init(allocator, io, &.{alpha}, 70, 16);
+    defer window.deinit();
+    const wb = window.workbench;
+    const keys = (try wb.ensureContextKeys()).interface();
+    try wb.setUserSettingsPaths(&.{settings_path});
+    wb.ensureConfigurationReady();
+    try wb.initSidebar(root);
+    pumpSidebarForTests(wb);
+    wb.focusSidebar();
+    const explorer = wb.sidebar.?;
+    const tree = explorer.tree.tree.view;
+    const initial_count = tree.count();
+    try std.testing.expect(initial_count >= 3);
+    try std.testing.expect(!keys.getContextKeyValue("treeFindOpen").boolean);
+    try std.testing.expectEqual(list_service.TreeFindMode.highlight, tree.find_mode);
+    try std.testing.expectEqual(list_service.TreeFindMatchType.fuzzy, tree.find_match_type);
+
+    try wb.commands.execute("list.find");
+    try std.testing.expect(tree.isFindOpen());
+    try std.testing.expect(keys.getContextKeyValue("treeFindOpen").boolean);
+
+    try wb.setUserConfigurationValue("workbench.list.defaultFindMode", .{ .string = "filter" });
+    try std.testing.expectEqual(list_service.TreeFindMode.filter, tree.find_mode);
+    try wb.setUserConfigurationValue("workbench.list.defaultFindMode", .{ .string = "highlight" });
+    try std.testing.expectEqual(list_service.TreeFindMode.highlight, tree.find_mode);
+    try wb.setUserConfigurationValue("workbench.list.defaultFindMatchType", .{ .string = "contiguous" });
+    try std.testing.expectEqual(list_service.TreeFindMatchType.contiguous, tree.find_match_type);
+    try wb.setUserConfigurationValue("workbench.list.defaultFindMatchType", .{ .string = "fuzzy" });
+    try std.testing.expectEqual(list_service.TreeFindMatchType.fuzzy, tree.find_match_type);
+
+    try tree.setFindPattern("alpha");
+    try std.testing.expectEqual(@as(usize, 2), tree.find_match_count);
+    try std.testing.expectEqual(initial_count, tree.count());
+    try wb.commands.execute("list.toggleFindMode");
+    try std.testing.expectEqual(list_service.TreeFindMode.filter, tree.find_mode);
+    try std.testing.expectEqual(@as(usize, 2), tree.find_match_count);
+    try std.testing.expect(tree.count() < initial_count);
+    try wb.commands.execute("list.toggleFindMatchType");
+    try std.testing.expectEqual(list_service.TreeFindMatchType.contiguous, tree.find_match_type);
+
+    try wb.commands.execute("list.closeFind");
+    try std.testing.expect(!tree.isFindOpen());
+    try std.testing.expect(!keys.getContextKeyValue("treeFindOpen").boolean);
+    try std.testing.expectEqual(@as(usize, 0), tree.find_pattern.items.len);
+    try std.testing.expectEqual(initial_count, tree.count());
+
+    try wb.commands.execute("list.find");
+    try std.testing.expect(tree.isFindOpen());
+    try std.testing.expectEqualStrings("alpha", tree.find_pattern.items);
+    try std.testing.expect(keys.getContextKeyValue("treeFindOpen").boolean);
+}
+
 test "Workbench: list.clear clears the focused list selection and anchor" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

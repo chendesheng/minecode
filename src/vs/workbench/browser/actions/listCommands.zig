@@ -23,6 +23,10 @@ const scroll_not_at_bottom = contextkey.Expr{ .Or = @constCast(&[_]*const contex
 const scroll_up_when = contextkey.Expr{ .And = @constCast(&[_]*const contextkey.Expr{ &list_focus, &scroll_not_at_top }) };
 const scroll_down_when = contextkey.Expr{ .And = @constCast(&[_]*const contextkey.Expr{ &list_focus, &scroll_not_at_bottom }) };
 const sticky_scroll_focused = contextkey.Expr{ .Defined = "treestickyScrollFocused" };
+const supports_find = contextkey.Expr{ .Defined = "listSupportsFind" };
+const find_when = contextkey.Expr{ .And = @constCast(&[_]*const contextkey.Expr{ &list_focus, &supports_find }) };
+const tree_find_open = contextkey.Expr{ .Defined = "treeFindOpen" };
+const close_find_when = contextkey.Expr{ .And = @constCast(&[_]*const contextkey.Expr{ &list_focus, &tree_find_open }) };
 const list_weight = @backingInt(keybindings.KeybindingWeight.WorkbenchContrib);
 
 const focus_any_down_binding: keybindings.IKeybindingRule = .{
@@ -147,6 +151,21 @@ const sticky_scroll_toggle_expand_binding: keybindings.IKeybindingRule = .{
     .weight = list_weight + 50,
     .when = &sticky_scroll_focused,
     .bindings = .{ .primary = @backingInt(key_codes.KeyCode.Space) },
+};
+const find_binding: keybindings.IKeybindingRule = .{
+    .id = "list.find",
+    .weight = list_weight,
+    .when = &find_when,
+    .bindings = .{
+        .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.KeyF),
+        .secondary = &.{@backingInt(key_codes.KeyCode.F3)},
+    },
+};
+const close_find_binding: keybindings.IKeybindingRule = .{
+    .id = "list.closeFind",
+    .weight = list_weight,
+    .when = &close_find_when,
+    .bindings = .{ .primary = @backingInt(key_codes.KeyCode.Escape) },
 };
 
 fn listAction(comptime id: []const u8, title: []const u8, comptime operation: lists.Navigation) actions.Action2 {
@@ -313,6 +332,28 @@ pub const list_actions = [_]actions.Action2{
         .keybindings = &.{sticky_scroll_toggle_expand_binding},
     },
     .{
+        .command = .{ .id = "list.find", .title = "Find", .category = "List", .precondition = &find_when },
+        .context = @constCast(&{}),
+        .run_fn = findInList,
+        .keybindings = &.{find_binding},
+    },
+    .{
+        .command = .{ .id = "list.closeFind", .title = "Close Find", .category = "List", .precondition = &close_find_when },
+        .context = @constCast(&{}),
+        .run_fn = closeFindInList,
+        .keybindings = &.{close_find_binding},
+    },
+    .{
+        .command = .{ .id = "list.toggleFindMode", .title = "Toggle Find Mode", .category = "List" },
+        .context = @constCast(&{}),
+        .run_fn = toggleFindModeInList,
+    },
+    .{
+        .command = .{ .id = "list.toggleFindMatchType", .title = "Toggle Find Match Type", .category = "List" },
+        .context = @constCast(&{}),
+        .run_fn = toggleFindMatchTypeInList,
+    },
+    .{
         .command = .{ .id = "tree.toggleStickyScroll", .title = "Toggle Tree Sticky Scroll", .category = "View" },
         .f1 = true,
         .context = @constCast(&{}),
@@ -438,6 +479,39 @@ fn stickyScrollToggleExpandList(_: *anyopaque, accessor: ServicesAccessor) !void
     const service = try accessor.get(lists.list_service_id);
     const widget = service.lastFocusedList() orelse return;
     if (widget.sticky_scroll_toggle_expand) |toggle_expand| toggle_expand(widget.context);
+}
+
+fn findInList(_: *anyopaque, accessor: ServicesAccessor) !void {
+    const service = try accessor.get(lists.list_service_id);
+    const widget = service.lastFocusedList() orelse return;
+    if (!widget.supports_find) return;
+    const tree_find = widget.tree_find orelse return;
+    tree_find.open(tree_find.context);
+    widget.focus.notifySelectionChanged();
+}
+
+fn closeFindInList(_: *anyopaque, accessor: ServicesAccessor) !void {
+    const service = try accessor.get(lists.list_service_id);
+    const widget = service.lastFocusedList() orelse return;
+    const tree_find = widget.tree_find orelse return;
+    tree_find.close(tree_find.context);
+    widget.focus.notifySelectionChanged();
+}
+
+fn toggleFindModeInList(_: *anyopaque, accessor: ServicesAccessor) !void {
+    const service = try accessor.get(lists.list_service_id);
+    const widget = service.lastFocusedList() orelse return;
+    const tree_find = widget.tree_find orelse return;
+    tree_find.toggle_mode(tree_find.context);
+    widget.focus.notifySelectionChanged();
+}
+
+fn toggleFindMatchTypeInList(_: *anyopaque, accessor: ServicesAccessor) !void {
+    const service = try accessor.get(lists.list_service_id);
+    const widget = service.lastFocusedList() orelse return;
+    const tree_find = widget.tree_find orelse return;
+    tree_find.toggle_match_type(tree_find.context);
+    widget.focus.notifySelectionChanged();
 }
 
 fn toggleStickyScroll(_: *anyopaque, accessor: ServicesAccessor) !void {

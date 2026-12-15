@@ -9,6 +9,7 @@ const list_mod = @import("../../../base/browser/ui/list/list.zig");
 const list_widget_mod = @import("../../../base/browser/ui/list/listWidget.zig");
 const list_paging = @import("../../../base/browser/ui/list/listPaging.zig");
 const table_mod = @import("../../../base/browser/ui/table/tableWidget.zig");
+const abstract_tree = @import("../../../base/browser/ui/tree/abstractTree.zig");
 const contextkey = @import("../../contextkey/common/contextkey.zig");
 const configuration = @import("../../configuration/common/configuration.zig");
 const instantiation = @import("../../instantiation/common/instantiation.zig");
@@ -21,6 +22,12 @@ pub const scroll_by_page_setting_key = "workbench.list.scrollByPage";
 pub const type_navigation_mode_setting_key = "workbench.list.typeNavigationMode";
 pub const list_type_navigation_mode_context_key = "listTypeNavigationMode";
 pub const list_automatic_keyboard_navigation_context_key = "listAutomaticKeyboardNavigation";
+pub const default_find_mode_setting_key = "workbench.list.defaultFindMode";
+pub const default_find_match_type_setting_key = "workbench.list.defaultFindMatchType";
+pub const keyboard_navigation_setting_key = "workbench.list.keyboardNavigation";
+
+pub const TreeFindMode = abstract_tree.TreeFindMode;
+pub const TreeFindMatchType = abstract_tree.TreeFindMatchType;
 
 /// Upstream `TypeNavigationMode` from `base/browser/ui/list/listWidget.ts`.
 pub const TypeNavigationMode = enum { automatic, trigger };
@@ -228,6 +235,8 @@ pub const WorkbenchListWidget = struct {
     /// Upstream `WorkbenchListSupportsFind`, bound by trees from
     /// `findWidgetEnabled` (plain lists leave the raw default true).
     supports_find: bool = true,
+    /// Portable AbstractTree find controller hooks.
+    tree_find: ?abstract_tree.TreeFindAccess = null,
     /// Scroll boundary computed from the widget's current viewport/content.
     scroll_boundary: ?*const fn (context: *anyopaque) ListScrollBoundary = null,
     scroll_top: ?*const fn (context: *anyopaque) f64 = null,
@@ -409,6 +418,7 @@ pub const ListService = struct {
         self.configuration = configuration_service;
         self.refreshMultipleSelectionModifier();
         try self.refreshConfiguredOptions();
+        self.refreshFindDefaults();
         if (configuration_service.on_did_change_configuration) |changes| {
             self.configuration_listener = try changes.listenDisposable(self, onConfigurationChanged);
         }
@@ -430,6 +440,13 @@ pub const ListService = struct {
             configuration.affectsConfiguration(change, scroll_by_page_setting_key))
         {
             try self.refreshConfiguredOptions();
+        }
+        if (change.keys.len == 0 or
+            configuration.affectsConfiguration(change, default_find_mode_setting_key) or
+            configuration.affectsConfiguration(change, default_find_match_type_setting_key) or
+            configuration.affectsConfiguration(change, keyboard_navigation_setting_key))
+        {
+            self.refreshFindDefaults();
         }
     }
 
@@ -456,6 +473,41 @@ pub const ListService = struct {
             .float => |number| number,
             else => default,
         };
+    }
+
+    fn configuredFindMode(self: *const ListService) ?TreeFindMode {
+        const configuration_service = self.configuration orelse return null;
+        if (configuration_service.getString(default_find_mode_setting_key)) |value| {
+            if (std.mem.eql(u8, value, "highlight")) return .highlight;
+            if (std.mem.eql(u8, value, "filter")) return .filter;
+        }
+        if (configuration_service.getString(keyboard_navigation_setting_key)) |value| {
+            if (std.mem.eql(u8, value, "simple") or std.mem.eql(u8, value, "highlight")) return .highlight;
+            if (std.mem.eql(u8, value, "filter")) return .filter;
+        }
+        return null;
+    }
+
+    fn configuredFindMatchType(self: *const ListService) ?TreeFindMatchType {
+        const configuration_service = self.configuration orelse return null;
+        const value = configuration_service.getString(default_find_match_type_setting_key) orelse return null;
+        if (std.mem.eql(u8, value, "fuzzy")) return .fuzzy;
+        if (std.mem.eql(u8, value, "contiguous")) return .contiguous;
+        return null;
+    }
+
+    fn applyFindDefaults(self: *ListService, widget: WorkbenchListWidget) void {
+        const tree_find = widget.tree_find orelse return;
+        if (self.configuredFindMode()) |mode| {
+            tree_find.set_mode(tree_find.context, mode);
+        }
+        if (self.configuredFindMatchType()) |match_type| {
+            tree_find.set_match_type(tree_find.context, match_type);
+        }
+    }
+
+    fn refreshFindDefaults(self: *ListService) void {
+        for (self.lists.items) |entry| self.applyFindDefaults(entry.widget);
     }
 
     fn applyConfiguredOptions(self: *ListService, widget: WorkbenchListWidget) !void {
@@ -793,6 +845,48 @@ pub const ListService = struct {
         return widget.supports_find;
     }
 
+    pub fn treeFindOpen(self: *const ListService) bool {
+        const widget = self.lastFocusedList() orelse return false;
+        const tree_find = widget.tree_find orelse return false;
+        return tree_find.is_open(tree_find.context);
+    }
+
+    pub fn findMode(self: *const ListService) ?TreeFindMode {
+        const widget = self.lastFocusedList() orelse return null;
+        const tree_find = widget.tree_find orelse return null;
+        return tree_find.get_mode(tree_find.context);
+    }
+
+    pub fn findMatchType(self: *const ListService) ?TreeFindMatchType {
+        const widget = self.lastFocusedList() orelse return null;
+        const tree_find = widget.tree_find orelse return null;
+        return tree_find.get_match_type(tree_find.context);
+    }
+
+    pub fn openFind(self: *const ListService) void {
+        const widget = self.lastFocusedList() orelse return;
+        const tree_find = widget.tree_find orelse return;
+        tree_find.open(tree_find.context);
+    }
+
+    pub fn closeFind(self: *const ListService) void {
+        const widget = self.lastFocusedList() orelse return;
+        const tree_find = widget.tree_find orelse return;
+        tree_find.close(tree_find.context);
+    }
+
+    pub fn toggleFindMode(self: *const ListService) void {
+        const widget = self.lastFocusedList() orelse return;
+        const tree_find = widget.tree_find orelse return;
+        tree_find.toggle_mode(tree_find.context);
+    }
+
+    pub fn toggleFindMatchType(self: *const ListService) void {
+        const widget = self.lastFocusedList() orelse return;
+        const tree_find = widget.tree_find orelse return;
+        tree_find.toggle_match_type(tree_find.context);
+    }
+
     pub fn scrollAtBoundary(self: *const ListService) ListScrollBoundary {
         const widget = self.lastFocusedList() orelse return .none;
         return if (widget.scroll_boundary) |scroll_boundary| scroll_boundary(widget.context) else .none;
@@ -861,6 +955,7 @@ pub const ListService = struct {
             }
         }
         try self.applyConfiguredOptions(widget);
+        self.applyFindDefaults(widget);
         try self.lists.append(self.allocator, entry);
         if (widget.focus.focused) self.last_focused_widget = entry;
     }

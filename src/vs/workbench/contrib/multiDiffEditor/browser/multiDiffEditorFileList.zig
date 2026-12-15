@@ -164,6 +164,7 @@ pub const MultiDiffEditorFileList = struct {
             self.arena.deinit();
         }
         tree.setActivateHandler(self, onActivate);
+        tree.view.setFindLabelProvider(self, treeFindLabel);
         self.tree.setDomRenderer(self.fileListDomRenderer());
         self.tree.view.widget.selection_context = self;
         self.tree.view.widget.on_selection = onListSelection;
@@ -195,6 +196,7 @@ pub const MultiDiffEditorFileList = struct {
             .sticky_scroll_collapse = stickyScrollCollapseList,
             .sticky_scroll_select = stickyScrollSelectList,
             .sticky_scroll_toggle_expand = stickyScrollToggleExpandList,
+            .tree_find = self.tree.view.treeFindAccess(),
         });
         try self.setModel(widget.getViewModel());
         return self;
@@ -264,6 +266,14 @@ pub const MultiDiffEditorFileList = struct {
         const self: *Self = @ptrCast(@alignCast(context));
         self.tree.view.stickyScrollCollapseFocused();
         self.list_focus.notifySelectionChanged();
+    }
+
+    fn treeFindLabel(_: *anyopaque, element: *const anyopaque) []const u8 {
+        const item: *const ElementData = @ptrCast(@alignCast(element));
+        return switch (item.*) {
+            .file => |file| file.name,
+            .folder => |folder| folder.name,
+        };
     }
 
     fn stickyScrollSelectList(context: *anyopaque) void {

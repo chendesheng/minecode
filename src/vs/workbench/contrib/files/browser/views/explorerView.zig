@@ -233,6 +233,7 @@ pub const Sidebar = struct {
             .sticky_scroll_max_item_count = readStickyScrollMaxItemCount(configuration),
         });
         self.tree.setDomRenderer(explorerDomRenderer(self));
+        self.tree.tree.view.setFindLabelProvider(self, treeFindLabel);
         errdefer {
             self.tree.deinit();
             self.data_source.delivery.schedule(null);
@@ -373,6 +374,7 @@ pub const Sidebar = struct {
             .sticky_scroll_collapse = stickyScrollCollapseList,
             .sticky_scroll_select = stickyScrollSelectList,
             .sticky_scroll_toggle_expand = stickyScrollToggleExpandList,
+            .tree_find = self.tree.tree.view.treeFindAccess(),
             .type_navigation = .{
                 .context = self,
                 .count = typeNavigationCount,
@@ -427,6 +429,11 @@ pub const Sidebar = struct {
         const self: *Sidebar = @ptrCast(@alignCast(context));
         self.tree.tree.view.stickyScrollCollapseFocused();
         self.list_focus.notifySelectionChanged();
+    }
+
+    fn treeFindLabel(_: *anyopaque, element: *const anyopaque) []const u8 {
+        const item: *const ExplorerItem = @ptrCast(@alignCast(element));
+        return item.name;
     }
 
     fn stickyScrollSelectList(context: *anyopaque) void {

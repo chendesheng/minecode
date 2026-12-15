@@ -66,6 +66,7 @@ pub const WindowContextState = struct {
     tree_element_can_expand: bool = false,
     tree_element_has_child: bool = false,
     tree_sticky_scroll_focused: bool = false,
+    tree_find_open: bool = false,
     list_search_active: bool = false,
     /// The anchored breadcrumb picker tree owns the keyboard. This is the
     /// terminal stand-in for upstream's scoped `listFocus` on the picker's
@@ -440,6 +441,7 @@ pub const WorkbenchContextKeysHandler = struct {
         keys.tree_element_can_expand.set(.{ .boolean = state.tree_element_can_expand });
         keys.tree_element_has_child.set(.{ .boolean = state.tree_element_has_child });
         keys.tree_sticky_scroll_focused.set(.{ .boolean = state.tree_sticky_scroll_focused });
+        keys.tree_find_open.set(.{ .boolean = state.tree_find_open });
         keys.breadcrumbs_picker_focus.set(.{ .boolean = state.breadcrumbs_picker_focused });
         keys.focused_view.set(.{ .string = if (state.bulk_edit_preview_focused)
             "refactorPreview"
@@ -465,10 +467,6 @@ pub const WorkbenchContextKeysHandler = struct {
         // Unported Explorer operations keep their required bindings inert.
         keys.explorer_resource_is_root.set(.{ .boolean = false });
         keys.explorer_resource_readonly.set(.{ .boolean = false });
-        // Pending AbstractTree find-widget state: there is no ported tree find
-        // contract (`onDidChangeFindOpenState`) or find-mode/list.find action
-        // yet, so this key intentionally stays false.
-        keys.tree_find_open.set(.{ .boolean = false });
         keys.resource_scheme.set(.{ .string = state.resource_scheme });
         keys.editor_read_only.set(.{ .boolean = state.editor_read_only });
         keys.legacy_editor_read_only.set(.{ .boolean = state.legacy_editor_read_only });

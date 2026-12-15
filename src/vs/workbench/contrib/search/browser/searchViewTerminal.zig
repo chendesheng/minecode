@@ -455,6 +455,7 @@ pub const SearchView = struct {
             .sticky_scroll_collapse = stickyScrollCollapseList,
             .sticky_scroll_select = stickyScrollSelectList,
             .sticky_scroll_toggle_expand = stickyScrollToggleExpandList,
+            .tree_find = self.tree.tree.view.treeFindAccess(),
         });
     }
 
@@ -2137,7 +2138,14 @@ fn initSearchTree(self: *SearchView) !*SearchTree {
         .callback = searchTreeDefaultCollapsed,
     });
     search_tree.setDomRenderer(searchTreeDomRenderer(self));
+    search_tree.tree.view.setFindLabelProvider(self, searchTreeFindLabel);
     return search_tree;
+}
+
+fn searchTreeFindLabel(context: *anyopaque, element: *const anyopaque) []const u8 {
+    const self: *SearchView = @ptrCast(@alignCast(context));
+    const item: *const SearchTreeElement = @ptrCast(@alignCast(element));
+    return results_view.rowData(item.node, searchViewState(self)).label;
 }
 
 fn treeRenderIndentGuides(configuration: *ConfigurationService) IndentGuides {

@@ -154,6 +154,7 @@ const file_icon_mod = @import("../../../services/themes/browser/fileIconThemeDat
 // ---------------------------------------------------------------------------
 
 const async_tree_mod = @import("../../../../base/browser/ui/tree/asyncDataTree.zig");
+const abstract_tree = @import("../../../../base/browser/ui/tree/abstractTree.zig");
 const outline_mod = @import("../../../services/outline/browser/outline.zig");
 const SymbolKinds = @import("../../../../editor/common/languages.zig").SymbolKinds;
 const markerSeverity = @import("../../../../platform/markers/common/markers.zig").MarkerSeverity;
@@ -164,6 +165,16 @@ pub const FileNode = struct {
     name: []const u8,
     is_dir: bool,
 };
+
+fn breadcrumbFileFindLabel(_: *anyopaque, element: *const anyopaque) []const u8 {
+    const node: *const FileNode = @ptrCast(@alignCast(element));
+    return node.name;
+}
+
+fn breadcrumbOutlineFindLabel(_: *anyopaque, element: *const anyopaque) []const u8 {
+    const node: *const outline_mod.TreeElement = @ptrCast(@alignCast(element));
+    return node.label;
+}
 
 pub const FileInput = union(enum) {
     workspace: void,
@@ -348,6 +359,7 @@ pub const FilePicker = struct {
             .indent = 2,
         });
         self.tree.setActivateHandler(self, fileActivate);
+        self.tree.tree.view.setFindLabelProvider(self, breadcrumbFileFindLabel);
         return self;
     }
 
@@ -655,6 +667,7 @@ pub const OutlinePicker = struct {
             .indent = 2,
         });
         self.tree.setActivateHandler(self, outlineActivate);
+        self.tree.tree.view.setFindLabelProvider(self, breadcrumbOutlineFindLabel);
         return self;
     }
 
@@ -1020,7 +1033,87 @@ pub const Picker = struct {
             .sticky_scroll_collapse = stickyScrollCollapseList,
             .sticky_scroll_select = stickyScrollSelectList,
             .sticky_scroll_toggle_expand = stickyScrollToggleExpandList,
+            .tree_find = treeFindAccess(self),
         });
+    }
+
+    fn visibleTreeFind(self: *Picker) ?abstract_tree.TreeFindAccess {
+        if (self.file) |picker| {
+            if (picker.isVisible()) return picker.tree.tree.view.treeFindAccess();
+        }
+        if (self.outline) |picker| {
+            if (picker.isVisible()) return picker.tree.tree.view.treeFindAccess();
+        }
+        return null;
+    }
+
+    fn treeFindAccess(self: *Picker) abstract_tree.TreeFindAccess {
+        return .{
+            .context = self,
+            .is_open = treeFindIsOpen,
+            .open = treeFindOpen,
+            .close = treeFindClose,
+            .toggle_mode = treeFindToggleMode,
+            .toggle_match_type = treeFindToggleMatchType,
+            .set_mode = treeFindSetMode,
+            .set_match_type = treeFindSetMatchType,
+            .get_mode = treeFindGetMode,
+            .get_match_type = treeFindGetMatchType,
+        };
+    }
+
+    fn treeFindIsOpen(context: *anyopaque) bool {
+        const self: *Picker = @ptrCast(@alignCast(context));
+        const access = self.visibleTreeFind() orelse return false;
+        return access.is_open(access.context);
+    }
+
+    fn treeFindOpen(context: *anyopaque) void {
+        const self: *Picker = @ptrCast(@alignCast(context));
+        const access = self.visibleTreeFind() orelse return;
+        access.open(access.context);
+    }
+
+    fn treeFindClose(context: *anyopaque) void {
+        const self: *Picker = @ptrCast(@alignCast(context));
+        const access = self.visibleTreeFind() orelse return;
+        access.close(access.context);
+    }
+
+    fn treeFindToggleMode(context: *anyopaque) void {
+        const self: *Picker = @ptrCast(@alignCast(context));
+        const access = self.visibleTreeFind() orelse return;
+        access.toggle_mode(access.context);
+    }
+
+    fn treeFindToggleMatchType(context: *anyopaque) void {
+        const self: *Picker = @ptrCast(@alignCast(context));
+        const access = self.visibleTreeFind() orelse return;
+        access.toggle_match_type(access.context);
+    }
+
+    fn treeFindSetMode(context: *anyopaque, mode: abstract_tree.TreeFindMode) void {
+        const self: *Picker = @ptrCast(@alignCast(context));
+        const access = self.visibleTreeFind() orelse return;
+        access.set_mode(access.context, mode);
+    }
+
+    fn treeFindSetMatchType(context: *anyopaque, match_type: abstract_tree.TreeFindMatchType) void {
+        const self: *Picker = @ptrCast(@alignCast(context));
+        const access = self.visibleTreeFind() orelse return;
+        access.set_match_type(access.context, match_type);
+    }
+
+    fn treeFindGetMode(context: *anyopaque) abstract_tree.TreeFindMode {
+        const self: *Picker = @ptrCast(@alignCast(context));
+        const access = self.visibleTreeFind() orelse return .highlight;
+        return access.get_mode(access.context);
+    }
+
+    fn treeFindGetMatchType(context: *anyopaque) abstract_tree.TreeFindMatchType {
+        const self: *Picker = @ptrCast(@alignCast(context));
+        const access = self.visibleTreeFind() orelse return .fuzzy;
+        return access.get_match_type(access.context);
     }
 
     fn applyListOptions(context: *anyopaque, options: list_view_mod.OptionsUpdate) !void {

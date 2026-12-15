@@ -95,6 +95,25 @@ pub const RenderIndentGuides = enum {
     }
 };
 
+/// Port of `TreeFindMode` and `TreeFindMatchType` from `abstractTree.ts`.
+pub const TreeFindMode = enum { highlight, filter };
+pub const TreeFindMatchType = enum { fuzzy, contiguous };
+
+/// Type-erased controller surface registered by every AbstractTree-backed
+/// workbench owner with ListService.
+pub const TreeFindAccess = struct {
+    context: *anyopaque,
+    is_open: *const fn (context: *anyopaque) bool,
+    open: *const fn (context: *anyopaque) void,
+    close: *const fn (context: *anyopaque) void,
+    toggle_mode: *const fn (context: *anyopaque) void,
+    toggle_match_type: *const fn (context: *anyopaque) void,
+    set_mode: *const fn (context: *anyopaque, mode: TreeFindMode) void,
+    set_match_type: *const fn (context: *anyopaque, match_type: TreeFindMatchType) void,
+    get_mode: *const fn (context: *anyopaque) TreeFindMode,
+    get_match_type: *const fn (context: *anyopaque) TreeFindMatchType,
+};
+
 /// Port of `IStickyScrollNodeSourceRange`. Positions are rows in the terminal.
 pub const StickyScrollNodeSourceRange = struct {
     start: f64 = 0,
@@ -233,6 +252,20 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
         /// List rectangle used by the last sticky paint; hit testing and
         /// painting must agree on the clipped row geometry.
         sticky_rect: ui.Rect = .{},
+        /// Portable tree find state. The terminal has no find widget/input
+        /// row, so the controller state and commands live on the tree while
+        /// callers drive `find_pattern` directly.
+        find_open: bool = false,
+        find_pattern: std.array_list.Managed(u8),
+        find_previous_pattern: std.array_list.Managed(u8),
+        find_mode: TreeFindMode = .highlight,
+        find_match_type: TreeFindMatchType = .fuzzy,
+        find_match_count: usize = 0,
+        find_total_count: usize = 0,
+        find_label_context: ?*anyopaque = null,
+        find_label_provider: ?*const fn (context: *anyopaque, element: *const anyopaque) []const u8 = null,
+        find_open_listener_context: ?*anyopaque = null,
+        find_open_listener: ?*const fn (context: *anyopaque, open: bool) void = null,
 
         pub fn init(
             allocator: std.mem.Allocator,
@@ -260,6 +293,8 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
                 .selection_buffer = std.array_list.Managed(T).init(allocator),
                 .sticky_nodes = .empty,
                 .sticky_constrained = .empty,
+                .find_pattern = std.array_list.Managed(u8).init(allocator),
+                .find_previous_pattern = std.array_list.Managed(u8).init(allocator),
             };
             self.widget.view.delegate.context = @ptrCast(self);
             self.widget.multiple_selection_support = validated_options.multiple_selection_support;
@@ -274,6 +309,8 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             self.rendered.deinit();
             self.selection_traits.deinit();
             self.selection_buffer.deinit();
+            self.find_pattern.deinit();
+            self.find_previous_pattern.deinit();
             self.widget.deinit();
             self.allocator.destroy(self);
         }
@@ -1232,6 +1269,253 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             return self.nodePositionTopBelowWidget(node);
         }
 
+        pub fn setFindLabelProvider(
+            self: *AbstractTreeForModel(T, Model),
+            context: *anyopaque,
+            provider: *const fn (context: *anyopaque, element: *const anyopaque) []const u8,
+        ) void {
+            self.find_label_context = context;
+            self.find_label_provider = provider;
+            self.refresh() catch {};
+        }
+
+        pub fn setFindOpenListener(
+            self: *AbstractTreeForModel(T, Model),
+            context: *anyopaque,
+            listener: *const fn (context: *anyopaque, open: bool) void,
+        ) void {
+            self.find_open_listener_context = context;
+            self.find_open_listener = listener;
+        }
+
+        pub fn findWidgetEnabled(self: *const AbstractTreeForModel(T, Model)) bool {
+            return self.find_label_provider != null;
+        }
+
+        pub fn isFindOpen(self: *const AbstractTreeForModel(T, Model)) bool {
+            return self.find_open;
+        }
+
+        fn findLabelMatches(self: *const AbstractTreeForModel(T, Model), label: []const u8) bool {
+            const pattern = self.find_pattern.items;
+            if (pattern.len == 0) return true;
+            if (pattern.len > label.len) return false;
+            if (self.find_match_type == .contiguous) {
+                var index: usize = 0;
+                while (index + pattern.len <= label.len) : (index += 1) {
+                    var matched = true;
+                    for (pattern, 0..) |ch, offset| {
+                        if (std.ascii.toLower(label[index + offset]) != std.ascii.toLower(ch)) {
+                            matched = false;
+                            break;
+                        }
+                    }
+                    if (matched) return true;
+                }
+                return false;
+            }
+            var pattern_index: usize = 0;
+            for (label) |ch| {
+                if (pattern_index < pattern.len and std.ascii.toLower(ch) == std.ascii.toLower(pattern[pattern_index])) {
+                    pattern_index += 1;
+                }
+            }
+            return pattern_index == pattern.len;
+        }
+
+        fn findNodeMatches(self: *const AbstractTreeForModel(T, Model), node: *const Node) bool {
+            const element = node.element orelse return false;
+            return self.findElementMatches(element);
+        }
+
+        fn findElementMatches(self: *const AbstractTreeForModel(T, Model), value: anytype) bool {
+            switch (@typeInfo(@TypeOf(value))) {
+                .optional => {
+                    if (value) |inner| return self.findElementMatches(inner);
+                    return false;
+                },
+                .pointer => |pointer| {
+                    const Child = pointer.child;
+                    if (@hasField(Child, "elements")) {
+                        for (value.elements) |segment| {
+                            if (self.findElementMatches(segment)) return true;
+                        }
+                        return false;
+                    }
+                    if (@hasField(Child, "element") and @hasField(Child, "has_children")) {
+                        if (value.element) |inner| return self.findElementMatches(inner);
+                        return false;
+                    }
+                    const provider = self.find_label_provider orelse return false;
+                    return self.findLabelMatches(provider(self.find_label_context.?, @ptrCast(value)));
+                },
+                .@"struct" => {
+                    if (@hasField(@TypeOf(value), "elements")) {
+                        for (value.elements) |segment| {
+                            if (self.findElementMatches(segment)) return true;
+                        }
+                    }
+                    return false;
+                },
+                else => return false,
+            }
+        }
+
+        fn applyFindProjection(self: *AbstractTreeForModel(T, Model)) !void {
+            self.find_match_count = 0;
+            self.find_total_count = self.rendered.items.len;
+            if (self.find_label_provider == null) return;
+            if (self.find_pattern.items.len == 0) {
+                self.find_match_count = self.find_total_count;
+                return;
+            }
+
+            var matches: std.ArrayList(usize) = .empty;
+            defer matches.deinit(self.allocator);
+            for (self.rendered.items, 0..) |node, index| {
+                if (self.findNodeMatches(node)) try matches.append(self.allocator, index);
+            }
+            self.find_match_count = matches.items.len;
+            if (self.find_mode != .filter) return;
+
+            var keep = std.AutoHashMap(*const Node, void).init(self.allocator);
+            defer keep.deinit();
+            for (matches.items) |index| {
+                var current: *const Node = self.rendered.items[index];
+                while (true) {
+                    try keep.put(current, {});
+                    current = current.parent orelse break;
+                }
+            }
+            var write: usize = 0;
+            for (self.rendered.items) |node| {
+                if (!keep.contains(node)) continue;
+                self.rendered.items[write] = node;
+                write += 1;
+            }
+            self.rendered.items.len = write;
+        }
+
+        fn focusFirstFindMatch(self: *AbstractTreeForModel(T, Model)) void {
+            if (self.find_pattern.items.len == 0) return;
+            for (self.rendered.items) |node| {
+                if (!self.findNodeMatches(node)) continue;
+                self.setSelectionNode(node);
+                return;
+            }
+        }
+
+        pub fn setFindPattern(self: *AbstractTreeForModel(T, Model), pattern: []const u8) !void {
+            self.find_pattern.clearRetainingCapacity();
+            try self.find_pattern.appendSlice(pattern);
+            try self.refresh();
+            self.focusFirstFindMatch();
+        }
+
+        pub fn setFindMode(self: *AbstractTreeForModel(T, Model), mode: TreeFindMode) void {
+            if (self.find_mode == mode) return;
+            self.find_mode = mode;
+            self.refresh() catch {};
+        }
+
+        pub fn setFindMatchType(self: *AbstractTreeForModel(T, Model), match_type: TreeFindMatchType) void {
+            if (self.find_match_type == match_type) return;
+            self.find_match_type = match_type;
+            self.refresh() catch {};
+        }
+
+        pub fn toggleFindMode(self: *AbstractTreeForModel(T, Model)) void {
+            self.setFindMode(if (self.find_mode == .filter) .highlight else .filter);
+        }
+
+        pub fn toggleFindMatchType(self: *AbstractTreeForModel(T, Model)) void {
+            self.setFindMatchType(if (self.find_match_type == .contiguous) .fuzzy else .contiguous);
+        }
+
+        fn notifyFindOpen(self: *AbstractTreeForModel(T, Model)) void {
+            if (self.find_open_listener) |listener| {
+                listener(self.find_open_listener_context.?, self.find_open);
+            }
+        }
+
+        pub fn openFind(self: *AbstractTreeForModel(T, Model)) void {
+            if (self.find_open or !self.findWidgetEnabled()) return;
+            self.find_open = true;
+            if (self.find_previous_pattern.items.len > 0) {
+                self.setFindPattern(self.find_previous_pattern.items) catch {};
+            }
+            self.notifyFindOpen();
+        }
+
+        pub fn closeFind(self: *AbstractTreeForModel(T, Model)) void {
+            if (!self.find_open) return;
+            self.find_previous_pattern.clearRetainingCapacity();
+            self.find_previous_pattern.appendSlice(self.find_pattern.items) catch {};
+            self.setFindPattern("") catch {};
+            self.find_open = false;
+            self.notifyFindOpen();
+        }
+
+        fn findAccessIsOpen(context: *anyopaque) bool {
+            const self: *AbstractTreeForModel(T, Model) = @ptrCast(@alignCast(context));
+            return self.isFindOpen();
+        }
+
+        fn findAccessOpen(context: *anyopaque) void {
+            const self: *AbstractTreeForModel(T, Model) = @ptrCast(@alignCast(context));
+            self.openFind();
+        }
+
+        fn findAccessClose(context: *anyopaque) void {
+            const self: *AbstractTreeForModel(T, Model) = @ptrCast(@alignCast(context));
+            self.closeFind();
+        }
+
+        fn findAccessToggleMode(context: *anyopaque) void {
+            const self: *AbstractTreeForModel(T, Model) = @ptrCast(@alignCast(context));
+            self.toggleFindMode();
+        }
+
+        fn findAccessToggleMatchType(context: *anyopaque) void {
+            const self: *AbstractTreeForModel(T, Model) = @ptrCast(@alignCast(context));
+            self.toggleFindMatchType();
+        }
+
+        fn findAccessSetMode(context: *anyopaque, mode: TreeFindMode) void {
+            const self: *AbstractTreeForModel(T, Model) = @ptrCast(@alignCast(context));
+            self.setFindMode(mode);
+        }
+
+        fn findAccessSetMatchType(context: *anyopaque, match_type: TreeFindMatchType) void {
+            const self: *AbstractTreeForModel(T, Model) = @ptrCast(@alignCast(context));
+            self.setFindMatchType(match_type);
+        }
+
+        fn findAccessGetMode(context: *anyopaque) TreeFindMode {
+            const self: *const AbstractTreeForModel(T, Model) = @ptrCast(@alignCast(context));
+            return self.find_mode;
+        }
+
+        fn findAccessGetMatchType(context: *anyopaque) TreeFindMatchType {
+            const self: *const AbstractTreeForModel(T, Model) = @ptrCast(@alignCast(context));
+            return self.find_match_type;
+        }
+
+        pub fn treeFindAccess(self: *AbstractTreeForModel(T, Model)) TreeFindAccess {
+            return .{
+                .context = self,
+                .is_open = findAccessIsOpen,
+                .open = findAccessOpen,
+                .close = findAccessClose,
+                .toggle_mode = findAccessToggleMode,
+                .toggle_match_type = findAccessToggleMatchType,
+                .set_mode = findAccessSetMode,
+                .set_match_type = findAccessSetMatchType,
+                .get_mode = findAccessGetMode,
+                .get_match_type = findAccessGetMatchType,
+            };
+        }
+
         /// Rebuilds the rendered row projection after a model mutation.
         ///
         /// With an identity provider the focus and selection traits follow
@@ -1249,6 +1533,7 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             const previous_focus_trait = self.focus_trait;
             self.rendered.clearRetainingCapacity();
             try self.model.collectRendered(&self.rendered);
+            try self.applyFindProjection();
 
             // `*Node` and `list.Element` (`*const anyopaque`) share pointer size
             // and alignment, so pass the rendered slice directly without copying.

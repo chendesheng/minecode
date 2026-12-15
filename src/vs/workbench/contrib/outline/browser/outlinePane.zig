@@ -147,6 +147,7 @@ pub const OutlinePane = struct {
             .multiple_selection_support = false,
         });
         self.tree.tree.view.setActivateHandler(self, activate);
+        self.tree.tree.view.setFindLabelProvider(self, outlineFindLabel);
         self.tree.setDomRenderer(outlineDomRenderer(self));
         return self;
     }
@@ -230,6 +231,7 @@ pub const OutlinePane = struct {
             .sticky_scroll_collapse = stickyScrollCollapseList,
             .sticky_scroll_select = stickyScrollSelectList,
             .sticky_scroll_toggle_expand = stickyScrollToggleExpandList,
+            .tree_find = self.tree.tree.view.treeFindAccess(),
             .type_navigation = .{
                 .context = self,
                 .count = typeNavigationCount,
@@ -304,6 +306,11 @@ pub const OutlinePane = struct {
         const self: *OutlinePane = @ptrCast(@alignCast(context));
         self.tree.tree.view.stickyScrollCollapseFocused();
         self.list_focus.notifySelectionChanged();
+    }
+
+    fn outlineFindLabel(_: *anyopaque, element: *const anyopaque) []const u8 {
+        const item: *const TreeElement = @ptrCast(@alignCast(element));
+        return item.label;
     }
 
     fn stickyScrollSelectList(context: *anyopaque) void {
