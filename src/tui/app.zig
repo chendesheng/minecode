@@ -395,7 +395,7 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
         workbench.enableLanguageFeatures() catch |err| report(log_service, "language features unavailable: {s}", .{@errorName(err)});
     }
     try workbench.setKeybindingsPaths(profile.keybindings_paths);
-    if (profile.user_data_dir) |dir| workbench.setTerminalProfileStorage(dir) catch {};
+    if (profile.user_data_dir) |dir| workbench.terminal_tabbed_view.setProfileStorage(workbench.allocator, workbench.io, dir) catch {};
 
     try workbench.prepareSidebarFromWorkspace();
     const LayoutStorage = @import("../vs/workbench/services/storage/browser/layoutStorage.zig").LayoutStorage;

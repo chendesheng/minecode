@@ -3470,10 +3470,6 @@ pub const TerminalWorkbench = struct {
         view.updateRangeHighlights(self.problemsFocused(), if (self.activeTab()) |tab| tab.editor else null, highlights, self.io);
     }
 
-    pub fn setTerminalProfileStorage(self: *TerminalWorkbench, user_data_dir: []const u8) !void {
-        try self.terminal_tabbed_view.setProfileStorage(self.allocator, self.io, user_data_dir);
-    }
-
     pub fn terminalFocused(self: *const TerminalWorkbench) bool {
         return self.focusedTerminal() != null;
     }
