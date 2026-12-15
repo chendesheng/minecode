@@ -322,6 +322,12 @@ directory. Each row requires its own upstream comparison and regression.
   border clearing with the correct container background, clipping and
   decorations. Exercise both border capability settings. Use the mounted
   geometry for mouse targets, including fixtures with a nonzero origin.
+  **Status:** all 4a–4e code and regression requirements above are complete,
+  including both SCM border capability settings and mounted nonzero-origin
+  targets. Only the historical separate-landing requirement remains unmet:
+  the original batches were mixed in commits `ef5799bbc`, `75699ece3`,
+  `c48a00eb3` and `c6358f9e1`, so satisfying that clause now would require
+  rewriting the existing history.
 - [x] With Explorer and Outline, remove `skipCellRow`, local row loops and
   grid fills. Once the last caller moves, delete `list.Row.grid`, the
   cell renderer, grid-taking tree methods and the cell sticky-scroll painter.
