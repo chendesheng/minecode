@@ -3,6 +3,8 @@ const std = @import("std");
 const ui = @import("ui");
 const mod = @import("../../browser/listService.zig");
 const contextkey = @import("../../../contextkey/common/contextkey.zig");
+const list_mod = @import("../../../../base/browser/ui/list/list.zig");
+const list_paging = @import("../../../../base/browser/ui/list/listPaging.zig");
 const table_mod = @import("../../../../base/browser/ui/table/tableWidget.zig");
 
 const NoopList = struct {
@@ -267,6 +269,83 @@ var workbench_table_project_context: u8 = 0;
 var workbench_table_template_context: u8 = 0;
 var workbench_table_template_stub: u8 = 0;
 var workbench_table_delegate_context: u8 = 0;
+var workbench_paged_template_context: u8 = 0;
+var workbench_paged_template_stub: u8 = 0;
+var workbench_paged_delegate_context: u8 = 0;
+
+const PagedTestItem = struct {
+    label: u8,
+};
+
+const PagedTestModel = struct {
+    items: [3]PagedTestItem = .{
+        .{ .label = 'a' },
+        .{ .label = 'b' },
+        .{ .label = 'c' },
+    },
+
+    fn interface(self: *PagedTestModel) list_paging.IPagedModel(*PagedTestItem) {
+        return .{
+            .context = @ptrCast(self),
+            .length = length,
+            .is_resolved = isResolved,
+            .get = get,
+            .resolve = resolve,
+        };
+    }
+
+    fn length(_: *anyopaque) usize {
+        return 3;
+    }
+
+    fn isResolved(_: *anyopaque, _: usize) bool {
+        return true;
+    }
+
+    fn get(context: *anyopaque, index: usize) *PagedTestItem {
+        const self: *PagedTestModel = @ptrCast(@alignCast(context));
+        return &self.items[index];
+    }
+
+    fn resolve(
+        _: *anyopaque,
+        _: usize,
+        _: list_paging.CancellationToken,
+        _: list_paging.ResolveCompletion(*PagedTestItem),
+    ) anyerror!void {}
+};
+
+fn workbenchPagedTemplate(_: *anyopaque, _: *ui.Node) anyerror!*anyopaque {
+    return @ptrCast(&workbench_paged_template_stub);
+}
+
+fn workbenchPagedElement(
+    _: *anyopaque,
+    _: *PagedTestItem,
+    _: usize,
+    _: *anyopaque,
+    _: ui.RowDetails,
+) anyerror!void {}
+
+fn workbenchPagedPlaceholder(_: *anyopaque, _: usize, _: *anyopaque) anyerror!void {}
+
+fn workbenchPagedHeight(_: *anyopaque, _: list_mod.Element) f64 {
+    return 1;
+}
+
+fn workbenchPagedTemplateId(_: *anyopaque, _: list_mod.Element) usize {
+    return 1;
+}
+
+fn workbenchPagedRenderer() list_paging.IPagedRenderer(*PagedTestItem) {
+    return .{
+        .context = @ptrCast(&workbench_paged_template_context),
+        .template_id = 1,
+        .render_template = workbenchPagedTemplate,
+        .render_element = workbenchPagedElement,
+        .render_placeholder = workbenchPagedPlaceholder,
+    };
+}
 
 fn workbenchTableProject(_: *anyopaque, row: table_mod.Element) table_mod.Element {
     return row;
@@ -394,4 +473,109 @@ test "WorkbenchTable selection navigation option is exposed at registration" {
     table.domFocus();
     try std.testing.expect(service.selectionNavigation());
     try std.testing.expect(!service.supportsMultiselect());
+}
+
+fn workbenchPagedDelegate() list_mod.VirtualDelegate {
+    return .{
+        .context = @ptrCast(&workbench_paged_delegate_context),
+        .get_height = workbenchPagedHeight,
+        .get_template_id = workbenchPagedTemplateId,
+    };
+}
+
+test "WorkbenchPagedList registers focus, selection, scroll and navigation with ListService" {
+    const allocator = std.testing.allocator;
+    var service = mod.ListService.init(allocator);
+    defer service.deinit();
+    var model = PagedTestModel{};
+    const renderers = [_]list_paging.IPagedRenderer(*PagedTestItem){workbenchPagedRenderer()};
+
+    {
+        const paged = try mod.WorkbenchPagedList(*PagedTestItem).init(
+            allocator,
+            workbenchPagedDelegate(),
+            &renderers,
+            model.interface(),
+            .{},
+        );
+        defer paged.deinit();
+        try paged.attachList(&service);
+
+        var selection_changes: usize = 0;
+        var scroll_changes: usize = 0;
+        const Counter = struct {
+            fn selection(_: void, count: *usize) !void {
+                count.* += 1;
+            }
+            fn scroll(_: void, count: *usize) !void {
+                count.* += 1;
+            }
+        };
+        const selection_listener = try service.on_did_change_selection.listen(&selection_changes, Counter.selection);
+        defer service.on_did_change_selection.unlisten(selection_listener);
+        const scroll_listener = try service.on_did_change_scroll.listen(&scroll_changes, Counter.scroll);
+        defer service.on_did_change_scroll.unlisten(scroll_listener);
+
+        paged.domFocus();
+        try std.testing.expect(service.lastFocusedList().?.focus == &paged.focus);
+        try std.testing.expect(service.hasSelectionOrFocus());
+        try std.testing.expect(service.supportsMultiselect());
+        try std.testing.expect(!service.selectionNavigation());
+        try std.testing.expect(paged.paged.widget().focused);
+
+        paged.paged.widget().setSelectionArray(&.{ 0, 2 });
+        try std.testing.expectEqual(@as(usize, 1), selection_changes);
+        try std.testing.expectEqual(@as(usize, 2), service.selectionCount());
+        try std.testing.expect(service.hasDoubleSelection());
+        try std.testing.expect(service.hasMultiSelection());
+        try std.testing.expectEqual(mod.ListScrollBoundary.top, service.scrollAtBoundary());
+
+        paged.paged.widget().view.setViewportHeight(1);
+        const scroll_changes_before = scroll_changes;
+        paged.paged.widget().view.setScrollTop(2);
+        try std.testing.expect(scroll_changes > scroll_changes_before);
+        try std.testing.expectEqual(mod.ListScrollBoundary.bottom, service.scrollAtBoundary());
+
+        const widget = paged.workbenchWidget();
+        try widget.run(widget.context, .focus_next);
+        try std.testing.expectEqualSlices(usize, &.{1}, paged.paged.widget().getSelection());
+
+        try paged.updateOptions(.{ .multiple_selection_support = false });
+        try std.testing.expect(!service.supportsMultiselect());
+        try std.testing.expect(!paged.paged.widget().multiple_selection_support);
+
+        try paged.updateOptions(.{ .padding_bottom = 2 });
+        try std.testing.expectEqual(@as(f64, 2), paged.paged.widget().view.padding_bottom);
+    }
+    try std.testing.expect(service.lastFocusedList() == null);
+}
+
+test "WorkbenchPagedList applies options and exposes selection navigation at registration" {
+    const allocator = std.testing.allocator;
+    var service = mod.ListService.init(allocator);
+    defer service.deinit();
+    var model = PagedTestModel{};
+    const renderers = [_]list_paging.IPagedRenderer(*PagedTestItem){workbenchPagedRenderer()};
+    const paged = try mod.WorkbenchPagedList(*PagedTestItem).init(
+        allocator,
+        workbenchPagedDelegate(),
+        &renderers,
+        model.interface(),
+        .{
+            .selection_navigation = true,
+            .paged = .{
+                .horizontal_scrolling = true,
+                .padding_bottom = 1.5,
+                .multiple_selection_support = false,
+            },
+        },
+    );
+    defer paged.deinit();
+    try paged.attachList(&service);
+    paged.domFocus();
+    try std.testing.expect(service.selectionNavigation());
+    try std.testing.expect(!service.supportsMultiselect());
+    try std.testing.expect(paged.paged.widget().view.horizontal_scrolling);
+    try std.testing.expectEqual(@as(f64, 1.5), paged.paged.widget().view.padding_bottom);
+    try std.testing.expect(!paged.paged.widget().multiple_selection_support);
 }

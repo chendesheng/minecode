@@ -4,6 +4,8 @@
 const std = @import("std");
 const ui = @import("ui");
 const Emitter = @import("../../../base/common/event.zig").Emitter;
+const list_mod = @import("../../../base/browser/ui/list/list.zig");
+const list_paging = @import("../../../base/browser/ui/list/listPaging.zig");
 const table_mod = @import("../../../base/browser/ui/table/tableWidget.zig");
 const contextkey = @import("../../contextkey/common/contextkey.zig");
 const instantiation = @import("../../instantiation/common/instantiation.zig");
@@ -474,3 +476,145 @@ pub const WorkbenchTable = struct {
         }
     }
 };
+
+/// Portable slice of `WorkbenchPagedList<T>`.
+///
+/// The workbench-owned scoped context key service, configuration listeners,
+/// resource navigator/open events, scoped styles and instantiation-service
+/// option normalization are not part of the current portable list service.
+/// What is kept is the workbench owner wrapping a `PagedList`, list-focus
+/// tracking, ListService registration, scroll/selection notifications and the
+/// `selectionNavigation` / `multipleSelectionSupport` options.
+pub const WorkbenchPagedListOptions = struct {
+    paged: list_paging.Options = .{},
+    selection_navigation: bool = false,
+};
+
+pub fn WorkbenchPagedList(comptime T: type) type {
+    const Paged = list_paging.PagedList(T);
+    const Renderer = list_paging.IPagedRenderer(T);
+    const Model = list_paging.IPagedModel(T);
+
+    return struct {
+        const Self = @This();
+
+        allocator: std.mem.Allocator,
+        paged: *Paged,
+        focus: ListFocus,
+        selection_navigation: bool = false,
+        multiple_selection_support: bool = true,
+        service: ?*ListService = null,
+
+        pub fn init(
+            allocator: std.mem.Allocator,
+            delegate: list_mod.VirtualDelegate,
+            renderers: []const Renderer,
+            model: Model,
+            options: WorkbenchPagedListOptions,
+        ) !*Self {
+            const self = try allocator.create(Self);
+            errdefer allocator.destroy(self);
+            self.* = .{
+                .allocator = allocator,
+                .paged = undefined,
+                .focus = ListFocus.init(allocator),
+                .selection_navigation = options.selection_navigation,
+                .multiple_selection_support = options.paged.multiple_selection_support,
+            };
+            errdefer self.focus.deinit();
+            self.paged = try Paged.initWithOptions(
+                allocator,
+                delegate,
+                renderers,
+                model,
+                options.paged,
+            );
+            errdefer self.paged.deinit();
+
+            const widget = self.paged.widget();
+            widget.selection_context = self;
+            widget.on_selection = onSelection;
+            widget.view.setScrollObserver(.{ .context = self, .callback = onScroll });
+            return self;
+        }
+
+        pub fn deinit(self: *Self) void {
+            self.focus.deinit();
+            self.paged.deinit();
+            self.allocator.destroy(self);
+        }
+
+        fn onSelection(context: ?*anyopaque, _: ?usize) void {
+            const self: *Self = @ptrCast(@alignCast(context orelse return));
+            self.focus.notifySelectionChanged();
+        }
+
+        fn onScroll(context: *anyopaque) void {
+            const self: *Self = @ptrCast(@alignCast(context));
+            self.focus.notifyScrollChanged();
+        }
+
+        fn runNavigation(context: *anyopaque, operation: Navigation) anyerror!void {
+            const self: *Self = @ptrCast(@alignCast(context));
+            var event = ui.KeyEvent{ .key = operation.key() };
+            _ = self.paged.widget().handleKey(&event);
+        }
+
+        fn selectionCount(context: *anyopaque) usize {
+            const self: *Self = @ptrCast(@alignCast(context));
+            return self.paged.widget().getSelection().len;
+        }
+
+        fn scrollBoundary(context: *anyopaque) ListScrollBoundary {
+            const self: *Self = @ptrCast(@alignCast(context));
+            const view = &self.paged.widget().view;
+            return scrollBoundaryFor(
+                view.scroll_top,
+                view.scrollHeight(),
+                view.viewport_height,
+            );
+        }
+
+        pub fn workbenchWidget(self: *Self) WorkbenchListWidget {
+            return .{
+                .context = self,
+                .focus = &self.focus,
+                .run = runNavigation,
+                .selection_count = selectionCount,
+                .multiple_selection_support = self.multiple_selection_support,
+                .selection_navigation = self.selection_navigation,
+                .scroll_boundary = scrollBoundary,
+            };
+        }
+
+        /// Registers this paged list with the workbench list service, like the
+        /// constructor body of upstream `WorkbenchPagedList`.
+        pub fn attachList(self: *Self, service: *ListService) !void {
+            if (self.service != null) return;
+            try service.register(self.workbenchWidget());
+            self.service = service;
+        }
+
+        pub fn domFocus(self: *Self) void {
+            self.paged.widget().setFocus(true);
+            self.focus.setFocused(true);
+        }
+
+        pub fn setDomFocus(self: *Self, focused: bool) void {
+            self.paged.widget().setFocus(focused);
+            self.focus.setFocused(focused);
+        }
+
+        pub fn updateOptions(self: *Self, options: list_paging.OptionsUpdate) !void {
+            try self.paged.updateOptions(options);
+            if (options.multiple_selection_support) |value| {
+                self.multiple_selection_support = value;
+                if (self.service) |service| {
+                    for (service.lists.items) |entry| {
+                        if (entry.widget.focus == &self.focus) entry.widget.multiple_selection_support = value;
+                    }
+                }
+            }
+        }
+    };
+}

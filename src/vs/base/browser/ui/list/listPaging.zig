@@ -21,6 +21,24 @@ const event = @import("../../../common/event.zig");
 
 pub const CancellationToken = cancellation.CancellationToken;
 
+/// Terminal subset of `IPagedListOptions<T>`. Browser-only list options such
+/// as shadows, row line height, mouse support and accessibility providers are
+/// intentionally absent.
+pub const Options = struct {
+    horizontal_scrolling: bool = false,
+    support_dynamic_heights: bool = false,
+    padding_bottom: f64 = 0,
+    user_selection: bool = false,
+    multiple_selection_support: bool = true,
+};
+
+/// Terminal subset of `IListOptionsUpdate`.
+pub const OptionsUpdate = struct {
+    padding_bottom: ?f64 = null,
+    horizontal_scrolling: ?bool = null,
+    multiple_selection_support: ?bool = null,
+};
+
 pub fn ResolveResult(comptime T: type) type {
     return union(enum) {
         element: T,
@@ -125,6 +143,16 @@ pub fn PagedList(comptime T: type) type {
             renderers: []const Renderer,
             model: Model,
         ) !*Self {
+            return initWithOptions(allocator, delegate, renderers, model, .{});
+        }
+
+        pub fn initWithOptions(
+            allocator: std.mem.Allocator,
+            delegate: list.VirtualDelegate,
+            renderers: []const Renderer,
+            model: Model,
+            options: Options,
+        ) !*Self {
             const self = try allocator.create(Self);
             var state_owned = false;
             errdefer if (!state_owned) allocator.destroy(self);
@@ -137,11 +165,17 @@ pub fn PagedList(comptime T: type) type {
 
             self.* = .{
                 .allocator = allocator,
-                .list = list_widget.ListWidget.init(allocator, delegate),
+                .list = try list_widget.ListWidget.initWithOptions(allocator, delegate, .{
+                    .horizontal_scrolling = options.horizontal_scrolling,
+                    .support_dynamic_heights = options.support_dynamic_heights,
+                    .padding_bottom = options.padding_bottom,
+                    .user_selection = options.user_selection,
+                }),
                 .renderers = states,
                 .index_elements = std.array_list.Managed(*IndexElement).init(allocator),
                 .templates = std.array_list.Managed(*Template).init(allocator),
             };
+            self.list.multiple_selection_support = options.multiple_selection_support;
             state_owned = true;
             errdefer self.deinit();
 
@@ -153,6 +187,16 @@ pub fn PagedList(comptime T: type) type {
             try self.list.view.setDomRenderers(dom_renderers);
             try self.setModel(model);
             return self;
+        }
+
+        pub fn updateOptions(self: *Self, options: OptionsUpdate) !void {
+            try self.list.updateOptions(.{
+                .padding_bottom = options.padding_bottom,
+                .horizontal_scrolling = options.horizontal_scrolling,
+            });
+            if (options.multiple_selection_support) |value| {
+                self.list.multiple_selection_support = value;
+            }
         }
 
         pub fn deinit(self: *Self) void {
