@@ -1006,6 +1006,9 @@ pub const Picker = struct {
             .clear_selection = clearListSelection,
             .has_focus = hasListFocus,
             .sticky_scroll_focused = stickyScrollFocused,
+            .focus_index = listFocusIndex,
+            .selection_indices = listSelectionIndices,
+            .set_selection_indices = setListSelectionIndices,
         });
     }
 
@@ -1024,6 +1027,41 @@ pub const Picker = struct {
             if (picker.isVisible()) return if (picker.selectedLabel() != null) 1 else 0;
         }
         return 0;
+    }
+
+    fn listFocusIndex(context: *anyopaque) ?usize {
+        const self: *Picker = @ptrCast(@alignCast(context));
+        if (self.file) |picker| {
+            if (picker.isVisible()) return picker.tree.tree.view.focusIndex();
+        }
+        if (self.outline) |picker| {
+            if (picker.isVisible()) return picker.tree.tree.view.focusIndex();
+        }
+        return null;
+    }
+
+    fn listSelectionIndices(context: *anyopaque) []const usize {
+        const self: *Picker = @ptrCast(@alignCast(context));
+        if (self.file) |picker| {
+            if (picker.isVisible()) return picker.tree.tree.view.widget.getSelection();
+        }
+        if (self.outline) |picker| {
+            if (picker.isVisible()) return picker.tree.tree.view.widget.getSelection();
+        }
+        return &.{};
+    }
+
+    fn setListSelectionIndices(context: *anyopaque, indices: []const usize) void {
+        const self: *Picker = @ptrCast(@alignCast(context));
+        if (self.file) |picker| {
+            if (picker.isVisible()) {
+                picker.tree.tree.view.setSelectionIndices(indices);
+                return;
+            }
+        }
+        if (self.outline) |picker| {
+            if (picker.isVisible()) picker.tree.tree.view.setSelectionIndices(indices);
+        }
     }
 
     fn onListSelection(context: ?*anyopaque, _: ?usize) void {

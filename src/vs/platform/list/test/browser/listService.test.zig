@@ -1190,3 +1190,117 @@ test "WorkbenchPagedList horizontalScrolling follows configuration unless explic
     try std.testing.expect(disabled_paged.paged.widget().view.scroll_by_page);
     try std.testing.expect(enabled_paged.paged.widget().view.scroll_by_page);
 }
+
+test "ListService navigate follows focus under selection navigation" {
+    const NavigationList = struct {
+        selection: [4]usize = .{ 0, 0, 0, 0 },
+        selection_len: usize = 0,
+        focus_index: ?usize = null,
+        focus: mod.ListFocus,
+
+        fn init(allocator: std.mem.Allocator) @This() {
+            return .{ .focus = mod.ListFocus.init(allocator) };
+        }
+        fn deinit(self: *@This()) void {
+            self.focus.deinit();
+        }
+        fn setSelection(self: *@This(), indices: []const usize) void {
+            self.selection_len = @min(indices.len, self.selection.len);
+            @memcpy(self.selection[0..self.selection_len], indices[0..self.selection_len]);
+        }
+        fn selectionIndices(context: *anyopaque) []const usize {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            return self.selection[0..self.selection_len];
+        }
+        fn setSelectionHook(context: *anyopaque, indices: []const usize) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.setSelection(indices);
+        }
+        fn focusIndex(context: *anyopaque) ?usize {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            return self.focus_index;
+        }
+        fn run(context: *anyopaque, operation: mod.Navigation) !void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            switch (operation) {
+                .focus_previous => {
+                    if (self.focus_index) |index| self.focus_index = index -| 1;
+                },
+                .focus_next => {
+                    if (self.focus_index) |index| self.focus_index = @min(index + 1, 3);
+                },
+                .focus_first, .focus_previous_page => self.focus_index = 0,
+                .focus_last, .focus_next_page => self.focus_index = 3,
+                else => {},
+            }
+        }
+    };
+
+    var service = mod.ListService.init(std.testing.allocator);
+    defer service.deinit();
+    var list = NavigationList.init(std.testing.allocator);
+    defer list.deinit();
+    try service.register(.{
+        .context = &list,
+        .focus = &list.focus,
+        .run = NavigationList.run,
+        .selection_navigation = true,
+        .focus_index = NavigationList.focusIndex,
+        .selection_indices = NavigationList.selectionIndices,
+        .set_selection_indices = NavigationList.setSelectionHook,
+    });
+    list.focus.setFocused(true);
+
+    list.setSelection(&.{0});
+    list.focus_index = 0;
+    try service.navigate(.focus_next);
+    try std.testing.expectEqual(@as(?usize, 1), list.focus_index);
+    try std.testing.expectEqualSlices(usize, &.{1}, NavigationList.selectionIndices(&list));
+
+    list.setSelection(&.{2});
+    list.focus_index = 2;
+    try service.navigate(.focus_previous);
+    try std.testing.expectEqual(@as(?usize, 1), list.focus_index);
+    try std.testing.expectEqualSlices(usize, &.{1}, NavigationList.selectionIndices(&list));
+
+    list.setSelection(&.{3});
+    list.focus_index = 3;
+    try service.navigate(.focus_first);
+    try std.testing.expectEqual(@as(?usize, 0), list.focus_index);
+    try std.testing.expectEqualSlices(usize, &.{0}, NavigationList.selectionIndices(&list));
+
+    list.setSelection(&.{0});
+    list.focus_index = 0;
+    try service.navigate(.focus_last);
+    try std.testing.expectEqual(@as(?usize, 3), list.focus_index);
+    try std.testing.expectEqualSlices(usize, &.{3}, NavigationList.selectionIndices(&list));
+
+    list.setSelection(&.{2});
+    list.focus_index = 2;
+    try service.navigate(.focus_previous_page);
+    try std.testing.expectEqual(@as(?usize, 0), list.focus_index);
+    try std.testing.expectEqualSlices(usize, &.{0}, NavigationList.selectionIndices(&list));
+
+    // Multi-selection and a selection that differs from the old focus keep
+    // their original rows while focus still moves.
+    list.setSelection(&.{ 0, 1 });
+    list.focus_index = 1;
+    try service.navigate(.focus_next);
+    try std.testing.expectEqual(@as(?usize, 2), list.focus_index);
+    try std.testing.expectEqualSlices(usize, &.{ 0, 1 }, NavigationList.selectionIndices(&list));
+
+    list.setSelection(&.{2});
+    list.focus_index = 0;
+    try service.navigate(.focus_next);
+    try std.testing.expectEqual(@as(?usize, 1), list.focus_index);
+    try std.testing.expectEqualSlices(usize, &.{2}, NavigationList.selectionIndices(&list));
+
+    // Disabled selection navigation runs the focus operation without the
+    // updateFocus selection follow.
+    service.lists.items[0].widget.selection_navigation = false;
+    list.setSelection(&.{0});
+    list.focus_index = 0;
+    try service.navigate(.focus_next);
+    try std.testing.expectEqual(@as(?usize, 1), list.focus_index);
+    try std.testing.expectEqualSlices(usize, &.{0}, NavigationList.selectionIndices(&list));
+}

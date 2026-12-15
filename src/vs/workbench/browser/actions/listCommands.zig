@@ -22,7 +22,23 @@ fn listAction(comptime id: []const u8, title: []const u8, comptime operation: li
             fn run(_: *anyopaque, accessor: ServicesAccessor) !void {
                 const service = try accessor.get(lists.list_service_id);
                 const widget = service.lastFocusedList() orelse return;
-                try widget.run(widget.context, operation);
+                const uses_update_focus = switch (operation) {
+                    .focus_previous,
+                    .focus_next,
+                    .focus_first,
+                    .focus_last,
+                    .focus_previous_page,
+                    .focus_next_page,
+                    .collapse,
+                    .expand,
+                    => true,
+                    .toggle_expand, .select => false,
+                };
+                if (uses_update_focus) {
+                    try service.navigate(operation);
+                } else {
+                    try widget.run(widget.context, operation);
+                }
             }
         }.run,
     };

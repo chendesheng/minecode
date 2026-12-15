@@ -445,12 +445,30 @@ pub const SearchView = struct {
             .clear_selection = clearListSelection,
             .has_focus = hasListFocus,
             .sticky_scroll_focused = stickyScrollFocused,
+            .focus_index = listFocusIndex,
+            .selection_indices = listSelectionIndices,
+            .set_selection_indices = setListSelectionIndices,
         });
     }
 
     fn listSelectionCount(context: *anyopaque) usize {
         const self: *SearchView = @ptrCast(@alignCast(context));
         return self.tree.tree.view.widget.getSelection().len;
+    }
+
+    fn listFocusIndex(context: *anyopaque) ?usize {
+        const self: *SearchView = @ptrCast(@alignCast(context));
+        return self.tree.tree.view.focusIndex();
+    }
+
+    fn listSelectionIndices(context: *anyopaque) []const usize {
+        const self: *SearchView = @ptrCast(@alignCast(context));
+        return self.tree.tree.view.widget.getSelection();
+    }
+
+    fn setListSelectionIndices(context: *anyopaque, indices: []const usize) void {
+        const self: *SearchView = @ptrCast(@alignCast(context));
+        self.tree.tree.view.setSelectionIndices(indices);
     }
 
     fn onListSelection(context: ?*anyopaque, _: ?usize) void {

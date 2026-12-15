@@ -882,6 +882,19 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             return self.selection_buffer.items;
         }
 
+        /// Terminal focus/selection snapshot for listSelectionNavigation's
+        /// `updateFocus`. The port tracks a single focus row.
+        pub fn focusIndex(self: *const AbstractTreeForModel(T, Model)) ?usize {
+            return self.focus_index;
+        }
+
+        /// Upstream `updateFocus` copies the new focus indices into selection.
+        /// Tree owners use the same index-based path as WorkbenchList.
+        pub fn setSelectionIndices(self: *AbstractTreeForModel(T, Model), indexes: []const usize) void {
+            self.widget.selectOnlyArray(indexes);
+            self.syncTraitsFromRendered();
+        }
+
         /// Port of `AbstractTree.setSelection(elements)`. Elements that are
         /// not in the rendered projection are ignored instead of throwing a
         /// model error, matching the terminal tree's forgiving lookups.

@@ -196,6 +196,12 @@ pub const WorkbenchListWidget = struct {
     has_focus: ?*const fn (context: *anyopaque) bool = null,
     /// Whether the tree's sticky-scroll widget currently owns the focus row.
     sticky_scroll_focused: ?*const fn (context: *anyopaque) bool = null,
+    /// Focus/selection snapshots for upstream `updateFocus`. Tree wrappers
+    /// expose their independent focus trait; owners without a focus separate
+    /// from selection leave these null and retain the previous navigation path.
+    focus_index: ?*const fn (context: *anyopaque) ?usize = null,
+    selection_indices: ?*const fn (context: *anyopaque) []const usize = null,
+    set_selection_indices: ?*const fn (context: *anyopaque, indices: []const usize) void = null,
     /// Upstream `WorkbenchListSupportsMultiSelectContextKey` mirrors the
     /// widget's `multipleSelectionSupport` option.
     multiple_selection_support: bool = true,
@@ -269,6 +275,7 @@ pub const IListService = struct {
     context: *anyopaque,
     last_focused_list: *const fn (*anyopaque) ?WorkbenchListWidget,
     clear_selection: *const fn (*anyopaque) void,
+    navigate_fn: *const fn (*anyopaque, Navigation) anyerror!void,
 
     pub fn lastFocusedList(self: IListService) ?WorkbenchListWidget {
         return self.last_focused_list(self.context);
@@ -276,6 +283,10 @@ pub const IListService = struct {
 
     pub fn clearSelection(self: IListService) void {
         self.clear_selection(self.context);
+    }
+
+    pub fn navigate(self: IListService, operation: Navigation) !void {
+        return self.navigate_fn(self.context, operation);
     }
 };
 
@@ -347,6 +358,7 @@ pub const ListService = struct {
             .context = self,
             .last_focused_list = lastFocusedListContext,
             .clear_selection = clearSelectionContext,
+            .navigate_fn = navigateContext,
         };
     }
 
@@ -453,6 +465,72 @@ pub const ListService = struct {
     fn clearSelectionContext(context: *anyopaque) void {
         const self: *ListService = @ptrCast(@alignCast(context));
         self.clearSelection();
+    }
+
+    fn navigateContext(context: *anyopaque, operation: Navigation) anyerror!void {
+        const self: *ListService = @ptrCast(@alignCast(context));
+        try self.navigate(operation);
+    }
+
+    /// Port of `navigate` / `updateFocus` from listCommands.ts. Running the
+    /// operation still goes through the existing owner key handler. When
+    /// selection navigation is enabled, snapshot the independent focus and
+    /// selection traits and reproduce updateFocus after it completes.
+    pub fn navigate(self: *ListService, operation: Navigation) !void {
+        const widget = self.lastFocusedList() orelse return;
+        if (!widget.selection_navigation or widget.focus_index == null or
+            widget.selection_indices == null or widget.set_selection_indices == null)
+        {
+            try widget.run(widget.context, operation);
+            return;
+        }
+
+        const old_focus = widget.focus_index.?(widget.context);
+        const old_selection = try self.allocator.dupe(usize, widget.selection_indices.?(widget.context));
+        defer self.allocator.free(old_selection);
+
+        // The terminal tree handlers navigate from the selection row. Upstream
+        // focusNext/Previous/Page and collapse/expand operate on the focus
+        // trait. Temporarily align selection to the old focus so focus moves
+        // from the right row; updateFocus below restores the selection
+        // snapshot unless the old selection equaled that focus.
+        var focus_unit = [_]usize{0};
+        const old_focus_indices: []const usize = if (old_focus) |index| blk: {
+            focus_unit[0] = index;
+            break :blk focus_unit[0..1];
+        } else &.{};
+        if (!std.mem.eql(usize, old_selection, old_focus_indices)) {
+            widget.set_selection_indices.?(widget.context, old_focus_indices);
+        }
+
+        try widget.run(widget.context, operation);
+
+        const new_focus = widget.focus_index.?(widget.context);
+        const focus_equals_selection = switch (old_selection.len) {
+            0 => old_focus == null,
+            1 => old_focus != null and old_focus.? == old_selection[0],
+            else => false,
+        };
+        if (old_selection.len > 1 or !focus_equals_selection or
+            (old_focus == null and new_focus == null) or
+            (old_focus != null and new_focus != null and old_focus.? == new_focus.?))
+        {
+            // The terminal tree handlers currently navigate through the
+            // selection API. Restore the snapshot when upstream updateFocus
+            // would not copy the new focus into the selection.
+            const current = widget.selection_indices.?(widget.context);
+            if (!std.mem.eql(usize, current, old_selection)) {
+                widget.set_selection_indices.?(widget.context, old_selection);
+            }
+            return;
+        }
+
+        if (new_focus) |index| {
+            const one = [_]usize{index};
+            widget.set_selection_indices.?(widget.context, &one);
+        } else {
+            widget.set_selection_indices.?(widget.context, &.{});
+        }
     }
 
     pub fn lastFocusedList(self: *const ListService) ?WorkbenchListWidget {
