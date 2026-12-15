@@ -317,10 +317,12 @@ comptime {
 comptime {
     _ = @import("./vs/workbench/contrib/markers/browser/markersModel.zig");
     _ = @import("./vs/workbench/contrib/markers/browser/markersFilterOptions.zig");
+    _ = @import("./vs/workbench/contrib/markers/browser/markersTable.zig");
     _ = @import("./vs/workbench/contrib/markers/browser/markersView.zig");
     _ = @import("./vs/workbench/contrib/markers/browser/markersStatusBar.zig");
     _ = @import("./vs/workbench/contrib/markers/test/browser/markersModel.test.zig");
     _ = @import("./vs/workbench/contrib/markers/test/browser/markersFilterOptions.test.zig");
+    _ = @import("./vs/workbench/contrib/markers/test/browser/markersTable.test.zig");
     _ = @import("./vs/workbench/contrib/markers/test/browser/markersView.test.zig");
     _ = @import("./vs/workbench/contrib/markers/test/browser/markersStatusBar.test.zig");
     _ = @import("./vs/workbench/test/browser/codeeditor.test.zig");
