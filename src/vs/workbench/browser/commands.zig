@@ -151,6 +151,12 @@ pub const CommandRegistry = struct {
         if (removed.value.palette_registration) |registration| registration.dispose();
     }
 
+    /// Language-provider command execution host backed directly by this
+    /// registry, instead of a terminal-window callback.
+    pub fn commandHost(self: *CommandRegistry) @import("../../editor/common/languages.zig").CommandHost {
+        return .{ .context = self, .execute = executeHostCommand };
+    }
+
     pub fn get(self: *const CommandRegistry, id: []const u8) ?platform_commands.Command {
         return self.platform.get(id);
     }
@@ -321,4 +327,12 @@ test "extension commands use registry metadata and live palette preconditions" {
     defer allocator.free(picks);
     try std.testing.expectEqual(@as(usize, 1), picks.len);
     try std.testing.expectEqualStrings("Second", picks[0].label);
+}
+
+fn executeHostCommand(context: *anyopaque, command: @import("../../editor/common/languages.zig").Command) anyerror!void {
+    const self: *CommandRegistry = @ptrCast(@alignCast(context));
+    const registered = self.get(command.id) orelse return error.CommandNotFound;
+    if (command.arguments) |args| {
+        try registered.executeWithArgument(@import("../../platform/commands/common/commands.zig").CommandArgument.from(std.json.Value, &args));
+    } else try registered.execute();
 }

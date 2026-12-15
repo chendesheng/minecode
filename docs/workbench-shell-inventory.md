@@ -6,7 +6,7 @@ Generated from the current working tree for the removal plan. Line counts are di
 | --- | ---: | ---: | ---: | ---: |
 | `src/tui/app.zig` | 1134 | 6 | 8 | 22 |
 | `src/tui/workbench.zig` | 1569 | 68 | 20 | 24 |
-| `src/tui/workbenchWindow.zig` | 7208 | 77 | 379 | 272 |
+| `src/tui/workbenchWindow.zig` | 7196 | 77 | 378 | 272 |
 | `src/tui/workbenchServices.zig` | 401 | 8 | 0 | 0 |
 
 ## Direct importers (production and tests)

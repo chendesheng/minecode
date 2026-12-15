@@ -1779,7 +1779,7 @@ pub const TerminalWorkbench = struct {
         _ = try self.services.set(context_key_mod.context_key_service_id, &self.core.context_keys);
         _ = try self.services.set(@import("../vs/platform/keybinding/common/keybinding.zig").command_labels_id, &self.keybinding_labels);
         _ = try self.services.set(@import("../vs/editor/contrib/inlayHints/browser/inlayHintsController.zig").label_menu_id, &self.inlay_menu);
-        self.provider_command_api = self.providerCommandHost();
+        self.provider_command_api = self.commands.commandHost();
         _ = try self.services.set(@import("../vs/editor/common/languages.zig").provider_command_host_id, &self.provider_command_api);
         _ = try self.services.set(@import("../vs/editor/browser/services/bulkEditService.zig").bulk_edit_service_id, &self.bulk_edit_api);
         _ = try self.services.set(@import("../vs/editor/common/services/modelService.zig").model_service_id, &self.model_service_api);
@@ -4180,18 +4180,6 @@ pub const TerminalWorkbench = struct {
         });
     }
 
-    fn providerCommandHost(self: *TerminalWorkbench) @import("../vs/editor/common/languages.zig").CommandHost {
-        return .{ .context = self, .execute = struct {
-            fn execute(context: *anyopaque, command: @import("../vs/editor/common/languages.zig").Command) !void {
-                const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                const registered = host.commands.get(command.id) orelse return error.CommandNotFound;
-                if (command.arguments) |args| {
-                    try registered.executeWithArgument(@import("../vs/platform/commands/common/commands.zig").CommandArgument.from(std.json.Value, &args));
-                } else try registered.execute();
-            }
-        }.execute };
-    }
-
     fn inlayHintMenu(
         context: *anyopaque,
         _: *@import("../vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor,
@@ -4216,7 +4204,7 @@ pub const TerminalWorkbench = struct {
         const menu = ContextMenu.init(self.allocator, Context{
             .allocator = self.allocator,
             .opener = (editor_service_mod.EditorOpening.OpenerAdapter{ .opening = &self.editor_opening }).interface(),
-            .commands = self.providerCommandHost(),
+            .commands = self.commands.commandHost(),
             .workbench = self,
             .label = .{ .label = "" },
         }, struct {
@@ -4434,7 +4422,7 @@ pub const TerminalWorkbench = struct {
     }
 
     fn attachLanguageContributionServices(self: *TerminalWorkbench, tab: *Tab) void {
-        tab.attachStickyMenuServices(.{ .menu = self.context_menu_api, .commands = self.providerCommandHost() });
+        tab.attachStickyMenuServices(.{ .menu = self.context_menu_api, .commands = self.commands.commandHost() });
         tab.attachStickyDefinitionHost(.{ .context = self, .go = stickyGoToDefinition, .has = stickyHasDefinition });
     }
 
@@ -6884,7 +6872,7 @@ fn executeStatusbarCommand(context: *anyopaque, command: statusbar_types.Statusb
 fn runStatusbarCommand(self: *TerminalWorkbench, command: statusbar_types.StatusbarCommand) !void {
     if (statusbar_types.isTooltipCommand(command)) return;
     if (command.json_arguments) |arguments| {
-        const host = self.providerCommandHost();
+        const host = self.commands.commandHost();
         return host.execute(host.context, .{ .id = command.id, .arguments = arguments });
     }
     _ = try self.commands.platform.execute(command.id);

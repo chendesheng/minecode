@@ -328,7 +328,9 @@ store, view mode, filter state and filter history) moved to
 `markersViewState.State` in the same owner directory. Sidebar view-state
 storage moved from the terminal window into the views-layer
 `sidebarViewState.State`, and the sticky-scroll definition lookup cache moved
-to `stickyDefinition.Cache` in the sticky-scroll contribution.
+to `stickyDefinition.Cache` in the sticky-scroll contribution. The language
+provider command host is now built by `CommandRegistry.commandHost` instead of
+a terminal-window callback adapter.
 
 ### Phase 5 — Remove centralized frame preparation
 
