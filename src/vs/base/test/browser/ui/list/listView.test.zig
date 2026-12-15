@@ -521,6 +521,111 @@ fn behaviorDisposeTemplate(context: *anyopaque, template: *anyopaque) void {
     self.allocator.destroy(behavior);
 }
 
+const BatchingHeightRead = struct {
+    rendered_rows: usize,
+    unconstrained_rows: usize,
+};
+
+const BatchingTemplate = struct {
+    content: *ui.Node,
+    row: *ui.Node,
+};
+
+const BatchingRenderContext = struct {
+    allocator: std.mem.Allocator,
+    rows: std.array_list.Managed(*ui.Node),
+    height_reads: std.array_list.Managed(BatchingHeightRead),
+    published: [10]?f64 = @splat(null),
+    render_counts: [10]usize = @splat(0),
+    disposed_elements: usize = 0,
+
+    fn init(allocator: std.mem.Allocator) BatchingRenderContext {
+        return .{
+            .allocator = allocator,
+            .rows = std.array_list.Managed(*ui.Node).init(allocator),
+            .height_reads = std.array_list.Managed(BatchingHeightRead).init(allocator),
+        };
+    }
+
+    fn deinit(self: *BatchingRenderContext) void {
+        self.rows.deinit();
+        self.height_reads.deinit();
+    }
+
+    fn renderer(self: *BatchingRenderContext) list.DomRenderer {
+        return .{
+            .context = @ptrCast(self),
+            .render_template = batchingTemplate,
+            .render_element = batchingRenderElement,
+            .dispose_element = batchingDisposeElement,
+            .dispose_template = batchingDisposeTemplate,
+        };
+    }
+};
+
+fn batchingGetHeight25(_: *anyopaque, _: list.Element) f64 {
+    return 25;
+}
+
+fn batchingPublishHeight(context: *anyopaque, element: list.Element, height: f64) void {
+    const self: *BatchingRenderContext = @ptrCast(@alignCast(context));
+    const item: *const AnchorItem = @ptrCast(@alignCast(element));
+    if (item.id < self.published.len) self.published[item.id] = height;
+}
+
+fn batchingTemplate(context: *anyopaque, container: *ui.Node) anyerror!*anyopaque {
+    const self: *BatchingRenderContext = @ptrCast(@alignCast(context));
+    const template = try self.allocator.create(BatchingTemplate);
+    errdefer self.allocator.destroy(template);
+    const content = try container.ownerDocument().createElement(.div);
+    _ = try container.appendChild(content);
+    template.* = .{ .content = content, .row = container };
+    try self.rows.append(container);
+    return @ptrCast(template);
+}
+
+fn batchingRenderElement(
+    context: *anyopaque,
+    element: list.Element,
+    _: usize,
+    template: *anyopaque,
+    _: list.DomRowDetails,
+) anyerror!void {
+    const self: *BatchingRenderContext = @ptrCast(@alignCast(context));
+    const item: *const AnchorItem = @ptrCast(@alignCast(element));
+    const batching: *BatchingTemplate = @ptrCast(@alignCast(template));
+    try batching.row.setAttribute("data-test-height", "true");
+    var style = batching.content.style();
+    style.height = .{ .cells = @floatCast(item.height) };
+    try batching.content.setStyle(style);
+    if (item.id < self.render_counts.len) self.render_counts[item.id] += 1;
+}
+
+fn batchingDisposeElement(context: *anyopaque, _: list.Element, _: usize, _: *anyopaque) void {
+    const self: *BatchingRenderContext = @ptrCast(@alignCast(context));
+    self.disposed_elements += 1;
+}
+
+fn batchingDisposeTemplate(context: *anyopaque, template: *anyopaque) void {
+    const self: *BatchingRenderContext = @ptrCast(@alignCast(context));
+    const batching: *BatchingTemplate = @ptrCast(@alignCast(template));
+    self.allocator.destroy(batching);
+}
+
+fn batchingHeightReadObserver(context: *anyopaque) void {
+    const self: *BatchingRenderContext = @ptrCast(@alignCast(context));
+    var rendered_rows: usize = 0;
+    var unconstrained_rows: usize = 0;
+    for (self.rows.items) |row| {
+        if (row.getAttribute("data-test-height") != null) rendered_rows += 1;
+        if (row.style().height == null) unconstrained_rows += 1;
+    }
+    self.height_reads.append(.{
+        .rendered_rows = rendered_rows,
+        .unconstrained_rows = unconstrained_rows,
+    }) catch {};
+}
+
 fn expectAnchorSnapshot(
     context: *AnchorRenderContext,
     view: *ListView,
@@ -1417,6 +1522,71 @@ test "ListView: reuses a bounded row pool while measuring appended rows" {
     view.deinit();
     view_open = false;
     try testing.expectEqual(@as(usize, 0), render_context.live_templates);
+}
+
+test "ListView: batches dynamic height measurements" {
+    const allocator = testing.allocator;
+    var context = BatchingRenderContext.init(allocator);
+    defer context.deinit();
+    var view = ListView.init(allocator, .{
+        .context = @ptrCast(&context),
+        .get_height = batchingGetHeight25,
+        .get_template_id = anchorTemplateId,
+        .has_dynamic_height = alwaysDynamicHeight,
+        .set_dynamic_height = batchingPublishHeight,
+    });
+    view.support_dynamic_heights = true;
+    view.setDomRenderer(context.renderer());
+    view.dynamic_height_read_observer = .{
+        .context = @ptrCast(&context),
+        .callback = batchingHeightReadObserver,
+    };
+
+    var items: [10]AnchorItem = undefined;
+    for (&items, 0..) |*item, i| item.* = .{ .id = i, .height = 5 };
+    var refs: [items.len]list.Element = undefined;
+    for (&items, &refs) |*item, *ref| ref.* = @ptrCast(item);
+
+    var fixture: WindowFixture = undefined;
+    try fixture.init(allocator, 20, 100);
+    defer fixture.deinit();
+    defer view.deinit();
+    try fixture.paint(&view, ui.Rect.fromFloats(0, 0, 20, 100));
+    try view.splice(0, 0, &refs);
+    try fixture.paint(&view, ui.Rect.fromFloats(0, 0, 20, 100));
+
+    const expected_reads = [_]BatchingHeightRead{
+        .{ .rendered_rows = 4, .unconstrained_rows = 4 },
+        .{ .rendered_rows = 4, .unconstrained_rows = 4 },
+        .{ .rendered_rows = 4, .unconstrained_rows = 4 },
+        .{ .rendered_rows = 4, .unconstrained_rows = 4 },
+        .{ .rendered_rows = 8, .unconstrained_rows = 8 },
+        .{ .rendered_rows = 8, .unconstrained_rows = 8 },
+        .{ .rendered_rows = 8, .unconstrained_rows = 8 },
+        .{ .rendered_rows = 8, .unconstrained_rows = 8 },
+        .{ .rendered_rows = 10, .unconstrained_rows = 10 },
+        .{ .rendered_rows = 10, .unconstrained_rows = 10 },
+    };
+    try testing.expectEqual(expected_reads.len, context.height_reads.items.len);
+    for (expected_reads, context.height_reads.items) |expected, actual| {
+        try testing.expectEqual(expected.rendered_rows, actual.rendered_rows);
+        try testing.expectEqual(expected.unconstrained_rows, actual.unconstrained_rows);
+    }
+    for (&context.published) |published| {
+        try testing.expectEqual(@as(?f64, 5), published);
+    }
+    for (context.render_counts) |count| {
+        try testing.expectEqual(@as(usize, 1), count);
+    }
+    try testing.expectEqual(@as(usize, 10), view.domRowCount());
+    for (0..10) |index| {
+        var rendered = false;
+        for (view.dom_host.?.rows.items) |row| {
+            if (row.index == index) rendered = true;
+        }
+        try testing.expect(rendered);
+    }
+    try testing.expectEqual(@as(usize, 0), context.disposed_elements);
 }
 
 test "ListView: does not render an existing row again when the estimated render range changes" {

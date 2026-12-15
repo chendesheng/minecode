@@ -94,6 +94,14 @@ pub const OptionsUpdate = struct {
     horizontal_scrolling: ?bool = null,
 };
 
+/// Invoked immediately before each dynamic-height read, letting tests observe
+/// the same per-read state as a browser `offsetHeight` getter without adding
+/// a production rendering dependency.
+pub const DynamicHeightReadObserver = struct {
+    context: *anyopaque,
+    callback: *const fn (context: *anyopaque) void,
+};
+
 /// Terminal subset of upstream `IListViewOptions<T>` relevant to this slice.
 pub const Options = struct {
     horizontal_scrolling: bool = false,
@@ -137,6 +145,7 @@ pub const ListView = struct {
     /// `rerender`.
     last_render_rect: ?ui.Rect = null,
     last_render_background: ?ui.Color = null,
+    dynamic_height_read_observer: ?DynamicHeightReadObserver = null,
     /// Compatibility cache for the first selected row. Secondary-selection
     /// arrays are authoritative when populated.
     selected: ?usize = null,
@@ -936,6 +945,7 @@ pub const ListView = struct {
         defer previous_rows.deinit();
         const row_selection = self.rowSelection();
         try self.updateDomPlacements(height);
+        var first_host_render = true;
         while (true) {
             previous_rows.clearRetainingCapacity();
             if (self.horizontal_scrolling) {
@@ -945,7 +955,17 @@ pub const ListView = struct {
                     .node = row.node,
                 });
             }
-            try host.render(self.scrollHeight(), ui.cell.snap(self.scroll_top), self.dom_placements.items, row_selection);
+            if (first_host_render) {
+                try host.render(self.scrollHeight(), ui.cell.snap(self.scroll_top), self.dom_placements.items, row_selection);
+                first_host_render = false;
+            } else {
+                try host.renderPreservingExistingRows(
+                    self.scrollHeight(),
+                    ui.cell.snap(self.scroll_top),
+                    self.dom_placements.items,
+                    row_selection,
+                );
+            }
             for (host.rows.items) |row| try setRowIndex(row.node, row.index);
             var geometry_changed = false;
             var width_changed = false;
@@ -1118,6 +1138,7 @@ pub const ListView = struct {
         active.rendered = true;
         try active.renderer.render_element(active.renderer.context, element, index, active.template, .{});
         try window.ensureLayout();
+        if (self.dynamic_height_read_observer) |observer| observer.callback(observer.context);
         return active.node.boundingRect().h.toFloat();
     }
 
@@ -1145,6 +1166,7 @@ pub const ListView = struct {
             style.height = null;
             try node.setStyle(style);
             try window.ensureLayout();
+            if (self.dynamic_height_read_observer) |observer| observer.callback(observer.context);
             measured = node.boundingRect().h.toFloat();
             var restore = node.style();
             restore.height = .{ .cells = @floatCast(measured) };
@@ -1380,19 +1402,23 @@ pub const ListView = struct {
                 defer heights.deinit();
                 try heights.ensureTotalCapacity(measurements.items.len);
                 for (measurements.items) |measurement| {
+                    if (self.dynamic_height_read_observer) |observer| observer.callback(observer.context);
                     heights.appendAssumeCapacity(measurement.node.boundingRect().h.toFloat());
                 }
                 for (measurements.items, heights.items) |measurement, measured| {
-                    var style = measurement.node.style();
-                    style.height = .{ .cells = @floatCast(measured) };
-                    try measurement.node.setStyle(style);
+                    const size_changed = measured != measurement.previous_size;
+                    if (!size_changed) {
+                        var style = measurement.node.style();
+                        style.height = .{ .cells = @floatCast(measured) };
+                        try measurement.node.setStyle(style);
+                    }
                     if (measurement.index >= self.items.items.len or
                         self.items.items[measurement.index].element != measurement.element) continue;
                     self.items.items[measurement.index].last_dynamic_height_width = self.render_width;
                     if (measured > 0) self.delegate.setDynamicHeight(measurement.element, measured);
                     if (measurement.index >= self.items.items.len or
                         self.items.items[measurement.index].element != measurement.element) continue;
-                    if (measured != measurement.previous_size) {
+                    if (size_changed) {
                         try self.range_map.splice(measurement.index, 1, &.{.{ .size = measured }});
                         did_change = true;
                     }
