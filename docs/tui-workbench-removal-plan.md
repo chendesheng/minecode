@@ -325,7 +325,9 @@ completion state moved from `TerminalWorkbench` to the markers-owned
 supplies only the narrow service bundle and view pointer; marker view
 selection drives the controller directly. Problems view persistence (memento
 store, view mode, filter state and filter history) moved to
-`markersViewState.State` in the same owner directory.
+`markersViewState.State` in the same owner directory. Sidebar view-state
+storage moved from the terminal window into the views-layer
+`sidebarViewState.State`.
 
 ### Phase 5 — Remove centralized frame preparation
 

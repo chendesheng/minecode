@@ -233,6 +233,7 @@ const scm_view_mod = @import("../vs/workbench/contrib/scm/browser/scmViewPane.zi
 const scm_history_view_mod = @import("../vs/workbench/contrib/scm/browser/scmHistoryViewPane.zig");
 const scm_common_history = @import("../vs/workbench/contrib/scm/common/history.zig");
 const view_container_model_mod = @import("../vs/workbench/services/views/common/viewContainerModel.zig");
+const sidebar_view_state_mod = @import("../vs/workbench/browser/parts/views/sidebarViewState.zig");
 const view_pane_container_mod = @import("../vs/workbench/browser/parts/views/viewPaneContainer.zig");
 const storage_mod = @import("../vs/platform/storage/common/storage.zig");
 const secrets_mod = @import("../vs/platform/secrets/common/secrets.zig");
@@ -453,7 +454,7 @@ pub const TerminalWorkbench = struct {
     user_settings_paths: []const []const u8,
     history: HistoryService,
     files_configuration: @import("../vs/workbench/services/filesConfiguration/common/filesConfigurationService.zig").FilesConfigurationService,
-    view_state_storage: ?view_container_model_mod.ViewDescriptorsState = null,
+    sidebar_view_state: sidebar_view_state_mod.State,
     commands: CommandRegistry,
     /// Editor-owned default keybindings (core commands, contribution
     /// shortcuts and clip chords). The editor host resolves them after focused
@@ -688,7 +689,7 @@ pub const TerminalWorkbench = struct {
         self.problems_view = null;
         self.bulk_edit_preview = null;
         self.marker_listener = null;
-        self.view_state_storage = null;
+        self.sidebar_view_state = .{ .allocator = allocator, .io = io };
         self.tab_focus = .init(allocator);
         errdefer self.tab_focus.deinit();
         self.theme_service = null;
@@ -2232,7 +2233,7 @@ pub const TerminalWorkbench = struct {
     }
 
     fn initQuickAccess(self: *TerminalWorkbench) !void {
-        self.view_state_storage = null;
+        self.sidebar_view_state = .{ .allocator = self.allocator, .io = self.io };
         self.history = HistoryService.init(self.allocator);
         errdefer self.history.deinit();
         self.history.setExcludeProvider(.{ .context = self, .get = historyGetExcludes });
@@ -2566,8 +2567,7 @@ pub const TerminalWorkbench = struct {
             self.workbench_context.deinit();
         }
         self.saveSidebarViewStates() catch {};
-        if (self.view_state_storage) |state| state.deinit();
-        self.view_state_storage = null;
+        self.sidebar_view_state.deinit();
         self.editor_drop_target.deinit();
         self.cancelAsyncJobs();
         textmate_feature_mod.detachAsyncLoader();
@@ -2876,7 +2876,7 @@ pub const TerminalWorkbench = struct {
         self.syncMarkdownWorkspaceFolders();
         self.multi_diff_opening.setMultiDiffWorkspace(self.workspace);
         self.search_window.setWorkspace(self.workspace);
-        if (self.view_state_storage != null) {
+        if (self.sidebar_view_state.storage != null) {
             try self.view_descriptor_service.resetRegisteredModels();
             try self.restoreSidebarViewStates();
         }
@@ -4879,20 +4879,25 @@ pub const TerminalWorkbench = struct {
     }
 
     pub fn setSidebarViewStorage(self: *TerminalWorkbench, user_data_dir: []const u8) !void {
-        const state = try view_container_model_mod.ViewDescriptorsState.init(self.allocator, self.io, user_data_dir);
-        if (self.view_state_storage) |old| old.deinit();
-        self.view_state_storage = state;
-        try self.restoreSidebarViewStates();
+        try self.sidebar_view_state.setUserDataDir(
+            user_data_dir,
+            self.workspace.getWorkspace().folders.items,
+            &.{ self.explorer_view_model, self.scm.view_model },
+        );
     }
 
     fn restoreSidebarViewStates(self: *TerminalWorkbench) !void {
-        const state = self.view_state_storage orelse return;
-        try state.restore(self.workspace.getWorkspace().folders.items, &.{ self.explorer_view_model, self.scm.view_model });
+        try self.sidebar_view_state.restore(
+            self.workspace.getWorkspace().folders.items,
+            &.{ self.explorer_view_model, self.scm.view_model },
+        );
     }
 
     fn saveSidebarViewStates(self: *TerminalWorkbench) !void {
-        const state = self.view_state_storage orelse return;
-        try state.save(self.workspace.getWorkspace().folders.items, &.{ self.explorer_view_model, self.scm.view_model });
+        try self.sidebar_view_state.save(
+            self.workspace.getWorkspace().folders.items,
+            &.{ self.explorer_view_model, self.scm.view_model },
+        );
     }
 
     /// Snapshots the active editor's pane selection into the ported editor
