@@ -3401,6 +3401,11 @@ pub const TerminalWorkbench = struct {
         view.setSeverityFilters(show_errors, show_warnings, show_infos) catch {};
         view.setExcludedFilesFilter(use_files_exclude) catch {};
         view.setActiveFileFilter(active_file) catch {};
+        if (scoped.get("filterHistory")) |value| if (value == .array) {
+            for (value.array.items) |item| if (item == .string) {
+                view.addFilterHistory(item.string) catch {};
+            };
+        };
     }
 
     fn saveMarkersViewState(self: *TerminalWorkbench) void {
@@ -3414,6 +3419,9 @@ pub const TerminalWorkbench = struct {
         scoped.put("showInfos", .{ .bool = view.show_infos }) catch return;
         scoped.put("activeFile", .{ .bool = view.active_file }) catch return;
         scoped.put("useFilesExclude", .{ .bool = view.excluded_files }) catch return;
+        var history = std.json.Array.init(scoped.arena.allocator());
+        for (view.filter_history.items) |item| history.append(.{ .string = item }) catch return;
+        scoped.put("filterHistory", .{ .array = history }) catch return;
         memento.saveMemento() catch {};
     }
 

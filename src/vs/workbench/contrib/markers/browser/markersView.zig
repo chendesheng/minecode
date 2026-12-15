@@ -118,6 +118,8 @@ pub const MarkersView = struct {
     table: ?*table_mod.MarkersTable = null,
     table_dirty: bool = true,
     filter_text: []u8 = &.{},
+    filter_history: std.array_list.Managed([]u8),
+    filter_history_index: ?usize = null,
     filter_editing: bool = false,
     show_errors: bool = true,
     show_warnings: bool = true,
@@ -318,18 +320,66 @@ pub const MarkersView = struct {
 
     pub fn focusFilter(self: *MarkersView) void {
         if (self.filter_editing) return;
+        self.filter_history_index = null;
         self.filter_editing = true;
         self.notifyChanged();
     }
 
     pub fn focusProblemsFromFilter(self: *MarkersView) void {
         if (!self.filter_editing) return;
+        self.addFilterHistory(self.filter_text) catch {};
+        self.filter_history_index = null;
         self.filter_editing = false;
         self.notifyChanged();
     }
 
     pub fn clearFilterText(self: *MarkersView) !void {
+        self.filter_history_index = null;
         try self.setFilter("");
+    }
+
+    pub fn addFilterHistory(self: *MarkersView, text: []const u8) !void {
+        if (text.len == 0) return;
+        const copy = try self.allocator.dupe(u8, text);
+        errdefer self.allocator.free(copy);
+        var index: usize = 0;
+        while (index < self.filter_history.items.len) {
+            if (std.mem.eql(u8, self.filter_history.items[index], text)) {
+                const removed = self.filter_history.orderedRemove(index);
+                self.allocator.free(removed);
+            } else {
+                index += 1;
+            }
+        }
+        try self.filter_history.append(copy);
+        while (self.filter_history.items.len > 100) {
+            const removed = self.filter_history.orderedRemove(0);
+            self.allocator.free(removed);
+        }
+    }
+
+    fn navigateFilterHistory(self: *MarkersView, delta: isize) !void {
+        if (self.filter_history.items.len == 0) return;
+        if (delta < 0) {
+            if (self.filter_history_index) |index| {
+                self.filter_history_index = if (index > 0) index - 1 else 0;
+            } else if (self.filter_text.len > 0) {
+                try self.addFilterHistory(self.filter_text);
+                if (self.filter_history.items.len < 2) return;
+                self.filter_history_index = self.filter_history.items.len - 2;
+            } else {
+                self.filter_history_index = self.filter_history.items.len - 1;
+            }
+            if (self.filter_history_index) |index| try self.setFilter(self.filter_history.items[index]);
+        } else if (self.filter_history_index) |index| {
+            if (index + 1 < self.filter_history.items.len) {
+                self.filter_history_index = index + 1;
+                try self.setFilter(self.filter_history.items[index + 1]);
+            } else {
+                self.filter_history_index = null;
+                try self.setFilter("");
+            }
+        }
     }
 
     /// Terminal input for the Problems filter. Text is applied immediately to
@@ -338,19 +388,33 @@ pub const MarkersView = struct {
     pub fn filterInputKey(self: *MarkersView, event: *const ui.KeyEvent) !bool {
         if (!self.filter_editing) return false;
         switch (event.key) {
+            .up => {
+                if (event.mods.ctrl or event.mods.alt) return false;
+                try self.navigateFilterHistory(-1);
+                return true;
+            },
+            .down => {
+                if (event.mods.ctrl or event.mods.alt) return false;
+                try self.navigateFilterHistory(1);
+                return true;
+            },
             .escape => {
+                self.filter_history_index = null;
                 try self.setFilter("");
                 self.filter_editing = false;
                 self.notifyChanged();
                 return true;
             },
             .enter => {
+                try self.addFilterHistory(self.filter_text);
+                self.filter_history_index = null;
                 self.filter_editing = false;
                 self.notifyChanged();
                 return true;
             },
             .backspace => {
                 if (self.filter_text.len == 0) return true;
+                self.filter_history_index = null;
                 var index = self.filter_text.len - 1;
                 while (index > 0 and (self.filter_text[index] & 0xC0) == 0x80) index -= 1;
                 try self.setFilter(self.filter_text[0..index]);
@@ -358,6 +422,7 @@ pub const MarkersView = struct {
             },
             .char => |codepoint| {
                 if (event.mods.ctrl or event.mods.alt) return false;
+                self.filter_history_index = null;
                 var encoded: [4]u8 = undefined;
                 const len = std.unicode.utf8Encode(codepoint, &encoded) catch return true;
                 var buffer: [512]u8 = undefined;
@@ -369,6 +434,7 @@ pub const MarkersView = struct {
             },
             .text => |text| {
                 if (event.mods.ctrl or event.mods.alt) return false;
+                self.filter_history_index = null;
                 var buffer: [512]u8 = undefined;
                 if (self.filter_text.len + text.len > buffer.len) return true;
                 @memcpy(buffer[0..self.filter_text.len], self.filter_text);
@@ -388,6 +454,7 @@ pub const MarkersView = struct {
             .rows = std.array_list.Managed(Row).init(allocator),
             .marker_rows = std.array_list.Managed(MarkerRow).init(allocator),
             .dom_placements = std.array_list.Managed(ui.RowPlacement).init(allocator),
+            .filter_history = std.array_list.Managed([]u8).init(allocator),
             .on_did_change = Emitter(void).init(allocator),
         };
     }
@@ -501,6 +568,8 @@ pub const MarkersView = struct {
         self.table = null;
         if (self.filter_text.len > 0) self.allocator.free(self.filter_text);
         self.filter_text = &.{};
+        for (self.filter_history.items) |entry| self.allocator.free(entry);
+        self.filter_history.deinit();
         if (self.active_file_path) |path| self.allocator.free(path);
         self.active_file_path = null;
         if (self.row_host) |*host| {

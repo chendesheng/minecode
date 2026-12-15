@@ -3199,6 +3199,26 @@ test "Workbench: Problems table mode renders rows and follows filter and tree sw
     try std.testing.expectEqualStrings("external", view.markerRows()[0].marker.message);
     try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_TOGGLE_EXCLUDED_FILES_ACTION_ID);
     try std.testing.expectEqual(@as(usize, 3), view.markerCount());
+
+    try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_FOCUS_FILTER);
+    try std.testing.expect(try terminal_workbench.handlePanelKey(workbench, &.{ .key = .{ .text = "boom" } }));
+    try std.testing.expect(try terminal_workbench.handlePanelKey(workbench, &.{ .key = .enter }));
+    try std.testing.expectEqual(@as(usize, 2), view.filter_history.items.len);
+    try std.testing.expectEqualStrings("se", view.filter_history.items[0]);
+    try std.testing.expectEqualStrings("boom", view.filter_history.items[1]);
+    try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_CLEAR_FILTER_TEXT);
+    try std.testing.expectEqualStrings("", view.filter_text);
+    try std.testing.expectEqual(@as(usize, 2), view.filter_history.items.len);
+    try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_FOCUS_FILTER);
+    try std.testing.expect(try terminal_workbench.handlePanelKey(workbench, &.{ .key = .up }));
+    try std.testing.expectEqualStrings("boom", view.filter_text);
+    try std.testing.expect(try terminal_workbench.handlePanelKey(workbench, &.{ .key = .up }));
+    try std.testing.expectEqualStrings("se", view.filter_text);
+    try std.testing.expect(try terminal_workbench.handlePanelKey(workbench, &.{ .key = .down }));
+    try std.testing.expectEqualStrings("boom", view.filter_text);
+    try std.testing.expect(try terminal_workbench.handlePanelKey(workbench, &.{ .key = .down }));
+    try std.testing.expectEqualStrings("", view.filter_text);
+    try std.testing.expectEqual(@as(usize, 2), view.filter_history.items.len);
 }
 
 test "Workbench: Problems view mode persists across a fresh window reload" {
@@ -3221,6 +3241,8 @@ test "Workbench: Problems view mode persists across a fresh window reload" {
         try wb.problems_view.?.setSeverityFilters(false, true, false);
         try wb.problems_view.?.setActiveFileFilter(true);
         try wb.problems_view.?.setExcludedFilesFilter(true);
+        try wb.problems_view.?.addFilterHistory("boom");
+        try wb.problems_view.?.addFilterHistory("second");
     }
     {
         const window = try TestWindow.initWithOptions(allocator, io, &.{}, 90, 16, options, null);
@@ -3234,6 +3256,9 @@ test "Workbench: Problems view mode persists across a fresh window reload" {
         try std.testing.expect(!wb.problems_view.?.show_infos);
         try std.testing.expect(wb.problems_view.?.active_file);
         try std.testing.expect(wb.problems_view.?.excluded_files);
+        try std.testing.expectEqual(@as(usize, 2), wb.problems_view.?.filter_history.items.len);
+        try std.testing.expectEqualStrings("boom", wb.problems_view.?.filter_history.items[0]);
+        try std.testing.expectEqualStrings("second", wb.problems_view.?.filter_history.items[1]);
         const keys = (try wb.ensureContextKeys()).interface();
         try std.testing.expectEqualStrings("table", keys.getContextKeyValue("problemsViewMode").string);
     }
