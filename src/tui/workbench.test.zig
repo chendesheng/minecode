@@ -3773,6 +3773,11 @@ test "Workbench: list keybindings route to the focused sidebar" {
     const workbench_window = try TestWindow.init(allocator, io, &.{}, 70, 14);
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
+    // This test exercises keybinding reloads rather than printable type-ahead;
+    // pin trigger mode so an unbound printable key stays a no-op.
+    const context_keys = try workbench.ensureContextKeys();
+    const automatic_keyboard_navigation = try context_keys.createKey("listAutomaticKeyboardNavigation", .{ .boolean = true });
+    automatic_keyboard_navigation.set(.{ .boolean = false });
     try workbench.setWorkspaceFolders(&.{root});
     try workbench.initSidebarFromWorkspace();
     pumpSidebarForTests(workbench);
@@ -4001,7 +4006,6 @@ test "Workbench: slash search jumps through the focused Explorer" {
     defer allocator.free(root);
     const first_path = try std.fmt.allocPrint(allocator, "{s}/alpha.txt", .{root});
     defer allocator.free(first_path);
-
     const window = try TestWindow.init(allocator, io, &.{}, 70, 12);
     defer window.deinit();
     const wb = window.workbench;
@@ -4051,6 +4055,148 @@ test "Workbench: slash search jumps through the focused Explorer" {
     try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &escape));
     try std.testing.expect(!shell.listSearchActive(wb));
     try std.testing.expectEqualStrings("gamma.txt", wb.sidebar.?.selectedNode().?.name);
+}
+
+test "Workbench: automatic type navigation starts on printable sidebar input" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const names = [_][]const u8{ "alpha.txt", "beta.txt", "gamma.txt", "delta.txt" };
+    for (names) |name| {
+        var file = try tmp.dir.createFile(io, name, .{});
+        try file.writeStreamingAll(io, "x");
+        file.close(io);
+    }
+    const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer allocator.free(root);
+    const first_path = try std.fmt.allocPrint(allocator, "{s}/alpha.txt", .{root});
+    defer allocator.free(first_path);
+
+    const window = try TestWindow.init(allocator, io, &.{}, 70, 12);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.initSidebar(root);
+    pumpSidebarForTests(wb);
+    try wb.openPath(first_path);
+    pumpSidebarForTests(wb);
+    wb.focusSidebar();
+    try std.testing.expectEqualStrings("alpha.txt", wb.sidebar.?.selectedNode().?.name);
+
+    // Default Automatic mode starts the same visible type-navigation input as
+    // the slash trigger, seeded with the first printable text run.
+    var gamma_text = ui.KeyEvent{ .key = .{ .text = "gamma" } };
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &gamma_text));
+    try std.testing.expect(shell.listSearchActive(wb));
+    try std.testing.expectEqualStrings("gamma.txt", wb.sidebar.?.selectedNode().?.name);
+
+    var escape = ui.KeyEvent{ .key = .escape };
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &escape));
+    try std.testing.expect(!shell.listSearchActive(wb));
+    try std.testing.expectEqualStrings("alpha.txt", wb.sidebar.?.selectedNode().?.name);
+
+    var delta_char = ui.KeyEvent{ .key = .{ .char = 'd' } };
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &delta_char));
+    try std.testing.expect(shell.listSearchActive(wb));
+    try std.testing.expectEqualStrings("delta.txt", wb.sidebar.?.selectedNode().?.name);
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &escape));
+    try std.testing.expectEqualStrings("alpha.txt", wb.sidebar.?.selectedNode().?.name);
+
+    // Modified input never starts automatic type navigation.
+    var ctrl_text = ui.KeyEvent{ .key = .{ .text = "qqq" }, .mods = .{ .ctrl = true } };
+    _ = try terminal_workbench.handleSidebarKey(wb, &ctrl_text);
+    try std.testing.expect(!shell.listSearchActive(wb));
+    var alt_text = ui.KeyEvent{ .key = .{ .text = "qqq" }, .mods = .{ .alt = true } };
+    _ = try terminal_workbench.handleSidebarKey(wb, &alt_text);
+    try std.testing.expect(!shell.listSearchActive(wb));
+    try std.testing.expectEqualStrings("alpha.txt", wb.sidebar.?.selectedNode().?.name);
+
+    // A focused search input owns the keyboard instead of the focused list.
+    _ = try wb.showActivityById("search");
+    wb.focusSidebar();
+    const keys = try wb.ensureContextKeys();
+    try std.testing.expect(keys.getValue("inputFocus").boolean);
+    var delta_text = ui.KeyEvent{ .key = .{ .text = "delta" } };
+    _ = try terminal_workbench.handleSidebarKey(wb, &delta_text);
+    try std.testing.expect(!shell.listSearchActive(wb));
+}
+
+test "Workbench: typeNavigationMode setting and context keys choose automatic or trigger" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const names = [_][]const u8{ "alpha.txt", "beta.txt", "gamma.txt", "delta.txt" };
+    for (names) |name| {
+        var file = try tmp.dir.createFile(io, name, .{});
+        try file.writeStreamingAll(io, "x");
+        file.close(io);
+    }
+    const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer allocator.free(root);
+    const first_path = try std.fmt.allocPrint(allocator, "{s}/alpha.txt", .{root});
+    defer allocator.free(first_path);
+
+    const window = try TestWindow.init(allocator, io, &.{}, 70, 12);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.initSidebar(root);
+    pumpSidebarForTests(wb);
+    try wb.openPath(first_path);
+    pumpSidebarForTests(wb);
+    wb.focusSidebar();
+    const settings_path = try seedFile(allocator, io, &tmp, "type-navigation-settings.json", "{}");
+    defer allocator.free(settings_path);
+    try wb.setUserSettingsPaths(&.{settings_path});
+    const keys = try wb.ensureContextKeys();
+    try std.testing.expectEqualStrings("", keys.getValue("listTypeNavigationMode").string);
+    try std.testing.expect(keys.getValue("listAutomaticKeyboardNavigation").boolean);
+
+    var escape = ui.KeyEvent{ .key = .escape };
+    var text = ui.KeyEvent{ .key = .{ .text = "delta" } };
+    _ = try terminal_workbench.handleSidebarKey(wb, &text);
+    try std.testing.expect(shell.listSearchActive(wb));
+    _ = try terminal_workbench.handleSidebarKey(wb, &escape);
+
+    // The setting chooses trigger mode by default when no context override
+    // exists: printable input falls through to normal key handling.
+    try wb.configuration_api.updateValue("workbench.list.typeNavigationMode", .{ .string = "trigger" }, .USER);
+    try std.testing.expectEqualStrings("trigger", wb.configuration_api.getString("workbench.list.typeNavigationMode").?);
+    text = .{ .key = .{ .text = "delta" } };
+    _ = try terminal_workbench.handleSidebarKey(wb, &text);
+    try std.testing.expect(!shell.listSearchActive(wb));
+
+    // listTypeNavigationMode takes priority over the setting.
+    const mode_key = try keys.createKey("listTypeNavigationMode", .{ .string = "" });
+    mode_key.set(.{ .string = "automatic" });
+    text = .{ .key = .{ .text = "delta" } };
+    _ = try terminal_workbench.handleSidebarKey(wb, &text);
+    try std.testing.expect(shell.listSearchActive(wb));
+    _ = try terminal_workbench.handleSidebarKey(wb, &escape);
+
+    try wb.configuration_api.updateValue("workbench.list.typeNavigationMode", .{ .string = "automatic" }, .USER);
+    mode_key.set(.{ .string = "trigger" });
+    text = .{ .key = .{ .text = "beta" } };
+    _ = try terminal_workbench.handleSidebarKey(wb, &text);
+    try std.testing.expect(!shell.listSearchActive(wb));
+    mode_key.reset();
+    text = .{ .key = .{ .text = "beta" } };
+    _ = try terminal_workbench.handleSidebarKey(wb, &text);
+    try std.testing.expect(shell.listSearchActive(wb));
+    _ = try terminal_workbench.handleSidebarKey(wb, &escape);
+
+    // The deprecated boolean only forces Trigger when false.
+    const legacy_key = try keys.createKey("listAutomaticKeyboardNavigation", .{ .boolean = true });
+    legacy_key.set(.{ .boolean = false });
+    text = .{ .key = .{ .text = "gamma" } };
+    _ = try terminal_workbench.handleSidebarKey(wb, &text);
+    try std.testing.expect(!shell.listSearchActive(wb));
+    legacy_key.set(.{ .boolean = true });
+    text = .{ .key = .{ .text = "gamma" } };
+    _ = try terminal_workbench.handleSidebarKey(wb, &text);
+    try std.testing.expect(shell.listSearchActive(wb));
 }
 
 test "Workbench: unhandled sidebar keys reach global shortcuts" {

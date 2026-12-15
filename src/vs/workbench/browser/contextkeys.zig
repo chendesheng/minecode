@@ -145,6 +145,10 @@ const WindowContextKeys = struct {
     list_double_selection: contextkeys.IContextKey,
     list_multi_selection: contextkeys.IContextKey,
     list_selection_navigation: contextkeys.IContextKey,
+    /// Raw type-navigation overrides read by ListService.typeNavigationMode;
+    /// their empty/true defaults preserve upstream's undefined fallthrough.
+    list_type_navigation_mode: contextkeys.IContextKey,
+    list_automatic_keyboard_navigation: contextkeys.IContextKey,
     list_supports_multiselect: contextkeys.IContextKey,
     list_supports_find: contextkeys.IContextKey,
     list_scroll_at_boundary: contextkeys.IContextKey,
@@ -241,6 +245,8 @@ const WindowContextKeys = struct {
             .list_double_selection = try service.createKey("listDoubleSelection", .{ .boolean = false }),
             .list_multi_selection = try service.createKey("listMultiSelection", .{ .boolean = false }),
             .list_selection_navigation = try service.createKey("listSelectionNavigation", .{ .boolean = false }),
+            .list_type_navigation_mode = try service.createKey("listTypeNavigationMode", .{ .string = "" }),
+            .list_automatic_keyboard_navigation = try service.createKey("listAutomaticKeyboardNavigation", .{ .boolean = true }),
             .list_supports_multiselect = try service.createKey("listSupportsMultiselect", .{ .boolean = true }),
             .list_supports_find = try service.createKey("listSupportsFind", .{ .boolean = true }),
             .list_scroll_at_boundary = try service.createKey("listScrollAtBoundary", .{ .string = "none" }),

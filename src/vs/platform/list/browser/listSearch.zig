@@ -1,6 +1,13 @@
 // Terminal type-navigation (`/`) controller for registered `WorkbenchListWidget`s.
 // Mirrors upstream `TypeNavigationController.onInput` in
 // `src/vs/base/browser/ui/tree/abstractTree.ts`.
+//
+// Two modes mirror upstream `workbench.list.typeNavigationMode`: `automatic`
+// also starts from a printable key when no keybinding matches, while `trigger`
+// only starts via `list.triggerTypeNavigation` (or the Explorer `/` binding).
+// Type navigation selects a matching row; it is not tree find's filter/highlight
+// mode and never changes row visibility or decorations. The terminal shows the
+// query in the sidebar title because upstream's type-ahead is invisible.
 const std = @import("std");
 const ui = @import("ui");
 const list_service = @import("listService.zig");
@@ -12,6 +19,11 @@ pub const ListSearch = struct {
     /// Visible index selected when the input opened; Escape restores it.
     origin: ?usize = null,
     widget: ?list_service.WorkbenchListWidget = null,
+    /// Equivalent of TypeNavigationController's per-list `inMultiChord`
+    /// filter state. The first chord prefix suppresses automatic type
+    /// navigation; the following key (even if printable) is not treated as
+    /// type-navigation input.
+    in_chord: bool = false,
 
     pub fn start(self: *ListSearch, widget: list_service.WorkbenchListWidget, sidebar_shown: bool) bool {
         const navigation = widget.type_navigation orelse return false;
@@ -113,3 +125,30 @@ pub const ListSearch = struct {
         }
     }
 };
+
+fn isPrintableCodepoint(codepoint: u21) bool {
+    return codepoint > ' ' and codepoint != 0x7f and !(codepoint >= 0x80 and codepoint <= 0x9f);
+}
+
+/// Terminal counterpart of the workbench `keyboardNavigationDelegate` /
+/// printable-character check. Printable text runs are ordered; modifiers and
+/// paste input are not type-ahead input.
+pub fn isPrintableInput(event: *const ui.KeyEvent) bool {
+    if (event.from_paste or event.mods.ctrl or event.mods.alt) return false;
+    switch (event.key) {
+        .char => |codepoint| return isPrintableCodepoint(codepoint),
+        .text => |text| {
+            if (text.len == 0) return false;
+            var index: usize = 0;
+            while (index < text.len) {
+                const len = std.unicode.utf8ByteSequenceLength(text[index]) catch return false;
+                if (index + len > text.len) return false;
+                const codepoint = std.unicode.utf8Decode(text[index..][0..len]) catch return false;
+                if (!isPrintableCodepoint(codepoint)) return false;
+                index += len;
+            }
+            return true;
+        },
+        else => return false,
+    }
+}

@@ -48,6 +48,8 @@ const ui = @import("ui");
 const hint_overlay = @import("../vs/workbench/contrib/hints/browser/focusHints.zig");
 const word_hints = @import("../vs/editor/contrib/hints/browser/wordHints.zig");
 const list_service = @import("../vs/platform/list/browser/listService.zig");
+const list_search_mod = @import("../vs/platform/list/browser/listSearch.zig");
+const keybinding_resolver = @import("../vs/platform/keybinding/common/keybindingResolver.zig");
 const grid_mod = @import("../vs/base/browser/ui/grid/grid.zig");
 const sash_css = @import("../vs/base/browser/ui/sash/sash_css.zig");
 const editor_drop_target = @import("../vs/workbench/browser/parts/editor/editorDropTarget.zig");
@@ -6184,7 +6186,10 @@ pub const TerminalWorkbench = struct {
     }
 
     pub fn setFocus(self: *TerminalWorkbench, focus: Focus) void {
-        if (focus != .sidebar and self.list_search.active) stopListSearch(self, false);
+        if (focus != .sidebar) {
+            if (self.list_search.active) stopListSearch(self, false);
+            self.list_search.in_chord = false;
+        }
         const document = self.ui_window.document();
         if (self.activity_bar_part.dom_root) |root| {
             if (root.contains(document.focusedElement())) document.blur();
@@ -6864,6 +6869,64 @@ fn startListSearch(context: *anyopaque, widget: list_service.WorkbenchListWidget
     if (!self.list_search.start(widget, self.geometry().sidebarShown())) return;
     self.updateContextKeys();
     self.requestFrame();
+}
+
+pub fn listTypeNavigationMode(self: *const TerminalWorkbench) list_service.TypeNavigationMode {
+    const mode_value: context_key_mod.ContextKeyValue = if (self.context_keys) |keys|
+        keys.getValue(list_service.list_type_navigation_mode_context_key)
+    else
+        .{ .undefined_value = {} };
+    const legacy_value: context_key_mod.ContextKeyValue = if (self.context_keys) |keys|
+        keys.getValue(list_service.list_automatic_keyboard_navigation_context_key)
+    else
+        .{ .undefined_value = {} };
+    return self.lists.typeNavigationMode(mode_value, legacy_value);
+}
+
+/// Upstream `TypeNavigationController` automatically captures printable
+/// keydown input when `typeNavigationMode` is Automatic, unless the key
+/// matches a keybinding/chord or focus is in an input. The terminal adaptation
+/// starts the same visible ListSearch that `/`/`list.triggerTypeNavigation`
+/// uses and feeds it the initial character(s).
+pub fn maybeStartAutomaticListSearch(
+    self: *TerminalWorkbench,
+    event: *const ui.KeyEvent,
+    resolution_kind: keybinding_resolver.ResultKind,
+) !bool {
+    if (listTypeNavigationMode(self) != .automatic) {
+        self.list_search.in_chord = false;
+        return false;
+    }
+    const widget = self.lists.lastFocusedList() orelse return false;
+    if (!widget.focus.focused or widget.type_navigation == null) return false;
+    if (self.context_keys) |keys| {
+        switch (keys.getValue("inputFocus")) {
+            .boolean => |focused| if (focused) return false,
+            else => {},
+        }
+    }
+    if (event.from_paste) return false;
+
+    // Port of `createKeyboardNavigationEventFilter`: keybindings win over
+    // automatic type navigation, and the second key of a chord must not start
+    // a type-ahead query.
+    if (self.list_search.in_chord) {
+        self.list_search.in_chord = false;
+        return false;
+    }
+    switch (resolution_kind) {
+        .NoMatchingKb => {},
+        .MoreChordsNeeded => {
+            self.list_search.in_chord = true;
+            return false;
+        },
+        .KbFound => return false,
+    }
+    if (!list_search_mod.isPrintableInput(event)) return false;
+    try self.list_search_api.start(widget);
+    if (!self.list_search.active) return false;
+    _ = handleListSearchKey(self, event);
+    return true;
 }
 
 pub fn listSearchActive(self: *const TerminalWorkbench) bool {

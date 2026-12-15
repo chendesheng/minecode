@@ -1133,12 +1133,14 @@ pub fn handleStatusbarKey(self: *Workbench, event: *const ui.KeyEvent) !bool {
 pub fn handleSidebarKey(self: *Workbench, event: *const ui.KeyEvent) !bool {
     if (self.list_search.active and shell.handleListSearchKey(self, event)) return true;
     const service = try self.ensureGlobalService();
-    if (service.softDispatch(event.*).commandId) |id| {
+    const resolution = service.softDispatch(event.*);
+    if (resolution.commandId) |id| {
         if (std.mem.eql(u8, id, "workbench.action.toggleSidebarVisibility") or
             std.mem.eql(u8, id, "workbench.action.findInFiles")) return handleGlobalKey(self, event);
     }
     if (self.focus != .sidebar or !self.geometry().sidebarShown()) return false;
     if (event.key == .escape and self.layout.isZenModeActive()) return false;
+    if (try shell.maybeStartAutomaticListSearch(self, event, resolution.kind)) return true;
     if (!self.sidebar_part.pane.dispatchKey(event) and event.key == .escape) {
         self.layout_api.focusPart(.editor);
     }

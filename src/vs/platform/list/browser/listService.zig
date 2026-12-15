@@ -18,6 +18,12 @@ pub const horizontal_scrolling_setting_key = "workbench.list.horizontalScrolling
 pub const mouse_wheel_scroll_sensitivity_setting_key = "workbench.list.mouseWheelScrollSensitivity";
 pub const fast_scroll_sensitivity_setting_key = "workbench.list.fastScrollSensitivity";
 pub const scroll_by_page_setting_key = "workbench.list.scrollByPage";
+pub const type_navigation_mode_setting_key = "workbench.list.typeNavigationMode";
+pub const list_type_navigation_mode_context_key = "listTypeNavigationMode";
+pub const list_automatic_keyboard_navigation_context_key = "listAutomaticKeyboardNavigation";
+
+/// Upstream `TypeNavigationMode` from `base/browser/ui/list/listWidget.ts`.
+pub const TypeNavigationMode = enum { automatic, trigger };
 
 pub const ListScrollBoundary = enum { none, top, bottom, both };
 
@@ -449,6 +455,35 @@ pub const ListService = struct {
 
     pub fn lastFocusedList(self: *const ListService) ?WorkbenchListWidget {
         return if (self.last_focused_widget) |registration| registration.widget else null;
+    }
+
+    /// Upstream `workbenchTreeDataPreamble`'s `getTypeNavigationMode`: the
+    /// scoped string context key wins, then the deprecated automatic-keyboard-
+    /// navigation boolean, then `workbench.list.typeNavigationMode`. The list
+    /// default is Automatic when none yields a recognized value.
+    pub fn typeNavigationMode(
+        self: *const ListService,
+        context_mode: contextkey.ContextKeyValue,
+        legacy_automatic_keyboard_navigation: contextkey.ContextKeyValue,
+    ) TypeNavigationMode {
+        switch (context_mode) {
+            .string => |value| {
+                if (std.mem.eql(u8, value, "automatic")) return .automatic;
+                if (std.mem.eql(u8, value, "trigger")) return .trigger;
+            },
+            else => {},
+        }
+        switch (legacy_automatic_keyboard_navigation) {
+            .boolean => |enabled| if (!enabled) return .trigger,
+            else => {},
+        }
+        if (self.configuration) |configuration_service| {
+            if (configuration_service.getString(type_navigation_mode_setting_key)) |value| {
+                if (std.mem.eql(u8, value, "automatic")) return .automatic;
+                if (std.mem.eql(u8, value, "trigger")) return .trigger;
+            }
+        }
+        return .automatic;
     }
 
     /// The last focused list's current selection length. `has_selection`
