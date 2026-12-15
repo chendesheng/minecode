@@ -145,6 +145,7 @@ pub const Sidebar = struct {
     data_source: explorer_viewer.ExplorerDataSource,
     tree: *AsyncTree,
     list_focus: list_service.ListFocus,
+    resource_navigator: ?*list_service.ListResourceNavigator(*ExplorerItem) = null,
     list_editors: ?*const IEditorService = null,
     editor_listener: ?SignalSubscription = null,
     reveal_configuration: ?IConfigurationService = null,
@@ -270,6 +271,8 @@ pub const Sidebar = struct {
     pub fn deinit(self: *Sidebar) void {
         if (self.editor_listener) |listener| listener.dispose();
         if (self.configuration_listener) |listener| listener.dispose();
+        if (self.resource_navigator) |navigator| navigator.dispose();
+        self.resource_navigator = null;
         self.list_focus.deinit();
         self.cancelLoad();
         if (self.pending_reveal) |path| self.allocator.free(path);
@@ -526,6 +529,16 @@ pub const Sidebar = struct {
         if (configuration.on_did_change_configuration) |changes| {
             self.configuration_listener = try changes.listenDisposable(self, onConfigurationChanged);
         }
+        if (self.resource_navigator == null) {
+            self.resource_navigator = try list_service.ListResourceNavigator(*ExplorerItem).init(
+                self.allocator,
+                &self.tree.tree.view.widget,
+                self,
+                resourceNavigatorElement,
+                .{ .configuration = configuration },
+            );
+            _ = try self.resource_navigator.?.navigator.on_did_open.listen(self, onResourceNavigatorOpen);
+        }
         self.editor_listener = try editors.on_did_active_editor_change.listenSignal(self, selectActiveFile);
         try self.selectActiveFile();
     }
@@ -570,13 +583,7 @@ pub const Sidebar = struct {
         var event = operation.keyboardEvent(false, null);
         const action = try self.handleKey(&event);
         switch (action) {
-            .open => |path| if (self.list_editors) |editors| {
-                const preserve_focus = event.preserve_focus orelse false;
-                try editors.requestOpenEditor(path, .{
-                    .preserve_focus = preserve_focus,
-                    .pinned = event.pinned orelse !preserve_focus,
-                }, .active);
-            },
+            .open => |path| try self.openFromKeyboard(&event, path),
             else => {},
         }
         self.tree.setFocus(self.list_focus.focused);
@@ -585,7 +592,7 @@ pub const Sidebar = struct {
     pub fn handleBodyKey(self: *Sidebar, event: *ui.KeyEvent) !bool {
         switch (try self.handleKey(event)) {
             .open => |path| {
-                if (self.list_editors) |editors| try editors.requestOpenEditor(path, .{}, .active);
+                try self.openFromKeyboard(event, path);
                 return true;
             },
             .handled => return true,
@@ -651,11 +658,8 @@ pub const Sidebar = struct {
     pub fn handleBodyMouse(self: *Sidebar, event: *const ui.MouseEvent) !bool {
         if ((event.kind == .down or event.kind == .dblclick) and (event.button == .left or event.button == .none)) {
             const detail = if (event.kind == .dblclick) @max(event.detail, 2) else event.detail;
-            if (try self.handleClickInternal(event.x, event.y, event.target, detail)) |path| {
-                if (self.list_editors) |editors| try editors.requestOpenEditor(path, .{
-                    .pinned = false,
-                    .preserve_focus = true,
-                }, .active);
+            if (try self.handleClickInternal(event.x, event.y, event.target, detail, event.mods)) |path| {
+                _ = path;
             }
             return true;
         }
@@ -681,16 +685,48 @@ pub const Sidebar = struct {
     }
 
     pub fn handleClick(self: *Sidebar, x: usize, y: usize) !?[]const u8 {
-        return self.handleClickInternal(x, y, null, 1);
+        return self.handleClickInternal(x, y, null, 1, .{});
     }
 
     /// A single click in the Explorer opens a preview editor; Enter stays
     /// pinned. Tree toggling and selection behavior are unchanged.
     pub fn handleClickPreview(self: *Sidebar, x: usize, y: usize) !?[]const u8 {
-        return self.handleClickInternal(x, y, null, 1);
+        return self.handleClickInternal(x, y, null, 1, .{});
     }
 
-    fn handleClickInternal(self: *Sidebar, x: usize, y: usize, target: ?*ui.Node, detail: usize) !?[]const u8 {
+    fn resourceNavigatorElement(context: *anyopaque, index: usize) ?*ExplorerItem {
+        const self: *Sidebar = @ptrCast(@alignCast(context));
+        return self.tree.renderedItem(index);
+    }
+
+    fn onResourceNavigatorOpen(event: list_service.OpenEvent(*ExplorerItem), self: *Sidebar) !void {
+        if (event.element.is_directory) return;
+        const editors = self.list_editors orelse return;
+        const options: @import("../../../../services/editor/common/editorService.zig").OpenOptions = .{
+            .pinned = event.editor_options.pinned,
+            .preserve_focus = event.editor_options.preserve_focus,
+            .preferred_group = if (event.side_by_side) .side else .active,
+        };
+        try editors.requestOpenEditor(event.element.resource, options, .active);
+    }
+
+    fn openFromKeyboard(self: *Sidebar, event: *const ui.KeyEvent, path: []const u8) !void {
+        if (self.resource_navigator) |navigator| {
+            var adjusted = event.*;
+            adjusted.preserve_focus = event.preserve_focus orelse false;
+            adjusted.pinned = event.pinned orelse !adjusted.preserve_focus.?;
+            navigator.navigator.onSelectionFromKeyboard(&adjusted);
+            return;
+        }
+        const editors = self.list_editors orelse return;
+        const preserve_focus = event.preserve_focus orelse false;
+        try editors.requestOpenEditor(path, .{
+            .preserve_focus = preserve_focus,
+            .pinned = event.pinned orelse !preserve_focus,
+        }, .active);
+    }
+
+    fn handleClickInternal(self: *Sidebar, x: usize, y: usize, target: ?*ui.Node, detail: usize, mods: ui.Modifiers) !?[]const u8 {
         const rect = self.last_rect;
         const left = rect.x.snap();
         const top = rect.y.snap();
@@ -705,6 +741,7 @@ pub const Sidebar = struct {
             .y = y,
             .button = .left,
             .detail = detail,
+            .mods = mods,
         };
         const sticky_hit = self.tree.tree.view.stickyRowForEvent(&event) != null;
         if (!self.tree.handleMouse(&event)) return null;

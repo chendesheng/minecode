@@ -9616,6 +9616,99 @@ test "Workbench: Explorer window hit dispatch toggles folders, opens previews an
     try std.testing.expect(!std.mem.eql(u8, "f11.txt", sidebar.selectedNode().?.name));
 }
 
+test "Workbench: Explorer resource navigator centralizes keyboard and pointer opens" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path_a = try seedFile(allocator, io, &tmp, "navigator-a.txt", "a");
+    defer allocator.free(path_a);
+    const path_b = try seedFile(allocator, io, &tmp, "navigator-b.txt", "b");
+    defer allocator.free(path_b);
+    const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer allocator.free(root);
+    const settings_path = try std.fmt.allocPrint(allocator, "{s}/settings.json", .{root});
+    defer allocator.free(settings_path);
+    const window = try TestWindow.init(allocator, io, &.{}, 60, 14);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.setUserSettingsPaths(&.{settings_path});
+    wb.ensureConfigurationReady();
+    try wb.initSidebar(root);
+    pumpSidebarForTests(wb);
+    wb.focusSidebar();
+    const sidebar = wb.sidebar orelse return error.ExpectedExplorerSidebar;
+    const root_item = sidebar.model.roots.items[0];
+    const file_a = root_item.getChild("navigator-a.txt") orelse return error.ExpectedFile;
+    const file_b = root_item.getChild("navigator-b.txt") orelse return error.ExpectedFile;
+    const Row = struct {
+        fn locate(sidebar_: *Sidebar, item: anytype) ?usize {
+            for (0..sidebar_.count()) |index| {
+                if (sidebar_.renderedItem(index) == item) return index;
+            }
+            return null;
+        }
+    };
+
+    // A keyboard selection change opens a preview while leaving focus on the
+    // tree. Enter then pins the same file and moves focus to the editor.
+    try sidebar.revealPath(path_a);
+    pumpSidebarForTests(wb);
+    wb.focusSidebar();
+    var down = ui.KeyEvent{ .key = .down };
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &down));
+    pumpOpenForTests(wb);
+    try std.testing.expectEqual(@as(usize, 1), wb.tabCount());
+    try std.testing.expectEqualStrings("navigator-b.txt", wb.activeTab().?.input.getName());
+    try std.testing.expectEqual(Focus.sidebar, wb.focus);
+    try std.testing.expect(!wb.activePane().?.group.model.isPinned(.{ .editor = wb.activeTab().?.input }));
+
+    var enter = ui.KeyEvent{ .key = .enter };
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &enter));
+    pumpOpenForTests(wb);
+    try std.testing.expectEqual(@as(usize, 1), wb.tabCount());
+    try std.testing.expect(wb.activePane().?.group.model.isPinned(.{ .editor = wb.activeTab().?.input }));
+    try std.testing.expectEqual(Focus.editor, wb.focus);
+
+    // In double-click mode a single click only selects. A detail-2 click opens
+    // the file pinned and focused through the navigator's double-click path.
+    try wb.setUserConfigurationValue("workbench.list.openMode", .{ .string = "doubleClick" });
+    wb.focusSidebar();
+    try sidebar.revealPath(path_a);
+    pumpSidebarForTests(wb);
+    var frame: std.Io.Writer.Allocating = .init(allocator);
+    defer frame.deinit();
+    try renderFrame(wb, &frame.writer);
+    const body = wb.explorer_container.?.bodyRect("explorer") orelse return error.ExpectedExplorerBody;
+    const click_x = body.x.snap() + 10;
+    const click_y = body.y.snap() + (Row.locate(sidebar, file_a) orelse return error.ExpectedFileRow);
+    var single_click = ui.MouseEvent{ .kind = .down, .button = .left, .x = click_x, .y = click_y };
+    try std.testing.expect(terminal_workbench.handleSidebarMouse(wb, &single_click));
+    pumpOpenForTests(wb);
+    try std.testing.expectEqual(@as(usize, 1), wb.tabCount());
+    try std.testing.expectEqualStrings("navigator-b.txt", wb.activeTab().?.input.getName());
+
+    var double_click = single_click;
+    double_click.detail = 2;
+    try std.testing.expect(terminal_workbench.handleSidebarMouse(wb, &double_click));
+    pumpOpenForTests(wb);
+    try std.testing.expectEqual(@as(usize, 2), wb.tabCount());
+    try std.testing.expectEqualStrings("navigator-a.txt", wb.activeTab().?.input.getName());
+    try std.testing.expect(wb.activePane().?.group.model.isPinned(.{ .editor = wb.activeTab().?.input }));
+    try std.testing.expectEqual(Focus.editor, wb.focus);
+
+    // Alt-click opens beside while preserving focus, matching the navigator's
+    // side-by-side modifier path.
+    try wb.setUserConfigurationValue("workbench.list.openMode", .{ .string = "singleClick" });
+    wb.focusSidebar();
+    const y_b = body.y.snap() + (Row.locate(sidebar, file_b) orelse return error.ExpectedFileRow);
+    var side_click = ui.MouseEvent{ .kind = .down, .button = .left, .x = click_x, .y = y_b, .mods = .{ .alt = true } };
+    try std.testing.expect(terminal_workbench.handleSidebarMouse(wb, &side_click));
+    pumpOpenForTests(wb);
+    try std.testing.expectEqual(@as(usize, 2), wb.groupCount());
+    try std.testing.expectEqualStrings("navigator-b.txt", wb.activeTab().?.input.getName());
+}
+
 test "Workbench: right click on a tab neither closes nor activates it" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
