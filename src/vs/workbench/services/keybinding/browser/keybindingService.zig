@@ -372,3 +372,12 @@ test "keybinding service dispatches single and multi-chord bindings" {
     const unmatched = input.KeyEvent{ .key = .{ .char = 'j' }, .mods = .{ .ctrl = true } };
     try std.testing.expect(!service.dispatch(unmatched));
 }
+
+/// Label lookup adapter for `CommandKeybindingLabels`. The context points to
+/// the option slot that holds the window's keybinding service, so the adapter
+/// does not need the terminal-window type while the slot is still unset.
+pub fn lookupCommandLabel(context: ?*anyopaque, command_id: []const u8) ?[]const u8 {
+    const slot: *?*KeybindingService = @ptrCast(@alignCast(context orelse return null));
+    const service = slot.* orelse return null;
+    return service.labelForCommand(command_id);
+}

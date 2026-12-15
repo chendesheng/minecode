@@ -1772,7 +1772,7 @@ pub const TerminalWorkbench = struct {
         _ = try self.services.set(@import("../vs/workbench/services/workingCopy/common/workingCopyFileService.zig").working_copy_file_service_id, &self.working_copy_file_api);
         _ = try self.services.set(@import("../vs/editor/common/services/resolverService.zig").text_model_service_id, &self.text_model_api);
         self.opener_api = (editor_service_mod.EditorOpening.OpenerAdapter{ .opening = &self.editor_opening }).interface();
-        self.keybinding_labels = .{ .context = self, .lookup = lookupCommandLabel };
+        self.keybinding_labels = .{ .context = @ptrCast(&self.global_service), .lookup = keybinding_service.lookupCommandLabel };
         self.inlay_menu = .{ .context = self, .show = inlayHintMenu };
         _ = try self.services.set(@import("../vs/platform/opener/common/opener.zig").opener_service_id, &self.opener_api);
         _ = try self.services.set(@import("../vs/platform/actions/common/menuService.zig").menu_service_id, &self.menu_service);
@@ -4413,12 +4413,6 @@ pub const TerminalWorkbench = struct {
     fn definitionsPeekNavigate(context: *anyopaque, link: @import("../vs/editor/common/languages.zig").LocationLink) void {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         self.navigateToLink(link, .{}) catch {};
-    }
-
-    fn lookupCommandLabel(context: ?*anyopaque, id: []const u8) ?[]const u8 {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context orelse return null));
-        const service = self.global_service orelse return null;
-        return service.labelForCommand(id);
     }
 
     fn attachLanguageContributionServices(self: *TerminalWorkbench, tab: *Tab) void {
