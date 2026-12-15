@@ -23,6 +23,8 @@ const Emitter = @import("../../../../base/common/event.zig").Emitter;
 const model_mod = @import("./markersModel.zig");
 const MarkersModel = model_mod.MarkersModel;
 const ResourceMarkers = model_mod.ResourceMarkers;
+const common_markers = @import("../common/markers.zig");
+const MarkersViewMode = common_markers.MarkersViewMode;
 
 pub const RowKind = enum { resource, marker };
 
@@ -106,9 +108,20 @@ pub const MarkersView = struct {
     /// Terminal icon resolver supplied by the workbench theme palette.
     icons: ?icon_presentation.IIconPresenter = null,
     list_focus: ?list_service.ListFocus = null,
+    view_mode: MarkersViewMode = .tree,
 
     pub fn setIconPresenter(self: *MarkersView, icons: ?icon_presentation.IIconPresenter) void {
         self.icons = icons;
+    }
+
+    pub fn setViewMode(self: *MarkersView, mode: MarkersViewMode) void {
+        if (self.view_mode == mode) return;
+        self.view_mode = mode;
+        self.notifyChanged();
+    }
+
+    pub fn viewMode(self: *const MarkersView) MarkersViewMode {
+        return self.view_mode;
     }
 
     pub fn init(allocator: Allocator) MarkersView {

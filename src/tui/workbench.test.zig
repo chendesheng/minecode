@@ -2974,6 +2974,36 @@ test "Workbench: Problems panel, status count and range highlight" {
     try std.testing.expect(!workbench.range_highlights.?.highlighted);
 }
 
+test "Workbench: Problems view mode setting, context and title actions persist" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const settings_path = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}/settings.json", .{tmp.sub_path});
+    defer allocator.free(settings_path);
+    const window = try TestWindow.init(allocator, io, &.{}, 90, 16);
+    defer window.deinit();
+    const wb = window.workbench;
+    const keys = (try wb.ensureContextKeys()).interface();
+    try wb.setUserSettingsPaths(&.{settings_path});
+    wb.ensureConfigurationReady();
+    try std.testing.expectEqualStrings("tree", keys.getContextKeyValue("problemsViewMode").string);
+
+    try wb.setUserConfigurationValue(markers_common.MARKERS_VIEW_MODE_SETTING, .{ .string = "table" });
+    try wb.showProblems();
+    const view = &wb.problems_view.?;
+    try std.testing.expectEqual(markers_common.MarkersViewMode.table, view.view_mode);
+    try std.testing.expectEqualStrings("table", keys.getContextKeyValue("problemsViewMode").string);
+
+    try wb.commands.execute(markers_common.Markers.MARKERS_VIEW_AS_TREE_ACTION_ID);
+    try std.testing.expectEqual(markers_common.MarkersViewMode.tree, view.view_mode);
+    try std.testing.expectEqualStrings("tree", keys.getContextKeyValue("problemsViewMode").string);
+
+    try wb.commands.execute(markers_common.Markers.MARKERS_VIEW_AS_TABLE_ACTION_ID);
+    try std.testing.expectEqual(markers_common.MarkersViewMode.table, view.view_mode);
+    try std.testing.expectEqualStrings("table", keys.getContextKeyValue("problemsViewMode").string);
+}
+
 test "Workbench: Output mounted link click opens its file and wheel scrolls once" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

@@ -3307,6 +3307,12 @@ pub const TerminalWorkbench = struct {
             .focus_editor = problemsFocusEditor,
         });
         try self.problems_view.?.attachList(&self.lists);
+        self.problems_view.?.setViewMode(self.markersViewModeFromConfiguration());
+    }
+
+    fn markersViewModeFromConfiguration(self: *const TerminalWorkbench) markers_common.MarkersViewMode {
+        const value = self.configuration_api.getString(markers_common.MARKERS_VIEW_MODE_SETTING) orelse return .tree;
+        return markers_common.parseViewMode(value) orelse .tree;
     }
 
     /// Upstream `workbench.actions.view.problems`: open the Problems container
@@ -5668,6 +5674,7 @@ pub const TerminalWorkbench = struct {
             .bulk_edit_preview_focused = self.focus == .bulk_edit,
             .repl_view_focused = self.focus == .repl,
             .active_panel = if (geometry_value.panelShown()) geometry_value.activePanelId() else "",
+            .problems_view_mode = if (self.problems_view) |*view| @tagName(view.view_mode) else "tree",
             .quick_access_open = self.quick_access.isOpen(),
             .files_picker_open = self.quick_access.isOpen() and !self.quick_access.isPickOpen(),
             .workspace_folder_count = self.workspace.getWorkspace().folders.items.len,
