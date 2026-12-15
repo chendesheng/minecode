@@ -468,9 +468,16 @@ pub const Sidebar = struct {
                 if (!item.is_directory) return;
             };
         }
-        const action = try self.handleKey(&.{ .key = operation.key() });
+        var event = operation.keyboardEvent(false, null);
+        const action = try self.handleKey(&event);
         switch (action) {
-            .open => |path| if (self.list_editors) |editors| try editors.requestOpenEditor(path, .{}, .active),
+            .open => |path| if (self.list_editors) |editors| {
+                const preserve_focus = event.preserve_focus orelse false;
+                try editors.requestOpenEditor(path, .{
+                    .preserve_focus = preserve_focus,
+                    .pinned = event.pinned orelse !preserve_focus,
+                }, .active);
+            },
             else => {},
         }
         self.tree.setFocus(self.list_focus.focused);

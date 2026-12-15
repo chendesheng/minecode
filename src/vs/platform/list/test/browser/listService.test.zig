@@ -137,6 +137,56 @@ test "ListService remembers last focused list across blur and forgets disposed w
     try std.testing.expect(service.lastFocusedList() == null);
 }
 
+test "ListService registration stores optional extra context key handles" {
+    var keys = contextkey.ContextKeyService.init(std.testing.allocator);
+    defer keys.deinit();
+    const first_key = try keys.createKey("list.extra.one", .{ .boolean = false });
+    const second_key = try keys.createKey("list.extra.two", .{ .boolean = true });
+    var service = mod.ListService.init(std.testing.allocator);
+    defer service.deinit();
+    var list = NoopList.init(std.testing.allocator, false);
+    try service.registerWithExtraContextKeys(.{
+        .context = &list,
+        .focus = &list.focus,
+        .run = NoopList.run,
+    }, &.{ first_key, second_key });
+    try std.testing.expectEqual(@as(usize, 1), service.lists.items.len);
+    const stored = service.lists.items[0].widget.extra_context_keys;
+    try std.testing.expectEqual(@as(usize, 2), stored.len);
+    try std.testing.expect(stored[0].context == first_key.context);
+    try std.testing.expect(stored[1].context == second_key.context);
+    try std.testing.expectError(error.ListAlreadyRegistered, service.register(.{
+        .context = &list,
+        .focus = &list.focus,
+        .run = NoopList.run,
+    }));
+    list.deinit();
+    try std.testing.expectEqual(@as(usize, 0), service.lists.items.len);
+}
+
+test "getSelectionKeyboardEvent carries preserveFocus, pinned and forceEvent metadata" {
+    const event = mod.getSelectionKeyboardEvent(false, true);
+    try std.testing.expectEqual(ui.Key.enter, event.key);
+    try std.testing.expectEqual(@as(?bool, false), event.preserve_focus);
+    try std.testing.expectEqual(@as(?bool, true), event.pinned);
+    try std.testing.expect(event.force_event);
+
+    const down = mod.getSelectionKeyboardEventWithKey(.down, null, null);
+    try std.testing.expectEqual(ui.Key.down, down.key);
+    try std.testing.expect(down.preserve_focus == null);
+    try std.testing.expect(down.pinned == null);
+    try std.testing.expect(down.force_event);
+
+    const select_event = (mod.Navigation.select).keyboardEvent(true, false);
+    try std.testing.expectEqual(ui.Key.enter, select_event.key);
+    try std.testing.expectEqual(@as(?bool, true), select_event.preserve_focus);
+    try std.testing.expectEqual(@as(?bool, false), select_event.pinned);
+    try std.testing.expect(select_event.force_event);
+    const focus_event = (mod.Navigation.focus_next).keyboardEvent(null, null);
+    try std.testing.expect(!focus_event.force_event);
+    try std.testing.expectEqual(ui.Key.down, focus_event.key);
+}
+
 test "ListService notifies focus changes for registered list focus handles" {
     var service = mod.ListService.init(std.testing.allocator);
     defer service.deinit();

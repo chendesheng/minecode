@@ -54,6 +54,27 @@ pub fn treeElementStateFromNode(node: anytype) ?TreeElementState {
     };
 }
 
+/// Terminal counterpart of the browser's `SelectionKeyboardEvent`. Upstream
+/// attaches `preserveFocus`, `pinned` and `__forceEvent` to a KeyboardEvent
+/// passed to selection APIs; the terminal key event carries those fields so
+/// selection commands still receive the same typed metadata.
+pub const SelectionKeyboardEvent = ui.KeyEvent;
+
+pub fn getSelectionKeyboardEvent(preserve_focus: ?bool, pinned: ?bool) SelectionKeyboardEvent {
+    return .{
+        .key = .enter,
+        .preserve_focus = preserve_focus,
+        .pinned = pinned,
+        .force_event = true,
+    };
+}
+
+pub fn getSelectionKeyboardEventWithKey(key: ui.Key, preserve_focus: ?bool, pinned: ?bool) SelectionKeyboardEvent {
+    var event = getSelectionKeyboardEvent(preserve_focus, pinned);
+    event.key = key;
+    return event;
+}
+
 pub const Navigation = enum {
     focus_previous,
     focus_next,
@@ -81,6 +102,13 @@ pub const Navigation = enum {
             .toggle_expand => .{ .char = ' ' },
             .select => .enter,
         };
+    }
+
+    /// Selection commands carry the upstream SelectionKeyboardEvent metadata;
+    /// other navigation commands are plain key events.
+    pub fn keyboardEvent(self: Navigation, preserve_focus: ?bool, pinned: ?bool) ui.KeyEvent {
+        if (self == .select) return getSelectionKeyboardEventWithKey(self.key(), preserve_focus, pinned);
+        return .{ .key = self.key() };
     }
 };
 
@@ -175,6 +203,9 @@ pub const WorkbenchListWidget = struct {
     /// Performs the widget-specific selection/focus/anchor reset for
     /// `list.clear`. The boolean is `listSelectionNavigation`.
     clear_selection: ?*const fn (context: *anyopaque, use_selection_navigation: bool) void = null,
+    /// Upstream `ListService.register(widget, extraContextKeys?)`. Owners whose
+    /// wrapper creates extra boolean context keys carry those handles here.
+    extra_context_keys: []const contextkey.IContextKey = &.{},
 };
 
 /// Port of `listService.ts` `MultipleSelectionController` behavior. Upstream
@@ -482,9 +513,26 @@ pub const ListService = struct {
         }
     }
 
+    pub fn register(self: *ListService, widget: WorkbenchListWidget) !void {
+        return self.registerWidget(widget);
+    }
+
+    /// Upstream accepts optional extra context key handles alongside the
+    /// widget. The terminal descriptor carries the same slice through this
+    /// entry point; the registration owns it for the widget's lifetime.
+    pub fn registerWithExtraContextKeys(
+        self: *ListService,
+        widget: WorkbenchListWidget,
+        extra_context_keys: []const contextkey.IContextKey,
+    ) !void {
+        var registered = widget;
+        registered.extra_context_keys = extra_context_keys;
+        return self.registerWidget(registered);
+    }
+
     /// The native widget lifetime owns the registration; its dispose event
     /// releases it automatically.
-    pub fn register(self: *ListService, widget: WorkbenchListWidget) !void {
+    fn registerWidget(self: *ListService, widget: WorkbenchListWidget) !void {
         for (self.lists.items) |entry| {
             if (entry.widget.focus == widget.focus) return error.ListAlreadyRegistered;
         }
@@ -605,7 +653,7 @@ pub const WorkbenchTable = struct {
 
     fn runNavigation(context: *anyopaque, operation: Navigation) anyerror!void {
         const self: *WorkbenchTable = @ptrCast(@alignCast(context));
-        var event = ui.KeyEvent{ .key = operation.key() };
+        var event = operation.keyboardEvent(false, null);
         _ = self.table.handleKey(&event);
     }
 
@@ -751,7 +799,7 @@ pub fn WorkbenchPagedList(comptime T: type) type {
 
         fn runNavigation(context: *anyopaque, operation: Navigation) anyerror!void {
             const self: *Self = @ptrCast(@alignCast(context));
-            var event = ui.KeyEvent{ .key = operation.key() };
+            var event = operation.keyboardEvent(false, null);
             _ = self.paged.widget().handleKey(&event);
         }
 

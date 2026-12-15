@@ -317,6 +317,14 @@ pub const KeyEvent = struct {
     default_prevented: bool = false,
     propagation_stopped: bool = false,
     immediate_stopped: bool = false,
+    /// Terminal adaptation of the custom properties on Workbench
+    /// `SelectionKeyboardEvent` (`getSelectionKeyboardEvent`). Browser code
+    /// passes these on a KeyboardEvent used to programmatically select a list
+    /// row; the terminal carries them on its key event so command paths can
+    /// keep the same metadata.
+    preserve_focus: ?bool = null,
+    pinned: ?bool = null,
+    force_event: bool = false,
 
     pub fn preventDefault(self: *KeyEvent) void {
         self.default_prevented = true;
