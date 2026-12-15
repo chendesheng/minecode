@@ -233,7 +233,7 @@ and `listView.ts`, then `tree/abstractTree.ts` (`TreeRenderer` and
   redraw, motion outside the viewport, release, cancellation and detach.
   During capture, `elementFromPoint` must still report the underlying drop
   target.
-- [ ] **List and tree tests.** Port the cases in `listView.test.ts`,
+- [x] **List and tree tests.** Port the cases in `listView.test.ts`,
   `listWidget.test.ts`, `objectTree.test.ts`, `dataTree.test.ts` and
   `asyncDataTree.test.ts`. Migrate `treeBenchmark.test.zig`. Keep
   model-only benchmarks independent of painting. Report the changed work
