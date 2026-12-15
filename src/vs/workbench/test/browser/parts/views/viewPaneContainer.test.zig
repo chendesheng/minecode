@@ -1661,3 +1661,95 @@ test "ViewPaneContainer: horizontal orientation renders headers and vertical sas
     try testing.expectEqual(@as(u32, '│'), ui_window.grid().cluster[ui_window.grid().index(6, 1)]);
     try testing.expectEqual(@as(u32, '│'), ui_window.grid().cluster[ui_window.grid().index(13, 1)]);
 }
+
+test "ViewPaneContainer: uses the global pane header size" {
+    const allocator = testing.allocator;
+    defer container_mod.setGlobalPaneHeaderSize(container_mod.DEFAULT_PANE_HEADER_SIZE);
+    container_mod.setGlobalPaneHeaderSize(container_mod.DEFAULT_PANE_HEADER_SIZE);
+    var model = model_mod.ViewContainerModel.init(allocator, .{ .id = "test", .title = "Views", .icon = "" });
+    defer model.deinit();
+    try model.addView(.{ .id = "a", .name = "A", .order = 0, .weight = 40 });
+
+    var a = TestPane{};
+    const panes = [_]container_mod.Pane{
+        .{ .id = "a", .title = "A", .context = &a, .render_body = TestPane.render, .handle_key = TestPane.key, .handle_mouse = TestPane.mouse, .title_actions = TestPane.actions },
+    };
+    const container = try container_mod.ViewPaneContainer.init(allocator, std.testing.io, &model, &panes);
+    defer {
+        container.deinit();
+        allocator.destroy(container);
+    }
+    container.merge_view_with_container_when_single_view = false;
+    container.setPaneMinimumBodySize("a", 10);
+    container.setPaneMaximumBodySize("a", 100);
+    const rect = ui.Rect.fromFloats(0, 0, 20, 50);
+    try container.layout(rect);
+    const default_minimum = container.getPaneMinimumSize("a").?;
+    const default_maximum = container.getPaneMaximumSize("a").?;
+    const default_body_height = container.bodyRect("a").?.h.snap();
+    const default_width = container.bodyRect("a").?.w.snap();
+    const default_size = container.getPaneSize("a").?;
+
+    container_mod.setGlobalPaneHeaderSize(2);
+    try container.layout(rect);
+    const override_minimum = container.getPaneMinimumSize("a").?;
+    const override_maximum = container.getPaneMaximumSize("a").?;
+    const override_body_height = container.bodyRect("a").?.h.snap();
+    const override_size = container.getPaneSize("a").?;
+    try testing.expectEqual(@as(usize, 2), container.sections.items[0].header_rect.h.snap());
+    try testing.expectEqualStrings("a", container.hitTest(rect, 2, 1).?.toggle);
+
+    container_mod.setGlobalPaneHeaderSize(container_mod.DEFAULT_PANE_HEADER_SIZE);
+    try container.layout(rect);
+    try testing.expectEqual(@as(usize, 1), container.sections.items[0].header_rect.h.snap());
+    try testing.expectEqual(@as(usize, 49), container.bodyRect("a").?.h.snap());
+    try testing.expectEqual(@as(?usize, 50), container.getPaneSize("a"));
+
+    try testing.expectEqual(@as(usize, 11), default_minimum);
+    try testing.expectEqual(@as(usize, 101), default_maximum);
+    try testing.expectEqual(@as(usize, 49), default_body_height);
+    try testing.expectEqual(@as(usize, 20), default_width);
+    try testing.expectEqual(@as(usize, 50), default_size);
+    try testing.expectEqual(@as(usize, 12), override_minimum);
+    try testing.expectEqual(@as(usize, 102), override_maximum);
+    try testing.expectEqual(@as(usize, 48), override_body_height);
+    try testing.expectEqual(@as(usize, 50), override_size);
+}
+
+test "ViewPaneContainer: reclamps a collapsed pane when the global header size changes" {
+    const allocator = testing.allocator;
+    defer container_mod.setGlobalPaneHeaderSize(container_mod.DEFAULT_PANE_HEADER_SIZE);
+    container_mod.setGlobalPaneHeaderSize(container_mod.DEFAULT_PANE_HEADER_SIZE);
+    var model = model_mod.ViewContainerModel.init(allocator, .{ .id = "test", .title = "Views", .icon = "" });
+    defer model.deinit();
+    try model.addView(.{ .id = "a", .name = "A", .order = 0, .weight = 40, .collapsed = true });
+    try model.addView(.{ .id = "b", .name = "B", .order = 1, .weight = 40 });
+
+    var a = TestPane{};
+    var b = TestPane{};
+    const panes = [_]container_mod.Pane{
+        .{ .id = "a", .title = "A", .context = &a, .render_body = TestPane.render, .handle_key = TestPane.key, .handle_mouse = TestPane.mouse, .title_actions = TestPane.actions },
+        .{ .id = "b", .title = "B", .context = &b, .render_body = TestPane.render, .handle_key = TestPane.key, .handle_mouse = TestPane.mouse, .title_actions = TestPane.actions },
+    };
+    const container = try container_mod.ViewPaneContainer.init(allocator, std.testing.io, &model, &panes);
+    defer {
+        container.deinit();
+        allocator.destroy(container);
+    }
+    const rect = ui.Rect.fromFloats(0, 0, 20, 100);
+    try container.layout(rect);
+    const default_size = container.getPaneSize("a").?;
+
+    container_mod.setGlobalPaneHeaderSize(2);
+    try container.layout(rect);
+    const override_size = container.getPaneSize("a").?;
+
+    container_mod.setGlobalPaneHeaderSize(container_mod.DEFAULT_PANE_HEADER_SIZE);
+    try container.layout(rect);
+    const restored_size = container.getPaneSize("a").?;
+
+    try testing.expectEqual(@as(usize, 1), default_size);
+    try testing.expectEqual(@as(usize, 2), override_size);
+    try testing.expectEqual(@as(usize, 1), restored_size);
+    try testing.expectEqual(@as(usize, 0), container.sections.items[0].body_rect.h.snap());
+}

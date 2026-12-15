@@ -118,6 +118,20 @@ pub const PaneChange = struct { id: []const u8, size: ?usize };
 /// Port of `Orientation` from `src/vs/base/browser/ui/sash/sash.ts`.
 pub const Orientation = enum { vertical, horizontal };
 
+/// Port of `DEFAULT_PANE_HEADER_SIZE` / `setGlobalPaneHeaderSize` from
+/// `src/vs/base/browser/ui/splitview/paneview.ts`. Terminal panes measure the
+/// header in cells; one row matches the previous fixed header height.
+pub const DEFAULT_PANE_HEADER_SIZE: usize = 1;
+var global_pane_header_size: usize = DEFAULT_PANE_HEADER_SIZE;
+
+pub fn setGlobalPaneHeaderSize(size: usize) void {
+    global_pane_header_size = size;
+}
+
+pub fn globalPaneHeaderSize() usize {
+    return global_pane_header_size;
+}
+
 const HeaderPress = struct {
     id: []const u8,
     x: usize,
@@ -538,6 +552,33 @@ pub const ViewPaneContainer = struct {
         return self.visibility.items[index].header_visible;
     }
 
+    fn paneHeaderSize(self: *const ViewPaneContainer, id: []const u8) usize {
+        if (!self.effectivePaneHeaderVisible(id)) return 0;
+        if (self.isMergedView() and self.model.isVisible(id)) return 0;
+        return global_pane_header_size;
+    }
+
+    /// Upstream `Pane.minimumSize`: the effective header size plus the body
+    /// minimum when the pane is expanded.
+    pub fn getPaneMinimumSize(self: *const ViewPaneContainer, id: []const u8) ?usize {
+        const index = self.paneIndex(id) orelse return null;
+        if (index >= self.visibility.items.len) return null;
+        const state = self.visibility.items[index];
+        const header = self.paneHeaderSize(id);
+        const expanded = !state.header_visible or state.expanded;
+        return header +| if (expanded) state.minimum_body_size else 0;
+    }
+
+    /// Upstream `Pane.maximumSize`.
+    pub fn getPaneMaximumSize(self: *const ViewPaneContainer, id: []const u8) ?usize {
+        const index = self.paneIndex(id) orelse return null;
+        if (index >= self.visibility.items.len) return null;
+        const state = self.visibility.items[index];
+        const header = self.paneHeaderSize(id);
+        const expanded = !state.header_visible or state.expanded;
+        return header +| if (expanded) state.maximum_body_size else 0;
+    }
+
     fn notifyPaneChange(self: *ViewPaneContainer, pane: Pane, size: ?usize) void {
         if (pane.on_did_change) |callback| callback(pane.context, size);
         self.on_did_change.fire(.{ .id = pane.id, .size = size }) catch {};
@@ -735,7 +776,7 @@ pub const ViewPaneContainer = struct {
         var expanded_count: usize = 0;
         var header_total: usize = 0;
         for (visible, 0..) |descriptor, index| {
-            if (self.effectivePaneHeaderVisible(descriptor.id)) header_total += 1;
+            if (self.effectivePaneHeaderVisible(descriptor.id)) header_total = header_total +| global_pane_header_size;
             if (descriptor.collapsed and visible.len > 1) continue;
             if (first_expanded == null) first_expanded = index;
             last_expanded = index;
@@ -743,7 +784,7 @@ pub const ViewPaneContainer = struct {
         }
         const max_sashes = (last_expanded orelse 0) - (first_expanded orelse 0);
         if (vertical) {
-            const sash_rows = @min(max_sashes, height -| (header_total + expanded_count));
+            const sash_rows = @min(max_sashes, height -| (header_total +| expanded_count));
             const available = height -| (header_total + sash_rows);
             try self.allocateBodyMeasure(visible, available, false);
 
@@ -761,7 +802,7 @@ pub const ViewPaneContainer = struct {
                     });
                     cursor += 1;
                 }
-                const header_h: usize = @intFromBool(self.effectivePaneHeaderVisible(descriptor.id) and headers_left > 0);
+                const header_h: usize = if (self.effectivePaneHeaderVisible(descriptor.id)) @min(global_pane_header_size, headers_left) else 0;
                 headers_left -|= header_h;
                 const header_rect: ui.Rect = ui.Rect.fromFloats(content.floatX(), @floatFromInt(cursor), content.floatW(), @floatFromInt(header_h));
                 cursor += header_h;
@@ -806,7 +847,7 @@ pub const ViewPaneContainer = struct {
             }
             const column_width = self.body_rows.items[index];
             const collapsed = descriptor.collapsed and visible.len > 1;
-            const header_h: usize = @intFromBool(self.effectivePaneHeaderVisible(descriptor.id));
+            const header_h: usize = if (self.effectivePaneHeaderVisible(descriptor.id)) @min(global_pane_header_size, content_height) else 0;
             const header_rect = ui.Rect.fromFloats(@floatFromInt(cursor), content.floatY(), @floatFromInt(column_width), @floatFromInt(header_h));
             const body_height = if (collapsed) 0 else content_height -| header_h;
             const body_top: f64 = content.floatY() + @as(f64, @floatFromInt(header_h));
@@ -1447,7 +1488,8 @@ pub const ViewPaneContainer = struct {
             if (section.header_rect.floatH() > 0 and
                 x >= section.header_rect.x.snap() and
                 x < section.header_rect.x.snap() + section.header_rect.w.snap() and
-                y == section.header_rect.y.snap())
+                y >= section.header_rect.y.snap() and
+                y < section.header_rect.y.snap() + section.header_rect.h.snap())
             {
                 if (self.headers.items[index].hitTest(section.header_rect, x, y)) |hit| {
                     return switch (hit) {
@@ -1804,7 +1846,7 @@ pub const ViewPaneContainer = struct {
             const header_x = section.header_rect.x.snap();
             const header_y = section.header_rect.y.snap();
             const header_w = section.header_rect.w.snap();
-            if (x >= header_x and x < header_x + header_w and y == header_y) {
+            if (x >= header_x and x < header_x + header_w and y >= header_y and y < header_y + section.header_rect.h.snap()) {
                 header.setHoveredAt(x, y);
             } else {
                 header.clearHover();

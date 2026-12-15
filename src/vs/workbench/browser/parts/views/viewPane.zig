@@ -127,6 +127,7 @@ pub const Header = struct {
         hasher.update(std.mem.asBytes(&x));
         hasher.update(std.mem.asBytes(&y));
         hasher.update(std.mem.asBytes(&width));
+        hasher.update(std.mem.asBytes(&height));
         hasher.update(&[_]u8{
             @intFromBool(self.collapsed),
             @intFromBool(self.outdated),
@@ -153,7 +154,7 @@ pub const Header = struct {
 
         if (self.body.element == null) _ = try parent.ownerDocument().registerSheet(css.sheet);
         try self.body.mount(parent);
-        const holder = try self.body.layout(x, y, width, 1, null);
+        const holder = try self.body.layout(x, y, width, height, null);
         const doc = parent.ownerDocument();
         if (!holder.isFocusableFlag()) {
             holder.setFocusable(true);
@@ -169,6 +170,7 @@ pub const Header = struct {
             const root = try doc.createElement(.div);
             try root.addClass(css.Class.pane_header);
             try root.setStyle(.{
+                .height = .{ .cells = @floatFromInt(height) },
                 .background = if (focused and !self.native_outline) colors.focus_background else colors.background,
                 .color = colors.foreground,
             });
@@ -222,7 +224,8 @@ pub const Header = struct {
         const rect_x = rect.x.snap();
         const rect_y = rect.y.snap();
         const width = rect.w.snap();
-        if (width == 0 or y != rect_y or x < rect_x or x >= rect_x + width) return null;
+        const height = rect.h.snap();
+        if (width == 0 or height == 0 or y < rect_y or y >= rect_y + height or x < rect_x or x >= rect_x + width) return null;
         const cell_x = @as(f64, @floatFromInt(x)) + 0.5;
         for (self.nodes.items) |entry| {
             const bounds = entry.node.boundingRect();
