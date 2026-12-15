@@ -4,6 +4,14 @@
 const actions = @import("../../../platform/actions/common/actions.zig");
 const ServicesAccessor = @import("../../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
 const lists = @import("../../../platform/list/browser/listService.zig");
+const contextkey = @import("../../../platform/contextkey/common/contextkey.zig");
+const key_codes = @import("../../../base/common/keyCodes.zig");
+const keybindings = @import("../../../platform/keybinding/common/keybindingsRegistry.zig");
+
+const list_focus = contextkey.Expr{ .Defined = "listFocus" };
+const no_input_focus = contextkey.Expr{ .Not = "inputFocus" };
+const has_selection_or_focus = contextkey.Expr{ .Defined = "listHasSelectionOrFocus" };
+const clear_when = contextkey.Expr{ .And = @constCast(&[_]*const contextkey.Expr{ &list_focus, &no_input_focus, &has_selection_or_focus }) };
 
 fn listAction(comptime id: []const u8, title: []const u8, comptime operation: lists.Navigation) actions.Action2 {
     return .{
@@ -38,6 +46,7 @@ pub const trigger_type_navigation: actions.Action2 = .{
 
 pub const list_actions = [_]actions.Action2{
     trigger_type_navigation,
+    clear_selection,
     listAction("list.focusUp", "Focus Previous Item", .focus_previous),
     listAction("list.focusDown", "Focus Next Item", .focus_next),
     listAction("list.focusFirst", "Focus First Item", .focus_first),
@@ -55,6 +64,28 @@ pub const list_actions = [_]actions.Action2{
         .run_fn = toggleStickyScroll,
     },
 };
+
+pub const clear_selection: actions.Action2 = .{
+    .command = .{
+        .id = "list.clear",
+        .title = "Clear List Selection",
+        .category = "List",
+        .precondition = &clear_when,
+    },
+    .f1 = true,
+    .context = @constCast(&{}),
+    .run_fn = clearListSelection,
+    .keybindings = &.{.{
+        .id = "list.clear",
+        .weight = @backingInt(keybindings.KeybindingWeight.WorkbenchContrib),
+        .bindings = .{ .primary = @backingInt(key_codes.KeyCode.Escape) },
+    }},
+};
+
+fn clearListSelection(_: *anyopaque, accessor: ServicesAccessor) !void {
+    const service = try accessor.get(lists.list_service_id);
+    service.clearSelection();
+}
 
 fn toggleStickyScroll(_: *anyopaque, accessor: ServicesAccessor) !void {
     const configuration = @import("../../../platform/configuration/common/configuration.zig");

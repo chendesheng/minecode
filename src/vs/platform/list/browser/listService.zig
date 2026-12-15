@@ -151,6 +151,9 @@ pub const WorkbenchListWidget = struct {
     has_selection: ?*const fn (context: *anyopaque) bool = null,
     /// Number of rows in this widget's selection array.
     selection_count: ?*const fn (context: *anyopaque) usize = null,
+    /// Whether the widget has an active focus row. The workbench list focus
+    /// scope (`ListFocus.focused`) is separate from the focus trait array.
+    has_focus: ?*const fn (context: *anyopaque) bool = null,
     /// Upstream `WorkbenchListSupportsMultiSelectContextKey` mirrors the
     /// widget's `multipleSelectionSupport` option.
     multiple_selection_support: bool = true,
@@ -163,6 +166,9 @@ pub const WorkbenchListWidget = struct {
     /// Scroll boundary computed from the widget's current viewport/content.
     scroll_boundary: ?*const fn (context: *anyopaque) ListScrollBoundary = null,
     tree_element_state: ?*const fn (context: *anyopaque) ?TreeElementState = null,
+    /// Performs the widget-specific selection/focus/anchor reset for
+    /// `list.clear`. The boolean is `listSelectionNavigation`.
+    clear_selection: ?*const fn (context: *anyopaque, use_selection_navigation: bool) void = null,
 };
 
 /// Port of `listService.ts` `MultipleSelectionController` behavior. Upstream
@@ -217,9 +223,14 @@ pub const list_search_service_id = instantiation.ServiceIdentifier(IListSearchSe
 pub const IListService = struct {
     context: *anyopaque,
     last_focused_list: *const fn (*anyopaque) ?WorkbenchListWidget,
+    clear_selection: *const fn (*anyopaque) void,
 
     pub fn lastFocusedList(self: IListService) ?WorkbenchListWidget {
         return self.last_focused_list(self.context);
+    }
+
+    pub fn clearSelection(self: IListService) void {
+        self.clear_selection(self.context);
     }
 };
 
@@ -287,7 +298,11 @@ pub const ListService = struct {
     }
 
     pub fn interface(self: *ListService) IListService {
-        return .{ .context = self, .last_focused_list = lastFocusedListContext };
+        return .{
+            .context = self,
+            .last_focused_list = lastFocusedListContext,
+            .clear_selection = clearSelectionContext,
+        };
     }
 
     /// Upstream `toWorkbenchListOptions`/`WorkbenchList` subscribe to
@@ -372,6 +387,11 @@ pub const ListService = struct {
         return self.lastFocusedList();
     }
 
+    fn clearSelectionContext(context: *anyopaque) void {
+        const self: *ListService = @ptrCast(@alignCast(context));
+        self.clearSelection();
+    }
+
     pub fn lastFocusedList(self: *const ListService) ?WorkbenchListWidget {
         return if (self.last_focused_widget) |registration| registration.widget else null;
     }
@@ -392,8 +412,8 @@ pub const ListService = struct {
     /// `ListFocus.focused` is the terminal counterpart of `getFocus().length > 0`.
     pub fn hasSelectionOrFocus(self: *const ListService) bool {
         const widget = self.lastFocusedList() orelse return false;
-        if (widget.focus.focused) return true;
-        return self.selectionCount() > 0;
+        if (self.selectionCount() > 0) return true;
+        return if (widget.has_focus) |has_focus| has_focus(widget.context) else false;
     }
 
     pub fn hasDoubleSelection(self: *const ListService) bool {
@@ -427,6 +447,15 @@ pub const ListService = struct {
     pub fn treeElementState(self: *const ListService) ?TreeElementState {
         const widget = self.lastFocusedList() orelse return null;
         return if (widget.tree_element_state) |tree_element_state| tree_element_state(widget.context) else null;
+    }
+
+    pub fn clearSelection(self: *const ListService) void {
+        const widget = self.lastFocusedList() orelse return;
+        if (widget.clear_selection) |clear_selection| {
+            clear_selection(widget.context, widget.selection_navigation);
+        } else if (widget.list_widget) |list_widget| {
+            list_widget.clearSelection(widget.selection_navigation);
+        }
     }
 
     /// The native widget lifetime owns the registration; its dispose event

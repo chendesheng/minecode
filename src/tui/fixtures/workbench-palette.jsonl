@@ -59,6 +59,7 @@
 ["workbench.action.reloadWindow","Reload Window","Developer","",true,false,false,true,true]
 ["workbench.action.clearRecentFiles","Clear Recently Opened...","File","",true,false,false,true,true]
 ["list.triggerTypeNavigation","Trigger Type Navigation","List","",false,false,false,false,false]
+["list.clear","Clear List Selection","List","",true,false,true,false,false]
 ["list.focusUp","Focus Previous Item","List","",true,false,false,true,true]
 ["list.focusDown","Focus Next Item","List","",true,false,false,true,true]
 ["list.focusFirst","Focus First Item","List","",true,false,false,true,true]

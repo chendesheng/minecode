@@ -350,6 +350,8 @@ pub const Sidebar = struct {
             .multiple_selection_support = true,
             .scroll_boundary = listScrollBoundary,
             .tree_element_state = treeElementState,
+            .clear_selection = clearListSelection,
+            .has_focus = hasListFocus,
             .type_navigation = .{
                 .context = self,
                 .count = typeNavigationCount,
@@ -384,6 +386,17 @@ pub const Sidebar = struct {
     fn treeElementState(context: *anyopaque) ?list_service.TreeElementState {
         const self: *Sidebar = @ptrCast(@alignCast(context));
         return list_service.treeElementStateFromNode(self.tree.tree.view.focusedNode());
+    }
+
+    fn hasListFocus(context: *anyopaque) bool {
+        const self: *Sidebar = @ptrCast(@alignCast(context));
+        return self.tree.tree.view.focusedNode() != null;
+    }
+
+    fn clearListSelection(context: *anyopaque, use_selection_navigation: bool) void {
+        const self: *Sidebar = @ptrCast(@alignCast(context));
+        self.tree.tree.view.clearSelection(use_selection_navigation);
+        self.list_focus.notifySelectionChanged();
     }
 
     fn typeNavigationCount(context: *anyopaque) usize {

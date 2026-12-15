@@ -200,6 +200,30 @@ pub const ListWidget = struct {
         }
     }
 
+    /// Port of the selection part of the `list.clear` command. With
+    /// `selectionNavigation` enabled a multi-selection collapses to the
+    /// focused/primary row; otherwise selection is cleared. The anchor is
+    /// always cleared. Callers that own a separate focus row clear it when the
+    /// selection was not multi-selection.
+    pub fn clearSelection(self: *ListWidget, use_selection_navigation: bool) void {
+        self.clearSelectionWithFocus(use_selection_navigation, null);
+    }
+
+    pub fn clearSelectionWithFocus(self: *ListWidget, use_selection_navigation: bool, focused_index: ?usize) void {
+        const selected = self.getSelection();
+        if (selected.len > 1 and use_selection_navigation) {
+            const focused = focused_index orelse self.view.selection() orelse selected[0];
+            if (focused < self.count()) {
+                self.selectOnlyArray(&.{focused});
+            } else {
+                self.selectOnlyArray(&.{});
+            }
+        } else {
+            self.selectOnlyArray(&.{});
+        }
+        self.anchor = null;
+    }
+
     pub fn clearHover(self: *ListWidget) void {
         self.view.clearHover();
     }

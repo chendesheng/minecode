@@ -519,3 +519,40 @@ test "ListWidget: multiple selection controller decides toggle and range modifie
     try testing.expect(widget.handleMouse(&ctrl_toggle));
     try testing.expectEqualSlices(usize, &.{ 1, 2, 3, 4, 0 }, widget.getSelection());
 }
+
+test "ListWidget: clear selection honors selection navigation and clears the anchor" {
+    const allocator = testing.allocator;
+    var widget = makeWidget(allocator);
+    defer widget.deinit();
+    var items: [8]Item = undefined;
+    var elements: [8]list.Element = undefined;
+    for (&items, &elements, 0..) |*item, *element, index| {
+        item.* = .{ .label = 'a' + @as(u21, @intCast(index)) };
+        element.* = @ptrCast(item);
+    }
+    try widget.splice(0, 0, &elements);
+
+    widget.setSelectionArray(&.{ 1, 3, 5 });
+    widget.anchor = 3;
+    widget.clearSelection(false);
+    try testing.expectEqualSlices(usize, &.{}, widget.getSelection());
+    try testing.expect(widget.anchor == null);
+
+    widget.setSelectionArray(&.{ 1, 3, 5 });
+    widget.anchor = 1;
+    widget.clearSelectionWithFocus(true, 3);
+    try testing.expectEqualSlices(usize, &.{3}, widget.getSelection());
+    try testing.expect(widget.anchor == null);
+
+    widget.setSelectionArray(&.{ 1, 3, 5 });
+    widget.anchor = 1;
+    widget.clearSelection(true);
+    try testing.expectEqualSlices(usize, &.{1}, widget.getSelection());
+    try testing.expect(widget.anchor == null);
+
+    widget.setSelection(4);
+    widget.anchor = 4;
+    widget.clearSelection(true);
+    try testing.expectEqualSlices(usize, &.{}, widget.getSelection());
+    try testing.expect(widget.anchor == null);
+}

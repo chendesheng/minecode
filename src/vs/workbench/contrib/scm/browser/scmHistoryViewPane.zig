@@ -1156,12 +1156,20 @@ pub const SCMHistoryViewPane = struct {
             .selection_count = listSelectionCount,
             .multiple_selection_support = false,
             .scroll_boundary = listScrollBoundary,
+            .clear_selection = clearListSelection,
         });
     }
 
     fn listSelectionCount(context: *anyopaque) usize {
         const self: *SCMHistoryViewPane = @ptrCast(@alignCast(context));
         return if (self.selection_active and self.rows.items.len > 0) 1 else 0;
+    }
+
+    fn clearListSelection(context: *anyopaque, _: bool) void {
+        const self: *SCMHistoryViewPane = @ptrCast(@alignCast(context));
+        self.selection_active = false;
+        self.selection = 0;
+        self.notifySelectionChanged();
     }
 
     fn listScrollBoundary(context: *anyopaque) list_service.ListScrollBoundary {

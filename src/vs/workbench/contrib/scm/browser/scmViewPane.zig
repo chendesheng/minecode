@@ -1240,12 +1240,19 @@ pub const SCMViewPane = struct {
             .selection_count = listSelectionCount,
             .multiple_selection_support = true,
             .scroll_boundary = listScrollBoundary,
+            .clear_selection = clearListSelection,
         });
     }
 
     fn listSelectionCount(context: *anyopaque) usize {
         const self: *SCMViewPane = @ptrCast(@alignCast(context));
         return if (self.selectedRowIndex() != null) 1 else 0;
+    }
+
+    fn clearListSelection(context: *anyopaque, _: bool) void {
+        const self: *SCMViewPane = @ptrCast(@alignCast(context));
+        self.selection = null;
+        self.notifySelectionChanged();
     }
 
     fn listScrollBoundary(context: *anyopaque) list_service.ListScrollBoundary {

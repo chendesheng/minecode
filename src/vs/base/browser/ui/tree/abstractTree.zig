@@ -903,6 +903,15 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             self.syncTraitsFromRendered();
         }
 
+        /// Port of the `list.clear` selection/focus behavior for the tree
+        /// widget's separate selection and focus rows.
+        pub fn clearSelection(self: *AbstractTreeForModel(T, Model), use_selection_navigation: bool) void {
+            const had_multiple = self.widget.getSelection().len > 1;
+            self.widget.clearSelectionWithFocus(use_selection_navigation, self.focus_index);
+            if (!had_multiple) self.focus_index = null;
+            self.syncTraitsFromRendered();
+        }
+
         /// Records the elements currently carrying the selection and focus
         /// traits, the terminal counterpart of the node references kept by
         /// upstream's `Trait`.

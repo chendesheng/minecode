@@ -86,6 +86,7 @@ const terminal_service_mod = @import("../vs/workbench/contrib/terminal/browser/t
 const terminal_view = @import("../vs/workbench/contrib/terminal/browser/terminalRenderer.test.zig");
 const TerminalService = terminal_service_mod.TerminalService;
 const list_service = @import("../vs/platform/list/browser/listService.zig");
+const list_commands = @import("../vs/workbench/browser/actions/listCommands.zig");
 
 // The lifetime test compares an editor pointer against currently owned tabs
 // without dereferencing a closed editor; production listeners use disposal.
@@ -9197,7 +9198,12 @@ test "Workbench: explorer sticky headers pin the folder ancestors" {
     try std.testing.expect(!sidebar.tree.stickyScrollFocused());
     try std.testing.expectEqual(Focus.sidebar, workbench.focus);
 
-    // A second Escape leaves the side bar for the editor, as before.
+    // The next Escape runs `list.clear` and clears the single selection/focus
+    // row; a further Escape then leaves the side bar for the editor.
+    try std.testing.expect(sidebar.selectedNode() != null);
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(workbench, &escape));
+    try std.testing.expect(sidebar.selectedNode() == null);
+    try std.testing.expectEqual(Focus.sidebar, workbench.focus);
     try std.testing.expect(try terminal_workbench.handleSidebarKey(workbench, &escape));
     try std.testing.expectEqual(Focus.editor, workbench.focus);
 }
@@ -10905,11 +10911,11 @@ test "Workbench: listHasSelectionOrFocus follows list selection and focus events
     wb.focusSidebar();
     const explorer = wb.sidebar.?;
 
-    // A focused list with no selection still satisfies the focus half of
-    // upstream's `selection.length > 0 || focus.length > 0`.
+    // DOM list focus (`listFocus`) is not a focused row: clearing the tree
+    // selection and focus trait leaves `listHasSelectionOrFocus` false.
     explorer.tree.setSelectionElement(null);
     try std.testing.expect(keys.getContextKeyValue("listFocus").boolean);
-    try std.testing.expect(keys.getContextKeyValue("listHasSelectionOrFocus").boolean);
+    try std.testing.expect(!keys.getContextKeyValue("listHasSelectionOrFocus").boolean);
     wb.focusEditor();
     try std.testing.expect(!keys.getContextKeyValue("listFocus").boolean);
     try std.testing.expect(!keys.getContextKeyValue("listHasSelectionOrFocus").boolean);
@@ -10976,7 +10982,7 @@ test "Workbench: list selection and capability context keys follow the focused l
     try std.testing.expect(keys.getContextKeyValue("listSupportsMultiselect").boolean);
     try std.testing.expect(!keys.getContextKeyValue("listDoubleSelection").boolean);
     try std.testing.expect(!keys.getContextKeyValue("listMultiSelection").boolean);
-    try std.testing.expect(keys.getContextKeyValue("listHasSelectionOrFocus").boolean);
+    try std.testing.expect(!keys.getContextKeyValue("listHasSelectionOrFocus").boolean);
 }
 
 test "Workbench: multiSelectModifier configuration updates registered list mouse toggles" {
@@ -11141,6 +11147,48 @@ test "Workbench: listScrollAtBoundary follows the focused list scroll position" 
     try std.testing.expectEqualStrings("none", keys.getContextKeyValue("listScrollAtBoundary").string);
     try std.testing.expect(!keys.contextMatchesRules(&list_service.scroll_at_top_context_key));
     try std.testing.expect(!keys.contextMatchesRules(&list_service.scroll_at_bottom_context_key));
+}
+
+test "Workbench: list.clear clears the focused list selection and anchor" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, io, &tmp, "list-clear-a.txt", "alpha");
+    defer allocator.free(path);
+    const second = try seedFile(allocator, io, &tmp, "list-clear-b.txt", "beta");
+    defer allocator.free(second);
+    const third = try seedFile(allocator, io, &tmp, "list-clear-c.txt", "gamma");
+    defer allocator.free(third);
+    const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer allocator.free(root);
+    const window = try TestWindow.init(allocator, io, &.{path}, 80, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+    const keys = (try wb.ensureContextKeys()).interface();
+    try wb.initSidebar(root);
+    pumpSidebarForTests(wb);
+    wb.focusSidebar();
+    const explorer = wb.sidebar.?;
+    const list = &explorer.tree.tree.view.widget;
+    try std.testing.expect(list.count() >= 2);
+
+    list.selectOnlyArray(&.{ 0, 1 });
+    list.anchor = 0;
+    try std.testing.expectEqualSlices(usize, &.{ 0, 1 }, list.getSelection());
+    try std.testing.expect(keys.contextMatchesRules(list_commands.clear_selection.command.precondition));
+    try std.testing.expectEqualStrings("list.clear", list_commands.clear_selection.command.id);
+    try std.testing.expectEqual(@as(usize, 1), list_commands.clear_selection.keybindings.len);
+    try std.testing.expectEqual(
+        @as(?u32, @backingInt(@import("../vs/base/common/keyCodes.zig").KeyCode.Escape)),
+        list_commands.clear_selection.keybindings[0].bindings.primary,
+    );
+
+    try wb.commands.execute("list.clear");
+    try std.testing.expectEqualSlices(usize, &.{}, list.getSelection());
+    try std.testing.expect(list.anchor == null);
+    try std.testing.expect(!keys.getContextKeyValue("listMultiSelection").boolean);
+    try std.testing.expect(!keys.getContextKeyValue("listDoubleSelection").boolean);
 }
 
 test "Workbench: panel positions, alignment and orthogonal sash sizes follow Layout" {

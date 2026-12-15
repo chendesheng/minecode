@@ -18,6 +18,7 @@ const NoopList = struct {
     selection_navigation: bool = false,
     supports_find: bool = true,
     boundary: mod.ListScrollBoundary = .none,
+    focus_row: bool = false,
     focus: mod.ListFocus,
 
     fn init(allocator: std.mem.Allocator, selected: bool) NoopList {
@@ -43,6 +44,11 @@ const NoopList = struct {
     fn getBoundary(context: *anyopaque) mod.ListScrollBoundary {
         const self: *NoopList = @ptrCast(@alignCast(context));
         return self.boundary;
+    }
+
+    fn hasFocus(context: *anyopaque) bool {
+        const self: *NoopList = @ptrCast(@alignCast(context));
+        return self.focus_row;
     }
 };
 
@@ -349,6 +355,55 @@ test "ListService applies wheel scroll sensitivities to registered ListWidgets a
     try std.testing.expectEqual(@as(f64, 5), explicit.view.fast_scroll_sensitivity);
 }
 
+test "ListService clearSelection clears or collapses the focused ListWidget" {
+    const allocator = std.testing.allocator;
+    var service = mod.ListService.init(allocator);
+    defer service.deinit();
+    var items: [8]PagedTestItem = undefined;
+    var elements: [8]list_mod.Element = undefined;
+    for (&items, &elements, 0..) |*item, *element, index| {
+        item.* = .{ .label = @intCast('a' + index) };
+        element.* = @ptrCast(item);
+    }
+
+    var clear_widget = list_widget_mod.ListWidget.init(allocator, workbenchPagedDelegate());
+    defer clear_widget.deinit();
+    var clear_focus = mod.ListFocus.init(allocator);
+    defer clear_focus.deinit();
+    try clear_widget.splice(0, 0, &elements);
+    try service.register(.{
+        .context = &clear_widget,
+        .focus = &clear_focus,
+        .run = NoopList.run,
+        .list_widget = &clear_widget,
+    });
+    clear_focus.setFocused(true);
+    clear_widget.setSelectionArray(&.{ 1, 3, 5 });
+    clear_widget.anchor = 3;
+    service.clearSelection();
+    try std.testing.expectEqualSlices(usize, &.{}, clear_widget.getSelection());
+    try std.testing.expect(clear_widget.anchor == null);
+
+    var nav_widget = list_widget_mod.ListWidget.init(allocator, workbenchPagedDelegate());
+    defer nav_widget.deinit();
+    var nav_focus = mod.ListFocus.init(allocator);
+    defer nav_focus.deinit();
+    try nav_widget.splice(0, 0, &elements);
+    try service.register(.{
+        .context = &nav_widget,
+        .focus = &nav_focus,
+        .run = NoopList.run,
+        .list_widget = &nav_widget,
+        .selection_navigation = true,
+    });
+    nav_focus.setFocused(true);
+    nav_widget.setSelectionArray(&.{ 1, 3, 5 });
+    nav_widget.anchor = 3;
+    service.clearSelection();
+    try std.testing.expectEqualSlices(usize, &.{1}, nav_widget.getSelection());
+    try std.testing.expect(nav_widget.anchor == null);
+}
+
 test "WorkbenchList evaluates listHasSelectionOrFocus from selection and focus" {
     var service = mod.ListService.init(std.testing.allocator);
     defer service.deinit();
@@ -361,17 +416,22 @@ test "WorkbenchList evaluates listHasSelectionOrFocus from selection and focus" 
         .focus = &first.focus,
         .run = NoopList.run,
         .has_selection = NoopList.hasSelection,
+        .has_focus = NoopList.hasFocus,
     });
     try service.register(.{
         .context = &second,
         .focus = &second.focus,
         .run = NoopList.run,
         .has_selection = NoopList.hasSelection,
+        .has_focus = NoopList.hasFocus,
     });
 
     try std.testing.expect(!service.hasSelectionOrFocus());
     first.focus.setFocused(true);
+    try std.testing.expect(!service.hasSelectionOrFocus());
+    first.focus_row = true;
     try std.testing.expect(service.hasSelectionOrFocus());
+    first.focus_row = false;
     first.focus.setFocused(false);
     try std.testing.expect(!service.hasSelectionOrFocus());
 
@@ -379,7 +439,10 @@ test "WorkbenchList evaluates listHasSelectionOrFocus from selection and focus" 
     try std.testing.expect(service.hasSelectionOrFocus());
     second.focus.setFocused(true);
     second.selected = false;
+    try std.testing.expect(!service.hasSelectionOrFocus());
+    second.focus_row = true;
     try std.testing.expect(service.hasSelectionOrFocus());
+    second.focus_row = false;
     second.focus.setFocused(false);
     try std.testing.expect(!service.hasSelectionOrFocus());
     first.focus.setFocused(true);
@@ -405,10 +468,11 @@ test "WorkbenchList selection changes notify the list service" {
         .focus = &list.focus,
         .run = NoopList.run,
         .has_selection = NoopList.hasSelection,
+        .has_focus = NoopList.hasFocus,
     });
     try std.testing.expect(!service.hasSelectionOrFocus());
     list.focus.setFocused(true);
-    try std.testing.expect(service.hasSelectionOrFocus());
+    try std.testing.expect(!service.hasSelectionOrFocus());
     try std.testing.expectEqual(@as(usize, 0), changes);
     list.selected = true;
     list.focus.notifySelectionChanged();
@@ -688,7 +752,7 @@ test "WorkbenchTable registers focus, selection and navigation with ListService"
 
         table.domFocus();
         try std.testing.expect(service.lastFocusedList().?.focus == &table.focus);
-        try std.testing.expect(service.hasSelectionOrFocus());
+        try std.testing.expect(!service.hasSelectionOrFocus());
         try std.testing.expect(service.supportsMultiselect());
         try std.testing.expect(!service.selectionNavigation());
 
@@ -837,7 +901,7 @@ test "WorkbenchPagedList registers focus, selection, scroll and navigation with 
 
         paged.domFocus();
         try std.testing.expect(service.lastFocusedList().?.focus == &paged.focus);
-        try std.testing.expect(service.hasSelectionOrFocus());
+        try std.testing.expect(!service.hasSelectionOrFocus());
         try std.testing.expect(service.supportsMultiselect());
         try std.testing.expect(!service.selectionNavigation());
         try std.testing.expect(paged.paged.widget().focused);

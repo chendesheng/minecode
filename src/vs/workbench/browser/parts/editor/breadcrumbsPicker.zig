@@ -999,6 +999,8 @@ pub const Picker = struct {
             .multiple_selection_support = false,
             .scroll_boundary = listScrollBoundary,
             .tree_element_state = treeElementState,
+            .clear_selection = clearListSelection,
+            .has_focus = hasListFocus,
         });
     }
 
@@ -1049,6 +1051,34 @@ pub const Picker = struct {
             if (picker.isVisible()) return list_service.treeElementStateFromNode(picker.tree.tree.view.focusedNode());
         }
         return null;
+    }
+
+    fn hasListFocus(context: *anyopaque) bool {
+        const self: *Picker = @ptrCast(@alignCast(context));
+        if (self.file) |picker| {
+            if (picker.isVisible()) return picker.tree.tree.view.focusedNode() != null;
+        }
+        if (self.outline) |picker| {
+            if (picker.isVisible()) return picker.tree.tree.view.focusedNode() != null;
+        }
+        return false;
+    }
+
+    fn clearListSelection(context: *anyopaque, use_selection_navigation: bool) void {
+        const self: *Picker = @ptrCast(@alignCast(context));
+        if (self.file) |picker| {
+            if (picker.isVisible()) {
+                picker.tree.tree.view.clearSelection(use_selection_navigation);
+                self.list_focus.notifySelectionChanged();
+                return;
+            }
+        }
+        if (self.outline) |picker| {
+            if (picker.isVisible()) {
+                picker.tree.tree.view.clearSelection(use_selection_navigation);
+                self.list_focus.notifySelectionChanged();
+            }
+        }
     }
 
     fn bindFileListHandle(self: *Picker) void {

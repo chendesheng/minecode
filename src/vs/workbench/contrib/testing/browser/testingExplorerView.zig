@@ -148,6 +148,8 @@ pub const TestingExplorerView = struct {
             .supports_find = false,
             .scroll_boundary = listScrollBoundary,
             .tree_element_state = treeElementState,
+            .clear_selection = clearListSelection,
+            .has_focus = hasListFocus,
         });
     }
 
@@ -175,6 +177,17 @@ pub const TestingExplorerView = struct {
     fn treeElementState(context: *anyopaque) ?list_service.TreeElementState {
         const self: *TestingExplorerView = @ptrCast(@alignCast(context));
         return list_service.treeElementStateFromNode(self.tree.view.focusedNode());
+    }
+
+    fn hasListFocus(context: *anyopaque) bool {
+        const self: *TestingExplorerView = @ptrCast(@alignCast(context));
+        return self.tree.view.focusedNode() != null;
+    }
+
+    fn clearListSelection(context: *anyopaque, use_selection_navigation: bool) void {
+        const self: *TestingExplorerView = @ptrCast(@alignCast(context));
+        self.tree.view.clearSelection(use_selection_navigation);
+        self.list_focus.notifySelectionChanged();
     }
 
     fn runListCommand(context: *anyopaque, operation: list_service.Navigation) !void {

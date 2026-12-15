@@ -166,6 +166,7 @@ pub const ExtensionsListView = struct {
             .selection_count = listSelectionCount,
             .multiple_selection_support = false,
             .scroll_boundary = listScrollBoundary,
+            .clear_selection = clearListSelection,
         });
         // An empty inventory still opens the view.
         self.rebuild() catch {};
@@ -190,6 +191,12 @@ pub const ExtensionsListView = struct {
     fn onListScroll(context: *anyopaque) void {
         const self: *ExtensionsListView = @ptrCast(@alignCast(context));
         self.list_focus.notifyScrollChanged();
+    }
+
+    fn clearListSelection(context: *anyopaque, use_selection_navigation: bool) void {
+        const self: *ExtensionsListView = @ptrCast(@alignCast(context));
+        self.list.clearSelection(use_selection_navigation);
+        self.list_focus.notifySelectionChanged();
     }
 
     pub fn deinit(self: *ExtensionsListView) void {

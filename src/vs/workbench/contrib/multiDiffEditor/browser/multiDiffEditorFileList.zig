@@ -178,6 +178,8 @@ pub const MultiDiffEditorFileList = struct {
             .multiple_selection_support = false,
             .scroll_boundary = listScrollBoundary,
             .tree_element_state = treeElementState,
+            .clear_selection = clearListSelection,
+            .has_focus = hasListFocus,
         });
         try self.setModel(widget.getViewModel());
         return self;
@@ -207,6 +209,17 @@ pub const MultiDiffEditorFileList = struct {
     fn treeElementState(context: *anyopaque) ?list_service.TreeElementState {
         const self: *Self = @ptrCast(@alignCast(context));
         return list_service.treeElementStateFromNode(self.tree.view.focusedNode());
+    }
+
+    fn hasListFocus(context: *anyopaque) bool {
+        const self: *Self = @ptrCast(@alignCast(context));
+        return self.tree.view.focusedNode() != null;
+    }
+
+    fn clearListSelection(context: *anyopaque, use_selection_navigation: bool) void {
+        const self: *Self = @ptrCast(@alignCast(context));
+        self.tree.view.clearSelection(use_selection_navigation);
+        self.list_focus.notifySelectionChanged();
     }
     fn detachListeners(self: *Self) void {
         if (self.model_listener) |listener| listener.destroy();

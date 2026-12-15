@@ -442,6 +442,8 @@ pub const SearchView = struct {
             .selection_navigation = true,
             .scroll_boundary = listScrollBoundary,
             .tree_element_state = treeElementState,
+            .clear_selection = clearListSelection,
+            .has_focus = hasListFocus,
         });
     }
 
@@ -472,6 +474,17 @@ pub const SearchView = struct {
     fn treeElementState(context: *anyopaque) ?list_service.TreeElementState {
         const self: *SearchView = @ptrCast(@alignCast(context));
         return list_service.treeElementStateFromNode(self.tree.tree.view.focusedNode());
+    }
+
+    fn hasListFocus(context: *anyopaque) bool {
+        const self: *SearchView = @ptrCast(@alignCast(context));
+        return self.tree.tree.view.focusedNode() != null;
+    }
+
+    fn clearListSelection(context: *anyopaque, use_selection_navigation: bool) void {
+        const self: *SearchView = @ptrCast(@alignCast(context));
+        self.tree.tree.view.clearSelection(use_selection_navigation);
+        self.list_focus.notifySelectionChanged();
     }
 
     fn runListCommand(context: *anyopaque, operation: list_service.Navigation) !void {

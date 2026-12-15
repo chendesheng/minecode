@@ -185,6 +185,7 @@ pub const QuickPickWidget = struct {
             .multiple_selection_support = false,
             .supports_find = false,
             .scroll_boundary = listScrollBoundary,
+            .clear_selection = clearListSelection,
         });
         if (self.list_focused) focus.setFocused(true);
     }
@@ -193,6 +194,12 @@ pub const QuickPickWidget = struct {
         const self: *QuickPickWidget = @ptrCast(@alignCast(context));
         const picker = self.active_picker orelse return 0;
         return if (picker.activeItem() != null) 1 else 0;
+    }
+
+    fn clearListSelection(context: *anyopaque, _: bool) void {
+        const self: *QuickPickWidget = @ptrCast(@alignCast(context));
+        if (self.active_picker) |picker| picker.setActiveIndex(null);
+        if (self.list_focus) |*focus| focus.notifySelectionChanged();
     }
 
     fn listScrollBoundary(context: *anyopaque) list_service.ListScrollBoundary {
