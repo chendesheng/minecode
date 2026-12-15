@@ -471,6 +471,8 @@ pub const WorkbenchContextKeysHandler = struct {
             "refactorPreview"
         else if (state.repl_view_focused)
             "workbench.panel.repl.view"
+        else if (state.panel_focused and std.mem.eql(u8, state.active_panel, "workbench.panel.markers"))
+            "workbench.panel.markers.view"
         else
             "" });
         keys.input_focus.set(.{ .boolean = !state.breadcrumbs_picker_focused and (state.list_search_active or (state.sidebar_focused and search_active and !state.search_results_focused)) });

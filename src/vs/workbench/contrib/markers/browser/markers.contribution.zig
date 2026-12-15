@@ -8,6 +8,7 @@ const codicons = @import("../../../../base/common/codicons.zig");
 const terminal_icon = @import("../../../../platform/theme/common/iconPresentation.zig");
 const views_service = @import("../../../services/views/common/viewsService.zig");
 const contextkey = @import("../../../../platform/contextkey/common/contextkey.zig");
+const key_codes = @import("../../../../base/common/keyCodes.zig");
 const markers = @import("../common/markers.zig");
 const MarkersView = @import("markersView.zig").MarkersView;
 
@@ -20,6 +21,7 @@ const show_warnings: contextkey.Expr = .{ .Equals = .{ .key = markers.MARKERS_FI
 const show_infos: contextkey.Expr = .{ .Equals = .{ .key = markers.MARKERS_FILTER_INFO_CONTEXT_KEY, .value = .{ .boolean = true } } };
 const show_active_file: contextkey.Expr = .{ .Equals = .{ .key = markers.MARKERS_FILTER_ACTIVE_FILE_CONTEXT_KEY, .value = .{ .boolean = true } } };
 const show_excluded_files: contextkey.Expr = .{ .Not = markers.MARKERS_FILTER_EXCLUDED_FILES_CONTEXT_KEY };
+const focused_problems_view: contextkey.Expr = .{ .Equals = .{ .key = "focusedView", .value = .{ .string = "workbench.panel.markers.view" } } };
 
 pub const properties = [_]@import("../../../../platform/configuration/common/configurationRegistry.zig").PropertySchema{
     .{ .key = "problems.sortOrder", .value_type = "string", .default = .{ .string = "severity" }, .enum_values = &.{ .{ .string = "severity" }, .{ .string = "position" } } },
@@ -60,42 +62,68 @@ pub const view_actions = [_]actions.Action2{
     },
     .{
         .command = .{ .id = markers.Markers.MARKERS_VIEW_TOGGLE_ERRORS_ACTION_ID, .title = "Show Errors", .category = "Problems", .precondition = &problems_visible, .toggled = &show_errors },
+        .f1 = true,
         .context = @constCast(&{}),
         .run_fn = toggleErrorsAction,
     },
     .{
         .command = .{ .id = markers.Markers.MARKERS_VIEW_TOGGLE_WARNINGS_ACTION_ID, .title = "Show Warnings", .category = "Problems", .precondition = &problems_visible, .toggled = &show_warnings },
+        .f1 = true,
         .context = @constCast(&{}),
         .run_fn = toggleWarningsAction,
     },
     .{
         .command = .{ .id = markers.Markers.MARKERS_VIEW_TOGGLE_INFOS_ACTION_ID, .title = "Show Infos", .category = "Problems", .precondition = &problems_visible, .toggled = &show_infos },
+        .f1 = true,
         .context = @constCast(&{}),
         .run_fn = toggleInfosAction,
     },
     .{
         .command = .{ .id = markers.Markers.MARKERS_VIEW_TOGGLE_ACTIVE_FILE_ACTION_ID, .title = "Show Active File Only", .category = "Problems", .precondition = &problems_visible, .toggled = &show_active_file },
+        .f1 = true,
         .context = @constCast(&{}),
         .run_fn = toggleActiveFileAction,
     },
     .{
         .command = .{ .id = markers.Markers.MARKERS_VIEW_TOGGLE_EXCLUDED_FILES_ACTION_ID, .title = "Show Excluded Files", .category = "Problems", .precondition = &problems_visible, .toggled = &show_excluded_files },
+        .f1 = true,
         .context = @constCast(&{}),
         .run_fn = toggleExcludedFilesAction,
     },
     .{
         .command = .{ .id = markers.Markers.MARKERS_VIEW_FOCUS_FILTER, .title = "Focus problems filter", .precondition = &problems_visible },
+        .f1 = true,
         .context = @constCast(&{}),
+        .keybindings = &.{.{
+            .id = markers.Markers.MARKERS_VIEW_FOCUS_FILTER,
+            .weight = 200,
+            .when = &focused_problems_view,
+            .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyF) },
+        }},
         .run_fn = focusFilterAction,
     },
     .{
         .command = .{ .id = markers.Markers.MARKERS_VIEW_CLEAR_FILTER_TEXT, .title = "Clear filters text", .category = "Problems", .precondition = &problems_visible },
+        .f1 = true,
         .context = @constCast(&{}),
+        .keybindings = &.{.{
+            .id = markers.Markers.MARKERS_VIEW_CLEAR_FILTER_TEXT,
+            .weight = 200,
+            .when = &filter_focused,
+            .bindings = .{ .primary = @backingInt(key_codes.KeyCode.Escape) },
+        }},
         .run_fn = clearFilterAction,
     },
     .{
         .command = .{ .id = markers.Markers.FOCUS_PROBLEMS_FROM_FILTER, .title = "Focus problems view", .precondition = &filter_focused },
+        .f1 = true,
         .context = @constCast(&{}),
+        .keybindings = &.{.{
+            .id = markers.Markers.FOCUS_PROBLEMS_FROM_FILTER,
+            .weight = 200,
+            .when = &filter_focused,
+            .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.DownArrow) },
+        }},
         .run_fn = focusProblemsFromFilterAction,
     },
 };

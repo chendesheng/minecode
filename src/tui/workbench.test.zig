@@ -3168,6 +3168,14 @@ test "Workbench: Problems table mode renders rows and follows filter and tree sw
     try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_TOGGLE_EXCLUDED_FILES_ACTION_ID);
     try std.testing.expect(!view.excluded_files);
     try std.testing.expectEqual(@as(usize, 3), view.table.?.length());
+
+    var ctrl_f = ui.KeyEvent{ .key = .{ .char = 'f' }, .mods = .{ .ctrl = true } };
+    try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &ctrl_f));
+    try std.testing.expect(view.filter_editing);
+    try std.testing.expect(keys.getContextKeyValue("problemsFilterFocus").boolean);
+    var ctrl_down = ui.KeyEvent{ .key = .down, .mods = .{ .ctrl = true } };
+    try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &ctrl_down));
+    try std.testing.expect(!view.filter_editing);
 }
 
 test "Workbench: Problems view mode persists across a fresh window reload" {
