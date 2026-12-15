@@ -133,6 +133,7 @@ pub const SearchEditor = struct {
     }
 
     pub fn registerEditorListeners(self: *SearchEditor, editor: *Editor, context: *anyopaque, open: *const fn (*anyopaque, []const u8, ?Range) anyerror!void) !void {
+        if (self.results) |results| results.editor.on_did_mouse_event.unlisten(results.mouse_listener);
         self.results = .{
             .editor = editor,
             .mouse_listener = try editor.on_did_mouse_event.listen(self, onResultMouse),
@@ -147,7 +148,10 @@ pub const SearchEditor = struct {
         if (e.event.kind == .down) self.setQueryFocused(false);
         if (e.event.kind != .up or e.event.detail != 2 or !self.go_to_location) return;
         if (e.target.type != .content_text and e.target.type != .content_empty) return;
-        if (self.openTarget(e.target.position orelse return)) e.event.preventDefault();
+        const position = e.target.position orelse return;
+        const results = self.results orelse return;
+        try results.editor.setSelection(Range.init(position.lineNumber, position.column, position.lineNumber, position.column));
+        if (self.openTarget(position)) e.event.preventDefault();
     }
 
     fn onResultKey(ctx: ?*anyopaque, event: *ui.KeyEvent) void {

@@ -3,12 +3,13 @@
 //
 // The controller owns the query/model lifecycle, result counts and messages,
 // navigation, open, and replace-all requests. DOM layout, input editing,
-// row painting, context menus and AI/notebook/search-editor results stay in
+// DOM rendering, context menus and AI/notebook/search-editor results stay in
 // the terminal adapter or are not ported.
 //
 // Terminal adaptations:
-// - the result tree is flattened by the TUI; the controller talks to a
-//   `Viewer` over the visible rows (`searchActionsBase.zig`);
+// - the controller talks to a `Viewer` over the visible result rows; the
+//   terminal view renders the pinned hierarchy through the shared tree DOM
+//   renderer (`searchActionsBase.zig`, `searchViewTerminal.zig`);
 // - the input widget is a `Widget` vtable over `searchWidget.zig`;
 // - replace-all confirmation is exposed as a request/execute pair so the TUI
 //   can use its inline message row instead of a native dialog;

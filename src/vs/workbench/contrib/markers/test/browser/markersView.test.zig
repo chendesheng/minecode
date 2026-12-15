@@ -137,26 +137,34 @@ test "problemsView: empty state and list rendering" {
         .focus_editor = TestHost.focus,
     });
 
-    var grid = try ui.CellGrid.init(allocator, 40, 10);
-    defer grid.deinit();
     try view.body.mount(parent);
-    try view.render(&grid, ui.Rect.fromFloats(0, 0, 40, 10), true, .{});
-    const empty = try grid.rowText(allocator, 2);
+    try view.render(ui.Rect.fromFloats(0, 0, 40, 10), true, .{});
+    try ui_window.paintFrame();
+    const empty = try ui_window.grid().rowText(allocator, 2);
     defer allocator.free(empty);
     try testing.expect(std.mem.indexOf(u8, empty, "No problems") != null);
+
+    // Resizing rebuilds the shared row host; the header/empty overlay must be
+    // raised above the new host root rather than disappearing behind it.
+    try view.render(ui.Rect.fromFloats(0, 0, 20, 10), true, .{});
+    try ui_window.paintFrame();
+    const resized_empty = try ui_window.grid().rowText(allocator, 2);
+    defer allocator.free(resized_empty);
+    try testing.expect(std.mem.indexOf(u8, resized_empty, "No problems") != null);
 
     const resource = markers.Resource{ .scheme = "file", .path = "/repo/a.zig" };
     try service.changeOne("owner", resource, &.{
         .{ .severity = markers.MarkerSeverity.Error, .message = "broken", .start_line_number = 3, .start_column = 1 },
     }, null);
-    try view.render(&grid, ui.Rect.fromFloats(0, 0, 40, 10), true, .{});
-    const header = try grid.rowText(allocator, 0);
+    try view.render(ui.Rect.fromFloats(0, 0, 40, 10), true, .{});
+    try ui_window.paintFrame();
+    const header = try ui_window.grid().rowText(allocator, 0);
     defer allocator.free(header);
     try testing.expect(std.mem.indexOf(u8, header, "PROBLEMS") != null);
-    const file_row = try grid.rowText(allocator, 2);
+    const file_row = try ui_window.grid().rowText(allocator, 2);
     defer allocator.free(file_row);
     try testing.expect(std.mem.indexOf(u8, file_row, "a.zig") != null);
-    const marker_row = try grid.rowText(allocator, 3);
+    const marker_row = try ui_window.grid().rowText(allocator, 3);
     defer allocator.free(marker_row);
     try testing.expect(std.mem.indexOf(u8, marker_row, "3:1") != null);
     try testing.expect(std.mem.indexOf(u8, marker_row, "broken") != null);
@@ -166,10 +174,9 @@ test "problemsView: empty state and list rendering" {
     try service.changeOne("owner", resource, &.{
         .{ .severity = markers.MarkerSeverity.Error, .message = "a message that is longer than the narrow row", .start_line_number = 3, .start_column = 1 },
     }, null);
-    var narrow = try ui.CellGrid.init(allocator, 16, 10);
-    defer narrow.deinit();
-    try view.render(&narrow, ui.Rect.fromFloats(0, 0, 16, 10), true, .{});
-    const clipped_row = try narrow.rowText(allocator, 3);
+    try view.render(ui.Rect.fromFloats(0, 0, 16, 10), true, .{});
+    try ui_window.paintFrame();
+    const clipped_row = try ui_window.grid().rowText(allocator, 3);
     defer allocator.free(clipped_row);
     try testing.expect(std.mem.indexOf(u8, clipped_row, "a mess") != null);
     try testing.expect(std.mem.indexOf(u8, clipped_row, "narrow") == null);
@@ -238,12 +245,11 @@ test "embedded Problems list clicks the displayed marker without a standalone he
         .{ .severity = markers.MarkerSeverity.Error, .message = "first", .start_line_number = 1 },
         .{ .severity = markers.MarkerSeverity.Error, .message = "second", .start_line_number = 2 },
     }, null);
-    var grid = try ui.CellGrid.init(allocator, 40, 10);
-    defer grid.deinit();
     const rect = ui.Rect.fromFloats(3, 4, 32, 4);
     try view.body.mount(parent);
-    try view.render(&grid, rect, true, .{ .show_header = false });
-    const row = try grid.rowText(allocator, 6);
+    try view.render(rect, true, .{ .show_header = false });
+    try ui_window.paintFrame();
+    const row = try ui_window.grid().rowText(allocator, 6);
     defer allocator.free(row);
     try std.testing.expect(std.mem.indexOf(u8, row, "second") != null);
     try std.testing.expect(try view.handleMouse(&.{ .kind = .down, .button = .left, .x = 10, .y = 6 }, rect, .{ .show_header = false }));
@@ -273,11 +279,10 @@ test "problemsView: DOM body structure, focused header and pointer shape" {
         .{ .severity = markers.MarkerSeverity.Error, .message = "broken", .start_line_number = 3, .start_column = 1 },
     }, null);
 
-    var grid = try ui.CellGrid.init(allocator, 40, 10);
-    defer grid.deinit();
     const rect = ui.Rect.fromFloats(0, 0, 40, 10);
     try view.body.mount(parent);
-    try view.render(&grid, rect, true, .{});
+    try view.render(rect, true, .{});
+    try ui_window.paintFrame();
 
     // The body is a `ui` document: header, counts, divider and rows are DOM
     // text nodes, not cell painting.
@@ -291,10 +296,161 @@ test "problemsView: DOM body structure, focused header and pointer shape" {
     try testing.expect(std.mem.indexOf(u8, body_text, "3:1  broken") != null);
 
     // Focus bolds the header text in the composited frame.
-    try testing.expect((grid.attrs[grid.index(1, 0)] & ui.cell.Attr.bold) != 0);
+    const focused_grid = ui_window.grid();
+    try testing.expect((focused_grid.attrs[focused_grid.index(1, 0)] & ui.cell.Attr.bold) != 0);
     // A list row is a pointer target through the surface hit test.
     try testing.expectEqual(ui.Pointer.pointer, (try ui_window.pointerAt(3, 2)).?);
 
-    try view.render(&grid, rect, false, .{});
-    try testing.expect((grid.attrs[grid.index(1, 0)] & ui.cell.Attr.bold) == 0);
+    try view.render(rect, false, .{});
+    try ui_window.paintFrame();
+    const unfocused_grid = ui_window.grid();
+    try testing.expect((unfocused_grid.attrs[unfocused_grid.index(1, 0)] & ui.cell.Attr.bold) == 0);
+}
+
+test "problemsView: row host reuses templates and resolves nested DOM targets" {
+    const allocator = testing.allocator;
+    var service = MarkerService.init(allocator);
+    defer service.deinit();
+    var host = TestHost{};
+    var ui_window = try ui.Window.init(allocator, .{ .cols = 40, .rows = 10 });
+    defer ui_window.deinit();
+    const parent = try ui_window.document().createElement(.div);
+    ui_window.document().setRoot(parent);
+    var view = view_mod.MarkersView.init(allocator);
+    defer view.deinit();
+    try view.attach(&service, .{
+        .context = &host,
+        .open_editor = TestHost.openEditor,
+        .selection_changed = TestHost.changed,
+        .workspace_root = TestHost.root,
+        .focus_editor = TestHost.focus,
+    });
+    try service.changeOne("owner", .{ .scheme = "file", .path = "/repo/a.zig" }, &.{
+        .{ .severity = markers.MarkerSeverity.Error, .message = "first", .start_line_number = 1 },
+        .{ .severity = markers.MarkerSeverity.Warning, .message = "second", .start_line_number = 2 },
+    }, null);
+
+    const rect = ui.Rect.fromFloats(0, 0, 40, 6);
+    try view.mount(parent);
+    try view.render(rect, true, .{ .show_header = false });
+    try ui_window.paintFrame();
+
+    const second_row = findRowNode(parent, 2) orelse return error.TestUnexpectedResult;
+    const second_surface = second_row.firstChild() orelse return error.TestUnexpectedResult;
+    const second_message = messageSpan(second_row) orelse return error.TestUnexpectedResult;
+    const second_text = try second_message.textContentAlloc(allocator);
+    defer allocator.free(second_text);
+    try testing.expect(std.mem.indexOf(u8, second_text, "second") != null);
+
+    // A repaint driven by focus change keeps both the row node and its runs.
+    try view.render(rect, false, .{ .show_header = false });
+    try ui_window.paintFrame();
+    try testing.expectEqual(second_row, findRowNode(parent, 2).?);
+    try testing.expectEqual(second_surface, second_row.firstChild().?);
+    try testing.expectEqual(second_message, messageSpan(second_row).?);
+
+    // Refreshing markers without a row-count change reuses those nodes and
+    // writes the new message into the existing text run.
+    try service.changeOne("owner", .{ .scheme = "file", .path = "/repo/a.zig" }, &.{
+        .{ .severity = markers.MarkerSeverity.Error, .message = "first", .start_line_number = 1 },
+        .{ .severity = markers.MarkerSeverity.Warning, .message = "changed", .start_line_number = 2 },
+    }, null);
+    try view.render(rect, true, .{ .show_header = false });
+    try ui_window.paintFrame();
+    try testing.expectEqual(second_row, findRowNode(parent, 2).?);
+    try testing.expectEqual(second_message, messageSpan(second_row).?);
+    const changed_text = try second_message.textContentAlloc(allocator);
+    defer allocator.free(changed_text);
+    try testing.expect(std.mem.indexOf(u8, changed_text, "changed") != null);
+
+    // A mounted click hits a nested text run; the ancestor walk resolves the
+    // recycled row's data-index and selects the new marker.
+    try testing.expectEqualStrings("first", view.selectedMarker().?.message);
+    var click = ui.MouseEvent{ .kind = .down, .button = .left, .x = 10, .y = 2 };
+    _ = try ui_window.dispatchMouseAt(&click);
+    try testing.expectEqualStrings("changed", view.selectedMarker().?.message);
+    var click_first = ui.MouseEvent{ .kind = .down, .button = .left, .x = 10, .y = 1 };
+    _ = try ui_window.dispatchMouseAt(&click_first);
+    try testing.expectEqualStrings("first", view.selectedMarker().?.message);
+
+    // A gap row has no indexed row target and leaves the selection alone.
+    const selected_before_gap = view.selection;
+    var gap = ui.MouseEvent{ .kind = .down, .button = .left, .x = 10, .y = 5 };
+    _ = try ui_window.dispatchMouseAt(&gap);
+    try testing.expectEqual(selected_before_gap, view.selection);
+
+    // An indexed ancestor outside the scrollable rows must not resolve as a
+    // list row, matching ListView.getItemIndexFromEventTarget.
+    const outside = try parent.ownerDocument().createElement(.div);
+    try outside.setAttribute("data-index", "1");
+    _ = try parent.appendChild(outside);
+    var outside_click = ui.MouseEvent{ .kind = .down, .button = .left, .x = 10, .y = 2, .target = outside };
+    try testing.expect(!(try view.handleMouse(&outside_click, rect, .{ .show_header = false })));
+    try testing.expectEqual(selected_before_gap, view.selection);
+}
+
+test "problemsView: host detach and remount rebuilds the retained row host" {
+    const allocator = testing.allocator;
+    var service = MarkerService.init(allocator);
+    defer service.deinit();
+    var host = TestHost{};
+    var ui_window = try ui.Window.init(allocator, .{ .cols = 40, .rows = 8 });
+    defer ui_window.deinit();
+    const parent = try ui_window.document().createElement(.div);
+    ui_window.document().setRoot(parent);
+    var view = view_mod.MarkersView.init(allocator);
+    defer view.deinit();
+    try view.attach(&service, .{
+        .context = &host,
+        .open_editor = TestHost.openEditor,
+        .selection_changed = TestHost.changed,
+        .workspace_root = TestHost.root,
+        .focus_editor = TestHost.focus,
+    });
+    try service.changeOne("owner", .{ .scheme = "file", .path = "/repo/a.zig" }, &.{
+        .{ .severity = markers.MarkerSeverity.Error, .message = "survives", .start_line_number = 1 },
+    }, null);
+
+    const rect = ui.Rect.fromFloats(0, 0, 40, 8);
+    try view.mount(parent);
+    try view.render(rect, true, .{});
+    try ui_window.paintFrame();
+    try testing.expect(findRowNode(parent, 1) != null);
+
+    // The workbench drops a panel view's body when another container is
+    // activated, then mounts the same view instance again.
+    view.body.deinit();
+    try view.mount(parent);
+    try view.render(rect, true, .{});
+    try ui_window.paintFrame();
+    const remounted_row = findRowNode(parent, 1) orelse return error.TestUnexpectedResult;
+    try testing.expect(remounted_row.ownerDocument() == parent.ownerDocument());
+    const text = try ui_window.grid().rowText(allocator, 3);
+    defer allocator.free(text);
+    try testing.expect(std.mem.indexOf(u8, text, "survives") != null);
+
+    // A second detach leaves `ViewBody.deinit()` to drop the DOM subtree while
+    // the view is deinitialized without being mounted again.
+    view.body.deinit();
+}
+
+fn findRowNode(root: *ui.Node, index: usize) ?*ui.Node {
+    var children = ui.dom.children(root);
+    while (children.next()) |child| {
+        if (!child.isElement()) continue;
+        if (child.getAttribute("data-index")) |value| {
+            const parsed = std.fmt.parseUnsigned(usize, value, 10) catch continue;
+            if (parsed == index) return child;
+        }
+        if (findRowNode(child, index)) |found| return found;
+    }
+    return null;
+}
+
+fn messageSpan(row: *ui.Node) ?*ui.Node {
+    const surface = row.firstChild() orelse return null;
+    var children = ui.dom.children(surface);
+    _ = children.next() orelse return null; // resource label
+    _ = children.next() orelse return null; // severity glyph
+    return children.next();
 }

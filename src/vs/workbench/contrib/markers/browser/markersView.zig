@@ -1,10 +1,10 @@
 // Port of the main-window Problems list in
 // `src/vs/workbench/contrib/markers/browser/markersView.ts`.
-// The terminal renders resource and marker rows as `ui` DOM nodes under a
-// `domViewSurface.BodySurface`; `MarkersView` keeps the row model, range map,
-// selection, scrolling, preview/opening and hit testing. The filter widget,
-// table/tree switcher, quick fixes, related-information children and persisted
-// widget state are still unported.
+// The terminal renders resource and marker rows as reusable `ui` DOM templates
+// through the shared `ui.RowHost`; `MarkersView` keeps the row model, range
+// map, selection, scrolling, preview/opening and hit testing. The filter
+// widget, table/tree switcher, quick fixes, related-information children and
+// persisted widget state are still unported.
 
 const std = @import("std");
 const offsetClamped = @import("../../../../base/common/numbers.zig").offsetClamped;
@@ -75,9 +75,25 @@ pub const MarkersView = struct {
     selection: usize = 0,
     scroll: usize = 0,
     counts: Counts = .{},
-    /// Retained DOM body for the header, visible rows and the cell scrollbar.
+    /// Retained DOM body for the header, empty state and the shared row host.
     body: ViewBody = .{},
-    list_scroll_view: ui.ScrollView = undefined,
+    /// Body element the retained DOM templates were created in. A host may
+    /// call `body.deinit()` before mounting the view again; the templates are
+    /// then rebuilt for the new body instead of writing into a detached tree.
+    dom_root: ?*ui.Node = null,
+    /// Shared row host; it owns the mounted rows, scroll view and row template
+    /// reuse. The view only updates its geometry and row placements.
+    row_host: ?ui.RowHost = null,
+    dom_placements: std.array_list.Managed(ui.RowPlacement),
+    dom_width: usize = 0,
+    /// Header and empty-message runs above the row host. `RowHost` rebuilds
+    /// its own root on a geometry change, so the overlay is re-raised after
+    /// every row render instead of relying on initial sibling order.
+    overlay: ?*ui.Node = null,
+    header_title: ?*ui.Node = null,
+    header_counts: ?*ui.Node = null,
+    header_divider: ?*ui.Node = null,
+    empty_message: ?*ui.Node = null,
     on_did_change: Emitter(void),
     listener: ?Emitter(MarkerChangeEvent).ListenerId = null,
     /// Terminal icon resolver supplied by the workbench theme palette.
@@ -93,6 +109,7 @@ pub const MarkersView = struct {
             .model = MarkersModel.init(allocator),
             .rows = std.array_list.Managed(Row).init(allocator),
             .marker_rows = std.array_list.Managed(MarkerRow).init(allocator),
+            .dom_placements = std.array_list.Managed(ui.RowPlacement).init(allocator),
             .on_did_change = Emitter(void).init(allocator),
         };
     }
@@ -114,6 +131,13 @@ pub const MarkersView = struct {
     pub fn deinit(self: *MarkersView) void {
         self.unlisten();
         self.on_did_change.deinit();
+        if (self.row_host) |*host| {
+            // `ViewBody.deinit()` may already have dropped the mounted subtree.
+            if (self.body.element != null and self.dom_root == self.body.element) host.destroy();
+            host.deinit();
+            self.row_host = null;
+        }
+        self.dom_placements.deinit();
         self.body.deinit();
         self.rows.deinit();
         self.marker_rows.deinit();
@@ -353,12 +377,28 @@ pub const MarkersView = struct {
     }
 
     pub fn mount(self: *MarkersView, parent: *ui.Node) !void {
+        if (self.body.element == null and self.dom_root != null) self.releaseDomState();
         try self.body.mountWithListener(parent, .{
             .context = self,
             .key_down = onKeyDown,
             .mouse_down = onMouse,
             .wheel = onMouse,
         });
+    }
+
+    /// Drops the retained DOM state for a body element that is no longer
+    /// mounted. `RowHost.deinit` only releases templates and row state; the
+    /// detached document subtree is already owned and collected by `ui`.
+    fn releaseDomState(self: *MarkersView) void {
+        if (self.row_host) |*host| host.deinit();
+        self.row_host = null;
+        self.dom_root = null;
+        self.dom_width = 0;
+        self.overlay = null;
+        self.header_title = null;
+        self.header_counts = null;
+        self.header_divider = null;
+        self.empty_message = null;
     }
 
     fn onMouse(context: ?*anyopaque, event: *ui.MouseEvent) void {
@@ -453,7 +493,7 @@ pub const MarkersView = struct {
         const visible_index = event.y - list_top;
         if (visible_index >= list_height) return false;
         self.updateScroll(list_height);
-        const row_index = if (event.target != null) dom_list.getItemIndexFromEventTarget(event) orelse return false else self.scroll + visible_index;
+        const row_index = if (event.target != null) self.rowIndexFromEventTarget(event) orelse return false else self.scroll + visible_index;
         if (row_index >= self.rowCount()) return false;
         const row = self.rowsSlice()[row_index];
         const marker_index = switch (row.kind) {
@@ -463,6 +503,24 @@ pub const MarkersView = struct {
         if (!self.selectMarkerRow(marker_index)) return false;
         self.previewSelection();
         return true;
+    }
+
+    /// Port of `ListView.getItemIndexFromEventTarget`: walk from a nested row
+    /// target (label, icon, surface) to the indexed row, bounded by the row
+    /// host's rows container and scrollable element. An indexed ancestor
+    /// outside the rows cannot select an item.
+    fn rowIndexFromEventTarget(self: *const MarkersView, event: *const ui.MouseEvent) ?usize {
+        const host = if (self.row_host) |*value| value else return null;
+        const scrollable = host.scroll_view.root;
+        const rows_container = host.scroll_view.content;
+        var current = event.target;
+        while (current) |node| : (current = node.parent) {
+            if (node == rows_container) break;
+            if (!node.isElement() or !scrollable.contains(node)) break;
+            const value = node.getAttribute("data-index") orelse continue;
+            return std.fmt.parseUnsigned(usize, value, 10) catch continue;
+        }
+        return null;
     }
 
     fn markerIndexForRow(self: *const MarkersView, row_index: usize) ?usize {
@@ -490,20 +548,135 @@ pub const MarkersView = struct {
         }
     };
 
-    pub fn render(self: *MarkersView, grid: ?*ui.CellGrid, rect: ui.Rect, focused: bool, options: RenderOptions) !void {
+    pub fn render(self: *MarkersView, rect: ui.Rect, focused: bool, options: RenderOptions) !void {
         const x = rect.x.snap();
         const y = rect.y.snap();
         const width = rect.w.snap();
         const height = rect.h.snap();
         if (width == 0 or height == 0) return;
-        try self.renderDomBody(grid, x, y, width, height, focused, options);
+        try self.renderDomBody(x, y, width, height, focused, options);
     }
 
-    /// Builds the header, the visible row window under a `ScrollView` and the
-    /// scrollbar as `ui` nodes. Selection and scroll state stay in this view.
+    const MarkersDomTemplate = struct {
+        row: *ui.Node,
+        surface: *ui.Node,
+        label: *ui.Node,
+        severity: *ui.Node,
+        message: *ui.Node,
+    };
+
+    fn markersDomRenderer(self: *MarkersView) ui.RowRenderer {
+        return .{
+            .context = self,
+            .render_template = markersDomTemplate,
+            .render_element = markersDomElement,
+            .dispose_template = disposeMarkersDomTemplate,
+        };
+    }
+
+    fn disposeMarkersDomTemplate(_: *anyopaque, template_ptr: *anyopaque) void {
+        const template: *MarkersDomTemplate = @ptrCast(@alignCast(template_ptr));
+        template.surface.ownerDocument().allocator.destroy(template);
+    }
+
+    fn markersDomTemplate(_: *anyopaque, container: *ui.Node) anyerror!*anyopaque {
+        const doc = container.ownerDocument();
+        const template = try doc.allocator.create(MarkersDomTemplate);
+        errdefer doc.allocator.destroy(template);
+        const surface = try container.appendChild(try doc.createElement(.div));
+        try surface.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = 0 },
+            .top = .{ .cells = 0 },
+            .width = .{ .percent = 100 },
+            .height = .{ .percent = 100 },
+            .overflow = .hidden,
+        });
+        const label = try createDomRun(doc, surface);
+        const severity = try createDomRun(doc, surface);
+        const message = try createDomRun(doc, surface);
+        try hideDomRun(label);
+        try hideDomRun(severity);
+        try hideDomRun(message);
+        template.* = .{
+            .row = container,
+            .surface = surface,
+            .label = label,
+            .severity = severity,
+            .message = message,
+        };
+        return @ptrCast(template);
+    }
+
+    fn markersDomElement(
+        context: *anyopaque,
+        _: *const anyopaque,
+        index: usize,
+        template_ptr: *anyopaque,
+        details: ui.RowDetails,
+    ) anyerror!void {
+        const self: *MarkersView = @ptrCast(@alignCast(context));
+        const template: *MarkersDomTemplate = @ptrCast(@alignCast(template_ptr));
+        if (index >= self.rows.items.len) return;
+        try dom_list.setRowIndex(template.row, index);
+        const width = if (self.row_host) |*host| host.contentWidth() else self.dom_width;
+        self.dom_width = width;
+
+        const background = ui.Color{ .r = 30, .g = 30, .b = 33 };
+        const row_bg = if (details.selected)
+            (if (details.focused) ui.Color{ .r = 38, .g = 79, .b = 120 } else ui.Color{ .r = 32, .g = 34, .b = 40 })
+        else
+            background;
+        const row_fg = if (details.selected) ui.Color{ .r = 240, .g = 240, .b = 240 } else ui.Color{ .r = 190, .g = 190, .b = 190 };
+        try template.surface.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = 0 },
+            .top = .{ .cells = 0 },
+            .width = .{ .percent = 100 },
+            .height = .{ .percent = 100 },
+            .overflow = .hidden,
+            .background = background,
+            .pointer = .pointer,
+        });
+
+        const entry = self.rows.items[index];
+        switch (entry.kind) {
+            .resource => {
+                try hideDomRun(template.severity);
+                try hideDomRun(template.message);
+                var label_buf: [1024]u8 = undefined;
+                const label = std.fmt.bufPrint(&label_buf, "{s} ({d})", .{
+                    relativeLabel(entry.resource.path, if (self.host) |host| host.workspace_root(host.context) else null),
+                    entry.resource.total(),
+                }) catch entry.resource.path;
+                try setDomRun(template.label, 1, width -| 2, label, .{ .r = 200, .g = 200, .b = 200 }, true, false, background);
+            },
+            .marker => {
+                const marker = entry.marker.?;
+                const indent = 3;
+                try hideDomRun(template.label);
+                try setDomRun(template.severity, indent -| 1, @min(2, width -| (indent -| 1)), severityGlyph(marker.severity, self.icons), severityColor(marker.severity), false, false, row_bg);
+
+                var line_buf: [32]u8 = undefined;
+                const position = std.fmt.bufPrint(&line_buf, "{d}:{d}", .{
+                    marker.start_line_number,
+                    marker.start_column,
+                }) catch "";
+                var message_buf: [1024]u8 = undefined;
+                const message = if (marker.source) |source_name|
+                    std.fmt.bufPrint(&message_buf, "{s}  {s}  ({s})", .{ position, marker.message, source_name }) catch marker.message
+                else
+                    std.fmt.bufPrint(&message_buf, "{s}  {s}", .{ position, marker.message }) catch marker.message;
+                try setDomRun(template.message, indent + 1, width -| indent -| 1, message, row_fg, false, false, row_bg);
+            },
+        }
+    }
+
+    /// Builds the header and empty-state runs, then mounts the visible row
+    /// window through the shared row host. Selection and scroll state stay in
+    /// this view; the host owns row nodes, templates and scroll geometry.
     fn renderDomBody(
         self: *MarkersView,
-        grid: ?*ui.CellGrid,
         x: usize,
         y: usize,
         width: usize,
@@ -512,12 +685,34 @@ pub const MarkersView = struct {
         options: RenderOptions,
     ) !void {
         const background = ui.Color{ .r = 30, .g = 30, .b = 33 };
-        const root = try self.body.update(x, y, width, height, background);
+        const root = try self.body.layout(x, y, width, height, background);
         const doc = root.ownerDocument();
+        if (self.dom_root != root) {
+            self.releaseDomState();
+            self.dom_root = root;
+        }
         const header_rows = options.headerRows();
+        const list_height = height -| header_rows;
+
+        if (self.row_host == null) {
+            self.row_host = try ui.RowHost.init(self.allocator, doc, root, self.markersDomRenderer(), .{
+                .left = 0,
+                .top = @floatFromInt(header_rows),
+                .width = width,
+                .height = list_height,
+                .content_height = @floatFromInt(self.rowCount()),
+                .initial_scroll = @min(self.scroll, self.rowCount()),
+                .background = background,
+                .track_color = null,
+                .thumb_color = .{ .r = 108, .g = 108, .b = 108 },
+                .handle_mouse_wheel = false,
+            });
+        }
+        const overlay = try self.ensureOverlay(doc, root);
 
         if (options.show_header) {
-            try appendCellText(doc, root, 1, 0, width -| 2, "PROBLEMS", .{ .r = 220, .g = 220, .b = 220 }, focused, false, null);
+            try self.ensureHeaderNodes(doc, overlay);
+            try setDomRunAt(self.header_title.?, 1, 0, width -| 2, "PROBLEMS", .{ .r = 220, .g = 220, .b = 220 }, focused, false, null);
 
             var count_buf: [64]u8 = undefined;
             var count_len: usize = 0;
@@ -532,104 +727,91 @@ pub const MarkersView = struct {
             }
             const counts = count_buf[0..count_len];
             if (counts.len > 0 and width > counts.len + 1) {
-                try appendCellText(doc, root, width -| counts.len -| 1, 0, counts.len, counts, .{ .r = 170, .g = 170, .b = 170 }, false, false, background);
+                try setDomRunAt(self.header_counts.?, width -| counts.len -| 1, 0, counts.len, counts, .{ .r = 170, .g = 170, .b = 170 }, false, false, background);
+            } else {
+                try hideDomRun(self.header_counts.?);
             }
 
             if (height > 1) {
                 const divider = try repeatChar(self.allocator, '\u{2500}', width);
                 defer self.allocator.free(divider);
-                try appendCellText(doc, root, 0, 1, width, divider, .{ .r = 70, .g = 70, .b = 70 }, false, false, null);
+                try setDomRunAt(self.header_divider.?, 0, 1, width, divider, .{ .r = 70, .g = 70, .b = 70 }, false, false, null);
+            } else {
+                try hideDomRun(self.header_divider.?);
             }
+        } else {
+            if (self.header_title) |node| try hideDomRun(node);
+            if (self.header_counts) |node| try hideDomRun(node);
+            if (self.header_divider) |node| try hideDomRun(node);
         }
 
-        const list_height = height -| header_rows;
         if (self.markerCount() == 0) {
-            try appendCellText(doc, root, 1, header_rows, width -| 2, "No problems detected", .{ .r = 150, .g = 150, .b = 150 }, false, false, background);
-            try self.body.paint(grid);
-            return;
+            if (self.empty_message == null) self.empty_message = try createDomRun(doc, overlay);
+            try setDomRunAt(self.empty_message.?, 1, header_rows, width -| 2, "No problems detected", .{ .r = 150, .g = 150, .b = 150 }, false, false, background);
+        } else if (self.empty_message) |node| {
+            try hideDomRun(node);
         }
+
+        try self.renderRowHost(width, header_rows, list_height, background, focused);
+        if (root.lastChild() != overlay) _ = try root.appendChild(overlay);
+    }
+
+    fn ensureOverlay(self: *MarkersView, doc: *ui.Document, root: *ui.Node) !*ui.Node {
+        if (self.overlay == null) {
+            const overlay = try doc.createElement(.div);
+            try overlay.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = 0 },
+                .top = .{ .cells = 0 },
+                .width = .{ .percent = 100 },
+                .height = .{ .percent = 100 },
+                .pointer_events = .none,
+            });
+            self.overlay = overlay;
+        }
+        const overlay = self.overlay.?;
+        if (overlay.parent != root) _ = try root.appendChild(overlay);
+        return overlay;
+    }
+
+    fn ensureHeaderNodes(self: *MarkersView, doc: *ui.Document, overlay: *ui.Node) !void {
+        if (self.header_title == null) self.header_title = try createDomRun(doc, overlay);
+        if (self.header_counts == null) self.header_counts = try createDomRun(doc, overlay);
+        if (self.header_divider == null) self.header_divider = try createDomRun(doc, overlay);
+    }
+
+    fn renderRowHost(self: *MarkersView, width: usize, header_rows: usize, list_height: usize, background: ui.Color, focused: bool) !void {
+        const host = if (self.row_host) |*value| value else return;
+        host.options.left = 0;
+        host.options.top = @floatFromInt(header_rows);
+        host.options.width = width;
+        host.options.height = list_height;
+        host.options.background = background;
+        host.options.scrollbar = true;
+        host.options.track_color = null;
+        host.options.thumb_color = .{ .r = 108, .g = 108, .b = 108 };
+        host.options.handle_mouse_wheel = false;
 
         self.updateScroll(list_height);
-        if (list_height > 0) {
-            try self.list_scroll_view.init(doc, root, .{
-                .top = @floatFromInt(header_rows),
-                .width = width,
-                .height = list_height,
-                .content_height = self.rowCount(),
-                .handle_mouse_wheel = false,
-                .initial_scroll = @min(self.scroll, self.rowCount()),
-                .scrollbar = false,
-                .background = null,
+        const scroll = @min(self.scroll, self.rowCount() -| list_height);
+        self.dom_placements.clearRetainingCapacity();
+        const end = @min(scroll + list_height, self.rowCount());
+        var index = @min(scroll, self.rowCount());
+        while (index < end) : (index += 1) {
+            try self.dom_placements.append(.{
+                .index = index,
+                .element = @ptrCast(&self.rows.items[index]),
+                .top = @floatFromInt(index),
+                .height = 1,
             });
-            const content_width = self.list_scroll_view.viewportWidth();
-            const workspace_root = if (self.host) |host| host.workspace_root(host.context) else null;
-            const selected_marker = self.selectedMarker();
-            const start = self.list_scroll_view.scrollTop();
-            const end = @min(start + list_height, self.rowCount());
-            var source = start;
-            while (source < end) : (source += 1) {
-                const entry = self.rowsSlice()[source];
-                const selected = entry.kind == .marker and entry.marker == selected_marker;
-                const row_bg = if (selected)
-                    (if (focused) ui.Color{ .r = 38, .g = 79, .b = 120 } else ui.Color{ .r = 32, .g = 34, .b = 40 })
-                else
-                    background;
-                const row_fg = if (selected) ui.Color{ .r = 240, .g = 240, .b = 240 } else ui.Color{ .r = 190, .g = 190, .b = 190 };
-
-                const row = try doc.createElement(.div);
-                try dom_list.setRowIndex(row, source);
-                try row.setStyle(.{
-                    .position = .absolute,
-                    .left = .{ .cells = 0 },
-                    .top = .{ .cells = @floatFromInt(source) },
-                    .width = .{ .cells = @floatFromInt(content_width) },
-                    .height = .{ .cells = 1 },
-                    .overflow = .hidden,
-                    .background = background,
-                    .pointer = .pointer,
-                });
-                _ = try self.list_scroll_view.contentNode().appendChild(row);
-
-                switch (entry.kind) {
-                    .resource => {
-                        var label_buf: [1024]u8 = undefined;
-                        const label = std.fmt.bufPrint(&label_buf, "{s} ({d})", .{
-                            relativeLabel(entry.resource.path, workspace_root),
-                            entry.resource.total(),
-                        }) catch entry.resource.path;
-                        try appendCellText(doc, row, 1, 0, content_width -| 2, label, .{ .r = 200, .g = 200, .b = 200 }, true, false, background);
-                    },
-                    .marker => {
-                        const marker = entry.marker.?;
-                        const indent = 3;
-                        try appendCellText(doc, row, indent -| 1, 0, 2, severityGlyph(marker.severity, self.icons), severityColor(marker.severity), false, false, row_bg);
-
-                        var line_buf: [32]u8 = undefined;
-                        const position = std.fmt.bufPrint(&line_buf, "{d}:{d}", .{
-                            marker.start_line_number,
-                            marker.start_column,
-                        }) catch "";
-                        var message_buf: [1024]u8 = undefined;
-                        const message = if (marker.source) |source_name|
-                            std.fmt.bufPrint(&message_buf, "{s}  {s}  ({s})", .{ position, marker.message, source_name }) catch marker.message
-                        else
-                            std.fmt.bufPrint(&message_buf, "{s}  {s}", .{ position, marker.message }) catch marker.message;
-                        try appendCellText(doc, row, indent + 1, 0, content_width -| indent -| 1, message, row_fg, false, false, row_bg);
-                    },
-                }
-            }
         }
-
-        if (self.rowCount() > list_height and list_height > 0) {
-            const thumb = self.scrollbarThumb(list_height);
-            var index: usize = 0;
-            while (index < list_height) : (index += 1) {
-                const glyph: []const u8 = if (index >= thumb.start and index < thumb.start + thumb.length) "\u{2588}" else "\u{2502}";
-                try appendCellText(doc, root, width -| 1, header_rows + index, 1, glyph, .{ .r = 108, .g = 108, .b = 108 }, false, false, null);
-            }
-        }
-
-        try self.body.paint(grid);
+        try host.render(@floatFromInt(self.rowCount()), scroll, self.dom_placements.items, .{
+            .selected = self.selectedRowIndex(),
+            .focused = focused,
+            .hovered = null,
+            .list_hovered = false,
+            .render_indent_guides = false,
+        });
     }
 };
 
@@ -662,12 +844,34 @@ fn relativeLabel(path: []const u8, root: ?[]const u8) []const u8 {
     return path[trimmed.len + 1 ..];
 }
 
-/// Appends one positioned text run. The text node carries the paint style so
-/// a selected row's color only covers the glyph cells, like the cell painter
-/// this replaced. A null background lets the row fill show through.
-fn appendCellText(
-    doc: *ui.Document,
-    parent: *ui.Node,
+fn createDomRun(doc: *ui.Document, parent: *ui.Node) !*ui.Node {
+    const span = try doc.createElement(.span);
+    _ = try span.appendChild(try doc.createText(""));
+    _ = try parent.appendChild(span);
+    return span;
+}
+
+fn hideDomRun(span: *ui.Node) !void {
+    try span.setStyle(.{ .display = .none });
+}
+
+fn setDomRun(
+    span: *ui.Node,
+    left: usize,
+    width: usize,
+    text: []const u8,
+    color: ui.Color,
+    bold: bool,
+    dim: bool,
+    background: ?ui.Color,
+) !void {
+    try setDomRunAt(span, left, 0, width, text, color, bold, dim, background);
+}
+
+/// Updates one positioned text run. The run keeps its span and text nodes
+/// across renders so relayout only rewrites text and geometry.
+fn setDomRunAt(
+    span: *ui.Node,
     left: usize,
     top: usize,
     width: usize,
@@ -677,8 +881,7 @@ fn appendCellText(
     dim: bool,
     background: ?ui.Color,
 ) !void {
-    if (width == 0 or text.len == 0) return;
-    const span = try doc.createElement(.span);
+    if (width == 0 or text.len == 0) return hideDomRun(span);
     try span.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = @floatFromInt(left) },
@@ -688,11 +891,12 @@ fn appendCellText(
         .white_space = .pre,
         .overflow = .hidden,
         .text_overflow = .ellipsis,
+        .color = color,
+        .bold = bold,
+        .dim = dim,
+        .background = background,
     });
-    const text_node = try doc.createText(text);
-    try text_node.setStyle(.{ .color = color, .bold = bold, .dim = dim, .background = background });
-    _ = try span.appendChild(text_node);
-    _ = try parent.appendChild(span);
+    try span.firstChild().?.setTextContent(text);
 }
 
 fn repeatChar(allocator: Allocator, codepoint: u21, count: usize) ![]u8 {

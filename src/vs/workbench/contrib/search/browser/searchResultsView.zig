@@ -2,10 +2,11 @@
 // `src/vs/workbench/contrib/search/browser/searchResultsView.ts`.
 //
 // Terminal adaptations:
-// - there is no DOM template, action bar or badge widget; `rowData` returns the
-//   label/count/preview fields the terminal paints;
-// - compressed folder chains are not rendered, so `renderCompressedElements`
-//   has no equivalent;
+// - the DOM row templates live with the terminal view
+//   (`searchViewTerminal.zig`); `rowData` returns the label/count/preview
+//   fields those templates render;
+// - compressed folder chains are rendered by the shared compressible tree
+//   view from the same data source;
 // - AI/notebook rows are omitted with the rest of those subsystems.
 //
 // The data source and ordering are the upstream ones for text results: a single

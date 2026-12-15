@@ -8,12 +8,14 @@
 // editors or apply replacement edits.
 //
 // Terminal adaptations:
-// - the result tree is flattened into one windowed column; the visible rows,
-//   header and status/link are `ui` DOM nodes under a per-view `BodySurface`
-//   (the model, row range map, focus/hover and hit testing stay above);
-// - the input rows are a small `ui.Window` built by `contrib/search/browser/searchWidget.zig`;
-// - folder compression, multi-selection, context menus and drag/drop are not
-//   ported;
+// - the result hierarchy is the shared `CompressibleAsyncDataTree` over
+//   `SearchViewDataSource`; rows are retained DOM templates in the shared row
+//   host and the body, header and status survive relayout. The view keeps the
+//   flattened visible-row projection for its ported action/navigation
+//   adapters;
+// - the input rows are DOM built by `contrib/search/browser/searchWidget.zig`
+//   and mounted under the owning workbench window;
+// - multi-selection, context menus and drag/drop are not ported;
 // - opening a match is explicit (Enter/click) rather than focusing a browser
 //   tree row.
 
@@ -23,6 +25,7 @@ const icon_presentation = @import("../../../../platform/theme/common/iconPresent
 const Allocator = std.mem.Allocator;
 const ui = @import("ui");
 const dom_list = @import("../../../../base/browser/ui/list/listView.zig");
+const async_tree = @import("../../../../base/browser/ui/tree/asyncDataTree.zig");
 const IndentGuides = @import("../../../../base/browser/ui/tree/abstractTree.zig").RenderIndentGuides;
 const search_editor = @import("../../searchEditor/browser/searchEditorSerialization.zig");
 const search_editor_view = @import("../../searchEditor/browser/searchEditor.zig");
@@ -97,6 +100,17 @@ pub const Host = struct {
 };
 
 pub const Row = tree.Node;
+const SearchTreeElement = struct { node: Row };
+const SearchTree = async_tree.CompressibleAsyncDataTree(*SearchResult, *SearchTreeElement);
+
+/// A live row's retained DOM template. The shared row host owns the outer row
+/// node and keeps it across frames and relayout; the template owns the
+/// rendered contents below it and only rebuilds them when the row's paint
+/// state changes.
+const SearchRowTemplate = struct {
+    surface: *ui.Node,
+    signature: ?u64 = null,
+};
 
 /// Collapse state keyed by a node id. The ids are owned copies because search
 /// nodes (and therefore their id slices) are freed and recreated whenever a
@@ -165,6 +179,9 @@ pub const SearchView = struct {
     controller: *Controller,
     model: *SearchModel,
     widget: *SearchWidget,
+    tree: *SearchTree,
+    tree_elements: std.AutoHashMap(Row, *SearchTreeElement),
+    tree_child_slices: std.ArrayList([]*SearchTreeElement),
     rows: std.array_list.Managed(Row),
     depths: std.ArrayList(usize),
     collapsed: OwnedStringSet,
@@ -199,7 +216,19 @@ pub const SearchView = struct {
     badge_buf: [32]u8 = undefined,
     /// The result body is a DOM subtree in the shared document.
     body: ViewBody = .{},
-    list_scroll_view: ui.ScrollView = undefined,
+    header_element: ?*ui.Node = null,
+    status_element: ?*ui.Node = null,
+    /// Incremented whenever model, configuration or theme state changes the
+    /// retained row templates must re-render.
+    render_generation: u64 = 0,
+    render_background: ui.Color = base_background,
+    render_foreground: ui.Color = base_foreground,
+    render_selected_background: ui.Color = base_selected_background,
+    render_hover_background: ui.Color = base_hover_background,
+    render_show_inactive_guides: bool = false,
+    render_active_guide: ?ActiveGuide = null,
+    render_native_center: bool = false,
+    render_row_width: usize = 0,
 
     pub fn init(
         allocator: Allocator,
@@ -223,6 +252,9 @@ pub const SearchView = struct {
             .controller = undefined,
             .model = undefined,
             .widget = widget,
+            .tree = undefined,
+            .tree_elements = std.AutoHashMap(Row, *SearchTreeElement).init(allocator),
+            .tree_child_slices = .empty,
             .rows = std.array_list.Managed(Row).init(allocator),
             .depths = .empty,
             .collapsed = OwnedStringSet.init(allocator),
@@ -266,6 +298,9 @@ pub const SearchView = struct {
         errdefer controller.deinit();
         self.controller = controller;
         self.model = controller.searchModel();
+        const search_tree = try initSearchTree(self);
+        errdefer search_tree.deinit();
+        self.tree = search_tree;
 
         widget.callbacks = .{
             .context = self,
@@ -290,6 +325,14 @@ pub const SearchView = struct {
         self.detachActivity();
         self.clearHighlight();
         self.clearReplaceConfirmation();
+        self.tree.deinit();
+        {
+            var iterator = self.tree_elements.valueIterator();
+            while (iterator.next()) |element| self.allocator.destroy(element.*);
+            self.tree_elements.deinit();
+        }
+        for (self.tree_child_slices.items) |slice| self.allocator.free(slice);
+        self.tree_child_slices.deinit(self.allocator);
         self.body.deinit();
         self.controller.deinit();
         self.widget.deinit();
@@ -356,6 +399,7 @@ pub const SearchView = struct {
     fn setResultsFocused(self: *SearchView, focused: bool) void {
         if (self.results_focused == focused) return;
         self.results_focused = focused;
+        self.tree.setFocus(focused);
         self.list_focus.setFocused(focused);
         self.on_did_change_focus.fire({}) catch {};
     }
@@ -497,6 +541,7 @@ pub const SearchView = struct {
     fn setReplaceAllActionState(self: *SearchView, enabled: bool) void {
         self.widget.replace_all_enabled = enabled;
         self.model.replace_active = self.widget.replace_visible and enabled;
+        self.render_generation +%= 1;
     }
 
     fn onWidgetReplaceAll(context: ?*anyopaque) void {
@@ -710,26 +755,61 @@ pub const SearchView = struct {
     fn rebuildRows(self: *SearchView) void {
         defer self.updateTitleActions();
         self.updateReplaceAllActionState();
-        self.rows.clearRetainingCapacity();
-        self.depths.clearRetainingCapacity();
+        self.render_generation +%= 1;
+        const previous_elements = self.tree_elements;
+        self.tree_elements = std.AutoHashMap(Row, *SearchTreeElement).init(self.allocator);
+        for (self.tree_child_slices.items) |slice| self.allocator.free(slice);
+        self.tree_child_slices.clearRetainingCapacity();
+        defer {
+            var previous = previous_elements;
+            var iterator = previous.valueIterator();
+            while (iterator.next()) |element| self.allocator.destroy(element.*);
+            previous.deinit();
+        }
+        _ = self.tree.setInput(self.model.result) catch {};
+        // AsyncDataTree marks freshly created wrappers stale/collapsed until
+        // their children are loaded. Re-expand the rows the view considers
+        // open so the default-expanded result tree requested by the pinned
+        // view (files and `alwaysExpand` folders) is actually loaded.
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
-        const data_source = results_view.SearchViewDataSource.init(self.model.result, .{
-            .mode = self.controller.viewMode(),
-            .sort_order = self.controller.sortOrder(),
-            .show_line_numbers = self.controller.showLineNumbers(),
-        });
-        const visible = data_source.visibleRows(arena.allocator(), .{
+        const data_source = results_view.SearchViewDataSource.init(self.model.result, searchViewState(self));
+        if (data_source.visibleRows(arena.allocator(), .{
             .context = self,
             .is_collapsed = viewerIsCollapsed,
             .on_visit = visitCollapseNode,
-        }) catch return;
-        for (visible) |row| {
-            self.rows.append(row.node) catch return;
-            self.depths.append(self.allocator, row.depth) catch return;
+        })) |visible| {
+            for (visible) |row| {
+                if (self.collapsed.contains(row.node.id())) continue;
+                if (self.tree_elements.get(row.node)) |element| {
+                    _ = self.tree.expand(element, false);
+                    _ = self.tree.updateChildren(element, false, false) catch {};
+                }
+            }
+        } else |_| {}
+        self.rows.clearRetainingCapacity();
+        self.depths.clearRetainingCapacity();
+        const count = self.tree.count();
+        var index: usize = 0;
+        while (index < count) : (index += 1) {
+            const wrapper = self.tree.renderedItem(index) orelse continue;
+            const row = wrapper.node;
+            const rendered = self.tree.renderedRow(index) orelse continue;
+            self.rows.append(row) catch break;
+            self.depths.append(self.allocator, rendered.depth -| 1) catch break;
         }
         self.clampSelection();
         self.ensureSelectionVisible();
+        self.syncTreeSelection();
+    }
+
+    fn treeElement(self: *SearchView, node: Row) !*SearchTreeElement {
+        if (self.tree_elements.get(node)) |element| return element;
+        const element = try self.allocator.create(SearchTreeElement);
+        errdefer self.allocator.destroy(element);
+        element.* = .{ .node = node };
+        try self.tree_elements.put(node, element);
+        return element;
     }
 
     fn visitCollapseNode(context: *anyopaque, node: Row) void {
@@ -744,28 +824,29 @@ pub const SearchView = struct {
         if (self.collapse_seen.contains(id)) return self.collapsed.contains(id);
         self.collapse_seen.put(id);
         const collapse = switch (node) {
-            .match => false,
-            else => blk: {
-                const value = self.configuration.getValue("search.collapseResults", .{}) orelse
-                    break :blk false;
-                const setting = switch (value.*) {
-                    .string => |text| text,
-                    else => "alwaysExpand",
-                };
-                if (std.mem.eql(u8, setting, "alwaysCollapse")) break :blk true;
-                if (std.mem.eql(u8, setting, "auto")) {
-                    const count = switch (node) {
-                        .folder => |folder| folder.recursiveMatchCount(),
-                        .file => |file| file.count(),
-                        else => 0,
-                    };
-                    break :blk count > 10;
-                }
-                break :blk false;
+            .match, .heading => false,
+            .folder => |folder| blk: {
+                // Upstream always expands a folder whose only child is another
+                // folder so the compressible tree can render the path.
+                if (folder.files.items.len == 0 and folder.folders.items.len == 1) break :blk false;
+                break :blk self.collapseAccordingToConfig(folder.recursiveMatchCount());
             },
+            .file => |file| self.collapseAccordingToConfig(file.count()),
         };
         if (collapse) self.collapsed.put(id);
         return collapse;
+    }
+
+    fn collapseAccordingToConfig(self: *const SearchView, count: usize) bool {
+        const value = self.configuration.getValue("search.collapseResults", .{}) orelse
+            return false;
+        const setting = switch (value.*) {
+            .string => |text| text,
+            else => "alwaysExpand",
+        };
+        if (std.mem.eql(u8, setting, "alwaysCollapse")) return true;
+        if (std.mem.eql(u8, setting, "auto")) return count > 10;
+        return false;
     }
 
     fn clampSelection(self: *SearchView) void {
@@ -780,8 +861,34 @@ pub const SearchView = struct {
     fn selectRow(self: *SearchView, index: usize) void {
         if (index >= self.rows.items.len) return;
         self.selected = index;
+        self.syncTreeSelection();
         self.ensureSelectionVisible();
         self.highlightSelected();
+    }
+
+    fn syncTreeSelection(self: *SearchView) void {
+        const list_view = &self.tree.tree.view.widget.view;
+        list_view.selectOnly(if (self.rows.items.len == 0)
+            null
+        else
+            @min(self.selected, self.rows.items.len - 1));
+    }
+
+    fn syncTreeViewState(self: *SearchView) void {
+        self.tree.setFocus(self.results_focused);
+        self.syncTreeSelection();
+        const list_view = &self.tree.tree.view.widget.view;
+        list_view.hovered = self.hovered_row;
+        list_view.mouse_inside = self.results_hovered;
+    }
+
+    fn detachTreeDom(self: *SearchView) void {
+        const list_view = &self.tree.tree.view.widget.view;
+        if (list_view.dom_host) |*host| {
+            host.destroy();
+            host.deinit();
+            list_view.dom_host = null;
+        }
     }
 
     fn maxScroll(self: *const SearchView) usize {
@@ -1150,7 +1257,7 @@ pub const SearchView = struct {
             }
             return true;
         }
-        const row = if (event.target != null) dom_list.getItemIndexFromEventTarget(event) orelse self.rows.items.len else local_y - results_top + self.scroll;
+        const row = if (event.target != null) dom_list.getRowIndexFromEventTarget(event) orelse self.rows.items.len else local_y - results_top + self.scroll;
         if (row >= self.rows.items.len) {
             self.hovered_row = null;
             return true;
@@ -1204,6 +1311,7 @@ pub const SearchView = struct {
 
     pub fn setThemeColors(self: *SearchView, palette: ?*const theme_colors_mod.ThemeColors) void {
         self.theme = palette;
+        self.render_generation +%= 1;
     }
 
     fn onKeyDown(ctx: ?*anyopaque, event: *ui.KeyEvent) void {
@@ -1240,7 +1348,7 @@ pub const SearchView = struct {
         }
     }
 
-    pub fn render(self: *SearchView, parent: *ui.Node, grid: ?*ui.CellGrid, rect: ui.Rect, options: RenderOptions) !void {
+    pub fn render(self: *SearchView, parent: *ui.Node, rect: ui.Rect, options: RenderOptions) !void {
         self.last_rect = rect;
         self.open_in_editor_rect = .{};
         const x = rect.x.snap();
@@ -1253,16 +1361,12 @@ pub const SearchView = struct {
         var dim = base_dim;
         var header_background = base_header_background;
         var selected_background = base_selected_background;
-        var scrollbar_track_color = base_scrollbar_track_color;
-        var scrollbar_thumb_color = base_scrollbar_thumb_color;
         if (self.theme) |palette| {
             background = palette.colorOr("sideBar.background", base_background);
             foreground = palette.colorOr("sideBar.foreground", base_foreground);
             dim = palette.colorOr("descriptionForeground", base_dim);
             header_background = palette.colorOr("sideBarSectionHeader.background", base_header_background);
             selected_background = palette.colorOr("list.activeSelectionBackground", base_selected_background);
-            scrollbar_track_color = palette.colorOr("sideBar.background", base_scrollbar_track_color);
-            scrollbar_thumb_color = palette.colorOr("scrollbarSlider.background", base_scrollbar_thumb_color);
         }
 
         self.widget.setFocused(self.panel_focused and !self.results_focused);
@@ -1271,22 +1375,26 @@ pub const SearchView = struct {
         self.widget.colors.icons = if (self.theme) |palette| palette.icons else null;
         try self.mount(parent, rect, options.show_header);
 
-        const root = try self.body.update(x, y, width, height, background);
+        const root = try self.body.layout(x, y, width, height, background);
         const doc = root.ownerDocument();
         _ = try doc.registerSheet(css.sheet);
 
         if (self.header_rows > 0) {
-            const header = try doc.createElement(.div);
+            const header = try self.ensureChromeNode(&self.header_element, doc, root);
             try header.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = 0 },
                 .top = .{ .cells = 0 },
                 .width = .{ .cells = @floatFromInt(width) },
                 .height = .{ .cells = 1 },
+                .display = .block,
                 .background = header_background,
             });
-            _ = try root.appendChild(header);
+            header.clearChildren();
             _ = try appendCellText(doc, header, 1, 0, width -| 1, if (self.panel_focused) " SEARCH " else " Search ", .{ .fg = foreground });
+        } else if (self.header_element) |header| {
+            header.clearChildren();
+            try header.setStyle(.{ .display = .none });
         }
 
         var status_buffer: [240]u8 = undefined;
@@ -1312,11 +1420,22 @@ pub const SearchView = struct {
         var top = status_y + 1;
         const message_width = width -| 2;
         if (status_y < height) {
+            const status_node = try self.ensureChromeNode(&self.status_element, doc, root);
+            try status_node.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = 0 },
+                .top = .{ .cells = @floatFromInt(status_y) },
+                .width = .{ .cells = @floatFromInt(width) },
+                .height = .{ .cells = @floatFromInt(@min(@as(usize, 2), height - status_y)) },
+                .display = .block,
+                .overflow = .hidden,
+            });
+            status_node.clearChildren();
             _ = try appendEllipsisText(
                 doc,
-                root,
+                status_node,
                 1,
-                status_y,
+                0,
                 message_width,
                 &.{.{ .text = status, .paint = status_paint }},
                 status_paint,
@@ -1327,10 +1446,11 @@ pub const SearchView = struct {
                 const inline_link = status_width + " - ".len + link.len <= message_width;
                 const link_y = status_y + @intFromBool(!inline_link);
                 if (link_y < height) {
+                    const local_link_y = link_y - status_y;
                     var link_x: usize = 1;
                     if (inline_link) {
                         link_x += status_width;
-                        link_x += try appendCellText(doc, root, link_x, link_y, " - ".len, " - ", status_paint);
+                        link_x += try appendCellText(doc, status_node, link_x, local_link_y, " - ".len, " - ", status_paint);
                     }
                     const link_paint = DomTextStyle{
                         .fg = self.color(if (self.open_in_editor_hovered) "textLink.activeForeground" else "textLink.foreground", .{ .r = 83, .g = 168, .b = 215 }),
@@ -1339,9 +1459,9 @@ pub const SearchView = struct {
                     const link_width = @min(link.len, width -| 1 -| link_x);
                     _ = try appendEllipsisText(
                         doc,
-                        root,
+                        status_node,
                         link_x,
-                        link_y,
+                        local_link_y,
                         link_width,
                         &.{.{ .text = link, .paint = link_paint }},
                         link_paint,
@@ -1350,6 +1470,9 @@ pub const SearchView = struct {
                     top = link_y + 1;
                 }
             }
+        } else if (self.status_element) |node| {
+            node.clearChildren();
+            try node.setStyle(.{ .display = .none });
         }
         self.results_y = top;
         const rows = height -| top;
@@ -1363,60 +1486,50 @@ pub const SearchView = struct {
         } else IndentGuides.on_hover;
         const show_inactive = guides == .always or (guides == .on_hover and self.results_hovered);
         const active_guide = if (guides != .none and self.results_focused) self.activeGuide() else null;
-        const native_center = options.cell_borders and options.border_capabilities.has(.center);
-        const row_width = width - @intFromBool(width > 1 and self.rows.items.len > rows);
+        self.render_background = background;
+        self.render_foreground = foreground;
+        self.render_selected_background = selected_background;
+        self.render_hover_background = self.color("list.hoverBackground", base_hover_background);
+        self.render_show_inactive_guides = show_inactive;
+        self.render_active_guide = active_guide;
+        self.render_native_center = options.cell_borders and options.border_capabilities.has(.center);
+        self.render_row_width = width - @intFromBool(width > 1 and self.rows.items.len > rows);
 
         if (rows > 0) {
-            try self.list_scroll_view.init(doc, root, .{
-                .top = @floatFromInt(top),
-                .width = width,
-                .height = rows,
-                .content_height = self.rows.items.len,
-                .handle_mouse_wheel = false,
-                .initial_scroll = self.scroll,
-                .scrollbar = width > 1,
-                .track_color = scrollbar_track_color,
-                .thumb_color = scrollbar_thumb_color,
-            });
-            const content = self.list_scroll_view.contentNode();
-            var visible: usize = 0;
-            while (visible < rows) : (visible += 1) {
-                const index = self.scroll + visible;
-                if (index >= self.rows.items.len) break;
-                const selected = self.results_focused and index == self.selected;
-                const hovered = index == self.hovered_row;
-                const row_bg = if (selected)
-                    selected_background
-                else if (hovered)
-                    self.color("list.hoverBackground", base_hover_background)
-                else
-                    background;
-                const row_fg = if (selected) self.color("list.activeSelectionForeground", foreground) else foreground;
-                const row_node = try doc.createElement(.div);
-                try dom_list.setRowIndex(row_node, index);
-                switch (self.rows.items[index]) {
-                    .heading => try row_node.addClass(css.Class.text_search_result),
-                    .folder => try row_node.addClass(css.Class.folder_match),
-                    .file => try row_node.addClass(css.Class.file_match),
-                    .match => try row_node.addClass(css.Class.line_match),
-                }
-                try row_node.setStyle(.{
-                    .position = .absolute,
-                    .left = .{ .cells = 0 },
-                    .top = .{ .cells = @floatFromInt(index) },
-                    .width = .{ .cells = @floatFromInt(width) },
-                    .height = .{ .cells = 1 },
-                    .overflow = .hidden,
-                    .background = row_bg,
-                });
-                _ = try content.appendChild(row_node);
-                try self.renderRowDom(doc, row_node, index, row_width, row_fg, show_inactive, active_guide, native_center);
-            }
+            const results_rect = ui.Rect.fromFloats(
+                @floatFromInt(x),
+                @floatFromInt(y + top),
+                @floatFromInt(width),
+                @floatFromInt(rows),
+            );
+            const tree_view = self.tree.tree.view;
+            tree_view.widget.prepareRender(results_rect);
+            self.syncTreeViewState();
+            tree_view.widget.view.setScrollTop(@floatFromInt(self.scroll));
+            try self.tree.renderDom(doc, root, results_rect, background);
+            self.scroll = @intFromFloat(@max(0, @round(tree_view.widget.view.scroll_top)));
+        } else {
+            self.detachTreeDom();
         }
 
-        try self.body.paint(grid);
+        if (parent.ownerDocument().defaultView()) |window| try window.ensureLayout();
+    }
 
-        if (grid) |target| try parent.ownerDocument().defaultView().?.paintElementInto(self.widget.element.?, target) else try parent.ownerDocument().defaultView().?.ensureLayout();
+    fn ensureChromeNode(
+        self: *SearchView,
+        slot: *?*ui.Node,
+        doc: *ui.Document,
+        root: *ui.Node,
+    ) !*ui.Node {
+        _ = self;
+        if (slot.*) |node| {
+            if (node.parent != root) _ = try root.appendChild(node);
+            return node;
+        }
+        const node = try doc.createElement(.div);
+        _ = try root.appendChild(node);
+        slot.* = node;
+        return node;
     }
 
     const ActiveGuide = struct { depth: usize, first: usize, end: usize };
@@ -1514,6 +1627,7 @@ pub const SearchView = struct {
         show_inactive: bool,
         active: ?ActiveGuide,
         native_center: bool,
+        label_override: ?[]const u8,
     ) !void {
         const row = self.rows.items[index];
         const depth = self.depths.items[index];
@@ -1523,6 +1637,7 @@ pub const SearchView = struct {
             .mode = self.controller.viewMode(),
             .show_line_numbers = self.controller.showLineNumbers(),
         });
+        const label = label_override orelse data.label;
         const actions = self.showRowActions(index) and row != .heading;
         const end: usize = if (actions) blk: {
             const right = width -| css.action_bar_padding_right;
@@ -1541,7 +1656,7 @@ pub const SearchView = struct {
         } else width -| css.count_badge_margin_right;
 
         switch (row) {
-            .heading => _ = try appendCellText(doc, row_node, 1, 0, end -| 1, data.label, .{ .fg = fg, .bold = true }),
+            .heading => _ = try appendCellText(doc, row_node, 1, 0, end -| 1, label, .{ .fg = fg, .bold = true }),
             .folder, .file => {
                 const expanded = self.rowExpanded(row);
                 const indent = results_view.indentCells(depth);
@@ -1575,7 +1690,7 @@ pub const SearchView = struct {
                     });
                 }
                 const label_runs = [_]DomTextRun{
-                    .{ .text = data.label, .paint = base },
+                    .{ .text = label, .paint = base },
                     .{ .text = if (data.description.len > 0) " " else "", .paint = base },
                     .{ .text = data.description, .paint = dim },
                 };
@@ -1838,6 +1953,232 @@ fn widgetFocus(context: *anyopaque, field: ControllerField) void {
 fn widgetCycleFocus(context: *anyopaque, backwards: bool) void {
     const self: *SearchView = @ptrCast(@alignCast(context));
     _ = self.widget.cycleFocus(backwards);
+}
+
+fn searchViewState(self: *const SearchView) results_view.ViewState {
+    return .{
+        .mode = self.controller.viewMode(),
+        .sort_order = self.controller.sortOrder(),
+        .show_line_numbers = self.controller.showLineNumbers(),
+    };
+}
+
+fn initSearchTree(self: *SearchView) !*SearchTree {
+    const search_tree = try SearchTree.init(
+        self.allocator,
+        "SearchView",
+        .{
+            .context = self,
+            .has_children = searchTreeHasChildren,
+            .get_children = searchTreeGetChildren,
+        },
+        .{
+            .compression_enabled = true,
+            .indent = 2,
+            .render_indent_guides = treeRenderIndentGuides(self.configuration),
+        },
+    );
+    errdefer search_tree.deinit();
+    search_tree.setCompressionDelegate(.{
+        .context = self,
+        .is_incompressible = searchTreeIsIncompressible,
+    });
+    search_tree.setCollapseByDefault(.{
+        .context = self,
+        .callback = searchTreeDefaultCollapsed,
+    });
+    search_tree.setDomRenderer(searchTreeDomRenderer(self));
+    return search_tree;
+}
+
+fn treeRenderIndentGuides(configuration: *ConfigurationService) IndentGuides {
+    const value = configuration.getValue("workbench.tree.renderIndentGuides", .{});
+    return if (value) |setting| switch (setting.*) {
+        .string => |text| IndentGuides.fromString(text),
+        else => .on_hover,
+    } else .on_hover;
+}
+
+fn searchTreeHasChildren(context: *anyopaque, element: *SearchTreeElement) bool {
+    const self: *SearchView = @ptrCast(@alignCast(context));
+    const data_source = results_view.SearchViewDataSource.init(self.model.result, searchViewState(self));
+    return data_source.hasChildren(element.node);
+}
+
+fn searchTreeGetChildren(
+    context: *anyopaque,
+    element: async_tree.DataElement(*SearchResult, *SearchTreeElement),
+) async_tree.Children(*SearchTreeElement) {
+    const self: *SearchView = @ptrCast(@alignCast(context));
+    const data_source = results_view.SearchViewDataSource.init(self.model.result, searchViewState(self));
+    const nodes = switch (element) {
+        .input => |result| blk: {
+            const input_source = results_view.SearchViewDataSource.init(result, searchViewState(self));
+            break :blk input_source.getRootChildren(self.allocator);
+        },
+        .item => |tree_element| data_source.getChildren(self.allocator, tree_element.node),
+    } catch return .{ .items = &.{} };
+    defer self.allocator.free(nodes);
+    const wrapped = self.allocator.alloc(*SearchTreeElement, nodes.len) catch return .{ .items = &.{} };
+    for (nodes, wrapped) |node, *slot| {
+        slot.* = self.treeElement(node) catch {
+            self.allocator.free(wrapped);
+            return .{ .items = &.{} };
+        };
+    }
+    self.tree_child_slices.append(self.allocator, wrapped) catch {
+        self.allocator.free(wrapped);
+        return .{ .items = &.{} };
+    };
+    return .{ .items = wrapped };
+}
+
+fn searchTreeIsIncompressible(_: *anyopaque, element: *SearchTreeElement) bool {
+    const node = element.node;
+    if (node == .folder) {
+        if (node.folder.parent_folder) |parent| {
+            if (!parent.is_workspace_root and !parent.is_other) return false;
+        }
+    }
+    return true;
+}
+
+fn searchTreeDefaultCollapsed(context: *anyopaque, element: *SearchTreeElement) bool {
+    const self: *SearchView = @ptrCast(@alignCast(context));
+    return self.applyDefaultCollapse(element.node);
+}
+
+fn searchTreeDomRenderer(self: *SearchView) ui.RowRenderer {
+    return .{
+        .context = self,
+        .template_id = 0,
+        .render_template = searchRowTemplate,
+        .render_element = searchRowElement,
+        .dispose_template = disposeSearchRowTemplate,
+    };
+}
+
+fn searchRowTemplate(_: *anyopaque, container: *ui.Node) anyerror!*anyopaque {
+    const doc = container.ownerDocument();
+    const template = try doc.allocator.create(SearchRowTemplate);
+    errdefer doc.allocator.destroy(template);
+    const surface = try doc.createElement(.div);
+    try surface.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 0 },
+        .width = .{ .percent = 100 },
+        .height = .{ .percent = 100 },
+        .overflow = .hidden,
+    });
+    _ = try container.appendChild(surface);
+    template.* = .{ .surface = surface };
+    return @ptrCast(template);
+}
+
+fn disposeSearchRowTemplate(_: *anyopaque, template_ptr: *anyopaque) void {
+    const template: *SearchRowTemplate = @ptrCast(@alignCast(template_ptr));
+    template.surface.ownerDocument().allocator.destroy(template);
+}
+
+fn searchRowElement(
+    context: *anyopaque,
+    element: dom_list.Element,
+    index: usize,
+    template_ptr: *anyopaque,
+    details: ui.RowDetails,
+) anyerror!void {
+    _ = element;
+    _ = details;
+    const self: *SearchView = @ptrCast(@alignCast(context));
+    const template: *SearchRowTemplate = @ptrCast(@alignCast(template_ptr));
+    if (index >= self.rows.items.len) return;
+    const rendered = self.tree.renderedRow(index) orelse return;
+    const elements = rendered.elements;
+    if (elements.len == 0) return;
+    const row = self.rows.items[index];
+    const selected = self.results_focused and index == self.selected;
+    const hovered = index == self.hovered_row;
+    const row_bg = if (selected)
+        self.render_selected_background
+    else if (hovered)
+        self.render_hover_background
+    else
+        self.render_background;
+    const row_fg = if (selected)
+        self.color("list.activeSelectionForeground", self.render_foreground)
+    else
+        self.render_foreground;
+
+    var hasher = std.hash.Wyhash.init(0);
+    hasher.update(std.mem.asBytes(&self.render_generation));
+    hasher.update(std.mem.asBytes(&self.render_row_width));
+    hasher.update(&[_]u8{
+        @intFromBool(self.render_native_center),
+        @intFromBool(self.render_show_inactive_guides),
+        @intFromBool(self.results_focused),
+        @intFromBool(selected),
+        @intFromBool(hovered),
+    });
+    hasher.update(row.id());
+    hasher.update(std.mem.asBytes(&index));
+    hasher.update(std.mem.asBytes(&row_bg));
+    hasher.update(std.mem.asBytes(&row_fg));
+    hasher.update(std.mem.asBytes(&self.selected));
+    hasher.update(std.mem.asBytes(&self.hovered_row));
+    hasher.update(std.mem.asBytes(&self.model.replace_active));
+    hasher.update(self.model.replaceString());
+    if (self.render_active_guide) |guide| {
+        hasher.update(std.mem.asBytes(&guide));
+    } else {
+        hasher.update(&[_]u8{0});
+    }
+    const signature = hasher.final();
+    if (template.signature == signature) return;
+    template.signature = null;
+    template.surface.clearChildren();
+    const class: css.Class = switch (row) {
+        .heading => .text_search_result,
+        .folder => .folder_match,
+        .file => .file_match,
+        .match => .line_match,
+    };
+    try template.surface.setClasses(&.{class});
+    try template.surface.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 0 },
+        .width = .{ .percent = 100 },
+        .height = .{ .percent = 100 },
+        .overflow = .hidden,
+        .background = row_bg,
+        .color = row_fg,
+    });
+
+    var label_buffer: std.ArrayList(u8) = .empty;
+    defer label_buffer.deinit(self.allocator);
+    var label_override: ?[]const u8 = null;
+    if (row == .folder and elements.len > 1) {
+        for (elements) |part| {
+            const part_row = (part.element orelse continue).node;
+            if (part_row != .folder) continue;
+            if (label_buffer.items.len > 0) try label_buffer.append(self.allocator, '/');
+            try label_buffer.appendSlice(self.allocator, part_row.folder.name);
+        }
+        if (label_buffer.items.len > 0) label_override = label_buffer.items;
+    }
+    try self.renderRowDom(
+        template.surface.ownerDocument(),
+        template.surface,
+        index,
+        self.render_row_width,
+        row_fg,
+        self.render_show_inactive_guides,
+        self.render_active_guide,
+        self.render_native_center,
+        label_override,
+    );
+    template.signature = signature;
 }
 
 fn viewerInterface(self: *SearchView) actions_base.Viewer {

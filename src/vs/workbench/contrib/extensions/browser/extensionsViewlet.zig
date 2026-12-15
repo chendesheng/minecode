@@ -187,7 +187,7 @@ pub const ExtensionsViewPaneContainer = struct {
 
     fn renderBody(context: *anyopaque, rect: ui.Rect, focused: bool) anyerror!void {
         const view: *ExtensionsListView = @ptrCast(@alignCast(context));
-        try view.render(null, rect, focused);
+        try view.render(rect, focused);
     }
     fn handleKey(context: *anyopaque, event: *ui.KeyEvent) anyerror!bool {
         const view: *ExtensionsListView = @ptrCast(@alignCast(context));
@@ -219,7 +219,7 @@ pub const ExtensionsViewPaneContainer = struct {
     }
     fn renderSearch(context: *anyopaque, rect: ui.Rect, _: bool) anyerror!void {
         const view: *ExtensionsListView = @ptrCast(@alignCast(context));
-        try view.renderSearch(null, rect);
+        try view.renderSearch(rect);
     }
     fn handleSearchKey(context: *anyopaque, event: *ui.KeyEvent) anyerror!bool {
         const view: *ExtensionsListView = @ptrCast(@alignCast(context));
