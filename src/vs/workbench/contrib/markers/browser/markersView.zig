@@ -68,6 +68,8 @@ pub const Host = struct {
     workspace_root: *const fn (context: *anyopaque) ?[]const u8,
     focus_editor: *const fn (context: *anyopaque) void,
     view_mode_changed: ?*const fn (context: *anyopaque, mode: MarkersViewMode) void = null,
+    active_resource: ?*const fn (context: *anyopaque) ?[]const u8 = null,
+    files_exclude: ?*const fn (context: *anyopaque) ?*const std.json.Value = null,
 };
 
 pub const MarkersView = struct {
@@ -120,6 +122,9 @@ pub const MarkersView = struct {
     show_errors: bool = true,
     show_warnings: bool = true,
     show_infos: bool = true,
+    active_file: bool = false,
+    excluded_files: bool = false,
+    active_file_path: ?[]u8 = null,
 
     pub fn setIconPresenter(self: *MarkersView, icons: ?icon_presentation.IIconPresenter) void {
         self.icons = icons;
@@ -203,9 +208,31 @@ pub const MarkersView = struct {
             self.table = try table_mod.MarkersTable.init(self.allocator, .{ .view_model = &self.view_model });
             self.table_dirty = true;
         }
-        var options = try filter_mod.FilterOptions.init(self.allocator, self.filter_text, self.show_warnings, self.show_errors, self.show_infos);
+        const files_exclude = if (self.excluded_files) blk: {
+            const host = self.host orelse break :blk null;
+            const callback = host.files_exclude orelse break :blk null;
+            break :blk callback(host.context);
+        } else null;
+        var options = try filter_mod.FilterOptions.initWithFilesExclude(
+            self.allocator,
+            self.filter_text,
+            self.show_warnings,
+            self.show_errors,
+            self.show_infos,
+            files_exclude,
+        );
         defer options.deinit();
-        try self.table.?.reset(&options, self.model.resourceMarkers());
+        var active_resources: std.ArrayList(*ResourceMarkers) = .empty;
+        defer active_resources.deinit(self.allocator);
+        const resources: []const *ResourceMarkers = if (self.active_file) blk: {
+            if (self.active_file_path) |path| {
+                for (self.model.resourceMarkers()) |group| {
+                    if (sameActiveResourcePath(group.resource.path, path)) try active_resources.append(self.allocator, group);
+                }
+            }
+            break :blk active_resources.items;
+        } else self.model.resourceMarkers();
+        try self.table.?.reset(&options, resources);
         self.table_dirty = false;
     }
 
@@ -256,6 +283,50 @@ pub const MarkersView = struct {
             self.syncTableSelection();
         }
         self.notifyChanged();
+    }
+
+    fn refreshFilterProjection(self: *MarkersView) !void {
+        var fingerprint = self.captureSelection();
+        defer if (fingerprint) |*value| value.deinit(self.allocator);
+        if (self.view_mode == .table) try self.resetTable();
+        self.restoreSelection(fingerprint);
+        self.clampSelection();
+        self.focus_index = if (self.selection_active and self.activeMarkerCount() > 0) self.selection else null;
+        self.scroll = 0;
+        self.syncTableSelection();
+        self.notifyChanged();
+    }
+
+    pub fn setActiveFileFilter(self: *MarkersView, enabled: bool) !void {
+        if (self.active_file == enabled) return;
+        if (enabled) {
+            const current = if (self.host) |host| if (host.active_resource) |callback| callback(host.context) else null else null;
+            const owned = if (current) |path| try self.allocator.dupe(u8, path) else null;
+            if (self.active_file_path) |path| self.allocator.free(path);
+            self.active_file_path = owned;
+        }
+        self.active_file = enabled;
+        try self.refreshFilterProjection();
+    }
+
+    pub fn setExcludedFilesFilter(self: *MarkersView, enabled: bool) !void {
+        if (self.excluded_files == enabled) return;
+        self.excluded_files = enabled;
+        try self.refreshFilterProjection();
+    }
+
+    pub fn syncActiveFileFilter(self: *MarkersView) !void {
+        if (!self.active_file) return;
+        const current = if (self.host) |host| if (host.active_resource) |callback| callback(host.context) else null else null;
+        const same = if (self.active_file_path) |path|
+            if (current) |value| sameActiveResourcePath(path, value) else false
+        else
+            current == null;
+        if (same) return;
+        const owned = if (current) |path| try self.allocator.dupe(u8, path) else null;
+        if (self.active_file_path) |path| self.allocator.free(path);
+        self.active_file_path = owned;
+        try self.refreshFilterProjection();
     }
 
     pub fn focusFilter(self: *MarkersView) void {
@@ -443,6 +514,8 @@ pub const MarkersView = struct {
         self.table = null;
         if (self.filter_text.len > 0) self.allocator.free(self.filter_text);
         self.filter_text = &.{};
+        if (self.active_file_path) |path| self.allocator.free(path);
+        self.active_file_path = null;
         if (self.row_host) |*host| {
             // `ViewBody.deinit()` may already have dropped the mounted subtree.
             if (self.body.element != null and self.dom_root == self.body.element) host.destroy();
@@ -1267,6 +1340,14 @@ pub const MarkersView = struct {
         });
     }
 };
+
+fn sameActiveResourcePath(resource_path: []const u8, active_path: []const u8) bool {
+    if (std.mem.eql(u8, resource_path, active_path)) return true;
+    if (active_path.len >= resource_path.len) return false;
+    if (!std.mem.endsWith(u8, resource_path, active_path)) return false;
+    const boundary = resource_path.len - active_path.len;
+    return resource_path[boundary - 1] == '/' or resource_path[boundary - 1] == '\\';
+}
 
 fn severityGlyph(severity: u32, icons: ?icon_presentation.IIconPresenter) []const u8 {
     const value: icon_presentation.Icon = switch (severity) {

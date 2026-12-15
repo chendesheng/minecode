@@ -35,6 +35,7 @@ pub const FilterOptions = struct {
     exclude_source_filters: []const []const u8,
     include_patterns: []const []const u8,
     exclude_patterns: []const []const u8,
+    files_exclude: ?glob.ParsedExcludeExpression = null,
 
     pub fn init(
         allocator: Allocator,
@@ -42,6 +43,17 @@ pub const FilterOptions = struct {
         show_warnings: bool,
         show_errors: bool,
         show_infos: bool,
+    ) !FilterOptions {
+        return initWithFilesExclude(allocator, filter_text, show_warnings, show_errors, show_infos, null);
+    }
+
+    pub fn initWithFilesExclude(
+        allocator: Allocator,
+        filter_text: []const u8,
+        show_warnings: bool,
+        show_errors: bool,
+        show_infos: bool,
+        files_exclude_value: ?*const std.json.Value,
     ) !FilterOptions {
         var arena = std.heap.ArenaAllocator.init(allocator);
         errdefer arena.deinit();
@@ -98,6 +110,13 @@ pub const FilterOptions = struct {
             }
         }
 
+        var files_exclude: ?glob.ParsedExcludeExpression = null;
+        if (files_exclude_value) |value| {
+            const entries = try buildFilesExcludeEntries(a, value);
+            files_exclude = try glob.ParsedExcludeExpression.init(allocator, entries, .{});
+        }
+        errdefer if (files_exclude) |*expression| expression.deinit();
+
         return .{
             .arena = arena,
             .allocator = allocator,
@@ -109,10 +128,12 @@ pub const FilterOptions = struct {
             .exclude_source_filters = try exclude_sources.toOwnedSlice(a),
             .include_patterns = try include_patterns.toOwnedSlice(a),
             .exclude_patterns = try exclude_patterns.toOwnedSlice(a),
+            .files_exclude = files_exclude,
         };
     }
 
     pub fn deinit(self: *FilterOptions) void {
+        if (self.files_exclude) |*expression| expression.deinit();
         self.arena.deinit();
         self.* = undefined;
     }
@@ -132,6 +153,11 @@ pub const FilterOptions = struct {
 
     pub fn matchesExcludePath(self: *const FilterOptions, path: []const u8) bool {
         return matchesPatterns(self.allocator, self.exclude_patterns, path);
+    }
+
+    pub fn matchesFilesExcludePath(self: *const FilterOptions, path: []const u8) bool {
+        if (self.files_exclude) |*expression| return expression.matches(path, null);
+        return false;
     }
 
     pub fn matchesIncludePath(self: *const FilterOptions, path: []const u8) bool {
@@ -161,6 +187,7 @@ pub const FilterOptions = struct {
             for (resource.markers.items) |marker| {
                 if (MarkerService.isUnsupportedScheme(marker.resource.scheme)) continue;
                 if (self.matchesExcludePath(marker.resource.path)) continue;
+                if (self.matchesFilesExcludePath(marker.resource.path)) continue;
                 if (self.matchesIncludePath(marker.resource.path)) {
                     try items.append(allocator, model_mod.MarkerTableItem.init(marker));
                     continue;
@@ -197,6 +224,27 @@ pub const FilterOptions = struct {
         return try items.toOwnedSlice(allocator);
     }
 };
+
+fn buildFilesExcludeEntries(arena: Allocator, value: *const std.json.Value) ![]glob.ExcludeEntry {
+    if (value.* != .object) return &.{};
+    var entries: std.ArrayList(glob.ExcludeEntry) = .empty;
+    var iterator = value.object.iterator();
+    while (iterator.next()) |entry| {
+        const pattern = try arena.dupe(u8, entry.key_ptr.*);
+        switch (entry.value_ptr.*) {
+            .bool => |enabled| try entries.append(arena, .{ .pattern = pattern, .enabled = enabled }),
+            .object => |clause| {
+                const when = if (clause.get("when")) |when_value| switch (when_value) {
+                    .string => |text| try arena.dupe(u8, text),
+                    else => null,
+                } else null;
+                try entries.append(arena, .{ .pattern = pattern, .when = when });
+            },
+            else => {},
+        }
+    }
+    return entries.toOwnedSlice(arena);
+}
 
 fn includeOrExcludeSource(
     arena: Allocator,

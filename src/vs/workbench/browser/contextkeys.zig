@@ -82,6 +82,8 @@ pub const WindowContextState = struct {
     problems_filter_errors: bool = true,
     problems_filter_warnings: bool = true,
     problems_filter_info: bool = true,
+    problems_filter_active_file: bool = false,
+    problems_filter_excluded_files: bool = false,
     quick_access_open: bool,
     files_picker_open: bool,
     resource_scheme: []const u8,
@@ -179,6 +181,8 @@ const WindowContextKeys = struct {
     problems_filter_errors: contextkeys.IContextKey,
     problems_filter_warnings: contextkeys.IContextKey,
     problems_filter_info: contextkeys.IContextKey,
+    problems_filter_active_file: contextkeys.IContextKey,
+    problems_filter_excluded_files: contextkeys.IContextKey,
     in_quick_open: contextkeys.IContextKey,
     in_files_picker: contextkeys.IContextKey,
     explorer_viewlet_visible: contextkeys.IContextKey,
@@ -284,6 +288,8 @@ const WindowContextKeys = struct {
             .problems_filter_errors = try service.createKey("problems.filter.errors", .{ .boolean = true }),
             .problems_filter_warnings = try service.createKey("problems.filter.warnings", .{ .boolean = true }),
             .problems_filter_info = try service.createKey("problems.filter.info", .{ .boolean = true }),
+            .problems_filter_active_file = try service.createKey("problems.filter.activeFile", .{ .boolean = false }),
+            .problems_filter_excluded_files = try service.createKey("problems.filter.excludedFiles", .{ .boolean = false }),
             .in_quick_open = try service.createKey("inQuickOpen", .{ .boolean = false }),
             .in_files_picker = try service.createKey("inFilesPicker", .{ .boolean = false }),
             .explorer_viewlet_visible = try service.createKey("explorerViewletVisible", .{ .boolean = false }),
@@ -479,6 +485,8 @@ pub const WorkbenchContextKeysHandler = struct {
         keys.problems_filter_errors.set(.{ .boolean = state.problems_filter_errors });
         keys.problems_filter_warnings.set(.{ .boolean = state.problems_filter_warnings });
         keys.problems_filter_info.set(.{ .boolean = state.problems_filter_info });
+        keys.problems_filter_active_file.set(.{ .boolean = state.problems_filter_active_file });
+        keys.problems_filter_excluded_files.set(.{ .boolean = state.problems_filter_excluded_files });
         keys.in_quick_open.set(.{ .boolean = state.quick_access_open });
         keys.in_files_picker.set(.{ .boolean = state.files_picker_open });
         keys.explorer_viewlet_visible.set(.{ .boolean = state.sidebar_visible and explorer_active });

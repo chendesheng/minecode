@@ -24,6 +24,8 @@ pub const Markers = struct {
     pub const MARKERS_VIEW_TOGGLE_ERRORS_ACTION_ID = "workbench.actions.workbench.panel.markers.view.toggleErrors";
     pub const MARKERS_VIEW_TOGGLE_WARNINGS_ACTION_ID = "workbench.actions.workbench.panel.markers.view.toggleWarnings";
     pub const MARKERS_VIEW_TOGGLE_INFOS_ACTION_ID = "workbench.actions.workbench.panel.markers.view.toggleInfos";
+    pub const MARKERS_VIEW_TOGGLE_ACTIVE_FILE_ACTION_ID = "workbench.actions.workbench.panel.markers.view.toggleActiveFile";
+    pub const MARKERS_VIEW_TOGGLE_EXCLUDED_FILES_ACTION_ID = "workbench.actions.workbench.panel.markers.view.toggleExcludedFiles";
 };
 
 pub const MARKERS_VIEW_MODE_CONTEXT_KEY = "problemsViewMode";
@@ -32,6 +34,8 @@ pub const MARKERS_VIEW_FILTER_FOCUS_CONTEXT_KEY = "problemsFilterFocus";
 pub const MARKERS_FILTER_ERRORS_CONTEXT_KEY = "problems.filter.errors";
 pub const MARKERS_FILTER_WARNINGS_CONTEXT_KEY = "problems.filter.warnings";
 pub const MARKERS_FILTER_INFO_CONTEXT_KEY = "problems.filter.info";
+pub const MARKERS_FILTER_ACTIVE_FILE_CONTEXT_KEY = "problems.filter.activeFile";
+pub const MARKERS_FILTER_EXCLUDED_FILES_CONTEXT_KEY = "problems.filter.excludedFiles";
 pub const MARKERS_VISIBILITY_CONTEXT_KEY = "problemsVisibility";
 
 pub const PROBLEMS_TITLE = "Problems";
@@ -62,6 +66,9 @@ test "markers: upstream ids and severity mask" {
     try @import("std").testing.expectEqualStrings("problems.action.clearFilterText", Markers.MARKERS_VIEW_CLEAR_FILTER_TEXT);
     try @import("std").testing.expectEqualStrings("workbench.actions.workbench.panel.markers.view.toggleErrors", Markers.MARKERS_VIEW_TOGGLE_ERRORS_ACTION_ID);
     try @import("std").testing.expectEqualStrings("problems.filter.errors", MARKERS_FILTER_ERRORS_CONTEXT_KEY);
+    try @import("std").testing.expectEqualStrings("problems.filter.activeFile", MARKERS_FILTER_ACTIVE_FILE_CONTEXT_KEY);
+    try @import("std").testing.expectEqualStrings("problems.filter.excludedFiles", MARKERS_FILTER_EXCLUDED_FILES_CONTEXT_KEY);
+    try @import("std").testing.expectEqualStrings("workbench.actions.workbench.panel.markers.view.toggleActiveFile", Markers.MARKERS_VIEW_TOGGLE_ACTIVE_FILE_ACTION_ID);
     try @import("std").testing.expectEqualStrings("problemsFilterFocus", MARKERS_VIEW_FILTER_FOCUS_CONTEXT_KEY);
     try @import("std").testing.expectEqual(MarkersViewMode.tree, parseViewMode("tree").?);
     try @import("std").testing.expectEqual(MarkersViewMode.table, parseViewMode("table").?);

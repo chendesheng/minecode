@@ -18,6 +18,8 @@ const filter_focused: contextkey.Expr = .{ .Equals = .{ .key = markers.MARKERS_V
 const show_errors: contextkey.Expr = .{ .Equals = .{ .key = markers.MARKERS_FILTER_ERRORS_CONTEXT_KEY, .value = .{ .boolean = true } } };
 const show_warnings: contextkey.Expr = .{ .Equals = .{ .key = markers.MARKERS_FILTER_WARNINGS_CONTEXT_KEY, .value = .{ .boolean = true } } };
 const show_infos: contextkey.Expr = .{ .Equals = .{ .key = markers.MARKERS_FILTER_INFO_CONTEXT_KEY, .value = .{ .boolean = true } } };
+const show_active_file: contextkey.Expr = .{ .Equals = .{ .key = markers.MARKERS_FILTER_ACTIVE_FILE_CONTEXT_KEY, .value = .{ .boolean = true } } };
+const show_excluded_files: contextkey.Expr = .{ .Not = markers.MARKERS_FILTER_EXCLUDED_FILES_CONTEXT_KEY };
 
 pub const properties = [_]@import("../../../../platform/configuration/common/configurationRegistry.zig").PropertySchema{
     .{ .key = "problems.sortOrder", .value_type = "string", .default = .{ .string = "severity" }, .enum_values = &.{ .{ .string = "severity" }, .{ .string = "position" } } },
@@ -70,6 +72,16 @@ pub const view_actions = [_]actions.Action2{
         .command = .{ .id = markers.Markers.MARKERS_VIEW_TOGGLE_INFOS_ACTION_ID, .title = "Show Infos", .category = "Problems", .precondition = &problems_visible, .toggled = &show_infos },
         .context = @constCast(&{}),
         .run_fn = toggleInfosAction,
+    },
+    .{
+        .command = .{ .id = markers.Markers.MARKERS_VIEW_TOGGLE_ACTIVE_FILE_ACTION_ID, .title = "Show Active File Only", .category = "Problems", .precondition = &problems_visible, .toggled = &show_active_file },
+        .context = @constCast(&{}),
+        .run_fn = toggleActiveFileAction,
+    },
+    .{
+        .command = .{ .id = markers.Markers.MARKERS_VIEW_TOGGLE_EXCLUDED_FILES_ACTION_ID, .title = "Show Excluded Files", .category = "Problems", .precondition = &problems_visible, .toggled = &show_excluded_files },
+        .context = @constCast(&{}),
+        .run_fn = toggleExcludedFilesAction,
     },
     .{
         .command = .{ .id = markers.Markers.MARKERS_VIEW_FOCUS_FILTER, .title = "Focus problems filter", .precondition = &problems_visible },
@@ -138,6 +150,16 @@ fn toggleWarningsAction(_: *anyopaque, accessor: ServicesAccessor) !void {
 fn toggleInfosAction(_: *anyopaque, accessor: ServicesAccessor) !void {
     const view = (try activeMarkersView(accessor)) orelse return;
     try view.setSeverityFilters(view.show_errors, view.show_warnings, !view.show_infos);
+}
+
+fn toggleActiveFileAction(_: *anyopaque, accessor: ServicesAccessor) !void {
+    const view = (try activeMarkersView(accessor)) orelse return;
+    try view.setActiveFileFilter(!view.active_file);
+}
+
+fn toggleExcludedFilesAction(_: *anyopaque, accessor: ServicesAccessor) !void {
+    const view = (try activeMarkersView(accessor)) orelse return;
+    try view.setExcludedFilesFilter(!view.excluded_files);
 }
 
 fn focusFilterAction(_: *anyopaque, accessor: ServicesAccessor) !void {

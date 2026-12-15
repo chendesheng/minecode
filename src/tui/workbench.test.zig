@@ -3137,6 +3137,37 @@ test "Workbench: Problems table mode renders rows and follows filter and tree sw
     try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_TOGGLE_ERRORS_ACTION_ID);
     try std.testing.expect(view.show_errors);
     try std.testing.expectEqual(@as(usize, 2), view.table.?.length());
+
+    const external = markers_mod.Resource{ .scheme = "file", .path = "/elsewhere.ts" };
+    try service.changeOne("test", external, &.{
+        .{ .severity = markers_mod.MarkerSeverity.Warning, .message = "external", .start_line_number = 1, .start_column = 1 },
+    }, null);
+    try std.testing.expectEqual(@as(usize, 3), view.table.?.length());
+    try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_TOGGLE_ACTIVE_FILE_ACTION_ID);
+    try std.testing.expect(view.active_file);
+    try std.testing.expect(keys.getContextKeyValue("problems.filter.activeFile").boolean);
+    try std.testing.expectEqual(@as(usize, 2), view.table.?.length());
+    for (view.table.?.items) |item| try std.testing.expect(!std.mem.eql(u8, item.marker.message, "external"));
+    try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_TOGGLE_ACTIVE_FILE_ACTION_ID);
+    try std.testing.expect(!view.active_file);
+    try std.testing.expect(!keys.getContextKeyValue("problems.filter.activeFile").boolean);
+    try std.testing.expectEqual(@as(usize, 3), view.table.?.length());
+
+    const settings_path = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}/settings.json", .{tmp.sub_path});
+    defer allocator.free(settings_path);
+    try workbench.setUserSettingsPaths(&.{settings_path});
+    workbench.ensureConfigurationReady();
+    var exclude_value = try std.json.parseFromSlice(std.json.Value, allocator, "{\"**/diag-table.txt\":true}", .{});
+    defer exclude_value.deinit();
+    try workbench.setUserConfigurationValue("files.exclude", exclude_value.value);
+    try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_TOGGLE_EXCLUDED_FILES_ACTION_ID);
+    try std.testing.expect(view.excluded_files);
+    try std.testing.expect(keys.getContextKeyValue("problems.filter.excludedFiles").boolean);
+    try std.testing.expectEqual(@as(usize, 1), view.table.?.length());
+    try std.testing.expectEqualStrings("external", view.table.?.items[0].marker.message);
+    try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_TOGGLE_EXCLUDED_FILES_ACTION_ID);
+    try std.testing.expect(!view.excluded_files);
+    try std.testing.expectEqual(@as(usize, 3), view.table.?.length());
 }
 
 test "Workbench: Problems view mode persists across a fresh window reload" {
@@ -3157,6 +3188,8 @@ test "Workbench: Problems view mode persists across a fresh window reload" {
         try std.testing.expectEqual(markers_common.MarkersViewMode.table, wb.problems_view.?.view_mode);
         try wb.problems_view.?.setFilter("boom");
         try wb.problems_view.?.setSeverityFilters(false, true, false);
+        try wb.problems_view.?.setActiveFileFilter(true);
+        try wb.problems_view.?.setExcludedFilesFilter(true);
     }
     {
         const window = try TestWindow.initWithOptions(allocator, io, &.{}, 90, 16, options, null);
@@ -3168,6 +3201,8 @@ test "Workbench: Problems view mode persists across a fresh window reload" {
         try std.testing.expect(!wb.problems_view.?.show_errors);
         try std.testing.expect(wb.problems_view.?.show_warnings);
         try std.testing.expect(!wb.problems_view.?.show_infos);
+        try std.testing.expect(wb.problems_view.?.active_file);
+        try std.testing.expect(wb.problems_view.?.excluded_files);
         const keys = (try wb.ensureContextKeys()).interface();
         try std.testing.expectEqualStrings("table", keys.getContextKeyValue("problemsViewMode").string);
     }

@@ -3064,6 +3064,7 @@ pub const TerminalWorkbench = struct {
             config.affectsConfiguration(change, "search.exclude"))
         {
             self.history.refreshExcludes();
+            if (self.problems_view) |*view| if (view.excluded_files) view.setFilter(view.filter_text) catch {};
         }
         if (config.affectsConfiguration(change, "workbench.editor.navigationScope")) {
             self.history.setNavigationScope(historyNavigationScope(self.configuration.?));
@@ -3326,6 +3327,8 @@ pub const TerminalWorkbench = struct {
             .workspace_root = problemsWorkspaceRoot,
             .focus_editor = problemsFocusEditor,
             .view_mode_changed = problemsViewModeChanged,
+            .active_resource = problemsActiveResource,
+            .files_exclude = problemsFilesExclude,
         });
         try self.problems_view.?.attachList(&self.lists);
         try self.ensureMarkersMemento();
@@ -3378,6 +3381,8 @@ pub const TerminalWorkbench = struct {
         var show_errors = true;
         var show_warnings = true;
         var show_infos = true;
+        var active_file = false;
+        var use_files_exclude = false;
         if (scoped.get("showErrors")) |value| if (value == .bool) {
             show_errors = value.bool;
         };
@@ -3387,7 +3392,15 @@ pub const TerminalWorkbench = struct {
         if (scoped.get("showInfos")) |value| if (value == .bool) {
             show_infos = value.bool;
         };
+        if (scoped.get("activeFile")) |value| if (value == .bool) {
+            active_file = value.bool;
+        };
+        if (scoped.get("useFilesExclude")) |value| if (value == .bool) {
+            use_files_exclude = value.bool;
+        };
         view.setSeverityFilters(show_errors, show_warnings, show_infos) catch {};
+        view.setExcludedFilesFilter(use_files_exclude) catch {};
+        view.setActiveFileFilter(active_file) catch {};
     }
 
     fn saveMarkersViewState(self: *TerminalWorkbench) void {
@@ -3399,6 +3412,8 @@ pub const TerminalWorkbench = struct {
         scoped.put("showErrors", .{ .bool = view.show_errors }) catch return;
         scoped.put("showWarnings", .{ .bool = view.show_warnings }) catch return;
         scoped.put("showInfos", .{ .bool = view.show_infos }) catch return;
+        scoped.put("activeFile", .{ .bool = view.active_file }) catch return;
+        scoped.put("useFilesExclude", .{ .bool = view.excluded_files }) catch return;
         memento.saveMemento() catch {};
     }
 
@@ -5767,6 +5782,8 @@ pub const TerminalWorkbench = struct {
             .problems_filter_errors = if (self.problems_view) |*view| view.show_errors else true,
             .problems_filter_warnings = if (self.problems_view) |*view| view.show_warnings else true,
             .problems_filter_info = if (self.problems_view) |*view| view.show_infos else true,
+            .problems_filter_active_file = if (self.problems_view) |*view| view.active_file else false,
+            .problems_filter_excluded_files = if (self.problems_view) |*view| view.excluded_files else false,
             .quick_access_open = self.quick_access.isOpen(),
             .files_picker_open = self.quick_access.isOpen() and !self.quick_access.isPickOpen(),
             .workspace_folder_count = self.workspace.getWorkspace().folders.items.len,
@@ -5775,6 +5792,9 @@ pub const TerminalWorkbench = struct {
             .editor_read_only = if (target) |editor| editor.isReadOnly() else false,
             .legacy_editor_read_only = if (target) |editor| editor.isReadOnly() else false,
         });
+        if (self.problems_view) |*view| {
+            if (view.active_file) view.syncActiveFileFilter() catch {};
+        }
     }
 
     fn getFileIconTheme(self: *const TerminalWorkbench) file_icon.FileIconThemeData {
@@ -6931,6 +6951,18 @@ fn quickCancelPopups(context: *anyopaque) void {
 fn problemsWorkspaceRoot(context: *anyopaque) ?[]const u8 {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     return self.workspaceFolderPath();
+}
+
+fn problemsActiveResource(context: *anyopaque) ?[]const u8 {
+    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    const tab = self.activeTab() orelse return null;
+    return tab.editor.path;
+}
+
+fn problemsFilesExclude(context: *anyopaque) ?*const std.json.Value {
+    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    const configuration = self.configuration orelse return null;
+    return configuration.getValue("files.exclude", .{});
 }
 
 fn problemsOpenEditor(context: *anyopaque, marker: *const markers_mod.Marker, preserve_focus: bool, pinned: bool) anyerror!void {

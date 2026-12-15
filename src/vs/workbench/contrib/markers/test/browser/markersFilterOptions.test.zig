@@ -100,4 +100,16 @@ test "markersFilterOptions: severity, source and text metadata filtering" {
         allocator.free(include_items);
     }
     try std.testing.expectEqual(@as(usize, 2), include_items.len);
+
+    var parsed_exclude = try std.json.parseFromSlice(std.json.Value, allocator, "{\"**/hidden.ts\":true}", .{});
+    defer parsed_exclude.deinit();
+    var files_exclude_filter = try FilterOptions.initWithFilesExclude(allocator, "", true, true, true, &parsed_exclude.value);
+    defer files_exclude_filter.deinit();
+    const files_exclude_items = try files_exclude_filter.filterMarkers(allocator, model.resourceMarkers(), null);
+    defer {
+        for (files_exclude_items) |*item| item.deinit(allocator);
+        allocator.free(files_exclude_items);
+    }
+    try std.testing.expectEqual(@as(usize, 2), files_exclude_items.len);
+    for (files_exclude_items) |item| try std.testing.expect(!std.mem.eql(u8, item.marker.resource.path, "/src/hidden.ts"));
 }
