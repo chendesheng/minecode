@@ -550,6 +550,9 @@ pub const WorkbenchListWidget = struct {
     /// Per-widget context key overrides created by ListService when a root
     /// ContextKeyService is bound (upstream `WorkbenchList.contextKeyService`).
     context_scope: ?*contextkey.ScopedContextKeyService = null,
+    /// Optional notification for wrappers that expose the bound scope as a
+    /// property (upstream `WorkbenchTable.contextKeyService`).
+    on_context_scope: ?*const fn (context: *anyopaque, scope: ?*contextkey.ScopedContextKeyService) void = null,
 };
 
 /// Port of `listService.ts` `MultipleSelectionController` behavior. Upstream
@@ -730,6 +733,7 @@ pub const ListService = struct {
         if (entry.widget.context_scope != null) return;
         const keys = self.context_key_service orelse return;
         entry.widget.context_scope = try keys.createScoped();
+        if (entry.widget.on_context_scope) |changed| changed(entry.widget.context, entry.widget.context_scope);
     }
 
     /// Recompute the context-key values owned by one list/tree registration.
@@ -1397,6 +1401,7 @@ pub const ListService = struct {
         if (entry.widget.context_scope) |scope| {
             scope.deinit();
             entry.widget.context_scope = null;
+            if (entry.widget.on_context_scope) |changed| changed(entry.widget.context, null);
         }
         self.allocator.destroy(entry);
     }
@@ -1424,6 +1429,13 @@ pub const WorkbenchTable = struct {
     multiple_selection_support: bool = true,
     horizontal_scrolling: ?bool = null,
     service: ?*ListService = null,
+    context_key_service: ?*contextkey.ScopedContextKeyService = null,
+    on_did_change_focus: Emitter(table_mod.TableEvent),
+    on_did_change_selection: Emitter(table_mod.TableEvent),
+    on_did_open: Emitter(OpenEvent(?list_mod.Element)),
+    on_context_menu: Emitter(table_mod.TableContextMenuEvent),
+    last_focus: ?[]usize = null,
+    last_selection: ?[]usize = null,
 
     pub fn init(
         allocator: std.mem.Allocator,
@@ -1441,6 +1453,10 @@ pub const WorkbenchTable = struct {
             .selection_navigation = options.selection_navigation,
             .multiple_selection_support = options.table.multiple_selection_support,
             .horizontal_scrolling = options.table.horizontal_scrolling,
+            .on_did_change_focus = .init(allocator),
+            .on_did_change_selection = .init(allocator),
+            .on_did_open = .init(allocator),
+            .on_context_menu = .init(allocator),
         };
         errdefer self.focus.deinit();
         self.table = try table_mod.Table.initWithOptions(
@@ -1454,19 +1470,80 @@ pub const WorkbenchTable = struct {
 
         self.table.list.selection_context = self;
         self.table.list.on_selection = onSelection;
+        self.table.list.on_focus = onFocus;
+        self.table.list.activation_context = self;
+        self.table.list.on_activate = onActivate;
+        self.table.list.on_context_menu = onContextMenu;
         self.table.list.view.setScrollObserver(.{ .context = self, .callback = onScroll });
         return self;
     }
 
     pub fn deinit(self: *WorkbenchTable) void {
         self.focus.deinit();
+        if (self.last_focus) |values| self.allocator.free(values);
+        if (self.last_selection) |values| self.allocator.free(values);
         self.table.deinit();
+        self.on_did_change_focus.deinit();
+        self.on_did_change_selection.deinit();
+        self.on_did_open.deinit();
+        self.on_context_menu.deinit();
         self.allocator.destroy(self);
     }
 
     fn onSelection(context: ?*anyopaque, _: ?usize) void {
         const self: *WorkbenchTable = @ptrCast(@alignCast(context orelse return));
         self.focus.notifySelectionChanged();
+        self.emitChange(&self.on_did_change_selection, &self.last_selection, self.table.list.getSelection());
+    }
+
+    fn onFocus(context: ?*anyopaque) void {
+        const self: *WorkbenchTable = @ptrCast(@alignCast(context orelse return));
+        self.focus.notifySelectionChanged();
+        self.emitChange(&self.on_did_change_focus, &self.last_focus, self.table.list.getFocus());
+    }
+
+    fn onActivate(context: ?*anyopaque, index: usize) void {
+        const self: *WorkbenchTable = @ptrCast(@alignCast(context orelse return));
+        self.on_did_open.fire(.{
+            .editor_options = .{},
+            .side_by_side = false,
+            .element = self.table.row(index),
+            .browser_event = null,
+        }) catch {};
+    }
+
+    fn onContextMenu(context: ?*anyopaque, index: ?usize, event: *const ui.MouseEvent) void {
+        const self: *WorkbenchTable = @ptrCast(@alignCast(context orelse return));
+        self.on_context_menu.fire(.{
+            .element = if (index) |value| self.table.row(value) else null,
+            .index = index,
+            .event = event,
+        }) catch {};
+    }
+
+    fn emitChange(
+        self: *WorkbenchTable,
+        emitter: *Emitter(table_mod.TableEvent),
+        previous: *?[]usize,
+        indexes: []const usize,
+    ) void {
+        if (previous.*) |known| {
+            if (std.mem.eql(usize, known, indexes)) return;
+        }
+        const snapshot = self.allocator.dupe(usize, indexes) catch return;
+        if (previous.*) |known| self.allocator.free(known);
+        previous.* = snapshot;
+        const elements = self.allocator.alloc(list_mod.Element, snapshot.len) catch return;
+        defer self.allocator.free(elements);
+        for (snapshot, 0..) |index, position| {
+            elements[position] = self.table.row(index) orelse return;
+        }
+        emitter.fire(.{ .indexes = snapshot, .elements = elements }) catch {};
+    }
+
+    fn onContextScope(context: *anyopaque, scope: ?*contextkey.ScopedContextKeyService) void {
+        const self: *WorkbenchTable = @ptrCast(@alignCast(context));
+        self.context_key_service = scope;
     }
 
     fn onScroll(context: *anyopaque) void {
@@ -1535,6 +1612,7 @@ pub const WorkbenchTable = struct {
             .multiple_selection_support = self.multiple_selection_support,
             .selection_navigation = self.selection_navigation,
             .scroll_boundary = scrollBoundary,
+            .on_context_scope = onContextScope,
         };
     }
 
@@ -1565,7 +1643,92 @@ pub const WorkbenchTable = struct {
                     if (entry.widget.focus == &self.focus) entry.widget.multiple_selection_support = value;
                 }
             }
+            if (self.service) |service| service.refreshContextKeyScopes();
         }
+    }
+
+    pub fn getSelection(self: *const WorkbenchTable) []const usize {
+        return self.table.getSelection();
+    }
+
+    pub fn getFocus(self: *const WorkbenchTable) []const usize {
+        return self.table.getFocus();
+    }
+
+    pub fn setSelection(self: *WorkbenchTable, indexes: []const usize) void {
+        self.table.setSelection(indexes);
+    }
+
+    pub fn setFocus(self: *WorkbenchTable, indexes: []const usize) void {
+        self.table.setFocus(indexes);
+    }
+
+    pub fn getSelectedElements(self: *const WorkbenchTable) ![]list_mod.Element {
+        return self.table.getSelectedElements();
+    }
+
+    pub fn getFocusedElements(self: *const WorkbenchTable) ![]list_mod.Element {
+        return self.table.getFocusedElements();
+    }
+
+    pub fn setAnchor(self: *WorkbenchTable, index: ?usize) void {
+        self.table.setAnchor(index);
+    }
+
+    pub fn getAnchor(self: *const WorkbenchTable) ?usize {
+        return self.table.getAnchor();
+    }
+
+    pub fn row(self: *const WorkbenchTable, index: usize) ?list_mod.Element {
+        return self.table.row(index);
+    }
+
+    pub fn indexOf(self: *const WorkbenchTable, element: list_mod.Element) ?usize {
+        return self.table.indexOf(element);
+    }
+
+    pub fn length(self: *const WorkbenchTable) usize {
+        return self.table.length();
+    }
+
+    pub fn rerender(self: *WorkbenchTable) !void {
+        try self.table.rerender();
+    }
+
+    pub fn reveal(self: *WorkbenchTable, index: usize, relative_top: ?f64) void {
+        self.table.reveal(index, relative_top);
+    }
+
+    pub fn getRelativeTop(self: *const WorkbenchTable, index: usize) ?f64 {
+        return self.table.getRelativeTop(index);
+    }
+
+    pub fn focusFirst(self: *WorkbenchTable) void {
+        self.table.focusFirst();
+    }
+
+    pub fn focusLast(self: *WorkbenchTable) void {
+        self.table.focusLast();
+    }
+
+    pub fn focusNext(self: *WorkbenchTable, count: usize, loop: bool) void {
+        self.table.focusNext(count, loop);
+    }
+
+    pub fn focusPrevious(self: *WorkbenchTable, count: usize, loop: bool) void {
+        self.table.focusPrevious(count, loop);
+    }
+
+    pub fn getHTMLElement(self: *const WorkbenchTable) ?*ui.Node {
+        return self.table.getHTMLElement();
+    }
+
+    pub fn handleKey(self: *WorkbenchTable, event: *const ui.KeyEvent) bool {
+        return self.table.handleKey(event);
+    }
+
+    pub fn handleMouse(self: *WorkbenchTable, event: *const ui.MouseEvent) bool {
+        return self.table.handleMouse(event);
     }
 };
 

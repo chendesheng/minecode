@@ -52,6 +52,8 @@ pub const ListWidget = struct {
     on_focus: ?*const fn (context: ?*anyopaque) void = null,
     activation_context: ?*anyopaque = null,
     on_activate: ?*const fn (context: ?*anyopaque, index: usize) void = null,
+    /// Terminal context-menu hook: right-button down event and optional row.
+    on_context_menu: ?*const fn (context: ?*anyopaque, index: ?usize, event: *const ui.MouseEvent) void = null,
     /// Terminal adapter for upstream ListWidget's `onDidChangeSelection`,
     /// `onPointer` and `onMouseDblClick` subscriptions used by
     /// ResourceNavigator. A single owner may install one navigator callback set.
@@ -533,6 +535,10 @@ pub const ListWidget = struct {
             },
             .down => {
                 if (event.button != .left) {
+                    if (event.button == .right and self.on_context_menu != null) {
+                        if (self.on_context_menu) |callback| callback(self.selection_context, self.eventIndex(event), event);
+                        return true;
+                    }
                     if (event.button == .middle) {
                         if (self.resource_navigator) |hooks| {
                             if (hooks.pointer) |callback| callback(hooks.context, event);

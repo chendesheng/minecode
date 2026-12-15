@@ -31,6 +31,8 @@ pub const Element = list.Element;
 pub const TableColumn = table_mod.TableColumn;
 pub const TableRenderer = table_mod.TableRenderer;
 pub const TableVirtualDelegate = table_mod.TableVirtualDelegate;
+pub const TableEvent = table_mod.TableEvent;
+pub const TableContextMenuEvent = table_mod.TableContextMenuEvent;
 
 const Split = splitview.SplitView(void);
 const ChangeEmitter = splitview.ChangeEmitter;
@@ -615,6 +617,85 @@ pub const Table = struct {
             elements[position] = self.row(index) orelse return error.InvalidTableSelectionIndex;
         }
         return elements;
+    }
+
+    pub fn getFocus(self: *const Table) []const usize {
+        return self.list.getFocus();
+    }
+
+    pub fn setFocus(self: *Table, indexes: []const usize) void {
+        self.list.setFocusIndices(indexes);
+    }
+
+    /// Returns the focused rows in focus order. Caller owns the slice.
+    pub fn getFocusedElements(self: *const Table) ![]Element {
+        const focus = self.list.getFocus();
+        const elements = try self.allocator.alloc(Element, focus.len);
+        errdefer self.allocator.free(elements);
+        for (focus, 0..) |index, position| {
+            elements[position] = self.row(index) orelse return error.InvalidTableFocusIndex;
+        }
+        return elements;
+    }
+
+    /// Focuses (but does not select) the first row.
+    pub fn focusFirst(self: *Table) void {
+        if (self.length() == 0) return;
+        self.list.setFocusIndices(&.{0});
+        self.list.view.revealAt(0, 0);
+    }
+
+    pub fn focusLast(self: *Table) void {
+        if (self.length() == 0) return;
+        const index = self.length() - 1;
+        self.list.setFocusIndices(&.{index});
+        self.list.view.revealAt(index, 0);
+    }
+
+    pub fn focusNext(self: *Table, count: usize, loop: bool) void {
+        const row_count = self.length();
+        if (row_count == 0) return;
+        const current = if (self.list.getFocus().len > 0) self.list.getFocus()[0] else 0;
+        var next = current +| count;
+        if (next >= row_count) next = if (loop) next % row_count else row_count - 1;
+        self.list.setFocusIndices(&.{next});
+        self.list.view.revealAt(next, 0);
+    }
+
+    pub fn focusPrevious(self: *Table, count: usize, loop: bool) void {
+        const row_count = self.length();
+        if (row_count == 0) return;
+        const current = if (self.list.getFocus().len > 0) self.list.getFocus()[0] else 0;
+        var next = current -| count;
+        if (count > current and loop) {
+            const remainder = (count - current) % row_count;
+            next = if (remainder == 0) 0 else row_count - remainder;
+        }
+        self.list.setFocusIndices(&.{next});
+        self.list.view.revealAt(next, 0);
+    }
+
+    /// Port of `List.getRelativeTop`: null when the row is outside the
+    /// viewport, otherwise its 0..1 fractional position within the view.
+    pub fn getRelativeTop(self: *const Table, index: usize) ?f64 {
+        if (index >= self.length()) return null;
+        const view = &self.list.view;
+        const top = view.range_map.positionAt(@intCast(index));
+        const height = view.elementHeight(index);
+        if (top < view.scroll_top or top + height > view.scroll_top + view.viewport_height) return null;
+        const denominator = height - view.viewport_height;
+        if (denominator == 0) return 0;
+        return @abs((view.scroll_top - top) / denominator);
+    }
+
+    pub fn reveal(self: *Table, index: usize, relative_top: ?f64) void {
+        if (index >= self.length()) return;
+        if (relative_top) |relative| {
+            const top = self.list.view.range_map.positionAt(@intCast(index));
+            self.list.view.setScrollTop(top - relative);
+        } else {
+            self.list.view.revealAt(index, 0);
+        }
     }
 
     pub fn setAnchor(self: *Table, index: ?usize) void {

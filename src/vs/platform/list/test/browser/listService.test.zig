@@ -1651,3 +1651,112 @@ test "ListService scopes context keys per registration and follows focused scope
     try std.testing.expect(keys.activeScope() == null);
     try std.testing.expectEqual(@as(usize, 1), service.lists.items.len);
 }
+
+test "WorkbenchTable exposes row events, focus/selection facade and bound context scope" {
+    const allocator = std.testing.allocator;
+    var keys = contextkey.ContextKeyService.init(allocator);
+    defer keys.deinit();
+    var service = mod.ListService.init(allocator);
+    defer service.deinit();
+    try service.bindContextKeyService(&keys);
+
+    const columns = [_]table_mod.TableColumn{workbenchTableColumn()};
+    const renderers = [_]table_mod.TableRenderer{.{
+        .context = @ptrCast(&workbench_table_template_context),
+        .template_id = 7,
+        .render_template = workbenchTableCellTemplate,
+        .render_element = workbenchTableCellElement,
+    }};
+    var table = try mod.WorkbenchTable.init(
+        allocator,
+        .{
+            .context = @ptrCast(&workbench_table_delegate_context),
+            .get_height = workbenchTableHeight,
+            .header_row_height = 1,
+        },
+        &columns,
+        &renderers,
+        .{},
+    );
+    defer table.deinit();
+    var rows: [10]u8 = undefined;
+    var elements: [10]table_mod.Element = undefined;
+    for (&rows, &elements) |*row, *element| element.* = @ptrCast(row);
+    try table.table.splice(0, 0, &elements);
+    try table.attachList(&service);
+    try std.testing.expect(table.context_key_service != null);
+    try std.testing.expect(table.context_key_service.?.getValue("listSupportsMultiselect").boolean);
+
+    const Observed = struct {
+        selection_events: usize = 0,
+        focus_events: usize = 0,
+        open_events: usize = 0,
+        context_events: usize = 0,
+        context_index: ?usize = null,
+        fn selection(_: table_mod.TableEvent, state: *@This()) !void {
+            state.selection_events += 1;
+        }
+        fn focus(_: table_mod.TableEvent, state: *@This()) !void {
+            state.focus_events += 1;
+        }
+        fn open(_: mod.OpenEvent(?list_mod.Element), state: *@This()) !void {
+            state.open_events += 1;
+        }
+        fn context(event: table_mod.TableContextMenuEvent, state: *@This()) !void {
+            state.context_events += 1;
+            state.context_index = event.index;
+        }
+    };
+    var observed: Observed = .{};
+    const selection_listener = try table.on_did_change_selection.listen(&observed, Observed.selection);
+    defer table.on_did_change_selection.unlisten(selection_listener);
+    const focus_listener = try table.on_did_change_focus.listen(&observed, Observed.focus);
+    defer table.on_did_change_focus.unlisten(focus_listener);
+    const open_listener = try table.on_did_open.listen(&observed, Observed.open);
+    defer table.on_did_open.unlisten(open_listener);
+    const context_listener = try table.on_context_menu.listen(&observed, Observed.context);
+    defer table.on_context_menu.unlisten(context_listener);
+
+    table.domFocus();
+    table.setSelection(&.{ 1, 3 });
+    table.setSelection(&.{ 1, 3 });
+    try std.testing.expectEqual(@as(usize, 1), observed.selection_events);
+    try std.testing.expectEqualSlices(usize, &.{ 1, 3 }, table.getSelection());
+    const selected = try table.getSelectedElements();
+    defer allocator.free(selected);
+    try std.testing.expectEqual(@as(usize, 2), selected.len);
+    try std.testing.expect(selected[0] == elements[1] and selected[1] == elements[3]);
+
+    table.setFocus(&.{4});
+    try std.testing.expectEqual(@as(usize, 1), observed.focus_events);
+    try std.testing.expectEqualSlices(usize, &.{4}, table.getFocus());
+    const focused = try table.getFocusedElements();
+    defer allocator.free(focused);
+    try std.testing.expect(focused.len == 1 and focused[0] == elements[4]);
+    try std.testing.expect(table.row(4) == elements[4]);
+    try std.testing.expectEqual(@as(?usize, 4), table.indexOf(elements[4]));
+
+    table.focusFirst();
+    try std.testing.expectEqualSlices(usize, &.{0}, table.getFocus());
+    try std.testing.expectEqual(@as(usize, 2), observed.focus_events);
+    try std.testing.expectEqualSlices(usize, &.{ 1, 3 }, table.getSelection());
+
+    const enter = ui.KeyEvent{ .key = .enter };
+    try std.testing.expect(table.handleKey(&enter));
+    try std.testing.expectEqual(@as(usize, 1), observed.open_events);
+
+    table.table.list.prepareRender(ui.Rect.fromFloats(0, 0, 40, 10));
+    var right_click = ui.MouseEvent{ .kind = .down, .button = .right, .x = 1, .y = 1 };
+    try std.testing.expect(table.handleMouse(&right_click));
+    try std.testing.expectEqual(@as(usize, 1), observed.context_events);
+    try std.testing.expect(observed.context_index != null);
+
+    try table.rerender();
+    try table.updateOptions(.{ .multiple_selection_support = false });
+    try std.testing.expect(!table.context_key_service.?.getValue("listSupportsMultiselect").boolean);
+    try std.testing.expect(!keys.getValue("listSupportsMultiselect").boolean);
+
+    try table.table.layout(4, 20);
+    table.reveal(9, null);
+    try std.testing.expect(table.table.scrollTop() > 0);
+}

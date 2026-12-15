@@ -7,6 +7,7 @@
 
 const event = @import("../../../common/event.zig");
 const list = @import("../list/list.zig");
+const ui = @import("ui");
 
 pub const Element = list.Element;
 
@@ -47,3 +48,17 @@ pub const TableVirtualDelegate = struct {
 /// `IListRenderer`. Cell templates have the same lifetime and callbacks as
 /// list row templates.
 pub const TableRenderer = list.DomRenderer;
+
+/// Port of `ITableEvent<TRow>`: indexes and resolved rows for a focus or
+/// selection change. The slices are owned by the emitting callback only.
+pub const TableEvent = struct {
+    indexes: []const usize,
+    elements: []const list.Element,
+};
+
+/// Port of the terminal subset of `ITableContextMenuEvent<TRow>`.
+pub const TableContextMenuEvent = struct {
+    element: ?list.Element,
+    index: ?usize,
+    event: *const ui.MouseEvent,
+};
