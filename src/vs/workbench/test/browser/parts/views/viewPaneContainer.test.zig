@@ -1015,3 +1015,216 @@ test "Tree View: retained rows keep identity across repaint and resize; changed 
     defer allocator.free(removed_row);
     try testing.expect(std.mem.indexOf(u8, removed_row, "Gamma") == null);
 }
+
+test "ViewPaneContainer: expansion state events fire once per transition and before body visibility" {
+    const allocator = testing.allocator;
+    var model = model_mod.ViewContainerModel.init(allocator, .{ .id = "test", .title = "Views", .icon = "" });
+    defer model.deinit();
+    try model.addView(.{ .id = "first", .name = "First", .order = 0 });
+    try model.addView(.{ .id = "second", .name = "Second", .order = 1, .collapsed = true });
+
+    const Probe = struct {
+        expansion_events: [8]bool = undefined,
+        expansion_count: usize = 0,
+        order: [16]u8 = undefined,
+        order_count: usize = 0,
+
+        fn expansion(context: *anyopaque, expanded: bool) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.expansion_events[self.expansion_count] = expanded;
+            self.expansion_count += 1;
+            self.order[self.order_count] = 1;
+            self.order_count += 1;
+        }
+        fn body(context: *anyopaque, visible: bool) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            _ = visible;
+            self.order[self.order_count] = 2;
+            self.order_count += 1;
+        }
+        fn render(_: *anyopaque, _: ui.Rect, _: bool) !void {}
+        fn actions(_: *anyopaque) []const views.TitleAction {
+            return &.{};
+        }
+    };
+    var first = Probe{};
+    var second = Probe{};
+    const panes = [_]container_mod.Pane{
+        .{ .id = "first", .title = "First", .context = &first, .render_body = Probe.render, .handle_key = TestPane.key, .handle_mouse = TestPane.mouse, .title_actions = Probe.actions, .set_body_visible = Probe.body, .on_did_change_expansion_state = Probe.expansion },
+        .{ .id = "second", .title = "Second", .context = &second, .render_body = Probe.render, .handle_key = TestPane.key, .handle_mouse = TestPane.mouse, .title_actions = Probe.actions, .set_body_visible = Probe.body, .on_did_change_expansion_state = Probe.expansion },
+    };
+    const container = try container_mod.ViewPaneContainer.init(allocator, std.testing.io, &model, &panes);
+    defer {
+        container.deinit();
+        allocator.destroy(container);
+    }
+    const Recorder = struct {
+        events: [8]container_mod.ExpansionStateChange = undefined,
+        count: usize = 0,
+        fn record(event: container_mod.ExpansionStateChange, self: *@This()) anyerror!void {
+            self.events[self.count] = event;
+            self.count += 1;
+        }
+    };
+    var recorder = Recorder{};
+    _ = try container.on_did_change_expansion_state.listen(&recorder, Recorder.record);
+
+    // Initial construction and making the composite visible do not report an
+    // expansion transition; the collapsed pane starts unexpanded.
+    try testing.expectEqual(@as(usize, 0), first.expansion_count);
+    try testing.expectEqual(@as(usize, 0), second.expansion_count);
+    container.setVisible(true);
+    try testing.expectEqual(@as(usize, 0), first.expansion_count);
+    try testing.expectEqual(@as(usize, 0), second.expansion_count);
+    try testing.expectEqual(@as(usize, 0), recorder.count);
+
+    model.setCollapsed("second", false);
+    try testing.expectEqual(@as(usize, 1), second.expansion_count);
+    try testing.expect(second.expansion_events[0]);
+    try testing.expectEqual(@as(usize, 1), recorder.count);
+    try testing.expectEqualStrings("second", recorder.events[0].id);
+    try testing.expect(recorder.events[0].expanded);
+    try testing.expectEqual(@as(u8, 1), second.order[0]);
+    try testing.expectEqual(@as(u8, 2), second.order[1]);
+
+    // A repeated value is not a transition and fires nothing.
+    model.setCollapsed("second", false);
+    try testing.expectEqual(@as(usize, 1), second.expansion_count);
+    try testing.expectEqual(@as(usize, 1), recorder.count);
+
+    model.setCollapsed("second", true);
+    try testing.expectEqual(@as(bool, false), second.expansion_events[1]);
+    try testing.expectEqual(@as(usize, 2), recorder.count);
+
+    // Merging the sole visible pane hides its header and expands it, matching
+    // ViewPaneContainer.updateViewHeaders; unmerging restores its collapse.
+    model.setVisible("first", false);
+    try testing.expectEqual(@as(usize, 3), second.expansion_count);
+    try testing.expect(second.expansion_events[2]);
+    try testing.expectEqualStrings("second", recorder.events[2].id);
+    model.setVisible("first", true);
+    try testing.expectEqual(@as(usize, 4), second.expansion_count);
+    try testing.expect(!second.expansion_events[3]);
+    try testing.expectEqual(@as(usize, 4), recorder.count);
+    try testing.expectEqual(@as(usize, 0), first.expansion_count);
+}
+
+test "ViewPaneContainer: getPaneSize and resizePane resize the pane and compensate others" {
+    const allocator = testing.allocator;
+    var model = model_mod.ViewContainerModel.init(allocator, .{ .id = "test", .title = "Views", .icon = "" });
+    defer model.deinit();
+    try model.addView(.{ .id = "a", .name = "A", .order = 0, .weight = 40 });
+    try model.addView(.{ .id = "b", .name = "B", .order = 1, .weight = 40 });
+    try model.addView(.{ .id = "c", .name = "C", .order = 2, .weight = 40 });
+
+    var a = TestPane{};
+    var b = TestPane{};
+    var c = TestPane{};
+    const panes = [_]container_mod.Pane{
+        .{ .id = "a", .title = "A", .context = &a, .render_body = TestPane.render, .handle_key = TestPane.key, .handle_mouse = TestPane.mouse, .title_actions = TestPane.actions },
+        .{ .id = "b", .title = "B", .context = &b, .render_body = TestPane.render, .handle_key = TestPane.key, .handle_mouse = TestPane.mouse, .title_actions = TestPane.actions },
+        .{ .id = "c", .title = "C", .context = &c, .render_body = TestPane.render, .handle_key = TestPane.key, .handle_mouse = TestPane.mouse, .title_actions = TestPane.actions },
+    };
+    const container = try container_mod.ViewPaneContainer.init(allocator, std.testing.io, &model, &panes);
+    defer {
+        container.deinit();
+        allocator.destroy(container);
+    }
+    const rect = ui.Rect.fromFloats(0, 0, 20, 20);
+    try container.layout(rect);
+    try testing.expectEqual(@as(?usize, 6), container.getPaneSize("a"));
+    try testing.expectEqual(@as(?usize, 6), container.getPaneSize("b"));
+    try testing.expectEqual(@as(?usize, 6), container.getPaneSize("c"));
+    try testing.expect(container.getPaneSize("missing") == null);
+
+    // 15 body rows are available; resizing a to 8 total rows makes its body 7
+    // and proportionally shrinks the other two expanded panes to 4 rows each.
+    try container.resizePane("a", 8);
+    try testing.expectEqual(@as(?usize, 8), container.getPaneSize("a"));
+    try testing.expectEqual(@as(?usize, 5), container.getPaneSize("b"));
+    try testing.expectEqual(@as(?usize, 5), container.getPaneSize("c"));
+    try testing.expectEqualStrings("a", container.sections.items[0].id);
+
+    // The requested size is clamped to leave each other expanded pane one
+    // body row, and the minimum is one body row below the header.
+    try container.resizePane("a", 100);
+    try testing.expectEqual(@as(?usize, 14), container.getPaneSize("a"));
+    try testing.expectEqual(@as(?usize, 2), container.getPaneSize("b"));
+    try testing.expectEqual(@as(?usize, 2), container.getPaneSize("c"));
+    try container.resizePane("a", 0);
+    try testing.expectEqual(@as(?usize, 2), container.getPaneSize("a"));
+    try container.resizePane("missing", 10);
+    try testing.expectEqual(@as(?usize, 2), container.getPaneSize("a"));
+
+    // A collapsed pane has only its header and a resize request cannot expand
+    // it; expanding it restores normal resizing.
+    model.setCollapsed("b", true);
+    try container.layout(rect);
+    try testing.expectEqual(@as(?usize, 1), container.getPaneSize("b"));
+    try container.resizePane("b", 10);
+    try testing.expectEqual(@as(?usize, 1), container.getPaneSize("b"));
+    model.setCollapsed("b", false);
+    try container.layout(rect);
+    try container.resizePane("b", 6);
+    try testing.expectEqual(@as(?usize, 6), container.getPaneSize("b"));
+    var total: usize = 0;
+    for (container.sections.items) |section| total += section.header_rect.h.snap() + section.body_rect.h.snap();
+    try testing.expectEqual(@as(usize, 18), total);
+    try testing.expectEqual(@as(usize, 2), container.sashes.items.len);
+}
+
+test "ViewPaneContainer: movePane and boundary-sash hooks preserve container ordering and payload" {
+    const allocator = testing.allocator;
+    var model = model_mod.ViewContainerModel.init(allocator, .{ .id = "test", .title = "Views", .icon = "" });
+    defer model.deinit();
+    try model.addView(.{ .id = "a", .name = "A", .order = 0 });
+    try model.addView(.{ .id = "b", .name = "B", .order = 1 });
+    try model.addView(.{ .id = "c", .name = "C", .order = 2 });
+
+    var a = TestPane{};
+    var b = TestPane{};
+    var c = TestPane{};
+    const panes = [_]container_mod.Pane{
+        .{ .id = "a", .title = "A", .context = &a, .render_body = TestPane.render, .handle_key = TestPane.key, .handle_mouse = TestPane.mouse, .title_actions = TestPane.actions },
+        .{ .id = "b", .title = "B", .context = &b, .render_body = TestPane.render, .handle_key = TestPane.key, .handle_mouse = TestPane.mouse, .title_actions = TestPane.actions },
+        .{ .id = "c", .title = "C", .context = &c, .render_body = TestPane.render, .handle_key = TestPane.key, .handle_mouse = TestPane.mouse, .title_actions = TestPane.actions },
+    };
+    const container = try container_mod.ViewPaneContainer.init(allocator, std.testing.io, &model, &panes);
+    defer {
+        container.deinit();
+        allocator.destroy(container);
+    }
+    const rect = ui.Rect.fromFloats(0, 0, 20, 20);
+    try container.layout(rect);
+
+    // Dropping from before to after the target matches PaneView.movePane's
+    // splice semantics: a moves after c; moving it back inserts before b.
+    container.movePane("a", "c");
+    try container.layout(rect);
+    try testing.expectEqualStrings("b", container.sections.items[0].id);
+    try testing.expectEqualStrings("c", container.sections.items[1].id);
+    try testing.expectEqualStrings("a", container.sections.items[2].id);
+    container.movePane("a", "b");
+    try container.layout(rect);
+    try testing.expectEqualStrings("a", container.sections.items[0].id);
+    try testing.expectEqualStrings("b", container.sections.items[1].id);
+    try testing.expectEqualStrings("c", container.sections.items[2].id);
+    container.movePane("b", "a");
+    try container.layout(rect);
+    try testing.expectEqualStrings("b", container.sections.items[0].id);
+    try testing.expectEqualStrings("a", container.sections.items[1].id);
+    try testing.expectEqualStrings("c", container.sections.items[2].id);
+    container.movePane("missing", "a");
+    container.movePane("a", "missing");
+    container.movePane("a", "a");
+    try container.layout(rect);
+    try testing.expectEqualStrings("b", container.sections.items[0].id);
+    try testing.expectEqualStrings("a", container.sections.items[1].id);
+    try testing.expectEqualStrings("c", container.sections.items[2].id);
+
+    var marker: u8 = 0;
+    container.setBoundarySashes(.{ .left = &marker, .bottom = &marker });
+    try testing.expectEqual(@intFromPtr(&marker), @intFromPtr(container.boundary_sashes.?.left.?));
+    try testing.expectEqual(@intFromPtr(&marker), @intFromPtr(container.boundary_sashes.?.bottom.?));
+    try testing.expect(container.boundary_sashes.?.top == null);
+}

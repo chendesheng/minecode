@@ -43,6 +43,11 @@ pub const Pane = struct {
     overflow_action_id: ?[]const u8 = null,
     show_actions: view_pane.ShowActions = .default,
     run_title_action: ?*const fn (context: *anyopaque, id: []const u8) void = null,
+    /// Upstream `Pane.onDidChangeExpansionState`. The view descriptor model
+    /// owns the collapsed flag, so the container reports effective expansion
+    /// (including the single-view merge) at the transition instead of on a
+    /// separate Pane object.
+    on_did_change_expansion_state: ?*const fn (*anyopaque, bool) void = null,
 
     /// A view may be created after its registration. Resolve it at the event
     /// boundary so replacing it never leaves a stale listener.
@@ -89,6 +94,11 @@ pub const HeaderEvent = union(enum) {
     context_menu: []const u8,
 };
 
+/// Container-level counterpart of `Pane.onDidChangeExpansionState`: the
+/// terminal pane descriptor has no object identity, so the event carries the
+/// descriptor id.
+pub const ExpansionStateChange = struct { id: []const u8, expanded: bool };
+
 const HeaderPress = struct {
     id: []const u8,
     x: usize,
@@ -120,7 +130,7 @@ const SashDrag = struct {
 };
 
 pub const ViewPaneContainer = struct {
-    const PaneVisibility = struct { view: bool = false, body: bool = false, element: ?*ui.Node = null };
+    const PaneVisibility = struct { view: bool = false, body: bool = false, expanded: bool = false, element: ?*ui.Node = null };
 
     allocator: Allocator,
     io: std.Io,
@@ -139,6 +149,9 @@ pub const ViewPaneContainer = struct {
     visibility: std.ArrayList(PaneVisibility),
     model_listeners: [5]?SignalSubscription = @splat(null),
     on_title_area_update: Emitter(void),
+    on_did_change_expansion_state: Emitter(ExpansionStateChange),
+    boundary_sashes: ?sash_ui.IBoundarySashes = null,
+    layout_bounds: ?ui.Rect = null,
     container_menu_action: ?views.TitleAction = null,
     merge_view_with_container_when_single_view: bool = true,
     always_show_header_actions: bool = false,
@@ -184,6 +197,7 @@ pub const ViewPaneContainer = struct {
             .panes = .empty,
             .visibility = .empty,
             .on_title_area_update = .init(allocator),
+            .on_did_change_expansion_state = .init(allocator),
             .headers = .empty,
             .sections = .empty,
         };
@@ -194,12 +208,15 @@ pub const ViewPaneContainer = struct {
             self.headers.deinit(self.allocator);
             self.sections.deinit(self.allocator);
             self.on_title_area_update.deinit();
+            self.on_did_change_expansion_state.deinit();
             for (self.model_listeners) |listener| if (listener) |value| value.dispose();
         }
         try self.panes.appendSlice(self.allocator, panes);
         try self.visibility.resize(self.allocator, panes.len);
         @memset(self.visibility.items, .{});
         for (panes) |pane| try self.headers.append(allocator, view_pane.Header.init(allocator, pane.title));
+        const merged = self.isMergedView();
+        for (self.visibility.items, panes) |*state, pane| state.expanded = merged or !model.isCollapsed(pane.id);
         self.active_id = model.activeView();
         self.model_listeners[0] = try model.on_did_add_visible_view_descriptors.listenSignal(self, onModelVisibilityChanged);
         self.model_listeners[1] = try model.on_did_remove_visible_view_descriptors.listenSignal(self, onModelVisibilityChanged);
@@ -235,6 +252,7 @@ pub const ViewPaneContainer = struct {
         }
         for (self.model_listeners) |listener| if (listener) |value| value.dispose();
         self.on_title_area_update.deinit();
+        self.on_did_change_expansion_state.deinit();
         if (self.fixed_header_element) |element| {
             element.remove();
             element.release();
@@ -264,7 +282,7 @@ pub const ViewPaneContainer = struct {
         try self.visibility.ensureUnusedCapacity(self.allocator, 1);
         try self.headers.ensureUnusedCapacity(self.allocator, 1);
         self.panes.appendAssumeCapacity(pane);
-        self.visibility.appendAssumeCapacity(.{});
+        self.visibility.appendAssumeCapacity(.{ .expanded = self.isMergedView() or !self.model.isCollapsed(pane.id) });
         self.headers.appendAssumeCapacity(view_pane.Header.init(self.allocator, pane.title));
         // If the model's visibility event preceded the factory mount, deliver
         // the pane's initial state now rather than waiting for layout.
@@ -362,20 +380,22 @@ pub const ViewPaneContainer = struct {
     }
 
     fn updateBodyVisibility(self: *ViewPaneContainer) void {
-        var count: usize = 0;
-        for (self.model.views.items) |view| {
-            if (view.in_container and view.available and view.visible) count += 1;
-        }
-        const merged = count == 1 and self.merge_view_with_container_when_single_view;
+        const merged = self.isMergedView();
         for (self.panes.items, 0..) |pane, index| {
             const view_visible = self.visible and self.model.isVisible(pane.id);
             const body_visible = view_visible and (merged or !self.model.isCollapsed(pane.id));
+            const expanded = merged or !self.model.isCollapsed(pane.id);
             const previous = self.visibility.items[index];
             self.visibility.items[index].view = view_visible;
             self.visibility.items[index].body = body_visible;
+            self.visibility.items[index].expanded = expanded;
             if (!view_visible or merged) if (self.headers.items[index].body.element) |element| element.remove();
             if (!body_visible) {
                 if (previous.element) |element| element.remove();
+            }
+            if (previous.expanded != expanded) {
+                if (pane.on_did_change_expansion_state) |callback| callback(pane.context, expanded);
+                self.on_did_change_expansion_state.fire(.{ .id = pane.id, .expanded = expanded }) catch {};
             }
             if (previous.view != view_visible) if (pane.set_visible) |callback| callback(pane.context, view_visible);
             if (previous.body != body_visible) if (pane.set_body_visible) |callback| callback(pane.context, body_visible);
@@ -440,8 +460,100 @@ pub const ViewPaneContainer = struct {
         self.updateFocusedBody();
     }
 
+    /// The terminal counterpart of `ViewPaneContainer`'s single-view merge:
+    /// the lone visible view drops its collapsible header.
+    fn isMergedView(self: *const ViewPaneContainer) bool {
+        if (!self.merge_view_with_container_when_single_view) return false;
+        var count: usize = 0;
+        for (self.model.views.items) |view| {
+            if (view.in_container and view.available and view.visible) count += 1;
+        }
+        return count == 1;
+    }
+
+    /// Upstream `PaneView.getPaneSize`: the pane's size along the split axis,
+    /// including its header. Terminal layouts only materialize visible panes,
+    /// so an absent pane or one outside the current layout reports `null`
+    /// (upstream's `-1` sentinel).
+    pub fn getPaneSize(self: *const ViewPaneContainer, id: []const u8) ?usize {
+        if (self.paneIndex(id) == null) return null;
+        for (self.sections.items) |section| {
+            if (!std.mem.eql(u8, section.id, id)) continue;
+            return section.header_rect.h.snap() + section.body_rect.h.snap();
+        }
+        return null;
+    }
+
+    /// Upstream `PaneView.resizePane` / `SplitView.resizeView`: resize one
+    /// pane and compensate with the other expanded panes. The terminal layout
+    /// distributes rows by weight, so pin the current rows as weights before
+    /// assigning the target's new share. A collapsed pane is fixed at its
+    /// header height, and a pane outside the current layout is left alone.
+    pub fn resizePane(self: *ViewPaneContainer, id: []const u8, size: usize) !void {
+        const bounds = self.layout_bounds orelse return;
+        if (self.paneIndex(id) == null) return;
+        var target_index: ?usize = null;
+        for (self.sections.items, 0..) |section, index| {
+            if (std.mem.eql(u8, section.id, id)) {
+                target_index = index;
+                break;
+            }
+        }
+        const target = target_index orelse return;
+        if (target >= self.body_rows.items.len) return;
+        if (self.body_rows.items[target] == 0) return;
+        var available: usize = 0;
+        var others_total: usize = 0;
+        var expanded_count: usize = 0;
+        for (self.body_rows.items, 0..) |rows, index| {
+            if (rows == 0) continue;
+            available += rows;
+            expanded_count += 1;
+            if (index != target) others_total += rows;
+        }
+        if (expanded_count <= 1 or available <= expanded_count) return;
+        const header = self.sections.items[target].header_rect.h.snap();
+        const requested_body = if (size > header) size - header else 0;
+        const maximum = available - (expanded_count - 1);
+        const target_body = std.math.clamp(requested_body, 1, maximum);
+        if (target_body == self.body_rows.items[target]) return;
+        const target_weight = @as(f64, @floatFromInt(others_total)) * @as(f64, @floatFromInt(target_body)) / @as(f64, @floatFromInt(available - target_body));
+        for (self.sections.items, self.body_rows.items) |section, rows| {
+            if (rows == 0) continue;
+            const weight: f64 = if (std.mem.eql(u8, section.id, id)) target_weight else @floatFromInt(rows);
+            self.model.setSize(section.id, weight);
+        }
+        try self.layout(bounds);
+    }
+
+    /// Upstream `ViewPaneContainer.movePane` / `PaneView.movePane`: insert
+    /// `from` at `to`'s current position. The descriptor model owns order, so
+    /// this is the programmatic equivalent of a completed header drag.
+    pub fn movePane(self: *ViewPaneContainer, from: []const u8, to: []const u8) void {
+        const visible = self.model.visibleViews(self.allocator) catch return;
+        defer self.allocator.free(visible);
+        var from_index: ?usize = null;
+        var to_index: ?usize = null;
+        for (visible, 0..) |view, index| {
+            if (std.mem.eql(u8, view.id, from)) from_index = index;
+            if (std.mem.eql(u8, view.id, to)) to_index = index;
+        }
+        const from_slot = from_index orelse return;
+        const to_slot = to_index orelse return;
+        if (from_slot == to_slot) return;
+        self.model.move(from, to, if (from_slot < to_slot) .after else .before);
+    }
+
+    /// Upstream `ViewPaneContainer.setBoundarySashes` / `PaneView.setBoundarySashes`.
+    /// The terminal layout owns its pane separators and has no SplitView
+    /// orthogonal sash nodes; retain the hook payload for the owner.
+    pub fn setBoundarySashes(self: *ViewPaneContainer, sashes: sash_ui.IBoundarySashes) void {
+        self.boundary_sashes = sashes;
+    }
+
     /// Recomputes section rectangles for the container content area.
     pub fn layout(self: *ViewPaneContainer, bounds: ui.Rect) !void {
+        self.layout_bounds = bounds;
         var content = bounds;
         self.fixed_header_rect = .{};
         if (self.fixed_header != null and content.floatH() > 0) {
