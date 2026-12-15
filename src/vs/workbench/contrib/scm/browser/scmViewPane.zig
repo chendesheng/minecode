@@ -3829,6 +3829,30 @@ test "scmView: nonzero-origin input keeps its mounted surface and caret" {
     try testing.expect(cursor.col >= rect.x.snap() + 5);
 }
 
+test "scmView: cell border capabilities outline the input and commit button" {
+    const allocator = testing.allocator;
+    var fixture: Fixture = undefined;
+    try fixture.init(allocator, &.{
+        .{ .id = "working", .label = "Changes", .resources = &.{
+            .{ .relative = "a.zig", .letter = 'M', .tooltip = "Modified" },
+        } },
+    }, .{});
+    defer fixture.deinit();
+    const view = &fixture.view;
+    const input = fixture.service.interfaces.items[0].input;
+    input.setVisible(true);
+    input.setPlaceholder("Message");
+    view.refresh();
+
+    fixture.window.border_capabilities = ui.cell_border.parseReply("\x1bP1+bcell-border;ok;1;pen,rect\x1b\\").?;
+    fixture.window.setCellBorders(true);
+    const rect = ui.Rect.fromFloats(0, 0, 40, 8);
+    try view.render(rect, true, .{ .show_header = false });
+    try fixture.window.paintFrame();
+    try std.testing.expect(!fixture.window.grid().borderSetAt(2, 0).isEmpty());
+    try std.testing.expect(!fixture.window.grid().borderSetAt(2, 2).isEmpty());
+}
+
 test "scmView: commit without changes asks the host" {
     const allocator = testing.allocator;
     var fixture: Fixture = undefined;

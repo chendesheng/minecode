@@ -562,6 +562,42 @@ test "SCM history view pane: merge graph uses orthogonal connectors" {
     try testing.expect(std.mem.indexOf(u8, second_row, "\u{253C}") != null); // ┼
 }
 
+test "SCM history view pane: mounted nonzero-origin rows resolve hover and click targets" {
+    var ui_window = try ui.Window.init(std.testing.allocator, .{ .cols = 120, .rows = 40 });
+    defer ui_window.deinit();
+    const parent = try ui_window.document().createElement(.div);
+    ui_window.document().setRoot(parent);
+    const allocator = testing.allocator;
+    var host = TestHost{};
+    var provider: TestHistoryProvider = undefined;
+    try provider.init(allocator, 6);
+    defer provider.deinit();
+    const view = try createView(allocator, &host, &provider);
+    defer {
+        view.deinit();
+        allocator.destroy(view);
+    }
+
+    const rect = ui.Rect.fromFloats(3, 2, 70, 4);
+    try view.body.mount(parent);
+    try view.render(rect, true);
+    try ui_window.paintFrame();
+    try std.testing.expect(view.rows.items.len > 1);
+
+    var hover = ui.MouseEvent{ .kind = .move, .x = rect.x.snap() + 8, .y = rect.y.snap() + 1, .button = .none };
+    _ = try ui_window.dispatchMouseAt(&hover);
+    try std.testing.expect(hover.target != null);
+    _ = try view.handleMouse(&hover, rect);
+    try std.testing.expectEqual(@as(?usize, 1), view.hoveredRow());
+
+    var press = ui.MouseEvent{ .kind = .down, .x = hover.x, .y = hover.y, .button = .left };
+    _ = try ui_window.dispatchMouseAt(&press);
+    try std.testing.expect(press.target != null);
+    try std.testing.expect(try view.handleMouse(&press, rect));
+    try std.testing.expect(view.selection_active);
+    try std.testing.expectEqual(@as(usize, 1), view.selection);
+}
+
 test "SCM history view pane: native centerline connectors share the commit cell columns" {
     var ui_window = try ui.Window.init(std.testing.allocator, .{ .cols = 120, .rows = 40 });
     defer ui_window.deinit();
