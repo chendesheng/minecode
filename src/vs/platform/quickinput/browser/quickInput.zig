@@ -318,7 +318,18 @@ pub const QuickPick = struct {
         const previous = self.active_index;
         self.active_index = index;
         if (index) |value| {
-            if (value >= self.items.items.len or self.items.items[value] != .item) self.active_index = null;
+            if (value >= self.items.items.len) {
+                self.active_index = null;
+            } else switch (self.items.items[value]) {
+                .item => {},
+                // Upstream action-bearing separators are standalone
+                // `QuickPickSeparatorElement` rows in the list tree. They are
+                // not active items, but section navigation needs their focus
+                // position to treat the header as a section boundary.
+                .separator => |separator| if (separator.buttons.len == 0) {
+                    self.active_index = null;
+                },
+            }
             if (!self.keep_scroll_position) self.revealActive();
         }
         if (previous != self.active_index) self.notifyActive();
@@ -347,6 +358,19 @@ pub const QuickPick = struct {
 
     pub fn focusPreviousPage(self: *QuickPick) void {
         self.movePage(-@as(isize, @intCast(@max(self.page_size, 1))));
+    }
+
+    /// Port of `QuickPickFocus.NextSeparator`: move to the first item of the
+    /// next visible section, wrapping at the end.
+    pub fn focusNextSeparator(self: *QuickPick) void {
+        self.focusSection(true);
+    }
+
+    /// Port of `QuickPickFocus.PreviousSeparator`: from a section interior
+    /// move to that section's first item, otherwise move to the previous
+    /// section's first item and wrap at the start.
+    pub fn focusPreviousSeparator(self: *QuickPick) void {
+        self.focusSection(false);
     }
 
     pub fn accept(self: *QuickPick) void {
@@ -394,6 +418,79 @@ pub const QuickPick = struct {
         const row = self.activeRow() orelse return self.focusFirst();
         const next = offsetClamped(row, delta, self.rows.items.len - 1);
         self.setActiveIndex(self.rows.items[next]);
+    }
+
+    fn focusSection(self: *QuickPick, next: bool) void {
+        var section_count: usize = 0;
+        var current_section: isize = -1;
+        var at_section_start = false;
+        var pending_separator = false;
+
+        // `QuickInputList.focus()` builds a section for the first visible
+        // item after an action separator or an item carrying an inline
+        // separator. In this model separators are entries in the visible
+        // filtered list, so a pending separator marks the next item as a
+        // section start.
+        for (self.items.items, 0..) |item, index| {
+            switch (item) {
+                .separator => |separator| {
+                    pending_separator = true;
+                    if (separator.buttons.len > 0 and self.active_index == index) {
+                        current_section = @intCast(section_count);
+                        at_section_start = true;
+                    }
+                },
+                .item => {
+                    const starts_section = pending_separator or section_count == 0;
+                    if (starts_section) {
+                        if (self.active_index == index) {
+                            current_section = @intCast(section_count);
+                            at_section_start = true;
+                        }
+                        section_count += 1;
+                    } else if (self.active_index == index) {
+                        current_section = @intCast(section_count - 1);
+                        at_section_start = false;
+                    }
+                    pending_separator = false;
+                },
+            }
+        }
+        if (section_count == 0) return;
+
+        const delta: isize = if (next) 1 else if (at_section_start) -1 else 0;
+        const target_section: usize = @intCast(@mod(
+            current_section + delta,
+            @as(isize, @intCast(section_count)),
+        ));
+
+        var target_index: ?usize = null;
+        var seen_sections: usize = 0;
+        pending_separator = false;
+        for (self.items.items, 0..) |item, index| {
+            switch (item) {
+                .separator => pending_separator = true,
+                .item => {
+                    const starts_section = pending_separator or seen_sections == 0;
+                    if (starts_section) {
+                        if (seen_sections == target_section) {
+                            target_index = index;
+                            break;
+                        }
+                        seen_sections += 1;
+                    }
+                    pending_separator = false;
+                },
+            }
+        }
+        const target = target_index orelse return;
+        if (next and self.active_index == target) {
+            // Upstream jumps to the last item so a one-section list's next
+            // boundary does not get stuck on its first item.
+            self.focusLast();
+        } else {
+            self.setActiveIndex(target);
+        }
     }
 
     fn activeRow(self: *const QuickPick) ?usize {

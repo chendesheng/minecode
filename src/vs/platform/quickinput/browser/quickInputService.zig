@@ -420,33 +420,26 @@ pub const QuickInputService = struct {
         const self: *QuickInputService = @ptrCast(@alignCast(context));
         self.filtered.clearRetainingCapacity();
         if (self.allow_free_input) return self.master.items;
+        if (filter.len == 0) {
+            try self.filtered.appendSlice(self.allocator, self.master.items);
+            return self.filtered.items;
+        }
         _ = self.match_arena.reset(.retain_capacity);
         const matches = self.match_arena.allocator();
-        for (self.master.items) |item| {
-            switch (item) {
-                .separator => if (filter.len == 0) try self.filtered.append(self.allocator, item),
+
+        if (self.sort_by_label) {
+            for (self.master.items) |item| switch (item) {
+                .separator => {},
                 .item => |value| {
-                    if (self.sort_by_label and filter.len > 0) {
-                        var result = value;
-                        const label = try filters.matchesFuzzy(matches, filter, value.label);
-                        const description = if (self.match_on_description) try filters.matchesFuzzy(matches, filter, value.description) else null;
-                        if (label == null and description == null and !value.always_show and
-                            !(self.match_on_detail and try filters.matchesFuzzy(matches, filter, value.detail) != null)) continue;
-                        result.highlights = .{ .label = label orelse &.{}, .description = description orelse &.{} };
-                        try self.filtered.append(self.allocator, .{ .item = result });
-                        continue;
-                    }
-                    if (filter.len == 0 or value.always_show or
-                        filters.matchesBaseContiguousSubString(filter, value.label) != null or
-                        (self.match_on_description and filters.matchesBaseContiguousSubString(filter, value.description) != null) or
-                        (self.match_on_detail and filters.matchesBaseContiguousSubString(filter, value.detail) != null))
-                    {
-                        try self.filtered.append(self.allocator, item);
-                    }
+                    var result = value;
+                    const label = try filters.matchesFuzzy(matches, filter, value.label);
+                    const description = if (self.match_on_description) try filters.matchesFuzzy(matches, filter, value.description) else null;
+                    if (label == null and description == null and !value.always_show and
+                        !(self.match_on_detail and try filters.matchesFuzzy(matches, filter, value.detail) != null)) continue;
+                    result.highlights = .{ .label = label orelse &.{}, .description = description orelse &.{} };
+                    try self.filtered.append(self.allocator, .{ .item = result });
                 },
-            }
-        }
-        if (self.sort_by_label and filter.len > 0) {
+            };
             // Like QuickInputList.compareEntries, show label matches before
             // metadata matches. An empty query retains the original groups.
             support_sort.stable(QuickPickItem, self.filtered.items, filter, struct {
@@ -456,6 +449,37 @@ pub const QuickInputService = struct {
                     return comparers.compareAnything(left.item.label, right.item.label, query) < 0;
                 }
             }.less);
+            return self.filtered.items;
+        }
+
+        // `QuickInputList.filter()` reattaches an inline separator only to the
+        // first visible item after it. An action-bearing separator stays a
+        // visible section header of its own. This must use the original
+        // predecessor, not the previous match: an unlabelled boundary must not
+        // inherit the preceding named section's label.
+        var pending_separator: ?QuickPickItem = null;
+        for (self.master.items) |item| {
+            switch (item) {
+                .separator => |separator| {
+                    if (separator.buttons.len > 0) {
+                        try self.filtered.append(self.allocator, item);
+                    } else {
+                        pending_separator = item;
+                    }
+                },
+                .item => |value| {
+                    const matches_item = value.always_show or
+                        filters.matchesBaseContiguousSubString(filter, value.label) != null or
+                        (self.match_on_description and filters.matchesBaseContiguousSubString(filter, value.description) != null) or
+                        (self.match_on_detail and filters.matchesBaseContiguousSubString(filter, value.detail) != null);
+                    if (!matches_item) continue;
+                    if (pending_separator) |separator| {
+                        try self.filtered.append(self.allocator, separator);
+                        pending_separator = null;
+                    }
+                    try self.filtered.append(self.allocator, item);
+                },
+            }
         }
         return self.filtered.items;
     }

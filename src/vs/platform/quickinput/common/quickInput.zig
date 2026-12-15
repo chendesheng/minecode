@@ -160,6 +160,9 @@ pub const Item = struct {
 pub const Separator = struct {
     id: []const u8 = "",
     label: []const u8 = "",
+    /// Upstream `IQuickPickSeparator.buttons`: action-bearing separators are
+    /// standalone focusable section headers rather than inline group labels.
+    buttons: []const Button = &.{},
 };
 
 pub const QuickPickItem = union(enum) {
