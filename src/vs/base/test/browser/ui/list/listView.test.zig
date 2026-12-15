@@ -28,6 +28,10 @@ fn estimateDynamicHeight(_: *anyopaque, _: list.Element) f64 {
     return 100;
 }
 
+fn estimateTwoHundredHeight(_: *anyopaque, _: list.Element) f64 {
+    return 200;
+}
+
 fn fixedHundredHeight(_: *anyopaque, _: list.Element) f64 {
     return 100;
 }
@@ -127,7 +131,7 @@ fn anchorConstant20(_: *anyopaque, _: list.Element) ?f64 {
 
 const AnchorTemplate = struct {
     text: *ui.Node,
-    element_id: ?usize = null,
+    element: ?list.Element = null,
 };
 
 const AnchorRenderContext = struct {
@@ -183,10 +187,10 @@ fn anchorRenderElement(
     const text = try std.fmt.bufPrint(&buffer, "{d}", .{item.id});
     try anchor.text.setTextContent(text);
     // The terminal row host re-renders every visible placement; log the first
-    // element binding per row template so snapshots count newly materialized
-    // rows like upstream's renderer calls.
-    if (anchor.element_id == null) {
-        anchor.element_id = item.id;
+    // binding (or a new element on a reused template) so snapshots count
+    // newly materialized rows like upstream's renderer calls.
+    if (anchor.element == null or anchor.element.? != @as(list.Element, @ptrCast(item))) {
+        anchor.element = @ptrCast(item);
         try self.rendered.append(item.id);
     }
 }
@@ -257,7 +261,7 @@ fn anchorRerenderCallback(context: *anyopaque) anyerror!void {
 
 const HiddenTemplate = struct {
     content: *ui.Node,
-    bound: bool = false,
+    element: ?list.Element = null,
 };
 
 const HiddenRenderContext = struct {
@@ -294,8 +298,8 @@ fn hiddenRenderElement(
     const self: *HiddenRenderContext = @ptrCast(@alignCast(context));
     const item: *const AnchorItem = @ptrCast(@alignCast(element));
     const hidden: *HiddenTemplate = @ptrCast(@alignCast(template));
-    if (!hidden.bound) {
-        hidden.bound = true;
+    if (hidden.element == null or hidden.element.? != @as(list.Element, @ptrCast(item))) {
+        hidden.element = @ptrCast(item);
         self.renders += 1;
     }
     var style = hidden.content.style();
@@ -371,11 +375,14 @@ fn cleanupDisposeTemplate(context: *anyopaque, template: *anyopaque) void {
 
 const PromotionTemplate = struct {
     content: *ui.Node,
+    row: *ui.Node,
 };
 
 const PromotionRenderContext = struct {
     allocator: std.mem.Allocator,
     templates_created: usize = 0,
+    live_templates: usize = 0,
+    data_index_mismatches: usize = 0,
 
     fn renderer(self: *PromotionRenderContext) list.DomRenderer {
         return .{
@@ -393,20 +400,26 @@ fn promotionTemplate(context: *anyopaque, container: *ui.Node) anyerror!*anyopaq
     errdefer self.allocator.destroy(template);
     const content = try container.ownerDocument().createElement(.div);
     _ = try container.appendChild(content);
-    template.* = .{ .content = content };
+    template.* = .{ .content = content, .row = container };
     self.templates_created += 1;
+    self.live_templates += 1;
     return @ptrCast(template);
 }
 
 fn promotionRenderElement(
-    _: *anyopaque,
+    context: *anyopaque,
     element: list.Element,
-    _: usize,
+    index: usize,
     template: *anyopaque,
     _: list.DomRowDetails,
 ) anyerror!void {
+    const self: *PromotionRenderContext = @ptrCast(@alignCast(context));
     const item: *const AnchorItem = @ptrCast(@alignCast(element));
     const promotion: *PromotionTemplate = @ptrCast(@alignCast(template));
+    var index_buffer: [32]u8 = undefined;
+    const expected_index = std.fmt.bufPrint(&index_buffer, "{d}", .{index}) catch unreachable;
+    if (!std.mem.eql(u8, promotion.row.getAttribute("data-index") orelse "", expected_index))
+        self.data_index_mismatches += 1;
     var style = promotion.content.style();
     style.height = .{ .cells = @floatCast(item.height) };
     try promotion.content.setStyle(style);
@@ -415,6 +428,7 @@ fn promotionRenderElement(
 fn promotionDisposeTemplate(context: *anyopaque, template: *anyopaque) void {
     const self: *PromotionRenderContext = @ptrCast(@alignCast(context));
     const promotion: *PromotionTemplate = @ptrCast(@alignCast(template));
+    self.live_templates -= 1;
     self.allocator.destroy(promotion);
 }
 
@@ -1222,9 +1236,10 @@ test "ListView: promotes retained dynamic height measurement rows" {
     try testing.expectEqual(@as(f64, 100), view.elementHeight(1));
     try testing.expectEqual(@as(f64, 160), view.elementHeight(2));
     try expectDomRowIndex(&view, 2, 2);
+    try testing.expectEqual(@as(usize, 0), render_context.data_index_mismatches);
 }
 
-test "ListView: reuses retained measurement rows across dynamic height updates" {
+test "ListView: updates data-index when reusing dynamic height measurement rows" {
     const allocator = testing.allocator;
     var render_context = PromotionRenderContext{ .allocator = allocator };
     var view = ListView.init(allocator, .{
@@ -1265,6 +1280,54 @@ test "ListView: reuses retained measurement rows across dynamic height updates" 
     try testing.expectEqual(@as(usize, 2), render_context.templates_created);
     try testing.expectEqual(@as(f64, 115), view.range_map.size());
     try testing.expectEqual(@as(usize, 1), view.domRowCount());
+    try testing.expectEqual(@as(usize, 0), render_context.data_index_mismatches);
+}
+
+test "ListView: reuses a bounded row pool while measuring appended rows" {
+    const allocator = testing.allocator;
+    var render_context = PromotionRenderContext{ .allocator = allocator };
+    var delegate = list.CachedListVirtualDelegate.init(
+        allocator,
+        @ptrCast(&render_context),
+        estimateTwoHundredHeight,
+        anchorTemplateId,
+    );
+    defer delegate.deinit();
+    var interface = delegate.interface();
+    interface.has_dynamic_height = alwaysDynamicHeight;
+    var view = ListView.init(allocator, interface);
+    view.support_dynamic_heights = true;
+    view.setDomRenderer(render_context.renderer());
+
+    var fixture: WindowFixture = undefined;
+    try fixture.init(allocator, 20, 300);
+    defer fixture.deinit();
+    var view_open = true;
+    defer if (view_open) view.deinit();
+    try fixture.paint(&view, ui.Rect.fromFloats(0, 0, 20, 300));
+
+    var items: [200]AnchorItem = undefined;
+    for (&items, 0..) |*item, i| item.* = .{
+        .id = i,
+        .height = if (i % 2 == 0) 30 else 20,
+    };
+    var refs: [items.len]list.Element = undefined;
+    for (&items, &refs) |*item, *ref| ref.* = @ptrCast(item);
+
+    var warmed: usize = 0;
+    for (0..100) |batch| {
+        try view.splice(view.count(), 0, refs[batch * 2 .. batch * 2 + 2]);
+        view.setScrollTop(view.scrollHeight());
+        try fixture.paint(&view, ui.Rect.fromFloats(0, 0, 20, 300));
+        if (batch == 49) warmed = render_context.live_templates;
+    }
+    try testing.expect(warmed > 0);
+    try testing.expectEqual(warmed, render_context.live_templates);
+    try testing.expectEqual(@as(usize, 0), render_context.data_index_mismatches);
+
+    view.deinit();
+    view_open = false;
+    try testing.expectEqual(@as(usize, 0), render_context.live_templates);
 }
 
 test "ListView: splice replaces and deletes rows" {

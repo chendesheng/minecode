@@ -116,6 +116,9 @@ pub const Options = struct {
     /// Lists whose owning widget routes wheel input turn this off to avoid a
     /// second, unmirrored scroll offset inside the row host.
     handle_mouse_wheel: bool = true,
+    /// Maximum released row nodes/templates kept for same-template reuse.
+    /// Zero preserves the historical dispose-on-leave behavior.
+    row_cache_limit: usize = 0,
 };
 
 const Row = struct {
@@ -140,6 +143,7 @@ pub const RowHost = struct {
     root: ?*dom.Node = null,
     sticky_root: ?*dom.Node = null,
     rows: std.array_list.Managed(Row),
+    row_pool: std.array_list.Managed(Row),
     sticky_rows: std.array_list.Managed(Row),
     build_width: usize = 0,
     build_height: usize = 0,
@@ -171,6 +175,7 @@ pub const RowHost = struct {
             .parent = parent,
             .renderers = std.array_list.Managed(Renderer).init(allocator),
             .rows = std.array_list.Managed(Row).init(allocator),
+            .row_pool = std.array_list.Managed(Row).init(allocator),
             .sticky_rows = std.array_list.Managed(Row).init(allocator),
             .content_height = options.content_height,
             .options = options,
@@ -179,6 +184,7 @@ pub const RowHost = struct {
             host.destroy();
             host.renderers.deinit();
             host.rows.deinit();
+            host.row_pool.deinit();
             host.sticky_rows.deinit();
         }
         try host.renderers.append(renderer);
@@ -189,8 +195,24 @@ pub const RowHost = struct {
     /// Replaces the renderer table. Existing rows keep their template and
     /// node until the next `render` compares its placement template id.
     pub fn setRenderers(self: *RowHost, renderers: []const Renderer) !void {
+        if (renderersEqual(self.renderers.items, renderers)) return;
+        self.clearRowPool();
         self.renderers.clearRetainingCapacity();
         try self.renderers.appendSlice(renderers);
+    }
+
+    fn renderersEqual(a: []const Renderer, b: []const Renderer) bool {
+        if (a.len != b.len) return false;
+        for (a, b) |left, right| {
+            if (left.context != right.context or
+                left.template_id != right.template_id or
+                left.row_class != right.row_class or
+                left.render_template != right.render_template or
+                left.render_element != right.render_element or
+                left.dispose_element != right.dispose_element or
+                left.dispose_template != right.dispose_template) return false;
+        }
+        return true;
     }
 
     fn rendererFor(self: *const RowHost, template_id: usize) ?Renderer {
@@ -204,19 +226,69 @@ pub const RowHost = struct {
     /// Disposes row templates and frees the host's row state. Document nodes
     /// are not touched: the caller may be rebuilding from `Document.clear`.
     pub fn deinit(self: *RowHost) void {
+        self.clearRowPool();
         self.disposeTemplates();
         self.renderers.deinit();
         self.rows.deinit();
+        self.row_pool.deinit();
         self.sticky_rows.deinit();
     }
 
     /// Disposes templates and detaches the host's node subtree. Only valid
     /// while the document still owns those nodes.
     pub fn destroy(self: *RowHost) void {
+        self.clearRowPool();
         self.disposeTemplates();
         if (self.root) |root| root.remove();
         self.root = null;
         self.sticky_root = null;
+    }
+
+    fn clearRowPool(self: *RowHost) void {
+        for (self.row_pool.items) |*row| {
+            if (self.rendererFor(row.template_id)) |renderer| {
+                if (renderer.dispose_template) |dispose|
+                    dispose(renderer.context, row.template);
+            }
+            row.node.release();
+        }
+        self.row_pool.clearRetainingCapacity();
+    }
+
+    fn takePooledRow(self: *RowHost, template_id: usize) ?Row {
+        var i: usize = 0;
+        while (i < self.row_pool.items.len) : (i += 1) {
+            if (self.row_pool.items[i].template_id == template_id)
+                return self.row_pool.swapRemove(i);
+        }
+        return null;
+    }
+
+    fn releaseRow(self: *RowHost, row: *const Row) void {
+        const renderer = self.rendererFor(row.template_id) orelse return;
+        if (renderer.dispose_element) |dispose|
+            dispose(renderer.context, row.element, row.index, row.template);
+        if (self.options.row_cache_limit > 0 and self.row_pool.items.len < self.options.row_cache_limit) {
+            _ = row.node.retain();
+            row.node.remove();
+            self.row_pool.append(.{
+                .index = 0,
+                .element = row.element,
+                .node = row.node,
+                .template = row.template,
+                .template_id = row.template_id,
+                .top = 0,
+                .height = 0,
+            }) catch {
+                if (renderer.dispose_template) |dispose|
+                    dispose(renderer.context, row.template);
+                row.node.release();
+            };
+            return;
+        }
+        if (renderer.dispose_template) |dispose|
+            dispose(renderer.context, row.template);
+        row.node.remove();
     }
 
     fn disposeRow(self: *RowHost, row: *const Row) void {
@@ -364,6 +436,7 @@ pub const RowHost = struct {
         selection: Selection,
     ) !void {
         self.content_height = content_height;
+        if (self.options.row_cache_limit == 0) self.clearRowPool();
         try self.ensureGeometry();
         const scroll = @min(scroll_top, self.scroll_view.maxScroll());
         _ = self.scroll_view.scrollTo(scroll);
@@ -377,8 +450,7 @@ pub const RowHost = struct {
             const row = self.rows.items[pool_index];
             const placement = placementFor(placements, row.index);
             if (placement == null or placement.?.element != row.element or placement.?.template_id != row.template_id) {
-                self.disposeRow(&row);
-                row.node.remove();
+                self.releaseRow(&row);
                 _ = self.rows.swapRemove(pool_index);
                 continue;
             }
@@ -403,22 +475,43 @@ pub const RowHost = struct {
                 row_node = row.node;
                 template = row.template;
             } else {
-                row_node = try self.doc.createElement(.div);
-                if (self.options.row_class) |class| try row_node.addClass(class);
-                if (renderer.row_class) |class| try row_node.addClass(class);
-                try row_node.setStyle(rowStyle(placement.top, placement.height, content_width));
-                template = try renderer.render_template(renderer.context, row_node);
-                try self.rows.append(.{
-                    .index = placement.index,
-                    .element = placement.element,
-                    .node = row_node,
-                    .template = template,
-                    .template_id = placement.template_id,
-                    .top = placement.top,
-                    .height = placement.height,
-                });
-                _ = try self.scroll_view.contentNode().appendChild(row_node);
+                if (self.takePooledRow(placement.template_id)) |pooled| {
+                    row_node = pooled.node;
+                    template = pooled.template;
+                    try row_node.setStyle(rowStyle(placement.top, placement.height, content_width));
+                    try self.rows.append(.{
+                        .index = placement.index,
+                        .element = placement.element,
+                        .node = row_node,
+                        .template = template,
+                        .template_id = placement.template_id,
+                        .top = placement.top,
+                        .height = placement.height,
+                    });
+                    _ = try self.scroll_view.contentNode().appendChild(row_node);
+                    row_node.release();
+                } else {
+                    row_node = try self.doc.createElement(.div);
+                    if (self.options.row_class) |class| try row_node.addClass(class);
+                    if (renderer.row_class) |class| try row_node.addClass(class);
+                    try row_node.setStyle(rowStyle(placement.top, placement.height, content_width));
+                    template = try renderer.render_template(renderer.context, row_node);
+                    try self.rows.append(.{
+                        .index = placement.index,
+                        .element = placement.element,
+                        .node = row_node,
+                        .template = template,
+                        .template_id = placement.template_id,
+                        .top = placement.top,
+                        .height = placement.height,
+                    });
+                    _ = try self.scroll_view.contentNode().appendChild(row_node);
+                }
             }
+            var index_buffer: [32]u8 = undefined;
+            const index_text = std.fmt.bufPrint(&index_buffer, "{d}", .{placement.index}) catch unreachable;
+            if (!std.mem.eql(u8, row_node.getAttribute("data-index") orelse "", index_text))
+                try row_node.setAttribute("data-index", index_text);
             try renderer.render_element(
                 renderer.context,
                 placement.element,

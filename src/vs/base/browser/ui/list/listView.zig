@@ -556,6 +556,7 @@ pub const ListView = struct {
                 .background = background,
                 .track_color = null,
                 .handle_mouse_wheel = false,
+                .row_cache_limit = if (self.support_dynamic_heights) measurement_pool_limit else 0,
             });
         }
         var host = &self.dom_host.?;
@@ -573,6 +574,7 @@ pub const ListView = struct {
         host.options.width = width;
         host.options.height = height;
         host.options.background = background;
+        host.options.row_cache_limit = if (self.support_dynamic_heights) measurement_pool_limit else 0;
 
         var retained: std.array_list.Managed(RetainedMeasurement) = .init(self.allocator);
         defer {
