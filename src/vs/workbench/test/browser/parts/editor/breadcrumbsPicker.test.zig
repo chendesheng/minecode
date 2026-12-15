@@ -11,6 +11,7 @@ const FileElement = @import("../../../../browser/parts/editor/breadcrumbsModel.z
 const file_icon = @import("../../../../services/themes/browser/fileIconThemeData.zig");
 const outline_mod = @import("../../../../services/outline/browser/outline.zig");
 const list_service = @import("../../../../../platform/list/browser/listService.zig");
+const abstract_tree = @import("../../../../../base/browser/ui/tree/abstractTree.zig");
 const configuration_service_mod = @import("../../../../../platform/configuration/common/configurationService.zig");
 const configuration_registry = @import("../../../../../platform/configuration/common/configurationRegistry.zig");
 const inputDirectory = picker.inputDirectory;
@@ -311,6 +312,9 @@ test "breadcrumbsPicker: registered list runs the Vim list navigation" {
     defer registry.deinit();
     try registry.registerConfiguration("_breadcrumbsPickerTest", &.{
         .{ .key = list_service.scroll_by_page_setting_key, .default = .{ .bool = false } },
+        .{ .key = list_service.tree_indent_setting_key, .default = .{ .integer = 2 } },
+        .{ .key = list_service.tree_render_indent_guides_setting_key, .default = .{ .string = "onHover" } },
+        .{ .key = list_service.tree_expand_mode_setting_key, .default = .{ .string = "singleClick" } },
     });
     const config = try configuration_service_mod.ConfigurationService.init(allocator, registry);
     defer config.deinit();
@@ -346,6 +350,12 @@ test "breadcrumbsPicker: registered list runs the Vim list navigation" {
     const collapsed_count = file_picker.count();
     try std.testing.expectEqual(@as(usize, 3), collapsed_count);
     try std.testing.expect(!file_picker.tree.tree.view.widget.view.scroll_by_page);
+    try std.testing.expectEqual(@as(usize, 2), file_picker.tree.tree.view.options.indent);
+    try config.updateValue(list_service.tree_indent_setting_key, .{ .integer = 4 }, .USER);
+    try config.updateValue(list_service.tree_render_indent_guides_setting_key, .{ .string = "always" }, .USER);
+    try config.updateValue(list_service.tree_expand_mode_setting_key, .{ .string = "doubleClick" }, .USER);
+    try std.testing.expectEqual(@as(usize, 4), file_picker.tree.tree.view.options.indent);
+    try std.testing.expectEqual(abstract_tree.RenderIndentGuides.always, file_picker.tree.tree.view.options.render_indent_guides);
     try config.updateValue(list_service.scroll_by_page_setting_key, .{ .bool = true }, .USER);
     try std.testing.expect(file_picker.tree.tree.view.widget.view.scroll_by_page);
 
@@ -385,6 +395,7 @@ test "breadcrumbsPicker: registered list runs the Vim list navigation" {
     try popup.showOutline(&outline, null, .{ .start = 0, .end = 0 }, 0);
     const outline_picker = popup.outline.?;
     try std.testing.expect(outline_picker.tree.tree.view.widget.view.scroll_by_page);
+    try std.testing.expectEqual(@as(usize, 4), outline_picker.tree.tree.view.options.indent);
     try config.updateValue(list_service.scroll_by_page_setting_key, .{ .bool = false }, .USER);
     try std.testing.expect(!file_picker.tree.tree.view.widget.view.scroll_by_page);
     try std.testing.expect(!outline_picker.tree.tree.view.widget.view.scroll_by_page);

@@ -150,6 +150,7 @@ pub const Options = struct {
     sticky_scroll_max_node_height: ?f64 = null,
     sticky_scroll_node_source_range_provider: ?StickyScrollNodeSourceRangeProvider = null,
     multiple_selection_support: bool = true,
+    expand_only_on_twistie_click: bool = false,
 };
 
 /// Partial options accepted by `AbstractTree.updateOptions`. Zig has no
@@ -161,6 +162,7 @@ pub const OptionsUpdate = struct {
     sticky_scroll_max_item_count: ?usize = null,
     sticky_scroll_max_node_height: ?f64 = null,
     multiple_selection_support: ?bool = null,
+    expand_only_on_twistie_click: ?bool = null,
 };
 
 /// Port of `StickyScrollNode` from `abstractTree.ts`. Heights and positions are
@@ -327,6 +329,9 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             if (update.multiple_selection_support) |value| {
                 self.options.multiple_selection_support = value;
                 self.widget.multiple_selection_support = value;
+            }
+            if (update.expand_only_on_twistie_click) |value| {
+                self.options.expand_only_on_twistie_click = value;
             }
             self.invalidateStickyScroll();
         }

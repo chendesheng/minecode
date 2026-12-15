@@ -33,6 +33,7 @@ const layout_service_mod = @import("../vs/workbench/services/layout/browser/layo
 const workbench_layout = @import("../vs/workbench/browser/layout.zig");
 const WorkbenchGrid = workbench_layout.WorkbenchGrid;
 const outline_pane_mod = @import("../vs/workbench/contrib/outline/browser/outlinePane.zig");
+const abstract_tree_mod = @import("../vs/base/browser/ui/tree/abstractTree.zig");
 const OutlinePane = outline_pane_mod.OutlinePane;
 const tui_editor_mod = @import("../vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig");
 const Editor = tui_editor_mod.Editor;
@@ -11496,7 +11497,7 @@ test "Workbench: wheel scroll sensitivity configuration updates registered list 
     try std.testing.expectEqual(@as(f64, 5), list.view.fast_scroll_sensitivity);
 }
 
-test "Workbench: tree expandMode configuration updates the Explorer" {
+test "Workbench: shared workbench.tree settings update AbstractTree owners" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
@@ -11516,13 +11517,24 @@ test "Workbench: tree expandMode configuration updates the Explorer" {
     pumpSidebarForTests(wb);
     wb.focusSidebar();
     const explorer = wb.sidebar.?;
-    try std.testing.expectEqual(.single_click, explorer.expand_mode);
+    try std.testing.expect(!explorer.tree.tree.view.options.expand_only_on_twistie_click);
 
     try wb.setUserConfigurationValue("workbench.tree.expandMode", .{ .string = "doubleClick" });
-    try std.testing.expectEqual(.double_click, explorer.expand_mode);
+    try std.testing.expect(explorer.tree.tree.view.options.expand_only_on_twistie_click);
 
     try wb.setUserConfigurationValue("workbench.tree.expandMode", .{ .string = "singleClick" });
-    try std.testing.expectEqual(.single_click, explorer.expand_mode);
+    try std.testing.expect(!explorer.tree.tree.view.options.expand_only_on_twistie_click);
+
+    try wb.setUserConfigurationValue("workbench.tree.indent", .{ .integer = 4 });
+    try std.testing.expectEqual(@as(usize, 4), explorer.tree.tree.view.options.indent);
+    const search_view = wb.search_window.view.?;
+    try std.testing.expectEqual(@as(usize, 4), search_view.tree.tree.view.options.indent);
+    try std.testing.expectEqual(@as(usize, 4), wb.testing_contribution.view.tree.view.options.indent);
+
+    try wb.setUserConfigurationValue("workbench.tree.renderIndentGuides", .{ .string = "always" });
+    try std.testing.expectEqual(abstract_tree_mod.RenderIndentGuides.always, explorer.tree.tree.view.options.render_indent_guides);
+    try std.testing.expectEqual(abstract_tree_mod.RenderIndentGuides.always, search_view.tree.tree.view.options.render_indent_guides);
+    try std.testing.expectEqual(abstract_tree_mod.RenderIndentGuides.always, wb.testing_contribution.view.tree.view.options.render_indent_guides);
 }
 
 test "Workbench: listScrollAtBoundary follows the focused list scroll position" {

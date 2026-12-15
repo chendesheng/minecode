@@ -130,10 +130,7 @@ pub const RenderOptions = struct {
 const list_service = @import("../../../../../platform/list/browser/listService.zig");
 const SignalSubscription = @import("../../../../../base/common/event.zig").SignalSubscription;
 const IConfigurationService = @import("../../../../../platform/configuration/common/configuration.zig").IConfigurationService;
-const configuration_types = @import("../../../../../platform/configuration/common/configuration.zig");
 const IEditorService = @import("../../../../services/editor/common/editorService.zig").IEditorService;
-
-pub const TreeExpandMode = enum { single_click, double_click };
 
 pub const Sidebar = struct {
     pub const ID = "explorer";
@@ -149,8 +146,6 @@ pub const Sidebar = struct {
     list_editors: ?*const IEditorService = null,
     editor_listener: ?SignalSubscription = null,
     reveal_configuration: ?IConfigurationService = null,
-    configuration_listener: ?SignalSubscription = null,
-    expand_mode: TreeExpandMode = .single_click,
     compression_enabled: bool = true,
     sort_order: explorer.SortOrder = .FilesFirst,
     show_roots: bool = false,
@@ -214,9 +209,9 @@ pub const Sidebar = struct {
         errdefer self.list_focus.deinit();
 
         self.show_roots = context.getWorkbenchState() != .FOLDER or self.model.roots.items.len != 1;
-        self.indent_cells = readIndentCells(configuration);
-        self.render_indent_guides = readRenderIndentGuides(configuration);
-        self.expand_mode = readExpandMode(configuration);
+        const tree_settings = list_service.WorkbenchTreeSettings.read(configuration.interface());
+        self.indent_cells = tree_settings.indent;
+        self.render_indent_guides = tree_settings.render_indent_guides;
         self.reveal_configuration = configuration.interface();
         self.data_source = explorer_viewer.ExplorerDataSource.init(
             allocator,
@@ -230,6 +225,7 @@ pub const Sidebar = struct {
             .auto_expand_compressed_children = true,
             .indent = self.indent_cells,
             .render_indent_guides = self.render_indent_guides,
+            .expand_only_on_twistie_click = tree_settings.expand_only_on_twistie_click,
             .enable_sticky_scroll = readEnableStickyScroll(configuration),
             .sticky_scroll_max_item_count = readStickyScrollMaxItemCount(configuration),
         });
@@ -263,14 +259,11 @@ pub const Sidebar = struct {
                 _ = self.tree.expand(root, false);
             }
         }
-        self.configuration_listener = try self.reveal_configuration.?.on_did_change_configuration.?.listenDisposable(self, onConfigurationChanged);
-        errdefer if (self.configuration_listener) |listener| listener.dispose();
         return self;
     }
 
     pub fn deinit(self: *Sidebar) void {
         if (self.editor_listener) |listener| listener.dispose();
-        if (self.configuration_listener) |listener| listener.dispose();
         if (self.resource_navigator) |navigator| navigator.dispose();
         self.resource_navigator = null;
         self.list_focus.deinit();
@@ -360,6 +353,7 @@ pub const Sidebar = struct {
             .focus = &self.list_focus,
             .run = runListCommand,
             .list_widget = list_widget,
+            .update_tree_options = applyTreeOptions,
             .selection_count = listSelectionCount,
             .multiple_selection_support = true,
             .scroll_boundary = listScrollBoundary,
@@ -386,6 +380,13 @@ pub const Sidebar = struct {
                 .select_index = typeNavigationSelect,
             },
         });
+    }
+
+    fn applyTreeOptions(context: *anyopaque, update: abstract_tree.OptionsUpdate) !void {
+        const self: *Sidebar = @ptrCast(@alignCast(context));
+        self.tree.tree.view.updateOptions(update);
+        if (update.indent) |value| self.indent_cells = value;
+        if (update.render_indent_guides) |value| self.render_indent_guides = value;
     }
 
     fn listSelectionCount(context: *anyopaque) usize {
@@ -521,14 +522,8 @@ pub const Sidebar = struct {
     pub fn attachEditorService(self: *Sidebar, editors: *const IEditorService, configuration: IConfigurationService) !void {
         if (self.editor_listener) |listener| listener.dispose();
         self.editor_listener = null;
-        if (self.configuration_listener) |listener| listener.dispose();
-        self.configuration_listener = null;
         self.list_editors = editors;
         self.reveal_configuration = configuration;
-        self.expand_mode = readExpandModeInterface(configuration);
-        if (configuration.on_did_change_configuration) |changes| {
-            self.configuration_listener = try changes.listenDisposable(self, onConfigurationChanged);
-        }
         if (self.resource_navigator == null) {
             self.resource_navigator = try list_service.ListResourceNavigator(*ExplorerItem).init(
                 self.allocator,
@@ -541,13 +536,6 @@ pub const Sidebar = struct {
         }
         self.editor_listener = try editors.on_did_active_editor_change.listenSignal(self, selectActiveFile);
         try self.selectActiveFile();
-    }
-
-    fn onConfigurationChanged(change: configuration_types.Change, self: *Sidebar) !void {
-        if (change.keys.len == 0 or configuration_types.affectsConfiguration(change, "workbench.tree.expandMode")) {
-            const configuration = self.reveal_configuration orelse return;
-            self.expand_mode = readExpandModeInterface(configuration);
-        }
     }
 
     pub fn selectActiveFile(self: *Sidebar) !void {
@@ -771,10 +759,7 @@ pub const Sidebar = struct {
             const visual_depth = (self.tree.selectionDepth() orelse 1) -| 1;
             const twistie_x = left + 2 + visual_depth * self.indent_cells;
             const on_twistie = x == twistie_x;
-            const expand_on_click = switch (self.expand_mode) {
-                .single_click => true,
-                .double_click => detail >= 2,
-            };
+            const expand_on_click = !self.tree.tree.view.options.expand_only_on_twistie_click or detail >= 2;
             if (!on_twistie and !expand_on_click) return null;
         }
         return self.toggle(item);
@@ -1294,39 +1279,6 @@ fn readStickyScrollMaxItemCount(configuration: *ConfigurationService) usize {
     return @intCast(count);
 }
 
-fn readIndentCells(configuration: *ConfigurationService) usize {
-    const value = configuration.getValue("workbench.tree.indent", .{}) orelse return 2;
-    const cells: usize = switch (value.*) {
-        .integer => |inner| if (inner > 0) @intCast(inner) else 2,
-        else => 2,
-    };
-    return std.math.clamp(cells, 1, 6);
-}
-
-fn readRenderIndentGuides(configuration: *ConfigurationService) abstract_tree.RenderIndentGuides {
-    const value = configuration.getValue("workbench.tree.renderIndentGuides", .{}) orelse return .on_hover;
-    return switch (value.*) {
-        .string => |inner| abstract_tree.RenderIndentGuides.fromString(inner),
-        else => .on_hover,
-    };
-}
-
-fn readExpandMode(configuration: *ConfigurationService) TreeExpandMode {
-    return expandModeFromValue(configuration.getValue("workbench.tree.expandMode", .{}));
-}
-
-fn readExpandModeInterface(configuration: IConfigurationService) TreeExpandMode {
-    return expandModeFromValue(configuration.getValue("workbench.tree.expandMode"));
-}
-
-fn expandModeFromValue(value: ?*const configuration_types.Value) TreeExpandMode {
-    const setting = value orelse return .single_click;
-    return switch (setting.*) {
-        .string => |text| if (std.mem.eql(u8, text, "doubleClick")) .double_click else .single_click,
-        else => .single_click,
-    };
-}
-
 // Two cells of padding, then the twistie, its gap, the icon and its gap.
 const row_padding = 2;
 const label_offset = row_padding + 4;
@@ -1698,8 +1650,13 @@ test "explorer tree sidebar: workbench.tree.expandMode controls directory expans
         .user_settings_paths = &.{settings_path},
     });
     defer configuration.deinit();
+    var lists = list_service.ListService.init(allocator);
+    defer lists.deinit();
+    try lists.bindConfiguration(configuration.interface());
     const sidebar = try Sidebar.init(allocator, io, context, configuration);
     defer sidebar.deinit();
+    var editors: IEditorService = undefined;
+    try sidebar.registerList(&lists, &editors);
     pumpSidebar(sidebar, io);
 
     try ui_window.resize(24, 6);
@@ -1712,7 +1669,7 @@ test "explorer tree sidebar: workbench.tree.expandMode controls directory expans
 
     // The default singleClick mode toggles a directory from its row as well
     // as from its twistie.
-    try std.testing.expectEqual(TreeExpandMode.single_click, sidebar.expand_mode);
+    try std.testing.expect(!sidebar.tree.tree.view.options.expand_only_on_twistie_click);
     _ = try sidebar.handleClick(5, 1);
     pumpSidebar(sidebar, io);
     try std.testing.expect(sidebar.isExpanded(alpha));
@@ -1721,7 +1678,7 @@ test "explorer tree sidebar: workbench.tree.expandMode controls directory expans
     try std.testing.expect(!sidebar.isExpanded(alpha));
 
     try configuration.updateValue("workbench.tree.expandMode", .{ .string = "doubleClick" }, .USER);
-    try std.testing.expectEqual(TreeExpandMode.double_click, sidebar.expand_mode);
+    try std.testing.expect(sidebar.tree.tree.view.options.expand_only_on_twistie_click);
     _ = try sidebar.handleClick(5, 1);
     pumpSidebar(sidebar, io);
     try std.testing.expect(!sidebar.isExpanded(alpha));
@@ -1734,10 +1691,17 @@ test "explorer tree sidebar: workbench.tree.expandMode controls directory expans
     try std.testing.expect(!sidebar.isExpanded(alpha));
 
     try configuration.updateValue("workbench.tree.expandMode", .{ .string = "singleClick" }, .USER);
-    try std.testing.expectEqual(TreeExpandMode.single_click, sidebar.expand_mode);
+    try std.testing.expect(!sidebar.tree.tree.view.options.expand_only_on_twistie_click);
     _ = try sidebar.handleClick(5, 1);
     pumpSidebar(sidebar, io);
     try std.testing.expect(sidebar.isExpanded(alpha));
+
+    try configuration.updateValue("workbench.tree.indent", .{ .integer = 4 }, .USER);
+    try std.testing.expectEqual(@as(usize, 4), sidebar.indent_cells);
+    try std.testing.expectEqual(@as(usize, 4), sidebar.tree.tree.view.options.indent);
+    try configuration.updateValue("workbench.tree.renderIndentGuides", .{ .string = "always" }, .USER);
+    try std.testing.expectEqual(abstract_tree.RenderIndentGuides.always, sidebar.render_indent_guides);
+    try std.testing.expectEqual(abstract_tree.RenderIndentGuides.always, sidebar.tree.tree.view.options.render_indent_guides);
 }
 
 test "explorer tree sidebar: sort order comes from settings" {

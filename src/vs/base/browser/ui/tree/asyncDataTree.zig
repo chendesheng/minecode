@@ -117,6 +117,7 @@ pub const Options = struct {
     sticky_scroll_max_item_count: usize = 7,
     sticky_scroll_max_node_height: ?f64 = null,
     sticky_scroll_node_source_range_provider: ?abstract_tree.StickyScrollNodeSourceRangeProvider = null,
+    expand_only_on_twistie_click: bool = false,
 };
 
 fn AsyncNode(comptime T: type) type {
@@ -223,6 +224,7 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
                 .sticky_scroll_max_item_count = options.sticky_scroll_max_item_count,
                 .sticky_scroll_max_node_height = options.sticky_scroll_max_node_height,
                 .sticky_scroll_node_source_range_provider = options.sticky_scroll_node_source_range_provider,
+                .expand_only_on_twistie_click = options.expand_only_on_twistie_click,
             });
             errdefer view.deinit();
 

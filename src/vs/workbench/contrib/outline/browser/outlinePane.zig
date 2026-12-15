@@ -210,6 +210,7 @@ pub const OutlinePane = struct {
             .context = self,
             .focus = &self.list_focus,
             .run = runListCommand,
+            .update_tree_options = applyTreeOptions,
             .selection_count = listSelectionCount,
             .multiple_selection_support = false,
             .scroll_boundary = listScrollBoundary,
@@ -240,6 +241,11 @@ pub const OutlinePane = struct {
                 .select_index = typeNavigationSelect,
             },
         });
+    }
+
+    fn applyTreeOptions(context: *anyopaque, update: abstract_tree_mod.OptionsUpdate) !void {
+        const self: *OutlinePane = @ptrCast(@alignCast(context));
+        self.tree.tree.view.updateOptions(update);
     }
 
     fn listSelectionCount(context: *anyopaque) usize {
@@ -831,14 +837,15 @@ pub const OutlinePane = struct {
         });
 
         var col: usize = @min(2, width);
-        const indent_width = (node.depth -| 1) * 2;
+        const tree_indent = self.tree.tree.view.options.indent;
+        const indent_width = (node.depth -| 1) * tree_indent;
         if (col < width and indent_width > 0) {
             const indent_cells = @min(indent_width, width - col);
             var indent_text: std.ArrayList(u8) = .empty;
             defer indent_text.deinit(self.allocator);
             try indent_text.ensureTotalCapacity(self.allocator, indent_cells * 3);
             for (0..indent_cells) |cell| {
-                if (details.render_indent_guides and cell % 2 == 0) {
+                if (details.render_indent_guides and cell % tree_indent == 0) {
                     try indent_text.appendSlice(self.allocator, "\u{2502}");
                 } else {
                     try indent_text.append(self.allocator, ' ');
@@ -977,7 +984,7 @@ pub const OutlinePane = struct {
         if ((event.kind == .down or event.kind == .click) and handled) {
             const element = self.selectionElement() orelse return true;
             const node = self.selectionNode() orelse return true;
-            const twistie_x = rect.x.snap() + 2 + node.depth * 2;
+            const twistie_x = rect.x.snap() + 2 + node.depth * self.tree.tree.view.options.indent;
             if (element.children.len > 0 and event.x == twistie_x) {
                 _ = self.tree.tree.setCollapsed(element, !self.tree.tree.isCollapsed(element), false) catch {};
             } else if (element.children.len == 0 or event.x != twistie_x) {

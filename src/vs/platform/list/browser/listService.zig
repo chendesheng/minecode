@@ -26,9 +26,68 @@ pub const default_find_mode_setting_key = "workbench.list.defaultFindMode";
 pub const default_find_match_type_setting_key = "workbench.list.defaultFindMatchType";
 pub const keyboard_navigation_setting_key = "workbench.list.keyboardNavigation";
 pub const open_mode_setting_key = "workbench.list.openMode";
+pub const tree_expand_mode_setting_key = "workbench.tree.expandMode";
+pub const tree_indent_setting_key = "workbench.tree.indent";
+pub const tree_render_indent_guides_setting_key = "workbench.tree.renderIndentGuides";
 
 pub const TreeFindMode = abstract_tree.TreeFindMode;
 pub const TreeFindMatchType = abstract_tree.TreeFindMatchType;
+
+pub const TreeExpandMode = enum { single_click, double_click };
+
+/// Shared `workbenchTreeDataPreamble` tree settings. `expand_only_on_twistie_click`
+/// mirrors upstream's option derived from `workbench.tree.expandMode`.
+pub const WorkbenchTreeSettings = struct {
+    indent: usize = 2,
+    render_indent_guides: abstract_tree.RenderIndentGuides = .on_hover,
+    expand_only_on_twistie_click: bool = false,
+
+    pub fn read(configuration_service: configuration.IConfigurationService) WorkbenchTreeSettings {
+        var result = WorkbenchTreeSettings{};
+        if (configuration_service.getValue(tree_indent_setting_key)) |value| switch (value.*) {
+            .integer => |raw| {
+                if (raw > 0) result.indent = std.math.clamp(@as(usize, @intCast(raw)), 1, 6);
+            },
+            else => {},
+        };
+        if (configuration_service.getString(tree_render_indent_guides_setting_key)) |text| {
+            result.render_indent_guides = abstract_tree.RenderIndentGuides.fromString(text);
+        }
+        if (configuration_service.getString(tree_expand_mode_setting_key)) |text| {
+            result.expand_only_on_twistie_click = std.mem.eql(u8, text, "doubleClick");
+        }
+        return result;
+    }
+};
+
+/// Fields supplied explicitly by a tree owner stay outside the shared
+/// configuration update.
+pub const WorkbenchTreeOptionOverrides = struct {
+    indent: bool = false,
+    render_indent_guides: bool = false,
+    expand_only_on_twistie_click: bool = false,
+};
+
+pub fn workbenchTreeOptionsUpdate(
+    settings: WorkbenchTreeSettings,
+    overrides: WorkbenchTreeOptionOverrides,
+) abstract_tree.OptionsUpdate {
+    return .{
+        .indent = if (overrides.indent) null else settings.indent,
+        .render_indent_guides = if (overrides.render_indent_guides) null else settings.render_indent_guides,
+        .expand_only_on_twistie_click = if (overrides.expand_only_on_twistie_click)
+            null
+        else
+            settings.expand_only_on_twistie_click,
+    };
+}
+
+pub fn affectsWorkbenchTreeSettings(change: configuration.Change) bool {
+    if (change.keys.len == 0) return true;
+    return configuration.affectsConfiguration(change, tree_expand_mode_setting_key) or
+        configuration.affectsConfiguration(change, tree_indent_setting_key) or
+        configuration.affectsConfiguration(change, tree_render_indent_guides_setting_key);
+}
 
 /// Upstream `TypeNavigationMode` from `base/browser/ui/list/listWidget.ts`.
 pub const TypeNavigationMode = enum { automatic, trigger };
@@ -418,6 +477,10 @@ pub const WorkbenchListWidget = struct {
     /// owns its own scrollbar state. Called alongside `list_widget` whenever
     /// configuration-driven options are applied.
     update_options: ?*const fn (context: *anyopaque, options: list_widget_mod.OptionsUpdate) anyerror!void = null,
+    /// Shared `workbench.tree.*` settings sink for AbstractTree-backed
+    /// owners. `tree_options_overrides` keeps owner-supplied explicit options.
+    update_tree_options: ?*const fn (context: *anyopaque, update: abstract_tree.OptionsUpdate) anyerror!void = null,
+    tree_options_overrides: WorkbenchTreeOptionOverrides = .{},
     /// Optional type-navigation support. The terminal host owns the `/` input,
     /// matching and input row; the focused widget supplies its visible rows.
     type_navigation: ?ListTypeNavigation = null,
@@ -660,7 +723,8 @@ pub const ListService = struct {
             configuration.affectsConfiguration(change, horizontal_scrolling_setting_key) or
             configuration.affectsConfiguration(change, mouse_wheel_scroll_sensitivity_setting_key) or
             configuration.affectsConfiguration(change, fast_scroll_sensitivity_setting_key) or
-            configuration.affectsConfiguration(change, scroll_by_page_setting_key))
+            configuration.affectsConfiguration(change, scroll_by_page_setting_key) or
+            affectsWorkbenchTreeSettings(change))
         {
             try self.refreshConfiguredOptions();
         }
@@ -745,6 +809,23 @@ pub const ListService = struct {
         }
         if (widget.list_widget) |list_widget| try list_widget.updateOptions(update);
         if (widget.update_options) |callback| try callback(widget.context, update);
+        if (widget.update_tree_options) |callback| {
+            try callback(widget.context, self.configuredWorkbenchTreeOptions(widget.tree_options_overrides));
+        }
+    }
+
+    fn configuredTreeSettings(self: *const ListService) WorkbenchTreeSettings {
+        const configuration_service = self.configuration orelse return .{};
+        return WorkbenchTreeSettings.read(configuration_service);
+    }
+
+    /// Shared update for lazily created trees and owners that configure their
+    /// tree outside `WorkbenchListWidget.update_tree_options`.
+    pub fn configuredWorkbenchTreeOptions(
+        self: *const ListService,
+        overrides: WorkbenchTreeOptionOverrides,
+    ) abstract_tree.OptionsUpdate {
+        return workbenchTreeOptionsUpdate(self.configuredTreeSettings(), overrides);
     }
 
     /// Applies the current configuration-driven options and the shared

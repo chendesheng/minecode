@@ -557,10 +557,11 @@ pub const FilePicker = struct {
 
         // The frame already provides the left inset; start at the tree indent.
         var col: usize = 0;
-        const indent_width = (node.depth -| 1) * 2;
+        const tree_indent = self.tree.tree.view.options.indent;
+        const indent_width = (node.depth -| 1) * tree_indent;
         var indent: usize = 0;
         while (indent < indent_width and col < inner_width) : (indent += 1) {
-            if (state.render_indent_guides and indent % 2 == 0) {
+            if (state.render_indent_guides and indent % tree_indent == 0) {
                 _ = try textSpan(doc, row, col, 0, "│", .{
                     .color = themeColor(self.theme, "tree.indentGuidesStroke", .{ 80, 80, 80 }),
                 });
@@ -623,7 +624,7 @@ pub const FilePicker = struct {
             if (index) |row| {
                 const node = self.tree.renderedNode(row) orelse return true;
                 const element = node.element orelse return true;
-                const twistie_x = x + 1 + (node.depth -| 1) * 2;
+                const twistie_x = x + 1 + (node.depth -| 1) * self.tree.tree.view.options.indent;
                 if (node.has_children and event.x == twistie_x) {
                     _ = self.tree.toggleCollapsed(element, false);
                 } else {
@@ -869,10 +870,11 @@ pub const OutlinePicker = struct {
 
         // The frame already provides the left inset; start at the tree indent.
         var col: usize = 0;
-        const indent_width = (node.depth -| 1) * 2;
+        const tree_indent = self.tree.tree.view.options.indent;
+        const indent_width = (node.depth -| 1) * tree_indent;
         var indent: usize = 0;
         while (indent < indent_width and col < inner_width) : (indent += 1) {
-            if (state.render_indent_guides and indent % 2 == 0) {
+            if (state.render_indent_guides and indent % tree_indent == 0) {
                 _ = try textSpan(doc, row, col, 0, "│", .{
                     .color = themeColor(self.theme, "tree.indentGuidesStroke", .{ 80, 80, 80 }),
                 });
@@ -949,7 +951,7 @@ pub const OutlinePicker = struct {
             if (index) |row| {
                 const node = self.tree.renderedNode(row) orelse return true;
                 const element = node.element orelse return true;
-                const twistie_x = x + 1 + (node.depth -| 1) * 2;
+                const twistie_x = x + 1 + (node.depth -| 1) * self.tree.tree.view.options.indent;
                 if (node.has_children and event.x == twistie_x) {
                     _ = self.tree.toggleCollapsed(element, false);
                 } else {
@@ -1012,6 +1014,7 @@ pub const Picker = struct {
             .focus = &self.list_focus,
             .run = runListCommand,
             .update_options = applyListOptions,
+            .update_tree_options = applyTreeOptions,
             .selection_count = listSelectionCount,
             .multiple_selection_support = false,
             .scroll_boundary = listScrollBoundary,
@@ -1120,6 +1123,12 @@ pub const Picker = struct {
         const self: *Picker = @ptrCast(@alignCast(context));
         if (self.file) |picker| try picker.tree.tree.view.widget.updateOptions(options);
         if (self.outline) |picker| try picker.tree.tree.view.widget.updateOptions(options);
+    }
+
+    fn applyTreeOptions(context: *anyopaque, update: abstract_tree.OptionsUpdate) !void {
+        const self: *Picker = @ptrCast(@alignCast(context));
+        if (self.file) |picker| picker.tree.tree.view.updateOptions(update);
+        if (self.outline) |picker| picker.tree.tree.view.updateOptions(update);
     }
 
     fn listSelectionCount(context: *anyopaque) usize {
@@ -1363,7 +1372,10 @@ pub const Picker = struct {
         list_widget.selection_context = self;
         list_widget.on_selection = onListSelection;
         list_widget.view.setScrollObserver(.{ .context = self, .callback = onListScroll });
-        if (self.list_service) |service| try service.configureListWidget(list_widget);
+        if (self.list_service) |service| {
+            try service.configureListWidget(list_widget);
+            self.file.?.tree.tree.view.updateOptions(service.configuredWorkbenchTreeOptions(.{}));
+        }
     }
 
     fn bindOutlineListHandle(self: *Picker) !void {
@@ -1372,7 +1384,10 @@ pub const Picker = struct {
         list_widget.selection_context = self;
         list_widget.on_selection = onListSelection;
         list_widget.view.setScrollObserver(.{ .context = self, .callback = onListScroll });
-        if (self.list_service) |service| try service.configureListWidget(list_widget);
+        if (self.list_service) |service| {
+            try service.configureListWidget(list_widget);
+            self.outline.?.tree.tree.view.updateOptions(service.configuredWorkbenchTreeOptions(.{}));
+        }
     }
 
     /// Mirrors the tree visibility into the list focus registration so the

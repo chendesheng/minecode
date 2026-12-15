@@ -7,6 +7,7 @@ const list_mod = @import("../../../../base/browser/ui/list/list.zig");
 const list_widget_mod = @import("../../../../base/browser/ui/list/listWidget.zig");
 const list_paging = @import("../../../../base/browser/ui/list/listPaging.zig");
 const table_mod = @import("../../../../base/browser/ui/table/tableWidget.zig");
+const abstract_tree = @import("../../../../base/browser/ui/tree/abstractTree.zig");
 const configuration = @import("../../../configuration/common/configuration.zig");
 const configuration_service_mod = @import("../../../configuration/common/configurationService.zig");
 const configuration_registry = @import("../../../configuration/common/configurationRegistry.zig");
@@ -470,6 +471,78 @@ test "ListService applies scrollByPage to registered list widgets and option sin
     config.api.on_did_change_configuration.?.fire(.{ .source = .DEFAULT, .keys = &.{} }) catch {};
     try std.testing.expect(!widget.view.scroll_by_page);
     try std.testing.expect(!sink.scroll_by_page);
+}
+
+test "ListService applies shared workbench.tree settings and keeps explicit overrides" {
+    const allocator = std.testing.allocator;
+    const registry = try configuration_registry.ConfigurationRegistry.init(allocator);
+    defer registry.deinit();
+    try registry.registerConfiguration("_listServiceTreeTest", &.{
+        .{ .key = mod.tree_indent_setting_key, .default = .{ .integer = 2 } },
+        .{ .key = mod.tree_render_indent_guides_setting_key, .default = .{ .string = "onHover" } },
+        .{ .key = mod.tree_expand_mode_setting_key, .default = .{ .string = "singleClick" } },
+    });
+    const config = try configuration_service_mod.ConfigurationService.init(allocator, registry);
+    defer config.deinit();
+    try config.initialize();
+    var config_api = config.interface();
+    config_api.on_did_change_configuration = &config.onDidChange;
+
+    const Sink = struct {
+        update: abstract_tree.OptionsUpdate = .{},
+        fn apply(context: *anyopaque, update: abstract_tree.OptionsUpdate) !void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.update = update;
+        }
+    };
+    var service = mod.ListService.init(allocator);
+    defer service.deinit();
+    try service.bindConfiguration(config_api);
+    var sink = Sink{};
+    var focus = mod.ListFocus.init(allocator);
+    defer focus.deinit();
+    try service.register(.{
+        .context = &sink,
+        .focus = &focus,
+        .run = NoopList.run,
+        .update_tree_options = Sink.apply,
+    });
+    try std.testing.expectEqual(@as(?usize, 2), sink.update.indent);
+    try std.testing.expectEqual(abstract_tree.RenderIndentGuides.on_hover, sink.update.render_indent_guides.?);
+    try std.testing.expectEqual(@as(?bool, false), sink.update.expand_only_on_twistie_click);
+
+    try config.updateValue(mod.tree_indent_setting_key, .{ .integer = 4 }, .USER);
+    try config.updateValue(mod.tree_render_indent_guides_setting_key, .{ .string = "always" }, .USER);
+    try config.updateValue(mod.tree_expand_mode_setting_key, .{ .string = "doubleClick" }, .USER);
+    try std.testing.expectEqual(@as(?usize, 4), sink.update.indent);
+    try std.testing.expectEqual(abstract_tree.RenderIndentGuides.always, sink.update.render_indent_guides.?);
+    try std.testing.expectEqual(@as(?bool, true), sink.update.expand_only_on_twistie_click);
+
+    var explicit_sink = Sink{};
+    var explicit_focus = mod.ListFocus.init(allocator);
+    defer explicit_focus.deinit();
+    try service.register(.{
+        .context = &explicit_sink,
+        .focus = &explicit_focus,
+        .run = NoopList.run,
+        .update_tree_options = Sink.apply,
+        .tree_options_overrides = .{
+            .indent = true,
+            .render_indent_guides = true,
+            .expand_only_on_twistie_click = true,
+        },
+    });
+    try std.testing.expect(explicit_sink.update.indent == null);
+    try std.testing.expect(explicit_sink.update.render_indent_guides == null);
+    try std.testing.expect(explicit_sink.update.expand_only_on_twistie_click == null);
+
+    config.user.removeValue(mod.tree_indent_setting_key);
+    config.user.removeValue(mod.tree_render_indent_guides_setting_key);
+    config.user.removeValue(mod.tree_expand_mode_setting_key);
+    config_api.on_did_change_configuration.?.fire(.{ .source = .DEFAULT, .keys = &.{} }) catch {};
+    try std.testing.expectEqual(@as(?usize, 2), sink.update.indent);
+    try std.testing.expectEqual(abstract_tree.RenderIndentGuides.on_hover, sink.update.render_indent_guides.?);
+    try std.testing.expectEqual(@as(?bool, false), sink.update.expand_only_on_twistie_click);
 }
 
 test "ListService clearSelection clears or collapses the focused ListWidget" {

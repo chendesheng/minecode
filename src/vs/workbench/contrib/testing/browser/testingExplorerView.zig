@@ -23,6 +23,7 @@ const quick_input = @import("../../../../platform/quickinput/common/quickInput.z
 const TestProfileService = @import("../common/testProfileService.zig").TestProfileService;
 const Profile = TestProfileService.Profile;
 const list_service = @import("../../../../platform/list/browser/listService.zig");
+const abstract_tree_mod = @import("../../../../base/browser/ui/tree/abstractTree.zig");
 
 const row_background = ui.Color{ .r = 30, .g = 30, .b = 33 };
 const focused_selection_background = ui.Color{ .r = 4, .g = 57, .b = 94 };
@@ -32,9 +33,6 @@ const text_foreground = ui.Color{ .r = 204, .g = 204, .b = 204 };
 const passed_foreground = ui.Color{ .r = 89, .g = 196, .b = 102 };
 const failed_foreground = ui.Color{ .r = 242, .g = 109, .b = 109 };
 const pending_foreground = ui.Color{ .r = 170, .g = 170, .b = 170 };
-
-/// Cells per tree depth. Terminal unit for the shared tree's fixed indent.
-const indent_cells: usize = 2;
 
 pub const Host = struct {
     context: *anyopaque,
@@ -142,6 +140,7 @@ pub const TestingExplorerView = struct {
             .context = self,
             .focus = &self.list_focus,
             .run = runListCommand,
+            .update_tree_options = applyTreeOptions,
             .list_widget = &self.tree.view.widget,
             .selection_count = listSelectionCount,
             .multiple_selection_support = true,
@@ -162,6 +161,11 @@ pub const TestingExplorerView = struct {
             .sticky_scroll_select = stickyScrollSelectList,
             .sticky_scroll_toggle_expand = stickyScrollToggleExpandList,
         });
+    }
+
+    fn applyTreeOptions(context: *anyopaque, update: abstract_tree_mod.OptionsUpdate) !void {
+        const self: *TestingExplorerView = @ptrCast(@alignCast(context));
+        self.tree.updateOptions(update);
     }
 
     fn listSelectionCount(context: *anyopaque) usize {
@@ -610,11 +614,12 @@ pub const TestingExplorerView = struct {
             .underline = details.sticky and details.sticky_last,
         });
 
-        const indent_width = (node.depth -| 1) * indent_cells;
+        const tree_indent = self.tree.view.options.indent;
+        const indent_width = (node.depth -| 1) * tree_indent;
         var indent_text: std.ArrayList(u8) = .empty;
         defer indent_text.deinit(self.allocator);
         for (0..indent_width) |cell| {
-            if (details.render_indent_guides and cell % indent_cells == 0) {
+            if (details.render_indent_guides and cell % tree_indent == 0) {
                 try indent_text.appendSlice(self.allocator, "│");
             } else {
                 try indent_text.append(self.allocator, ' ');

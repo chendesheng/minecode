@@ -34,6 +34,7 @@ pub fn ObjectTree(comptime T: type) type {
             sticky_scroll_max_node_height: ?f64 = null,
             sticky_scroll_node_source_range_provider: ?abstract_tree.StickyScrollNodeSourceRangeProvider = null,
             multiple_selection_support: bool = true,
+            expand_only_on_twistie_click: bool = false,
             identity_provider: ?tree.IdentityProvider(T) = null,
 
             pub fn viewOptions(self: Options) abstract_tree.Options {
@@ -45,6 +46,7 @@ pub fn ObjectTree(comptime T: type) type {
                     .sticky_scroll_max_node_height = self.sticky_scroll_max_node_height,
                     .sticky_scroll_node_source_range_provider = self.sticky_scroll_node_source_range_provider,
                     .multiple_selection_support = self.multiple_selection_support,
+                    .expand_only_on_twistie_click = self.expand_only_on_twistie_click,
                 };
             }
 
@@ -57,6 +59,7 @@ pub fn ObjectTree(comptime T: type) type {
                     .sticky_scroll_max_node_height = options.sticky_scroll_max_node_height,
                     .sticky_scroll_node_source_range_provider = options.sticky_scroll_node_source_range_provider,
                     .multiple_selection_support = options.multiple_selection_support,
+                    .expand_only_on_twistie_click = options.expand_only_on_twistie_click,
                 };
             }
         };

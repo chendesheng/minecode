@@ -26,6 +26,7 @@ const Allocator = std.mem.Allocator;
 const ui = @import("ui");
 const dom_list = @import("../../../../base/browser/ui/list/listView.zig");
 const async_tree = @import("../../../../base/browser/ui/tree/asyncDataTree.zig");
+const abstract_tree = @import("../../../../base/browser/ui/tree/abstractTree.zig");
 const IndentGuides = @import("../../../../base/browser/ui/tree/abstractTree.zig").RenderIndentGuides;
 const search_editor = @import("../../searchEditor/browser/searchEditorSerialization.zig");
 const search_editor_view = @import("../../searchEditor/browser/searchEditor.zig");
@@ -437,6 +438,7 @@ pub const SearchView = struct {
             .focus = &self.list_focus,
             .run = runListCommand,
             .list_widget = list,
+            .update_tree_options = applyTreeOptions,
             .selection_count = listSelectionCount,
             .multiple_selection_support = true,
             .selection_navigation = true,
@@ -457,6 +459,11 @@ pub const SearchView = struct {
             .sticky_scroll_toggle_expand = stickyScrollToggleExpandList,
             .tree_find = self.tree.tree.view.treeFindAccess(),
         });
+    }
+
+    fn applyTreeOptions(context: *anyopaque, update: abstract_tree.OptionsUpdate) !void {
+        const self: *SearchView = @ptrCast(@alignCast(context));
+        self.tree.tree.view.updateOptions(update);
     }
 
     fn listSelectionCount(context: *anyopaque) usize {
@@ -1629,11 +1636,7 @@ pub const SearchView = struct {
         self.visible_rows = rows;
         self.clampScroll();
 
-        const guide_setting = self.configuration.getValue("workbench.tree.renderIndentGuides", .{});
-        const guides = if (guide_setting) |setting| switch (setting.*) {
-            .string => |value| IndentGuides.fromString(value),
-            else => IndentGuides.on_hover,
-        } else IndentGuides.on_hover;
+        const guides = self.tree.tree.view.options.render_indent_guides;
         const show_inactive = guides == .always or (guides == .on_hover and self.results_hovered);
         const active_guide = if (guides != .none and self.results_focused) self.activeGuide() else null;
         self.render_background = background;
@@ -1695,6 +1698,10 @@ pub const SearchView = struct {
         return null;
     }
 
+    fn indentCells(self: *const SearchView, depth: usize) usize {
+        return depth * self.tree.tree.view.options.indent;
+    }
+
     fn activeGuide(self: *const SearchView) ?ActiveGuide {
         const row = self.selectedRow() orelse return null;
         var parent = self.selected;
@@ -1721,7 +1728,7 @@ pub const SearchView = struct {
         native_center: bool,
     ) !void {
         for (0..self.depths.items[index]) |level| {
-            const col = results_view.indentCells(level);
+            const col = self.indentCells(level);
             if (col >= width) break;
             const is_active = if (active) |guide|
                 guide.depth == level and index >= guide.first and index < guide.end
@@ -1809,7 +1816,7 @@ pub const SearchView = struct {
             .heading => _ = try appendCellText(doc, row_node, 1, 0, end -| 1, label, .{ .fg = fg, .bold = true }),
             .folder, .file => {
                 const expanded = self.rowExpanded(row);
-                const indent = results_view.indentCells(depth);
+                const indent = self.indentCells(depth);
                 var col = indent;
                 if (data.collapsible) {
                     _ = try appendCellText(doc, row_node, col, 0, end -| col, theme_colors_mod.treeTwistie(self.theme, expanded), base);
@@ -1880,7 +1887,7 @@ pub const SearchView = struct {
                 });
                 _ = try row_node.appendChild(content);
 
-                var col = results_view.matchIndentCells(depth);
+                var col = self.indentCells(depth) + 1;
                 var line_buffer: [48]u8 = undefined;
                 const line = data.lineLabel(&line_buffer);
                 if (line.len > 0) col += (try appendCellText(doc, content, col, 0, end -| col, line, dim)) + 1;
@@ -2114,6 +2121,7 @@ fn searchViewState(self: *const SearchView) results_view.ViewState {
 }
 
 fn initSearchTree(self: *SearchView) !*SearchTree {
+    const tree_settings = list_service.WorkbenchTreeSettings.read(self.configuration.interface());
     const search_tree = try SearchTree.init(
         self.allocator,
         "SearchView",
@@ -2124,8 +2132,9 @@ fn initSearchTree(self: *SearchView) !*SearchTree {
         },
         .{
             .compression_enabled = true,
-            .indent = 2,
-            .render_indent_guides = treeRenderIndentGuides(self.configuration),
+            .indent = tree_settings.indent,
+            .render_indent_guides = tree_settings.render_indent_guides,
+            .expand_only_on_twistie_click = tree_settings.expand_only_on_twistie_click,
         },
     );
     errdefer search_tree.deinit();
@@ -2146,14 +2155,6 @@ fn searchTreeFindLabel(context: *anyopaque, element: *const anyopaque) []const u
     const self: *SearchView = @ptrCast(@alignCast(context));
     const item: *const SearchTreeElement = @ptrCast(@alignCast(element));
     return results_view.rowData(item.node, searchViewState(self)).label;
-}
-
-fn treeRenderIndentGuides(configuration: *ConfigurationService) IndentGuides {
-    const value = configuration.getValue("workbench.tree.renderIndentGuides", .{});
-    return if (value) |setting| switch (setting.*) {
-        .string => |text| IndentGuides.fromString(text),
-        else => .on_hover,
-    } else .on_hover;
 }
 
 fn searchTreeHasChildren(context: *anyopaque, element: *SearchTreeElement) bool {

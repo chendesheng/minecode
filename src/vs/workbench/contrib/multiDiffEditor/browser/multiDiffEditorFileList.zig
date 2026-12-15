@@ -22,6 +22,7 @@ const ResourceTree = @import("../../../../base/common/resourceTree.zig").Resourc
 const object_tree = @import("../../../../base/browser/ui/tree/compressibleObjectTree.zig");
 const ViewBody = @import("../../../../base/browser/ui/viewBody.zig").ViewBody;
 const list_service = @import("../../../../platform/list/browser/listService.zig");
+const abstract_tree_mod = @import("../../../../base/browser/ui/tree/abstractTree.zig");
 const event = @import("../../../../base/common/event.zig");
 const Workspace = @import("../../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService;
 const ThemeColors = @import("../../../browser/themeColors.zig").ThemeColors;
@@ -175,6 +176,7 @@ pub const MultiDiffEditorFileList = struct {
             .context = self,
             .focus = &self.list_focus,
             .run = runListCommand,
+            .update_tree_options = applyTreeOptions,
             .selection_count = listSelectionCount,
             .multiple_selection_support = false,
             .scroll_boundary = listScrollBoundary,
@@ -200,6 +202,11 @@ pub const MultiDiffEditorFileList = struct {
         });
         try self.setModel(widget.getViewModel());
         return self;
+    }
+
+    fn applyTreeOptions(context: *anyopaque, update: abstract_tree_mod.OptionsUpdate) !void {
+        const self: *Self = @ptrCast(@alignCast(context));
+        self.tree.view.updateOptions(update);
     }
 
     fn listSelectionCount(context: *anyopaque) usize {
@@ -598,7 +605,7 @@ pub const MultiDiffEditorFileList = struct {
         });
 
         const right = width -| css.padding;
-        var x = css.padding + (node.depth -| 1) * 2;
+        var x = css.padding + (node.depth -| 1) * self.tree.view.options.indent;
         if (x >= right) return;
         if (node.collapsible) try setDomSpanRun(template.twistie, x, 1, @import("../../../browser/themeColors.zig").treeTwistie(self.theme, !node.collapsed), .{ .color = fg });
         x += 2;
