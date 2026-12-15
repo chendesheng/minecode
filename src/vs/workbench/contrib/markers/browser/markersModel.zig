@@ -141,6 +141,12 @@ pub const MarkersViewModel = struct {
         if (self.states.fetchRemove(marker)) |entry| self.allocator.destroy(entry.value);
     }
 
+    pub fn clear(self: *MarkersViewModel) void {
+        var iterator = self.states.valueIterator();
+        while (iterator.next()) |view_model| self.allocator.destroy(view_model.*);
+        self.states.clearRetainingCapacity();
+    }
+
     pub fn setMultiline(self: *MarkersViewModel, value: bool) void {
         if (self.multiline == value) return;
         self.multiline = value;

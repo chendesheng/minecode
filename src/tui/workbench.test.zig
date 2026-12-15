@@ -3002,6 +3002,8 @@ test "Workbench: Problems view mode setting, context and title actions persist" 
     try wb.commands.execute(markers_common.Markers.MARKERS_VIEW_AS_TABLE_ACTION_ID);
     try std.testing.expectEqual(markers_common.MarkersViewMode.table, view.view_mode);
     try std.testing.expectEqualStrings("table", keys.getContextKeyValue("problemsViewMode").string);
+    const stored = wb.storage_api.get("memento/workbench.panel.markers", .workspace, null) orelse return error.TestUnexpectedResult;
+    try std.testing.expect(std.mem.indexOf(u8, stored, "\"viewMode\":\"table\"") != null);
 }
 
 fn workbenchFrameHasText(workbench: anytype, allocator: std.mem.Allocator, needle: []const u8) !bool {
@@ -3056,6 +3058,12 @@ test "Workbench: Problems table mode renders rows and follows filter and tree sw
     try std.testing.expect(try workbenchFrameHasText(workbench, allocator, "Message"));
     try std.testing.expect(try workbenchFrameHasText(workbench, allocator, "boom"));
     try std.testing.expect(try workbenchFrameHasText(workbench, allocator, "second"));
+    const marker_view = view.view_model.get(view.selectedMarker().?) orelse return error.TestUnexpectedResult;
+    marker_view.quick_fix_action.setQuickFixes(&.{"Fix"});
+    out.clearRetainingCapacity();
+    try renderFrame(workbench, &out.writer);
+    try std.testing.expect(try workbenchFrameHasText(workbench, allocator, "💡"));
+    marker_view.quick_fix_action.setQuickFixes(&.{});
     try std.testing.expect(try terminal_workbench.handlePanelKey(workbench, &.{ .key = .down }));
     try std.testing.expectEqualStrings("second", view.selectedMarker().?.message);
     try std.testing.expect(try terminal_workbench.handlePanelKey(workbench, &.{ .key = .up }));

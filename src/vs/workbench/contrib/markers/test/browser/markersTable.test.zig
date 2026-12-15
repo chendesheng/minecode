@@ -69,6 +69,14 @@ test "markersTable: columns, delegate and rendered marker rows" {
     try std.testing.expect(std.mem.indexOf(u8, row, "3:2") != null);
     try std.testing.expect(std.mem.indexOf(u8, row, "💡") != null);
 
+    const grid = ui_window.grid();
+    const selected_cell = grid.index(1, 1);
+    const before_selection = grid.bg[selected_cell];
+    table.setSelection(0);
+    try table.render(ui_window.document(), parent, ui.Rect.fromFloats(0, 0, 80, 6), null);
+    try ui_window.paintFrame();
+    try std.testing.expect(grid.bg[selected_cell] != before_selection);
+
     var narrowed = try filter_mod.FilterOptions.init(allocator, "broken", true, true, true);
     defer narrowed.deinit();
     try table.reset(&narrowed, model.resourceMarkers());

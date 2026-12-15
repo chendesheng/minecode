@@ -153,6 +153,7 @@ const QuickPickItem = quick_input_common.QuickPickItem;
 const QuickPick = @import("../vs/platform/quickinput/browser/quickInput.zig").QuickPick;
 const dialogs = @import("../vs/platform/dialogs/common/dialogs.zig");
 const markers_common = @import("../vs/workbench/contrib/markers/common/markers.zig");
+const memento_mod = @import("../vs/workbench/common/memento.zig");
 const markers_contribution = @import("../vs/workbench/contrib/markers/browser/markers.contribution.zig");
 const MarkersStatusBar = @import("../vs/workbench/contrib/markers/browser/markersStatusBar.zig").MarkersStatusBar;
 
@@ -427,6 +428,8 @@ pub const TerminalWorkbench = struct {
     /// Branch-aware placeholder for the Source Control commit input.
     markers_status: ?*MarkersStatusBar = null,
     problems_view: ?MarkersView = null,
+    markers_memento_store: ?memento_mod.MementoStore = null,
+    markers_memento: ?memento_mod.Memento = null,
     bulk_edit_preview: ?BulkEditPane = null,
     marker_listener: ?Emitter(MarkerChangeEvent).ListenerId = null,
     range_highlights: ?*RangeHighlightDecorations = null,
@@ -2163,6 +2166,15 @@ pub const TerminalWorkbench = struct {
         }
         self.dialog_handler.destroy();
         self.dialog_service.deinit();
+        if (self.markers_memento) |*memento| {
+            memento.saveMemento() catch {};
+            memento.deinit();
+            self.markers_memento = null;
+        }
+        if (self.markers_memento_store) |*store| {
+            store.deinit();
+            self.markers_memento_store = null;
+        }
         if (self.problems_view) |*view| {
             view.deinit();
             self.problems_view = null;
@@ -3305,14 +3317,48 @@ pub const TerminalWorkbench = struct {
             .selection_changed = problemsSelectionChanged,
             .workspace_root = problemsWorkspaceRoot,
             .focus_editor = problemsFocusEditor,
+            .view_mode_changed = problemsViewModeChanged,
         });
         try self.problems_view.?.attachList(&self.lists);
-        self.problems_view.?.setViewMode(self.markersViewModeFromConfiguration());
+        try self.ensureMarkersMemento();
+        self.problems_view.?.setViewMode(self.savedMarkersViewMode() orelse self.markersViewModeFromConfiguration());
     }
 
     fn markersViewModeFromConfiguration(self: *const TerminalWorkbench) markers_common.MarkersViewMode {
         const value = self.configuration_api.getString(markers_common.MARKERS_VIEW_MODE_SETTING) orelse return .tree;
         return markers_common.parseViewMode(value) orelse .tree;
+    }
+
+    fn ensureMarkersMemento(self: *TerminalWorkbench) !void {
+        if (self.markers_memento != null) return;
+        self.markers_memento_store = memento_mod.MementoStore.init(self.allocator);
+        errdefer {
+            self.markers_memento_store.?.deinit();
+            self.markers_memento_store = null;
+        }
+        self.markers_memento = try memento_mod.Memento.init(
+            self.allocator,
+            markers_common.Markers.MARKERS_VIEW_STORAGE_ID,
+            self.notification_storage,
+            &self.markers_memento_store.?,
+        );
+    }
+
+    fn savedMarkersViewMode(self: *TerminalWorkbench) ?markers_common.MarkersViewMode {
+        const memento = &(self.markers_memento orelse return null);
+        const scoped = memento.getMemento(.workspace, .machine) catch return null;
+        const value = scoped.get("viewMode") orelse return null;
+        return switch (value) {
+            .string => |text| markers_common.parseViewMode(text),
+            else => null,
+        };
+    }
+
+    fn saveMarkersViewMode(self: *TerminalWorkbench, mode: markers_common.MarkersViewMode) void {
+        const memento = &(self.markers_memento orelse return);
+        const scoped = memento.getMemento(.workspace, .machine) catch return;
+        scoped.put("viewMode", .{ .string = @tagName(mode) }) catch return;
+        memento.saveMemento() catch {};
     }
 
     /// Upstream `workbench.actions.view.problems`: open the Problems container
@@ -6858,6 +6904,11 @@ fn problemsSelectionChanged(context: *anyopaque) void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     self.updateProblemsHighlight();
     self.updateContextKeys();
+}
+
+fn problemsViewModeChanged(context: *anyopaque, mode: markers_common.MarkersViewMode) void {
+    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    self.saveMarkersViewMode(mode);
 }
 
 fn problemsFocusEditor(context: *anyopaque) void {

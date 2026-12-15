@@ -104,6 +104,17 @@ const TextTemplate = struct {
     node: *ui.Node,
 };
 
+fn rowBackground(details: ui.RowDetails) ?ui.Color {
+    if (!details.selected) return null;
+    return if (details.focused) .{ .r = 38, .g = 79, .b = 120 } else .{ .r = 32, .g = 34, .b = 40 };
+}
+
+fn applyBackground(node: *ui.Node, details: ui.RowDetails) !void {
+    var style = node.style();
+    style.background = rowBackground(details);
+    try node.setStyle(style);
+}
+
 fn makeTextNode(doc: *ui.Document, parent: *ui.Node) !*ui.Node {
     const node = try doc.createElement(.div);
     try node.setStyle(.{
@@ -153,7 +164,7 @@ fn severityColor(severity: u32) ui.Color {
     };
 }
 
-fn severityElement(context: *anyopaque, element: table_mod.Element, _: usize, template_ptr: *anyopaque, _: ui.RowDetails) anyerror!void {
+fn severityElement(context: *anyopaque, element: table_mod.Element, _: usize, template_ptr: *anyopaque, details: ui.RowDetails) anyerror!void {
     const ctx: *const RendererContext = @ptrCast(@alignCast(context));
     const item: *const model_mod.MarkerTableItem = @ptrCast(@alignCast(element));
     const template: *SeverityTemplate = @ptrCast(@alignCast(template_ptr));
@@ -164,6 +175,8 @@ fn severityElement(context: *anyopaque, element: table_mod.Element, _: usize, te
         if (view_model.get(item.marker)) |state| quick_fix_enabled = state.quick_fix_action.enabled;
     }
     try template.quick_fix.setTextContent(if (quick_fix_enabled) "💡" else "");
+    try applyBackground(template.icon, details);
+    try applyBackground(template.quick_fix, details);
 }
 
 fn textTemplate(_: *anyopaque, container: *ui.Node) anyerror!*anyopaque {
@@ -179,7 +192,7 @@ fn disposeTextTemplate(_: *anyopaque, template_ptr: *anyopaque) void {
     template.allocator.destroy(template);
 }
 
-fn codeElement(context: *anyopaque, element: table_mod.Element, _: usize, template_ptr: *anyopaque, _: ui.RowDetails) anyerror!void {
+fn codeElement(context: *anyopaque, element: table_mod.Element, _: usize, template_ptr: *anyopaque, details: ui.RowDetails) anyerror!void {
     _ = context;
     const item: *const model_mod.MarkerTableItem = @ptrCast(@alignCast(element));
     const template: *TextTemplate = @ptrCast(@alignCast(template_ptr));
@@ -189,13 +202,15 @@ fn codeElement(context: *anyopaque, element: table_mod.Element, _: usize, templa
         break :blk source;
     } else if (item.marker.code) |code| code else "-";
     try template.node.setTextContent(text);
+    try applyBackground(template.node, details);
 }
 
-fn messageElement(context: *anyopaque, element: table_mod.Element, _: usize, template_ptr: *anyopaque, _: ui.RowDetails) anyerror!void {
+fn messageElement(context: *anyopaque, element: table_mod.Element, _: usize, template_ptr: *anyopaque, details: ui.RowDetails) anyerror!void {
     _ = context;
     const item: *const model_mod.MarkerTableItem = @ptrCast(@alignCast(element));
     const template: *TextTemplate = @ptrCast(@alignCast(template_ptr));
     try template.node.setTextContent(item.marker.message);
+    try applyBackground(template.node, details);
 }
 
 fn fileLabel(context: *anyopaque, marker: *const markers.Marker) []const u8 {
@@ -204,7 +219,7 @@ fn fileLabel(context: *anyopaque, marker: *const markers.Marker) []const u8 {
     return marker.resource.path;
 }
 
-fn fileElement(context: *anyopaque, element: table_mod.Element, _: usize, template_ptr: *anyopaque, _: ui.RowDetails) anyerror!void {
+fn fileElement(context: *anyopaque, element: table_mod.Element, _: usize, template_ptr: *anyopaque, details: ui.RowDetails) anyerror!void {
     const item: *const model_mod.MarkerTableItem = @ptrCast(@alignCast(element));
     const template: *TextTemplate = @ptrCast(@alignCast(template_ptr));
     var buffer: [1024]u8 = undefined;
@@ -215,13 +230,15 @@ fn fileElement(context: *anyopaque, element: table_mod.Element, _: usize, templa
         item.marker.start_column,
     }) catch label;
     try template.node.setTextContent(text);
+    try applyBackground(template.node, details);
 }
 
-fn sourceElement(context: *anyopaque, element: table_mod.Element, _: usize, template_ptr: *anyopaque, _: ui.RowDetails) anyerror!void {
+fn sourceElement(context: *anyopaque, element: table_mod.Element, _: usize, template_ptr: *anyopaque, details: ui.RowDetails) anyerror!void {
     _ = context;
     const item: *const model_mod.MarkerTableItem = @ptrCast(@alignCast(element));
     const template: *TextTemplate = @ptrCast(@alignCast(template_ptr));
     try template.node.setTextContent(item.marker.source orelse "");
+    try applyBackground(template.node, details);
 }
 
 pub fn renderers(context: *const RendererContext) [5]table_mod.TableRenderer {

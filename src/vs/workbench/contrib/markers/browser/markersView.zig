@@ -67,6 +67,7 @@ pub const Host = struct {
     selection_changed: *const fn (context: *anyopaque) void,
     workspace_root: *const fn (context: *anyopaque) ?[]const u8,
     focus_editor: *const fn (context: *anyopaque) void,
+    view_mode_changed: ?*const fn (context: *anyopaque, mode: MarkersViewMode) void = null,
 };
 
 pub const MarkersView = struct {
@@ -75,6 +76,7 @@ pub const MarkersView = struct {
     allocator: Allocator,
     service: ?*MarkerService = null,
     model: MarkersModel,
+    view_model: model_mod.MarkersViewModel,
     rows: std.array_list.Managed(Row),
     marker_rows: std.array_list.Managed(MarkerRow),
     selection: usize = 0,
@@ -140,6 +142,7 @@ pub const MarkersView = struct {
         self.focus_index = if (self.selection_active and self.activeMarkerCount() > 0) self.selection else null;
         self.scroll = 0;
         self.syncTableSelection();
+        if (self.host) |host| if (host.view_mode_changed) |changed| changed(host.context, mode);
         self.notifyChanged();
     }
 
@@ -193,7 +196,7 @@ pub const MarkersView = struct {
 
     fn resetTable(self: *MarkersView) !void {
         if (self.table == null) {
-            self.table = try table_mod.MarkersTable.init(self.allocator, .{});
+            self.table = try table_mod.MarkersTable.init(self.allocator, .{ .view_model = &self.view_model });
             self.table_dirty = true;
         }
         var options = try filter_mod.FilterOptions.init(self.allocator, self.filter_text, true, true, true);
@@ -237,6 +240,7 @@ pub const MarkersView = struct {
         return .{
             .allocator = allocator,
             .model = MarkersModel.init(allocator),
+            .view_model = model_mod.MarkersViewModel.init(allocator),
             .rows = std.array_list.Managed(Row).init(allocator),
             .marker_rows = std.array_list.Managed(MarkerRow).init(allocator),
             .dom_placements = std.array_list.Managed(ui.RowPlacement).init(allocator),
@@ -363,6 +367,7 @@ pub const MarkersView = struct {
         self.body.deinit();
         self.rows.deinit();
         self.marker_rows.deinit();
+        self.view_model.deinit();
         self.model.deinit();
         self.* = undefined;
     }
@@ -407,6 +412,10 @@ pub const MarkersView = struct {
             self.model.reset();
         }
         try self.rebuildRows();
+        self.view_model.clear();
+        for (self.model.resourceMarkers()) |group| {
+            for (group.markers.items) |marker| _ = try self.view_model.add(marker);
+        }
         if (self.view_mode == .table) try self.resetTable();
         self.restoreSelection(fingerprint);
         self.clampSelection();
