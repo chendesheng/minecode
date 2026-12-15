@@ -137,7 +137,7 @@ pub const AccessibleView = struct {
         self.editor_container = editor;
     }
 
-    fn render(self: *AccessibleView, parent: *ui.Node, grid: ?*ui.CellGrid, theme: ?*const theme_mod.ThemeColors) !void {
+    fn render(self: *AccessibleView, parent: *ui.Node, theme: ?*const theme_mod.ThemeColors) !void {
         if (parent.ownerDocument().cols < 3 or parent.ownerDocument().rows < 4) return;
         const width = @min(@as(usize, 80), parent.ownerDocument().cols - 2);
         const height = @min(@as(usize, 20), parent.ownerDocument().rows - 3);
@@ -163,7 +163,7 @@ pub const AccessibleView = struct {
         try self.buildCaptionDom(caption, width, fg);
         try self.view.mountInto(self.editor_container.?, x, y + 1, 0);
         try self.view.paint();
-        if (grid) |target| try parent.ownerDocument().defaultView().?.paintElementInto(container, target) else try parent.ownerDocument().defaultView().?.ensureLayout();
+        try parent.ownerDocument().defaultView().?.ensureLayout();
     }
 
     /// Builds the upstream caption row: the title, the close button and the
@@ -413,8 +413,8 @@ pub const AccessibleViewService = struct {
         self.theme = theme;
         if (self.current) |*view| view.view.setThemeColors(if (theme) |value| value.interface() else null);
     }
-    pub fn render(self: *AccessibleViewService, parent: *ui.Node, grid: ?*ui.CellGrid) !void {
-        if (self.current) |*view| try view.render(parent, grid, self.theme);
+    pub fn render(self: *AccessibleViewService, parent: *ui.Node) !void {
+        if (self.current) |*view| try view.render(parent, self.theme);
     }
     pub fn cursorCell(self: *AccessibleViewService) ?views.Cell {
         if (self.current) |*view| return view.cursorCell();

@@ -219,7 +219,7 @@ pub const OutputViewPane = struct {
         const active = self.service.active orelse return false;
         const content_y = content.y.snap();
         if (event.y <= content_y) return false;
-        const row = if (event.target == null) event.y - content_y - 1 else dom_list.getItemIndexFromEventTarget(event) orelse return false;
+        const row = if (event.target == null) event.y - content_y - 1 else dom_list.getRowIndexFromEventTarget(event) orelse return false;
         const line_number = self.visibleLineNumber(active.model.content, row) orelse return false;
         const target = linkTarget(line_number) orelse return false;
         if (self.host.open_path) |open| open(self.host.context, target);
@@ -275,7 +275,7 @@ pub const OutputViewPane = struct {
         self.host.changed(self.host.context);
     }
 
-    pub fn render(self: *OutputViewPane, grid: ?*ui.CellGrid, rect: ui.Rect, focused: bool, theme: ?*const ThemeColors) void {
+    pub fn render(self: *OutputViewPane, rect: ui.Rect, focused: bool, theme: ?*const ThemeColors) void {
         const x = rect.x.snap();
         const y = rect.y.snap();
         const width = rect.w.snap();
@@ -283,7 +283,7 @@ pub const OutputViewPane = struct {
         if (width == 0 or height == 0) return;
         const fg = if (theme) |p| p.colorOr("editor.foreground", .{ .r = 210, .g = 210, .b = 210 }) else ui.Color{ .r = 210, .g = 210, .b = 210 };
         const bg = if (theme) |p| p.colorOr("panel.background", .{ .r = 30, .g = 30, .b = 33 }) else ui.Color{ .r = 30, .g = 30, .b = 33 };
-        self.renderDom(grid, x, y, width, height, focused, fg, bg) catch |err|
+        self.renderDom(x, y, width, height, focused, fg, bg) catch |err|
             std.log.scoped(.output).warn("output view render failed: {s}", .{@errorName(err)});
     }
 
@@ -291,7 +291,6 @@ pub const OutputViewPane = struct {
     /// under the mounted view body.
     fn renderDom(
         self: *OutputViewPane,
-        grid: ?*ui.CellGrid,
         x: usize,
         y: usize,
         width: usize,
@@ -328,7 +327,6 @@ pub const OutputViewPane = struct {
                 .error_level = self.service.filter_error,
             },
         );
-        try self.body.paint(grid);
     }
 };
 

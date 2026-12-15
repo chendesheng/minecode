@@ -36,7 +36,7 @@ pub const Repl = struct {
         self.body.deinit();
     }
 
-    pub fn render(self: *Repl, grid: ?*ui.CellGrid, rect: ui.Rect, focused: bool, theme: ?*const ThemeColors) void {
+    pub fn render(self: *Repl, rect: ui.Rect, focused: bool, theme: ?*const ThemeColors) void {
         const x = rect.x.snap();
         const y = rect.y.snap();
         const width = rect.w.snap();
@@ -58,13 +58,12 @@ pub const Repl = struct {
             palette.icon(icon_presentation.codicon(codicons.Codicon.chevronRight, "▸"))
         else
             "▸";
-        self.renderDom(grid, x, y, width, height, focused, background, foreground, description, prompt) catch |err|
+        self.renderDom(x, y, width, height, focused, background, foreground, description, prompt) catch |err|
             std.log.scoped(.debug).warn("debug console render failed: {s}", .{@errorName(err)});
     }
 
     fn renderDom(
         self: *Repl,
-        grid: ?*ui.CellGrid,
         x: usize,
         y: usize,
         width: usize,
@@ -84,7 +83,6 @@ pub const Repl = struct {
         if (focused) {
             _ = try domText.append(doc, root, 3, row, width -| 3, placeholder_text, .{ .color = description, .dim = true });
         }
-        try self.body.paint(grid);
     }
 
     /// A focused read-only editor consumes text input without changing the
@@ -129,23 +127,23 @@ test "repl: no-session shell draws the prompt and focused placeholder" {
     defer repl.deinit();
     try repl.body.mount(root);
 
-    var grid = try ui.CellGrid.init(allocator, 60, 4);
-    defer grid.deinit();
-    repl.render(&grid, ui.Rect.fromFloats(0, 0, 60, 4), true, null);
+    repl.render(ui.Rect.fromFloats(0, 0, 60, 4), true, null);
+    try window.paintFrame();
 
-    const row = try grid.rowText(allocator, 3);
+    const row = try window.grid().rowText(allocator, 3);
     defer allocator.free(row);
     try std.testing.expect(std.mem.indexOf(u8, row, "▸") != null);
     try std.testing.expect(std.mem.indexOf(u8, row, placeholder_text) != null);
 
     // The empty tree region stays blank above the input row.
-    const first = try grid.rowText(allocator, 0);
+    const first = try window.grid().rowText(allocator, 0);
     defer allocator.free(first);
     try std.testing.expect(std.mem.trim(u8, first, " ").len == 0);
 
     // Without focus the upstream placeholder decoration is not shown.
-    repl.render(&grid, ui.Rect.fromFloats(0, 0, 60, 4), false, null);
-    const unfocused = try grid.rowText(allocator, 3);
+    repl.render(ui.Rect.fromFloats(0, 0, 60, 4), false, null);
+    try window.paintFrame();
+    const unfocused = try window.grid().rowText(allocator, 3);
     defer allocator.free(unfocused);
     try std.testing.expect(std.mem.indexOf(u8, unfocused, placeholder_text) == null);
     try std.testing.expect(std.mem.indexOf(u8, unfocused, "▸") != null);
