@@ -170,6 +170,7 @@ const Repl = @import("../vs/workbench/contrib/debug/browser/repl.zig").Repl;
 const OUTPUT_VIEW_ID = @import("../vs/workbench/services/output/common/output.zig").OUTPUT_VIEW_ID;
 const MarkersView = @import("../vs/workbench/contrib/markers/browser/markersView.zig").MarkersView;
 const markers_quickfix = @import("../vs/workbench/contrib/markers/browser/markersQuickFix.zig");
+const markers_view_state = @import("../vs/workbench/contrib/markers/browser/markersViewState.zig");
 const panel_part_mod = @import("../vs/workbench/browser/parts/panel/panelPart.zig");
 const PanelPart = panel_part_mod.PanelPart;
 const views_mod = @import("../vs/workbench/common/views.zig");
@@ -430,8 +431,7 @@ pub const TerminalWorkbench = struct {
     /// Branch-aware placeholder for the Source Control commit input.
     markers_status: ?*MarkersStatusBar = null,
     problems_view: ?MarkersView = null,
-    markers_memento_store: ?memento_mod.MementoStore = null,
-    markers_memento: ?memento_mod.Memento = null,
+    markers_view_state: markers_view_state.State,
     problems_quickfix: markers_quickfix.Controller,
     bulk_edit_preview: ?BulkEditPane = null,
     marker_listener: ?Emitter(MarkerChangeEvent).ListenerId = null,
@@ -657,8 +657,7 @@ pub const TerminalWorkbench = struct {
         self.list_search_label = null;
         self.markers_filter_label = null;
         self.problems_quickfix = .{ .allocator = allocator };
-        self.markers_memento_store = null;
-        self.markers_memento = null;
+        self.markers_view_state = .{ .allocator = allocator };
         self.sidebar_placeholder = null;
         self.panel_placeholder = null;
         self.allocator = allocator;
@@ -2174,15 +2173,7 @@ pub const TerminalWorkbench = struct {
         self.dialog_handler.destroy();
         self.dialog_service.deinit();
         self.problems_quickfix.deinit();
-        if (self.markers_memento) |*memento| {
-            self.saveMarkersViewState();
-            memento.deinit();
-            self.markers_memento = null;
-        }
-        if (self.markers_memento_store) |*store| {
-            store.deinit();
-            self.markers_memento_store = null;
-        }
+        self.markers_view_state.deinit();
         if (self.problems_view) |*view| {
             view.deinit();
             self.problems_view = null;
@@ -3332,9 +3323,13 @@ pub const TerminalWorkbench = struct {
             .show_quick_fixes = problemsShowQuickFixes,
         });
         try self.problems_view.?.attachList(&self.lists);
-        try self.ensureMarkersMemento();
-        self.restoreMarkersFilterState();
-        self.problems_view.?.setViewMode(self.savedMarkersViewMode() orelse self.markersViewModeFromConfiguration());
+        self.markers_view_state.configuration = self.configuration_api;
+        self.markers_view_state.storage = self.notification_storage;
+        self.markers_view_state.view = &self.problems_view.?;
+        errdefer self.markers_view_state.view = null;
+        try self.markers_view_state.ensureMemento();
+        self.markers_view_state.restoreFilterState();
+        self.problems_view.?.setViewMode(self.markers_view_state.savedViewMode() orelse self.markers_view_state.viewModeFromConfiguration());
     }
 
     fn quickFixServices(self: *TerminalWorkbench) markers_quickfix.Services {
@@ -3350,95 +3345,6 @@ pub const TerminalWorkbench = struct {
     fn requestProblemsQuickFixes(self: *TerminalWorkbench) void {
         self.problems_quickfix.services = self.quickFixServices();
         self.problems_quickfix.requestSelection();
-    }
-
-    fn markersViewModeFromConfiguration(self: *const TerminalWorkbench) markers_common.MarkersViewMode {
-        const value = self.configuration_api.getString(markers_common.MARKERS_VIEW_MODE_SETTING) orelse return .tree;
-        return markers_common.parseViewMode(value) orelse .tree;
-    }
-
-    fn ensureMarkersMemento(self: *TerminalWorkbench) !void {
-        if (self.markers_memento != null) return;
-        self.markers_memento_store = memento_mod.MementoStore.init(self.allocator);
-        errdefer {
-            self.markers_memento_store.?.deinit();
-            self.markers_memento_store = null;
-        }
-        self.markers_memento = try memento_mod.Memento.init(
-            self.allocator,
-            markers_common.Markers.MARKERS_VIEW_STORAGE_ID,
-            self.notification_storage,
-            &self.markers_memento_store.?,
-        );
-    }
-
-    fn savedMarkersViewMode(self: *TerminalWorkbench) ?markers_common.MarkersViewMode {
-        const memento = &(self.markers_memento orelse return null);
-        const scoped = memento.getMemento(.workspace, .machine) catch return null;
-        const value = scoped.get("viewMode") orelse return null;
-        return switch (value) {
-            .string => |text| markers_common.parseViewMode(text),
-            else => null,
-        };
-    }
-
-    fn saveMarkersViewMode(self: *TerminalWorkbench, mode: markers_common.MarkersViewMode) void {
-        _ = mode;
-        self.saveMarkersViewState();
-    }
-
-    fn restoreMarkersFilterState(self: *TerminalWorkbench) void {
-        const memento = &(self.markers_memento orelse return);
-        const scoped = memento.getMemento(.workspace, .machine) catch return;
-        const view = &(self.problems_view orelse return);
-        if (scoped.get("filter")) |value| {
-            if (value == .string) view.setFilter(value.string) catch {};
-        }
-        var show_errors = true;
-        var show_warnings = true;
-        var show_infos = true;
-        var active_file = false;
-        var use_files_exclude = false;
-        if (scoped.get("showErrors")) |value| if (value == .bool) {
-            show_errors = value.bool;
-        };
-        if (scoped.get("showWarnings")) |value| if (value == .bool) {
-            show_warnings = value.bool;
-        };
-        if (scoped.get("showInfos")) |value| if (value == .bool) {
-            show_infos = value.bool;
-        };
-        if (scoped.get("activeFile")) |value| if (value == .bool) {
-            active_file = value.bool;
-        };
-        if (scoped.get("useFilesExclude")) |value| if (value == .bool) {
-            use_files_exclude = value.bool;
-        };
-        view.setSeverityFilters(show_errors, show_warnings, show_infos) catch {};
-        view.setExcludedFilesFilter(use_files_exclude) catch {};
-        view.setActiveFileFilter(active_file) catch {};
-        if (scoped.get("filterHistory")) |value| if (value == .array) {
-            for (value.array.items) |item| if (item == .string) {
-                view.addFilterHistory(item.string) catch {};
-            };
-        };
-    }
-
-    fn saveMarkersViewState(self: *TerminalWorkbench) void {
-        const memento = &(self.markers_memento orelse return);
-        const scoped = memento.getMemento(.workspace, .machine) catch return;
-        const view = &(self.problems_view orelse return);
-        scoped.put("viewMode", .{ .string = @tagName(view.view_mode) }) catch return;
-        scoped.put("filter", .{ .string = view.filter_text }) catch return;
-        scoped.put("showErrors", .{ .bool = view.show_errors }) catch return;
-        scoped.put("showWarnings", .{ .bool = view.show_warnings }) catch return;
-        scoped.put("showInfos", .{ .bool = view.show_infos }) catch return;
-        scoped.put("activeFile", .{ .bool = view.active_file }) catch return;
-        scoped.put("useFilesExclude", .{ .bool = view.excluded_files }) catch return;
-        var history = std.json.Array.init(scoped.arena.allocator());
-        for (view.filter_history.items) |item| history.append(.{ .string = item }) catch return;
-        scoped.put("filterHistory", .{ .array = history }) catch return;
-        memento.saveMemento() catch {};
     }
 
     /// Upstream `workbench.actions.view.problems`: open the Problems container
@@ -6959,7 +6865,7 @@ fn problemsSelectionChanged(context: *anyopaque) void {
 
 fn problemsViewModeChanged(context: *anyopaque, mode: markers_common.MarkersViewMode) void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    self.saveMarkersViewMode(mode);
+    self.markers_view_state.saveViewMode(mode);
 }
 
 fn problemsFocusEditor(context: *anyopaque) void {

@@ -323,7 +323,9 @@ completion state moved from `TerminalWorkbench` to the markers-owned
 `markersQuickFix.Controller` in
 `src/vs/workbench/contrib/markers/browser/markersQuickFix.zig`. The window now
 supplies only the narrow service bundle and view pointer; marker view
-selection drives the controller directly.
+selection drives the controller directly. Problems view persistence (memento
+store, view mode, filter state and filter history) moved to
+`markersViewState.State` in the same owner directory.
 
 ### Phase 5 — Remove centralized frame preparation
 
