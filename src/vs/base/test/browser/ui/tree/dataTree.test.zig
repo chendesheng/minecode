@@ -1,15 +1,15 @@
-// Port of the synchronous input/children and implicit view-state reset cases
-// of `src/vs/base/test/browser/ui/tree/dataTree.test.ts`.
+// Port of `src/vs/base/test/browser/ui/tree/dataTree.test.ts`.
 //
-// Terminal adaptation: DataTree does not expose collapse/selection/view-state
-// wrappers yet, so the view-state case drives the same ObjectTreeModel and
-// AbstractTree through the DataTree's public tree field.
+// Terminal adaptation: AbstractTree stores a single focus row and a single
+// selection row (upstream stores sets), so the view-state assertions compare
+// one-element slices.
 
 const std = @import("std");
 const testing = std.testing;
 const ui = @import("ui");
 const list = @import("../../../../browser/ui/list/list.zig");
 const data_tree = @import("../../../../browser/ui/tree/dataTree.zig");
+const tree_mod = @import("../../../../browser/ui/tree/tree.zig");
 
 const TestNode = struct {
     label: u8,
@@ -24,6 +24,10 @@ fn getChildren(_: *anyopaque, element: *const TestNode) []const *const TestNode 
 
 fn hasChildren(_: *anyopaque, element: *const TestNode) bool {
     return element.children.len > 0;
+}
+
+fn identityGetId(_: *anyopaque, element: *const TestNode) []const u8 {
+    return @as(*const [1]u8, @ptrCast(&element.label));
 }
 
 var renderer_context: u8 = 0;
@@ -63,6 +67,14 @@ fn renderedLabels(tree: *Data, buffer: []u8) []const u8 {
         len += 1;
     }
     return buffer[0..len];
+}
+
+fn expectNavigation(tree: *Data, expected: []const *const TestNode) !void {
+    var navigator = tree.navigate(null);
+    for (expected) |element| {
+        try testing.expectEqual(element, navigator.next() orelse return error.TestUnexpectedResult);
+    }
+    try testing.expect(navigator.next() == null);
 }
 
 test "DataTree: setInput resolves children" {
@@ -131,21 +143,67 @@ test "DataTree: view state is lost implicitly" {
         .has_children = hasChildren,
     }, false, .{});
     defer tree.deinit();
+    tree.identity_provider = .{ .context = &context, .get_id = identityGetId };
 
     try tree.setInput(&root);
-    var buffer: [16]u8 = undefined;
-    try testing.expectEqualStrings("0ABC12", renderedLabels(tree, &buffer));
+    try expectNavigation(tree, &.{ &zero, &ten, &eleven, &twelve, &one, &two });
 
-    _ = try tree.tree.setCollapsed(&zero, true, false);
-    try testing.expectEqualStrings("012", renderedLabels(tree, &buffer));
+    _ = try tree.collapse(&zero, false);
+    try expectNavigation(tree, &.{ &zero, &one, &two });
 
-    const b_node = try tree.tree.model.getNode(&one);
-    tree.tree.view.setSelectionNode(b_node);
-    tree.tree.view.setFocus(true);
+    tree.setSelection(&.{&one});
+    tree.setFocusElements(&.{&two});
 
     try tree.setInput(&empty);
     try tree.setInput(&root);
-    try testing.expectEqualStrings("0ABC12", renderedLabels(tree, &buffer));
+    try expectNavigation(tree, &.{ &zero, &ten, &eleven, &twelve, &one, &two });
 
-    try testing.expect(tree.tree.view.selection() == null);
+    try testing.expectEqual(@as(usize, 0), tree.getSelection().len);
+    try testing.expectEqual(@as(usize, 0), tree.getFocus().len);
+}
+
+test "DataTree: view state can be preserved" {
+    const allocator = testing.allocator;
+    var ten = TestNode{ .label = 'A' };
+    var eleven = TestNode{ .label = 'B' };
+    var twelve = TestNode{ .label = 'C' };
+    var zero_children = [_]*const TestNode{ &ten, &eleven, &twelve };
+    var zero = TestNode{ .label = '0', .children = &zero_children };
+    var one = TestNode{ .label = '1' };
+    var two = TestNode{ .label = '2' };
+    var root_children = [_]*const TestNode{ &zero, &one, &two };
+    var root = TestNode{ .label = 'r', .children = &root_children };
+    var empty = TestNode{ .label = 'e' };
+
+    var context: u8 = 0;
+    const tree = try Data.init(allocator, "test", .{
+        .context = &context,
+        .get_children = getChildren,
+        .has_children = hasChildren,
+    }, false, .{});
+    defer tree.deinit();
+    tree.identity_provider = .{ .context = &context, .get_id = identityGetId };
+
+    try tree.setInput(&root);
+    try expectNavigation(tree, &.{ &zero, &ten, &eleven, &twelve, &one, &two });
+
+    _ = try tree.collapse(&zero, false);
+    try expectNavigation(tree, &.{ &zero, &one, &two });
+
+    tree.setSelection(&.{&one});
+    tree.setFocusElements(&.{&two});
+
+    var view_state = try tree.getViewState();
+    defer view_state.deinit();
+
+    try tree.setInput(&empty);
+    try tree.setInputWithViewState(&root, &view_state);
+    try expectNavigation(tree, &.{ &zero, &one, &two });
+
+    const selection = tree.getSelection();
+    try testing.expectEqual(@as(usize, 1), selection.len);
+    try testing.expectEqual(&one, selection[0]);
+    const focus = tree.getFocus();
+    try testing.expectEqual(@as(usize, 1), focus.len);
+    try testing.expectEqual(&two, focus[0]);
 }
