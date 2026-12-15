@@ -116,6 +116,9 @@ pub const MarkersView = struct {
     table: ?*table_mod.MarkersTable = null,
     table_dirty: bool = true,
     filter_text: []u8 = &.{},
+    show_errors: bool = true,
+    show_warnings: bool = true,
+    show_infos: bool = true,
 
     pub fn setIconPresenter(self: *MarkersView, icons: ?icon_presentation.IIconPresenter) void {
         self.icons = icons;
@@ -199,7 +202,7 @@ pub const MarkersView = struct {
             self.table = try table_mod.MarkersTable.init(self.allocator, .{ .view_model = &self.view_model });
             self.table_dirty = true;
         }
-        var options = try filter_mod.FilterOptions.init(self.allocator, self.filter_text, true, true, true);
+        var options = try filter_mod.FilterOptions.init(self.allocator, self.filter_text, self.show_warnings, self.show_errors, self.show_infos);
         defer options.deinit();
         try self.table.?.reset(&options, self.model.resourceMarkers());
         self.table_dirty = false;
@@ -223,6 +226,24 @@ pub const MarkersView = struct {
         const copy = try self.allocator.dupe(u8, filter_text);
         if (self.filter_text.len > 0) self.allocator.free(self.filter_text);
         self.filter_text = copy;
+        if (self.view_mode == .table) {
+            var fingerprint = self.captureSelection();
+            defer if (fingerprint) |*value| value.deinit(self.allocator);
+            try self.resetTable();
+            self.restoreSelection(fingerprint);
+            self.clampSelection();
+            self.focus_index = if (self.selection_active and self.activeMarkerCount() > 0) self.selection else null;
+            self.scroll = 0;
+            self.syncTableSelection();
+        }
+        self.notifyChanged();
+    }
+
+    pub fn setSeverityFilters(self: *MarkersView, show_errors: bool, show_warnings: bool, show_infos: bool) !void {
+        if (self.show_errors == show_errors and self.show_warnings == show_warnings and self.show_infos == show_infos) return;
+        self.show_errors = show_errors;
+        self.show_warnings = show_warnings;
+        self.show_infos = show_infos;
         if (self.view_mode == .table) {
             var fingerprint = self.captureSelection();
             defer if (fingerprint) |*value| value.deinit(self.allocator);

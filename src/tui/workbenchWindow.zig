@@ -2173,7 +2173,7 @@ pub const TerminalWorkbench = struct {
         self.dialog_handler.destroy();
         self.dialog_service.deinit();
         if (self.markers_memento) |*memento| {
-            memento.saveMemento() catch {};
+            self.saveMarkersViewState();
             memento.deinit();
             self.markers_memento = null;
         }
@@ -3327,6 +3327,7 @@ pub const TerminalWorkbench = struct {
         });
         try self.problems_view.?.attachList(&self.lists);
         try self.ensureMarkersMemento();
+        self.restoreMarkersFilterState();
         self.problems_view.?.setViewMode(self.savedMarkersViewMode() orelse self.markersViewModeFromConfiguration());
     }
 
@@ -3361,9 +3362,41 @@ pub const TerminalWorkbench = struct {
     }
 
     fn saveMarkersViewMode(self: *TerminalWorkbench, mode: markers_common.MarkersViewMode) void {
+        _ = mode;
+        self.saveMarkersViewState();
+    }
+
+    fn restoreMarkersFilterState(self: *TerminalWorkbench) void {
         const memento = &(self.markers_memento orelse return);
         const scoped = memento.getMemento(.workspace, .machine) catch return;
-        scoped.put("viewMode", .{ .string = @tagName(mode) }) catch return;
+        const view = &(self.problems_view orelse return);
+        if (scoped.get("filter")) |value| {
+            if (value == .string) view.setFilter(value.string) catch {};
+        }
+        var show_errors = true;
+        var show_warnings = true;
+        var show_infos = true;
+        if (scoped.get("showErrors")) |value| if (value == .bool) {
+            show_errors = value.bool;
+        };
+        if (scoped.get("showWarnings")) |value| if (value == .bool) {
+            show_warnings = value.bool;
+        };
+        if (scoped.get("showInfos")) |value| if (value == .bool) {
+            show_infos = value.bool;
+        };
+        view.setSeverityFilters(show_errors, show_warnings, show_infos) catch {};
+    }
+
+    fn saveMarkersViewState(self: *TerminalWorkbench) void {
+        const memento = &(self.markers_memento orelse return);
+        const scoped = memento.getMemento(.workspace, .machine) catch return;
+        const view = &(self.problems_view orelse return);
+        scoped.put("viewMode", .{ .string = @tagName(view.view_mode) }) catch return;
+        scoped.put("filter", .{ .string = view.filter_text }) catch return;
+        scoped.put("showErrors", .{ .bool = view.show_errors }) catch return;
+        scoped.put("showWarnings", .{ .bool = view.show_warnings }) catch return;
+        scoped.put("showInfos", .{ .bool = view.show_infos }) catch return;
         memento.saveMemento() catch {};
     }
 

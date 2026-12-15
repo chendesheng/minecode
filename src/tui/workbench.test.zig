@@ -3100,6 +3100,40 @@ test "Workbench: Problems table mode renders rows and follows filter and tree sw
     try std.testing.expectEqualStrings("boom", view.table.?.items[0].marker.message);
 }
 
+test "Workbench: Problems view mode persists across a fresh window reload" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const workspace_path = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}/workspace.vscdb", .{tmp.sub_path});
+    defer allocator.free(workspace_path);
+    const options: shell.IWorkbenchOptions = .{ .workspace_storage_path = workspace_path };
+    {
+        const window = try TestWindow.initWithOptions(allocator, io, &.{}, 90, 16, options, null);
+        defer window.deinit();
+        const wb = window.workbench;
+        try wb.showProblems();
+        try std.testing.expectEqual(markers_common.MarkersViewMode.tree, wb.problems_view.?.view_mode);
+        try wb.commands.execute(markers_common.Markers.MARKERS_VIEW_AS_TABLE_ACTION_ID);
+        try std.testing.expectEqual(markers_common.MarkersViewMode.table, wb.problems_view.?.view_mode);
+        try wb.problems_view.?.setFilter("boom");
+        try wb.problems_view.?.setSeverityFilters(false, true, false);
+    }
+    {
+        const window = try TestWindow.initWithOptions(allocator, io, &.{}, 90, 16, options, null);
+        defer window.deinit();
+        const wb = window.workbench;
+        try wb.showProblems();
+        try std.testing.expectEqual(markers_common.MarkersViewMode.table, wb.problems_view.?.view_mode);
+        try std.testing.expectEqualStrings("boom", wb.problems_view.?.filter_text);
+        try std.testing.expect(!wb.problems_view.?.show_errors);
+        try std.testing.expect(wb.problems_view.?.show_warnings);
+        try std.testing.expect(!wb.problems_view.?.show_infos);
+        const keys = (try wb.ensureContextKeys()).interface();
+        try std.testing.expectEqualStrings("table", keys.getContextKeyValue("problemsViewMode").string);
+    }
+}
+
 test "Workbench: Output mounted link click opens its file and wheel scrolls once" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

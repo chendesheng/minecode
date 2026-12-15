@@ -164,16 +164,22 @@ pub const Memento = struct {
         errdefer self.allocator.destroy(scoped);
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         errdefer arena.deinit();
+        const scoped_id = try self.allocator.dupe(u8, self.id);
+        errdefer self.allocator.free(scoped_id);
+        // Load before copying the arena into `scoped`: ArenaAllocator's
+        // allocator captures the address of the local `arena`, so allocations
+        // made after copying its state would not be owned by `scoped.arena`
+        // and would leak when the memento is torn down.
+        const object = try loadObject(arena.allocator(), self.storage, self.id, scope);
         scoped.* = .{
             .allocator = self.allocator,
             .arena = arena,
-            .id = try self.allocator.dupe(u8, self.id),
+            .id = scoped_id,
             .scope = scope,
             .target = target,
-            .object = try loadObject(arena.allocator(), self.storage, self.id, scope),
+            .object = object,
             .storage = self.storage,
         };
-        errdefer self.allocator.free(scoped.id);
         try map.put(try self.allocator.dupe(u8, self.id), scoped);
         return scoped;
     }
