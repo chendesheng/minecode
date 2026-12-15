@@ -33,6 +33,17 @@ pub const MouseEventFactory = struct {
 const std = @import("std");
 const css = @import("sash_css.zig");
 
+/// Port of `IBoundarySashes` from `src/vs/base/browser/ui/sash/sash.ts`.
+/// Browser boundary sashes are `Sash` objects; terminal sashes are grid layout
+/// nodes, carried here opaquely. The editor lifecycle forwards and caches this
+/// record and does not inspect its members.
+pub const IBoundarySashes = struct {
+    top: ?*anyopaque = null,
+    right: ?*anyopaque = null,
+    bottom: ?*anyopaque = null,
+    left: ?*anyopaque = null,
+};
+
 /// Port of `SashState` from `src/vs/base/browser/ui/sash/sash.ts`.
 pub const SashState = enum {
     /// Disable any UI interaction.

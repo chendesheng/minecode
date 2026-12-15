@@ -41,6 +41,7 @@ const editor_mod = @import("../../../common/editor.zig");
 const dialogs = @import("../../../../platform/dialogs/common/dialogs.zig");
 const file_dialogs = @import("../../../services/dialogs/browser/abstractFileDialogService.zig");
 const css = @import("../../workbenchCss.zig");
+const sash = @import("../../../../base/browser/ui/sash/sash.zig");
 
 const EditorInput = editor_input.EditorInput;
 const EditorsOrder = editor_mod.EditorsOrder;
@@ -78,6 +79,9 @@ pub fn EditorGroupView(comptime View: type) type {
         breadcrumbs_suppressed: bool = false,
         /// `workbench.editor.showTabs`: none/single can hide the title row.
         tabs_visible: bool = true,
+        /// Whether this group's part is shown. A hidden group hides its active
+        /// editor pane (`IEditorGroupsView.onDidVisibilityChange`).
+        visible: bool = true,
         pane_registry: ?*@import("editorPaneRegistry.zig").Registry = null,
         panes: editorPanes.EditorPanes(View) = .{},
         dom: ?GroupDom = null,
@@ -247,6 +251,19 @@ pub fn EditorGroupView(comptime View: type) type {
                 .width = .{ .percent = 100 },
                 .height = .{ .cells = @floatCast(@max(0, self.rect.floatH() - chrome)) },
             });
+        }
+
+        /// Upstream `onDidVisibilityChange`: forward group visibility to the
+        /// editor panes so the active pane's `setEditorVisible` hook runs.
+        pub fn setVisible(self: *Self, visible: bool) void {
+            if (self.visible == visible) return;
+            self.visible = visible;
+            self.panes.setVisible(visible);
+        }
+
+        /// Upstream `EditorGroupView.setBoundarySashes`.
+        pub fn setBoundarySashes(self: *Self, sashes: sash.IBoundarySashes) void {
+            self.panes.setBoundarySashes(sashes);
         }
 
         /// Layout and mount the active editor pane into its group container.
@@ -889,6 +906,7 @@ pub fn EditorGroupView(comptime View: type) type {
                 if (@hasDecl(@typeInfo(View).pointer.child, "ensureControllers")) tab.ensureControllers() catch {};
             };
             self.panes.setActive(pane);
+            if (pane != previous and !self.visible) self.panes.setVisible(false);
             if (pane != previous) {
                 if (comptime @hasField(@typeInfo(View).pointer.child, "diff")) {
                     if (pane) |tab| {
@@ -1084,6 +1102,8 @@ const TestTab = struct {
     focuses: usize = 0,
     width: usize = 0,
     height: usize = 0,
+    visible: bool = false,
+    boundary_sashes: ?sash.IBoundarySashes = null,
 
     pub fn editorInput(self: *TestTab) *EditorInput {
         return &self.input.base;
@@ -1097,6 +1117,14 @@ const TestTab = struct {
 
     pub fn focusEditor(self: *TestTab) void {
         self.focuses += 1;
+    }
+
+    pub fn setVisible(self: *TestTab, visible: bool) void {
+        self.visible = visible;
+    }
+
+    pub fn setBoundarySashes(self: *TestTab, sashes: sash.IBoundarySashes) void {
+        self.boundary_sashes = sashes;
     }
 
     pub fn deinit(self: *TestTab) void {
@@ -1251,4 +1279,40 @@ test "EditorGroupView: focus forwards to the active pane and fires onDidFocus" {
     }.cb);
     empty.focus();
     try std.testing.expectEqual(@as(usize, 1), empty_focused);
+}
+
+test "EditorGroupView: visibility and boundary sashes reach the active pane" {
+    const allocator = std.testing.allocator;
+    const service = try testGroup(allocator);
+    const group = service.activeGroup();
+    const first = try TestInput.create(allocator, "first");
+    defer first.deinit();
+    const second = try TestInput.create(allocator, "second");
+    defer second.deinit();
+    defer service.deinit();
+
+    var first_tab = TestTab{ .input = first };
+    var second_tab = TestTab{ .input = second };
+    const View = EditorGroupView(*TestTab);
+    var view = View.init(allocator, group);
+    defer view.deinit();
+
+    _ = try group.model.openEditor(&first.base, .{ .pinned = true, .active = true });
+    try view.addTab(&first_tab);
+    try std.testing.expect(first_tab.visible);
+    _ = try group.model.openEditor(&second.base, .{ .pinned = true, .active = false });
+    try view.addTab(&second_tab);
+    try std.testing.expect(!second_tab.visible);
+
+    view.setVisible(false);
+    try std.testing.expect(!first_tab.visible);
+    // Activating a pane while the group is hidden must not show it.
+    try view.activateTab(&second_tab);
+    try std.testing.expect(!second_tab.visible);
+    view.setVisible(true);
+    try std.testing.expect(second_tab.visible);
+
+    var marker: u8 = 0;
+    view.setBoundarySashes(.{ .top = &marker });
+    try std.testing.expectEqual(@intFromPtr(&marker), @intFromPtr(second_tab.boundary_sashes.?.top.?));
 }

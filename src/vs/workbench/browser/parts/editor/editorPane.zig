@@ -72,6 +72,7 @@ const time_compat = @import("../../../../base/common/timeCompat.zig");
 const theme_colors_mod = @import("../../themeColors.zig");
 const languages = @import("../../../../editor/common/languages.zig");
 const groups = @import("../../../services/editor/common/editorGroupsService.zig");
+const sash = @import("../../../../base/browser/ui/sash/sash.zig");
 pub const TextEditorHeader = struct {
     context: *anyopaque,
     rows: *const fn (*anyopaque) usize,
@@ -246,6 +247,12 @@ pub const Tab = struct {
     pane_id: ?[]const u8 = null,
     /// The group-model input (a `FileEditorInput` or a `DiffEditorInput`).
     input: *EditorInput,
+    /// Upstream `EditorPane.options`: the options of the active input.
+    options: ?editor_common.EditorOptions = null,
+    /// Upstream `Composite.isVisible`. A pane starts hidden like a composite.
+    visible: bool = false,
+    /// Upstream `EditorPane` boundary-sash hook payload, last set by the group.
+    boundary_sashes: ?sash.IBoundarySashes = null,
     controllers: ?*Controllers = null,
     original_controllers: ?*Controllers = null,
     sticky_menu_services: ?StickyMenuServices = null,
@@ -913,6 +920,7 @@ pub const Tab = struct {
             .on_did_change_control = &self.on_did_change_control.?,
             .context = self,
             .input = self.input,
+            .options = self.options,
             .id = self.pane_id orelse self.input.editor_id orelse self.input.type_id,
             .multi_diff_file_list_host = if (self.multi_diff) |multi| multi.file_list else null,
             .get_control_fn = struct {
@@ -932,6 +940,31 @@ pub const Tab = struct {
 
     pub fn editorInput(self: *Tab) *EditorInput {
         return self.input;
+    }
+
+    /// Upstream `EditorPane.setOptions`.
+    pub fn setOptions(self: *Tab, options: ?editor_common.EditorOptions) void {
+        self.options = options;
+    }
+
+    /// Upstream `EditorPane.setVisible`: store the composite visibility and
+    /// call the `setEditorVisible` hook.
+    pub fn setVisible(self: *Tab, visible: bool) void {
+        self.visible = visible;
+        self.setEditorVisible(visible);
+    }
+
+    /// Upstream `EditorPane.setEditorVisible`. The terminal `Tab` is the
+    /// shared pane implementation, so concrete controls do not subclass it;
+    /// focus state is propagated separately by the active group.
+    fn setEditorVisible(self: *Tab, visible: bool) void {
+        _ = self;
+        _ = visible;
+    }
+
+    /// Upstream `EditorPane.setBoundarySashes`.
+    pub fn setBoundarySashes(self: *Tab, sashes: sash.IBoundarySashes) void {
+        self.boundary_sashes = sashes;
     }
 
     /// Lays the editor view out in the group pane. The height is the editor
@@ -1146,6 +1179,12 @@ pub const Tab = struct {
     }
 
     pub fn deinit(self: *Tab) void {
+        // Upstream `EditorPane.dispose` clears the options (and input) before
+        // disposing the composite. The tab's input pointer must stay valid for
+        // onWillDispose consumers, but the lifecycle fields clear first.
+        self.options = null;
+        self.boundary_sashes = null;
+        self.visible = false;
         // Disposable.onWillDispose: detach consumers while the code editor's
         // event handlers and its model still exist.
         if (self.on_will_dispose) |*event| {
@@ -1337,3 +1376,72 @@ pub const MultiDiffBindingServices = struct {
         self.allocator.destroy(self);
     }
 };
+
+test "Tab: options, visibility and boundary sashes clear on dispose" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var input = EditorInput.init(allocator, "test.editorPaneLifecycle");
+    defer input.deinit();
+    var marker: u8 = 0;
+    const Pane = struct {
+        fn paint(_: *anyopaque, _: usize, _: usize, _: usize, _: usize) anyerror!void {}
+        fn pointer(_: *anyopaque, _: usize, _: usize) anyerror!ui.Pointer {
+            return .default;
+        }
+        fn theme(_: *anyopaque, _: ?*const @import("../../themeColors.zig").ThemeColors) void {}
+        fn destroy(_: *anyopaque) void {}
+        fn key(_: *anyopaque, _: *const ui.KeyEvent) anyerror!bool {
+            return false;
+        }
+        fn mouse(_: *anyopaque, _: *const ui.MouseEvent) anyerror!bool {
+            return false;
+        }
+    };
+    const tab = try Tab.initRegisteredPane(@import("../../../../editor/standalone/browser/terminalEditorView.zig").View.createHandle, allocator, io, &input, 20, 5, "test-lifecycle", false, .{
+        .context = &marker,
+        .paint = Pane.paint,
+        .pointer = Pane.pointer,
+        .theme = Pane.theme,
+        .destroy = Pane.destroy,
+        .key = Pane.key,
+        .mouse = Pane.mouse,
+    });
+    try std.testing.expect(!tab.visible);
+    try std.testing.expect(tab.options == null);
+
+    tab.setOptions(.{
+        .pinned = true,
+        .selection = @import("../../../../editor/common/core/selection.zig").Selection.init(1, 2, 1, 4),
+    });
+    try std.testing.expect(tab.options.?.pinned.?);
+    try std.testing.expect(tab.interface().options != null);
+
+    tab.setVisible(true);
+    try std.testing.expect(tab.visible);
+    tab.setVisible(false);
+    try std.testing.expect(!tab.visible);
+    tab.setVisible(true);
+
+    tab.setBoundarySashes(.{ .top = &marker });
+    try std.testing.expectEqual(@intFromPtr(&marker), @intFromPtr(tab.boundary_sashes.?.top.?));
+
+    const Observer = struct {
+        tab: *Tab,
+        options_cleared: bool = false,
+        visibility_cleared: bool = false,
+        sashes_cleared: bool = false,
+
+        fn onWillDispose(_: void, self: *@This()) !void {
+            self.options_cleared = self.tab.options == null;
+            self.visibility_cleared = !self.tab.visible;
+            self.sashes_cleared = self.tab.boundary_sashes == null;
+        }
+    };
+    var observer = Observer{ .tab = tab };
+    _ = try tab.listenWillDispose(&observer, Observer.onWillDispose);
+
+    tab.deinit();
+    try std.testing.expect(observer.options_cleared);
+    try std.testing.expect(observer.visibility_cleared);
+    try std.testing.expect(observer.sashes_cleared);
+}

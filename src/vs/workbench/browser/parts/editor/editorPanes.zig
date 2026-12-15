@@ -19,6 +19,7 @@
 const std = @import("std");
 const editor_input = @import("../../../common/editor/editorInput.zig");
 const EditorInput = editor_input.EditorInput;
+const sash = @import("../../../../base/browser/ui/sash/sash.zig");
 
 /// Mirrors upstream `Dimension` for pane layout.
 pub const Dimension = struct {
@@ -43,19 +44,31 @@ pub fn EditorPanes(comptime Pane: type) type {
 
         active: ?Pane = null,
         page_position: ?Dimension = null,
+        /// Upstream `EditorPanes.boundarySashes`, replayed when a pane shows.
+        boundary_sashes: ?sash.IBoundarySashes = null,
 
         // doHideActiveEditorPane clears focus while the active element is
         // still attached. The retained terminal pane keeps its document.
         pub fn hideActiveEditorPane(self: *Self) void {
             if (self.active) |previous| {
                 if (@hasDecl(@typeInfo(Pane).pointer.child, "setEditorFocused")) previous.setEditorFocused(false);
+                if (@hasDecl(@typeInfo(Pane).pointer.child, "setVisible")) previous.setVisible(false);
             }
             self.clearActive();
         }
 
         pub fn setActive(self: *Self, pane: ?Pane) void {
+            const changed = self.active != pane;
             self.active = pane;
-            if (pane) |value| self.layoutPane(value);
+            if (pane) |value| {
+                // `EditorPanes.doShowEditorPane`: make the pane visible before
+                // layout, then apply the cached boundary sashes afterwards.
+                if (changed and @hasDecl(@typeInfo(Pane).pointer.child, "setVisible")) value.setVisible(true);
+                self.layoutPane(value);
+                if (changed) if (self.boundary_sashes) |sashes| {
+                    if (@hasDecl(@typeInfo(Pane).pointer.child, "setBoundarySashes")) value.setBoundarySashes(sashes);
+                };
+            }
         }
 
         pub fn activePane(self: *const Self) ?Pane {
@@ -77,7 +90,20 @@ pub fn EditorPanes(comptime Pane: type) type {
         /// `closeEditor(editor)`: drop the active pane when its input closes.
         pub fn closeEditor(self: *Self, input: *EditorInput) void {
             const pane = self.active orelse return;
-            if (pane.editorInput() == input) self.active = null;
+            if (pane.editorInput() == input) self.hideActiveEditorPane();
+        }
+
+        /// Upstream `EditorPanes.setVisible`: forward the group's visibility to
+        /// the active editor pane.
+        pub fn setVisible(self: *Self, visible: bool) void {
+            if (self.active) |pane| if (@hasDecl(@typeInfo(Pane).pointer.child, "setVisible")) pane.setVisible(visible);
+        }
+
+        /// Upstream `EditorPanes.setBoundarySashes`: remember the sashes for
+        /// panes shown later and forward them to the current active pane.
+        pub fn setBoundarySashes(self: *Self, sashes: sash.IBoundarySashes) void {
+            self.boundary_sashes = sashes;
+            if (self.active) |pane| if (@hasDecl(@typeInfo(Pane).pointer.child, "setBoundarySashes")) pane.setBoundarySashes(sashes);
         }
 
         /// Upstream's `minimumWidth` falls back to the default when there is no
@@ -131,6 +157,10 @@ const TestPane = struct {
     layouts: usize = 0,
     width: usize = 0,
     height: usize = 0,
+    visible: bool = false,
+    visible_updates: usize = 0,
+    boundary_sashes: ?sash.IBoundarySashes = null,
+    boundary_updates: usize = 0,
 
     pub fn editorInput(self: *TestPane) *EditorInput {
         return self.input;
@@ -140,6 +170,16 @@ const TestPane = struct {
         self.layouts += 1;
         self.width = width;
         self.height = height;
+    }
+
+    pub fn setVisible(self: *TestPane, visible: bool) void {
+        self.visible = visible;
+        self.visible_updates += 1;
+    }
+
+    pub fn setBoundarySashes(self: *TestPane, sashes: sash.IBoundarySashes) void {
+        self.boundary_sashes = sashes;
+        self.boundary_updates += 1;
     }
 };
 
@@ -155,6 +195,7 @@ test "EditorPanes: activation lays out the pane at the last page position" {
 
     panes.setActive(&pane);
     try std.testing.expectEqual(&pane, panes.activePane().?);
+    try std.testing.expect(pane.visible);
     try std.testing.expectEqual(@as(usize, 1), pane.layouts);
     try std.testing.expectEqual(@as(usize, 40), pane.width);
     try std.testing.expectEqual(@as(usize, 9), pane.height);
@@ -180,6 +221,7 @@ test "EditorPanes: closeEditor clears only the matching active pane" {
 
     panes.closeEditor(&first.base);
     try std.testing.expect(panes.activePane() == null);
+    try std.testing.expect(!pane.visible);
 }
 
 test "EditorPanes: size constraints fall back to upstream defaults" {
@@ -188,4 +230,51 @@ test "EditorPanes: size constraints fall back to upstream defaults" {
     try std.testing.expectEqual(@as(usize, 70), panes.minimumHeight());
     try std.testing.expectEqual(std.math.maxInt(usize), panes.maximumWidth());
     try std.testing.expectEqual(std.math.maxInt(usize), panes.maximumHeight());
+}
+
+test "EditorPanes: visibility and boundary sashes follow the active pane" {
+    const allocator = std.testing.allocator;
+    const first = try TestInput.create(allocator);
+    defer first.deinit();
+    const second = try TestInput.create(allocator);
+    defer second.deinit();
+    var first_pane = TestPane{ .input = &first.base };
+    var second_pane = TestPane{ .input = &second.base };
+
+    var panes = EditorPanes(*TestPane){};
+    panes.layout(.{ .width = 30, .height = 8 });
+
+    var top: u8 = 0;
+    var left: u8 = 0;
+    panes.setBoundarySashes(.{ .top = &top, .left = &left });
+    try std.testing.expectEqual(@as(usize, 0), first_pane.boundary_updates);
+
+    panes.setActive(&first_pane);
+    try std.testing.expect(first_pane.visible);
+    try std.testing.expectEqual(@as(usize, 1), first_pane.visible_updates);
+    try std.testing.expectEqual(@as(usize, 1), first_pane.boundary_updates);
+    try std.testing.expectEqual(@intFromPtr(&top), @intFromPtr(first_pane.boundary_sashes.?.top.?));
+    try std.testing.expectEqual(@intFromPtr(&left), @intFromPtr(first_pane.boundary_sashes.?.left.?));
+
+    panes.setVisible(false);
+    try std.testing.expect(!first_pane.visible);
+    panes.setVisible(true);
+    try std.testing.expect(first_pane.visible);
+
+    panes.hideActiveEditorPane();
+    try std.testing.expect(!first_pane.visible);
+    try std.testing.expect(panes.activePane() == null);
+
+    // Re-showing another pane replays the cached boundary sashes, and an
+    // unchanged activation does not call the visibility hook again.
+    panes.setActive(&second_pane);
+    try std.testing.expect(second_pane.visible);
+    try std.testing.expectEqual(@intFromPtr(&top), @intFromPtr(second_pane.boundary_sashes.?.top.?));
+    try std.testing.expectEqual(@as(usize, 1), second_pane.visible_updates);
+    try std.testing.expectEqual(@as(usize, 1), second_pane.boundary_updates);
+
+    var other_top: u8 = 0;
+    panes.setBoundarySashes(.{ .top = &other_top });
+    try std.testing.expectEqual(@intFromPtr(&other_top), @intFromPtr(second_pane.boundary_sashes.?.top.?));
+    try std.testing.expectEqual(@as(usize, 2), second_pane.boundary_updates);
 }

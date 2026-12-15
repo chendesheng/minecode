@@ -110,6 +110,8 @@ pub const IVisibleEditorPane = struct {
     on_did_change_control: ?*@import("../../base/common/event.zig").Emitter(void) = null,
     context: *anyopaque,
     input: *@import("editor/editorInput.zig").EditorInput,
+    /// Upstream `IEditorPane.options`, using the ported options subset.
+    options: ?EditorOptions = null,
     id: []const u8,
     get_control_fn: *const fn (*anyopaque) ?*anyopaque,
     multi_diff_file_list_host: ?IMultiDiffEditorFileListHost = null,

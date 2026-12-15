@@ -30,6 +30,7 @@ const Part = @import("../../part.zig").Part;
 const editor_panes = @import("editorPanes.zig");
 const grid = @import("../../../../base/browser/ui/grid/grid.zig");
 const split_view = @import("../../../../base/browser/ui/splitview/splitview.zig");
+const sash_mod = @import("../../../../base/browser/ui/sash/sash.zig");
 const editor_groups = @import("../../../services/editor/common/editorGroupsService.zig");
 const editor_mod = @import("../../../common/editor.zig");
 
@@ -72,6 +73,8 @@ pub fn EditorPart(comptime GroupView: type) type {
         /// The split whose boundary is being dragged, if any.
         active_sash: ?*LayoutNode = null,
         sashes: @import("../../../../base/browser/ui/sash/sash.zig").SashContainer(*LayoutNode) = .{},
+        /// Upstream grid widget `boundarySashes`, forwarded to group views.
+        boundary_sashes: ?sash_mod.IBoundarySashes = null,
         /// Last viewport assigned by `layout`; sash resizes reuse it.
         viewport: ui.Rect = .{},
         window: ?*@import("../../../../base/common/windowDispatch.zig").Queue = null,
@@ -126,6 +129,7 @@ pub fn EditorPart(comptime GroupView: type) type {
                     try grid.splitRoot(*GroupView, allocator, &self.root, self.group_views.items[index], .horizontal, view, false);
                 }
             }
+            self.syncGroupVisibility();
             return self;
         }
 
@@ -148,6 +152,25 @@ pub fn EditorPart(comptime GroupView: type) type {
             self.visible = visible;
             if (!visible) self.cancelSashDrag();
             try self.base.setVisible(visible);
+            self.syncGroupVisibility();
+        }
+
+        fn groupViewVisible(self: *const Self, view: *GroupView) bool {
+            if (self.modal.view == view) return self.visible;
+            return self.visible and (self.maximized_group == null or self.maximized_group == view);
+        }
+
+        fn syncGroupVisibility(self: *Self) void {
+            if (!@hasDecl(GroupView, "setVisible")) return;
+            for (self.group_views.items) |view| view.setVisible(self.groupViewVisible(view));
+        }
+
+        /// Upstream `EditorPart.setBoundarySashes`: the grid widget hands the
+        /// boundary sashes to every group view.
+        pub fn setBoundarySashes(self: *Self, sashes: sash_mod.IBoundarySashes) void {
+            self.boundary_sashes = sashes;
+            if (!@hasDecl(GroupView, "setBoundarySashes")) return;
+            for (self.group_views.items) |view| view.setBoundarySashes(sashes);
         }
 
         pub fn restoreEditors(self: *Self, panes: anytype) !void {
@@ -539,6 +562,7 @@ pub fn EditorPart(comptime GroupView: type) type {
         pub fn setMaximizedGroup(self: *Self, view: ?*GroupView) void {
             const was_maximized = self.maximized_group != null;
             self.maximized_group = view;
+            self.syncGroupVisibility();
             if (was_maximized != (view != null)) self.on_did_change_group_maximized.fire(view != null) catch {};
         }
 
@@ -789,6 +813,7 @@ pub fn EditorPart(comptime GroupView: type) type {
         /// Only the visible group is laid out when the group is maximized.
         pub fn layoutEditorArea(self: *Self, show_tips: bool, colors: @import("editorGroupWatermark.zig").Colors, shortcuts: @import("editorGroupView.zig").WatermarkShortcuts) !void {
             for (self.group_views.items) |pane| {
+                if (@hasDecl(GroupView, "setVisible")) pane.setVisible(self.groupViewVisible(pane));
                 if (self.modal.view == pane) {
                     try pane.layoutEditorArea((try self.modal.createContainer()).?, .{}, true, false, colors, shortcuts);
                     continue;
@@ -853,6 +878,7 @@ pub fn EditorPart(comptime GroupView: type) type {
             if (self.maximized_group) |expanded| expanded.rect = self.contentRect();
             for (self.group_views.items) |view| {
                 if (self.modal.view == view) continue;
+                if (@hasDecl(GroupView, "setVisible")) view.setVisible(self.groupViewVisible(view));
                 if (@hasDecl(GroupView, "updatePartOptions")) view.updatePartOptions(self.part_options.show_tabs, self.part_options.breadcrumbs_enabled);
                 view.layout();
                 if (@hasDecl(GroupView, "layoutDom")) if (self.grid_element) |parent| {
@@ -1090,6 +1116,8 @@ pub fn EditorPart(comptime GroupView: type) type {
             // group (`doSetGroupActive`); the group view owns the focus event.
             _ = try view.on_did_focus.listen(self, onGroupDidFocus);
             try self.group_views.append(self.allocator, view);
+            if (@hasDecl(GroupView, "setVisible")) view.setVisible(self.groupViewVisible(view));
+            if (self.boundary_sashes) |sashes| if (@hasDecl(GroupView, "setBoundarySashes")) view.setBoundarySashes(sashes);
             return view;
         }
 
@@ -1125,6 +1153,8 @@ const TestView = struct {
     rect: ui.Rect = .{},
     layouts: usize = 0,
     deinited: bool = false,
+    visible: bool = true,
+    boundary_sashes: ?sash_mod.IBoundarySashes = null,
     on_did_focus: Emitter(*TestView),
 
     pub fn init(allocator: Allocator, group: *editor_groups.EditorGroup) TestView {
@@ -1142,6 +1172,14 @@ const TestView = struct {
 
     pub fn focus(self: *TestView) void {
         self.on_did_focus.fire(self) catch {};
+    }
+
+    pub fn setVisible(self: *TestView, visible: bool) void {
+        self.visible = visible;
+    }
+
+    pub fn setBoundarySashes(self: *TestView, sashes: sash_mod.IBoundarySashes) void {
+        self.boundary_sashes = sashes;
     }
 };
 
@@ -1384,4 +1422,39 @@ test "EditorPart: a focused group becomes the active group" {
     try std.testing.expectEqual(second, observer.seen.?);
     try std.testing.expectEqual(second.group, service.activeGroup());
     try std.testing.expectEqual(second, part.activeView().?);
+}
+
+test "EditorPart: part visibility, maximization and boundary sashes reach group views" {
+    const allocator = std.testing.allocator;
+    const service = try editor_groups.EditorGroupsService.init(allocator, .{});
+    defer service.deinit();
+    const part = try TestPart.init(allocator, service);
+    defer part.deinit();
+
+    const first = part.group_views.items[0];
+    const second = try part.splitGroup(first, .horizontal, false);
+    try std.testing.expect(first.visible);
+    try std.testing.expect(second.visible);
+
+    try part.setVisible(false);
+    try std.testing.expect(!first.visible);
+    try std.testing.expect(!second.visible);
+    try part.setVisible(true);
+    try std.testing.expect(first.visible);
+    try std.testing.expect(second.visible);
+
+    var marker: u8 = 0;
+    part.setBoundarySashes(.{ .bottom = &marker });
+    try std.testing.expectEqual(@intFromPtr(&marker), @intFromPtr(first.boundary_sashes.?.bottom.?));
+    try std.testing.expectEqual(@intFromPtr(&marker), @intFromPtr(second.boundary_sashes.?.bottom.?));
+
+    part.setMaximizedGroup(second);
+    try std.testing.expect(!first.visible);
+    try std.testing.expect(second.visible);
+    part.setMaximizedGroup(null);
+    try std.testing.expect(first.visible);
+    try std.testing.expect(second.visible);
+
+    const third = try part.splitGroup(second, .vertical, false);
+    try std.testing.expectEqual(@intFromPtr(&marker), @intFromPtr(third.boundary_sashes.?.bottom.?));
 }

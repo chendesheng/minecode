@@ -13,6 +13,7 @@ const TextModelResolverService = @import("../../textmodelResolver/common/textMod
 const editor_pane = @import("../../../browser/parts/editor/editorPane.zig");
 const editor_pane_registry = @import("../../../browser/parts/editor/editorPaneRegistry.zig");
 const Tab = editor_pane.Tab;
+const Selection = @import("../../../../editor/common/core/selection.zig").Selection;
 const GroupView = @import("../../../browser/parts/editor/editorGroupView.zig").EditorGroupView(*Tab);
 const EditorPart = @import("../../../browser/parts/editor/editorPart.zig").EditorPart(GroupView);
 const text_diff_editor_mod = @import("../../../browser/parts/editor/textDiffEditor.zig");
@@ -37,6 +38,15 @@ pub const OpenedTextEditor = struct {
     tab: ?*Tab,
     is_new: bool,
 };
+
+/// Project the opening options onto the pane's ported `IEditorOptions` subset.
+fn paneOptions(options: OpenOptions) @import("../../../common/editor.zig").EditorOptions {
+    var result: @import("../../../common/editor.zig").EditorOptions = .{ .pinned = options.pinned };
+    if (options.selection_model) |range| {
+        result.selection = Selection.init(range.startLineNumber, range.startColumn, range.endLineNumber, range.endColumn);
+    }
+    return result;
+}
 
 pub const EditorService = struct {
     part: *EditorPart,
@@ -309,7 +319,10 @@ pub const EditorService = struct {
         const opened = try self.part.service.openEditor(&input.base, null, .{ .open = .{ .pinned = options.pinned, .active = true } });
         const pane = self.part.viewForGroup(opened.group) orelse return error.GroupPaneMissing;
         const tab = pane.tabForInput(opened.result.editor);
-        if (tab) |value| try pane.activateTab(value);
+        if (tab) |value| {
+            value.setOptions(paneOptions(options));
+            try pane.activateTab(value);
+        }
         return .{ .pane = pane, .tab = tab, .is_new = false };
     }
 
@@ -330,7 +343,10 @@ pub const EditorService = struct {
         if (!opened.result.is_new) {
             const pane = self.part.viewForGroup(opened.group) orelse return error.GroupPaneMissing;
             const tab = pane.tabForInput(opened.result.editor);
-            if (tab) |value| try pane.activateTab(value);
+            if (tab) |value| {
+                value.setOptions(paneOptions(options));
+                try pane.activateTab(value);
+            }
             return .{ .pane = pane, .tab = tab, .is_new = false };
         }
 
@@ -1112,6 +1128,7 @@ pub const EditorOpening = struct {
         );
         const pane = self.part.viewForGroup(opened.group) orelse return error.GroupPaneMissing;
         if (pane.tabForInput(opened.result.editor)) |tab| {
+            tab.setOptions(paneOptions(options));
             try pane.activateTab(tab);
             tab.setImageRuntime(self.images);
             if (!options.preserve_focus) tab.focusEditor();
@@ -1175,6 +1192,7 @@ pub const EditorOpening = struct {
         if (!opened.result.is_new) {
             if (input == opened.result.editor) consumed.* = true;
             if (pane.tabForInput(opened.result.editor)) |tab| {
+                tab.setOptions(paneOptions(options));
                 if (tab.registered_pane) |control| {
                     if (control.set_input_options) |apply| apply(control.context, input);
                 }
@@ -1186,6 +1204,7 @@ pub const EditorOpening = struct {
         }
         const dims = pane.contentDimensions();
         const tab = try descriptor.createPane(input, .{ .width = dims.width, .height = dims.height, .window = self.window_events, .preserve_focus = options.preserve_focus });
+        tab.setOptions(paneOptions(options));
         consumed.* = true;
         owned_tab = tab;
         try pane.addTab(tab);
@@ -1215,6 +1234,7 @@ pub const EditorOpening = struct {
         const pane = self.part.viewForGroup(opened.group) orelse return error.GroupPaneMissing;
         if (!opened.result.is_new) {
             if (pane.tabForInput(opened.result.editor)) |tab| {
+                tab.setOptions(paneOptions(options));
                 try pane.activateTab(tab);
                 tab.setImageRuntime(self.images);
                 if (!options.preserve_focus) tab.focusEditor();
@@ -1226,6 +1246,7 @@ pub const EditorOpening = struct {
 
         const dimensions = pane.contentDimensions();
         const tab = try pane.createPaneAt(handle.base, .{ .width = dimensions.width, .height = dimensions.height, .window = window });
+        tab.setOptions(paneOptions(options));
         input_owned = false;
         owned_tab = tab;
         try tab.view.setStatusBarVisible(false);
@@ -1321,6 +1342,7 @@ pub const EditorOpening = struct {
 
     fn finishTextEditorOpen(self: *EditorOpening, path: []const u8, opened: OpenedTextEditor, options: OpenOptions) !void {
         if (opened.tab) |tab| {
+            tab.setOptions(paneOptions(options));
             tab.setImageRuntime(self.images);
             if (opened.is_new) {
                 self.host.configure_tab(self.host.context, tab);
