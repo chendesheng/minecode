@@ -479,7 +479,14 @@ pub const ListWidget = struct {
         // Non-DOM callers (including standalone list model tests) supply
         // coordinates only. A dispatched event never selects through a gap.
         if (event.target == null) return self.indexAt(event.x, event.y);
-        const index = self.view.getItemIndexFromEventTarget(event) orelse return null;
+        // View-owned row hosts resolve targets against their own scrollable
+        // container. Callers that hand-build indexed rows (the breadcrumbs
+        // picker) never call `renderDom`, so they keep the shared ancestor
+        // walk bounded by the receiver instead.
+        const index = if (self.view.dom_host != null)
+            self.view.getItemIndexFromEventTarget(event) orelse return null
+        else
+            list_view_mod.getRowIndexFromEventTarget(event) orelse return null;
         return if (index < self.view.count()) index else null;
     }
 
