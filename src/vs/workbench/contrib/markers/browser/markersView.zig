@@ -74,6 +74,9 @@ pub const MarkersView = struct {
     rows: std.array_list.Managed(Row),
     marker_rows: std.array_list.Managed(MarkerRow),
     selection: usize = 0,
+    /// Independent focus row for listSelectionNavigation's updateFocus.
+    focus_index: ?usize = null,
+    selection_slice: [1]usize = .{0},
     scroll: usize = 0,
     visible_rows: usize = 0,
     counts: Counts = .{},
@@ -147,12 +150,46 @@ pub const MarkersView = struct {
             .multiple_selection_support = true,
             .selection_navigation = true,
             .scroll_boundary = listScrollBoundary,
+            .has_focus = listHasFocus,
+            .focus_index = listFocusIndexHook,
+            .selection_indices = listSelectionIndices,
+            .set_selection_indices = setListSelectionIndices,
         });
     }
 
     fn listSelectionCount(context: *anyopaque) usize {
         const self: *MarkersView = @ptrCast(@alignCast(context));
         return if (self.selectedMarker() != null) 1 else 0;
+    }
+
+    fn listHasFocus(context: *anyopaque) bool {
+        const self: *MarkersView = @ptrCast(@alignCast(context));
+        return self.listFocusIndex() != null;
+    }
+
+    fn listFocusIndex(self: *const MarkersView) ?usize {
+        if (self.marker_rows.items.len == 0) return null;
+        return self.focus_index;
+    }
+
+    fn listFocusIndexHook(context: *anyopaque) ?usize {
+        const self: *MarkersView = @ptrCast(@alignCast(context));
+        return self.listFocusIndex();
+    }
+
+    fn listSelectionIndices(context: *anyopaque) []const usize {
+        const self: *MarkersView = @ptrCast(@alignCast(context));
+        if (self.marker_rows.items.len == 0 or self.selection >= self.marker_rows.items.len) return &.{};
+        self.selection_slice[0] = self.selection;
+        return self.selection_slice[0..1];
+    }
+
+    fn setListSelectionIndices(context: *anyopaque, indices: []const usize) void {
+        const self: *MarkersView = @ptrCast(@alignCast(context));
+        if (indices.len == 0 or indices[0] >= self.marker_rows.items.len) return;
+        if (self.selection == indices[0]) return;
+        self.selection = indices[0];
+        self.notifyChanged();
     }
 
     fn listScrollBoundary(context: *anyopaque) list_service.ListScrollBoundary {
@@ -229,6 +266,7 @@ pub const MarkersView = struct {
         try self.rebuildRows();
         self.restoreSelection(fingerprint);
         self.clampSelection();
+        self.focus_index = if (self.marker_rows.items.len == 0) null else self.selection;
         self.notifyChanged();
     }
 
@@ -371,6 +409,7 @@ pub const MarkersView = struct {
         const next = offsetClamped(self.selection, delta, self.marker_rows.items.len - 1);
         if (next == self.selection) return false;
         self.selection = next;
+        self.focus_index = next;
         self.notifyChanged();
         return true;
     }
@@ -379,6 +418,7 @@ pub const MarkersView = struct {
         if (index >= self.marker_rows.items.len) return false;
         if (index == self.selection) return false;
         self.selection = index;
+        self.focus_index = index;
         self.notifyChanged();
         return true;
     }

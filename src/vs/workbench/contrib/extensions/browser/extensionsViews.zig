@@ -156,6 +156,7 @@ pub const ExtensionsListView = struct {
         self.list.multiple_selection_support = false;
         self.list.selection_context = self;
         self.list.on_selection = onListSelection;
+        self.list.on_focus = onListFocus;
         self.list.view.setScrollObserver(.{ .context = self, .callback = onListScroll });
         self.search_delayer = .{ .queue = self.host.window, .context = self, .run = startGallery };
         try self.subscribe();
@@ -167,6 +168,11 @@ pub const ExtensionsListView = struct {
             .multiple_selection_support = false,
             .scroll_boundary = listScrollBoundary,
             .clear_selection = clearListSelection,
+            .has_focus = listHasFocus,
+            .selection_indices = listSelectionIndices,
+            .set_selection_indices = setListSelectionIndices,
+            .focus_indices = listFocusIndices,
+            .set_focus_indices = setListFocusIndices,
         });
         // An empty inventory still opens the view.
         self.rebuild() catch {};
@@ -181,6 +187,36 @@ pub const ExtensionsListView = struct {
     fn onListSelection(context: ?*anyopaque, _: ?usize) void {
         const self: *ExtensionsListView = @ptrCast(@alignCast(context.?));
         self.list_focus.notifySelectionChanged();
+    }
+
+    fn onListFocus(context: ?*anyopaque) void {
+        const self: *ExtensionsListView = @ptrCast(@alignCast(context.?));
+        self.list_focus.notifySelectionChanged();
+    }
+
+    fn listHasFocus(context: *anyopaque) bool {
+        const self: *ExtensionsListView = @ptrCast(@alignCast(context));
+        return self.list.getFocus().len > 0;
+    }
+
+    fn listSelectionIndices(context: *anyopaque) []const usize {
+        const self: *ExtensionsListView = @ptrCast(@alignCast(context));
+        return self.list.getSelection();
+    }
+
+    fn setListSelectionIndices(context: *anyopaque, indices: []const usize) void {
+        const self: *ExtensionsListView = @ptrCast(@alignCast(context));
+        self.list.selectOnlyArray(indices);
+    }
+
+    fn listFocusIndices(context: *anyopaque) []const usize {
+        const self: *ExtensionsListView = @ptrCast(@alignCast(context));
+        return self.list.getFocus();
+    }
+
+    fn setListFocusIndices(context: *anyopaque, indices: []const usize) void {
+        const self: *ExtensionsListView = @ptrCast(@alignCast(context));
+        self.list.setFocusIndices(indices);
     }
 
     fn listScrollBoundary(context: *anyopaque) list_service.ListScrollBoundary {

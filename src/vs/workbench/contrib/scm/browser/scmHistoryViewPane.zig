@@ -175,6 +175,9 @@ pub const SCMHistoryViewPane = struct {
     rows: std.array_list.Managed(Row),
     selection: usize = 0,
     selection_active: bool = false,
+    /// Independent focus row for listSelectionNavigation's updateFocus.
+    focus_index: ?usize = null,
+    selection_slice: [1]usize = .{0},
     scroll: usize = 0,
     visible_rows: usize = 0,
 
@@ -1157,6 +1160,10 @@ pub const SCMHistoryViewPane = struct {
             .multiple_selection_support = false,
             .scroll_boundary = listScrollBoundary,
             .clear_selection = clearListSelection,
+            .has_focus = listHasFocus,
+            .focus_index = listFocusIndex,
+            .selection_indices = listSelectionIndices,
+            .set_selection_indices = setListSelectionIndices,
         });
     }
 
@@ -1165,10 +1172,46 @@ pub const SCMHistoryViewPane = struct {
         return if (self.selection_active and self.rows.items.len > 0) 1 else 0;
     }
 
+    fn listHasFocus(context: *anyopaque) bool {
+        const self: *SCMHistoryViewPane = @ptrCast(@alignCast(context));
+        return self.selection_active and if (self.focus_index) |index| index < self.rows.items.len else false;
+    }
+
+    fn listFocusIndex(context: *anyopaque) ?usize {
+        const self: *SCMHistoryViewPane = @ptrCast(@alignCast(context));
+        if (!self.selection_active or self.rows.items.len == 0) return null;
+        const index = self.focus_index orelse return null;
+        return if (index < self.rows.items.len) index else null;
+    }
+
+    fn listSelectionIndices(context: *anyopaque) []const usize {
+        const self: *SCMHistoryViewPane = @ptrCast(@alignCast(context));
+        if (self.selection_active and self.selection < self.rows.items.len) {
+            self.selection_slice[0] = self.selection;
+            return self.selection_slice[0..1];
+        }
+        return &.{};
+    }
+
+    fn setListSelectionIndices(context: *anyopaque, indices: []const usize) void {
+        const self: *SCMHistoryViewPane = @ptrCast(@alignCast(context));
+        if (indices.len == 0) {
+            if (self.selection_active) {
+                self.selection_active = false;
+                self.notifySelectionChanged();
+            }
+        } else if (indices[0] < self.rows.items.len) {
+            self.selection = indices[0];
+            self.selection_active = true;
+            self.notifySelectionChanged();
+        }
+    }
+
     fn clearListSelection(context: *anyopaque, _: bool) void {
         const self: *SCMHistoryViewPane = @ptrCast(@alignCast(context));
         self.selection_active = false;
         self.selection = 0;
+        self.focus_index = null;
         self.notifySelectionChanged();
     }
 
@@ -1246,6 +1289,7 @@ pub const SCMHistoryViewPane = struct {
             .char => |ch| {
                 if (ch == ' ') {
                     self.selection_active = true;
+                    self.focus_index = self.selection;
                     try self.toggleSelected();
                     self.notifySelectionChanged();
                     return true;
@@ -1259,6 +1303,7 @@ pub const SCMHistoryViewPane = struct {
             else => return false,
         }
         self.selection_active = true;
+        self.focus_index = self.selection;
         self.ensureSelectionVisible();
         self.revision += 1;
         self.notifySelectionChanged();
@@ -1268,6 +1313,7 @@ pub const SCMHistoryViewPane = struct {
     fn moveSelection(self: *SCMHistoryViewPane, delta: isize) void {
         if (self.rows.items.len == 0) return;
         self.selection = offsetClamped(self.selection, delta, self.rows.items.len - 1);
+        if (self.selection_active) self.focus_index = self.selection;
         self.ensureSelectionVisible();
         self.revision += 1;
         self.notifySelectionChanged();
@@ -1275,6 +1321,7 @@ pub const SCMHistoryViewPane = struct {
 
     fn selectFirst(self: *SCMHistoryViewPane) void {
         self.selection = 0;
+        if (self.selection_active) self.focus_index = 0;
         self.ensureSelectionVisible();
         self.revision += 1;
         self.notifySelectionChanged();
@@ -1282,6 +1329,7 @@ pub const SCMHistoryViewPane = struct {
 
     fn selectLast(self: *SCMHistoryViewPane) void {
         if (self.rows.items.len > 0) self.selection = self.rows.items.len - 1;
+        if (self.selection_active) self.focus_index = self.selection;
         self.ensureSelectionVisible();
         self.revision += 1;
         self.notifySelectionChanged();

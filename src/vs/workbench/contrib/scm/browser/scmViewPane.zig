@@ -264,6 +264,9 @@ pub const SCMViewPane = struct {
     /// Selected row index into `rows`; null until the user interacts, like an
     /// unfocused browser tree.
     selection: ?usize = null,
+    /// Independent focus row for listSelectionNavigation's updateFocus.
+    focus_index: ?usize = null,
+    selection_slice: [1]usize = .{0},
     scroll: usize = 0,
     hovered_row: ?usize = null,
     hovered_col: ?usize = null,
@@ -1089,7 +1092,10 @@ pub const SCMViewPane = struct {
 
     fn restoreSelection(self: *SCMViewPane, previous: ?RowIdentity) void {
         if (self.rows.items.len == 0 or self.selection == null) {
-            if (self.rows.items.len == 0) self.selection = null;
+            if (self.rows.items.len == 0) {
+                self.selection = null;
+                self.focus_index = null;
+            }
             self.ensureSelectionVisible();
             return;
         }
@@ -1097,13 +1103,17 @@ pub const SCMViewPane = struct {
             for (self.rows.items, 0..) |row, index| {
                 if (identity.matches(row)) {
                     self.selection = index;
+                    self.focus_index = index;
                     self.ensureSelectionVisible();
                     return;
                 }
             }
         }
         if (self.selection) |index| {
-            if (index >= self.rows.items.len) self.selection = self.rows.items.len - 1;
+            if (index >= self.rows.items.len) {
+                self.selection = self.rows.items.len - 1;
+                self.focus_index = self.selection;
+            }
         }
         self.ensureSelectionVisible();
     }
@@ -1143,6 +1153,7 @@ pub const SCMViewPane = struct {
         } else {
             self.selection = if (delta >= 0) 0 else self.rows.items.len - 1;
         }
+        self.focus_index = self.selection;
         self.ensureSelectionVisible();
         self.notifySelectionChanged();
         return true;
@@ -1151,6 +1162,7 @@ pub const SCMViewPane = struct {
     fn selectFirst(self: *SCMViewPane) bool {
         if (self.rows.items.len == 0) return false;
         self.selection = 0;
+        self.focus_index = 0;
         self.ensureSelectionVisible();
         self.notifySelectionChanged();
         return true;
@@ -1159,6 +1171,7 @@ pub const SCMViewPane = struct {
     fn selectLast(self: *SCMViewPane) bool {
         if (self.rows.items.len == 0) return false;
         self.selection = self.rows.items.len - 1;
+        self.focus_index = self.selection;
         self.ensureSelectionVisible();
         self.notifySelectionChanged();
         return true;
@@ -1241,6 +1254,10 @@ pub const SCMViewPane = struct {
             .multiple_selection_support = true,
             .scroll_boundary = listScrollBoundary,
             .clear_selection = clearListSelection,
+            .has_focus = listHasFocus,
+            .focus_index = listFocusIndex,
+            .selection_indices = listSelectionIndices,
+            .set_selection_indices = setListSelectionIndices,
         });
     }
 
@@ -1249,9 +1266,48 @@ pub const SCMViewPane = struct {
         return if (self.selectedRowIndex() != null) 1 else 0;
     }
 
+    fn listHasFocus(context: *anyopaque) bool {
+        const self: *SCMViewPane = @ptrCast(@alignCast(context));
+        return if (self.focus_index) |index| index < self.rows.items.len else false;
+    }
+
+    fn listFocusIndex(context: *anyopaque) ?usize {
+        const self: *SCMViewPane = @ptrCast(@alignCast(context));
+        if (self.rows.items.len == 0) return null;
+        const index = self.focus_index orelse return null;
+        return if (index < self.rows.items.len) index else null;
+    }
+
+    fn listSelectionIndices(context: *anyopaque) []const usize {
+        const self: *SCMViewPane = @ptrCast(@alignCast(context));
+        if (self.selection) |index| {
+            if (index < self.rows.items.len) {
+                self.selection_slice[0] = index;
+                return self.selection_slice[0..1];
+            }
+        }
+        return &.{};
+    }
+
+    fn setListSelectionIndices(context: *anyopaque, indices: []const usize) void {
+        const self: *SCMViewPane = @ptrCast(@alignCast(context));
+        if (indices.len == 0) {
+            if (self.selection != null) {
+                self.selection = null;
+                self.notifySelectionChanged();
+            }
+        } else if (indices[0] < self.rows.items.len) {
+            if (self.selection == null or self.selection.? != indices[0]) {
+                self.selection = indices[0];
+                self.notifySelectionChanged();
+            }
+        }
+    }
+
     fn clearListSelection(context: *anyopaque, _: bool) void {
         const self: *SCMViewPane = @ptrCast(@alignCast(context));
         self.selection = null;
+        self.focus_index = null;
         self.notifySelectionChanged();
     }
 
@@ -1391,6 +1447,7 @@ pub const SCMViewPane = struct {
             parent -= 1;
             if (self.rows.items[parent].depth < row.depth) {
                 self.selection = parent;
+                self.focus_index = parent;
                 self.ensureSelectionVisible();
                 self.notifySelectionChanged();
                 return true;
@@ -1409,6 +1466,7 @@ pub const SCMViewPane = struct {
         }
         if (index + 1 < self.rows.items.len and self.rows.items[index + 1].depth > row.depth) {
             self.selection = index + 1;
+            self.focus_index = index + 1;
             self.ensureSelectionVisible();
             self.notifySelectionChanged();
             return true;
@@ -1476,6 +1534,7 @@ pub const SCMViewPane = struct {
                 const row_index = self.resourceRowAt(row) orelse {
                     const changed = self.selection != null;
                     self.selection = null;
+                    self.focus_index = null;
                     if (changed) self.notifySelectionChanged();
                     return changed;
                 };
@@ -1488,6 +1547,7 @@ pub const SCMViewPane = struct {
                 if (self.inlineActions(row_index, list_width).hit(col)) |action| {
                     if (resolveResource(&self.rows.items[row_index])) |resource| {
                         self.selection = row_index;
+                        self.focus_index = row_index;
                         self.notifySelectionChanged();
                         defer self.focusSelection();
                         if (self.host.resource_action) |run| try run(self.host.context, action, resource);
@@ -1495,6 +1555,7 @@ pub const SCMViewPane = struct {
                     }
                 }
                 self.selection = row_index;
+                self.focus_index = row_index;
                 self.notifySelectionChanged();
                 defer self.focusSelection();
                 const resource_row = self.rows.items[row_index];

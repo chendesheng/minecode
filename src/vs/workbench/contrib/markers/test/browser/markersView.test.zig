@@ -481,3 +481,43 @@ test "markersView: registers its list focus with IListService" {
     view.setListFocused(false);
     try std.testing.expect(!lists.lastFocusedList().?.focus.focused);
 }
+
+test "markersView: independent focus follows selection navigation" {
+    const allocator = std.testing.allocator;
+    var markers_service = MarkerService.init(allocator);
+    defer markers_service.deinit();
+    const resource = markers.Resource{ .scheme = "file", .path = "/focus.zig" };
+    try markers_service.changeOne("owner", resource, &.{
+        .{ .message = "one", .severity = markers.MarkerSeverity.Error, .start_line_number = 1 },
+        .{ .message = "two", .severity = markers.MarkerSeverity.Warning, .start_line_number = 2 },
+        .{ .message = "three", .severity = markers.MarkerSeverity.Info, .start_line_number = 3 },
+    }, null);
+
+    var lists = list_service.ListService.init(allocator);
+    defer lists.deinit();
+    var view = view_mod.MarkersView.init(allocator);
+    defer view.deinit();
+    var host = TestHost{};
+    try view.attach(&markers_service, .{
+        .context = &host,
+        .open_editor = TestHost.openEditor,
+        .selection_changed = TestHost.changed,
+        .workspace_root = TestHost.root,
+        .focus_editor = TestHost.focus,
+    });
+    try view.attachList(&lists);
+    view.setListFocused(true);
+    try std.testing.expectEqual(@as(?usize, 0), view.focus_index);
+
+    try lists.navigate(.focus_next);
+    try std.testing.expectEqual(@as(?usize, 1), view.focus_index);
+    try std.testing.expectEqual(@as(usize, 1), view.selection);
+
+    // The focus trait is independent: when it differs from selection, moving
+    // focus preserves the selection instead of following it.
+    view.selection = 0;
+    view.focus_index = 1;
+    try lists.navigate(.focus_next);
+    try std.testing.expectEqual(@as(?usize, 2), view.focus_index);
+    try std.testing.expectEqual(@as(usize, 0), view.selection);
+}
