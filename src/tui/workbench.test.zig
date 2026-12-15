@@ -3004,6 +3004,85 @@ test "Workbench: Problems view mode setting, context and title actions persist" 
     try std.testing.expectEqualStrings("table", keys.getContextKeyValue("problemsViewMode").string);
 }
 
+fn workbenchFrameHasText(workbench: anytype, allocator: std.mem.Allocator, needle: []const u8) !bool {
+    const grid = workbench.ui_window.grid();
+    for (0..grid.rows) |row| {
+        const text = try grid.rowText(allocator, row);
+        defer allocator.free(text);
+        if (std.mem.indexOf(u8, text, needle) != null) return true;
+    }
+    return false;
+}
+
+test "Workbench: Problems table mode renders rows and follows filter and tree switching" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, io, &tmp, "diag-table.txt", "one\ntwo\nthree");
+    defer allocator.free(path);
+    const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer allocator.free(root);
+
+    const workbench_window = try TestWindow.init(allocator, io, &.{path}, 110, 18);
+    const workbench = workbench_window.workbench;
+    defer workbench_window.deinit();
+    try workbench.initSidebar(root);
+    pumpSidebarForTests(workbench);
+    try workbench.enableLanguageFeatures();
+    try restoreContributions(workbench);
+    const service = workbench.marker_service orelse return error.TestUnexpectedResult;
+    const tab = workbench.activeTab() orelse return error.TestExpectedTab;
+    var resource = markers_mod.Resource.fromUri(allocator, tab.editor.model.uri()) catch return error.TestUnexpectedResult;
+    defer resource.deinit(allocator);
+    try service.changeOne("test", resource, &.{
+        .{ .severity = markers_mod.MarkerSeverity.Error, .message = "boom", .start_line_number = 2, .start_column = 1 },
+        .{ .severity = markers_mod.MarkerSeverity.Warning, .message = "second", .start_line_number = 3, .start_column = 1 },
+    }, null);
+    try workbench.showProblems();
+    const view = &workbench.problems_view.?;
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try renderFrame(workbench, &out.writer);
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), "boom") != null);
+
+    try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_AS_TABLE_ACTION_ID);
+    try std.testing.expectEqual(markers_common.MarkersViewMode.table, view.view_mode);
+    try std.testing.expect(view.table != null);
+    try std.testing.expectEqual(@as(usize, 2), view.table.?.length());
+    try std.testing.expectEqual(@as(usize, 2), view.markerCount());
+    out.clearRetainingCapacity();
+    try renderFrame(workbench, &out.writer);
+    try std.testing.expect(try workbenchFrameHasText(workbench, allocator, "Message"));
+    try std.testing.expect(try workbenchFrameHasText(workbench, allocator, "boom"));
+    try std.testing.expect(try workbenchFrameHasText(workbench, allocator, "second"));
+    try std.testing.expect(try terminal_workbench.handlePanelKey(workbench, &.{ .key = .down }));
+    try std.testing.expectEqualStrings("second", view.selectedMarker().?.message);
+    try std.testing.expect(try terminal_workbench.handlePanelKey(workbench, &.{ .key = .up }));
+    try std.testing.expectEqualStrings("boom", view.selectedMarker().?.message);
+
+    try view.setFilter("boom");
+    try std.testing.expectEqual(@as(usize, 1), view.table.?.length());
+    try std.testing.expectEqual(@as(usize, 1), view.markerCount());
+    try std.testing.expect(view.selectedMarker() != null);
+    try std.testing.expectEqualStrings("boom", view.selectedMarker().?.message);
+    out.clearRetainingCapacity();
+    try renderFrame(workbench, &out.writer);
+    try std.testing.expect(try workbenchFrameHasText(workbench, allocator, "boom"));
+    try std.testing.expect(!try workbenchFrameHasText(workbench, allocator, "second"));
+
+    try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_AS_TREE_ACTION_ID);
+    try std.testing.expectEqual(markers_common.MarkersViewMode.tree, view.view_mode);
+    try std.testing.expectEqual(@as(usize, 2), view.markerCount());
+    out.clearRetainingCapacity();
+    try renderFrame(workbench, &out.writer);
+    try std.testing.expect(try workbenchFrameHasText(workbench, allocator, "second"));
+
+    try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_AS_TABLE_ACTION_ID);
+    try std.testing.expectEqual(@as(usize, 1), view.table.?.length());
+    try std.testing.expectEqualStrings("boom", view.table.?.items[0].marker.message);
+}
+
 test "Workbench: Output mounted link click opens its file and wheel scrolls once" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

@@ -885,7 +885,17 @@ pub const Table = struct {
         if (!self.laid_out or self.cached_width != width or self.cached_height != height) {
             try self.layout(height, width);
         }
-        try self.updateRootGeometry(x, y, width, height);
+        // `rect` is in viewport coordinates (matching ListView.renderDom),
+        // while an absolutely positioned DOM child is relative to its parent.
+        var mount_x = x;
+        var mount_y = y;
+        if (doc.defaultView()) |window| {
+            try window.ensureLayout();
+            const origin = parent.boundingRect();
+            mount_x = x -| origin.x.snap();
+            mount_y = y -| origin.y.snap();
+        }
+        try self.updateRootGeometry(mount_x, mount_y, width, height);
 
         const list_height = height -| self.delegate.header_row_height;
         const list_rect = ui.Rect.fromFloats(

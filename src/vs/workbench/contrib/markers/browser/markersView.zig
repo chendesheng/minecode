@@ -23,6 +23,8 @@ const Emitter = @import("../../../../base/common/event.zig").Emitter;
 const model_mod = @import("./markersModel.zig");
 const MarkersModel = model_mod.MarkersModel;
 const ResourceMarkers = model_mod.ResourceMarkers;
+const filter_mod = @import("./markersFilterOptions.zig");
+const table_mod = @import("./markersTable.zig");
 const common_markers = @import("../common/markers.zig");
 const MarkersViewMode = common_markers.MarkersViewMode;
 
@@ -109,6 +111,9 @@ pub const MarkersView = struct {
     icons: ?icon_presentation.IIconPresenter = null,
     list_focus: ?list_service.ListFocus = null,
     view_mode: MarkersViewMode = .tree,
+    table: ?*table_mod.MarkersTable = null,
+    table_dirty: bool = true,
+    filter_text: []u8 = &.{},
 
     pub fn setIconPresenter(self: *MarkersView, icons: ?icon_presentation.IIconPresenter) void {
         self.icons = icons;
@@ -116,12 +121,116 @@ pub const MarkersView = struct {
 
     pub fn setViewMode(self: *MarkersView, mode: MarkersViewMode) void {
         if (self.view_mode == mode) return;
+        const selected = self.selectedMarker();
         self.view_mode = mode;
+        self.releaseDomState();
+        if (mode == .table) self.resetTable() catch {};
+        if (selected) |marker| {
+            if (self.activeIndexForMarker(marker)) |index| {
+                self.selection = index;
+                self.selection_active = true;
+            } else {
+                self.selection = 0;
+                self.selection_active = self.activeMarkerCount() > 0;
+            }
+        } else if (self.activeMarkerCount() == 0) {
+            self.selection_active = false;
+        }
+        self.clampSelection();
+        self.focus_index = if (self.selection_active and self.activeMarkerCount() > 0) self.selection else null;
+        self.scroll = 0;
+        self.syncTableSelection();
         self.notifyChanged();
     }
 
     pub fn viewMode(self: *const MarkersView) MarkersViewMode {
         return self.view_mode;
+    }
+
+    fn activeMarkerCount(self: *const MarkersView) usize {
+        if (self.view_mode == .table) {
+            return if (self.table) |table| table.items.len else 0;
+        }
+        return self.marker_rows.items.len;
+    }
+
+    fn activeMarkerAt(self: *const MarkersView, index: usize) ?*markers.Marker {
+        if (self.view_mode == .table) {
+            const table = self.table orelse return null;
+            if (index >= table.items.len) return null;
+            return table.items[index].marker;
+        }
+        if (index >= self.marker_rows.items.len) return null;
+        return self.marker_rows.items[index].marker;
+    }
+
+    fn resourceForMarker(self: *const MarkersView, marker: *const markers.Marker) ?*ResourceMarkers {
+        for (self.model.resourceMarkers()) |group| {
+            for (group.markers.items) |candidate| {
+                if (candidate == marker) return group;
+            }
+        }
+        return null;
+    }
+
+    fn activeIndexForMarker(self: *const MarkersView, marker: *const markers.Marker) ?usize {
+        if (self.view_mode == .table) {
+            const table = self.table orelse return null;
+            for (table.items, 0..) |item, index| {
+                if (item.marker == marker) return index;
+            }
+            return null;
+        }
+        for (self.marker_rows.items, 0..) |row, index| {
+            if (row.marker == marker) return index;
+        }
+        return null;
+    }
+
+    fn displayRowCount(self: *const MarkersView) usize {
+        return if (self.view_mode == .table) self.activeMarkerCount() else self.rows.items.len;
+    }
+
+    fn resetTable(self: *MarkersView) !void {
+        if (self.table == null) {
+            self.table = try table_mod.MarkersTable.init(self.allocator, .{});
+            self.table_dirty = true;
+        }
+        var options = try filter_mod.FilterOptions.init(self.allocator, self.filter_text, true, true, true);
+        defer options.deinit();
+        try self.table.?.reset(&options, self.model.resourceMarkers());
+        self.table_dirty = false;
+    }
+
+    /// Updates the table's selection/focus state from MarkersView state.
+    fn syncTableSelection(self: *MarkersView) void {
+        const table = self.table orelse return;
+        if (self.selection_active and self.selection < table.length()) {
+            table.setSelection(self.selection);
+            table.setFocus(self.selection);
+        } else {
+            table.setSelection(null);
+            table.setFocus(null);
+        }
+    }
+
+    /// Marker text filter consumed by the table projection. The tree keeps
+    /// its existing all-marker view until the filter widget is ported.
+    pub fn setFilter(self: *MarkersView, filter_text: []const u8) !void {
+        const copy = try self.allocator.dupe(u8, filter_text);
+        if (self.filter_text.len > 0) self.allocator.free(self.filter_text);
+        self.filter_text = copy;
+        if (self.view_mode == .table) {
+            var fingerprint = self.captureSelection();
+            defer if (fingerprint) |*value| value.deinit(self.allocator);
+            try self.resetTable();
+            self.restoreSelection(fingerprint);
+            self.clampSelection();
+            self.focus_index = if (self.selection_active and self.activeMarkerCount() > 0) self.selection else null;
+            self.scroll = 0;
+            self.syncTableSelection();
+        }
+        self.notifyChanged();
     }
 
     pub fn init(allocator: Allocator) MarkersView {
@@ -184,7 +293,7 @@ pub const MarkersView = struct {
     }
 
     fn listFocusIndex(self: *const MarkersView) ?usize {
-        if (self.marker_rows.items.len == 0) return null;
+        if (self.activeMarkerCount() == 0) return null;
         return self.focus_index;
     }
 
@@ -195,14 +304,14 @@ pub const MarkersView = struct {
 
     fn listSelectionIndices(context: *anyopaque) []const usize {
         const self: *MarkersView = @ptrCast(@alignCast(context));
-        if (self.marker_rows.items.len == 0 or self.selection >= self.marker_rows.items.len) return &.{};
+        if (self.activeMarkerCount() == 0 or self.selection >= self.activeMarkerCount()) return &.{};
         self.selection_slice[0] = self.selection;
         return self.selection_slice[0..1];
     }
 
     fn setListSelectionIndices(context: *anyopaque, indices: []const usize) void {
         const self: *MarkersView = @ptrCast(@alignCast(context));
-        if (indices.len == 0 or indices[0] >= self.marker_rows.items.len) {
+        if (indices.len == 0 or indices[0] >= self.activeMarkerCount()) {
             if (!self.selection_active) return;
             self.selection_active = false;
             self.notifyChanged();
@@ -226,7 +335,7 @@ pub const MarkersView = struct {
         const self: *MarkersView = @ptrCast(@alignCast(context));
         return list_service.scrollBoundaryFor(
             @floatFromInt(self.scroll),
-            @floatFromInt(self.rowCount()),
+            @floatFromInt(self.displayRowCount()),
             @floatFromInt(self.visible_rows),
         );
     }
@@ -240,6 +349,10 @@ pub const MarkersView = struct {
         if (self.list_focus) |*focus| focus.deinit();
         self.list_focus = null;
         self.on_did_change.deinit();
+        if (self.table) |table| table.deinit();
+        self.table = null;
+        if (self.filter_text.len > 0) self.allocator.free(self.filter_text);
+        self.filter_text = &.{};
         if (self.row_host) |*host| {
             // `ViewBody.deinit()` may already have dropped the mounted subtree.
             if (self.body.element != null and self.dom_root == self.body.element) host.destroy();
@@ -294,9 +407,10 @@ pub const MarkersView = struct {
             self.model.reset();
         }
         try self.rebuildRows();
+        if (self.view_mode == .table) try self.resetTable();
         self.restoreSelection(fingerprint);
         self.clampSelection();
-        self.focus_index = if (self.marker_rows.items.len == 0 or !self.selection_active) null else self.selection;
+        self.focus_index = if (self.activeMarkerCount() == 0 or !self.selection_active) null else self.selection;
         self.notifyChanged();
     }
 
@@ -335,6 +449,7 @@ pub const MarkersView = struct {
     }
 
     fn notifyChanged(self: *MarkersView) void {
+        if (self.view_mode == .table) self.syncTableSelection();
         self.on_did_change.fire({}) catch {};
         if (self.list_focus) |*focus| focus.notifySelectionChanged();
     }
@@ -357,36 +472,38 @@ pub const MarkersView = struct {
 
     fn restoreSelection(self: *MarkersView, fingerprint: ?Fingerprint) void {
         if (fingerprint) |wanted| {
-            for (self.marker_rows.items, 0..) |row, index| {
-                if (!std.mem.eql(u8, row.resource.key, wanted.key)) continue;
-                if (row.marker.start_line_number != wanted.line) continue;
-                if (row.marker.start_column != wanted.column) continue;
-                if (!std.mem.eql(u8, row.marker.message, wanted.message)) continue;
+            for (0..self.activeMarkerCount()) |index| {
+                const marker = self.activeMarkerAt(index) orelse continue;
+                const resource = self.resourceForMarker(marker) orelse continue;
+                if (!std.mem.eql(u8, resource.key, wanted.key)) continue;
+                if (marker.start_line_number != wanted.line) continue;
+                if (marker.start_column != wanted.column) continue;
+                if (!std.mem.eql(u8, marker.message, wanted.message)) continue;
                 self.selection = index;
                 self.selection_active = true;
                 return;
             }
         }
-        if (self.marker_rows.items.len == 0) {
+        if (self.activeMarkerCount() == 0) {
             self.selection = 0;
-        } else if (self.selection >= self.marker_rows.items.len) {
-            self.selection = self.marker_rows.items.len - 1;
+        } else if (self.selection >= self.activeMarkerCount()) {
+            self.selection = self.activeMarkerCount() - 1;
         }
     }
 
     fn clampSelection(self: *MarkersView) void {
-        if (self.marker_rows.items.len == 0) {
+        if (self.activeMarkerCount() == 0) {
             self.selection = 0;
             self.scroll = 0;
             return;
         }
-        if (self.selection >= self.marker_rows.items.len) {
-            self.selection = self.marker_rows.items.len - 1;
+        if (self.selection >= self.activeMarkerCount()) {
+            self.selection = self.activeMarkerCount() - 1;
         }
     }
 
     pub fn markerCount(self: *const MarkersView) usize {
-        return self.marker_rows.items.len;
+        return self.activeMarkerCount();
     }
 
     pub fn rowCount(self: *const MarkersView) usize {
@@ -407,9 +524,7 @@ pub const MarkersView = struct {
 
     pub fn selectedMarker(self: *const MarkersView) ?*markers.Marker {
         if (!self.selection_active) return null;
-        if (self.marker_rows.items.len == 0) return null;
-        if (self.selection >= self.marker_rows.items.len) return null;
-        return self.marker_rows.items[self.selection].marker;
+        return self.activeMarkerAt(self.selection);
     }
 
     /// Port of updateRangeHighlights and highlightCurrentSelectedMarkerRange.
@@ -427,9 +542,8 @@ pub const MarkersView = struct {
 
     pub fn selectedResource(self: *const MarkersView) ?*ResourceMarkers {
         if (!self.selection_active) return null;
-        if (self.marker_rows.items.len == 0) return null;
-        if (self.selection >= self.marker_rows.items.len) return null;
-        return self.marker_rows.items[self.selection].resource;
+        const marker = self.selectedMarker() orelse return null;
+        return self.resourceForMarker(marker);
     }
 
     fn selectedResourceKey(self: *const MarkersView) ?[]const u8 {
@@ -438,11 +552,12 @@ pub const MarkersView = struct {
     }
 
     pub fn moveSelection(self: *MarkersView, delta: isize) bool {
-        if (self.marker_rows.items.len == 0) return false;
+        const count = self.activeMarkerCount();
+        if (count == 0) return false;
         const next = if (!self.selection_active)
-            (if (delta >= 0) 0 else self.marker_rows.items.len - 1)
+            (if (delta >= 0) 0 else count - 1)
         else
-            offsetClamped(self.selection, delta, self.marker_rows.items.len - 1);
+            offsetClamped(self.selection, delta, count - 1);
         if (self.selection_active and next == self.selection) return false;
         self.selection = next;
         self.selection_active = true;
@@ -452,7 +567,7 @@ pub const MarkersView = struct {
     }
 
     pub fn selectMarkerRow(self: *MarkersView, index: usize) bool {
-        if (index >= self.marker_rows.items.len) return false;
+        if (index >= self.activeMarkerCount()) return false;
         if (self.selection_active and index == self.selection) return false;
         self.selection = index;
         self.selection_active = true;
@@ -464,6 +579,10 @@ pub const MarkersView = struct {
     /// Row index of the selected marker in the flattened list, or null.
     pub fn selectedRowIndex(self: *const MarkersView) ?usize {
         if (!self.selection_active) return null;
+        if (self.view_mode == .table) {
+            if (self.selection >= self.activeMarkerCount()) return null;
+            return self.selection;
+        }
         if (self.marker_rows.items.len == 0) return null;
         if (self.selection >= self.marker_rows.items.len) return null;
         return self.marker_rows.items[self.selection].row_index;
@@ -475,7 +594,7 @@ pub const MarkersView = struct {
         const previous_scroll = self.scroll;
         const previous_height = self.visible_rows;
         self.visible_rows = height;
-        if (height == 0 or self.rows.items.len == 0) {
+        if (height == 0 or self.displayRowCount() == 0) {
             self.scroll = 0;
             if (previous_scroll != self.scroll or previous_height != height) self.notifyScrollChanged();
             return;
@@ -489,7 +608,7 @@ pub const MarkersView = struct {
         if (height > 0 and selected_row >= self.scroll + height) {
             self.scroll = selected_row - height + 1;
         }
-        const max_scroll = self.rows.items.len -| height;
+        const max_scroll = self.displayRowCount() -| height;
         if (self.scroll > max_scroll) self.scroll = max_scroll;
         if (previous_scroll != self.scroll or previous_height != height) self.notifyScrollChanged();
     }
@@ -502,13 +621,13 @@ pub const MarkersView = struct {
         const previous_scroll = self.scroll;
         const previous_height = self.visible_rows;
         self.visible_rows = height;
-        const max_scroll = self.rows.items.len -| height;
+        const max_scroll = self.displayRowCount() -| height;
         self.scroll = offsetClamped(self.scroll, delta, max_scroll);
         if (previous_scroll != self.scroll or previous_height != height) self.notifyScrollChanged();
     }
 
     pub fn scrollbarThumb(self: *const MarkersView, height: usize) Thumb {
-        const total = self.rows.items.len;
+        const total = self.displayRowCount();
         if (total <= height or height == 0) return .{ .start = 0, .length = height };
         const length = @max(@as(usize, 1), height * height / total);
         const max_start = height - length;
@@ -530,6 +649,9 @@ pub const MarkersView = struct {
     /// mounted. `RowHost.deinit` only releases templates and row state; the
     /// detached document subtree is already owned and collected by `ui`.
     fn releaseDomState(self: *MarkersView) void {
+        if (self.table) |table| table.deinit();
+        self.table = null;
+        self.table_dirty = true;
         if (self.row_host) |*host| host.deinit();
         self.row_host = null;
         self.dom_root = null;
@@ -620,7 +742,8 @@ pub const MarkersView = struct {
     /// selects its first marker, matching the tree's resource-row behavior.
     pub fn handleMouse(self: *MarkersView, event: *const ui.MouseEvent, rect: ui.Rect, options: RenderOptions) !bool {
         if (event.kind == .wheel) {
-            const height = rect.h.snap() -| options.headerRows();
+            const table_header = if (self.view_mode == .table) table_mod.header_row_height else 0;
+            const height = rect.h.snap() -| options.headerRows() -| table_header;
             const delta: isize = if (event.delta_y > 0) 3 else if (event.delta_y < 0) -3 else 0;
             self.scrollBy(delta, height);
             return true;
@@ -632,12 +755,20 @@ pub const MarkersView = struct {
         const height = rect.h.snap();
         if (event.x < x or event.x >= x + width) return false;
         if (event.y < y or event.y >= y + height) return false;
-        const list_top = y + options.headerRows();
-        const list_height = height -| options.headerRows();
+        const table_header = if (self.view_mode == .table) table_mod.header_row_height else 0;
+        const list_top = y + options.headerRows() + table_header;
+        const list_height = height -| options.headerRows() -| table_header;
         if (event.y < list_top) return false;
         const visible_index = event.y - list_top;
         if (visible_index >= list_height) return false;
         self.updateScroll(list_height);
+        if (self.view_mode == .table) {
+            const table_index = self.scroll + visible_index;
+            if (table_index >= self.activeMarkerCount()) return false;
+            if (!self.selectMarkerRow(table_index)) return false;
+            self.previewSelection();
+            return true;
+        }
         const row_index = if (event.target != null) self.rowIndexFromEventTarget(event) orelse return false else self.scroll + visible_index;
         if (row_index >= self.rowCount()) return false;
         const row = self.rowsSlice()[row_index];
@@ -699,7 +830,11 @@ pub const MarkersView = struct {
         const width = rect.w.snap();
         const height = rect.h.snap();
         if (width == 0 or height == 0) return;
-        try self.renderDomBody(x, y, width, height, focused, options);
+        if (self.view_mode == .table) {
+            try self.renderTableBody(x, y, width, height, focused, options);
+        } else {
+            try self.renderDomBody(x, y, width, height, focused, options);
+        }
     }
 
     const MarkersDomTemplate = struct {
@@ -898,6 +1033,84 @@ pub const MarkersView = struct {
         }
 
         try self.renderRowHost(width, header_rows, list_height, background, focused);
+        if (root.lastChild() != overlay) _ = try root.appendChild(overlay);
+    }
+
+    fn renderTableBody(
+        self: *MarkersView,
+        x: usize,
+        y: usize,
+        width: usize,
+        height: usize,
+        focused: bool,
+        options: RenderOptions,
+    ) !void {
+        const background = ui.Color{ .r = 30, .g = 30, .b = 33 };
+        const root = try self.body.layout(x, y, width, height, background);
+        const doc = root.ownerDocument();
+        if (self.dom_root != root) {
+            self.releaseDomState();
+            self.dom_root = root;
+        }
+        const header_rows = options.headerRows();
+        const table_height = height -| header_rows;
+        if (table_height == 0) return;
+        if (self.table == null or self.table_dirty) try self.resetTable();
+        self.updateScroll(table_height -| table_mod.header_row_height);
+        const overlay = try self.ensureOverlay(doc, root);
+
+        if (options.show_header) {
+            try self.ensureHeaderNodes(doc, overlay);
+            try setDomRunAt(self.header_title.?, 1, 0, width -| 2, "PROBLEMS", .{ .r = 220, .g = 220, .b = 220 }, focused, false, null);
+            var count_buf: [64]u8 = undefined;
+            const base_counts = std.fmt.bufPrint(&count_buf, "\u{2716} {d}  \u{26A0} {d}", .{
+                self.counts.errors,
+                self.counts.warnings,
+            }) catch "";
+            if (self.counts.infos > 0) {
+                var count_len = base_counts.len;
+                const info = std.fmt.bufPrint(count_buf[count_len..], "  \u{2139} {d}", .{self.counts.infos}) catch "";
+                count_len += info.len;
+                if (count_len > 0 and width > count_len + 1) {
+                    try setDomRunAt(self.header_counts.?, width -| count_len -| 1, 0, count_len, count_buf[0..count_len], .{ .r = 170, .g = 170, .b = 170 }, false, false, background);
+                } else {
+                    try hideDomRun(self.header_counts.?);
+                }
+            } else if (width > base_counts.len + 1) {
+                try setDomRunAt(self.header_counts.?, width -| base_counts.len -| 1, 0, base_counts.len, base_counts, .{ .r = 170, .g = 170, .b = 170 }, false, false, background);
+            } else {
+                try hideDomRun(self.header_counts.?);
+            }
+            if (height > 1) {
+                const divider = try repeatChar(self.allocator, '\u{2500}', width);
+                defer self.allocator.free(divider);
+                try setDomRunAt(self.header_divider.?, 0, 1, width, divider, .{ .r = 70, .g = 70, .b = 70 }, false, false, null);
+            } else {
+                try hideDomRun(self.header_divider.?);
+            }
+        } else {
+            if (self.header_title) |node| try hideDomRun(node);
+            if (self.header_counts) |node| try hideDomRun(node);
+            if (self.header_divider) |node| try hideDomRun(node);
+        }
+
+        if (self.markerCount() == 0) {
+            if (self.empty_message == null) self.empty_message = try createDomRun(doc, overlay);
+            try setDomRunAt(self.empty_message.?, 1, header_rows + table_mod.header_row_height, width -| 2, "No problems detected", .{ .r = 150, .g = 150, .b = 150 }, false, false, background);
+        } else if (self.empty_message) |node| {
+            try hideDomRun(node);
+        }
+
+        const table = self.table orelse return;
+        table.setFocused(focused);
+        table.setScrollTop(@floatFromInt(self.scroll));
+        try table.render(doc, root, ui.Rect.fromFloats(
+            @floatFromInt(x),
+            @floatFromInt(y + header_rows),
+            @floatFromInt(width),
+            @floatFromInt(table_height),
+        ), background);
+        self.scroll = @intFromFloat(@floor(table.scrollTop()));
         if (root.lastChild() != overlay) _ = try root.appendChild(overlay);
     }
 

@@ -321,4 +321,34 @@ pub const MarkersTable = struct {
     pub fn length(self: *const MarkersTable) usize {
         return self.table.length();
     }
+
+    pub fn setSelection(self: *MarkersTable, index: ?usize) void {
+        if (index) |value| {
+            const selection = [_]usize{value};
+            self.table.setSelection(&selection);
+        } else {
+            self.table.setSelection(&.{});
+        }
+    }
+
+    pub fn setFocus(self: *MarkersTable, index: ?usize) void {
+        if (index) |value| {
+            const focus = [_]usize{value};
+            self.table.setFocus(&focus);
+        } else {
+            self.table.setFocus(&.{});
+        }
+    }
+
+    pub fn setFocused(self: *MarkersTable, focused: bool) void {
+        self.table.setDomFocus(focused);
+    }
+
+    pub fn setScrollTop(self: *MarkersTable, top: f64) void {
+        self.table.setScrollTop(top);
+    }
+
+    pub fn scrollTop(self: *const MarkersTable) f64 {
+        return self.table.scrollTop();
+    }
 };
