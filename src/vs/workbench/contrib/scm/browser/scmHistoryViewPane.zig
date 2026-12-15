@@ -1460,7 +1460,10 @@ pub const SCMHistoryViewPane = struct {
         const y = rect.y.snap();
         const window = parent.ownerDocument().defaultView();
         const cell_borders = if (window) |value| value.cellBorders() else false;
-        const caps = if (window) |value| value.border_capabilities else ui.cell_border.Capabilities{};
+        const caps = if (cell_borders)
+            (if (window) |value| value.border_capabilities else ui.cell_border.Capabilities{})
+        else
+            ui.cell_border.Capabilities{};
         const gap = @intFromBool(cell_borders);
         const max_width = column.w.snap() -| gap -| 1;
         if (max_width < 12) return self.hover.deinit();
