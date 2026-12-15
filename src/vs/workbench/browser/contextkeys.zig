@@ -65,6 +65,7 @@ pub const WindowContextState = struct {
     tree_element_has_parent: bool = false,
     tree_element_can_expand: bool = false,
     tree_element_has_child: bool = false,
+    tree_sticky_scroll_focused: bool = false,
     list_search_active: bool = false,
     /// The anchored breadcrumb picker tree owns the keyboard. This is the
     /// terminal stand-in for upstream's scoped `listFocus` on the picker's
@@ -156,6 +157,7 @@ const WindowContextKeys = struct {
     tree_element_has_parent: contextkeys.IContextKey,
     tree_element_can_expand: contextkeys.IContextKey,
     tree_element_has_child: contextkeys.IContextKey,
+    tree_sticky_scroll_focused: contextkeys.IContextKey,
     breadcrumbs_picker_focus: contextkeys.IContextKey,
     focused_view: contextkeys.IContextKey,
     side_bar_focus: contextkeys.IContextKey,
@@ -254,6 +256,7 @@ const WindowContextKeys = struct {
             .tree_element_has_parent = try service.createKey("treeElementHasParent", .{ .boolean = false }),
             .tree_element_can_expand = try service.createKey("treeElementCanExpand", .{ .boolean = false }),
             .tree_element_has_child = try service.createKey("treeElementHasChild", .{ .boolean = false }),
+            .tree_sticky_scroll_focused = try service.createKey("treestickyScrollFocused", .{ .boolean = false }),
             .breadcrumbs_picker_focus = try service.createKey("breadcrumbsPickerFocus", .{ .boolean = false }),
             .focused_view = try service.createKey("focusedView", .{ .string = "" }),
             .side_bar_focus = try service.createKey("sideBarFocus", .{ .boolean = false }),
@@ -436,6 +439,7 @@ pub const WorkbenchContextKeysHandler = struct {
         keys.tree_element_has_parent.set(.{ .boolean = state.tree_element_has_parent });
         keys.tree_element_can_expand.set(.{ .boolean = state.tree_element_can_expand });
         keys.tree_element_has_child.set(.{ .boolean = state.tree_element_has_child });
+        keys.tree_sticky_scroll_focused.set(.{ .boolean = state.tree_sticky_scroll_focused });
         keys.breadcrumbs_picker_focus.set(.{ .boolean = state.breadcrumbs_picker_focused });
         keys.focused_view.set(.{ .string = if (state.bulk_edit_preview_focused)
             "refactorPreview"
@@ -461,6 +465,9 @@ pub const WorkbenchContextKeysHandler = struct {
         // Unported Explorer operations keep their required bindings inert.
         keys.explorer_resource_is_root.set(.{ .boolean = false });
         keys.explorer_resource_readonly.set(.{ .boolean = false });
+        // Pending AbstractTree find-widget state: there is no ported tree find
+        // contract (`onDidChangeFindOpenState`) or find-mode/list.find action
+        // yet, so this key intentionally stays false.
         keys.tree_find_open.set(.{ .boolean = false });
         keys.resource_scheme.set(.{ .string = state.resource_scheme });
         keys.editor_read_only.set(.{ .boolean = state.editor_read_only });

@@ -9333,15 +9333,22 @@ test "Workbench: explorer sticky headers pin the folder ancestors" {
     try std.testing.expect(std.mem.indexOf(u8, sticky_a, "aaa") != null);
     try std.testing.expect(std.mem.indexOf(u8, sticky_b, "bbb") != null);
     try std.testing.expect(std.mem.indexOf(u8, sticky_c, "ccc") != null);
+    const keys = (try workbench.ensureContextKeys()).interface();
+    try std.testing.expect(!keys.getContextKeyValue("treestickyScrollFocused").boolean);
+    try std.testing.expect(keys.getContextKeyValue("listFocus").boolean);
 
     // Tab moves the focus into the sticky widget; Escape leaves the widget
     // before the side bar returns focus to the editor.
     var tab = ui.KeyEvent{ .key = .tab };
     try std.testing.expect(try terminal_workbench.handleSidebarKey(workbench, &tab));
     try std.testing.expect(sidebar.tree.stickyScrollFocused());
+    try std.testing.expect(keys.getContextKeyValue("treestickyScrollFocused").boolean);
+    try std.testing.expect(!keys.getContextKeyValue("listFocus").boolean);
     var escape = ui.KeyEvent{ .key = .escape };
     try std.testing.expect(try terminal_workbench.handleSidebarKey(workbench, &escape));
     try std.testing.expect(!sidebar.tree.stickyScrollFocused());
+    try std.testing.expect(!keys.getContextKeyValue("treestickyScrollFocused").boolean);
+    try std.testing.expect(keys.getContextKeyValue("listFocus").boolean);
     try std.testing.expectEqual(Focus.sidebar, workbench.focus);
 
     // The next Escape runs `list.clear` and clears the single selection/focus

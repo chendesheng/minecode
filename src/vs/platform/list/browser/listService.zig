@@ -194,6 +194,8 @@ pub const WorkbenchListWidget = struct {
     /// Whether the widget has an active focus row. The workbench list focus
     /// scope (`ListFocus.focused`) is separate from the focus trait array.
     has_focus: ?*const fn (context: *anyopaque) bool = null,
+    /// Whether the tree's sticky-scroll widget currently owns the focus row.
+    sticky_scroll_focused: ?*const fn (context: *anyopaque) bool = null,
     /// Upstream `WorkbenchListSupportsMultiSelectContextKey` mirrors the
     /// widget's `multipleSelectionSupport` option.
     multiple_selection_support: bool = true,
@@ -504,6 +506,16 @@ pub const ListService = struct {
         const widget = self.lastFocusedList() orelse return false;
         if (self.selectionCount() > 0) return true;
         return if (widget.has_focus) |has_focus| has_focus(widget.context) else false;
+    }
+
+    /// The last focused list's tree sticky-scroll focus state. Plain lists and
+    /// tree adapters without sticky-scroll support report false.
+    pub fn stickyScrollFocused(self: *const ListService) bool {
+        const widget = self.lastFocusedList() orelse return false;
+        return if (widget.sticky_scroll_focused) |sticky_scroll_focused|
+            sticky_scroll_focused(widget.context)
+        else
+            false;
     }
 
     pub fn hasDoubleSelection(self: *const ListService) bool {

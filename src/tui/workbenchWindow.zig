@@ -5561,6 +5561,10 @@ pub const TerminalWorkbench = struct {
         return service;
     }
 
+    pub fn refreshListContextKeys(self: *TerminalWorkbench) void {
+        self.updateContextKeys();
+    }
+
     fn updateContextKeys(self: *TerminalWorkbench) void {
         if (self.context_keys == null or !self.workbench_context_bound) return;
         const active = self.activeTab();
@@ -5579,6 +5583,7 @@ pub const TerminalWorkbench = struct {
             break :blk false;
         };
         const tree_element = self.lists.treeElementState();
+        const sticky_scroll_focused = self.lists.stickyScrollFocused();
         self.workbench_context.updateWindowContext(.{
             .active_editor = target,
             .active_diff = if (active) |tab| tab.isDiff() else false,
@@ -5610,7 +5615,7 @@ pub const TerminalWorkbench = struct {
             .sidebar_visible = geometry_value.sidebarShown(),
             .active_activity = self.activity_bar_part.active_id orelse "",
             .search_results_focused = if (self.search_window.view) |view| view.results_focused else false,
-            .list_focused = if (self.lists.lastFocusedList()) |widget| widget.focus.focused else false,
+            .list_focused = if (self.lists.lastFocusedList()) |widget| widget.focus.focused and !sticky_scroll_focused else false,
             .list_has_selection_or_focus = self.lists.hasSelectionOrFocus(),
             .list_double_selection = self.lists.hasDoubleSelection(),
             .list_multi_selection = self.lists.hasMultiSelection(),
@@ -5622,6 +5627,7 @@ pub const TerminalWorkbench = struct {
             .tree_element_has_parent = if (tree_element) |state| state.has_parent else false,
             .tree_element_can_expand = if (tree_element) |state| state.can_expand else false,
             .tree_element_has_child = if (tree_element) |state| state.has_child else false,
+            .tree_sticky_scroll_focused = sticky_scroll_focused,
             .list_search_active = self.list_search.active,
             .breadcrumbs_picker_focused = self.breadcrumbs.pickerVisible(),
             .statusbar_focused = self.focus == .statusbar,

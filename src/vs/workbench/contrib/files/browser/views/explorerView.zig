@@ -352,6 +352,7 @@ pub const Sidebar = struct {
             .tree_element_state = treeElementState,
             .clear_selection = clearListSelection,
             .has_focus = hasListFocus,
+            .sticky_scroll_focused = stickyScrollFocused,
             .type_navigation = .{
                 .context = self,
                 .count = typeNavigationCount,
@@ -391,6 +392,11 @@ pub const Sidebar = struct {
     fn hasListFocus(context: *anyopaque) bool {
         const self: *Sidebar = @ptrCast(@alignCast(context));
         return self.tree.tree.view.focusedNode() != null;
+    }
+
+    fn stickyScrollFocused(context: *anyopaque) bool {
+        const self: *Sidebar = @ptrCast(@alignCast(context));
+        return self.tree.stickyScrollFocused();
     }
 
     fn clearListSelection(context: *anyopaque, use_selection_navigation: bool) void {

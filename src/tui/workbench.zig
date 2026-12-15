@@ -1141,9 +1141,13 @@ pub fn handleSidebarKey(self: *Workbench, event: *const ui.KeyEvent) !bool {
     if (self.focus != .sidebar or !self.geometry().sidebarShown()) return false;
     if (event.key == .escape and self.layout.isZenModeActive()) return false;
     if (try shell.maybeStartAutomaticListSearch(self, event, resolution.kind)) return true;
-    if (!self.sidebar_part.pane.dispatchKey(event) and event.key == .escape) {
+    const pane_handled = self.sidebar_part.pane.dispatchKey(event);
+    if (!pane_handled and event.key == .escape) {
         self.layout_api.focusPart(.editor);
     }
+    // Sticky-scroll focus transitions happen inside tree key handling without
+    // a selection/focus notification; refresh their window context state.
+    self.refreshListContextKeys();
     return true;
 }
 

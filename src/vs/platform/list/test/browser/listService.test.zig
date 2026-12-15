@@ -19,6 +19,7 @@ const NoopList = struct {
     supports_find: bool = true,
     boundary: mod.ListScrollBoundary = .none,
     focus_row: bool = false,
+    sticky_focused: bool = false,
     focus: mod.ListFocus,
 
     fn init(allocator: std.mem.Allocator, selected: bool) NoopList {
@@ -49,6 +50,11 @@ const NoopList = struct {
     fn hasFocus(context: *anyopaque) bool {
         const self: *NoopList = @ptrCast(@alignCast(context));
         return self.focus_row;
+    }
+
+    fn hasStickyFocus(context: *anyopaque) bool {
+        const self: *NoopList = @ptrCast(@alignCast(context));
+        return self.sticky_focused;
     }
 };
 
@@ -559,6 +565,41 @@ test "WorkbenchList evaluates listHasSelectionOrFocus from selection and focus" 
     first.focus.setFocused(true);
     first.focus.setFocused(false);
     try std.testing.expect(service.hasSelectionOrFocus());
+}
+
+test "ListService stickyScrollFocused reads the last focused widget predicate" {
+    var service = mod.ListService.init(std.testing.allocator);
+    defer service.deinit();
+    var first = NoopList.init(std.testing.allocator, false);
+    defer first.deinit();
+    var second = NoopList.init(std.testing.allocator, false);
+    defer second.deinit();
+    try service.register(.{
+        .context = &first,
+        .focus = &first.focus,
+        .run = NoopList.run,
+        .sticky_scroll_focused = NoopList.hasStickyFocus,
+    });
+    try service.register(.{
+        .context = &second,
+        .focus = &second.focus,
+        .run = NoopList.run,
+        .sticky_scroll_focused = NoopList.hasStickyFocus,
+    });
+
+    try std.testing.expect(!service.stickyScrollFocused());
+    first.focus.setFocused(true);
+    first.sticky_focused = true;
+    try std.testing.expect(service.stickyScrollFocused());
+    second.focus.setFocused(true);
+    try std.testing.expect(!service.stickyScrollFocused());
+    second.sticky_focused = true;
+    try std.testing.expect(service.stickyScrollFocused());
+    first.focus.setFocused(false);
+    first.focus.setFocused(true);
+    try std.testing.expect(service.stickyScrollFocused());
+    first.sticky_focused = false;
+    try std.testing.expect(!service.stickyScrollFocused());
 }
 
 test "WorkbenchList selection changes notify the list service" {

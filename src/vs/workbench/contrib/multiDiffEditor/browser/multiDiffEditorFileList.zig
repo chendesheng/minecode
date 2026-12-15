@@ -180,6 +180,7 @@ pub const MultiDiffEditorFileList = struct {
             .tree_element_state = treeElementState,
             .clear_selection = clearListSelection,
             .has_focus = hasListFocus,
+            .sticky_scroll_focused = stickyScrollFocused,
         });
         try self.setModel(widget.getViewModel());
         return self;
@@ -214,6 +215,11 @@ pub const MultiDiffEditorFileList = struct {
     fn hasListFocus(context: *anyopaque) bool {
         const self: *Self = @ptrCast(@alignCast(context));
         return self.tree.view.focusedNode() != null;
+    }
+
+    fn stickyScrollFocused(context: *anyopaque) bool {
+        const self: *Self = @ptrCast(@alignCast(context));
+        return self.tree.stickyScrollFocused();
     }
 
     fn clearListSelection(context: *anyopaque, use_selection_navigation: bool) void {

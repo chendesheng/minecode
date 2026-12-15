@@ -1005,6 +1005,7 @@ pub const Picker = struct {
             .tree_element_state = treeElementState,
             .clear_selection = clearListSelection,
             .has_focus = hasListFocus,
+            .sticky_scroll_focused = stickyScrollFocused,
         });
     }
 
@@ -1070,6 +1071,17 @@ pub const Picker = struct {
         }
         if (self.outline) |picker| {
             if (picker.isVisible()) return picker.tree.tree.view.focusedNode() != null;
+        }
+        return false;
+    }
+
+    fn stickyScrollFocused(context: *anyopaque) bool {
+        const self: *Picker = @ptrCast(@alignCast(context));
+        if (self.file) |picker| {
+            if (picker.isVisible()) return picker.tree.stickyScrollFocused();
+        }
+        if (self.outline) |picker| {
+            if (picker.isVisible()) return picker.tree.stickyScrollFocused();
         }
         return false;
     }

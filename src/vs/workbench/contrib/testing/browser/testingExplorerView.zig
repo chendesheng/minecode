@@ -150,6 +150,7 @@ pub const TestingExplorerView = struct {
             .tree_element_state = treeElementState,
             .clear_selection = clearListSelection,
             .has_focus = hasListFocus,
+            .sticky_scroll_focused = stickyScrollFocused,
         });
     }
 
@@ -182,6 +183,11 @@ pub const TestingExplorerView = struct {
     fn hasListFocus(context: *anyopaque) bool {
         const self: *TestingExplorerView = @ptrCast(@alignCast(context));
         return self.tree.view.focusedNode() != null;
+    }
+
+    fn stickyScrollFocused(context: *anyopaque) bool {
+        const self: *TestingExplorerView = @ptrCast(@alignCast(context));
+        return self.tree.view.stickyScrollFocused();
     }
 
     fn clearListSelection(context: *anyopaque, use_selection_navigation: bool) void {
