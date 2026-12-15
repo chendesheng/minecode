@@ -77,6 +77,15 @@ pub const Placement = struct {
     template_id: usize = 0,
 };
 
+/// Terminal counterpart of reading an unconstrained row's `fit-content`
+/// width. The row host first switches every measured row to its natural
+/// layout style, then asks the resolver for cell widths. Returning `null`
+/// falls back to the row's laid-out content box.
+pub const WidthResolver = struct {
+    context: *anyopaque,
+    resolve: *const fn (context: *anyopaque, element: Element) ?usize,
+};
+
 /// Selection/focus/hover state shared by every row of one render.
 pub const Selection = struct {
     selected: ?usize = null,
@@ -107,6 +116,11 @@ pub const Options = struct {
     height: usize,
     content_height: f64,
     initial_scroll: usize = 0,
+    /// Full horizontal content extent in cells. Zero means the viewport.
+    content_width: usize = 0,
+    /// Enables horizontal scrolling rows and an auto horizontal scrollbar.
+    horizontal_scrolling: bool = false,
+    initial_scroll_left: usize = 0,
     /// Class applied to every row node (`monaco-list-row` in the workbench).
     row_class: ?u16 = null,
     background: ?style.Color = null,
@@ -150,6 +164,8 @@ pub const RowHost = struct {
     build_left: f64 = 0,
     build_top: f64 = 0,
     build_content_height: f64 = 0,
+    build_content_width: usize = 0,
+    build_horizontal_scrolling: bool = false,
     build_bar: bool = false,
     build_background: ?style.Color = null,
     build_track_color: ?style.Color = null,
@@ -327,9 +343,12 @@ pub const RowHost = struct {
         try self.scroll_view.init(self.doc, root, .{
             .width = options.width,
             .height = options.height,
+            .content_width = options.content_width,
             .content_height = @max(1, uiRowCount(self.content_height)),
             .initial_scroll = options.initial_scroll,
+            .initial_scroll_left = options.initial_scroll_left,
             .scrollbar = options.scrollbar,
+            .horizontal_scrollbar = options.horizontal_scrolling,
             .background = options.background,
             .track_color = options.track_color,
             .thumb_color = options.thumb_color,
@@ -340,6 +359,8 @@ pub const RowHost = struct {
         self.build_left = options.left;
         self.build_top = options.top;
         self.build_content_height = self.content_height;
+        self.build_content_width = options.content_width;
+        self.build_horizontal_scrolling = options.horizontal_scrolling;
         self.build_bar = self.scroll_view.hasVerticalScrollbar();
         self.build_background = options.background;
         self.build_track_color = options.track_color;
@@ -350,7 +371,20 @@ pub const RowHost = struct {
 
     fn ensureGeometry(self: *RowHost) !void {
         const options = self.options;
-        const bar = options.scrollbar and uiRowCount(self.content_height) > options.height;
+        const content_rows = uiRowCount(self.content_height);
+        const content_cols = if (options.horizontal_scrolling) options.content_width else 0;
+        var want_vertical = options.scrollbar and content_rows > options.height;
+        var want_horizontal = options.horizontal_scrolling and content_cols > options.width;
+        var viewport_width = options.width;
+        var viewport_height = options.height;
+        for (0..2) |_| {
+            viewport_width = options.width -|
+                (if (want_vertical) self.scroll_view.scrollbar_width else 0);
+            viewport_height = options.height -|
+                (if (want_horizontal) self.scroll_view.horizontal_scrollbar_height else 0);
+            want_vertical = options.scrollbar and content_rows > viewport_height;
+            want_horizontal = options.horizontal_scrolling and content_cols > viewport_width;
+        }
         // Replacing the wheel listener is the only option that cannot be
         // applied to the existing scroll view. Geometry, colors and the
         // scrollbar toggle reflow the same root so visible row nodes and
@@ -378,27 +412,29 @@ pub const RowHost = struct {
             self.build_left = options.left;
             self.build_top = options.top;
         }
-        const colors_changed = !std.meta.eql(options.track_color, self.build_track_color) or
-            !std.meta.eql(options.thumb_color, self.build_thumb_color);
-        if (bar != self.scroll_view.hasVerticalScrollbar() or
-            options.scrollbar != self.build_scrollbar or
-            colors_changed)
-        {
-            try self.scroll_view.setVerticalScrollbar(bar, options.track_color, options.thumb_color);
-        }
+        try self.scroll_view.setVerticalScrollbar(want_vertical, options.track_color, options.thumb_color);
+        try self.scroll_view.setHorizontalScrollbar(want_horizontal, options.track_color, options.thumb_color);
         if (!std.meta.eql(options.background, self.build_background)) {
             var root_style = self.root.?.style();
             root_style.background = options.background;
             try self.root.?.setStyle(root_style);
         }
-        if (self.content_height != self.build_content_height) {
-            self.scroll_view.setContentSize(self.scroll_view.viewportWidth(), uiRowCount(self.content_height));
+        const desired_content_width = if (options.horizontal_scrolling)
+            @max(options.content_width, self.scroll_view.viewportWidth())
+        else
+            self.scroll_view.viewportWidth();
+        if (content_rows != self.scroll_view.content_height or
+            desired_content_width != self.scroll_view.contentExtentWidth())
+        {
+            self.scroll_view.setContentSize(desired_content_width, content_rows);
         }
         self.build_width = options.width;
         self.build_height = options.height;
         self.build_left = options.left;
         self.build_top = options.top;
         self.build_content_height = self.content_height;
+        self.build_content_width = options.content_width;
+        self.build_horizontal_scrolling = options.horizontal_scrolling;
         self.build_bar = self.scroll_view.hasVerticalScrollbar();
         self.build_background = options.background;
         self.build_track_color = options.track_color;
@@ -410,6 +446,81 @@ pub const RowHost = struct {
     /// Content width available to rows: viewport width minus the scrollbar.
     pub fn contentWidth(self: *const RowHost) usize {
         return self.scroll_view.viewportWidth();
+    }
+
+    /// Full horizontal content extent. Zero-width callers keep the historical
+    /// viewport-width extent.
+    pub fn contentExtentWidth(self: *const RowHost) usize {
+        return self.scroll_view.contentExtentWidth();
+    }
+
+    pub fn scrollLeft(self: *const RowHost) usize {
+        return self.scroll_view.scrollLeft();
+    }
+
+    /// Measures rows after switching every row in the batch to the terminal
+    /// equivalent of `width: fit-content`: an in-flow inline block whose
+    /// width is its natural max-content width. All rows enter that state
+    /// before any width is read and are restored afterwards.
+    pub fn measureRowWidths(
+        self: *RowHost,
+        nodes: []const *dom.Node,
+        elements: []const Element,
+        widths: []usize,
+        resolver: ?WidthResolver,
+    ) !void {
+        if (nodes.len == 0) return;
+        if (nodes.len != elements.len or nodes.len != widths.len) return error.InvalidWidthMeasurement;
+        const window = self.doc.defaultView() orelse return error.NoWindow;
+        const saved = try self.allocator.alloc(style.Style, nodes.len);
+        defer self.allocator.free(saved);
+        var applied: usize = 0;
+        var restored = false;
+        errdefer if (!restored) {
+            for (nodes[0..applied], 0..) |node, index| {
+                node.setStyle(saved[index]) catch {};
+            }
+        };
+        for (nodes, 0..) |node, index| {
+            const original = node.style();
+            saved[index] = original;
+            var measuring = original;
+            measuring.width = .auto;
+            measuring.position = .relative;
+            measuring.display = .inline_block;
+            try node.setStyle(measuring);
+            applied += 1;
+        }
+
+        const unresolved = try self.allocator.alloc(bool, nodes.len);
+        defer self.allocator.free(unresolved);
+        var needs_layout = false;
+        if (resolver) |provider| {
+            for (elements, 0..) |element, index| {
+                if (provider.resolve(provider.context, element)) |width| {
+                    widths[index] = width;
+                    unresolved[index] = false;
+                } else {
+                    widths[index] = 0;
+                    unresolved[index] = true;
+                    needs_layout = true;
+                }
+            }
+        } else {
+            @memset(unresolved, true);
+            needs_layout = true;
+        }
+        if (needs_layout) {
+            try window.ensureLayout();
+            for (nodes, 0..) |node, index| {
+                if (!unresolved[index]) continue;
+                widths[index] = node.boundingRect().w.snap();
+            }
+        }
+        for (nodes, 0..) |node, index| {
+            node.setStyle(saved[index]) catch {};
+        }
+        restored = true;
     }
 
     /// Number of materialized scrolling rows. Tests use it to assert pooling.
@@ -464,7 +575,7 @@ pub const RowHost = struct {
         try self.ensureGeometry();
         const scroll = @min(scroll_top, self.scroll_view.maxScroll());
         _ = self.scroll_view.scrollTo(scroll);
-        const content_width = self.scroll_view.viewportWidth();
+        const content_width = self.rowWidth();
 
         // Drop row nodes that left the window, whose element changed, or
         // whose delegate template id changed; rows that stay visible keep
@@ -548,6 +659,13 @@ pub const RowHost = struct {
                 );
             }
         }
+    }
+
+    fn rowWidth(self: *const RowHost) usize {
+        return if (self.options.horizontal_scrolling)
+            self.scroll_view.contentExtentWidth()
+        else
+            self.scroll_view.viewportWidth();
     }
 
     /// Rebuilds the sticky overlay above the scrolling content. Pass an empty

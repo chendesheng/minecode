@@ -17,6 +17,10 @@ pub const VirtualDelegate = struct {
     has_dynamic_height: ?*const fn (context: *anyopaque, element: Element) bool = null,
     get_dynamic_height: ?*const fn (context: *anyopaque, element: Element) ?f64 = null,
     set_dynamic_height: ?*const fn (context: *anyopaque, element: Element, height: f64) void = null,
+    /// Terminal adaptation for upstream's `getContentWidth(domNode)` reading:
+    /// a delegate may publish the content width of a row in cells. When
+    /// omitted, `ListView` measures the materialized row's natural cell width.
+    get_width: ?*const fn (context: *anyopaque, element: Element) ?usize = null,
 
     pub fn height(self: VirtualDelegate, element: Element) f64 {
         return self.get_height(self.context, element);
@@ -39,6 +43,11 @@ pub const VirtualDelegate = struct {
     pub fn setDynamicHeight(self: VirtualDelegate, element: Element, value: f64) void {
         const callback = self.set_dynamic_height orelse return;
         callback(self.context, element, value);
+    }
+
+    pub fn width(self: VirtualDelegate, element: Element) ?usize {
+        const callback = self.get_width orelse return null;
+        return callback(self.context, element);
     }
 };
 

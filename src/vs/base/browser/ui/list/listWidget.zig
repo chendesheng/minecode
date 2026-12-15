@@ -53,6 +53,30 @@ pub const ListWidget = struct {
         try self.view.updateElementHeight(index, size, null);
     }
 
+    pub fn updateWidth(self: *ListWidget, index: usize) !void {
+        try self.view.updateWidth(index);
+    }
+
+    pub fn contentWidth(self: *const ListWidget) usize {
+        return self.view.contentWidth();
+    }
+
+    pub fn onDidChangeContentWidth(self: *ListWidget) *@import("../../../common/event.zig").Emitter(usize) {
+        return self.view.onDidChangeContentWidth();
+    }
+
+    pub fn scrollLeft(self: *const ListWidget) usize {
+        return self.view.scrollLeft();
+    }
+
+    pub fn setScrollLeft(self: *ListWidget, value: usize) void {
+        self.view.setScrollLeft(value);
+    }
+
+    pub fn scrollByX(self: *ListWidget, delta: i64) bool {
+        return self.view.scrollByX(delta);
+    }
+
     pub fn rerender(self: *ListWidget) !void {
         try self.view.rerender();
     }
@@ -281,9 +305,16 @@ pub const ListWidget = struct {
 
         switch (event.kind) {
             .wheel => {
-                if (event.delta_y == 0) return false;
-                self.view.scrollBy(@as(f64, @floatFromInt(event.delta_y)) * 3);
-                return true;
+                var handled = false;
+                if (event.delta_y != 0) {
+                    self.view.scrollBy(@as(f64, @floatFromInt(event.delta_y)) * 3);
+                    handled = true;
+                }
+                if (self.view.horizontal_scrolling and event.delta_x != 0) {
+                    _ = self.view.scrollByX(@as(i64, event.delta_x) * 3);
+                    handled = true;
+                }
+                return handled;
             },
             .down => {
                 if (event.button != .left) return false;

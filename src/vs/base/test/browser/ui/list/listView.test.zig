@@ -19,6 +19,14 @@ fn getHeight(_: *anyopaque, element: list.Element) f64 {
     return item.height;
 }
 
+fn getHeightOne(_: *anyopaque, _: list.Element) f64 {
+    return 1;
+}
+
+fn zeroTemplateId(_: *anyopaque, _: list.Element) usize {
+    return 0;
+}
+
 fn getTemplateId(_: *anyopaque, element: list.Element) usize {
     const item: *const Item = @ptrCast(@alignCast(element));
     return item.template_id;
@@ -1453,16 +1461,26 @@ test "ListView: does not render an existing row again when the estimated render 
     try testing.expectEqual(row1_node, row1_after);
 }
 
-fn runCollapseRecoveryCase(allocator: std.mem.Allocator, support_dynamic_heights: bool) !void {
+fn runCollapseRecoveryCase(
+    allocator: std.mem.Allocator,
+    horizontal_scrolling: bool,
+    support_dynamic_heights: bool,
+) !void {
     var context = BehaviorRenderContext.init(allocator);
     defer context.deinit();
-    var view = ListView.init(allocator, .{
-        .context = @ptrCast(&renderer_context),
-        .get_height = anchorGetHeight20,
-        .get_template_id = anchorTemplateId,
-        .get_dynamic_height = anchorConstant20,
-    });
-    view.support_dynamic_heights = support_dynamic_heights;
+    var view = try ListView.initWithOptions(
+        allocator,
+        .{
+            .context = @ptrCast(&renderer_context),
+            .get_height = anchorGetHeight20,
+            .get_template_id = anchorTemplateId,
+            .get_dynamic_height = anchorConstant20,
+        },
+        .{
+            .horizontal_scrolling = horizontal_scrolling,
+            .support_dynamic_heights = support_dynamic_heights,
+        },
+    );
     view.setDomRenderer(context.renderer());
 
     var fixture: WindowFixture = undefined;
@@ -1514,12 +1532,202 @@ fn runCollapseRecoveryCase(allocator: std.mem.Allocator, support_dynamic_heights
     try testing.expectEqualSlices(usize, &.{ 42, 42, 7 }, context.disposed.items);
 }
 
-test "ListView: recovers when rendering collapses the viewport (dynamic: false)" {
-    try runCollapseRecoveryCase(testing.allocator, false);
+test "ListView: recovers when rendering collapses the viewport (horizontal: false, dynamic: false)" {
+    try runCollapseRecoveryCase(testing.allocator, false, false);
 }
 
-test "ListView: recovers when rendering collapses the viewport (dynamic: true)" {
-    try runCollapseRecoveryCase(testing.allocator, true);
+test "ListView: recovers when rendering collapses the viewport (horizontal: false, dynamic: true)" {
+    try runCollapseRecoveryCase(testing.allocator, false, true);
+}
+
+test "ListView: recovers when rendering collapses the viewport (horizontal: true, dynamic: false)" {
+    try runCollapseRecoveryCase(testing.allocator, true, false);
+}
+
+const HorizontalWidthRead = struct {
+    rendered_rows: usize,
+    fit_content_rows: usize,
+};
+
+const HorizontalWidthContext = struct {
+    view: ?*ListView = null,
+    reads: std.array_list.Managed(HorizontalWidthRead),
+
+    fn init(allocator: std.mem.Allocator) HorizontalWidthContext {
+        return .{ .reads = std.array_list.Managed(HorizontalWidthRead).init(allocator) };
+    }
+
+    fn deinit(self: *HorizontalWidthContext) void {
+        self.reads.deinit();
+    }
+};
+
+fn horizontalWidth(context: *anyopaque, element: list.Element) ?usize {
+    const self: *HorizontalWidthContext = @ptrCast(@alignCast(context));
+    const view = self.view orelse return null;
+    const host = if (view.dom_host) |*mounted| mounted else return null;
+    var fit_content_rows: usize = 0;
+    for (host.rows.items) |row| {
+        const width = row.node.style().width orelse continue;
+        if (width == .auto) fit_content_rows += 1;
+    }
+    const item: *const Item = @ptrCast(@alignCast(element));
+    self.reads.append(.{
+        .rendered_rows = host.rowCount(),
+        .fit_content_rows = fit_content_rows,
+    }) catch {};
+    const index: usize = @intCast(item.label - 'a');
+    // Terminal cell counterpart of the browser test's padding/border-derived
+    // widths: rows 0..4 measure 100, 104, 108, 112 and 116 cells.
+    return 100 + 4 * (index % 5);
+}
+
+fn expectHorizontalRowWidth(view: *const ListView, expected: usize) !void {
+    const host = &(view.dom_host orelse return error.MissingRowHost);
+    try testing.expectEqual(@as(usize, 5), host.rowCount());
+    for (host.rows.items) |row| {
+        const width = row.node.style().width orelse return error.MissingRowWidth;
+        const cells = switch (width) {
+            .cells => |value| @as(usize, @intFromFloat(@round(value))),
+            else => return error.UnexpectedRowWidth,
+        };
+        try testing.expectEqual(expected, cells);
+    }
+}
+
+fn expectHorizontalWidthBatch(
+    context: *HorizontalWidthContext,
+    view: *const ListView,
+    expected_content_width: usize,
+    expected_row_width: usize,
+) !void {
+    try testing.expectEqual(@as(usize, 5), context.reads.items.len);
+    for (context.reads.items) |read| {
+        try testing.expectEqual(@as(usize, 5), read.rendered_rows);
+        try testing.expectEqual(@as(usize, 5), read.fit_content_rows);
+    }
+    try testing.expectEqual(expected_content_width, view.contentWidth());
+    try expectHorizontalRowWidth(view, expected_row_width);
+    context.reads.clearRetainingCapacity();
+}
+
+test "ListView: batches horizontal width measurements" {
+    const allocator = testing.allocator;
+    var context = HorizontalWidthContext.init(allocator);
+    defer context.deinit();
+    var view = try ListView.initWithOptions(
+        allocator,
+        .{
+            .context = @ptrCast(&context),
+            .get_height = getHeight,
+            .get_template_id = getTemplateId,
+            .get_width = horizontalWidth,
+        },
+        .{ .horizontal_scrolling = true },
+    );
+    context.view = &view;
+    view.setDomRenderer(itemRenderer());
+
+    var fixture: WindowFixture = undefined;
+    try fixture.init(allocator, 200, 100);
+    defer fixture.deinit();
+    defer view.deinit();
+    const rect = ui.Rect.fromFloats(0, 0, 200, 100);
+
+    var items: [10]Item = undefined;
+    var refs: [10]list.Element = undefined;
+    for (&items, 0..) |*item, index| {
+        item.* = .{ .label = @intCast(@as(usize, 'a') + index), .height = 20 };
+        refs[index] = @ptrCast(item);
+    }
+    try view.splice(0, 0, &refs);
+    try fixture.paint(&view, rect);
+    try expectHorizontalWidthBatch(&context, &view, 116, 199);
+
+    view.setScrollTop(100);
+    try fixture.paint(&view, rect);
+    try expectHorizontalWidthBatch(&context, &view, 116, 199);
+
+    try view.updateOptions(.{ .horizontal_scrolling = false });
+    try view.updateOptions(.{ .horizontal_scrolling = true });
+    try expectHorizontalWidthBatch(&context, &view, 116, 199);
+}
+
+const TextItem = struct {
+    text: []const u8,
+};
+
+fn textItemRenderElement(
+    _: *anyopaque,
+    element: list.Element,
+    _: usize,
+    template: *anyopaque,
+    _: list.DomRowDetails,
+) anyerror!void {
+    const item: *const TextItem = @ptrCast(@alignCast(element));
+    const text: *ui.Node = @ptrCast(@alignCast(template));
+    try text.setTextContent(item.text);
+}
+
+test "ListView: measures natural row width in cells and scrolls horizontally" {
+    const allocator = testing.allocator;
+    var view = try ListView.initWithOptions(
+        allocator,
+        .{
+            .context = @ptrCast(&renderer_context),
+            .get_height = getHeightOne,
+            .get_template_id = zeroTemplateId,
+        },
+        .{ .horizontal_scrolling = true },
+    );
+    view.setDomRenderer(.{
+        .context = @ptrCast(&renderer_context),
+        .render_template = domTemplate,
+        .render_element = textItemRenderElement,
+    });
+
+    var items = [_]TextItem{
+        .{ .text = "abc" },
+        .{ .text = "abcdefghij" },
+    };
+    var refs: [items.len]list.Element = undefined;
+    for (&items, 0..) |*item, index| refs[index] = @ptrCast(item);
+    try view.splice(0, 0, &refs);
+
+    var fixture: WindowFixture = undefined;
+    try fixture.init(allocator, 20, 4);
+    defer fixture.deinit();
+    defer view.deinit();
+    try fixture.paint(&view, ui.Rect.fromFloats(0, 0, 20, 4));
+    try testing.expectEqual(@as(usize, 10), view.contentWidth());
+
+    const rect = ui.Rect.fromFloats(0, 0, 8, 4);
+    try fixture.paint(&view, rect);
+    try testing.expectEqual(@as(usize, 2), view.maxScrollLeft());
+    {
+        const grid = fixture.window.grid();
+        const row = try grid.rowText(allocator, 1);
+        defer allocator.free(row);
+        try testing.expect(std.mem.startsWith(u8, row, "abcdefgh"));
+    }
+
+    view.setScrollLeft(1);
+    try fixture.paint(&view, rect);
+    {
+        const grid = fixture.window.grid();
+        const row = try grid.rowText(allocator, 1);
+        defer allocator.free(row);
+        try testing.expect(std.mem.startsWith(u8, row, "bcdefghi"));
+    }
+    view.setScrollLeft(99);
+    try testing.expectEqual(@as(usize, 2), view.scrollLeft());
+    try fixture.paint(&view, rect);
+    {
+        const grid = fixture.window.grid();
+        const row = try grid.rowText(allocator, 1);
+        defer allocator.free(row);
+        try testing.expect(std.mem.startsWith(u8, row, "cdefghij"));
+    }
 }
 
 test "ListView: splice replaces and deletes rows" {

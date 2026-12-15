@@ -21,6 +21,7 @@
 
 const std = @import("std");
 const ui = @import("ui");
+const event_mod = @import("../../../common/event.zig");
 
 /// ListView.updateItemInDOM. Text and nested action icons belong to the row;
 /// their target is resolved by `ListView.getItemIndexFromEventTarget` below.
@@ -57,7 +58,27 @@ const ItemState = struct {
     element: Element,
     has_dynamic_height: bool = false,
     last_dynamic_height_width: ?usize = null,
+    width: ?usize = null,
 };
+
+const RowSnapshot = struct {
+    index: usize,
+    element: Element,
+    node: *ui.Node,
+};
+
+const WidthTarget = struct {
+    index: usize,
+    element: Element,
+    node: *ui.Node,
+};
+
+fn containsRowSnapshot(rows: []const RowSnapshot, index: usize, element: Element, node: *ui.Node) bool {
+    for (rows) |row| {
+        if (row.index == index and row.element == element and row.node == node) return true;
+    }
+    return false;
+}
 
 const MeasurementPoolEntry = struct {
     template_id: usize,
@@ -70,6 +91,14 @@ const MeasurementPoolEntry = struct {
 /// represented by the terminal list view.
 pub const OptionsUpdate = struct {
     padding_bottom: ?f64 = null,
+    horizontal_scrolling: ?bool = null,
+};
+
+/// Terminal subset of upstream `IListViewOptions<T>` relevant to this slice.
+pub const Options = struct {
+    horizontal_scrolling: bool = false,
+    support_dynamic_heights: bool = false,
+    padding_bottom: f64 = 0,
 };
 
 pub const ListView = struct {
@@ -86,6 +115,13 @@ pub const ListView = struct {
     /// Mirrors upstream `scrollAnchorAtBottom`; scoped by
     /// `withScrollAnchorAtBottom`.
     scroll_anchor_at_bottom: bool = false,
+    /// Mirrors upstream `horizontalScrolling`. Rows are measured in batches
+    /// after entering the row window; `contentWidth` is the widest measured
+    /// item. Dynamic heights and horizontal scrolling are mutually exclusive.
+    horizontal_scrolling: bool = false,
+    scroll_width: ?usize = null,
+    scroll_left: usize = 0,
+    content_width_emitter: event_mod.Emitter(usize),
     /// Upstream `renderWidth`; dynamic measurements are invalidated when the
     /// list width changes.
     render_width: usize = 0,
@@ -121,7 +157,23 @@ pub const ListView = struct {
             .range_map = RangeMap.init(allocator, 0),
             .dom_placements = std.array_list.Managed(ui.RowPlacement).init(allocator),
             .measurement_pool = std.array_list.Managed(MeasurementPoolEntry).init(allocator),
+            .content_width_emitter = event_mod.Emitter(usize).init(allocator),
         };
+    }
+
+    pub fn initWithOptions(
+        allocator: std.mem.Allocator,
+        delegate: VirtualDelegate,
+        options: Options,
+    ) !ListView {
+        if (options.horizontal_scrolling and options.support_dynamic_heights) {
+            return error.HorizontalScrollingAndDynamicHeightsUnsupported;
+        }
+        var view = ListView.init(allocator, delegate);
+        view.horizontal_scrolling = options.horizontal_scrolling;
+        view.support_dynamic_heights = options.support_dynamic_heights;
+        view.padding_bottom = options.padding_bottom;
+        return view;
     }
 
     /// Like ListView.dispose, release row templates and detach the list
@@ -137,6 +189,7 @@ pub const ListView = struct {
         self.measurement_pool.deinit();
         self.range_map.deinit();
         self.items.deinit();
+        self.content_width_emitter.deinit();
     }
 
     /// Number of materialized DOM row nodes.
@@ -147,6 +200,51 @@ pub const ListView = struct {
 
     pub fn count(self: *const ListView) usize {
         return self.items.items.len;
+    }
+
+    /// Port of `ListView.contentWidth`: the widest measured item in cells.
+    pub fn contentWidth(self: *const ListView) usize {
+        return self.scroll_width orelse 0;
+    }
+
+    pub fn onDidChangeContentWidth(self: *ListView) *event_mod.Emitter(usize) {
+        return &self.content_width_emitter;
+    }
+
+    pub fn scrollLeft(self: *const ListView) usize {
+        return self.scroll_left;
+    }
+
+    pub fn maxScrollLeft(self: *const ListView) usize {
+        if (!self.horizontal_scrolling) return 0;
+        const viewport: usize = if (self.dom_host) |*host|
+            host.scroll_view.viewportWidth()
+        else
+            self.render_width;
+        return self.contentWidth() -| viewport;
+    }
+
+    /// Port of `ListView.setScrollLeft` for the cell-grid row host.
+    pub fn setScrollLeft(self: *ListView, value: usize) void {
+        if (!self.horizontal_scrolling) {
+            self.scroll_left = 0;
+            if (self.dom_host) |*host| _ = host.scroll_view.scrollToX(0);
+            return;
+        }
+        const clamped = @min(value, self.maxScrollLeft());
+        self.scroll_left = clamped;
+        if (self.dom_host) |*host| {
+            _ = host.scroll_view.scrollToX(clamped);
+            self.scroll_left = host.scroll_view.scrollLeft();
+        }
+    }
+
+    pub fn scrollByX(self: *ListView, delta: i64) bool {
+        const previous = self.scroll_left;
+        const target: i64 = @as(i64, @intCast(previous)) + delta;
+        const clamped = std.math.clamp(target, 0, @as(i64, @intCast(self.maxScrollLeft())));
+        self.setScrollLeft(@intCast(clamped));
+        return self.scroll_left != previous;
     }
 
     /// Clears row/list hover state when the pointer leaves the viewport.
@@ -274,7 +372,8 @@ pub const ListView = struct {
 
     /// Port of `ListView.scrollHeight`: content height plus bottom padding.
     pub fn scrollHeight(self: *const ListView) f64 {
-        return self.range_map.size() + self.padding_bottom;
+        return self.range_map.size() + self.padding_bottom +
+            (if (self.horizontal_scrolling) @as(f64, 1) else 0);
     }
 
     pub fn maxScroll(self: *const ListView) f64 {
@@ -364,13 +463,135 @@ pub const ListView = struct {
         try self.refreshDom();
     }
 
-    /// Partial port of `ListView.updateOptions` for `paddingBottom`.
+    /// Partial port of `ListView.updateOptions` for `paddingBottom` and
+    /// `horizontalScrolling`.
     pub fn updateOptions(self: *ListView, options: OptionsUpdate) !void {
+        var refresh = false;
         if (options.padding_bottom) |padding_bottom| {
             self.padding_bottom = padding_bottom;
             self.clampScroll();
-            try self.refreshDom();
+            refresh = true;
         }
+        if (options.horizontal_scrolling) |value| {
+            if (value != self.horizontal_scrolling) {
+                try self.setHorizontalScrolling(value);
+                refresh = true;
+            }
+        }
+        if (refresh) try self.refreshDom();
+    }
+
+    /// Port of the `ListView.horizontalScrolling` setter. Enabling measures all
+    /// materialized rows in one batch; disabling clears the scroll offset but
+    /// preserves the cached content width like upstream.
+    pub fn setHorizontalScrolling(self: *ListView, value: bool) !void {
+        if (value == self.horizontal_scrolling) return;
+        if (value and self.support_dynamic_heights) {
+            return error.HorizontalScrollingAndDynamicHeightsUnsupported;
+        }
+        self.horizontal_scrolling = value;
+        if (value) {
+            try self.measureAllRenderedRows();
+            self.updateScrollWidth();
+        } else {
+            self.scroll_left = 0;
+            if (self.dom_host) |*host| {
+                host.options.horizontal_scrolling = false;
+                host.options.content_width = 0;
+                _ = host.scroll_view.scrollToX(0);
+            }
+        }
+    }
+
+    fn resolveDelegateRowWidth(context: *anyopaque, element: ui.list_view_dom.Element) ?usize {
+        const self: *ListView = @ptrCast(@alignCast(context));
+        return self.delegate.width(element);
+    }
+
+    fn measureWidthTargetsRaw(self: *ListView, targets: []const WidthTarget) !void {
+        if (targets.len == 0) return;
+        const host = if (self.dom_host) |*mounted| mounted else return;
+        const nodes = try self.allocator.alloc(*ui.Node, targets.len);
+        defer self.allocator.free(nodes);
+        const elements = try self.allocator.alloc(list.Element, targets.len);
+        defer self.allocator.free(elements);
+        const widths = try self.allocator.alloc(usize, targets.len);
+        defer self.allocator.free(widths);
+        for (targets, 0..) |target, index| {
+            nodes[index] = target.node;
+            elements[index] = target.element;
+            widths[index] = 0;
+        }
+        const resolver: ?ui.list_view_dom.WidthResolver = if (self.delegate.get_width != null)
+            .{ .context = @ptrCast(self), .resolve = resolveDelegateRowWidth }
+        else
+            null;
+        try host.measureRowWidths(nodes, elements, widths, resolver);
+        for (targets, widths) |target, width| {
+            if (target.index >= self.items.items.len) continue;
+            if (self.items.items[target.index].element != target.element) continue;
+            self.items.items[target.index].width = width;
+        }
+    }
+
+    fn publishScrollWidth(self: *ListView, width: usize) void {
+        self.scroll_width = width;
+        if (self.dom_host) |*host| {
+            host.options.horizontal_scrolling = self.horizontal_scrolling;
+            host.options.content_width = if (self.horizontal_scrolling) width else 0;
+        }
+        self.content_width_emitter.fire(width) catch {};
+    }
+
+    fn updateScrollWidth(self: *ListView) void {
+        if (!self.horizontal_scrolling) return;
+        var width: usize = 0;
+        for (self.items.items) |item| {
+            if (item.width) |item_width| width = @max(width, item_width);
+        }
+        self.publishScrollWidth(width);
+    }
+
+    fn measureWidthTargets(self: *ListView, targets: []const WidthTarget) !void {
+        try self.measureWidthTargetsRaw(targets);
+        self.updateScrollWidth();
+    }
+
+    fn measureAllRenderedRows(self: *ListView) !void {
+        const host = if (self.dom_host) |*mounted| mounted else return;
+        if (host.rows.items.len == 0) return;
+        var targets: std.array_list.Managed(WidthTarget) = .init(self.allocator);
+        defer targets.deinit();
+        try targets.ensureTotalCapacity(host.rows.items.len);
+        for (host.rows.items) |row| try targets.append(.{
+            .index = row.index,
+            .element = row.element,
+            .node = row.node,
+        });
+        try self.measureWidthTargets(targets.items);
+    }
+
+    /// Port of `ListView.updateWidth`: re-measure one rendered row and grow
+    /// `contentWidth` only when its width exceeds the current maximum. It is a
+    /// no-op before the first width measurement and for non-horizontal lists.
+    pub fn updateWidth(self: *ListView, index: usize) !void {
+        if (!self.horizontal_scrolling or self.scroll_width == null) return;
+        if (index >= self.items.items.len) return;
+        const host = if (self.dom_host) |*mounted| mounted else return;
+        const element = self.items.items[index].element;
+        var node: ?*ui.Node = null;
+        for (host.rows.items) |row| {
+            if (row.index == index and row.element == element) {
+                node = row.node;
+                break;
+            }
+        }
+        const target_node = node orelse return;
+        const targets = [_]WidthTarget{.{ .index = index, .element = element, .node = target_node }};
+        try self.measureWidthTargetsRaw(&targets);
+        const width = self.items.items[index].width orelse return;
+        const previous_width = self.scroll_width.?;
+        if (width > previous_width) self.publishScrollWidth(width);
     }
 
     /// Port of `ListView.withScrollAnchorAtBottom`: keeps the viewport at the
@@ -495,6 +716,9 @@ pub const ListView = struct {
     /// a row's template/node while its index and element stay visible.
     pub fn renderDom(self: *ListView, doc: *ui.Document, parent: *ui.Node, rect: ui.Rect, background: ?ui.Color) !void {
         if (self.dom_renderer == null and self.dom_renderers == null) return;
+        if (self.horizontal_scrolling and self.support_dynamic_heights) {
+            return error.HorizontalScrollingAndDynamicHeightsUnsupported;
+        }
         const x = rect.x.snap();
         const y = rect.y.snap();
         const width = rect.w.snap();
@@ -552,6 +776,9 @@ pub const ListView = struct {
                 .height = height,
                 .content_height = self.scrollHeight(),
                 .initial_scroll = ui.cell.snap(self.scroll_top),
+                .content_width = if (self.horizontal_scrolling) self.contentWidth() else 0,
+                .horizontal_scrolling = self.horizontal_scrolling,
+                .initial_scroll_left = self.scroll_left,
                 .row_class = @backingInt(list_css.Class.monaco_list_row),
                 .background = background,
                 .track_color = null,
@@ -575,23 +802,50 @@ pub const ListView = struct {
         host.options.height = height;
         host.options.background = background;
         host.options.row_cache_limit = measurement_pool_limit;
+        host.options.horizontal_scrolling = self.horizontal_scrolling;
+        host.options.content_width = if (self.horizontal_scrolling) self.contentWidth() else 0;
 
         var retained: std.array_list.Managed(RetainedMeasurement) = .init(self.allocator);
         defer {
             self.releaseRetainedMeasurements(&retained);
             retained.deinit();
         }
+        var previous_rows: std.array_list.Managed(RowSnapshot) = .init(self.allocator);
+        defer previous_rows.deinit();
+        const row_selection: ui.RowSelection = .{
+            .selected = self.selected,
+            .focused = self.focused,
+            .hovered = self.hovered,
+            .list_hovered = self.mouse_inside,
+            .render_indent_guides = self.render_indent_guides,
+        };
         try self.updateDomPlacements(height);
         while (true) {
-            try host.render(self.scrollHeight(), ui.cell.snap(self.scroll_top), self.dom_placements.items, .{
-                .selected = self.selected,
-                .focused = self.focused,
-                .hovered = self.hovered,
-                .list_hovered = self.mouse_inside,
-                .render_indent_guides = self.render_indent_guides,
-            });
+            previous_rows.clearRetainingCapacity();
+            if (self.horizontal_scrolling) {
+                for (host.rows.items) |row| try previous_rows.append(.{
+                    .index = row.index,
+                    .element = row.element,
+                    .node = row.node,
+                });
+            }
+            try host.render(self.scrollHeight(), ui.cell.snap(self.scroll_top), self.dom_placements.items, row_selection);
             for (host.rows.items) |row| try setRowIndex(row.node, row.index);
             var geometry_changed = false;
+            var width_changed = false;
+            if (self.horizontal_scrolling and self.viewport_height > 0) {
+                var targets: std.array_list.Managed(WidthTarget) = .init(self.allocator);
+                defer targets.deinit();
+                for (host.rows.items) |row| {
+                    if (containsRowSnapshot(previous_rows.items, row.index, row.element, row.node)) continue;
+                    try targets.append(.{ .index = row.index, .element = row.element, .node = row.node });
+                }
+                if (targets.items.len > 0) {
+                    const previous_width = self.contentWidth();
+                    try self.measureWidthTargets(targets.items);
+                    width_changed = previous_width != self.contentWidth();
+                }
+            }
             if (self.support_dynamic_heights) {
                 geometry_changed = try self.probeDynamicHeights(doc, &retained);
             }
@@ -610,8 +864,18 @@ pub const ListView = struct {
             if (self.support_dynamic_heights) {
                 try self.promoteRetainedMeasurements(host, &retained);
             }
+            if (width_changed) {
+                try host.renderPreservingExistingRows(
+                    self.scrollHeight(),
+                    ui.cell.snap(self.scroll_top),
+                    self.dom_placements.items,
+                    row_selection,
+                );
+            }
             if (!geometry_changed and self.domRowsMatchPlacements(host)) break;
         }
+        self.scroll_left = @min(self.scroll_left, self.maxScrollLeft());
+        _ = host.scroll_view.scrollToX(self.scroll_left);
     }
 
     /// Port of the protected `ListView.render` path for a caller that supplies

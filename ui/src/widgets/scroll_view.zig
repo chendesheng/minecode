@@ -521,6 +521,70 @@ pub const ScrollView = struct {
         self.setViewportRect(self.left, self.top, self.width, self.height);
     }
 
+    /// Shows or hides the horizontal scrollbar without recreating the
+    /// viewport or its content children. Mirrors `setVerticalScrollbar`; the
+    /// viewport is reflowed from the last outer rectangle when the bar row is
+    /// added or removed.
+    pub fn setHorizontalScrollbar(
+        self: *ScrollView,
+        visible: bool,
+        track_color: ?Color,
+        thumb_color: Color,
+    ) !void {
+        if (self.has_horizontal_scrollbar == visible) {
+            try self.applyHorizontalScrollbarColors(track_color, thumb_color);
+            return;
+        }
+        if (visible) {
+            const track_node = try self.doc.createElement(.div);
+            errdefer track_node.remove();
+            try track_node.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = 0 },
+                .top = .{ .cells = @floatFromInt(self.viewport_height) },
+                .width = .{ .cells = @floatFromInt(self.viewport_width) },
+                .height = .{ .cells = @floatFromInt(self.horizontal_scrollbar_height) },
+                .background = track_color,
+            });
+            _ = try self.root.appendChild(track_node);
+            const thumb_width = horizontalThumbWidth(self.viewport_width, self.scroll_x.content);
+            const thumb_node = try self.doc.createElement(.div);
+            errdefer thumb_node.remove();
+            try thumb_node.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = 0 },
+                .top = .{ .cells = 0 },
+                .width = .{ .cells = @floatFromInt(thumb_width) },
+                .height = .{ .cells = @floatFromInt(self.horizontal_scrollbar_height) },
+                .background = thumb_color,
+            });
+            _ = try track_node.appendChild(thumb_node);
+            self.horizontal_track = track_node;
+            self.horizontal_thumb = thumb_node;
+            self.has_horizontal_scrollbar = true;
+        } else {
+            const track = self.horizontal_track;
+            self.horizontal_track = null;
+            self.horizontal_thumb = null;
+            self.has_horizontal_scrollbar = false;
+            if (track) |node| node.remove();
+        }
+        self.setViewportRect(self.left, self.top, self.width, self.height);
+    }
+
+    fn applyHorizontalScrollbarColors(self: *ScrollView, track_color: ?Color, thumb_color: Color) !void {
+        if (self.horizontal_track) |track| {
+            var track_style = track.style();
+            track_style.background = track_color;
+            try track.setStyle(track_style);
+        }
+        if (self.horizontal_thumb) |thumb| {
+            var thumb_style = thumb.style();
+            thumb_style.background = thumb_color;
+            try thumb.setStyle(thumb_style);
+        }
+    }
+
     fn applyScrollbarColors(self: *ScrollView, track_color: ?Color, thumb_color: Color) !void {
         if (self.track) |track| {
             var track_style = track.style();
