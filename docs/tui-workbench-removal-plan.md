@@ -1,0 +1,458 @@
+# Remove the production TUI workbench shell
+
+**Status** — The standalone `--preview` mode has been removed. The remaining
+workbench and pager migrations are planned.
+The source inventory uses Minecode `77bfe5bd2` and the pinned
+[VS Code 1.147.0](https://github.com/microsoft/vscode/tree/e31c2e52f563620846caab877103f630ea361b9c).
+Recheck callers on the implementation branch before each extraction.
+
+## End state
+
+Delete the four workbench shell files. Move browser behavior into the standalone
+`ui/` library. Port application behavior to the same owners, methods and event
+flows as the pinned VS Code sources. Keep the **streaming pager and Git
+patch handling separate** throughout the migration. Neither belongs in
+`src/main.zig`.
+
+The executable entry point installs process logging and crash recovery hooks
+and delegates to the CLI. It contains no mode switch, terminal read loop,
+feature imports, service collection, view construction or workbench state.
+Production code ultimately has no dependency on `src/tui/`. Tests, fixtures
+and benchmarks may remain there.
+
+| Baseline file under `src/tui/` | Lines | Disposition |
+| --- | ---: | --- |
+| `app.zig` | 1,507 | CLI and process launch, window startup, session lifetime, input delivery |
+| `workbench.zig` | 1,540 | I/O readiness, frame preparation, caret selection, part hit testing and input routing |
+| `workbenchWindow.zig` | 7,634 | Concrete service storage, feature state, registration, callbacks and disposal |
+| `workbenchServices.zig` | 400 | Terminal, theme, extension and runtime adapters over the concrete window |
+| `preview.zig` | 204 | Removed with the standalone CLI mode. No replacement module. |
+| `pager.zig` | 336 | Streaming text input, comparison activation and wait lifetime |
+| `pagerDiff.zig` | 377 | Git patch recognition, snapshot reconstruction and commit metadata |
+
+The first four files contain 11,081 lines. The counts describe the starting
+point. Completion depends on ownership, observable behavior and tests.
+
+The [framebuffer migration](cell-grid-migration-plan.md) already established
+one retained document per workbench window. Preserve that work. The remaining
+problem is **who decides what updates, what receives an event and how long it
+lives**. For example, `InputDelivery.route` still chooses among dialogs,
+panels and editors before dispatch. `renderFrame` still visits parts and
+removes host labels. `Workbench.startup` still calls the concrete window
+through `IWorkbenchHost`. Each needs a different replacement.
+
+## Ownership and execution order
+
+Paths in the following diagrams are relative to `src/`. Mirror each pinned
+`.ts` path with a `.zig` implementation. Use existing Zig owners when they
+already implement part of the contract.
+
+```text
+main.zig
+  vs/code/node/cli                              parse and dispatch
+    vs/code/node/cliProcessMain                 headless commands
+    vs/code/electron-main/main, app             interactive launch and reload
+      vs/code/electron-browser/workbench/workbench
+        vs/workbench/workbench.desktop.main    desktop registrations
+          vs/workbench/workbench.common.main   shared registrations
+        vs/workbench/electron-browser/desktop.main
+          DesktopMain.open
+            Workbench.startup                   browser/workbench
+            NativeWindow                       electron-browser/window
+
+Window events → DOM listeners → services, commands and contributions
+Model events → retained view updates → ui.Window → layout → paint → ANSI
+```
+
+The registration modules describe the dependency graph. They do not own a
+live window. Preserve the distinction between upstream application, renderer
+and native window even though Minecode runs those roles in one process.
+Keep existing child processes for the PTY host and extension host.
+
+### Completed prerequisite — Retire the standalone viewer
+
+- [x] Delete `src/tui/preview.zig` and its test-root import. Remove the CLI
+  option, help entry, validation, launch branch, private JSON client setup
+  and duplicate input, rendering and cursor loop. Do not recreate the mode
+  in the standalone editor or the new application bootstrap.
+- [x] Keep the editor view and JSON language services used by the workbench.
+  Preview tabs, image previews and Markdown previews have separate lifetimes
+  and remain supported.
+- [x] Cover the removed option through the normal unknown-option diagnostic
+  and verify it is absent from help. For read-only text, pipe the file into
+  `minecode --pager`. This opens a stream without the original file identity.
+
+### Phase 0 — Establish the baseline
+
+- [ ] Inventory every field, method, callback and caller in the six remaining files.
+  Include indirect consumers that instantiate generic tests with
+  `TerminalWorkbench`, benchmarks, golden frames and extension-host fixtures.
+  Start with the [workbench audit](workbench-audit.md) and
+  [contribution inventory](workbench-contribution-ownership.md).
+- [ ] For each row, read the upstream registration, implementation, callers,
+  CSS and tests. Record the first differing method and its effect. Classify
+  each responsibility as a browser API, upstream application behavior,
+  native service binding or Minecode-only product behavior.
+- [ ] Capture the command palette, menus, keybindings, startup and disposal
+  order, representative terminal frames, focus and drag behavior. Record the
+  build flags, terminal size, fixture contents and platform for performance
+  comparisons. Keep the benchmark input identical across both revisions by
+  supplying a fixed copy of the baseline file outside production sources.
+- [ ] Add regressions before changing each path. When the pin and the old
+  behavior differ, document the difference and test the upstream contract
+  unless it is an explicit Minecode product choice.
+
+Use this ledger for each extraction. Expand grouped entries into individual
+owners as work proceeds. A row stays open until its old callers are gone.
+
+| Old entry point | Pinned owner or adaptation | Trigger and disposal | Evidence to close |
+| --- | --- | --- | --- |
+| `InputDelivery.route` | Window event dispatch and `KeybindingService._registerKeyListeners` | Focused target, bubble to window, dispose listeners with window | One command per key, modal focus and cancellation |
+| `renderMarkersFilter` | `MarkersView` and filter widget | Filter and layout events, dispose with view | Retained input, caret, history and focus |
+| `terminalActionServices` | Terminal actions and injected services | Resolve on invocation, detach on shutdown | Panel and editor terminal commands |
+| `Page.consume` | Minecode pager integration | Stream completion, cancel on close | Late comparison cannot steal focus |
+
+### Phase 1 — Complete browser contracts in `ui/`
+
+Extend `ui.Window`, `Document`, `ui.HostLoop` and `WorkerIo`. The existing
+library already paints a document, performs hit testing and dispatches DOM
+events. Start with those paths. Compare browser semantics with WebKit and
+terminal presentation with TermDOM before changing them.
+
+| Contract | Required behavior | Consumers migrated first |
+| --- | --- | --- |
+| Window and document | Stable document body, owning window, readiness, viewport size, resize, focus and blur. Include document and window in the event path. | Desktop bootstrap, layout and keybindings |
+| Scheduling | Cancellable tasks, timers, animation frames and idle callbacks. Wake on worker completion and run UI continuations on the window executor. | Restore barriers, editor rendering, extension completions |
+| Input | Decode terminal bytes once. Dispatch keyboard, text, paste, pointer and wheel events with capture, target, bubble and cancellable defaults. | Editor, lists, quick input and terminal |
+| Geometry | Bounding rectangles, client and scroll dimensions, viewport coordinates, hit testing, clipping and style-derived pointer shape. | Sashes, tabs, trees, overlays and editor mouse handling |
+| Capture and focus | One pointer capture owner, release and capture loss on cancellation, detachment or window teardown. Respect focus scopes, Tab defaults and restoration. | Drags, dialogs, menus and inline controls |
+| Presentation | Schedule one presentation for pending work. Resolve the focused caret, DOM overlays, drag image, images and cursor after layout. | All mounted parts |
+| Native readiness | Disposable registrations for descriptors, handles, wakeups and deadlines. Handle resize, probe bytes, partial reads, suspension and resume. | PTY and extension transports, stdin and workers |
+
+Implementation rules:
+
+- Move generic event-loop and capture behavior out of
+  `vs/base/common/windowDispatch.zig`. Preserve VS Code scheduler and
+  disposable-listener abstractions in their upstream owners, including
+  `vs/base/browser/dom.zig`. They consume the browser APIs.
+- Keep the synchronous prefix of an input handler ahead of the next event.
+  Pending continuations retain their event context. Cancel or join them
+  before releasing the window. Use explicitly supplied I/O and a controllable
+  clock in tests.
+- Let the PTY and extension transports register and remove their own sources.
+  The generic wait loop knows only readiness and callbacks. Preserve POSIX
+  output and exit delivery and Windows pipe readiness without scanning
+  terminal instances or polling application state.
+- Maintain box-tree invalidation. Do not add a document revision counter,
+  per-frame feature scan or second workbench surface. Keep cell conversion,
+  border capabilities, terminal image protocols and ANSI output inside `ui/`.
+- Keep listener removal, nested dispatch, removal of a target during dispatch
+  and cancellation safe. A captured event changes its destination without
+  changing the result of `elementFromPoint`.
+
+**Exit check** — A standalone library test drives a window through input,
+resize, timers, worker wakeups, capture loss and shutdown without importing
+Minecode. Frame assertions use `Window.grid()`. No workbench-specific types
+or callback names appear in the library.
+
+### Phase 2 — Complete service instantiation
+
+The existing `ServiceCollection.setFactory` and `InstantiationService` already
+support typed lookup, owned factory results, child scopes and cycle checks.
+Build on them using the pinned `platform/instantiation/common` sources and
+`test/common/instantiationService.test.ts`.
+
+- [ ] Port `SyncDescriptor`, `InstantiationType`, `registerSingleton`,
+  `getSingletonServiceDescriptors` and typed `createInstance`. Explicit Zig
+  dependency declarations take the place of decorator metadata.
+- [ ] Distinguish construction when a consumer depends on an eager service
+  from construction on first use of a delayed service. Preserve deferred
+  event subscriptions, listener disposal before activation and upstream idle
+  activation where applicable. Avoid constructing every singleton at startup.
+- [ ] Resolve dependencies in the scope that owns the descriptor. Preserve
+  child overrides, missing-service errors, cycle diagnostics and the limited
+  lifetime of `ServicesAccessor`. No feature may retain an accessor.
+- [ ] Allocate address-sensitive objects at stable addresses. Distinguish
+  borrowed bootstrap instances from factory-owned instances. Test failed
+  construction, child disposal, repeated shutdown and two independent
+  windows. No shared mutable service instances.
+- [ ] Migrate one end-to-end consumer first, including its action, descriptor,
+  actual instance and disposal. Remove its old window field and adapter in
+  that change. Use the same pattern for subsequent owners.
+
+**Exit check** — An action and a contribution resolve the same service in
+one window, a second window gets a distinct instance, and no test needs the
+concrete terminal window to construct that service.
+
+### Phase 3 — Restore the desktop startup sequence
+
+Follow the pinned [DesktopMain.open](../vscode/src/vs/workbench/electron-browser/desktop.main.ts)
+and [Workbench.startup](../vscode/src/vs/workbench/browser/workbench.ts).
+
+1. Load shared registrations through `workbench.common.main` and desktop
+   registrations through `workbench.desktop.main`. Each service or
+   contribution declares its registration in its corresponding owner.
+2. Let `DesktopMain.initServices` provide the bootstrap instances needed
+   before workbench creation, including environment, logging, configuration,
+   filesystem, workspace and storage. Wait for document readiness alongside
+   initialization. Apply supported configuration before the first paint.
+3. Construct `Workbench` with the document body, options, service collection
+   and log service. Register desktop lifecycle and storage listeners first.
+4. In `Workbench.initServices`, register layout, apply singleton descriptors,
+   create the strict instantiation service, complete configuration binding
+   and advance the lifecycle to `Ready`.
+5. In `startup`, resolve services through the accessor, install required
+   delegates, initialize layout, start the contribution and editor factory
+   registries, create the context-key handler and register listeners.
+   Create parts and notifications, build the layout, lay out and restore.
+6. Instantiate `NativeWindow` through the returned instantiation service.
+   Keep browser-wide window behavior in `browser/window` and native lifecycle
+   hooks in `electron-browser/window`.
+
+Use this path for fresh windows, restored sessions, reload and integration
+tests. Replace the `IWorkbenchHost` callbacks one at a time. Remove the host
+parameter and `workbenchHost.zig` once no callback is needed. Keep temporary
+bridges confined to existing files and delete each with its final caller.
+
+**Exit check** — Tests verify startup order, contribution phases, restore
+barriers, shutdown during restore, storage joins and partial startup failure.
+Neither portable Workbench nor DesktopMain owns a table of feature instances.
+
+### Phase 4 — Transfer feature ownership
+
+For each row, move construction, state, commands, subscriptions, pending work,
+render triggers and teardown together. Replace concrete-window callbacks with
+typed dependencies. Preserve command IDs, context expressions, menu order,
+keybinding weights and contribution activation phases.
+
+| Existing shell responsibility | Owner and handoff |
+| --- | --- |
+| Configuration changes, workspace replacement, files and backups | Configuration, workspace context, file, working copy and backup services publish events. Consumers subscribe directly. |
+| Opening, previewing, copying, closing and restoring editors | EditorService, EditorGroupsService, EditorPart and EditorGroupView own editor identity, transfers, confirmation and group lifetime. |
+| Sidebar and panel visibility, part focus, centering and Zen Mode | Layout, pane composite service, registered parts and the context-key handler observe visibility and focus. |
+| List search, tree find and scoped context keys | ListService, ListWidget, tree controllers and their input widgets own selection, navigation and filtering. |
+| Explorer, Outline, Search, Search Editor, Testing, Debug and Output | Registered view containers, panes and editor inputs own mounting, title actions, body state and focus. |
+| Problems and quick fixes | MarkersView, filter widget, marker actions and code-action services own history, exclusions, selection, requests and cancellation. |
+| SCM, history, Git activation and comparisons | SCM services and views, Git extension and Multi Diff resolvers own repository events, resource identity and opening. |
+| Terminals and task execution | TerminalService, TerminalGroupService, TerminalEditorService, TerminalInstance, task services and TerminalTaskSystem own processes, moves, reuse and exit. |
+| Language providers, peek, inlay hints and navigation | Editor contributions, language services and navigation actions own active-editor attachment and model disposal. |
+| Quick Access, accessible views, notifications and dialogs | Their controllers and providers own overlays, context keys, focus restoration and cancellation. |
+| Themes, file icons and product icons | Theme services and part listeners update registered sheets and retained elements. |
+| Extension activation, main-thread APIs and built-ins | Extension services and API owners resolve typed dependencies. Git, Markdown, Vim and Helix retain their own extension lifetimes. |
+| Clipboard, paste, drop, merge and focus hints | Clipboard service, editor contributions, merge actions and the Minecode hints contribution own commands and state. |
+
+Remove `workbenchServices.zig` when terminal actions, themes, built-in
+extensions, extension-host services and extension view attachment no longer
+cast a context to `TerminalWorkbench`. Remove the matching dependency bundles
+when their only purpose was forwarding into the window. Preserve genuine
+native capabilities through narrow service interfaces.
+
+**Exit check** — There is no concrete window dependency in migrated features.
+Disposing an editor, pane, contribution or extension detaches its listeners
+and cancels pending work even when the rest of the window remains open.
+
+### Phase 5 — Remove centralized frame preparation
+
+- [ ] Move `renderActivityBar`, `renderSidebarContents`, `renderPanel`,
+  `renderEditorGroups` and overlay preparation into the existing part,
+  pane, editor and controller lifecycles. Retain their nodes across frames.
+- [ ] Create labels, badges, placeholders, list search, tree find, Problems
+  filters and Search Editor queries in their view owners. Update them from
+  the same events as upstream. Remove `removeHostLabels` and frame-time
+  reconstruction.
+- [ ] Keep layout policy in Layout, Grid, SplitView and the registered parts.
+  Port CSS by hand following the [stylesheet rules](css.md). Check class ID
+  ranges across the shared editor and workbench document.
+- [ ] Preserve the editor's `View`, `ViewPart`, `shouldRender`,
+  `prepareRender`, `render` and scheduled flush sequence. Resize the existing
+  window in place and keep inactive panes and tab state alive.
+- [ ] Replace the feature checks in `cursorCell` and `resolveCursor` with
+  focused DOM caret geometry. Support the emulator caret, modal suppression
+  and extension inputs through their focused elements.
+- [ ] Mount menus, dialogs and drag previews through their owners. Remove
+  workbench-supplied frame options that select a menu, dialog, drag image or
+  cursor callback. Preserve clipping, stacking and pointer transparency.
+
+**Exit check** — The window can present a frame without calling
+`renderFrame(workbench, ...)` or visiting a list of features. Test node
+identity across resize, hover, edits and theme changes. An idle window does
+no feature traversal.
+
+### Phase 6 — Remove centralized input routing
+
+Dispatch each native sample once. The window chooses a target using focus,
+pointer capture or the box tree. DOM listeners and default actions decide
+what happens next.
+
+| Interaction | Listener owner and required behavior |
+| --- | --- |
+| Keys, chords and Tab | KeybindingService listens on the window. Resolve context from the target. Respect cancellation, scoped focus and Tab defaults. Do not redispatch the key at the root. |
+| Sashes and tab drags | Sash, SplitView, tab controls and EditorDropTarget own drag state, capture, edge drops, hover, Escape and cancellation on blur. |
+| Sidebar and panel | Activity bar, pane composites, view headers, title actions, lists and trees handle their own targets. Remove host rectangle tests. |
+| Editor content | Editor mouse handlers and registered editor panes own coordinate conversion, selection, links, diff panes, image previews and Markdown interactions. |
+| Terminal | Terminal views own emulator mouse reporting, selection, paste, terminal controls and keybinding exceptions. |
+| Modal and overlay input | Dialogs, menus, breadcrumbs, Quick Input, notifications, accessible views and suggestions acquire and restore focus through their owners. |
+| Extension and merge keys | Register merge actions with their preconditions. Modal editor extensions own mode transitions and status inputs. Preserve selection delivery before the next dependent key. |
+
+Delete the `handle*Key` and `handle*Mouse` forwarding paths and
+`InputDelivery.route` as their listeners take over. Remove duplicate capture
+and feature-specific blur cleanup from the application loop. Preserve the
+terminal limitation that ordinary input protocols may supply only keydown.
+
+**Exit check** — Drive tests from decoded input or DOM events, including
+drags outside the original bounds, focus loss, destruction mid-dispatch,
+modal quit interception and immediate typing after opening a file. No test
+relies on invoking a removed router to simulate user input.
+
+### Phase 7 — Finish process launch and retire the shell
+
+Move `app.main` and `runWindow` responsibilities by lifetime.
+
+1. The CLI handles argument parsing, diagnostics, help, version and headless
+   extension management. Keep private Git helper and PTY-host dispatch ahead
+   of interactive setup. Headless invocations never enter raw mode.
+2. The application resolves profile and workspace paths, prepares launch
+   configuration and manages window creation and reload. Service owners
+   handle extension discovery, workspace restoration, editor requests and
+   backup recovery. Apply launch-only requests once.
+3. The renderer bootstrap starts the shared window runtime and desktop
+   startup sequence. Register transport readiness and lifecycle callbacks.
+   Preserve probe leftovers, keyboard source selection, terminal restoration
+   on failure and suspend/resume.
+4. Keep the window alive through vetoes and asynchronous shutdown joins.
+   Persist session state while its services are valid. Cancel pending tasks,
+   dispose listeners and services, and release the document and terminal
+   session. Keep external-editor invocation identity and exit status across
+   reload. A veto leaves the existing window usable.
+
+Migrate test constructors and build references before deleting their targets.
+Remove `workbench.zig` after its last runtime, render and input consumer.
+Remove `workbenchWindow.zig` after the final concrete field, test constructor
+and import disappear. Remove `app.zig` after executable startup no longer
+delegates to it. Keep changes buildable even if the last deletions land
+together.
+
+### Phase 8 — Migrate the two pager components independently
+
+Keep each component functional until its replacement passes its own tests.
+Use two distinct changes. The CLI selects pager mode and delegates. Keep
+both implementations out of `main.zig` and `app.zig`.
+
+#### A. Streaming pager
+
+- Put generic piped-stdin detection and streaming in
+  `vs/platform/environment/node/stdin.zig`. Keep controlling-terminal access
+  in `ui/`. Preserve noninteractive passthrough and empty-input behavior.
+- Keep the Minecode pager session separate from byte transport. Bind it
+  through the files contribution to text model, editor and wait services.
+  Append decoded chunks to the generated document, preserve split UTF-8
+  sequences and cancel pending reads on close.
+- On EOF, request a comparison only for candidate input. Keep the original
+  text visible until the requested comparison is active. If the user moved
+  away, a late result must not change focus. Release model references and
+  wait subscriptions with the session.
+- Test streamed text before EOF, split characters, cancellation, fallback,
+  broken pipes and return to the invoking process. Then retire `pager.zig`.
+
+#### B. Git patch handling
+
+- Keep patch interpretation as a separate Git-owned component. Place Git
+  object reads and patch reconstruction with the built-in Git implementation
+  under `src/extensions/git/`. Expose a typed comparison result containing
+  original and modified paths, snapshot contents and optional commit label.
+  Keep this path usable without a running JavaScript extension host.
+- Preserve offline local blob lookup, hunk validation, renames, additions,
+  deletions and commit metadata. Use the patch's object identities even if
+  the working tree or index changes. Unsupported input falls back to text.
+- The pager consumes the result through editor services. Open a normal diff
+  for one file and transient Multi Diff for several. Preserve the original
+  commit message for `git show`. Closing the comparison returns control to
+  Git. The parser never controls the terminal or opens an editor.
+- Test the parser independently and verify real `git diff` and `git show`
+  through the installed application. Then retire `pagerDiff.zig`.
+
+These two components contain product behavior with no exact upstream equivalent.
+Identify the adaptation in the corresponding owner header and design notes.
+Do not claim upstream implements Minecode's pager protocol.
+
+## Architecture checks and test migration
+
+Make each checker change in the same change as the corresponding migration.
+
+- [ ] Replace the `saw_native` requirement in
+  [check-workbench](../scripts/check-workbench.zig). Allow the desktop
+  composition owner to construct the portable Workbench. Remove the old
+  window edge from [the import list](../scripts/workbench-imports.txt) and
+  update [checker fixtures](../scripts/check-workbench-fixtures.zig).
+  Keep strict feature, layer, cycle, framebuffer and test discovery checks.
+- [ ] Check the production import graph from `src/main.zig` for reachable
+  `src/tui/` sources. Add negative fixtures for a transitive TUI dependency,
+  a feature import in portable Workbench and a reintroduced shell. Keep
+  test-only imports distinguishable. Review ownership manually as well.
+- [ ] Migrate `workbenchTestServices.TestWindow`, TUI integration tests,
+  extension-host suites, Git fixtures, golden frames and benchmarks to the
+  production bootstrap with injectable test services. Resolve services at
+  the test boundary. Avoid a test facade that reconstructs the old window.
+- [ ] Move owner-specific cases into their matching upstream test paths and
+  register them in the owning layer roots. Preserve terminal integration
+  scenarios and all existing behavior assertions.
+- [ ] Replace the deleted benchmark default in `build.zig` and benchmark help
+  with a stable tracked workload. Keep the fixed baseline input for the
+  before/after comparison. Update live documentation and architecture rules
+  while retaining historical benchmark records.
+- [ ] Update [design](design.md), [terminal UI](terminal-ui.md), the workbench
+  audit and contribution inventory. Record unrelated portable view gaps in
+  the [view audit](view-audit.md). A missing prerequisite for any path above
+  remains in scope.
+
+## Verification and release criteria
+
+Run focused layer checks after each change. Use the checkout's Zig 0.17
+toolchain and root cache. Check free disk space before and after large builds.
+
+```sh
+zig build check
+zig build check-tests
+zig build check-workbench
+zig build ui-test
+zig build test
+zig build
+```
+
+Follow the [installed E2E guide](../scripts/e2e/README.md) for host
+prerequisites. Run the offline suite against a fresh install. Syntax checking
+alone does not exercise the application.
+
+```sh
+npm ci --prefix host
+zig build test-extension-host
+zig build test-e2e-runner
+zig build test-e2e -- --check --suite all
+prefix="$(mktemp -d)"
+zig build test-e2e-local --prefix "$prefix" -- --suite offline
+```
+
+| Scenario | Required evidence |
+| --- | --- |
+| Startup and editing | Empty, single-file and workspace launches. Verify a visible cursor, immediate typing, save and reopen. |
+| Layout and capture | Resize viewport, outer and group sashes. Reorder and transfer tabs. Release outside the original part and cancel on blur. |
+| Views | Explorer, Search, Problems and SCM headers, rows, filters, actions and keyboard focus. Verify selection after asynchronous changes. |
+| Overlays and bindings | Quick Input, breadcrumbs, dialogs, notifications, context menus, chords, Tab and Escape. Verify focus returns and keys execute once. |
+| Extensions | Vim, Helix, Markdown, language features, extension-host restart and active input ownership. |
+| Terminal and tasks | PTY output, exit, paste, split, move, task reuse, suspend/resume and cleanup with no orphan child processes. |
+| Recovery | Dirty close cancellation, delayed save, hot exit, reload, external-editor return status and startup failure. |
+| Pager | Plain streamed text, real single-file diff, multi-file diff and commit comparisons. Verify both headers and contents. |
+
+Add missing PTY cases alongside the [existing scripts](../scripts/e2e/cases/).
+Record actual commands, platform, revision, results, skips and unresolved
+failures. Verify Linux, macOS and Windows, including ConPTY and POSIX-specific
+paths. Compare startup, input latency, frame allocations and idle CPU using
+the same workload and build settings. Investigate regressions before closing
+the corresponding phase.
+
+**Done** means all seven baseline production files are retired, the pager and
+Git patch parser remain separately testable, and the executable uses
+the same startup and event paths as integration tests. The final review must
+find no replacement application monolith, feature-aware UI runtime, central
+event router or workbench frame traversal. Close every migration ledger row
+with its upstream comparison and verification evidence.
