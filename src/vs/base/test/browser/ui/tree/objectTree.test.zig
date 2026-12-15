@@ -8,6 +8,7 @@ const list = @import("../../../../browser/ui/list/list.zig");
 const object_tree = @import("../../../../browser/ui/tree/objectTree.zig");
 const tree_contract = @import("../../../../browser/ui/tree/tree.zig");
 const tree_css = @import("../../../../browser/ui/tree/media/tree_css.zig");
+const list_css = @import("../../../../browser/ui/list/media/list_css.zig");
 
 const Tree = object_tree.ObjectTree(i32);
 const Element = object_tree.ObjectTreeElement(i32);
@@ -417,6 +418,37 @@ fn moduloIdentityGetId(_: *anyopaque, element: i32) []const u8 {
     };
 }
 
+fn collectRenderedSelection(
+    allocator: std.mem.Allocator,
+    tree: *Tree,
+    out: *std.array_list.Managed(i32),
+) !void {
+    out.clearRetainingCapacity();
+    for (0..tree.count()) |index| {
+        const node = tree.view.widget.view.domElement(index) orelse continue;
+        if (!node.hasClass(@backingInt(list_css.Class.selected))) continue;
+        const text = try node.textContentAlloc(allocator);
+        defer allocator.free(text);
+        try out.append(try std.fmt.parseInt(i32, text, 10));
+    }
+}
+
+fn valuesIdentityGetId(_: *anyopaque, element: i32) []const u8 {
+    return switch (@mod(element, 100)) {
+        1 => "1",
+        2 => "2",
+        3 => "3",
+        11 => "11",
+        12 => "12",
+        13 => "13",
+        21 => "21",
+        22 => "22",
+        31 => "31",
+        32 => "32",
+        else => unreachable,
+    };
+}
+
 test "ObjectTree: traits are preserved according to string identity" {
     const allocator = testing.allocator;
     var context: u8 = 0;
@@ -456,6 +488,62 @@ test "ObjectTree: traits are preserved according to string identity" {
     });
     try testing.expectEqual(@as(?i32, 202), tree.view.selectedElement());
     try testing.expectEqual(@as(?i32, 201), tree.view.focusedElement());
+}
+
+test "ObjectTree: rendered selection stays in sync with the tree selection when selected rows are spliced" {
+    const allocator = testing.allocator;
+    var identity_context: u8 = 0;
+    const tree = try Tree.init(allocator, "test", false, .{
+        .identity_provider = .{ .context = &identity_context, .get_id = valuesIdentityGetId },
+        .multiple_selection_support = true,
+    });
+    tree.setDomRenderer(objectDomRenderer());
+
+    const first_children = [_]Element{ .{ .element = 11 }, .{ .element = 12 } };
+    const second_children = [_]Element{ .{ .element = 21 }, .{ .element = 22 } };
+    const third_children = [_]Element{ .{ .element = 31 }, .{ .element = 32 } };
+    try tree.setChildren(null, &.{
+        .{ .element = 1, .children = &first_children },
+        .{ .element = 2, .children = &second_children },
+        .{ .element = 3, .children = &third_children },
+    });
+
+    var fixture: WindowFixture = undefined;
+    try fixture.init(allocator, 20, 12);
+    defer fixture.deinit();
+    defer tree.deinit();
+    const rect = ui.Rect.fromFloats(0, 0, 20, 12);
+    try paintTree(&fixture, tree, rect);
+
+    tree.setSelection(&.{ 11, 21, 31 });
+    try paintTree(&fixture, tree, rect);
+    var rendered: std.array_list.Managed(i32) = .init(allocator);
+    defer rendered.deinit();
+    try collectRenderedSelection(allocator, tree, &rendered);
+    try testing.expectEqualSlices(i32, &.{ 11, 21, 31 }, tree.getSelection());
+    try testing.expectEqualSlices(i32, &.{ 11, 21, 31 }, rendered.items);
+
+    const updated_children = [_]Element{ .{ .element = 11 }, .{ .element = 12 }, .{ .element = 13 } };
+    try tree.setChildren(1, &updated_children);
+    try paintTree(&fixture, tree, rect);
+    try collectRenderedSelection(allocator, tree, &rendered);
+    try testing.expectEqualSlices(i32, &.{ 11, 21, 31 }, tree.getSelection());
+    try testing.expectEqualSlices(i32, &.{ 11, 21, 31 }, rendered.items);
+
+    tree.rerender(31);
+    tree.rerender(21);
+    tree.rerender(11);
+    try paintTree(&fixture, tree, rect);
+    try collectRenderedSelection(allocator, tree, &rendered);
+    try testing.expectEqualSlices(i32, &.{ 11, 21, 31 }, tree.getSelection());
+    try testing.expectEqualSlices(i32, &.{ 11, 21, 31 }, rendered.items);
+
+    const click = ui.MouseEvent{ .kind = .down, .x = 1, .y = 0, .button = .left };
+    try testing.expect(tree.handleMouse(&click));
+    try paintTree(&fixture, tree, rect);
+    try collectRenderedSelection(allocator, tree, &rendered);
+    try testing.expectEqualSlices(i32, &.{1}, tree.getSelection());
+    try testing.expectEqualSlices(i32, &.{1}, rendered.items);
 }
 
 test "ObjectTree: updateOptions preserves wrapped identity provider in view options" {

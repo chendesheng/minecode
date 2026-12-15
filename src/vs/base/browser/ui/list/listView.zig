@@ -99,6 +99,13 @@ pub const Options = struct {
     horizontal_scrolling: bool = false,
     support_dynamic_heights: bool = false,
     padding_bottom: f64 = 0,
+    user_selection: bool = false,
+};
+
+/// Inclusive range of list rows carrying the browser-native user selection.
+pub const SelectionBounds = struct {
+    start: usize,
+    end: usize,
 };
 
 pub const ListView = struct {
@@ -130,7 +137,15 @@ pub const ListView = struct {
     /// `rerender`.
     last_render_rect: ?ui.Rect = null,
     last_render_background: ?ui.Color = null,
+    /// Compatibility cache for the first selected row. Secondary-selection
+    /// arrays are authoritative when populated.
     selected: ?usize = null,
+    selection_indexes: std.array_list.Managed(usize),
+    selection_sorted: std.array_list.Managed(usize),
+    /// Port of `ListView.currentSelectionBounds` (upstream stores an inclusive
+    /// row range from the document's native selection).
+    current_selection_bounds: ?SelectionBounds = null,
+    user_selection: bool = false,
     focused: bool = false,
     hovered: ?usize = null,
     mouse_inside: bool = false,
@@ -158,6 +173,8 @@ pub const ListView = struct {
             .dom_placements = std.array_list.Managed(ui.RowPlacement).init(allocator),
             .measurement_pool = std.array_list.Managed(MeasurementPoolEntry).init(allocator),
             .content_width_emitter = event_mod.Emitter(usize).init(allocator),
+            .selection_indexes = std.array_list.Managed(usize).init(allocator),
+            .selection_sorted = std.array_list.Managed(usize).init(allocator),
         };
     }
 
@@ -173,6 +190,7 @@ pub const ListView = struct {
         view.horizontal_scrolling = options.horizontal_scrolling;
         view.support_dynamic_heights = options.support_dynamic_heights;
         view.padding_bottom = options.padding_bottom;
+        view.user_selection = options.user_selection;
         return view;
     }
 
@@ -189,6 +207,8 @@ pub const ListView = struct {
         self.measurement_pool.deinit();
         self.range_map.deinit();
         self.items.deinit();
+        self.selection_indexes.deinit();
+        self.selection_sorted.deinit();
         self.content_width_emitter.deinit();
     }
 
@@ -280,6 +300,7 @@ pub const ListView = struct {
         delete_count: usize,
         elements: []const Element,
     ) !void {
+        self.spliceSelection(index, delete_count, elements.len);
         // A list can be hidden immediately after the splice. Release the
         // deleted rows now, even when no further paint is scheduled.
         if (index == 0 and delete_count == self.count() and elements.len == 0) {
@@ -330,6 +351,34 @@ pub const ListView = struct {
         self.items = next;
         self.clampScroll();
         if (self.support_dynamic_heights and self.scroll_anchor_at_bottom) try self.refreshDom();
+    }
+
+    /// Port of upstream `Trait.splice` for the selection indexes. Without an
+    /// identity provider (the list widget has none), inserted rows never
+    /// inherit a trait: indexes before the splice stay, indexes inside the
+    /// deleted range disappear, and indexes after it shift by the delta. The
+    /// result is sorted, like `Trait.splice`'s `_set(sortedIndexes, ...)`.
+    fn spliceSelection(self: *ListView, start: usize, delete_count: usize, insert_count: usize) void {
+        const end = start +| delete_count;
+        const diff: isize = @as(isize, @intCast(insert_count)) - @as(isize, @intCast(delete_count));
+        var write: usize = 0;
+        for (self.selection_sorted.items) |index| {
+            if (index < start) {
+                self.selection_sorted.items[write] = index;
+                write += 1;
+            } else if (index >= end) {
+                const shifted: isize = @as(isize, @intCast(index)) + diff;
+                self.selection_sorted.items[write] = @intCast(shifted);
+                write += 1;
+            }
+        }
+        self.selection_sorted.items.len = write;
+        self.selection_indexes.clearRetainingCapacity();
+        self.selection_indexes.appendSliceAssumeCapacity(self.selection_sorted.items);
+        self.selected = if (self.selection_indexes.items.len > 0)
+            self.selection_indexes.items[0]
+        else
+            null;
     }
 
     fn entryFor(self: *const ListView, element: Element) ItemState {
@@ -404,6 +453,16 @@ pub const ListView = struct {
     pub fn elementAt(self: *const ListView, index: usize) ?Element {
         if (index >= self.items.items.len) return null;
         return self.items.items[index].element;
+    }
+
+    /// Port of `ListView.domElement`: the materialized row node for `index`,
+    /// or null when the row is outside the current render range.
+    pub fn domElement(self: *const ListView, index: usize) ?*ui.Node {
+        const host = if (self.dom_host) |*mounted| mounted else return null;
+        for (host.rows.items) |row| {
+            if (row.index == index) return row.node;
+        }
+        return null;
     }
 
     /// Port of `ListView.elementHeight`: the current range-map size, which may
@@ -615,22 +674,79 @@ pub const ListView = struct {
         self.setSelectionWithPadding(index, 0);
     }
 
+    /// Multi-selection counterpart of `setSelection`. The order given is kept
+    /// for `getSelection()`; membership checks use a sorted copy.
+    fn assignSelection(self: *ListView, indexes: []const usize) !void {
+        try self.selection_indexes.ensureTotalCapacity(indexes.len);
+        self.selection_indexes.clearRetainingCapacity();
+        self.selection_indexes.appendSliceAssumeCapacity(indexes);
+        try self.selection_sorted.ensureTotalCapacity(indexes.len);
+        self.selection_sorted.clearRetainingCapacity();
+        self.selection_sorted.appendSliceAssumeCapacity(indexes);
+        std.mem.sort(usize, self.selection_sorted.items, {}, std.sort.asc(usize));
+        self.selected = if (self.selection_indexes.items.len > 0)
+            self.selection_indexes.items[0]
+        else
+            null;
+    }
+
+    fn assignSingleSelection(self: *ListView, index: ?usize) !void {
+        if (index) |value| {
+            const one = [1]usize{value};
+            try self.assignSelection(&one);
+        } else {
+            try self.assignSelection(&.{});
+        }
+    }
+
     /// Port of `ListWidget.reveal(index, undefined, paddingTop)`: selection
     /// revealing honors the sticky-scroll widget height so the selected row is
     /// not pinned underneath it.
     pub fn setSelectionWithPadding(self: *ListView, index: ?usize, padding_top: f64) void {
-        self.selected = index;
+        self.assignSingleSelection(index) catch return;
         if (index) |value| self.revealAt(value, padding_top);
+    }
+
+    pub fn setSelectionArray(self: *ListView, indexes: []const usize) void {
+        self.assignSelection(indexes) catch return;
+    }
+
+    pub fn setSelectionArrayWithPadding(self: *ListView, indexes: []const usize, padding_top: f64) void {
+        self.assignSelection(indexes) catch return;
+        if (indexes.len > 0) self.revealAt(indexes[0], padding_top);
     }
 
     pub fn selection(self: *const ListView) ?usize {
         return self.selected;
     }
 
+    pub fn getSelection(self: *const ListView) []const usize {
+        return self.selection_indexes.items;
+    }
+
+    /// Terminal host entry point for the browser's `selectionchange` bounds.
+    /// Extending the bounds keeps the rows in the render range so the native
+    /// selection survives scrolling, like upstream `getRenderRange`.
+    pub fn setUserSelectionBounds(self: *ListView, start: usize, end: usize) void {
+        if (!self.user_selection) return;
+        self.current_selection_bounds = .{
+            .start = @min(start, end),
+            .end = @max(start, end),
+        };
+    }
+
+    pub fn clearUserSelectionBounds(self: *ListView) void {
+        self.current_selection_bounds = null;
+    }
+
     /// Sets the selected row without revealing it. Model splices preserve the
     /// viewport in upstream; only explicit selection/reveal calls scroll.
     pub fn selectOnly(self: *ListView, index: ?usize) void {
-        self.selected = index;
+        self.assignSingleSelection(index) catch return;
+    }
+
+    pub fn selectOnlyArray(self: *ListView, indexes: []const usize) void {
+        self.assignSelection(indexes) catch return;
     }
 
     /// Port of the `relativeTop === undefined` branch of
@@ -711,6 +827,18 @@ pub const ListView = struct {
         try self.renderDom(doc, parent, rect, self.last_render_background);
     }
 
+    fn rowSelection(self: *const ListView) ui.RowSelection {
+        return .{
+            .selected = self.selected,
+            .selected_indexes = self.selection_indexes.items,
+            .selected_row_class = @backingInt(list_css.Class.selected),
+            .focused = self.focused,
+            .hovered = self.hovered,
+            .list_hovered = self.mouse_inside,
+            .render_indent_guides = self.render_indent_guides,
+        };
+    }
+
     /// Faithful DOM list path: the list owns a `ui.ScrollView` through the
     /// shared row host, which materializes only the visible window and reuses
     /// a row's template/node while its index and element stay visible.
@@ -731,13 +859,7 @@ pub const ListView = struct {
             self.setViewportHeight(0);
             if (self.dom_host) |*host| {
                 host.options.height = 0;
-                try host.render(self.scrollHeight(), ui.cell.snap(self.scroll_top), &.{}, .{
-                    .selected = self.selected,
-                    .focused = self.focused,
-                    .hovered = self.hovered,
-                    .list_hovered = self.mouse_inside,
-                    .render_indent_guides = self.render_indent_guides,
-                });
+                try host.render(self.scrollHeight(), ui.cell.snap(self.scroll_top), &.{}, self.rowSelection());
             }
             return;
         }
@@ -812,13 +934,7 @@ pub const ListView = struct {
         }
         var previous_rows: std.array_list.Managed(RowSnapshot) = .init(self.allocator);
         defer previous_rows.deinit();
-        const row_selection: ui.RowSelection = .{
-            .selected = self.selected,
-            .focused = self.focused,
-            .hovered = self.hovered,
-            .list_hovered = self.mouse_inside,
-            .render_indent_guides = self.render_indent_guides,
-        };
+        const row_selection = self.rowSelection();
         try self.updateDomPlacements(height);
         while (true) {
             previous_rows.clearRetainingCapacity();
@@ -889,13 +1005,7 @@ pub const ListView = struct {
             self.scrollHeight(),
             ui.cell.snap(render_top),
             self.dom_placements.items,
-            .{
-                .selected = self.selected,
-                .focused = self.focused,
-                .hovered = self.hovered,
-                .list_hovered = self.mouse_inside,
-                .render_indent_guides = self.render_indent_guides,
-            },
+            self.rowSelection(),
         );
         try self.updateDomPlacements(@intFromFloat(@max(0, self.viewport_height)));
     }
@@ -905,15 +1015,25 @@ pub const ListView = struct {
     }
 
     fn updateDomPlacementsAt(self: *ListView, height: usize, scroll_top: f64) !void {
-        const start: usize = @intCast(@max(0, self.range_map.indexAt(scroll_top)));
+        const row_count = self.items.items.len;
+        const visible_start: usize = @min(@as(usize, @intCast(@max(0, self.range_map.indexAt(scroll_top)))), row_count);
+        var visible_end = visible_start;
+        while (visible_end < row_count) : (visible_end += 1) {
+            const content_top = self.range_map.positionAt(@intCast(visible_end));
+            if (content_top - scroll_top >= @as(f64, @floatFromInt(height))) break;
+        }
+        var start = visible_start;
+        var end = visible_end;
+        if (self.current_selection_bounds) |bounds| {
+            start = @min(start, @min(bounds.start, row_count));
+            end = @max(end, @min(bounds.end +| 1, row_count));
+        }
         self.dom_placements.clearRetainingCapacity();
         var index = start;
-        while (index < self.items.items.len) : (index += 1) {
+        while (index < end) : (index += 1) {
             const element = self.items.items[index].element;
             const row_height = self.elementHeight(index);
             const content_top = self.range_map.positionAt(@intCast(index));
-            if (content_top - scroll_top >= @as(f64, @floatFromInt(height))) break;
-            if (content_top + row_height <= scroll_top) continue;
             try self.dom_placements.append(.{
                 .index = index,
                 .element = element,

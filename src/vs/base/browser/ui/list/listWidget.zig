@@ -17,6 +17,10 @@ pub const OptionsUpdate = list_view_mod.OptionsUpdate;
 pub const ListWidget = struct {
     view: ListView,
     focused: bool = false,
+    /// Upstream `multipleSelectionSupport`, enabled by default. Shift range
+    /// selection and Ctrl toggle are gated on this option.
+    multiple_selection_support: bool = true,
+    anchor: ?usize = null,
     last_rect: ui.Rect = .{},
     selection_context: ?*anyopaque = null,
     on_selection: ?*const fn (context: ?*anyopaque, selection: ?usize) void = null,
@@ -43,9 +47,20 @@ pub const ListWidget = struct {
     }
 
     pub fn splice(self: *ListWidget, index: usize, delete_count: usize, elements: []const Element) !void {
+        const previous = self.view.selection();
         try self.view.splice(index, delete_count, elements);
-        if (self.view.selected) |selected| {
-            if (selected >= self.view.count()) self.setSelection(if (self.view.count() == 0) null else self.view.count() - 1);
+        const end = index +| delete_count;
+        if (self.anchor) |anchor| {
+            if (anchor >= end) {
+                const delta: isize = @as(isize, @intCast(elements.len)) - @as(isize, @intCast(delete_count));
+                self.anchor = @intCast(@as(isize, @intCast(anchor)) + delta);
+            } else if (anchor >= index) {
+                self.anchor = null;
+            }
+        }
+        const current = self.view.selection();
+        if (previous != current) {
+            if (self.on_selection) |callback| callback(self.selection_context, current);
         }
     }
 
@@ -102,6 +117,10 @@ pub const ListWidget = struct {
         return self.view.selection();
     }
 
+    pub fn getSelection(self: *const ListWidget) []const usize {
+        return self.view.getSelection();
+    }
+
     pub fn setSelection(self: *ListWidget, index: ?usize) void {
         self.setSelectionWithPadding(index, 0);
     }
@@ -113,6 +132,18 @@ pub const ListWidget = struct {
         if (self.on_selection) |callback| callback(self.selection_context, index);
     }
 
+    pub fn setSelectionArray(self: *ListWidget, indexes: []const usize) void {
+        self.setSelectionArrayWithPadding(indexes, 0);
+    }
+
+    pub fn setSelectionArrayWithPadding(self: *ListWidget, indexes: []const usize, padding_top: f64) void {
+        const previous = self.view.selection();
+        self.view.setSelectionArrayWithPadding(indexes, padding_top);
+        if (previous != self.view.selection()) {
+            if (self.on_selection) |callback| callback(self.selection_context, self.view.selection());
+        }
+    }
+
     /// Restores a selection without scrolling the viewport, like the
     /// selection rewrite a list splice performs upstream.
     pub fn selectOnly(self: *ListWidget, index: ?usize) void {
@@ -120,6 +151,14 @@ pub const ListWidget = struct {
         self.view.selectOnly(index);
         if (previous != index) {
             if (self.on_selection) |callback| callback(self.selection_context, index);
+        }
+    }
+
+    pub fn selectOnlyArray(self: *ListWidget, indexes: []const usize) void {
+        const previous = self.view.selection();
+        self.view.selectOnlyArray(indexes);
+        if (previous != self.view.selection()) {
+            if (self.on_selection) |callback| callback(self.selection_context, self.view.selection());
         }
     }
 
@@ -319,7 +358,41 @@ pub const ListWidget = struct {
             .down => {
                 if (event.button != .left) return false;
                 const index = self.eventIndex(event) orelse return event.target == null;
+                if (self.multiple_selection_support and event.mods.shift) {
+                    const anchor = self.anchor orelse self.view.selection() orelse index;
+                    self.anchor = anchor;
+                    const lo = @min(anchor, index);
+                    const hi = @max(anchor, index);
+                    var next: std.array_list.Managed(usize) = .init(self.view.allocator);
+                    defer next.deinit();
+                    next.ensureTotalCapacity(hi - lo + 1) catch return true;
+                    var candidate = lo;
+                    while (candidate <= hi) : (candidate += 1) {
+                        next.appendAssumeCapacity(candidate);
+                    }
+                    self.selectOnlyArray(next.items);
+                    return true;
+                }
+                if (self.multiple_selection_support and event.mods.ctrl) {
+                    var next: std.array_list.Managed(usize) = .init(self.view.allocator);
+                    defer next.deinit();
+                    const current = self.view.getSelection();
+                    next.ensureTotalCapacity(current.len + 1) catch return true;
+                    var found = false;
+                    for (current) |value| {
+                        if (value == index) {
+                            found = true;
+                        } else {
+                            next.appendAssumeCapacity(value);
+                        }
+                    }
+                    if (!found) next.appendAssumeCapacity(index);
+                    self.anchor = index;
+                    self.selectOnlyArray(next.items);
+                    return true;
+                }
                 self.setSelection(index);
+                self.anchor = index;
                 return true;
             },
             else => return false,

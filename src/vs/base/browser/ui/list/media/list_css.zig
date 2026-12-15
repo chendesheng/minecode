@@ -16,6 +16,8 @@ pub const Class = enum(u16) {
     monaco_list_rows,
     /// `.monaco-list-row`
     monaco_list_row,
+    /// `.selected` trait class, toggled per row from the selection indexes.
+    selected,
 };
 
 const styles = [_]ui.Style{
@@ -37,6 +39,7 @@ const styles = [_]ui.Style{
         .width = .{ .percent = 100 },
         .overflow = .hidden,
     },
+    .{},
 };
 
 pub const sheet = ui.css.Sheet{ .base = base, .styles = &styles };

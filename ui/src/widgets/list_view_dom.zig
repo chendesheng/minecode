@@ -88,7 +88,14 @@ pub const WidthResolver = struct {
 
 /// Selection/focus/hover state shared by every row of one render.
 pub const Selection = struct {
+    /// Legacy single selected index. Multi-selection callers also populate
+    /// `selected_indexes`; membership checks consider both.
     selected: ?usize = null,
+    selected_indexes: []const usize = &.{},
+    /// Class toggled on rows that belong to `selected_indexes`. Zero leaves
+    /// the row classes untouched, preserving callers that only consume
+    /// `RowDetails.selected`.
+    selected_row_class: ?u16 = null,
     focused: bool = false,
     hovered: ?usize = null,
     list_hovered: bool = false,
@@ -658,6 +665,13 @@ pub const RowHost = struct {
                     detailsFor(selection, placement.index),
                 );
             }
+            if (selection.selected_row_class) |class| {
+                if (isSelected(selection, placement.index)) {
+                    try row_node.addClass(class);
+                } else {
+                    row_node.removeClass(class);
+                }
+            }
         }
     }
 
@@ -799,12 +813,22 @@ fn rowStyle(top: f64, height: f64, width: usize) style.Style {
 
 fn detailsFor(selection: Selection, index: usize) RowDetails {
     return .{
-        .selected = selection.selected != null and selection.selected.? == index,
+        .selected = isSelected(selection, index),
         .focused = selection.focused,
         .hovered = selection.hovered != null and selection.hovered.? == index,
         .list_hovered = selection.list_hovered,
         .render_indent_guides = selection.render_indent_guides,
     };
+}
+
+fn isSelected(selection: Selection, index: usize) bool {
+    if (selection.selected) |selected| {
+        if (selected == index) return true;
+    }
+    for (selection.selected_indexes) |selected| {
+        if (selected == index) return true;
+    }
+    return false;
 }
 
 fn placementFor(placements: []const Placement, index: usize) ?Placement {

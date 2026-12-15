@@ -33,6 +33,7 @@ pub fn ObjectTree(comptime T: type) type {
             sticky_scroll_max_item_count: usize = 7,
             sticky_scroll_max_node_height: ?f64 = null,
             sticky_scroll_node_source_range_provider: ?abstract_tree.StickyScrollNodeSourceRangeProvider = null,
+            multiple_selection_support: bool = true,
             identity_provider: ?tree.IdentityProvider(T) = null,
 
             pub fn viewOptions(self: Options) abstract_tree.Options {
@@ -43,6 +44,7 @@ pub fn ObjectTree(comptime T: type) type {
                     .sticky_scroll_max_item_count = self.sticky_scroll_max_item_count,
                     .sticky_scroll_max_node_height = self.sticky_scroll_max_node_height,
                     .sticky_scroll_node_source_range_provider = self.sticky_scroll_node_source_range_provider,
+                    .multiple_selection_support = self.multiple_selection_support,
                 };
             }
 
@@ -54,6 +56,7 @@ pub fn ObjectTree(comptime T: type) type {
                     .sticky_scroll_max_item_count = options.sticky_scroll_max_item_count,
                     .sticky_scroll_max_node_height = options.sticky_scroll_max_node_height,
                     .sticky_scroll_node_source_range_provider = options.sticky_scroll_node_source_range_provider,
+                    .multiple_selection_support = options.multiple_selection_support,
                 };
             }
         };
@@ -178,6 +181,25 @@ pub fn ObjectTree(comptime T: type) type {
 
         pub fn selection(self: *ObjectTree(T)) ?*Model.Node {
             return self.view.selection();
+        }
+
+        pub fn getSelection(self: *ObjectTree(T)) []const T {
+            return self.view.getSelection();
+        }
+
+        pub fn setSelection(self: *ObjectTree(T), elements: []const T) void {
+            self.view.setSelection(elements);
+        }
+
+        /// Port of `ObjectTree.rerender(element)`: rebuilding the projection
+        /// re-renders the current rows while identity traits keep selection.
+        pub fn rerender(self: *ObjectTree(T), element: ?T) void {
+            if (element) |value| {
+                self.model.rerender(value) catch return;
+            } else {
+                self.view.widget.rerender() catch {};
+            }
+            self.view.refresh() catch {};
         }
 
         pub fn setFocus(self: *ObjectTree(T), focus: bool) void {

@@ -2419,3 +2419,44 @@ test "ListView: does not throw when laid out with a collapsed viewport and zero-
     try testing.expectEqual(@as(f64, 0), view.maxScroll());
     try testing.expectEqual(@as(usize, 0), view.domRowCount());
 }
+
+test "ListView: preserves offscreen rows when extending user selection with shift click" {
+    const allocator = testing.allocator;
+    var view = try ListView.initWithOptions(allocator, .{
+        .context = @ptrCast(&renderer_context),
+        .get_height = getHeight,
+        .get_template_id = getTemplateId,
+    }, .{ .user_selection = true });
+    view.setDomRenderer(itemRenderer());
+
+    var items: [10]Item = undefined;
+    var refs: [10]list.Element = undefined;
+    for (&items, &refs, 0..) |*item, *ref, index| {
+        item.* = .{ .label = 'a' + @as(u21, @intCast(index)) };
+        ref.* = @ptrCast(item);
+    }
+    try view.splice(0, 0, &refs);
+
+    var fixture: WindowFixture = undefined;
+    try fixture.init(allocator, 20, 3);
+    defer fixture.deinit();
+    defer view.deinit();
+    const rect = ui.Rect.fromFloats(0, 0, 20, 3);
+    try fixture.paint(&view, rect);
+
+    const first_row = view.domElement(0).?;
+    // Terminal adaptation of the document selectionchange after selecting
+    // rows 0..2. Scrolling away must keep those rows materialized.
+    view.setUserSelectionBounds(0, 2);
+    view.setScrollTop(5);
+    try fixture.paint(&view, rect);
+    try testing.expectEqual(first_row, view.domElement(0).?);
+    const extension_row = view.domElement(7).?;
+
+    // Shift-clicking row 7 extends the existing range to 0..7 without
+    // dropping the previously selected offscreen row nodes.
+    view.setUserSelectionBounds(0, 7);
+    try fixture.paint(&view, rect);
+    try testing.expectEqual(first_row, view.domElement(0).?);
+    try testing.expectEqual(extension_row, view.domElement(7).?);
+}

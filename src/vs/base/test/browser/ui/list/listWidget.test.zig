@@ -6,6 +6,7 @@ const testing = std.testing;
 const ui = @import("ui");
 const list = @import("../../../../browser/ui/list/list.zig");
 const ListWidget = @import("../../../../browser/ui/list/listWidget.zig").ListWidget;
+const list_css = @import("../../../../browser/ui/list/media/list_css.zig");
 
 const Item = struct {
     label: u21,
@@ -312,4 +313,75 @@ test "ListWidget: page up and down with an item taller than the viewport" {
     var page_up = ui.KeyEvent{ .key = .page_up };
     try testing.expect(widget.handleKey(&page_up));
     try testing.expectEqual(@as(?usize, 0), widget.selection());
+}
+
+test "ListWidget: splice preserves traits after the spliced range" {
+    const allocator = testing.allocator;
+    var widget = makeWidget(allocator);
+
+    var items: [10]Item = undefined;
+    var elements: [10]list.Element = undefined;
+    for (&items, &elements, 0..) |*item, *element, index| {
+        item.* = .{ .label = 'a' + @as(u21, @intCast(index)) };
+        element.* = @ptrCast(item);
+    }
+    try widget.splice(0, 0, &elements);
+    widget.setSelectionArray(&.{ 1, 3, 5, 7 });
+
+    var inserted = [_]Item{ .{ .label = 'x' }, .{ .label = 'y' } };
+    var inserted_elements = [2]list.Element{ @ptrCast(&inserted[0]), @ptrCast(&inserted[1]) };
+    try widget.splice(3, 1, &inserted_elements);
+    try testing.expectEqualSlices(usize, &.{ 1, 6, 8 }, widget.getSelection());
+
+    var fixture: WindowFixture = undefined;
+    try fixture.init(allocator, 20, 20);
+    defer fixture.deinit();
+    defer widget.deinit();
+    widget.view.setDomRenderer(itemRenderer());
+    try fixture.paint(&widget, ui.Rect.fromFloats(0, 0, 20, 20));
+
+    var rendered: std.array_list.Managed(usize) = .init(allocator);
+    defer rendered.deinit();
+    for (0..widget.count()) |index| {
+        const node = widget.view.domElement(index) orelse continue;
+        if (node.hasClass(@backingInt(list_css.Class.selected))) try rendered.append(index);
+    }
+    try testing.expectEqualSlices(usize, &.{ 1, 6, 8 }, rendered.items);
+}
+
+test "ListWidget: shift click extends the selection range" {
+    const allocator = testing.allocator;
+    var widget = makeWidget(allocator);
+
+    var items: [5]Item = undefined;
+    var elements: [5]list.Element = undefined;
+    for (&items, &elements, 0..) |*item, *element, index| {
+        item.* = .{ .label = 'a' + @as(u21, @intCast(index)) };
+        element.* = @ptrCast(item);
+    }
+    try widget.splice(0, 0, &elements);
+
+    var fixture: WindowFixture = undefined;
+    try fixture.init(allocator, 10, 5);
+    defer fixture.deinit();
+    defer widget.deinit();
+    widget.view.setDomRenderer(itemRenderer());
+    try fixture.paint(&widget, ui.Rect.fromFloats(0, 0, 10, 5));
+
+    var first = ui.MouseEvent{ .kind = .down, .x = 1, .y = 1, .button = .left };
+    try testing.expect(widget.handleMouse(&first));
+    try testing.expectEqualSlices(usize, &.{1}, widget.getSelection());
+
+    var extend = ui.MouseEvent{ .kind = .down, .x = 1, .y = 3, .button = .left, .mods = .{ .shift = true } };
+    try testing.expect(widget.handleMouse(&extend));
+    try testing.expectEqualSlices(usize, &.{ 1, 2, 3 }, widget.getSelection());
+    try fixture.paint(&widget, ui.Rect.fromFloats(0, 0, 10, 5));
+    for (0..widget.count()) |index| {
+        const node = widget.view.domElement(index) orelse continue;
+        try testing.expectEqual(index >= 1 and index <= 3, node.hasClass(@backingInt(list_css.Class.selected)));
+    }
+
+    var click = ui.MouseEvent{ .kind = .down, .x = 1, .y = 4, .button = .left };
+    try testing.expect(widget.handleMouse(&click));
+    try testing.expectEqualSlices(usize, &.{4}, widget.getSelection());
 }

@@ -284,6 +284,11 @@ pub fn ObjectTreeModelWithHash(comptime T: type, comptime Context: type) type {
             try self.model.collectRendered(out);
         }
 
+        pub fn rerender(self: *Self, element: ?T) !void {
+            const node = try self.getNode(element);
+            try self.model.rerender(node);
+        }
+
         pub fn refilter(self: *Self) !void {
             try self.model.refilter();
         }
