@@ -14,6 +14,7 @@ const ui = @import("ui");
 const history = @import("../../common/history.zig");
 const observableModule = @import("../../../../../base/common/observableInternal/observables/observableValue.zig");
 const scm_history = @import("../../browser/scmHistoryViewPane.zig");
+const list_service = @import("../../../../../platform/list/browser/listService.zig");
 
 const Emitter = @import("../../../../../base/common/event.zig").Emitter;
 
@@ -890,4 +891,36 @@ test "SCM history reference picker keeps typed input while loading and detaches 
     view.setProvider(null);
     _ = window.dispatch(time.milliTimestamp(testing.io));
     try testing.expect(!picker.isVisible() and view.ref_picker == null);
+}
+
+test "SCM history view pane: list.showHover opens the focused row hover" {
+    var ui_window = try ui.Window.init(std.testing.allocator, .{ .cols = 120, .rows = 40 });
+    defer ui_window.deinit();
+    const parent = try ui_window.document().createElement(.div);
+    ui_window.document().setRoot(parent);
+    const allocator = testing.allocator;
+    var host = TestHost{};
+    var provider: TestHistoryProvider = undefined;
+    try provider.init(allocator, 4);
+    defer provider.deinit();
+    const view = try createView(allocator, &host, &provider);
+    defer {
+        view.deinit();
+        allocator.destroy(view);
+    }
+    try view.body.mount(parent);
+    try view.render(testRect(), true);
+    try ui_window.paintFrame();
+    try testing.expect(view.rows.items.len > 0);
+
+    var lists = list_service.ListService.init(allocator);
+    defer lists.deinit();
+    try view.registerList(&lists);
+    view.setPaneFocused(true);
+    view.focus_index = 0;
+    const widget = lists.lastFocusedList().?;
+    try testing.expect(widget.show_hover != null);
+    widget.show_hover.?(widget.context);
+    try testing.expectEqual(@as(?usize, 0), view.hoveredRow());
+    try testing.expect(view.hoverContent() != null);
 }

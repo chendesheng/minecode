@@ -267,6 +267,7 @@ pub const SCMViewPane = struct {
     /// Independent focus row for listSelectionNavigation's updateFocus.
     focus_index: ?usize = null,
     selection_slice: [1]usize = .{0},
+    multi_selection: std.ArrayList(usize) = .empty,
     scroll: usize = 0,
     hovered_row: ?usize = null,
     hovered_col: ?usize = null,
@@ -333,6 +334,7 @@ pub const SCMViewPane = struct {
         self.items.deinit(self.allocator);
         self.detachConfiguration();
         self.list_focus.deinit();
+        self.multi_selection.deinit(self.allocator);
         self.rows.deinit();
         self.input_box.deinit();
         if (self.row_host) |*host| {
@@ -1148,6 +1150,7 @@ pub const SCMViewPane = struct {
     /// widget's focus handling.
     pub fn moveSelection(self: *SCMViewPane, delta: isize) bool {
         if (self.rows.items.len == 0) return false;
+        self.multi_selection.clearRetainingCapacity();
         if (self.selection) |current| {
             self.selection = offsetClamped(current, delta, self.rows.items.len - 1);
         } else {
@@ -1161,6 +1164,7 @@ pub const SCMViewPane = struct {
 
     fn selectFirst(self: *SCMViewPane) bool {
         if (self.rows.items.len == 0) return false;
+        self.multi_selection.clearRetainingCapacity();
         self.selection = 0;
         self.focus_index = 0;
         self.ensureSelectionVisible();
@@ -1170,6 +1174,7 @@ pub const SCMViewPane = struct {
 
     fn selectLast(self: *SCMViewPane) bool {
         if (self.rows.items.len == 0) return false;
+        self.multi_selection.clearRetainingCapacity();
         self.selection = self.rows.items.len - 1;
         self.focus_index = self.selection;
         self.ensureSelectionVisible();
@@ -1258,11 +1263,13 @@ pub const SCMViewPane = struct {
             .focus_index = listFocusIndex,
             .selection_indices = listSelectionIndices,
             .set_selection_indices = setListSelectionIndices,
+            .select_all = selectAllList,
         });
     }
 
     fn listSelectionCount(context: *anyopaque) usize {
         const self: *SCMViewPane = @ptrCast(@alignCast(context));
+        if (self.multi_selection.items.len > 0) return self.multi_selection.items.len;
         return if (self.selectedRowIndex() != null) 1 else 0;
     }
 
@@ -1280,6 +1287,7 @@ pub const SCMViewPane = struct {
 
     fn listSelectionIndices(context: *anyopaque) []const usize {
         const self: *SCMViewPane = @ptrCast(@alignCast(context));
+        if (self.multi_selection.items.len > 0) return self.multi_selection.items;
         if (self.selection) |index| {
             if (index < self.rows.items.len) {
                 self.selection_slice[0] = index;
@@ -1292,13 +1300,19 @@ pub const SCMViewPane = struct {
     fn setListSelectionIndices(context: *anyopaque, indices: []const usize) void {
         const self: *SCMViewPane = @ptrCast(@alignCast(context));
         if (indices.len == 0) {
-            if (self.selection != null) {
+            if (self.selection != null or self.multi_selection.items.len > 0) {
                 self.selection = null;
+                self.multi_selection.clearRetainingCapacity();
                 self.notifySelectionChanged();
             }
+        } else if (indices.len > 1) {
+            self.multi_selection.clearRetainingCapacity();
+            self.multi_selection.appendSlice(self.allocator, indices) catch return;
+            self.notifySelectionChanged();
         } else if (indices[0] < self.rows.items.len) {
-            if (self.selection == null or self.selection.? != indices[0]) {
+            if (self.selection == null or self.selection.? != indices[0] or self.multi_selection.items.len > 0) {
                 self.selection = indices[0];
+                self.multi_selection.clearRetainingCapacity();
                 self.notifySelectionChanged();
             }
         }
@@ -1307,7 +1321,18 @@ pub const SCMViewPane = struct {
     fn clearListSelection(context: *anyopaque, _: bool) void {
         const self: *SCMViewPane = @ptrCast(@alignCast(context));
         self.selection = null;
+        self.multi_selection.clearRetainingCapacity();
         self.focus_index = null;
+        self.notifySelectionChanged();
+    }
+
+    fn selectAllList(context: *anyopaque) void {
+        const self: *SCMViewPane = @ptrCast(@alignCast(context));
+        if (self.rows.items.len == 0) return;
+        self.multi_selection.clearRetainingCapacity();
+        for (0..self.rows.items.len) |index| {
+            self.multi_selection.append(self.allocator, index) catch break;
+        }
         self.notifySelectionChanged();
     }
 
@@ -1447,6 +1472,7 @@ pub const SCMViewPane = struct {
             parent -= 1;
             if (self.rows.items[parent].depth < row.depth) {
                 self.selection = parent;
+                self.multi_selection.clearRetainingCapacity();
                 self.focus_index = parent;
                 self.ensureSelectionVisible();
                 self.notifySelectionChanged();
@@ -1466,6 +1492,7 @@ pub const SCMViewPane = struct {
         }
         if (index + 1 < self.rows.items.len and self.rows.items[index + 1].depth > row.depth) {
             self.selection = index + 1;
+            self.multi_selection.clearRetainingCapacity();
             self.focus_index = index + 1;
             self.ensureSelectionVisible();
             self.notifySelectionChanged();
@@ -1534,6 +1561,7 @@ pub const SCMViewPane = struct {
                 const row_index = self.resourceRowAt(row) orelse {
                     const changed = self.selection != null;
                     self.selection = null;
+                    self.multi_selection.clearRetainingCapacity();
                     self.focus_index = null;
                     if (changed) self.notifySelectionChanged();
                     return changed;
@@ -1547,6 +1575,7 @@ pub const SCMViewPane = struct {
                 if (self.inlineActions(row_index, list_width).hit(col)) |action| {
                     if (resolveResource(&self.rows.items[row_index])) |resource| {
                         self.selection = row_index;
+                        self.multi_selection.clearRetainingCapacity();
                         self.focus_index = row_index;
                         self.notifySelectionChanged();
                         defer self.focusSelection();
@@ -1555,6 +1584,7 @@ pub const SCMViewPane = struct {
                     }
                 }
                 self.selection = row_index;
+                self.multi_selection.clearRetainingCapacity();
                 self.focus_index = row_index;
                 self.notifySelectionChanged();
                 defer self.focusSelection();
@@ -4006,4 +4036,32 @@ test "scmView: scm.compactFolders observable refreshes the tree" {
     config.value = .{ .bool = false };
     try config.change.fire(.{ .source = .USER, .keys = &.{"scm.compactFolders"} });
     try testing.expect(!fixture.view.config.compact_folders);
+}
+
+test "scmView: selectAll exposes a multi-selection through the list service" {
+    const allocator = testing.allocator;
+    var fixture: Fixture = undefined;
+    try fixture.init(allocator, &.{
+        .{ .id = "working", .label = "Changes", .resources = &.{
+            .{ .relative = "a.zig", .letter = 'M', .tooltip = "Modified" },
+            .{ .relative = "b.zig", .letter = 'M', .tooltip = "Modified" },
+            .{ .relative = "c.zig", .letter = 'M', .tooltip = "Modified" },
+        } },
+    }, .{});
+    defer fixture.deinit();
+    var lists = list_service.ListService.init(allocator);
+    defer lists.deinit();
+    try fixture.view.registerList(&lists);
+    fixture.view.setPaneFocused(true);
+    const widget = lists.lastFocusedList().?;
+    try testing.expect(widget.multiple_selection_support);
+    try testing.expect(widget.select_all != null);
+
+    widget.select_all.?(widget.context);
+    try testing.expect(lists.hasMultiSelection());
+    try testing.expectEqual(fixture.view.rows.items.len, lists.selectionCount());
+    try testing.expectEqual(fixture.view.rows.items.len, widget.selection_indices.?(widget.context).len);
+
+    lists.clearSelection();
+    try testing.expectEqual(@as(usize, 0), lists.selectionCount());
 }

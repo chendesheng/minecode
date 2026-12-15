@@ -76,6 +76,8 @@ pub const MarkersView = struct {
     selection: usize = 0,
     /// Independent focus row for listSelectionNavigation's updateFocus.
     focus_index: ?usize = null,
+    /// `list.clear` represents an empty single selection explicitly.
+    selection_active: bool = true,
     selection_slice: [1]usize = .{0},
     scroll: usize = 0,
     visible_rows: usize = 0,
@@ -154,6 +156,7 @@ pub const MarkersView = struct {
             .focus_index = listFocusIndexHook,
             .selection_indices = listSelectionIndices,
             .set_selection_indices = setListSelectionIndices,
+            .clear_selection = clearListSelection,
         });
     }
 
@@ -186,9 +189,23 @@ pub const MarkersView = struct {
 
     fn setListSelectionIndices(context: *anyopaque, indices: []const usize) void {
         const self: *MarkersView = @ptrCast(@alignCast(context));
-        if (indices.len == 0 or indices[0] >= self.marker_rows.items.len) return;
-        if (self.selection == indices[0]) return;
+        if (indices.len == 0 or indices[0] >= self.marker_rows.items.len) {
+            if (!self.selection_active) return;
+            self.selection_active = false;
+            self.notifyChanged();
+            return;
+        }
+        if (self.selection_active and self.selection == indices[0]) return;
         self.selection = indices[0];
+        self.selection_active = true;
+        self.notifyChanged();
+    }
+
+    fn clearListSelection(context: *anyopaque, _: bool) void {
+        const self: *MarkersView = @ptrCast(@alignCast(context));
+        if (!self.selection_active and self.focus_index == null) return;
+        self.selection_active = false;
+        self.focus_index = null;
         self.notifyChanged();
     }
 
@@ -266,7 +283,7 @@ pub const MarkersView = struct {
         try self.rebuildRows();
         self.restoreSelection(fingerprint);
         self.clampSelection();
-        self.focus_index = if (self.marker_rows.items.len == 0) null else self.selection;
+        self.focus_index = if (self.marker_rows.items.len == 0 or !self.selection_active) null else self.selection;
         self.notifyChanged();
     }
 
@@ -333,6 +350,7 @@ pub const MarkersView = struct {
                 if (row.marker.start_column != wanted.column) continue;
                 if (!std.mem.eql(u8, row.marker.message, wanted.message)) continue;
                 self.selection = index;
+                self.selection_active = true;
                 return;
             }
         }
@@ -375,6 +393,7 @@ pub const MarkersView = struct {
     }
 
     pub fn selectedMarker(self: *const MarkersView) ?*markers.Marker {
+        if (!self.selection_active) return null;
         if (self.marker_rows.items.len == 0) return null;
         if (self.selection >= self.marker_rows.items.len) return null;
         return self.marker_rows.items[self.selection].marker;
@@ -394,6 +413,7 @@ pub const MarkersView = struct {
     }
 
     pub fn selectedResource(self: *const MarkersView) ?*ResourceMarkers {
+        if (!self.selection_active) return null;
         if (self.marker_rows.items.len == 0) return null;
         if (self.selection >= self.marker_rows.items.len) return null;
         return self.marker_rows.items[self.selection].resource;
@@ -406,9 +426,13 @@ pub const MarkersView = struct {
 
     pub fn moveSelection(self: *MarkersView, delta: isize) bool {
         if (self.marker_rows.items.len == 0) return false;
-        const next = offsetClamped(self.selection, delta, self.marker_rows.items.len - 1);
-        if (next == self.selection) return false;
+        const next = if (!self.selection_active)
+            (if (delta >= 0) 0 else self.marker_rows.items.len - 1)
+        else
+            offsetClamped(self.selection, delta, self.marker_rows.items.len - 1);
+        if (self.selection_active and next == self.selection) return false;
         self.selection = next;
+        self.selection_active = true;
         self.focus_index = next;
         self.notifyChanged();
         return true;
@@ -416,8 +440,9 @@ pub const MarkersView = struct {
 
     pub fn selectMarkerRow(self: *MarkersView, index: usize) bool {
         if (index >= self.marker_rows.items.len) return false;
-        if (index == self.selection) return false;
+        if (self.selection_active and index == self.selection) return false;
         self.selection = index;
+        self.selection_active = true;
         self.focus_index = index;
         self.notifyChanged();
         return true;
@@ -425,6 +450,7 @@ pub const MarkersView = struct {
 
     /// Row index of the selected marker in the flattened list, or null.
     pub fn selectedRowIndex(self: *const MarkersView) ?usize {
+        if (!self.selection_active) return null;
         if (self.marker_rows.items.len == 0) return null;
         if (self.selection >= self.marker_rows.items.len) return null;
         return self.marker_rows.items[self.selection].row_index;

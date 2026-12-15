@@ -520,4 +520,18 @@ test "markersView: independent focus follows selection navigation" {
     try lists.navigate(.focus_next);
     try std.testing.expectEqual(@as(?usize, 2), view.focus_index);
     try std.testing.expectEqual(@as(usize, 0), view.selection);
+
+    lists.clearSelection();
+    try std.testing.expectEqual(@as(usize, 0), lists.selectionCount());
+    try std.testing.expect(!lists.hasSelectionOrFocus());
+    try std.testing.expect(view.selectedMarker() == null);
+    try std.testing.expect(view.focus_index == null);
+
+    // A cleared selection is a real empty selection; moving again starts a
+    // new single selection instead of resurrecting the previous row.
+    try std.testing.expect(view.moveSelection(1));
+    try std.testing.expect(view.selection_active);
+    try std.testing.expectEqual(@as(usize, 0), view.selection);
+    try std.testing.expectEqualStrings("one", view.selectedMarker().?.message);
+    try std.testing.expectEqual(@as(?usize, 0), view.focus_index);
 }

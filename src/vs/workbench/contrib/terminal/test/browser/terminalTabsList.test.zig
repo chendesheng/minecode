@@ -118,6 +118,19 @@ test "terminal tabs navigate focus independently from the active terminal" {
     try std.testing.expectEqual(@as(usize, 1), service.group.active);
     try std.testing.expectEqual(@as(?usize, 1), view.tab_list.focus_index);
     try std.testing.expect(!view.tab_list.focused);
+
+    lists.clearSelection();
+    try std.testing.expectEqual(@as(usize, 0), lists.selectionCount());
+    try std.testing.expect(!lists.hasSelectionOrFocus());
+    try std.testing.expect(view.tab_list.selection_index == null);
+    try std.testing.expect(view.tab_list.focus_index == null);
+    try std.testing.expectEqual(@as(usize, 1), service.group.active);
+
+    // Changing the active terminal establishes its row as the new selection
+    // after an explicit clear.
+    _ = service.setActive(2);
+    try std.testing.expectEqual(@as(usize, 1), lists.selectionCount());
+    try std.testing.expectEqual(@as(?usize, 2), view.tab_list.selection_index);
 }
 
 test "terminal tabs apply the configured hide condition to groups and instances" {

@@ -73,6 +73,7 @@ pub const TerminalTabbedView = struct {
             .focus_index = listFocusIndex,
             .selection_indices = listSelectionIndices,
             .set_selection_indices = setListSelectionIndices,
+            .clear_selection = clearListSelection,
         });
         if (self.tab_list.focused) self.list_focus.?.setFocused(true);
     }
@@ -93,9 +94,7 @@ pub const TerminalTabbedView = struct {
             return;
         }
         const active = @min(service.group.active, count - 1);
-        if (self.tab_list.selection_index == null or self.tab_list.last_active_index == null or
-            self.tab_list.last_active_index.? != active)
-        {
+        if (self.tab_list.last_active_index == null or self.tab_list.last_active_index.? != active) {
             self.tab_list.selection_index = active;
         }
         self.tab_list.last_active_index = active;
@@ -141,6 +140,16 @@ pub const TerminalTabbedView = struct {
         self.syncListSelection(service);
         if (self.tab_list.selection_index == next) return;
         self.tab_list.selection_index = next;
+        if (self.list_focus) |*focus| focus.notifySelectionChanged();
+    }
+
+    fn clearListSelection(context: *anyopaque, _: bool) void {
+        const self: *TerminalTabbedView = @ptrCast(@alignCast(context));
+        const service = self.service orelse return;
+        if (self.tab_list.selection_index == null and self.tab_list.focus_index == null) return;
+        self.tab_list.selection_index = null;
+        self.tab_list.focus_index = null;
+        service.group.clearTabSelection();
         if (self.list_focus) |*focus| focus.notifySelectionChanged();
     }
 

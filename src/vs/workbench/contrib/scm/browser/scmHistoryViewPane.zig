@@ -1164,7 +1164,13 @@ pub const SCMHistoryViewPane = struct {
             .focus_index = listFocusIndex,
             .selection_indices = listSelectionIndices,
             .set_selection_indices = setListSelectionIndices,
+            .show_hover = showHoverList,
         });
+    }
+
+    fn showHoverList(context: *anyopaque) void {
+        const self: *SCMHistoryViewPane = @ptrCast(@alignCast(context));
+        self.showHoverForFocus();
     }
 
     fn listSelectionCount(context: *anyopaque) usize {
@@ -1506,6 +1512,15 @@ pub const SCMHistoryViewPane = struct {
 
     pub fn hoverContent(self: *const SCMHistoryViewPane) ?[]const u8 {
         return self.hover_content;
+    }
+
+    /// `list.showHover`: open the existing managed-hover surface for the
+    /// focused row without requiring pointer movement first.
+    pub fn showHoverForFocus(self: *SCMHistoryViewPane) void {
+        const index = self.focus_index orelse return;
+        if (index >= self.rows.items.len) return;
+        self.setHover(index, false);
+        self.revision += 1;
     }
 
     pub fn hoveredRow(self: *const SCMHistoryViewPane) ?usize {

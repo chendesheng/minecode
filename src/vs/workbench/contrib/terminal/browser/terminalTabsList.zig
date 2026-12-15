@@ -197,7 +197,7 @@ pub fn renderDom(
 
     const first = @min(list.first_visible, service.count() -| height);
     const end = @min(first + height, service.count());
-    const selected = list.selection_index orelse service.group.active;
+    const selected: ?usize = list.selection_index orelse if (list.last_active_index == null) service.group.active else null;
     const focused = list.focus_index orelse selected;
     var index = first;
     while (index < end) : (index += 1) {
@@ -209,8 +209,8 @@ pub fn renderDom(
             .title = instance.displayTitle(),
             .description = instance.labels.description,
             .running = instance.isRunning(),
-            .active = selected == index or instance.tab_selected,
-            .focused = list.focused and focused == index,
+            .active = (selected != null and selected.? == index) or instance.tab_selected,
+            .focused = list.focused and focused != null and focused.? == index,
             .hovered = list.hovered == index,
             .drag_target = list.drag_target == index and list.dragged_instance != instance.id,
             .group_first = in_group and index == group.first,
