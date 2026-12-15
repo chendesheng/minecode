@@ -693,6 +693,7 @@ pub const Sidebar = struct {
         const options: @import("../../../../services/editor/common/editorService.zig").OpenOptions = .{
             .pinned = event.editor_options.pinned,
             .preserve_focus = event.editor_options.preserve_focus,
+            .reveal_if_visible = event.editor_options.reveal_if_visible,
             .preferred_group = if (event.side_by_side) .side else .active,
         };
         try editors.requestOpenEditor(event.element.resource, options, .active);

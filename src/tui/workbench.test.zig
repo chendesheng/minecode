@@ -9702,12 +9702,27 @@ test "Workbench: Explorer resource navigator centralizes keyboard and pointer op
     // side-by-side modifier path.
     try wb.setUserConfigurationValue("workbench.list.openMode", .{ .string = "singleClick" });
     wb.focusSidebar();
+    const source_group = wb.part.service.activeGroup();
     const y_b = body.y.snap() + (Row.locate(sidebar, file_b) orelse return error.ExpectedFileRow);
     var side_click = ui.MouseEvent{ .kind = .down, .button = .left, .x = click_x, .y = y_b, .mods = .{ .alt = true } };
     try std.testing.expect(terminal_workbench.handleSidebarMouse(wb, &side_click));
     pumpOpenForTests(wb);
     try std.testing.expectEqual(@as(usize, 2), wb.groupCount());
-    try std.testing.expectEqualStrings("navigator-b.txt", wb.activeTab().?.input.getName());
+    try std.testing.expect(wb.part.service.activeGroup() == source_group);
+    try std.testing.expectEqualStrings("navigator-a.txt", wb.activeTab().?.input.getName());
+    try std.testing.expectEqual(Focus.sidebar, wb.focus);
+    var destination_name: []const u8 = "";
+    for (wb.part.group_views.items) |pane| {
+        if (pane.group == source_group) continue;
+        destination_name = if (pane.activeTab()) |tab| tab.input.getName() else "";
+    }
+    try std.testing.expectEqualStrings("navigator-b.txt", destination_name);
+    // Repeated Alt-clicking reuses the side group without stealing focus.
+    try std.testing.expect(terminal_workbench.handleSidebarMouse(wb, &side_click));
+    pumpOpenForTests(wb);
+    try std.testing.expectEqual(@as(usize, 2), wb.groupCount());
+    try std.testing.expect(wb.part.service.activeGroup() == source_group);
+    try std.testing.expectEqual(Focus.sidebar, wb.focus);
 }
 
 test "Workbench: right click on a tab neither closes nor activates it" {

@@ -16,6 +16,7 @@ const Tab = editor_pane.Tab;
 const Selection = @import("../../../../editor/common/core/selection.zig").Selection;
 const GroupView = @import("../../../browser/parts/editor/editorGroupView.zig").EditorGroupView(*Tab);
 const EditorPart = @import("../../../browser/parts/editor/editorPart.zig").EditorPart(GroupView);
+const EditorGroup = @import("../common/editorGroupsService.zig").EditorGroup;
 const text_diff_editor_mod = @import("../../../browser/parts/editor/textDiffEditor.zig");
 const IConfigurationService = @import("../../../../platform/configuration/common/configuration.zig").IConfigurationService;
 const EditorInput = @import("../../../common/editor/editorInput.zig").EditorInput;
@@ -315,8 +316,8 @@ pub const EditorService = struct {
         return null;
     }
 
-    pub fn openExistingFileInput(self: EditorService, input: *FileEditorInput, options: OpenOptions) !OpenedTextEditor {
-        const opened = try self.part.service.openEditor(&input.base, null, .{ .open = .{ .pinned = options.pinned, .active = true } });
+    pub fn openExistingFileInput(self: EditorService, input: *FileEditorInput, options: OpenOptions, preferred_group: ?*EditorGroup) !OpenedTextEditor {
+        const opened = try self.part.service.openEditor(&input.base, preferred_group, .{ .reveal_if_visible = options.reveal_if_visible, .open = .{ .pinned = options.pinned, .active = true, .preserve_focus = options.preserve_focus and options.preferred_group == .side } });
         const pane = self.part.viewForGroup(opened.group) orelse return error.GroupPaneMissing;
         const tab = pane.tabForInput(opened.result.editor);
         if (tab) |value| {
@@ -329,7 +330,7 @@ pub const EditorService = struct {
     /// Shared openEditor path for both a synchronously resolved text model and
     /// an asynchronous TextFileService read. Consumes the new editor on all
     /// outcomes. Input/pane ownership changes exactly once.
-    pub fn openTextEditor(self: EditorService, factory: editor_pane.EditorViewFactory, editor: *Editor, options: OpenOptions, images: *ui.image.Runtime) !OpenedTextEditor {
+    pub fn openTextEditor(self: EditorService, factory: editor_pane.EditorViewFactory, editor: *Editor, options: OpenOptions, images: *ui.image.Runtime, preferred_group: ?*EditorGroup) !OpenedTextEditor {
         const allocator = self.part.allocator;
         var editor_owned = true;
         defer if (editor_owned) {
@@ -339,7 +340,7 @@ pub const EditorService = struct {
         const input = try (self.part.file_editor_factory orelse return error.MissingFileEditorFactory).createFileEditor(allocator, editor.document);
         var input_owned = true;
         defer if (input_owned) input.deinit();
-        const opened = try self.part.service.openEditor(&input.base, null, .{ .open = .{ .pinned = options.pinned, .active = true } });
+        const opened = try self.part.service.openEditor(&input.base, preferred_group, .{ .reveal_if_visible = options.reveal_if_visible, .open = .{ .pinned = options.pinned, .active = true, .preserve_focus = options.preserve_focus and options.preferred_group == .side } });
         if (!opened.result.is_new) {
             const pane = self.part.viewForGroup(opened.group) orelse return error.GroupPaneMissing;
             const tab = pane.tabForInput(opened.result.editor);
@@ -757,6 +758,9 @@ pub const EditorOpening = struct {
     untitled: @import("../../untitled/common/untitledTextEditorService.zig").UntitledTextEditorService = .{},
     clipboard_comparisons: usize = 0,
     pending_open: ?struct { read: *TextFileRead, options: OpenOptions } = null,
+    /// Explicit group resolved by `findGroup` for this opening operation.
+    /// Required when a side group must be opened without making it active.
+    opening_group: ?*EditorGroup = null,
     pending_resource_open: ?struct {
         request: @import("../../../../editor/common/services/resolverService.zig").ModelReferenceRequest,
         label: []u8,
@@ -1123,8 +1127,8 @@ pub const EditorOpening = struct {
     ) !void {
         const opened = try self.part.service.openEditor(
             existing.base,
-            null,
-            .{ .open = .{ .pinned = options.pinned, .active = true } },
+            self.opening_group,
+            .{ .reveal_if_visible = options.reveal_if_visible, .open = .{ .pinned = options.pinned, .active = true, .preserve_focus = options.preserve_focus and options.preferred_group == .side } },
         );
         const pane = self.part.viewForGroup(opened.group) orelse return error.GroupPaneMissing;
         if (pane.tabForInput(opened.result.editor)) |tab| {
@@ -1138,7 +1142,12 @@ pub const EditorOpening = struct {
     }
 
     fn findGroup(self: *EditorOpening, options: OpenOptions) !void {
-        try @import("../common/editorGroupFinder.zig").findGroup(self.group_actions, self.configuration, options);
+        self.opening_group = try @import("../common/editorGroupFinder.zig").findGroup(self.group_actions, self.configuration, options);
+    }
+
+    fn targetView(self: *EditorOpening) ?*GroupView {
+        if (self.opening_group) |group| return self.part.viewForGroup(group);
+        return self.part.activeView();
     }
 
     fn restoreModalFocus(self: *EditorOpening, options: OpenOptions) void {
@@ -1180,7 +1189,7 @@ pub const EditorOpening = struct {
         try self.findGroup(options);
         defer self.restoreModalFocus(options);
         errdefer self.closeEmptyModal();
-        const opened = try self.part.service.openEditor(input, null, .{ .open = .{ .pinned = options.pinned, .active = true } });
+        const opened = try self.part.service.openEditor(input, self.opening_group, .{ .reveal_if_visible = options.reveal_if_visible, .open = .{ .pinned = options.pinned, .active = true, .preserve_focus = options.preserve_focus and options.preferred_group == .side } });
         // Roll the group back before destroying a partially mounted tab.
         var owned_tab: ?*Tab = null;
         var mounted = false;
@@ -1222,8 +1231,8 @@ pub const EditorOpening = struct {
 
         const opened = try self.part.service.openEditor(
             handle.base,
-            null,
-            .{ .open = .{ .pinned = options.pinned, .active = true } },
+            self.opening_group,
+            .{ .reveal_if_visible = options.reveal_if_visible, .open = .{ .pinned = options.pinned, .active = true, .preserve_focus = options.preserve_focus and options.preferred_group == .side } },
         );
         var owned_tab: ?*Tab = null;
         var mounted = false;
@@ -1303,14 +1312,18 @@ pub const EditorOpening = struct {
     fn openExistingInput(self: *EditorOpening, path: []const u8, existing: *FileEditorInput, options: OpenOptions) !void {
         const service = EditorService{ .part = self.part };
         if (service.findOpenFileInput(self.io, path)) |mounted| {
-            if (self.part.modal.view != null and !self.part.service.activeGroup().model.contains(.{ .input = &mounted.base }, .{})) {
-                const size = (self.part.activeView() orelse return error.GroupPaneMissing).contentDimensions();
+            const target_missing_view = if (self.opening_group) |group| blk: {
+                const pane = self.part.viewForGroup(group) orelse break :blk true;
+                break :blk pane.tabForInput(&mounted.base) == null;
+            } else false;
+            if ((self.part.modal.view != null and !self.part.service.activeGroup().model.contains(.{ .input = &mounted.base }, .{})) or target_missing_view) {
+                const size = (self.targetView() orelse return error.GroupPaneMissing).contentDimensions();
                 const editor = try Editor.createViewFromDocument(mounted.document, size.width, size.height, .{ .reserve_scrollbar = true });
                 return self.openCreatedTextEditor(path, editor, options);
             }
-            try self.finishTextEditorOpen(path, try service.openExistingFileInput(mounted, options), options);
+            try self.finishTextEditorOpen(path, try service.openExistingFileInput(mounted, options, self.opening_group), options);
         } else {
-            const size = (self.part.activeView() orelse return error.GroupPaneMissing).contentDimensions();
+            const size = (self.targetView() orelse return error.GroupPaneMissing).contentDimensions();
             const editor = try Editor.createViewFromDocument(existing.document, size.width, size.height, .{ .reserve_scrollbar = true });
             try self.openCreatedTextEditor(path, editor, options);
         }
@@ -1328,7 +1341,7 @@ pub const EditorOpening = struct {
             defer reference.dispose();
             const document = TextModelResolverService.documentOf(reference);
             if (document != editor.document) {
-                const size = (self.part.activeView() orelse return error.GroupPaneMissing).contentDimensions();
+                const size = (self.targetView() orelse return error.GroupPaneMissing).contentDimensions();
                 actual = try Editor.createViewFromDocument(document, size.width, size.height, .{ .reserve_scrollbar = true });
                 editor.deinit();
                 self.allocator.destroy(editor);
@@ -1337,7 +1350,7 @@ pub const EditorOpening = struct {
         self.host.configure_editor(self.host.context, actual);
         const service = EditorService{ .part = self.part };
         owned = false; // openTextEditor consumes the editor on all outcomes
-        try self.finishTextEditorOpen(path, try service.openTextEditor(self.view_factory, actual, options, self.images), options);
+        try self.finishTextEditorOpen(path, try service.openTextEditor(self.view_factory, actual, options, self.images, self.opening_group), options);
     }
 
     fn finishTextEditorOpen(self: *EditorOpening, path: []const u8, opened: OpenedTextEditor, options: OpenOptions) !void {
@@ -1415,7 +1428,7 @@ pub const EditorOpening = struct {
         if (self.findOpenInput(path)) |existing| {
             return self.openExistingInput(path, existing, options);
         }
-        const size = (self.part.activeView() orelse return error.GroupPaneMissing).contentDimensions();
+        const size = (self.targetView() orelse return error.GroupPaneMissing).contentDimensions();
         const resource: std.Uri = .{ .scheme = "file", .path = .{ .raw = path } };
         if (try self.text_model_resolver.acquireExisting(resource)) |reference| {
             var held = reference;
@@ -1486,7 +1499,10 @@ pub const EditorOpening = struct {
             self.group_actions.transfer.layout(self.group_actions.transfer.copy.context);
             const source = self.part.activeView() orelse return;
             const direction = self.group_actions.preferredSideBySideDirection();
-            const destination = try self.part.findGroup(.{ .direction = direction }, source, false) orelse try self.group_actions.newEmptyGroup(direction);
+            const destination = if (try self.part.findGroup(.{ .direction = direction }, source, false)) |existing| existing else if (options.preserve_focus)
+                try self.part.addGroupInactive(source, direction)
+            else
+                try self.group_actions.newEmptyGroup(direction);
             for (self.part.group_views.items) |pane| {
                 for (pane.tabs.items) |tab| {
                     const resource = if (tab.file_input) |input| input.document.path else tab.imagePath() orelse continue;
@@ -1504,13 +1520,13 @@ pub const EditorOpening = struct {
                         }
                         if (options.on_text_editor_opened) |opened| opened(active.editor.interface());
                     }
-                    destination.focus();
+                    if (!options.preserve_focus) destination.focus();
                     try self.history.add(path);
                     return;
                 }
             }
             if (destination.activeTab()) |active| try active.ensureControllers();
-            destination.focus();
+            if (!options.preserve_focus) destination.focus();
         }
         self.requestOpenPathWithOptions(path, options);
     }
@@ -1739,7 +1755,7 @@ pub const EditorOpening = struct {
     }
 
     fn openLoadedTextEditor(self: *EditorOpening, path: []const u8, loaded: *const text_files.ResolvedTextFile, options: OpenOptions) !void {
-        const size = (self.part.activeView() orelse return error.GroupPaneMissing).contentDimensions();
+        const size = (self.targetView() orelse return error.GroupPaneMissing).contentDimensions();
         const resolved: editor_mod.LoadedText = .{
             .text = loaded.text,
             .encoding_name = @tagName(loaded.encoding),

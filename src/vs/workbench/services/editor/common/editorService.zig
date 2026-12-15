@@ -38,6 +38,9 @@ pub const OpenOptions = struct {
     /// Preview editors are replaced by the next preview in the group.
     pinned: bool = true,
     preserve_focus: bool = false,
+    /// When true, reuse a group where the input is already the active editor
+    /// before falling back to the active group (`revealIfVisible`).
+    reveal_if_visible: bool = false,
     /// Explicit text editor override for image files.
     force_text: bool = false,
     /// Optional editor-id override (e.g. "vscode.markdown.preview.editor" or "default").

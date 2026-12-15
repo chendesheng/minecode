@@ -382,6 +382,12 @@ pub fn EditorPart(comptime GroupView: type) type {
             return self.splitGroup(source, orientationForDirection(direction), direction == .LEFT or direction == .UP);
         }
 
+        pub fn addGroupInactive(self: *Self, source: *GroupView, direction: GroupDirection) !*GroupView {
+            self.setMaximizedGroup(null);
+            self.cancelSashDrag();
+            return self.splitGroupActivation(source, orientationForDirection(direction), direction == .LEFT or direction == .UP, false);
+        }
+
         fn arrangeGroupsContext(context: *anyopaque, arrangement: editor_groups.GroupsArrangement) void {
             const self: *Self = @ptrCast(@alignCast(context));
             self.arrangeGroups(arrangement);
@@ -513,12 +519,25 @@ pub fn EditorPart(comptime GroupView: type) type {
             direction: Orientation,
             new_first: bool,
         ) !*GroupView {
+            return self.splitGroupActivation(target, direction, new_first, true);
+        }
+
+        fn splitGroupActivation(
+            self: *Self,
+            target: *GroupView,
+            direction: Orientation,
+            new_first: bool,
+            activate: bool,
+        ) !*GroupView {
             if (self.modal.view == target) return error.SplitUnsupported;
             const group_direction: GroupDirection = switch (direction) {
                 .horizontal => if (new_first) .LEFT else .RIGHT,
                 .vertical => if (new_first) .UP else .DOWN,
             };
-            const group = try self.service.addGroup(target.group, group_direction);
+            const group = if (activate)
+                try self.service.addGroup(target.group, group_direction)
+            else
+                try self.service.addGroupInactive(target.group, group_direction);
             errdefer _ = self.service.removeGroup(group) catch {};
 
             const view = try self.createView(group);

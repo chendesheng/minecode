@@ -294,6 +294,15 @@ pub const EditorGroupsService = struct {
         return group;
     }
 
+    /// Adds an editor group without changing the active group. Used when a
+    /// side-by-side open must preserve focus and must not publish an active
+    /// editor change for the source group.
+    pub fn addGroupInactive(self: *EditorGroupsService, location: ?*EditorGroup, direction: GroupDirection) !*EditorGroup {
+        _ = location;
+        _ = direction;
+        return self.createGroup(.{});
+    }
+
     pub fn mainGroup(self: *const EditorGroupsService) *EditorGroup {
         for (self.most_recent_active_groups.items) |group| {
             if (group != self.modal_group) return group;
@@ -374,7 +383,9 @@ pub const EditorGroupsService = struct {
 
         if (target == null) target = self.active;
         const group = target.?;
-        self.activateGroup(group);
+        // A side-by-side open with preserve_focus keeps the source group
+        // active. Other openings activate their target group as before.
+        if (!options.open.preserve_focus) self.activateGroup(group);
 
         const result = try group.model.openEditor(input, options.open);
         return .{ .group = group, .result = result };
