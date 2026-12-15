@@ -96,10 +96,10 @@ pub const LinkedEditingContribution = struct {
         if (!self.enabled) return;
         if (self.editor.window_queue != null) self.update.schedule(async_mod.nowMs(self.editor.clockIo()), self.debounce_duration orelse if (self.debounce_info) |info| @as(i64, @intFromFloat(info.get(self.debounce_model.?))) else self.update.delay_ms) else try self.updateRanges(false);
     }
-    fn content(event: @import("../../../common/textModelEvents.zig").InternalModelContentChangeEvent, self: *@This()) !void {
+    fn content(event: @import("../../../common/textModelEvents.zig").ModelContentChangedEvent, self: *@This()) !void {
         if (self.ignore_change or !self.enabled) return;
         if (self.decorations.getRange(0)) |reference| {
-            for (event.contentChangedEvent.changes.items) |change| if (reference.intersectRanges(&change.range) == null) return self.trigger();
+            for (event.changes.items) |change| if (reference.intersectRanges(&change.range) == null) return self.trigger();
             self.version = self.editor.model.getVersionId();
             if (self.editor.window_queue != null) self.sync.schedule(async_mod.nowMs(self.editor.clockIo()), 0) else try self.syncRanges();
             return;

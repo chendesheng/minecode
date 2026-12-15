@@ -23,6 +23,7 @@ const input = @import("ui").input;
 const ModelDecorationOptions = model_module.ModelDecorationOptions;
 const language_catalog = @import("../../../common/services/languageCatalog.zig");
 const model_module = @import("../../../common/model.zig");
+const ModelDecorationsChangedEvent = @import("../../../common/textModelEvents.zig").ModelDecorationsChangedEvent;
 
 fn isTrackedRangeDecoration(decoration: model_module.ModelDecoration) bool {
     return std.mem.startsWith(u8, decoration.options.description, "tracked-range-");
@@ -57,6 +58,338 @@ const ModelChanges = struct {
         self.order += 1;
     }
 };
+
+const EventCallLog = struct {
+    lines: [32][96]u8 = undefined,
+    lens: [32]usize = @splat(0),
+    count: usize = 0,
+
+    fn push(self: *EventCallLog, value: []const u8) void {
+        std.debug.assert(self.count < self.lines.len);
+        std.debug.assert(value.len <= self.lines[0].len);
+        @memcpy(self.lines[self.count][0..value.len], value);
+        self.lens[self.count] = value.len;
+        self.count += 1;
+    }
+
+    fn expect(self: *const EventCallLog, expected: []const []const u8) !void {
+        try std.testing.expectEqual(expected.len, self.count);
+        for (expected, 0..) |want, index| {
+            try std.testing.expectEqualStrings(want, self.lines[index][0..self.lens[index]]);
+        }
+    }
+};
+
+fn pushContentChangeCall(log: *EventCallLog, event: @import("../../../common/textModelEvents.zig").ModelContentChangedEvent) void {
+    var buffer: [96]u8 = undefined;
+    var len: usize = 0;
+    const prefix = "contentchange(";
+    @memcpy(buffer[0..prefix.len], prefix);
+    len = prefix.len;
+    for (event.changes.items, 0..) |change, index| {
+        if (index > 0) {
+            buffer[len] = ',';
+            buffer[len + 1] = ' ';
+            len += 2;
+        }
+        @memcpy(buffer[len .. len + change.text.items.len], change.text.items);
+        len += change.text.items.len;
+        const suffix = std.fmt.bufPrint(buffer[len..], ", {d}, {d}", .{ change.rangeOffset, change.rangeLength }) catch return;
+        len += suffix.len;
+    }
+    buffer[len] = ')';
+    len += 1;
+    log.push(buffer[0..len]);
+}
+
+test "CodeEditorWidget: onDidChangeModelDecorations" {
+    const allocator = std.testing.allocator;
+    const editor = try editor_all.createFromText(allocator, std.testing.io, "", "test.txt", 40, 5);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const Listener = struct {
+        fn on(_: ModelDecorationsChangedEvent, count: *usize) !void {
+            count.* += 1;
+        }
+    };
+    var count: usize = 0;
+    const subscription = try editor.on_did_change_model_decorations.listenDisposable(&count, Listener.on);
+    defer subscription.dispose();
+
+    var options = ModelDecorationOptions.init("test", .AlwaysGrowsWhenTypingAtEdges);
+    const ids = try editor.model.deltaDecorations(&.{}, &.{.{ .range = Range.init(1, 1, 1, 1), .options = &options }}, 0);
+    defer allocator.free(ids);
+    try std.testing.expectEqual(@as(usize, 1), count);
+}
+
+test "CodeEditorWidget: onDidChangeModelLanguage" {
+    const allocator = std.testing.allocator;
+    const editor = try editor_all.createFromText(allocator, std.testing.io, "", "test.txt", 40, 5);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const Listener = struct {
+        fn on(_: @import("../../../common/textModelEvents.zig").ModelLanguageChangedEvent, count: *usize) !void {
+            count.* += 1;
+        }
+    };
+    var count: usize = 0;
+    const subscription = try editor.on_did_change_model_language.listenDisposable(&count, Listener.on);
+    defer subscription.dispose();
+
+    editor.model.setLanguage("testMode");
+    try std.testing.expectEqual(@as(usize, 1), count);
+}
+
+test "CodeEditorWidget: onDidChangeModelContent" {
+    const allocator = std.testing.allocator;
+    const editor = try editor_all.createFromText(allocator, std.testing.io, "", "test.txt", 40, 5);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const Listener = struct {
+        fn on(event: @import("../../../common/textModelEvents.zig").ModelContentChangedEvent, invoked: *bool) !void {
+            invoked.* = true;
+            try std.testing.expectEqualStrings("hello", event.changes.items[0].text.items);
+        }
+    };
+    var invoked = false;
+    const subscription = try editor.on_did_change_model_content.listenDisposable(&invoked, Listener.on);
+    defer subscription.dispose();
+
+    try editor.insertText("hello");
+    try std.testing.expect(invoked);
+}
+
+test "CodeEditorWidget: onDidChangeModelOptions" {
+    const allocator = std.testing.allocator;
+    const editor = try editor_all.createFromText(allocator, std.testing.io, "", "test.txt", 40, 5);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const Listener = struct {
+        fn on(_: @import("../../../common/textModelEvents.zig").ModelOptionsChangedEvent, invoked: *bool) !void {
+            invoked.* = true;
+        }
+    };
+    var invoked = false;
+    const subscription = try editor.on_did_change_model_options.listenDisposable(&invoked, Listener.on);
+    defer subscription.dispose();
+
+    editor.model.updateOptions(.{
+        .tabSize = 3,
+        .indentSize = null,
+        .insertSpaces = null,
+        .trimAutoWhitespace = null,
+        .bracketColorizationOptions = null,
+    });
+    try std.testing.expect(invoked);
+}
+
+test "CodeEditorWidget: issue #145872 - Model change events are emitted before the selection updates" {
+    const allocator = std.testing.allocator;
+    const editor = try editor_all.createFromText(allocator, std.testing.io, "", "test.txt", 40, 5);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const State = struct {
+        editor: *Editor,
+        observed_selection: ?Selection = null,
+
+        fn onContent(_: @import("../../../common/textModelEvents.zig").ModelContentChangedEvent, state: *@This()) !void {
+            state.observed_selection = state.editor.getSelection();
+        }
+    };
+    var state: State = .{ .editor = editor };
+    const subscription = try editor.on_did_change_model_content.listenDisposable(&state, State.onContent);
+    defer subscription.dispose();
+
+    try editor.insertText("hello");
+    try std.testing.expectEqual(Selection.init(1, 6, 1, 6), state.observed_selection.?);
+}
+
+test "CodeEditorWidget: monaco-editor issue #2774 - Wrong order of events onDidChangeModelContent and onDidChangeCursorSelection on redo" {
+    const allocator = std.testing.allocator;
+    const editor = try editor_all.createFromText(allocator, std.testing.io, "", "test.txt", 40, 5);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const State = struct {
+        log: *EventCallLog,
+
+        fn onContent(event: @import("../../../common/textModelEvents.zig").ModelContentChangedEvent, state: *@This()) !void {
+            pushContentChangeCall(state.log, event);
+        }
+        fn onSelection(event: @import("../../../common/cursorEvents.zig").ICursorSelectionChangedEvent, state: *@This()) !void {
+            var buffer: [64]u8 = undefined;
+            const position = event.selection.getPosition();
+            const line = std.fmt.bufPrint(&buffer, "cursorchange({d}, {d})", .{ position.lineNumber, position.column }) catch return;
+            state.log.push(line);
+        }
+    };
+    var log: EventCallLog = .{};
+    var state: State = .{ .log = &log };
+    const content_subscription = try editor.on_did_change_model_content.listenDisposable(&state, State.onContent);
+    defer content_subscription.dispose();
+    const selection_subscription = try editor.on_did_change_cursor_selection.listenDisposable(&state, State.onSelection);
+    defer selection_subscription.dispose();
+
+    try editor.insertText("a");
+    try editor.model.undo();
+    try editor.model.redo();
+
+    try log.expect(&.{
+        "contentchange(a, 0, 0)",
+        "cursorchange(1, 2)",
+        "contentchange(, 0, 1)",
+        "cursorchange(1, 1)",
+        "contentchange(a, 0, 0)",
+        "cursorchange(1, 2)",
+    });
+}
+
+test "CodeEditorWidget: issue #146174: Events delivered out of order when adding decorations in content change listener (1 of 2)" {
+    const allocator = std.testing.allocator;
+    const editor = try editor_all.createFromText(allocator, std.testing.io, "", "test.txt", 40, 5);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const State = struct {
+        log: *EventCallLog,
+        label: []const u8,
+        editor: *Editor,
+        allocator: Allocator,
+        decoration_options: *ModelDecorationOptions,
+        add_decoration: bool,
+        decoration_added: bool = false,
+
+        fn onContent(event: @import("../../../common/textModelEvents.zig").ModelContentChangedEvent, state: *@This()) !void {
+            const change = event.changes.items[0];
+            var buffer: [96]u8 = undefined;
+            const line = std.fmt.bufPrint(&buffer, "{s} - contentchange({s}, {d}, {d})", .{
+                state.label,
+                change.text.items,
+                change.rangeOffset,
+                change.rangeLength,
+            }) catch return;
+            state.log.push(line);
+            if (state.add_decoration and !state.decoration_added) {
+                state.decoration_added = true;
+                const ids = try state.editor.model.deltaDecorations(&.{}, &.{.{
+                    .range = Range.init(1, 1, 1, 1),
+                    .options = state.decoration_options,
+                }}, 0);
+                state.allocator.free(ids);
+            }
+        }
+        fn onSelection(event: @import("../../../common/cursorEvents.zig").ICursorSelectionChangedEvent, state: *@This()) !void {
+            var buffer: [96]u8 = undefined;
+            const position = event.selection.getPosition();
+            const line = std.fmt.bufPrint(&buffer, "{s} - cursorchange({d}, {d})", .{
+                state.label,
+                position.lineNumber,
+                position.column,
+            }) catch return;
+            state.log.push(line);
+        }
+    };
+    var log: EventCallLog = .{};
+    var decoration_options = ModelDecorationOptions.init("test", .AlwaysGrowsWhenTypingAtEdges);
+    var one: State = .{ .log = &log, .label = "listener1", .editor = editor, .allocator = allocator, .decoration_options = &decoration_options, .add_decoration = false };
+    var two: State = .{ .log = &log, .label = "listener2", .editor = editor, .allocator = allocator, .decoration_options = &decoration_options, .add_decoration = false };
+    const content1 = try editor.on_did_change_model_content.listenDisposable(&one, State.onContent);
+    defer content1.dispose();
+    const selection1 = try editor.on_did_change_cursor_selection.listenDisposable(&one, State.onSelection);
+    defer selection1.dispose();
+    const content2 = try editor.on_did_change_model_content.listenDisposable(&two, State.onContent);
+    defer content2.dispose();
+    const selection2 = try editor.on_did_change_cursor_selection.listenDisposable(&two, State.onSelection);
+    defer selection2.dispose();
+
+    try editor.insertText("a");
+    try log.expect(&.{
+        "listener1 - contentchange(a, 0, 0)",
+        "listener2 - contentchange(a, 0, 0)",
+        "listener1 - cursorchange(1, 2)",
+        "listener2 - cursorchange(1, 2)",
+    });
+}
+
+test "CodeEditorWidget: issue #146174: Events delivered out of order when adding decorations in content change listener (2 of 2)" {
+    const allocator = std.testing.allocator;
+    const editor = try editor_all.createFromText(allocator, std.testing.io, "", "test.txt", 40, 5);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const State = struct {
+        log: *EventCallLog,
+        label: []const u8,
+        editor: *Editor,
+        allocator: Allocator,
+        decoration_options: *ModelDecorationOptions,
+        add_decoration: bool,
+        decoration_added: bool = false,
+
+        fn onContent(event: @import("../../../common/textModelEvents.zig").ModelContentChangedEvent, state: *@This()) !void {
+            const change = event.changes.items[0];
+            var buffer: [96]u8 = undefined;
+            const line = std.fmt.bufPrint(&buffer, "{s} - contentchange({s}, {d}, {d})", .{
+                state.label,
+                change.text.items,
+                change.rangeOffset,
+                change.rangeLength,
+            }) catch return;
+            state.log.push(line);
+            if (state.add_decoration and !state.decoration_added) {
+                state.decoration_added = true;
+                const ids = try state.editor.model.deltaDecorations(&.{}, &.{.{
+                    .range = Range.init(1, 1, 1, 1),
+                    .options = state.decoration_options,
+                }}, 0);
+                state.allocator.free(ids);
+            }
+        }
+        fn onSelection(event: @import("../../../common/cursorEvents.zig").ICursorSelectionChangedEvent, state: *@This()) !void {
+            var buffer: [96]u8 = undefined;
+            const position = event.selection.getPosition();
+            const line = std.fmt.bufPrint(&buffer, "{s} - cursorchange({d}, {d})", .{
+                state.label,
+                position.lineNumber,
+                position.column,
+            }) catch return;
+            state.log.push(line);
+        }
+    };
+    var log: EventCallLog = .{};
+    var decoration_options = ModelDecorationOptions.init("test", .AlwaysGrowsWhenTypingAtEdges);
+    var one: State = .{ .log = &log, .label = "listener1", .editor = editor, .allocator = allocator, .decoration_options = &decoration_options, .add_decoration = true };
+    var two: State = .{ .log = &log, .label = "listener2", .editor = editor, .allocator = allocator, .decoration_options = &decoration_options, .add_decoration = false };
+    const content1 = try editor.on_did_change_model_content.listenDisposable(&one, State.onContent);
+    defer content1.dispose();
+    const selection1 = try editor.on_did_change_cursor_selection.listenDisposable(&one, State.onSelection);
+    defer selection1.dispose();
+    const content2 = try editor.on_did_change_model_content.listenDisposable(&two, State.onContent);
+    defer content2.dispose();
+    const selection2 = try editor.on_did_change_cursor_selection.listenDisposable(&two, State.onSelection);
+    defer selection2.dispose();
+
+    try editor.insertText("a");
+    try log.expect(&.{
+        "listener1 - contentchange(a, 0, 0)",
+        "listener2 - contentchange(a, 0, 0)",
+        "listener1 - cursorchange(1, 2)",
+        "listener2 - cursorchange(1, 2)",
+    });
+}
 
 test "Editor: setModel keeps the widget and its lifecycle listeners across null and new models" {
     const a = std.testing.allocator;

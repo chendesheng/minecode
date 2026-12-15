@@ -4,7 +4,7 @@ const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTermi
 const Subscription = @import("../../../../base/common/event.zig").SignalSubscription;
 const dialogs = @import("../../../../platform/dialogs/common/dialogs.zig");
 const Accessor = @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
-const Content = @import("../../../common/textModelEvents.zig").InternalModelContentChangeEvent;
+const Content = @import("../../../common/textModelEvents.zig").ModelContentChangedEvent;
 const ignore = "ignoreUnusualLineTerminators";
 
 pub const UnusualLineTerminatorsDetector = struct {
@@ -27,7 +27,7 @@ pub const UnusualLineTerminatorsDetector = struct {
         return self;
     }
     fn content(event: Content, self: *@This()) !void {
-        if (!event.contentChangedEvent.isUndoing) try self.check();
+        if (!event.isUndoing) try self.check();
     }
     fn configuration(event: @import("../../../common/config/editorOptions.zig").ConfigurationChangedEvent, self: *@This()) !void {
         if (event.hasChanged(.unusualLineTerminators)) try self.check();

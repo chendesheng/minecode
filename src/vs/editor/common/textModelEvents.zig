@@ -56,6 +56,24 @@ pub const ModelContentChangedEvent = struct {
         }
         self.changes.deinit(allocator);
     }
+
+    /// Owned snapshot for a deferred public model event. Listeners receive
+    /// borrowed fields, so the outgoing-event queue owns this copy until it
+    /// has fired.
+    pub fn clone(self: ModelContentChangedEvent, allocator: Allocator) !ModelContentChangedEvent {
+        var result = self;
+        result.changes = try std.ArrayList(ModelContentChange).initCapacity(allocator, self.changes.items.len);
+        errdefer {
+            for (result.changes.items) |*change| change.deinit();
+            result.changes.deinit(allocator);
+        }
+        for (self.changes.items) |change| {
+            var copy = change;
+            copy.text = try String.dupe(allocator, change.text.items);
+            result.changes.appendAssumeCapacity(copy);
+        }
+        return result;
+    }
 };
 
 // An event describing that model decorations have changed.

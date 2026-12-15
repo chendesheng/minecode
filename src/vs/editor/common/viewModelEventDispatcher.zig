@@ -218,8 +218,8 @@ pub const ReadOnlyEditAttemptEvent = struct {
 };
 
 pub const CursorStateChangedEvent = struct {
-    old_selections: ?[]const Selection,
-    selections: []const Selection,
+    old_selections: ?[]Selection,
+    selections: []Selection,
     old_model_version_id: i64,
     model_version_id: i64,
     source: []const u8,
@@ -227,8 +227,8 @@ pub const CursorStateChangedEvent = struct {
     reached_max_cursor_count: bool,
 
     pub fn init(
-        old_selections: ?[]const Selection,
-        selections: []const Selection,
+        old_selections: ?[]Selection,
+        selections: []Selection,
         old_model_version_id: i64,
         model_version_id: i64,
         source: []const u8,
@@ -277,10 +277,31 @@ pub const CursorStateChangedEvent = struct {
             else => null,
         };
     }
+
+    /// Merges queued cursor changes, preserving the first event's old state
+    /// and the latest event's new state. Ownership of the dropped slices moves
+    /// to this function, matching upstream's attemptToMerge contract.
+    pub fn mergeOwned(self: *CursorStateChangedEvent, other: CursorStateChangedEvent, allocator: Allocator) void {
+        allocator.free(self.selections);
+        if (other.old_selections) |old_selections| allocator.free(old_selections);
+        self.selections = other.selections;
+        self.old_model_version_id = other.old_model_version_id;
+        self.model_version_id = other.model_version_id;
+        self.source = other.source;
+        self.reason = other.reason;
+        self.reached_max_cursor_count = self.reached_max_cursor_count or other.reached_max_cursor_count;
+    }
+
+    pub fn deinit(self: *CursorStateChangedEvent, allocator: Allocator) void {
+        if (self.old_selections) |old_selections| allocator.free(old_selections);
+        allocator.free(self.selections);
+        self.old_selections = null;
+        self.selections = &.{};
+    }
 };
 
 pub const ModelDecorationsChangedEvent = struct {
-    event: *const text_events.ModelDecorationsChangedEvent,
+    event: text_events.ModelDecorationsChangedEvent,
 
     pub fn isNoOp(_: ModelDecorationsChangedEvent) bool {
         return false;
@@ -292,7 +313,7 @@ pub const ModelDecorationsChangedEvent = struct {
 };
 
 pub const ModelLanguageChangedEvent = struct {
-    event: *const text_events.ModelLanguageChangedEvent,
+    event: text_events.ModelLanguageChangedEvent,
 
     pub fn isNoOp(_: ModelLanguageChangedEvent) bool {
         return false;
@@ -304,7 +325,7 @@ pub const ModelLanguageChangedEvent = struct {
 };
 
 pub const ModelLanguageConfigurationChangedEvent = struct {
-    event: *const text_events.ModelLanguageConfigurationChangedEvent,
+    event: text_events.ModelLanguageConfigurationChangedEvent,
 
     pub fn isNoOp(_: ModelLanguageConfigurationChangedEvent) bool {
         return false;
@@ -316,7 +337,7 @@ pub const ModelLanguageConfigurationChangedEvent = struct {
 };
 
 pub const ModelContentChangedEvent = struct {
-    event: *const text_events.ModelContentChangedEvent,
+    event: text_events.ModelContentChangedEvent,
 
     pub fn isNoOp(_: ModelContentChangedEvent) bool {
         return false;
@@ -328,7 +349,7 @@ pub const ModelContentChangedEvent = struct {
 };
 
 pub const ModelOptionsChangedEvent = struct {
-    event: *const text_events.ModelOptionsChangedEvent,
+    event: text_events.ModelOptionsChangedEvent,
 
     pub fn isNoOp(_: ModelOptionsChangedEvent) bool {
         return false;
@@ -375,8 +396,8 @@ pub const ModelFontChangedEvent = struct {
     }
 };
 
-/// Outgoing view-model events. Model events are borrowed for the lifetime of
-/// the dispatch; callers keep their payload alive until `onEvent` fires.
+/// Outgoing view-model events. Model event payloads are owned by the event
+/// until it has been dispatched.
 pub const OutgoingViewModelEvent = union(OutgoingViewModelEventKind) {
     ContentSizeChanged: ContentSizeChangedEvent,
     FocusChanged: FocusChangedEvent,
@@ -441,6 +462,14 @@ pub const OutgoingViewModelEvent = union(OutgoingViewModelEventKind) {
             .ModelFontChangedEvent => |event| event.attemptToMerge(other),
         };
     }
+
+    pub fn deinit(self: *OutgoingViewModelEvent, allocator: Allocator) void {
+        switch (self.*) {
+            .CursorStateChanged => |*event| event.deinit(allocator),
+            .ModelContentChanged => |*event| event.event.deinit(allocator),
+            else => {},
+        }
+    }
 };
 
 pub const ViewModelEventsCollector = struct {
@@ -499,9 +528,11 @@ pub const ViewModelEventDispatcher = struct {
             self.view_event_queue = null;
         }
         if (self.collector) |*collector| {
+            for (collector.outgoing_events.items) |*event| event.deinit(self.allocator);
             collector.deinit();
             self.collector = null;
         }
+        for (self.outgoing_events.items) |*event| event.deinit(self.allocator);
         self.outgoing_events.deinit(self.allocator);
         self.event_handlers.deinit(self.allocator);
         self.on_event.deinit();
@@ -513,23 +544,34 @@ pub const ViewModelEventDispatcher = struct {
     }
 
     fn addOutgoingEvent(self: *ViewModelEventDispatcher, event: OutgoingViewModelEvent) void {
+        var added = event;
         for (self.outgoing_events.items, 0..) |existing, index| {
             if (existing.kind() == event.kind()) {
+                if (existing.kind() == .CursorStateChanged) {
+                    self.outgoing_events.items[index].CursorStateChanged.mergeOwned(added.CursorStateChanged, self.allocator);
+                    return;
+                }
                 if (existing.attemptToMerge(event)) |merged| {
                     self.outgoing_events.items[index] = merged;
                     return;
                 }
             }
         }
-        self.outgoing_events.append(self.allocator, event) catch {};
+        self.outgoing_events.append(self.allocator, event) catch {
+            added.deinit(self.allocator);
+        };
     }
 
     fn emitOutgoingEvents(self: *ViewModelEventDispatcher) void {
         while (self.outgoing_events.items.len > 0) {
             if (self.collector != null or self.is_consuming_view_event_queue) return;
-            const event = self.outgoing_events.orderedRemove(0);
-            if (event.isNoOp()) continue;
+            var event = self.outgoing_events.orderedRemove(0);
+            if (event.isNoOp()) {
+                event.deinit(self.allocator);
+                continue;
+            }
             self.on_event.fire(event) catch {};
+            event.deinit(self.allocator);
         }
     }
 

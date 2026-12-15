@@ -42,6 +42,7 @@ const ViewLayout = @import("../../../common/viewLayout/viewLayout.zig").ViewLayo
 const view_model_impl = @import("../../../common/viewModel/viewModelImpl.zig");
 const scrollable_mod = @import("../../../../base/common/scrollable.zig");
 const OutgoingViewModelEvent = @import("../../../common/viewModelEventDispatcher.zig").OutgoingViewModelEvent;
+const CursorStateChangedEvent = @import("../../../common/viewModelEventDispatcher.zig").CursorStateChangedEvent;
 const ContentSizeChangedEvent = @import("../../../common/viewModelEventDispatcher.zig").ContentSizeChangedEvent;
 const ViewModelEventDispatcher = @import("../../../common/viewModelEventDispatcher.zig").ViewModelEventDispatcher;
 const ViewEventHandler = @import("../../../common/viewEventHandler.zig").ViewEventHandler;
@@ -83,6 +84,8 @@ const EditOperationResult = cursorCommon.EditOperationResult;
 const WordCharacterClassifier = @import("../../../common/core/wordCharacterClassifier.zig").WordCharacterClassifier;
 const DefaultWordSeparators = @import("../../../common/core/wordCharacterClassifier.zig").DefaultWordSeparators;
 const ModelLanguageChangedEvent = @import("../../../common/textModelEvents.zig").ModelLanguageChangedEvent;
+const ModelContentChangedEvent = @import("../../../common/textModelEvents.zig").ModelContentChangedEvent;
+const ModelOptionsChangedEvent = @import("../../../common/textModelEvents.zig").ModelOptionsChangedEvent;
 const InternalModelContentChangeEvent = @import("../../../common/textModelEvents.zig").InternalModelContentChangeEvent;
 const ModelDecorationsChangedEvent = @import("../../../common/textModelEvents.zig").ModelDecorationsChangedEvent;
 const String = @import("../../../../base/common/strings.zig").String;
@@ -258,6 +261,9 @@ pub const Editor = struct {
     /// The context is owned by the host and must be detached before it dies.
     paste_drop_boundary: ?PasteDropBoundary = null,
     document: *EditorDocument,
+    /// Shared by the public CodeEditorWidget model/cursor emitters, matching
+    /// upstream `_deliveryQueue`.
+    event_delivery_queue: @import("../../../../base/common/event.zig").DeliveryQueue = .{},
     on_will_change_model: Emitter(editor_common.IModelChangedEvent),
     on_did_change_model: Emitter(editor_common.IModelChangedEvent),
     /// Path of the shared document. Borrowed from `document`; it lives as long
@@ -269,6 +275,7 @@ pub const Editor = struct {
     language_service: *LanguageService,
     language_listener_id: usize = 0,
     content_listener_id: Emitter(InternalModelContentChangeEvent).ListenerId = 0,
+    options_listener_id: usize = 0,
     decorations_listener_id: Emitter(ModelDecorationsChangedEvent).ListenerId = 0,
     injected_text_listener_id: usize = 0,
     /// True while this view keeps selection markers in the shared model so
@@ -452,7 +459,9 @@ pub const Editor = struct {
     on_did_change_standalone_color_picker_focused: Emitter(bool),
     on_did_change_selection_diagnostics: Emitter(bool),
     on_did_change_model_language: Emitter(ModelLanguageChangedEvent),
-    on_did_change_model_content: Emitter(InternalModelContentChangeEvent),
+    on_did_change_model_content: Emitter(ModelContentChangedEvent),
+    on_did_change_model_options: Emitter(ModelOptionsChangedEvent),
+    on_did_change_model_decorations: Emitter(ModelDecorationsChangedEvent),
     on_did_change_view_focus: Emitter(bool),
     on_did_type: Emitter([]const u8),
     cursor_event_model_version: u32 = 0,
@@ -751,6 +760,8 @@ pub const Editor = struct {
             .on_did_change_selection_diagnostics = .init(allocator),
             .on_did_change_model_language = .init(allocator),
             .on_did_change_model_content = .init(allocator),
+            .on_did_change_model_options = .init(allocator),
+            .on_did_change_model_decorations = .init(allocator),
             .on_did_change_view_focus = .init(allocator),
             .on_did_type = .init(allocator),
             .status = undefined,
@@ -768,6 +779,14 @@ pub const Editor = struct {
             .shortcut_commands = CommandRegistry.init(allocator),
         };
         errdefer editor.deinit();
+        editor.on_will_change_model.setDeliveryQueue(&editor.event_delivery_queue);
+        editor.on_did_change_model.setDeliveryQueue(&editor.event_delivery_queue);
+        editor.on_did_change_cursor_position.setDeliveryQueue(&editor.event_delivery_queue);
+        editor.on_did_change_cursor_selection.setDeliveryQueue(&editor.event_delivery_queue);
+        editor.on_did_change_model_language.setDeliveryQueue(&editor.event_delivery_queue);
+        editor.on_did_change_model_content.setDeliveryQueue(&editor.event_delivery_queue);
+        editor.on_did_change_model_options.setDeliveryQueue(&editor.event_delivery_queue);
+        editor.on_did_change_model_decorations.setDeliveryQueue(&editor.event_delivery_queue);
         if (install) |callback| try callback(editor);
         editor.contributions.initialize();
         return editor;
@@ -1179,6 +1198,8 @@ pub const Editor = struct {
         errdefer model.removeDidChangeLanguageListener(self.language_listener_id);
         self.content_listener_id = try model.onDidChangeContentWithContextId(self, contentChangedCallback);
         errdefer model.removeDidChangeContentListener(self.content_listener_id);
+        self.options_listener_id = try model.listenDidChangeOptions(self, optionsChangedCallback);
+        errdefer model.removeDidChangeOptionsListener(self.options_listener_id);
         self.decorations_listener_id = try model.onDidChangeDecorationsWithContextId(self, decorationChangedCallback);
         errdefer model.removeDidChangeDecorationsListener(self.decorations_listener_id);
         self.injected_text_listener_id = try model.listenDidChangeInjectedText(self, injectedTextChangedCallback);
@@ -1810,6 +1831,8 @@ pub const Editor = struct {
         self.on_did_change_selection_diagnostics.deinit();
         self.on_did_change_model_language.deinit();
         self.on_did_change_model_content.deinit();
+        self.on_did_change_model_options.deinit();
+        self.on_did_change_model_decorations.deinit();
         self.on_did_change_view_focus.deinit();
         self.on_did_type.deinit();
         self.on_did_attempt_read_only_edit.deinit();
@@ -1854,6 +1877,7 @@ pub const Editor = struct {
         // this view while a split copy stays open.
         self.model.removeDidChangeLanguageListener(self.language_listener_id);
         self.model.removeDidChangeContentListener(self.content_listener_id);
+        self.model.removeDidChangeOptionsListener(self.options_listener_id);
         self.model.removeDidChangeDecorationsListener(self.decorations_listener_id);
         self.model.removeDidChangeInjectedTextListener(self.injected_text_listener_id);
         if (self.viewport_start) |*viewport_start| {
@@ -1929,17 +1953,29 @@ pub const Editor = struct {
 
     fn languageChangedCallback(e: ModelLanguageChangedEvent, editor: *Editor) !void {
         editor.refreshCursorOptions();
-        try editor.on_did_change_model_language.fire(e);
+        editor.view_event_dispatcher.emitOutgoingEvent(.{ .ModelLanguageChanged = .{ .event = e } });
+    }
+
+    fn optionsChangedCallback(event: ModelOptionsChangedEvent, editor: *Editor) anyerror!void {
+        if (try editor.view_lines.setTabSize(editor.model.getOptions().tabSize)) {
+            editor.emitViewEvent(.{ .ViewFlushed = .{} });
+            editor.emitViewEvent(.{ .ViewLineMappingChanged = .{} });
+            editor.emitViewEvent(.{ .ViewDecorationsChanged = view_events.ViewDecorationsChangedEvent.init(null) });
+            try editor.resetCursorViewState();
+            editor.view_layout.onFlushed(editor.view_lines.getViewLineCount());
+        }
+        editor.refreshCursorOptions();
+        editor.view_event_dispatcher.emitOutgoingEvent(.{ .ModelOptionsChanged = .{ .event = event } });
     }
 
     fn contentChangedCallback(event: InternalModelContentChangeEvent, editor: *Editor) anyerror!void {
-        editor.onModelContentChanged(event);
-        try editor.on_did_change_model_content.fire(event);
+        try editor.onModelContentChanged(event);
     }
 
     fn decorationChangedCallback(event: @import("../../../common/textModelEvents.zig").ModelDecorationsChangedEvent, editor: *Editor) anyerror!void {
         editor.decoration_generation +%= 1;
         editor.emitViewEvent(.{ .ViewDecorationsChanged = view_events.ViewDecorationsChangedEvent.init(event) });
+        editor.view_event_dispatcher.emitOutgoingEvent(.{ .ModelDecorationsChanged = .{ .event = event } });
     }
 
     /// ViewModelImpl.onDidChangeContentOrInjectedText: only view projections
@@ -1994,44 +2030,65 @@ pub const Editor = struct {
         self.emitViewEvent(.{ .ViewTokensChanged = .{ .ranges = &token_ranges } });
     }
 
-    fn onModelContentChanged(self: *Editor, event: InternalModelContentChangeEvent) void {
-        self.range_flash.cancel();
-        if (event.rawContentChangedEvent.isUndoing or event.rawContentChangedEvent.isRedoing) {
-            if (event.rawContentChangedEvent.resultingSelection) |selections| {
-                const count = @min(selections.len, self.pending_selection.len);
-                for (selections[0..count], 0..) |selection, i| self.pending_selection[i] = selection;
-                self.pending_selection_count = count;
+    fn onModelContentChanged(self: *Editor, event: InternalModelContentChangeEvent) anyerror!void {
+        // ViewModelImpl.onDidChangeContentOrInjectedText: update the view
+        // projection before any outgoing model event is delivered.
+        {
+            const collector = self.view_event_dispatcher.beginEmitViewEvents();
+            _ = collector;
+            defer self.view_event_dispatcher.endEmitViewEvents();
+
+            self.range_flash.cancel();
+            if (event.rawContentChangedEvent.isUndoing or event.rawContentChangedEvent.isRedoing) {
+                if (event.rawContentChangedEvent.resultingSelection) |selections| {
+                    const count = @min(selections.len, self.pending_selection.len);
+                    for (selections[0..count], 0..) |selection, i| self.pending_selection[i] = selection;
+                    self.pending_selection_count = count;
+                }
             }
-        }
-        if (event.contentChangedEvent.changes.items.len > 0) {
-            for (self.last_content_changes.items) |old| self.allocator.free(old.text);
-            self.last_content_changes.clearRetainingCapacity();
-            for (event.contentChangedEvent.changes.items) |change| {
-                const text = self.allocator.dupe(u8, change.text.items) catch continue;
-                self.last_content_changes.append(.{ .range = change.range, .text = text }) catch {
-                    self.allocator.free(text);
-                };
+            if (event.contentChangedEvent.changes.items.len > 0) {
+                for (self.last_content_changes.items) |old| self.allocator.free(old.text);
+                self.last_content_changes.clearRetainingCapacity();
+                for (event.contentChangedEvent.changes.items) |change| {
+                    const text = self.allocator.dupe(u8, change.text.items) catch continue;
+                    self.last_content_changes.append(.{ .range = change.range, .text = text }) catch {
+                        self.allocator.free(text);
+                    };
+                }
             }
+            // Apply the change to the wrapping model incrementally. Upstream's
+            // ViewModelLines does this on every content event; the terminal
+            // editor previously bypassed it with a full rebuild in afterEdit.
+            self.view_lines.applyRawChanges(&event.rawContentChangedEvent) catch {
+                self.tokens_need_refresh = true;
+                self.view_lines.rebuildAll() catch return;
+            };
+            self.refreshDirtyState();
+            self.emitModelContentChangedEvents();
         }
-        // Apply the change to the wrapping model incrementally. Upstream's
-        // ViewModelLines does this on every content event; the terminal
-        // editor previously bypassed it with a full rebuild in afterEdit.
-        self.view_lines.applyRawChanges(&event.rawContentChangedEvent) catch {
-            self.tokens_need_refresh = true;
-            self.view_lines.rebuildAll() catch return;
-        };
-        self.refreshDirtyState();
-        self.emitModelContentChangedEvents();
-        self.recoverCursorFromModel(event);
-        self.onViewportStartContentChanged();
-        for (self.working_copy_content_listeners.items) |listener| listener.callback(listener.context);
+
+        // ViewModelImpl.emitContentChangeEvent: the public model content event
+        // is queued before the cursor recovery event so listeners observe the
+        // restored selection and receive content changes before selection
+        // changes.
+        {
+            const collector = self.view_event_dispatcher.beginEmitViewEvents();
+            _ = collector;
+            defer self.view_event_dispatcher.endEmitViewEvents();
+
+            const content_copy = try event.contentChangedEvent.clone(self.allocator);
+            self.view_event_dispatcher.emitOutgoingEvent(.{ .ModelContentChanged = .{ .event = content_copy } });
+            self.recoverCursorFromModel(event);
+            self.onViewportStartContentChanged();
+            for (self.working_copy_content_listeners.items) |listener| listener.callback(listener.context);
+        }
     }
 
     /// Port of `CursorsController.onModelContentChanged`: recover the
     /// selection from markers for edits that did not originate in this editor.
     /// An initiating command publishes its computed cursor state instead.
     fn recoverCursorFromModel(self: *Editor, event: InternalModelContentChangeEvent) void {
-        if (!self.cursor_tracking or self.cursor_is_handling) return;
+        if (self.cursor_is_handling) return;
         const raw_change = event.rawContentChangedEvent;
         if (raw_change.isUndoing or raw_change.isRedoing) {
             // Async workspace preparation may deliver the undo result after
@@ -2057,6 +2114,7 @@ pub const Editor = struct {
             self.updateSelections(&[_]Selection{Selection.init(1, 1, 1, 1)}) catch {};
             return;
         }
+        if (!self.cursor_tracking) return;
         const tracked = self.cursorsRef().readSelectionFromMarkers(self.allocator) catch return;
         defer self.allocator.free(tracked);
         self.updateSelections(tracked) catch {};
@@ -2626,6 +2684,11 @@ pub const Editor = struct {
         switch (event) {
             .ViewZonesChanged => try editor.on_did_change_view_zones.fire({}),
             .ContentSizeChanged => |change| try editor.on_did_content_size_change.fire(change),
+            .CursorStateChanged => |change| try editor.fireCursorStateChangedFromOutgoing(change),
+            .ModelDecorationsChanged => |change| try editor.on_did_change_model_decorations.fire(change.event),
+            .ModelLanguageChanged => |change| try editor.on_did_change_model_language.fire(change.event),
+            .ModelContentChanged => |change| try editor.on_did_change_model_content.fire(change.event),
+            .ModelOptionsChanged => |change| try editor.on_did_change_model_options.fire(change.event),
             else => {},
         }
     }
@@ -4001,6 +4064,8 @@ pub const Editor = struct {
 
     fn executeReplaceCommandsFor(self: *Editor, before_selections: []const Selection, commands: []const ?cursorCommon.ReplaceCommand) !void {
         if (commands.len == 0) return;
+        _ = self.view_event_dispatcher.beginEmitViewEvents();
+        defer self.view_event_dispatcher.endEmitViewEvents();
 
         var operations = ArrayList(IdentifiedSingleEditOperation).init(self.allocator);
         defer operations.deinit();
@@ -4079,6 +4144,8 @@ pub const Editor = struct {
     }
 
     fn executeTypeResultFor(self: *Editor, result: EditOperationResult, before_selections: []const Selection) !void {
+        _ = self.view_event_dispatcher.beginEmitViewEvents();
+        defer self.view_event_dispatcher.endEmitViewEvents();
         const model = self.model;
         if (result.shouldPushStackElementBefore) self.pushUndoStop();
         try self.executeReplaceCommandsFor(before_selections, result.commands);
@@ -4465,6 +4532,8 @@ pub const Editor = struct {
     }
 
     pub fn applyEditOperations(self: *Editor, operations: []const ISingleEditOperation) !void {
+        _ = self.view_event_dispatcher.beginEmitViewEvents();
+        defer self.view_event_dispatcher.endEmitViewEvents();
         const before = try self.getSelectionsCopy();
         defer self.allocator.free(before);
 
@@ -4732,17 +4801,8 @@ pub const Editor = struct {
         // not a model move. Content-only changes arrive on the separate
         // model-content event.
         const public_changed = !force and model_changed and model.len > 0;
-        const position: ?Position = if (public_changed) model[0].getPosition() else null;
-        const secondary = if (public_changed and self.on_did_change_cursor_position.hasListeners()) self.allocator.alloc(Position, model.len - 1) catch null else null;
-        defer if (secondary) |values| self.allocator.free(values);
-        if (secondary) |values| {
-            for (model[1..], values) |selection, *value| value.* = selection.getPosition();
-        }
-        const selection_copy = if (public_changed and self.on_did_change_cursor_selection.hasListeners()) self.allocator.dupe(Selection, model) catch null else null;
-        defer if (selection_copy) |values| self.allocator.free(values);
         const old_model = self.cursor_event_model_selections;
         const old_version = self.cursor_event_model_version;
-        defer if (old_model.len > 0) self.allocator.free(old_model);
         if (self.cursor_event_view_selections.len > 0) self.allocator.free(self.cursor_event_view_selections);
         self.cursor_event_view_selections = view;
         self.cursor_event_model_selections = model;
@@ -4753,21 +4813,56 @@ pub const Editor = struct {
             .reason = reason,
             .source = selection_source,
         } });
-        if (position) |primary| self.on_did_change_cursor_position.fire(.{
-            .position = primary,
-            .secondaryPositions = secondary orelse &.{},
-            .reason = reason,
-            .source = event_source,
-        }) catch {};
-        if (selection_copy) |selections| self.on_did_change_cursor_selection.fire(.{
-            .selection = selections[0],
-            .secondarySelections = selections[1..],
-            .modelVersionId = model_version,
-            .oldSelections = if (old_model.len == 0) null else old_model,
-            .oldModelVersionId = old_version,
-            .reason = reason,
-            .source = event_source,
-        }) catch {};
+        const has_public_listeners = self.on_did_change_cursor_position.hasListeners() or
+            self.on_did_change_cursor_selection.hasListeners();
+        if (public_changed and has_public_listeners) {
+            const selections = self.allocator.dupe(Selection, model) catch {
+                if (old_model.len > 0) self.allocator.free(old_model);
+                return;
+            };
+            self.view_event_dispatcher.emitOutgoingEvent(.{ .CursorStateChanged = .{
+                .old_selections = if (old_model.len == 0) null else old_model,
+                .selections = selections,
+                .old_model_version_id = @intCast(old_version),
+                .model_version_id = @intCast(model_version),
+                .source = event_source,
+                .reason = reason,
+                .reached_max_cursor_count = false,
+            } });
+        } else if (old_model.len > 0) {
+            self.allocator.free(old_model);
+        }
+    }
+
+    fn fireCursorStateChangedFromOutgoing(self: *Editor, event: CursorStateChangedEvent) anyerror!void {
+        if (event.selections.len == 0) return;
+        if (self.on_did_change_cursor_position.hasListeners()) {
+            const secondary = if (event.selections.len > 1)
+                try self.allocator.alloc(Position, event.selections.len - 1)
+            else
+                null;
+            defer if (secondary) |values| self.allocator.free(values);
+            if (secondary) |values| {
+                for (event.selections[1..], values) |selection, *value| value.* = selection.getPosition();
+            }
+            try self.on_did_change_cursor_position.fire(.{
+                .position = event.selections[0].getPosition(),
+                .secondaryPositions = secondary orelse &.{},
+                .reason = event.reason,
+                .source = event.source,
+            });
+        }
+        if (self.on_did_change_cursor_selection.hasListeners()) {
+            try self.on_did_change_cursor_selection.fire(.{
+                .selection = event.selections[0],
+                .secondarySelections = event.selections[1..],
+                .modelVersionId = @intCast(event.model_version_id),
+                .oldSelections = event.old_selections,
+                .oldModelVersionId = @intCast(event.old_model_version_id),
+                .reason = event.reason,
+                .source = event.source,
+            });
+        }
     }
 
     pub fn getModelSelections(self: *Editor) ![]Selection {
@@ -4840,6 +4935,8 @@ pub const Editor = struct {
     }
 
     pub fn applyCommandResult(self: *Editor, after: ?[]Selection) !void {
+        _ = self.view_event_dispatcher.beginEmitViewEvents();
+        defer self.view_event_dispatcher.endEmitViewEvents();
         const selections = after orelse return;
         defer self.allocator.free(selections);
 
@@ -4864,6 +4961,8 @@ pub const Editor = struct {
     }
 
     pub fn executeCommands(self: *Editor, commands: []const ?ICommand) !void {
+        _ = self.view_event_dispatcher.beginEmitViewEvents();
+        defer self.view_event_dispatcher.endEmitViewEvents();
         const before = try self.getSelectionsCopy();
         defer self.allocator.free(before);
 
@@ -5011,6 +5110,8 @@ pub const Editor = struct {
     /// multi-cursor inserts.
     pub fn applyTextEdits(self: *Editor, edits: []const TextEdit, cursors: []const Position) !void {
         if (self.read_only) return self.readOnlyEdit();
+        _ = self.view_event_dispatcher.beginEmitViewEvents();
+        defer self.view_event_dispatcher.endEmitViewEvents();
         if (edits.len > 0) {
             try self.pushTextEdits(edits, .{});
         }

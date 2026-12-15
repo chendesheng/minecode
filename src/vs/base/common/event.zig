@@ -22,6 +22,24 @@ const RawListener = struct {
     context: ?*anyopaque,
 };
 
+/// Shared delivery state for an `Emitter` group. Mirrors upstream
+/// `EventDeliveryQueuePrivate`: when an emitter with multiple listeners is
+/// firing, nested fires first finish the current event's remaining listeners.
+/// The queued payload is borrowed from the active `fire` call stack.
+pub const DeliveryQueue = struct {
+    current: ?*RawEmitter = null,
+    value: ?*const anyopaque = null,
+    index: usize = 0,
+    end: usize = 0,
+
+    pub fn reset(queue: *DeliveryQueue) void {
+        queue.current = null;
+        queue.value = null;
+        queue.index = 0;
+        queue.end = 0;
+    }
+};
+
 /// Type-erased listener storage shared by every `Emitter(T)`.
 ///
 /// `Emitter(T)` stores its listeners here instead of in a `Managed(?Listener)`
@@ -30,6 +48,7 @@ const RawListener = struct {
 /// payload type. `Emitter(T)` only adds the small typed trampoline.
 const RawEmitter = struct {
     listeners: std.array_list.Managed(?RawListener),
+    queue: ?*DeliveryQueue = null,
 
     fn init(allocator: Allocator) RawEmitter {
         return .{ .listeners = std.array_list.Managed(?RawListener).init(allocator) };
@@ -78,6 +97,24 @@ const RawEmitter = struct {
     }
 };
 
+fn drainDeliveryQueue(queue: *DeliveryQueue) anyerror!void {
+    while (queue.current) |raw| {
+        if (queue.index >= queue.end) {
+            queue.reset();
+            return;
+        }
+        const index = queue.index;
+        queue.index += 1;
+        if (index >= raw.listeners.items.len) continue;
+        if (raw.listeners.items[index]) |listener| {
+            listener.call(queue.value.?, listener.context) catch |err| {
+                queue.reset();
+                return err;
+            };
+        }
+    }
+}
+
 pub fn Emitter(comptime T: type) type {
     return struct {
         const Self = @This();
@@ -91,11 +128,32 @@ pub fn Emitter(comptime T: type) type {
         }
 
         pub fn deinit(self: *Self) void {
+            if (self.raw.queue) |queue| {
+                if (queue.current == &self.raw) queue.reset();
+            }
             self.raw.deinit();
         }
 
         pub fn fire(self: *Self, payload: T) anyerror!void {
+            if (self.raw.queue) |queue| {
+                if (queue.current != null) try drainDeliveryQueue(queue);
+                if (self.raw.listeners.items.len > 1) {
+                    queue.current = &self.raw;
+                    queue.value = @ptrCast(&payload);
+                    queue.index = 0;
+                    queue.end = self.raw.listeners.items.len;
+                    try drainDeliveryQueue(queue);
+                    return;
+                }
+            }
             try self.raw.deliver(@ptrCast(&payload));
+        }
+
+        /// Uses `queue` for re-entrant ordered delivery. Upstream
+        /// `CodeEditorWidget` puts all of its public emitters on one delivery
+        /// queue so model events and their consumers keep a single order.
+        pub fn setDeliveryQueue(self: *Self, queue: *DeliveryQueue) void {
+            self.raw.queue = queue;
         }
 
         pub fn listenerCount(self: *const Self) usize {
@@ -476,4 +534,46 @@ test "Emitter: registering listeners during delivery does not invalidate the cur
     try emitter.fire({});
     try std.testing.expectEqual(@as(usize, 2), state.old_calls);
     try std.testing.expectEqual(@as(usize, 32), state.new_calls);
+}
+
+test "Emitter: a shared delivery queue finishes current listeners before nested events" {
+    const State = struct {
+        a: *Emitter(void),
+        b: *Emitter(void),
+        calls: [8]u8 = undefined,
+        count: usize = 0,
+
+        fn record(self: *@This(), value: u8) void {
+            self.calls[self.count] = value;
+            self.count += 1;
+        }
+        fn a1(_: void, state: *@This()) !void {
+            state.record('1');
+            try state.b.fire({});
+        }
+        fn a2(_: void, state: *@This()) !void {
+            state.record('2');
+        }
+        fn b1(_: void, state: *@This()) !void {
+            state.record('3');
+        }
+        fn b2(_: void, state: *@This()) !void {
+            state.record('4');
+        }
+    };
+    var a = Emitter(void).init(std.testing.allocator);
+    defer a.deinit();
+    var b = Emitter(void).init(std.testing.allocator);
+    defer b.deinit();
+    var queue: DeliveryQueue = .{};
+    a.setDeliveryQueue(&queue);
+    b.setDeliveryQueue(&queue);
+    var state: State = .{ .a = &a, .b = &b };
+    _ = try a.listen(&state, State.a1);
+    _ = try a.listen(&state, State.a2);
+    _ = try b.listen(&state, State.b1);
+    _ = try b.listen(&state, State.b2);
+
+    try a.fire({});
+    try std.testing.expectEqualStrings("1234", state.calls[0..state.count]);
 }
