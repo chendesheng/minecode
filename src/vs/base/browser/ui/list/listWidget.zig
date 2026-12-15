@@ -34,6 +34,15 @@ pub const ListWidget = struct {
         return .{ .view = ListView.init(allocator, delegate) };
     }
 
+    /// Port of the options branch of `new List(..., options)`.
+    pub fn initWithOptions(
+        allocator: std.mem.Allocator,
+        delegate: VirtualDelegate,
+        options: list_view_mod.Options,
+    ) !ListWidget {
+        return .{ .view = try ListView.initWithOptions(allocator, delegate, options) };
+    }
+
     pub fn deinit(self: *ListWidget) void {
         self.view.deinit();
     }

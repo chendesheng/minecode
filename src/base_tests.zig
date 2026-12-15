@@ -81,6 +81,7 @@ comptime {
     _ = @import("./vs/base/test/browser/ui/list/listView.test.zig");
     _ = @import("./vs/base/test/browser/ui/list/listWidget.test.zig");
     _ = @import("./vs/base/test/browser/ui/list/listPaging.test.zig");
+    _ = @import("./vs/base/test/browser/ui/table/tableWidget.test.zig");
     _ = @import("./vs/base/test/browser/ui/tree/indexTreeModel.test.zig");
     _ = @import("./vs/base/test/browser/ui/tree/objectTreeModel.test.zig");
     _ = @import("./vs/base/test/browser/ui/tree/abstractTree.test.zig");

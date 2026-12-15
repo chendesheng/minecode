@@ -1,7 +1,9 @@
 // Tests of the port of ListService in src/vs/platform/list/browser/listService.ts.
 const std = @import("std");
+const ui = @import("ui");
 const mod = @import("../../browser/listService.zig");
 const contextkey = @import("../../../contextkey/common/contextkey.zig");
+const table_mod = @import("../../../../base/browser/ui/table/tableWidget.zig");
 
 const NoopList = struct {
     selected: bool = false,
@@ -259,4 +261,137 @@ test "WorkbenchList exposes scroll boundary and find support from the focused li
     at.set(.{ .string = "none" });
     try std.testing.expect(!keys.contextMatchesRules(&mod.scroll_at_top_context_key));
     try std.testing.expect(!keys.contextMatchesRules(&mod.scroll_at_bottom_context_key));
+}
+
+var workbench_table_project_context: u8 = 0;
+var workbench_table_template_context: u8 = 0;
+var workbench_table_template_stub: u8 = 0;
+var workbench_table_delegate_context: u8 = 0;
+
+fn workbenchTableProject(_: *anyopaque, row: table_mod.Element) table_mod.Element {
+    return row;
+}
+
+fn workbenchTableHeight(_: *anyopaque, _: table_mod.Element) f64 {
+    return 1;
+}
+
+fn workbenchTableCellTemplate(_: *anyopaque, _: *ui.Node) anyerror!*anyopaque {
+    return @ptrCast(&workbench_table_template_stub);
+}
+
+fn workbenchTableCellElement(
+    _: *anyopaque,
+    _: table_mod.Element,
+    _: usize,
+    _: *anyopaque,
+    _: ui.RowDetails,
+) anyerror!void {}
+
+fn workbenchTableColumn() table_mod.TableColumn {
+    return .{
+        .label = "Row",
+        .template_id = 7,
+        .project_context = @ptrCast(&workbench_table_project_context),
+        .project = workbenchTableProject,
+        .minimum_width = 1,
+        .weight = 1,
+    };
+}
+
+test "WorkbenchTable registers focus, selection and navigation with ListService" {
+    const allocator = std.testing.allocator;
+    var service = mod.ListService.init(allocator);
+    defer service.deinit();
+
+    var table: *mod.WorkbenchTable = undefined;
+    {
+        const columns = [_]table_mod.TableColumn{workbenchTableColumn()};
+        const renderers = [_]table_mod.TableRenderer{.{
+            .context = @ptrCast(&workbench_table_template_context),
+            .template_id = 7,
+            .render_template = workbenchTableCellTemplate,
+            .render_element = workbenchTableCellElement,
+        }};
+        table = try mod.WorkbenchTable.init(
+            allocator,
+            .{
+                .context = @ptrCast(&workbench_table_delegate_context),
+                .get_height = workbenchTableHeight,
+                .header_row_height = 1,
+            },
+            &columns,
+            &renderers,
+            .{},
+        );
+        defer table.deinit();
+
+        var rows = [_]u8{ 1, 2, 3 };
+        const elements = [_]table_mod.Element{
+            @ptrCast(&rows[0]),
+            @ptrCast(&rows[1]),
+            @ptrCast(&rows[2]),
+        };
+        try table.table.splice(0, 0, &elements);
+        try table.attachList(&service);
+
+        var selection_changes: usize = 0;
+        const Counter = struct {
+            fn changed(_: void, count: *usize) !void {
+                count.* += 1;
+            }
+        };
+        const listener = try service.on_did_change_selection.listen(&selection_changes, Counter.changed);
+        defer service.on_did_change_selection.unlisten(listener);
+
+        table.domFocus();
+        try std.testing.expect(service.lastFocusedList().?.focus == &table.focus);
+        try std.testing.expect(service.hasSelectionOrFocus());
+        try std.testing.expect(service.supportsMultiselect());
+        try std.testing.expect(!service.selectionNavigation());
+
+        table.table.setSelection(&.{ 0, 2 });
+        try std.testing.expectEqual(@as(usize, 1), selection_changes);
+        try std.testing.expectEqual(@as(usize, 2), service.selectionCount());
+        try std.testing.expect(service.hasDoubleSelection());
+        try std.testing.expect(service.hasMultiSelection());
+
+        var widget = table.workbenchWidget();
+        try widget.run(widget.context, .focus_next);
+        try std.testing.expectEqualSlices(usize, &.{1}, table.table.getSelection());
+
+        try table.updateOptions(.{ .multiple_selection_support = false });
+        try std.testing.expect(!service.supportsMultiselect());
+        try std.testing.expect(!table.table.list.multiple_selection_support);
+    }
+    try std.testing.expect(service.lastFocusedList() == null);
+}
+
+test "WorkbenchTable selection navigation option is exposed at registration" {
+    const allocator = std.testing.allocator;
+    var service = mod.ListService.init(allocator);
+    defer service.deinit();
+    const columns = [_]table_mod.TableColumn{workbenchTableColumn()};
+    const renderers = [_]table_mod.TableRenderer{.{
+        .context = @ptrCast(&workbench_table_template_context),
+        .template_id = 7,
+        .render_template = workbenchTableCellTemplate,
+        .render_element = workbenchTableCellElement,
+    }};
+    var table = try mod.WorkbenchTable.init(
+        allocator,
+        .{
+            .context = @ptrCast(&workbench_table_delegate_context),
+            .get_height = workbenchTableHeight,
+            .header_row_height = 1,
+        },
+        &columns,
+        &renderers,
+        .{ .selection_navigation = true, .table = .{ .multiple_selection_support = false } },
+    );
+    defer table.deinit();
+    try table.attachList(&service);
+    table.domFocus();
+    try std.testing.expect(service.selectionNavigation());
+    try std.testing.expect(!service.supportsMultiselect());
 }

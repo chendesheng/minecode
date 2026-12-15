@@ -4,6 +4,7 @@
 const std = @import("std");
 const ui = @import("ui");
 const Emitter = @import("../../../base/common/event.zig").Emitter;
+const table_mod = @import("../../../base/browser/ui/table/tableWidget.zig");
 const contextkey = @import("../../contextkey/common/contextkey.zig");
 const instantiation = @import("../../instantiation/common/instantiation.zig");
 
@@ -339,5 +340,137 @@ pub const ListService = struct {
         entry.widget.focus.on_did_change_scroll.unlisten(entry.scroll_listener);
         entry.widget.focus.on_did_dispose.unlisten(entry.dispose_listener);
         self.allocator.destroy(entry);
+    }
+};
+
+/// Portable slice of `WorkbenchTable<TRow>`.
+///
+/// The workbench-owned context key service, configuration listeners,
+/// resource navigator/open events, scoped styles and instantiation-service
+/// option normalization are not part of the current portable list service.
+/// What is kept is the table owner wrapping a `Table`, list-focus tracking,
+/// ListService registration, scroll/selection notifications and the
+/// `multipleSelectionSupport` option update.
+pub const WorkbenchTableOptions = struct {
+    table: table_mod.Options = .{},
+    selection_navigation: bool = false,
+};
+
+pub const WorkbenchTable = struct {
+    allocator: std.mem.Allocator,
+    table: *table_mod.Table,
+    focus: ListFocus,
+    selection_navigation: bool = false,
+    multiple_selection_support: bool = true,
+    service: ?*ListService = null,
+
+    pub fn init(
+        allocator: std.mem.Allocator,
+        delegate: table_mod.TableVirtualDelegate,
+        columns: []const table_mod.TableColumn,
+        renderers: []const table_mod.TableRenderer,
+        options: WorkbenchTableOptions,
+    ) !*WorkbenchTable {
+        const self = try allocator.create(WorkbenchTable);
+        errdefer allocator.destroy(self);
+        self.* = .{
+            .allocator = allocator,
+            .table = undefined,
+            .focus = ListFocus.init(allocator),
+            .selection_navigation = options.selection_navigation,
+            .multiple_selection_support = options.table.multiple_selection_support,
+        };
+        errdefer self.focus.deinit();
+        self.table = try table_mod.Table.initWithOptions(
+            allocator,
+            delegate,
+            columns,
+            renderers,
+            options.table,
+        );
+        errdefer self.table.deinit();
+
+        self.table.list.selection_context = self;
+        self.table.list.on_selection = onSelection;
+        self.table.list.view.setScrollObserver(.{ .context = self, .callback = onScroll });
+        return self;
+    }
+
+    pub fn deinit(self: *WorkbenchTable) void {
+        self.focus.deinit();
+        self.table.deinit();
+        self.allocator.destroy(self);
+    }
+
+    fn onSelection(context: ?*anyopaque, _: ?usize) void {
+        const self: *WorkbenchTable = @ptrCast(@alignCast(context orelse return));
+        self.focus.notifySelectionChanged();
+    }
+
+    fn onScroll(context: *anyopaque) void {
+        const self: *WorkbenchTable = @ptrCast(@alignCast(context));
+        self.focus.notifyScrollChanged();
+    }
+
+    fn runNavigation(context: *anyopaque, operation: Navigation) anyerror!void {
+        const self: *WorkbenchTable = @ptrCast(@alignCast(context));
+        var event = ui.KeyEvent{ .key = operation.key() };
+        _ = self.table.handleKey(&event);
+    }
+
+    fn selectionCount(context: *anyopaque) usize {
+        const self: *WorkbenchTable = @ptrCast(@alignCast(context));
+        return self.table.getSelection().len;
+    }
+
+    fn scrollBoundary(context: *anyopaque) ListScrollBoundary {
+        const self: *WorkbenchTable = @ptrCast(@alignCast(context));
+        return scrollBoundaryFor(
+            self.table.scrollTop(),
+            self.table.scrollHeight(),
+            self.table.renderHeight(),
+        );
+    }
+
+    pub fn workbenchWidget(self: *WorkbenchTable) WorkbenchListWidget {
+        return .{
+            .context = self,
+            .focus = &self.focus,
+            .run = runNavigation,
+            .selection_count = selectionCount,
+            .multiple_selection_support = self.multiple_selection_support,
+            .selection_navigation = self.selection_navigation,
+            .scroll_boundary = scrollBoundary,
+        };
+    }
+
+    /// Registers this table with the workbench list service, like the
+    /// constructor body of upstream `WorkbenchTable`.
+    pub fn attachList(self: *WorkbenchTable, service: *ListService) !void {
+        if (self.service != null) return;
+        try service.register(self.workbenchWidget());
+        self.service = service;
+    }
+
+    pub fn domFocus(self: *WorkbenchTable) void {
+        self.table.domFocus();
+        self.focus.setFocused(true);
+    }
+
+    pub fn setDomFocus(self: *WorkbenchTable, focused: bool) void {
+        self.table.setDomFocus(focused);
+        self.focus.setFocused(focused);
+    }
+
+    pub fn updateOptions(self: *WorkbenchTable, options: table_mod.OptionsUpdate) !void {
+        try self.table.updateOptions(options);
+        if (options.multiple_selection_support) |value| {
+            self.multiple_selection_support = value;
+            if (self.service) |service| {
+                for (service.lists.items) |entry| {
+                    if (entry.widget.focus == &self.focus) entry.widget.multiple_selection_support = value;
+                }
+            }
+        }
     }
 };
