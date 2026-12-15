@@ -3396,7 +3396,7 @@ pub const TerminalWorkbench = struct {
         return null;
     }
 
-    fn clearProblemsQuickFixState(self: *TerminalWorkbench) void {
+    pub fn clearProblemsQuickFixState(self: *TerminalWorkbench) void {
         if (self.problems_view) |*view| {
             var iterator = view.view_model.states.valueIterator();
             while (iterator.next()) |state| {
