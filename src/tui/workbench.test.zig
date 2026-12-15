@@ -7832,6 +7832,70 @@ test "Workbench: Vim list keys navigate the breadcrumb picker" {
     if (wb.lists.lastFocusedList()) |list| try std.testing.expect(!list.focus.focused);
 }
 
+test "Workbench: breadcrumb picker highlights tree find matches" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, io, &tmp, "src/alpha.ts", "alpha");
+    defer allocator.free(path);
+    const alphabet = try seedFile(allocator, io, &tmp, "src/alphabet.ts", "alphabet");
+    defer allocator.free(alphabet);
+    const beta = try seedFile(allocator, io, &tmp, "src/beta.ts", "beta");
+    defer allocator.free(beta);
+
+    const window = try TestWindow.init(allocator, io, &.{path}, 90, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.commands.execute("breadcrumbs.focusAndSelect");
+    try std.testing.expect(wb.breadcrumbs.pickerVisible());
+    const picker = wb.breadcrumbs.picker.?.file.?;
+    const view = picker.tree.tree.view;
+    try view.setFindPattern("alpha");
+    try std.testing.expectEqual(@as(usize, 2), view.find_match_count);
+    try std.testing.expectEqual(@as(usize, 2), view.widget.view.find_matches.len);
+    try std.testing.expect(view.widget.view.find_current != null);
+    picker.dom.dirty = true;
+
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try renderFrame(wb, &out.writer);
+    const layer = picker.dom.node orelse return error.TestUnexpectedResult;
+
+    const RowLookup = struct {
+        fn find(node: *ui.Node, index: usize) ?*ui.Node {
+            if (node.getAttribute("data-index")) |value| {
+                if (std.fmt.parseInt(usize, value, 10) catch null) |parsed| {
+                    if (parsed == index) return node;
+                }
+            }
+            var child = node.firstChild();
+            while (child) |current| : (child = current.nextSibling()) {
+                if (find(current, index)) |found| return found;
+            }
+            return null;
+        }
+    };
+
+    const current_index = view.widget.view.find_current.?;
+    const other_index = for (view.widget.view.find_matches) |index| {
+        if (index != current_index) break index;
+    } else return error.TestUnexpectedResult;
+    var regular_index: usize = 0;
+    while (regular_index < picker.count()) : (regular_index += 1) {
+        if (std.mem.indexOfScalar(usize, view.widget.view.find_matches, regular_index) == null) break;
+    }
+    try std.testing.expect(regular_index < picker.count());
+    const current_row = RowLookup.find(layer, current_index) orelse return error.TestUnexpectedResult;
+    const other_row = RowLookup.find(layer, other_index) orelse return error.TestUnexpectedResult;
+    const regular_row = RowLookup.find(layer, regular_index) orelse return error.TestUnexpectedResult;
+    const regular_bg = regular_row.style().background orelse return error.TestUnexpectedResult;
+    try std.testing.expect(current_row.style().background != null);
+    try std.testing.expect(!current_row.style().background.?.eql(regular_bg));
+    try std.testing.expect(other_row.style().background != null);
+    try std.testing.expect(!other_row.style().background.?.eql(regular_bg));
+}
+
 test "Workbench: breadcrumb symbols come from a registered outline provider" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

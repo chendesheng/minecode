@@ -316,6 +316,8 @@ const RowState = struct {
     selected: bool = false,
     hovered: bool = false,
     render_indent_guides: bool = false,
+    find_match: bool = false,
+    find_current: bool = false,
 };
 
 const RowColors = struct {
@@ -526,6 +528,8 @@ pub const FilePicker = struct {
                 .selected = view.selected != null and view.selected.? == index,
                 .hovered = view.hovered != null and view.hovered.? == index,
                 .render_indent_guides = guides,
+                .find_match = std.mem.indexOfScalar(usize, view.find_matches, index) != null,
+                .find_current = view.find_current != null and view.find_current.? == index,
             });
         }
     }
@@ -541,7 +545,10 @@ pub const FilePicker = struct {
         state: RowState,
     ) !void {
         const item = node.element orelse return;
-        const colors = rowColors(self.theme, state.selected, state.hovered);
+        var colors = rowColors(self.theme, state.selected, state.hovered);
+        if (state.find_match) {
+            colors.bg = themeColor(self.theme, if (state.find_current) "editor.findMatchBackground" else "editor.findMatchHighlightBackground", .{ 63, 56, 24 });
+        }
         const row = try doc.createElement(.div);
         try dom_list.setRowIndex(row, index);
         try row.setStyle(.{
@@ -839,6 +846,8 @@ pub const OutlinePicker = struct {
                 .selected = view.selected != null and view.selected.? == index,
                 .hovered = view.hovered != null and view.hovered.? == index,
                 .render_indent_guides = guides,
+                .find_match = std.mem.indexOfScalar(usize, view.find_matches, index) != null,
+                .find_current = view.find_current != null and view.find_current.? == index,
             });
         }
     }
@@ -854,7 +863,10 @@ pub const OutlinePicker = struct {
         state: RowState,
     ) !void {
         const item = node.element orelse return;
-        const colors = rowColors(self.theme, state.selected, state.hovered);
+        var colors = rowColors(self.theme, state.selected, state.hovered);
+        if (state.find_match) {
+            colors.bg = themeColor(self.theme, if (state.find_current) "editor.findMatchBackground" else "editor.findMatchHighlightBackground", .{ 63, 56, 24 });
+        }
         const row = try doc.createElement(.div);
         try dom_list.setRowIndex(row, index);
         try row.setStyle(.{
