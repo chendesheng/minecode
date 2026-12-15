@@ -1447,11 +1447,14 @@ pub const MarkersView = struct {
 };
 
 fn sameActiveResourcePath(resource_path: []const u8, active_path: []const u8) bool {
-    if (std.mem.eql(u8, resource_path, active_path)) return true;
-    if (active_path.len >= resource_path.len) return false;
-    if (!std.mem.endsWith(u8, resource_path, active_path)) return false;
+    if (active_path.len > resource_path.len) return false;
     const boundary = resource_path.len - active_path.len;
-    return resource_path[boundary - 1] == '/' or resource_path[boundary - 1] == '\\';
+    for (resource_path[boundary..], active_path) |resource_ch, active_ch| {
+        const resource_sep = resource_ch == '/' or resource_ch == '\\';
+        const active_sep = active_ch == '/' or active_ch == '\\';
+        if (resource_sep != active_sep or (!resource_sep and resource_ch != active_ch)) return false;
+    }
+    return boundary == 0 or resource_path[boundary - 1] == '/' or resource_path[boundary - 1] == '\\';
 }
 
 fn severityGlyph(severity: u32, icons: ?icon_presentation.IIconPresenter) []const u8 {
@@ -1550,3 +1553,10 @@ fn repeatChar(allocator: Allocator, codepoint: u21, count: usize) ![]u8 {
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
+
+test "MarkersView: active resource path comparison accepts Windows slashes" {
+    try std.testing.expect(sameActiveResourcePath("C:\\work\\a.ts", "C:/work/a.ts"));
+    try std.testing.expect(sameActiveResourcePath("C:\\work\\a.ts", "work/a.ts"));
+    try std.testing.expect(!sameActiveResourcePath("C:\\work\\a.ts", "C:/work/b.ts"));
+    try std.testing.expect(!sameActiveResourcePath("C:\\work\\a.ts", "k/a.ts"));
+}

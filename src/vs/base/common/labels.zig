@@ -16,7 +16,7 @@ pub fn shorten(arena: std.mem.Allocator, paths: []const ?[]const u8, default_sep
         }
         const scheme = std.mem.indexOfAny(u8, path, ":/\\?#");
         const url = if (scheme) |end| end > 0 and std.mem.startsWith(u8, path[end..], "://") else false;
-        const separator = if (url) '/' else default_separator;
+        const separator = if (url) '/' else if (std.mem.indexOfScalar(u8, path, default_separator) == null and std.mem.indexOfScalar(u8, path, '/') != null) '/' else default_separator;
         const prefix_len = if (url) scheme.? + 3 else if (std.mem.startsWith(u8, path, "\\\\")) @as(usize, 2) else if (path[0] == separator or path[0] == '~') @as(usize, 1) else 0;
         const prefix = path[0..prefix_len];
         const trimmed = path[prefix_len..];
@@ -69,4 +69,12 @@ pub fn shorten(arena: std.mem.Allocator, paths: []const ?[]const u8, default_sep
         }
     }
     return labels;
+}
+
+test "labels.shorten accepts slash separators when the default is backslash" {
+    const paths: []const ?[]const u8 = &.{ ".zig-cache/tmp/test/a/same.txt", ".zig-cache/tmp/test/b/same.txt" };
+    const shortened = try shorten(std.testing.allocator, paths, '\\');
+    defer std.testing.allocator.free(shortened);
+    try std.testing.expectEqualStrings("a/same.txt", shortened[0].?);
+    try std.testing.expectEqualStrings("b/same.txt", shortened[1].?);
 }
