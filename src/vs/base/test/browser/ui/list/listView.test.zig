@@ -369,6 +369,55 @@ fn cleanupDisposeTemplate(context: *anyopaque, template: *anyopaque) void {
     self.allocator.destroy(cleanup);
 }
 
+const PromotionTemplate = struct {
+    content: *ui.Node,
+};
+
+const PromotionRenderContext = struct {
+    allocator: std.mem.Allocator,
+    templates_created: usize = 0,
+
+    fn renderer(self: *PromotionRenderContext) list.DomRenderer {
+        return .{
+            .context = @ptrCast(self),
+            .render_template = promotionTemplate,
+            .render_element = promotionRenderElement,
+            .dispose_template = promotionDisposeTemplate,
+        };
+    }
+};
+
+fn promotionTemplate(context: *anyopaque, container: *ui.Node) anyerror!*anyopaque {
+    const self: *PromotionRenderContext = @ptrCast(@alignCast(context));
+    const template = try self.allocator.create(PromotionTemplate);
+    errdefer self.allocator.destroy(template);
+    const content = try container.ownerDocument().createElement(.div);
+    _ = try container.appendChild(content);
+    template.* = .{ .content = content };
+    self.templates_created += 1;
+    return @ptrCast(template);
+}
+
+fn promotionRenderElement(
+    _: *anyopaque,
+    element: list.Element,
+    _: usize,
+    template: *anyopaque,
+    _: list.DomRowDetails,
+) anyerror!void {
+    const item: *const AnchorItem = @ptrCast(@alignCast(element));
+    const promotion: *PromotionTemplate = @ptrCast(@alignCast(template));
+    var style = promotion.content.style();
+    style.height = .{ .cells = @floatCast(item.height) };
+    try promotion.content.setStyle(style);
+}
+
+fn promotionDisposeTemplate(context: *anyopaque, template: *anyopaque) void {
+    const self: *PromotionRenderContext = @ptrCast(@alignCast(context));
+    const promotion: *PromotionTemplate = @ptrCast(@alignCast(template));
+    self.allocator.destroy(promotion);
+}
+
 fn expectAnchorSnapshot(
     context: *AnchorRenderContext,
     view: *ListView,
@@ -1137,6 +1186,85 @@ test "ListView: cleans up retained dynamic height rows after a render error" {
     );
     try testing.expectEqual(@as(usize, 1), view.domRowCount());
     try testing.expectEqual(@as(usize, 1), render_context.disposed_elements);
+}
+
+test "ListView: promotes retained dynamic height measurement rows" {
+    const allocator = testing.allocator;
+    var render_context = PromotionRenderContext{ .allocator = allocator };
+    var view = ListView.init(allocator, .{
+        .context = @ptrCast(&renderer_context),
+        .get_height = estimateDynamicHeight,
+        .get_template_id = anchorTemplateId,
+        .has_dynamic_height = alwaysDynamicHeight,
+    });
+    view.support_dynamic_heights = true;
+    view.setDomRenderer(render_context.renderer());
+
+    var items = [_]AnchorItem{
+        .{ .id = 0, .height = 40 },
+        .{ .id = 1, .height = 100 },
+        .{ .id = 2, .height = 160 },
+    };
+    var refs: [items.len]list.Element = undefined;
+    for (&items, &refs) |*item, *ref| ref.* = @ptrCast(item);
+
+    var fixture: WindowFixture = undefined;
+    try fixture.init(allocator, 20, 200);
+    defer fixture.deinit();
+    defer view.deinit();
+    try fixture.paint(&view, ui.Rect.fromFloats(0, 0, 20, 200));
+    try view.splice(0, 0, &refs);
+    try fixture.paint(&view, ui.Rect.fromFloats(0, 0, 20, 200));
+
+    try testing.expectEqual(@as(usize, 3), render_context.templates_created);
+    try testing.expectEqual(@as(usize, 3), view.domRowCount());
+    try testing.expectEqual(@as(f64, 40), view.elementHeight(0));
+    try testing.expectEqual(@as(f64, 100), view.elementHeight(1));
+    try testing.expectEqual(@as(f64, 160), view.elementHeight(2));
+    try expectDomRowIndex(&view, 2, 2);
+}
+
+test "ListView: reuses retained measurement rows across dynamic height updates" {
+    const allocator = testing.allocator;
+    var render_context = PromotionRenderContext{ .allocator = allocator };
+    var view = ListView.init(allocator, .{
+        .context = @ptrCast(&renderer_context),
+        .get_height = estimateDynamicHeight,
+        .get_template_id = anchorTemplateId,
+        .has_dynamic_height = alwaysDynamicHeight,
+    });
+    view.support_dynamic_heights = true;
+    view.setDomRenderer(render_context.renderer());
+
+    var items = [_]AnchorItem{
+        .{ .id = 0, .height = 25 },
+        .{ .id = 1, .height = 25 },
+        .{ .id = 2, .height = 25 },
+    };
+    var refs: [items.len]list.Element = undefined;
+    for (&items, &refs) |*item, *ref| ref.* = @ptrCast(item);
+
+    var fixture: WindowFixture = undefined;
+    try fixture.init(allocator, 20, 25);
+    defer fixture.deinit();
+    defer view.deinit();
+    try fixture.paint(&view, ui.Rect.fromFloats(0, 0, 20, 25));
+    try view.splice(0, 0, &refs);
+    try fixture.paint(&view, ui.Rect.fromFloats(0, 0, 20, 25));
+    try testing.expectEqual(@as(usize, 1), view.domRowCount());
+    try testing.expectEqual(@as(usize, 1), render_context.templates_created);
+
+    items[1].height = 40;
+    try view.updateElementHeight(1, null, null);
+    try testing.expectEqual(@as(f64, 40), view.elementHeight(1));
+    try testing.expectEqual(@as(usize, 2), render_context.templates_created);
+
+    items[2].height = 50;
+    try view.updateElementHeight(2, null, null);
+    try testing.expectEqual(@as(f64, 50), view.elementHeight(2));
+    try testing.expectEqual(@as(usize, 2), render_context.templates_created);
+    try testing.expectEqual(@as(f64, 115), view.range_map.size());
+    try testing.expectEqual(@as(usize, 1), view.domRowCount());
 }
 
 test "ListView: splice replaces and deletes rows" {

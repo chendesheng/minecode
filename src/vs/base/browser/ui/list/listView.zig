@@ -12,10 +12,12 @@
 // `getDynamicHeight` values probe the render range, and rendered rows with
 // `hasDynamicHeight` have their row height cleared, measured through the
 // terminal box tree, and published via `setDynamicHeight`. Unrendered rows in
-// the probe range are measured through temporary measurement rows that are
-// cleaned up after the probe; promoting them through a bounded RowCache is not
-// part of this slice. Rendered-row probing is deferred while the row host is
-// detached or hidden with `display: none`, matching upstream `canMeasureRows`.
+// the probe range are measured through temporary measurement rows, promoted
+// into the host when they remain visible, and kept in a bounded per-list
+// measurement-row pool for reuse. The host's own row templates are not yet
+// globally pooled through a RowCache. Rendered-row probing is deferred while
+// the row host is detached or hidden with `display: none`, matching upstream
+// `canMeasureRows`.
 
 const std = @import("std");
 const ui = @import("ui");
@@ -55,6 +57,13 @@ const ItemState = struct {
     element: Element,
     has_dynamic_height: bool = false,
     last_dynamic_height_width: ?usize = null,
+};
+
+const MeasurementPoolEntry = struct {
+    template_id: usize,
+    renderer: list.DomRenderer,
+    node: *ui.Node,
+    template: *anyopaque,
 };
 
 /// Partial port of `IListViewOptionsUpdate` with the option currently
@@ -98,6 +107,8 @@ pub const ListView = struct {
     dom_renderers: ?[]list.DomRenderer = null,
     dom_host: ?ui.RowHost = null,
     dom_placements: std.array_list.Managed(ui.RowPlacement),
+    measurement_pool: std.array_list.Managed(MeasurementPoolEntry),
+    const measurement_pool_limit = 64;
 
     pub fn init(
         allocator: std.mem.Allocator,
@@ -109,18 +120,21 @@ pub const ListView = struct {
             .items = std.array_list.Managed(ItemState).init(allocator),
             .range_map = RangeMap.init(allocator, 0),
             .dom_placements = std.array_list.Managed(ui.RowPlacement).init(allocator),
+            .measurement_pool = std.array_list.Managed(MeasurementPoolEntry).init(allocator),
         };
     }
 
     /// Like ListView.dispose, release row templates and detach the list
     /// from its container while the owning document is still alive.
     pub fn deinit(self: *ListView) void {
+        self.clearMeasurementPool();
         if (self.dom_host) |*host| {
             host.destroy();
             host.deinit();
         }
         if (self.dom_renderers) |renderers| self.allocator.free(renderers);
         self.dom_placements.deinit();
+        self.measurement_pool.deinit();
         self.range_map.deinit();
         self.items.deinit();
     }
@@ -420,6 +434,7 @@ pub const ListView = struct {
 
     /// Registers a single row renderer (the common case).
     pub fn setDomRenderer(self: *ListView, renderer: list.DomRenderer) void {
+        self.clearMeasurementPool();
         if (self.dom_renderers) |renderers| self.allocator.free(renderers);
         self.dom_renderers = null;
         self.dom_renderer = renderer;
@@ -428,6 +443,7 @@ pub const ListView = struct {
     /// Registers the row renderers selectable by `delegate.templateId`. The
     /// list owns the copy until replaced or deinitialized.
     pub fn setDomRenderers(self: *ListView, renderers: []const list.DomRenderer) !void {
+        self.clearMeasurementPool();
         if (self.dom_renderers) |old| self.allocator.free(old);
         self.dom_renderers = null;
         self.dom_renderer = null;
@@ -523,6 +539,7 @@ pub const ListView = struct {
                 if (mounted.doc == doc) mounted.destroy();
                 mounted.deinit();
                 self.dom_host = null;
+                self.clearMeasurementPool();
             }
         }
         if (self.dom_host == null) {
@@ -557,6 +574,11 @@ pub const ListView = struct {
         host.options.height = height;
         host.options.background = background;
 
+        var retained: std.array_list.Managed(RetainedMeasurement) = .init(self.allocator);
+        defer {
+            self.releaseRetainedMeasurements(&retained);
+            retained.deinit();
+        }
         try self.updateDomPlacements(height);
         while (true) {
             try host.render(self.scrollHeight(), ui.cell.snap(self.scroll_top), self.dom_placements.items, .{
@@ -569,7 +591,7 @@ pub const ListView = struct {
             for (host.rows.items) |row| try setRowIndex(row.node, row.index);
             var geometry_changed = false;
             if (self.support_dynamic_heights) {
-                geometry_changed = try self.probeDynamicHeights(doc);
+                geometry_changed = try self.probeDynamicHeights(doc, &retained);
             }
             if (self.support_dynamic_heights and self.scroll_anchor_at_bottom) {
                 const bottom = self.bottomScrollTop(self.viewport_height);
@@ -583,6 +605,9 @@ pub const ListView = struct {
             // reconcile against the current state instead of leaving stale
             // insertion ranges in DOM.
             try self.updateDomPlacements(@intFromFloat(@max(0, self.viewport_height)));
+            if (self.support_dynamic_heights) {
+                try self.promoteRetainedMeasurements(host, &retained);
+            }
             if (!geometry_changed and self.domRowsMatchPlacements(host)) break;
         }
     }
@@ -669,33 +694,19 @@ pub const ListView = struct {
         index: usize,
         element: Element,
     ) !f64 {
-        const renderer = hostRenderer(host, self.delegate.templateId(element)) orelse return error.NoRendererForTemplate;
-        const row = try host.doc.createElement(.div);
-        if (host.options.row_class) |class| try row.addClass(class);
-        if (renderer.row_class) |class| try row.addClass(class);
-        try row.setStyle(.{
-            .position = .absolute,
-            .left = .{ .cells = 0 },
-            .top = .{ .cells = 0 },
-            .width = .{ .cells = @floatFromInt(host.scroll_view.viewportWidth()) },
-            .height = null,
-            .overflow = .hidden,
-        });
-        try setRowIndex(row, index);
-        _ = try host.scroll_view.contentNode().appendChild(row);
-
-        const template = renderer.render_template(renderer.context, row) catch |err| {
-            row.remove();
-            return err;
-        };
+        var retained: std.array_list.Managed(RetainedMeasurement) = .init(self.allocator);
         defer {
-            if (renderer.dispose_element) |dispose| dispose(renderer.context, element, index, template);
-            if (renderer.dispose_template) |dispose| dispose(renderer.context, template);
-            row.remove();
+            self.releaseRetainedMeasurements(&retained);
+            retained.deinit();
         }
-        try renderer.render_element(renderer.context, element, index, template, .{});
+        try retained.ensureUnusedCapacity(1);
+        const measurement = try self.createRetainedMeasurement(host, index, element);
+        retained.appendAssumeCapacity(measurement);
+        const active = &retained.items[retained.items.len - 1];
+        active.rendered = true;
+        try active.renderer.render_element(active.renderer.context, element, index, active.template, .{});
         try window.ensureLayout();
-        return row.boundingRect().h.toFloat();
+        return active.node.boundingRect().h.toFloat();
     }
 
     /// Port of `ListView.probeDynamicHeight` for a single item.
@@ -745,6 +756,7 @@ pub const ListView = struct {
     const RetainedMeasurement = struct {
         index: usize,
         element: Element,
+        template_id: usize,
         renderer: list.DomRenderer,
         node: *ui.Node,
         template: *anyopaque,
@@ -759,6 +771,38 @@ pub const ListView = struct {
     ) !RetainedMeasurement {
         const template_id = self.delegate.templateId(element);
         const renderer = hostRenderer(host, template_id) orelse return error.NoRendererForTemplate;
+
+        if (self.takePooledMeasurement(template_id)) |pooled| {
+            var return_to_pool = true;
+            errdefer if (return_to_pool) {
+                self.measurement_pool.append(pooled) catch {
+                    if (pooled.renderer.dispose_template) |dispose|
+                        dispose(pooled.renderer.context, pooled.template);
+                    pooled.node.release();
+                };
+            };
+            try pooled.node.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = 0 },
+                .top = .{ .cells = 0 },
+                .width = .{ .cells = @floatFromInt(host.scroll_view.viewportWidth()) },
+                .height = null,
+                .overflow = .hidden,
+            });
+            try setRowIndex(pooled.node, index);
+            _ = try host.scroll_view.contentNode().appendChild(pooled.node);
+            return_to_pool = false;
+            pooled.node.release();
+            return .{
+                .index = index,
+                .element = element,
+                .template_id = template_id,
+                .renderer = renderer,
+                .node = pooled.node,
+                .template = pooled.template,
+            };
+        }
+
         const node = try host.doc.createElement(.div);
         errdefer node.remove();
         if (host.options.row_class) |class| try node.addClass(class);
@@ -777,21 +821,59 @@ pub const ListView = struct {
         return .{
             .index = index,
             .element = element,
+            .template_id = template_id,
             .renderer = renderer,
             .node = node,
             .template = template,
         };
     }
 
-    fn disposeRetainedMeasurements(retained: *std.array_list.Managed(RetainedMeasurement)) void {
+    fn clearMeasurementPool(self: *ListView) void {
+        for (self.measurement_pool.items) |*entry| {
+            if (entry.renderer.dispose_template) |dispose|
+                dispose(entry.renderer.context, entry.template);
+            entry.node.release();
+        }
+        self.measurement_pool.clearRetainingCapacity();
+    }
+
+    fn takePooledMeasurement(self: *ListView, template_id: usize) ?MeasurementPoolEntry {
+        var i: usize = 0;
+        while (i < self.measurement_pool.items.len) : (i += 1) {
+            if (self.measurement_pool.items[i].template_id == template_id)
+                return self.measurement_pool.swapRemove(i);
+        }
+        return null;
+    }
+
+    fn poolRetainedMeasurement(self: *ListView, measurement: *RetainedMeasurement) void {
+        if (self.measurement_pool.items.len >= measurement_pool_limit) {
+            if (measurement.renderer.dispose_template) |dispose|
+                dispose(measurement.renderer.context, measurement.template);
+            measurement.node.remove();
+            return;
+        }
+        _ = measurement.node.retain();
+        measurement.node.remove();
+        self.measurement_pool.append(.{
+            .template_id = measurement.template_id,
+            .renderer = measurement.renderer,
+            .node = measurement.node,
+            .template = measurement.template,
+        }) catch {
+            if (measurement.renderer.dispose_template) |dispose|
+                dispose(measurement.renderer.context, measurement.template);
+            measurement.node.release();
+        };
+    }
+
+    fn releaseRetainedMeasurements(self: *ListView, retained: *std.array_list.Managed(RetainedMeasurement)) void {
         for (retained.items) |*measurement| {
             if (measurement.rendered) {
                 if (measurement.renderer.dispose_element) |dispose|
                     dispose(measurement.renderer.context, measurement.element, measurement.index, measurement.template);
             }
-            if (measurement.renderer.dispose_template) |dispose|
-                dispose(measurement.renderer.context, measurement.template);
-            measurement.node.remove();
+            self.poolRetainedMeasurement(measurement);
         }
         retained.clearRetainingCapacity();
     }
@@ -806,15 +888,14 @@ pub const ListView = struct {
     /// Port of the dynamic-height probe loop in `ListView._rerender`:
     /// delegate-provided heights, rendered rows, and unrendered rows measured
     /// through retained temporary rows update the range map.
-    fn probeDynamicHeights(self: *ListView, doc: *ui.Document) !bool {
+    fn probeDynamicHeights(
+        self: *ListView,
+        doc: *ui.Document,
+        retained: *std.array_list.Managed(RetainedMeasurement),
+    ) !bool {
         const window = doc.defaultView() orelse return false;
         const host = if (self.dom_host) |*mounted| mounted else return false;
 
-        var retained: std.array_list.Managed(RetainedMeasurement) = .init(self.allocator);
-        defer {
-            disposeRetainedMeasurements(&retained);
-            retained.deinit();
-        }
         var measurements: std.array_list.Managed(DynamicHeightMeasurement) = .init(self.allocator);
         defer measurements.deinit();
         var any_changed = false;
@@ -911,6 +992,61 @@ pub const ListView = struct {
         }
 
         return any_changed;
+    }
+
+    fn promoteRetainedMeasurements(
+        self: *ListView,
+        host: *ui.RowHost,
+        retained: *std.array_list.Managed(RetainedMeasurement),
+    ) !void {
+        var i: usize = 0;
+        while (i < retained.items.len) {
+            const measurement = retained.items[i];
+            if (measurement.index >= self.items.items.len or
+                self.items.items[measurement.index].element != measurement.element)
+            {
+                i += 1;
+                continue;
+            }
+            var placement: ?ui.RowPlacement = null;
+            for (self.dom_placements.items) |candidate| {
+                if (candidate.index == measurement.index and
+                    candidate.element == measurement.element and
+                    candidate.template_id == measurement.template_id)
+                {
+                    placement = candidate;
+                    break;
+                }
+            }
+            const p = placement orelse {
+                i += 1;
+                continue;
+            };
+            if (self.renderedRow(measurement.index, measurement.element) != null) {
+                i += 1;
+                continue;
+            }
+
+            var style = measurement.node.style();
+            style.position = .absolute;
+            style.left = .{ .cells = 0 };
+            style.top = .{ .cells = @floatCast(p.top) };
+            style.width = .{ .cells = @floatFromInt(host.scroll_view.viewportWidth()) };
+            style.height = .{ .cells = @floatCast(p.height) };
+            style.overflow = .hidden;
+            try measurement.node.setStyle(style);
+            try setRowIndex(measurement.node, measurement.index);
+            try host.rows.append(.{
+                .index = measurement.index,
+                .element = measurement.element,
+                .node = measurement.node,
+                .template = measurement.template,
+                .template_id = measurement.template_id,
+                .top = p.top,
+                .height = p.height,
+            });
+            _ = retained.swapRemove(i);
+        }
     }
 
     fn domRowsMatchPlacements(self: *const ListView, host: *const ui.RowHost) bool {
