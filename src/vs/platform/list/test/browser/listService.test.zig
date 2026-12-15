@@ -46,6 +46,38 @@ const NoopList = struct {
     }
 };
 
+const HorizontalScrollingConfiguration = struct {
+    registry: *configuration_registry.ConfigurationRegistry,
+    service: *configuration_service_mod.ConfigurationService,
+    api: configuration.IConfigurationService,
+
+    fn init(allocator: std.mem.Allocator) !HorizontalScrollingConfiguration {
+        const registry = try configuration_registry.ConfigurationRegistry.init(allocator);
+        errdefer registry.deinit();
+        try registry.registerConfiguration("_listServiceHorizontalScrollingTest", &.{
+            .{
+                .key = mod.horizontal_scrolling_setting_key,
+                .default = .{ .bool = false },
+            },
+        });
+        const service = try configuration_service_mod.ConfigurationService.init(allocator, registry);
+        errdefer service.deinit();
+        try service.initialize();
+        var api = service.interface();
+        api.on_did_change_configuration = &service.onDidChange;
+        return .{ .registry = registry, .service = service, .api = api };
+    }
+
+    fn deinit(self: *HorizontalScrollingConfiguration) void {
+        self.service.deinit();
+        self.registry.deinit();
+    }
+
+    fn set(self: *HorizontalScrollingConfiguration, enabled: bool) !void {
+        try self.service.updateValue(mod.horizontal_scrolling_setting_key, .{ .bool = enabled }, .USER);
+    }
+};
+
 test "ListService remembers last focused list across blur and forgets disposed widget" {
     var service = mod.ListService.init(std.testing.allocator);
     defer service.deinit();
@@ -170,6 +202,60 @@ test "ListService re-reads multiSelectModifier after a configuration reset" {
     config.user.removeValue(mod.multiple_select_modifier_setting_key);
     config_api.on_did_change_configuration.?.fire(.{ .source = .DEFAULT, .keys = &.{} }) catch {};
     try std.testing.expect(!service.multiple_selection_controller.use_alt_as_multiple_selection_modifier);
+}
+
+test "ListService applies horizontalScrolling to registered ListWidgets and tracks configuration" {
+    const allocator = std.testing.allocator;
+    var config = try HorizontalScrollingConfiguration.init(allocator);
+    defer config.deinit();
+    var service = mod.ListService.init(allocator);
+    defer service.deinit();
+    try service.bindConfiguration(config.api);
+
+    var widget = list_widget_mod.ListWidget.init(allocator, .{
+        .context = @ptrCast(&workbench_paged_delegate_context),
+        .get_height = workbenchPagedHeight,
+        .get_template_id = workbenchPagedTemplateId,
+    });
+    defer widget.deinit();
+    var focus = mod.ListFocus.init(allocator);
+    defer focus.deinit();
+    try service.register(.{
+        .context = &widget,
+        .focus = &focus,
+        .run = NoopList.run,
+        .list_widget = &widget,
+    });
+    try std.testing.expect(!widget.view.horizontal_scrolling);
+
+    try config.set(true);
+    try std.testing.expect(widget.view.horizontal_scrolling);
+
+    // A keyless reset represents replacing the native configuration service.
+    config.service.user.removeValue(mod.horizontal_scrolling_setting_key);
+    config.api.on_did_change_configuration.?.fire(.{ .source = .DEFAULT, .keys = &.{} }) catch {};
+    try std.testing.expect(!widget.view.horizontal_scrolling);
+
+    try config.set(true);
+    var second = list_widget_mod.ListWidget.init(allocator, .{
+        .context = @ptrCast(&workbench_paged_delegate_context),
+        .get_height = workbenchPagedHeight,
+        .get_template_id = workbenchPagedTemplateId,
+    });
+    defer second.deinit();
+    var second_focus = mod.ListFocus.init(allocator);
+    defer second_focus.deinit();
+    try service.register(.{
+        .context = &second,
+        .focus = &second_focus,
+        .run = NoopList.run,
+        .list_widget = &second,
+    });
+    try std.testing.expect(second.view.horizontal_scrolling);
+
+    try config.set(false);
+    try std.testing.expect(!widget.view.horizontal_scrolling);
+    try std.testing.expect(!second.view.horizontal_scrolling);
 }
 
 test "WorkbenchList evaluates listHasSelectionOrFocus from selection and focus" {
@@ -561,6 +647,54 @@ test "WorkbenchTable selection navigation option is exposed at registration" {
     try std.testing.expect(!service.supportsMultiselect());
 }
 
+test "WorkbenchTable horizontalScrolling follows configuration unless explicitly set" {
+    const allocator = std.testing.allocator;
+    var config = try HorizontalScrollingConfiguration.init(allocator);
+    defer config.deinit();
+    var service = mod.ListService.init(allocator);
+    defer service.deinit();
+    try service.bindConfiguration(config.api);
+    const columns = [_]table_mod.TableColumn{workbenchTableColumn()};
+    const renderers = [_]table_mod.TableRenderer{.{
+        .context = @ptrCast(&workbench_table_template_context),
+        .template_id = 7,
+        .render_template = workbenchTableCellTemplate,
+        .render_element = workbenchTableCellElement,
+    }};
+    const delegate = table_mod.TableVirtualDelegate{
+        .context = @ptrCast(&workbench_table_delegate_context),
+        .get_height = workbenchTableHeight,
+        .header_row_height = 1,
+    };
+
+    const default_table = try mod.WorkbenchTable.init(allocator, delegate, &columns, &renderers, .{});
+    defer default_table.deinit();
+    const disabled_table = try mod.WorkbenchTable.init(allocator, delegate, &columns, &renderers, .{
+        .table = .{ .horizontal_scrolling = false },
+    });
+    defer disabled_table.deinit();
+    const enabled_table = try mod.WorkbenchTable.init(allocator, delegate, &columns, &renderers, .{
+        .table = .{ .horizontal_scrolling = true },
+    });
+    defer enabled_table.deinit();
+    try default_table.attachList(&service);
+    try disabled_table.attachList(&service);
+    try enabled_table.attachList(&service);
+    try std.testing.expect(!default_table.table.list.view.horizontal_scrolling);
+    try std.testing.expect(!disabled_table.table.list.view.horizontal_scrolling);
+    try std.testing.expect(enabled_table.table.list.view.horizontal_scrolling);
+
+    try config.set(true);
+    try std.testing.expect(default_table.table.list.view.horizontal_scrolling);
+    try std.testing.expect(!disabled_table.table.list.view.horizontal_scrolling);
+    try std.testing.expect(enabled_table.table.list.view.horizontal_scrolling);
+
+    try config.set(false);
+    try std.testing.expect(!default_table.table.list.view.horizontal_scrolling);
+    try std.testing.expect(!disabled_table.table.list.view.horizontal_scrolling);
+    try std.testing.expect(enabled_table.table.list.view.horizontal_scrolling);
+}
+
 fn workbenchPagedDelegate() list_mod.VirtualDelegate {
     return .{
         .context = @ptrCast(&workbench_paged_delegate_context),
@@ -665,4 +799,57 @@ test "WorkbenchPagedList applies options and exposes selection navigation at reg
     try std.testing.expect(paged.paged.widget().view.horizontal_scrolling);
     try std.testing.expectEqual(@as(f64, 1.5), paged.paged.widget().view.padding_bottom);
     try std.testing.expect(!paged.paged.widget().multiple_selection_support);
+}
+
+test "WorkbenchPagedList horizontalScrolling follows configuration unless explicitly set" {
+    const allocator = std.testing.allocator;
+    var config = try HorizontalScrollingConfiguration.init(allocator);
+    defer config.deinit();
+    var service = mod.ListService.init(allocator);
+    defer service.deinit();
+    try service.bindConfiguration(config.api);
+    const renderers = [_]list_paging.IPagedRenderer(*PagedTestItem){workbenchPagedRenderer()};
+    var default_model = PagedTestModel{};
+    var disabled_model = PagedTestModel{};
+    var enabled_model = PagedTestModel{};
+    const default_paged = try mod.WorkbenchPagedList(*PagedTestItem).init(
+        allocator,
+        workbenchPagedDelegate(),
+        &renderers,
+        default_model.interface(),
+        .{},
+    );
+    defer default_paged.deinit();
+    const disabled_paged = try mod.WorkbenchPagedList(*PagedTestItem).init(
+        allocator,
+        workbenchPagedDelegate(),
+        &renderers,
+        disabled_model.interface(),
+        .{ .paged = .{ .horizontal_scrolling = false } },
+    );
+    defer disabled_paged.deinit();
+    const enabled_paged = try mod.WorkbenchPagedList(*PagedTestItem).init(
+        allocator,
+        workbenchPagedDelegate(),
+        &renderers,
+        enabled_model.interface(),
+        .{ .paged = .{ .horizontal_scrolling = true } },
+    );
+    defer enabled_paged.deinit();
+    try default_paged.attachList(&service);
+    try disabled_paged.attachList(&service);
+    try enabled_paged.attachList(&service);
+    try std.testing.expect(!default_paged.paged.widget().view.horizontal_scrolling);
+    try std.testing.expect(!disabled_paged.paged.widget().view.horizontal_scrolling);
+    try std.testing.expect(enabled_paged.paged.widget().view.horizontal_scrolling);
+
+    try config.set(true);
+    try std.testing.expect(default_paged.paged.widget().view.horizontal_scrolling);
+    try std.testing.expect(!disabled_paged.paged.widget().view.horizontal_scrolling);
+    try std.testing.expect(enabled_paged.paged.widget().view.horizontal_scrolling);
+
+    try config.set(false);
+    try std.testing.expect(!default_paged.paged.widget().view.horizontal_scrolling);
+    try std.testing.expect(!disabled_paged.paged.widget().view.horizontal_scrolling);
+    try std.testing.expect(enabled_paged.paged.widget().view.horizontal_scrolling);
 }

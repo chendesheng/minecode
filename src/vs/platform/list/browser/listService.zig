@@ -14,6 +14,7 @@ const configuration = @import("../../configuration/common/configuration.zig");
 const instantiation = @import("../../instantiation/common/instantiation.zig");
 
 pub const multiple_select_modifier_setting_key = "workbench.list.multiSelectModifier";
+pub const horizontal_scrolling_setting_key = "workbench.list.horizontalScrolling";
 
 pub const ListScrollBoundary = enum { none, top, bottom, both };
 
@@ -135,6 +136,10 @@ pub const WorkbenchListWidget = struct {
     /// `WorkbenchList` wrapper owns its controller; terminal list owners that
     /// expose their underlying `ListWidget` receive the service-owned one.
     list_widget: ?*list_widget_mod.ListWidget = null,
+    /// Upstream `WorkbenchList` keeps the original `options.horizontalScrolling`.
+    /// null follows `workbench.list.horizontalScrolling`; a non-null value is
+    /// the wrapper's explicit option and ignores later configuration changes.
+    horizontal_scrolling: ?bool = null,
     /// Optional type-navigation support. The terminal host owns the `/` input,
     /// matching and input row; the focused widget supplies its visible rows.
     type_navigation: ?ListTypeNavigation = null,
@@ -292,6 +297,7 @@ pub const ListService = struct {
         self.configuration_listener = null;
         self.configuration = configuration_service;
         self.refreshMultipleSelectionModifier();
+        try self.refreshHorizontalScrolling();
         if (configuration_service.on_did_change_configuration) |changes| {
             self.configuration_listener = try changes.listenDisposable(self, onConfigurationChanged);
         }
@@ -306,6 +312,9 @@ pub const ListService = struct {
         if (change.keys.len == 0 or configuration.affectsConfiguration(change, multiple_select_modifier_setting_key)) {
             self.refreshMultipleSelectionModifier();
         }
+        if (change.keys.len == 0 or configuration.affectsConfiguration(change, horizontal_scrolling_setting_key)) {
+            try self.refreshHorizontalScrolling();
+        }
     }
 
     fn refreshMultipleSelectionModifier(self: *ListService) void {
@@ -316,6 +325,23 @@ pub const ListService = struct {
         const modifier = configuration_service.getString(multiple_select_modifier_setting_key);
         self.multiple_selection_controller.use_alt_as_multiple_selection_modifier =
             if (modifier) |value| std.mem.eql(u8, value, "alt") else false;
+    }
+
+    fn configuredHorizontalScrolling(self: *const ListService) bool {
+        const configuration_service = self.configuration orelse return false;
+        return configuration_service.getBool(horizontal_scrolling_setting_key, false);
+    }
+
+    fn applyHorizontalScrolling(self: *ListService, widget: WorkbenchListWidget) !void {
+        if (widget.horizontal_scrolling != null) return;
+        const list_widget = widget.list_widget orelse return;
+        try list_widget.updateOptions(.{ .horizontal_scrolling = self.configuredHorizontalScrolling() });
+    }
+
+    fn refreshHorizontalScrolling(self: *ListService) !void {
+        for (self.lists.items) |entry| {
+            try self.applyHorizontalScrolling(entry.widget);
+        }
     }
 
     fn lastFocusedListContext(context: *anyopaque) ?WorkbenchListWidget {
@@ -406,13 +432,14 @@ pub const ListService = struct {
         errdefer widget.focus.on_did_change_scroll.unlisten(entry.scroll_listener);
         entry.dispose_listener = try widget.focus.on_did_dispose.listen(entry, Registration.onDispose);
         errdefer widget.focus.on_did_dispose.unlisten(entry.dispose_listener);
-        try self.lists.append(self.allocator, entry);
-        if (widget.focus.focused) self.last_focused_widget = entry;
         if (widget.list_widget) |list_widget| {
             if (list_widget.multiple_selection_controller == null) {
                 list_widget.multiple_selection_controller = self.multipleSelectionController();
             }
         }
+        try self.applyHorizontalScrolling(widget);
+        try self.lists.append(self.allocator, entry);
+        if (widget.focus.focused) self.last_focused_widget = entry;
     }
 
     fn unregister(self: *ListService, entry: *Registration) void {
@@ -448,6 +475,7 @@ pub const WorkbenchTable = struct {
     focus: ListFocus,
     selection_navigation: bool = false,
     multiple_selection_support: bool = true,
+    horizontal_scrolling: ?bool = null,
     service: ?*ListService = null,
 
     pub fn init(
@@ -465,6 +493,7 @@ pub const WorkbenchTable = struct {
             .focus = ListFocus.init(allocator),
             .selection_navigation = options.selection_navigation,
             .multiple_selection_support = options.table.multiple_selection_support,
+            .horizontal_scrolling = options.table.horizontal_scrolling,
         };
         errdefer self.focus.deinit();
         self.table = try table_mod.Table.initWithOptions(
@@ -524,6 +553,7 @@ pub const WorkbenchTable = struct {
             .focus = &self.focus,
             .run = runNavigation,
             .list_widget = &self.table.list,
+            .horizontal_scrolling = self.horizontal_scrolling,
             .selection_count = selectionCount,
             .multiple_selection_support = self.multiple_selection_support,
             .selection_navigation = self.selection_navigation,
@@ -590,6 +620,7 @@ pub fn WorkbenchPagedList(comptime T: type) type {
         focus: ListFocus,
         selection_navigation: bool = false,
         multiple_selection_support: bool = true,
+        horizontal_scrolling: ?bool = null,
         service: ?*ListService = null,
 
         pub fn init(
@@ -607,6 +638,7 @@ pub fn WorkbenchPagedList(comptime T: type) type {
                 .focus = ListFocus.init(allocator),
                 .selection_navigation = options.selection_navigation,
                 .multiple_selection_support = options.paged.multiple_selection_support,
+                .horizontal_scrolling = options.paged.horizontal_scrolling,
             };
             errdefer self.focus.deinit();
             self.paged = try Paged.initWithOptions(
@@ -668,6 +700,7 @@ pub fn WorkbenchPagedList(comptime T: type) type {
                 .focus = &self.focus,
                 .run = runNavigation,
                 .list_widget = self.paged.widget(),
+                .horizontal_scrolling = self.horizontal_scrolling,
                 .selection_count = selectionCount,
                 .multiple_selection_support = self.multiple_selection_support,
                 .selection_navigation = self.selection_navigation,

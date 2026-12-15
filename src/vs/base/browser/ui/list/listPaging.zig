@@ -25,7 +25,10 @@ pub const CancellationToken = cancellation.CancellationToken;
 /// as shadows, row line height, mouse support and accessibility providers are
 /// intentionally absent.
 pub const Options = struct {
-    horizontal_scrolling: bool = false,
+    /// Upstream `IListOptions.horizontalScrolling` is optional: null leaves
+    /// the choice to the workbench configuration; the base paged list itself
+    /// treats null as false.
+    horizontal_scrolling: ?bool = null,
     support_dynamic_heights: bool = false,
     padding_bottom: f64 = 0,
     user_selection: bool = false,
@@ -166,7 +169,7 @@ pub fn PagedList(comptime T: type) type {
             self.* = .{
                 .allocator = allocator,
                 .list = try list_widget.ListWidget.initWithOptions(allocator, delegate, .{
-                    .horizontal_scrolling = options.horizontal_scrolling,
+                    .horizontal_scrolling = options.horizontal_scrolling orelse false,
                     .support_dynamic_heights = options.support_dynamic_heights,
                     .padding_bottom = options.padding_bottom,
                     .user_selection = options.user_selection,

@@ -11032,6 +11032,36 @@ test "Workbench: multiSelectModifier configuration updates registered list mouse
     try std.testing.expectEqualSlices(usize, &.{ 0, 2 }, list.getSelection());
 }
 
+test "Workbench: horizontalScrolling configuration updates registered list views" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, io, &tmp, "list-horizontal-scrolling.txt", "alpha");
+    defer allocator.free(path);
+    const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer allocator.free(root);
+    const settings_path = try std.fmt.allocPrint(allocator, "{s}/settings.json", .{root});
+    defer allocator.free(settings_path);
+    const window = try TestWindow.init(allocator, io, &.{path}, 80, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.setUserSettingsPaths(&.{settings_path});
+    wb.ensureConfigurationReady();
+    try wb.initSidebar(root);
+    pumpSidebarForTests(wb);
+    wb.focusSidebar();
+    const explorer = wb.sidebar.?;
+    const list = &explorer.tree.tree.view.widget;
+    try std.testing.expect(!list.view.horizontal_scrolling);
+
+    try wb.setUserConfigurationValue("workbench.list.horizontalScrolling", .{ .bool = true });
+    try std.testing.expect(list.view.horizontal_scrolling);
+
+    try wb.setUserConfigurationValue("workbench.list.horizontalScrolling", .{ .bool = false });
+    try std.testing.expect(!list.view.horizontal_scrolling);
+}
+
 test "Workbench: listScrollAtBoundary follows the focused list scroll position" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

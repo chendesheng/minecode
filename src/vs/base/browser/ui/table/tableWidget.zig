@@ -42,7 +42,10 @@ const default_column_minimum_width: usize = 120;
 pub const table_list_renderer_template_id: usize = 0;
 
 pub const Options = struct {
-    horizontal_scrolling: bool = false,
+    /// Upstream `IListOptions.horizontalScrolling` is optional: null leaves
+    /// the choice to the workbench configuration; the base table itself
+    /// treats null as false.
+    horizontal_scrolling: ?bool = null,
     support_dynamic_heights: bool = false,
     padding_bottom: f64 = 0,
     user_selection: bool = false,
@@ -462,7 +465,7 @@ pub const Table = struct {
             allocator,
             self.row_delegate.interface(),
             .{
-                .horizontal_scrolling = options.horizontal_scrolling,
+                .horizontal_scrolling = options.horizontal_scrolling orelse false,
                 .support_dynamic_heights = options.support_dynamic_heights,
                 .padding_bottom = options.padding_bottom,
                 .user_selection = options.user_selection,
