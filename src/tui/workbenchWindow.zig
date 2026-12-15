@@ -203,6 +203,7 @@ const ImagePreviewEditorInput = @import("../vs/workbench/contrib/mediaPreview/br
 const ImagePreviewEditorInputSerializer = @import("../vs/workbench/contrib/mediaPreview/browser/imagePreviewEditorInput.zig").ImagePreviewEditorInputSerializer;
 const std_uri = @import("../vs/base/common/stdUri.zig");
 const definitions_peek_mod = @import("../vs/editor/contrib/gotoSymbol/browser/peek/referencesWidget.zig");
+const definitions_peek_controller = @import("../vs/editor/contrib/gotoSymbol/browser/peek/definitionsPeekController.zig");
 const MarkerService = @import("../vs/platform/markers/common/markerService.zig").MarkerService;
 const MarkerChangeEvent = @import("../vs/platform/markers/common/markerService.zig").MarkerChangeEvent;
 const MarkerDecorationsService = @import("../vs/editor/common/services/markerDecorationsService.zig").MarkerDecorationsService;
@@ -561,10 +562,7 @@ pub const TerminalWorkbench = struct {
     language_features: ?*LanguageFeaturesService = null,
     language_features_api: @import("../vs/editor/common/services/languageFeatures.zig").ILanguageFeaturesService = undefined,
     sticky_definition: sticky_definition_mod.Cache = .{},
-    definitions_peek: ?*definitions_peek_mod.DefinitionsPeek = null,
-    definitions_peek_owner: ?*Tab = null,
-    definitions_peek_dispose_listener: ?usize = null,
-    definitions_peek_model_listener: ?usize = null,
+    definitions_peek: definitions_peek_controller.Controller(Tab),
     list_search_label: ?*ui.Node = null,
     markers_filter_label: ?*ui.Node = null,
     sidebar_placeholder: ?*ui.Node = null,
@@ -644,10 +642,7 @@ pub const TerminalWorkbench = struct {
         self.references_view_registered = false;
         self.sticky_definition = .{};
         self.focus_hints = null;
-        self.definitions_peek = null;
-        self.definitions_peek_owner = null;
-        self.definitions_peek_dispose_listener = null;
-        self.definitions_peek_model_listener = null;
+        self.definitions_peek = .{ .allocator = allocator, .navigate_context = self, .navigate_fn = definitionsPeekNavigate };
         self.list_search_label = null;
         self.markers_filter_label = null;
         self.problems_quickfix = .{ .allocator = allocator };
@@ -1458,13 +1453,13 @@ pub const TerminalWorkbench = struct {
                 .close_peek = struct {
                     fn close(context: *anyopaque) void {
                         const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        if (host.definitions_peek_owner == host.activeTab()) host.dismissDefinitionsPeek();
+                        if (host.definitions_peek.owner == host.activeTab()) host.definitions_peek.dismiss();
                     }
                 }.close,
                 .open_peek = struct {
                     fn open(context: *anyopaque) void {
                         const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        if (host.definitions_peek_owner == host.activeTab()) if (host.definitions_peek) |peek| peek.openSelected();
+                        if (host.definitions_peek.owner == host.activeTab()) host.definitions_peek.openSelected();
                     }
                 }.open,
             },
@@ -2519,7 +2514,7 @@ pub const TerminalWorkbench = struct {
         self.contributions.dispose();
         self.editors.disposeVisibleEditorWatches();
         self.file_service_api.on_did_files_change.unlisten(self.files_change_listener);
-        self.dismissDefinitionsPeek();
+        self.definitions_peek.dismiss();
         self.removeHostLabels();
         self.cancelJsonActivation();
         // The tracker owns a lifecycle shutdown listener (and, while a save
@@ -4366,42 +4361,7 @@ pub const TerminalWorkbench = struct {
 
     pub fn showDefinitionsPeek(self: *TerminalWorkbench, links: []const @import("../vs/editor/common/languages.zig").LocationLink, anchor: @import("../vs/editor/common/core/position.zig").Position, title: []const u8) void {
         const tab = self.activeTab() orelse return;
-        self.dismissDefinitionsPeek();
-        const peek = definitions_peek_mod.DefinitionsPeek.create(self.allocator, tab.view, .{
-            .context = self,
-            .navigate = definitionsPeekNavigate,
-        }) catch return;
-        self.definitions_peek = peek;
-        self.definitions_peek_owner = tab;
-        self.definitions_peek_dispose_listener = tab.listenWillDispose(self, definitionsPeekOwnerDisposed) catch {
-            self.dismissDefinitionsPeek();
-            return;
-        };
-        self.definitions_peek_model_listener = tab.editor.on_will_change_model.listen(self, definitionsPeekModelChanging) catch {
-            self.dismissDefinitionsPeek();
-            return;
-        };
-        peek.showLinks(anchor, title, links) catch self.dismissDefinitionsPeek();
-    }
-
-    fn definitionsPeekOwnerDisposed(_: void, self: *TerminalWorkbench) !void {
-        self.dismissDefinitionsPeek();
-    }
-
-    fn definitionsPeekModelChanging(_: @import("../vs/editor/common/editorCommon.zig").IModelChangedEvent, self: *TerminalWorkbench) !void {
-        self.dismissDefinitionsPeek();
-    }
-
-    fn dismissDefinitionsPeek(self: *TerminalWorkbench) void {
-        if (self.definitions_peek_owner) |owner| {
-            if (self.definitions_peek_dispose_listener) |id| owner.unlistenWillDispose(id);
-            if (self.definitions_peek_model_listener) |id| owner.editor.on_will_change_model.unlisten(id);
-        }
-        self.definitions_peek_model_listener = null;
-        self.definitions_peek_owner = null;
-        self.definitions_peek_dispose_listener = null;
-        if (self.definitions_peek) |peek| peek.deinit();
-        self.definitions_peek = null;
+        self.definitions_peek.show(tab, links, anchor, title);
     }
 
     fn definitionsPeekNavigate(context: *anyopaque, link: @import("../vs/editor/common/languages.zig").LocationLink) void {

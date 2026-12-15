@@ -331,7 +331,9 @@ storage moved from the terminal window into the views-layer
 to `stickyDefinition.Cache` in the sticky-scroll contribution. The language
 provider command host is now built by `CommandRegistry.commandHost` instead of
 a terminal-window callback adapter, and command-keybinding label lookup lives
-in the keybinding service module against the window's service slot.
+in the keybinding service module against the window's service slot, and the
+Definitions/References peek tab/listener lifecycle moved into a
+`definitionsPeekController.Controller` in the goto-symbol contribution.
 
 ### Phase 5 — Remove centralized frame preparation
 
