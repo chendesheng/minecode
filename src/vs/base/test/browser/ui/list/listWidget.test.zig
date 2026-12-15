@@ -171,6 +171,73 @@ test "ListWidget: wheel scrolls independently and click selects" {
     try testing.expectEqual(@as(usize, 1), widget.selection().?);
 }
 
+test "ListWidget: wheel scroll applies mouse and fast scroll sensitivities" {
+    const allocator = testing.allocator;
+    var widget = try ListWidget.initWithOptions(
+        allocator,
+        .{
+            .context = @ptrCast(&renderer_context),
+            .get_height = getHeight,
+            .get_template_id = getTemplateId,
+        },
+        .{ .horizontal_scrolling = true },
+    );
+    defer widget.deinit();
+
+    var items: [100]Item = undefined;
+    var elements: [items.len]list.Element = undefined;
+    for (&items, &elements, 0..) |*item, *element, index| {
+        item.* = .{ .label = 'a' + @as(u21, @intCast(index % 26)) };
+        element.* = @ptrCast(item);
+    }
+    try widget.splice(0, 0, &elements);
+    widget.prepareRender(ui.Rect.fromFloats(0, 0, 10, 3));
+    try testing.expectEqual(@as(f64, 1), widget.view.mouse_wheel_scroll_sensitivity);
+    try testing.expectEqual(@as(f64, 5), widget.view.fast_scroll_sensitivity);
+
+    var wheel = ui.MouseEvent{ .kind = .wheel, .x = 1, .y = 1, .delta_y = 1 };
+    try testing.expect(widget.handleMouse(&wheel));
+    try testing.expectEqual(@as(f64, 3), widget.view.scroll_top);
+
+    var fast_wheel = ui.MouseEvent{ .kind = .wheel, .x = 1, .y = 1, .delta_y = 1, .mods = .{ .alt = true } };
+    try testing.expect(widget.handleMouse(&fast_wheel));
+    try testing.expectEqual(@as(f64, 18), widget.view.scroll_top);
+
+    try widget.updateOptions(.{
+        .mouse_wheel_scroll_sensitivity = 2,
+        .fast_scroll_sensitivity = 3,
+    });
+    widget.view.setScrollTop(0);
+    try testing.expect(widget.handleMouse(&wheel));
+    try testing.expectEqual(@as(f64, 6), widget.view.scroll_top);
+    try testing.expect(widget.handleMouse(&fast_wheel));
+    try testing.expectEqual(@as(f64, 24), widget.view.scroll_top);
+
+    // Fractional sensitivities round the wheel delta away from zero.
+    try widget.updateOptions(.{
+        .mouse_wheel_scroll_sensitivity = 0.5,
+        .fast_scroll_sensitivity = 1,
+    });
+    widget.view.setScrollTop(0);
+    try testing.expect(widget.handleMouse(&wheel));
+    try testing.expectEqual(@as(f64, 2), widget.view.scroll_top);
+
+    // The same multipliers apply to horizontal wheel deltas.
+    try widget.updateOptions(.{
+        .mouse_wheel_scroll_sensitivity = 2,
+        .fast_scroll_sensitivity = 3,
+    });
+    widget.view.scroll_width = 100;
+    widget.view.render_width = 10;
+    widget.view.setScrollLeft(0);
+    var horizontal_wheel = ui.MouseEvent{ .kind = .wheel, .x = 1, .y = 1, .delta_x = 1 };
+    try testing.expect(widget.handleMouse(&horizontal_wheel));
+    try testing.expectEqual(@as(usize, 6), widget.view.scrollLeft());
+    horizontal_wheel.mods.alt = true;
+    try testing.expect(widget.handleMouse(&horizontal_wheel));
+    try testing.expectEqual(@as(usize, 24), widget.view.scrollLeft());
+}
+
 const DetailState = struct {
     rows: [2]list.DomRowDetails = @splat(.{}),
 };

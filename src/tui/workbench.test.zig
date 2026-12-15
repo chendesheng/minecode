@@ -11062,6 +11062,41 @@ test "Workbench: horizontalScrolling configuration updates registered list views
     try std.testing.expect(!list.view.horizontal_scrolling);
 }
 
+test "Workbench: wheel scroll sensitivity configuration updates registered list views" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, io, &tmp, "list-wheel-scroll-sensitivity.txt", "alpha");
+    defer allocator.free(path);
+    const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer allocator.free(root);
+    const settings_path = try std.fmt.allocPrint(allocator, "{s}/settings.json", .{root});
+    defer allocator.free(settings_path);
+    const window = try TestWindow.init(allocator, io, &.{path}, 80, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.setUserSettingsPaths(&.{settings_path});
+    wb.ensureConfigurationReady();
+    try wb.initSidebar(root);
+    pumpSidebarForTests(wb);
+    wb.focusSidebar();
+    const explorer = wb.sidebar.?;
+    const list = &explorer.tree.tree.view.widget;
+    try std.testing.expectEqual(@as(f64, 1), list.view.mouse_wheel_scroll_sensitivity);
+    try std.testing.expectEqual(@as(f64, 5), list.view.fast_scroll_sensitivity);
+
+    try wb.setUserConfigurationValue("workbench.list.mouseWheelScrollSensitivity", .{ .float = 2.5 });
+    try wb.setUserConfigurationValue("workbench.list.fastScrollSensitivity", .{ .float = 4 });
+    try std.testing.expectEqual(@as(f64, 2.5), list.view.mouse_wheel_scroll_sensitivity);
+    try std.testing.expectEqual(@as(f64, 4), list.view.fast_scroll_sensitivity);
+
+    try wb.setUserConfigurationValue("workbench.list.mouseWheelScrollSensitivity", .{ .float = 1 });
+    try wb.setUserConfigurationValue("workbench.list.fastScrollSensitivity", .{ .float = 5 });
+    try std.testing.expectEqual(@as(f64, 1), list.view.mouse_wheel_scroll_sensitivity);
+    try std.testing.expectEqual(@as(f64, 5), list.view.fast_scroll_sensitivity);
+}
+
 test "Workbench: listScrollAtBoundary follows the focused list scroll position" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

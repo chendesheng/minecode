@@ -375,10 +375,14 @@ test "Table: updateOptions forwards list width/padding and multi-selection optio
         .padding_bottom = 1.5,
         .horizontal_scrolling = true,
         .multiple_selection_support = false,
+        .mouse_wheel_scroll_sensitivity = 2.5,
+        .fast_scroll_sensitivity = 4,
     });
     try testing.expectEqual(@as(f64, 1.5), table.list.view.padding_bottom);
     try testing.expect(table.list.view.horizontal_scrolling);
     try testing.expect(!table.list.multiple_selection_support);
+    try testing.expectEqual(@as(f64, 2.5), table.list.view.mouse_wheel_scroll_sensitivity);
+    try testing.expectEqual(@as(f64, 4), table.list.view.fast_scroll_sensitivity);
 
     // Shift-click no longer extends the range when multiple selection is off.
     var fixture: WindowFixture = undefined;

@@ -15,6 +15,8 @@ const instantiation = @import("../../instantiation/common/instantiation.zig");
 
 pub const multiple_select_modifier_setting_key = "workbench.list.multiSelectModifier";
 pub const horizontal_scrolling_setting_key = "workbench.list.horizontalScrolling";
+pub const mouse_wheel_scroll_sensitivity_setting_key = "workbench.list.mouseWheelScrollSensitivity";
+pub const fast_scroll_sensitivity_setting_key = "workbench.list.fastScrollSensitivity";
 
 pub const ListScrollBoundary = enum { none, top, bottom, both };
 
@@ -297,7 +299,7 @@ pub const ListService = struct {
         self.configuration_listener = null;
         self.configuration = configuration_service;
         self.refreshMultipleSelectionModifier();
-        try self.refreshHorizontalScrolling();
+        try self.refreshConfiguredOptions();
         if (configuration_service.on_did_change_configuration) |changes| {
             self.configuration_listener = try changes.listenDisposable(self, onConfigurationChanged);
         }
@@ -312,8 +314,12 @@ pub const ListService = struct {
         if (change.keys.len == 0 or configuration.affectsConfiguration(change, multiple_select_modifier_setting_key)) {
             self.refreshMultipleSelectionModifier();
         }
-        if (change.keys.len == 0 or configuration.affectsConfiguration(change, horizontal_scrolling_setting_key)) {
-            try self.refreshHorizontalScrolling();
+        if (change.keys.len == 0 or
+            configuration.affectsConfiguration(change, horizontal_scrolling_setting_key) or
+            configuration.affectsConfiguration(change, mouse_wheel_scroll_sensitivity_setting_key) or
+            configuration.affectsConfiguration(change, fast_scroll_sensitivity_setting_key))
+        {
+            try self.refreshConfiguredOptions();
         }
     }
 
@@ -332,15 +338,32 @@ pub const ListService = struct {
         return configuration_service.getBool(horizontal_scrolling_setting_key, false);
     }
 
-    fn applyHorizontalScrolling(self: *ListService, widget: WorkbenchListWidget) !void {
-        if (widget.horizontal_scrolling != null) return;
-        const list_widget = widget.list_widget orelse return;
-        try list_widget.updateOptions(.{ .horizontal_scrolling = self.configuredHorizontalScrolling() });
+    fn configuredNumber(self: *const ListService, key: []const u8, default: f64) f64 {
+        const configuration_service = self.configuration orelse return default;
+        const value = configuration_service.getValue(key) orelse return default;
+        return switch (value.*) {
+            .integer => |number| @floatFromInt(number),
+            .float => |number| number,
+            else => default,
+        };
     }
 
-    fn refreshHorizontalScrolling(self: *ListService) !void {
+    fn applyConfiguredOptions(self: *ListService, widget: WorkbenchListWidget) !void {
+        const list_widget = widget.list_widget orelse return;
+        if (self.configuration == null) return;
+        var update: list_widget_mod.OptionsUpdate = .{
+            .mouse_wheel_scroll_sensitivity = self.configuredNumber(mouse_wheel_scroll_sensitivity_setting_key, 1),
+            .fast_scroll_sensitivity = self.configuredNumber(fast_scroll_sensitivity_setting_key, 5),
+        };
+        if (widget.horizontal_scrolling == null) {
+            update.horizontal_scrolling = self.configuredHorizontalScrolling();
+        }
+        try list_widget.updateOptions(update);
+    }
+
+    fn refreshConfiguredOptions(self: *ListService) !void {
         for (self.lists.items) |entry| {
-            try self.applyHorizontalScrolling(entry.widget);
+            try self.applyConfiguredOptions(entry.widget);
         }
     }
 
@@ -437,7 +460,7 @@ pub const ListService = struct {
                 list_widget.multiple_selection_controller = self.multipleSelectionController();
             }
         }
-        try self.applyHorizontalScrolling(widget);
+        try self.applyConfiguredOptions(widget);
         try self.lists.append(self.allocator, entry);
         if (widget.focus.focused) self.last_focused_widget = entry;
     }

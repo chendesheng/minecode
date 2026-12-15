@@ -59,6 +59,14 @@ const HorizontalScrollingConfiguration = struct {
                 .key = mod.horizontal_scrolling_setting_key,
                 .default = .{ .bool = false },
             },
+            .{
+                .key = mod.mouse_wheel_scroll_sensitivity_setting_key,
+                .default = .{ .integer = 1 },
+            },
+            .{
+                .key = mod.fast_scroll_sensitivity_setting_key,
+                .default = .{ .integer = 5 },
+            },
         });
         const service = try configuration_service_mod.ConfigurationService.init(allocator, registry);
         errdefer service.deinit();
@@ -75,6 +83,22 @@ const HorizontalScrollingConfiguration = struct {
 
     fn set(self: *HorizontalScrollingConfiguration, enabled: bool) !void {
         try self.service.updateValue(mod.horizontal_scrolling_setting_key, .{ .bool = enabled }, .USER);
+    }
+
+    fn setMouseWheelScrollSensitivity(self: *HorizontalScrollingConfiguration, value: f64) !void {
+        try self.service.updateValue(
+            mod.mouse_wheel_scroll_sensitivity_setting_key,
+            .{ .float = value },
+            .USER,
+        );
+    }
+
+    fn setFastScrollSensitivity(self: *HorizontalScrollingConfiguration, value: f64) !void {
+        try self.service.updateValue(
+            mod.fast_scroll_sensitivity_setting_key,
+            .{ .float = value },
+            .USER,
+        );
     }
 };
 
@@ -256,6 +280,73 @@ test "ListService applies horizontalScrolling to registered ListWidgets and trac
     try config.set(false);
     try std.testing.expect(!widget.view.horizontal_scrolling);
     try std.testing.expect(!second.view.horizontal_scrolling);
+}
+
+test "ListService applies wheel scroll sensitivities to registered ListWidgets and tracks configuration" {
+    const allocator = std.testing.allocator;
+    var config = try HorizontalScrollingConfiguration.init(allocator);
+    defer config.deinit();
+    var service = mod.ListService.init(allocator);
+    defer service.deinit();
+    try service.bindConfiguration(config.api);
+
+    var widget = list_widget_mod.ListWidget.init(allocator, .{
+        .context = @ptrCast(&workbench_paged_delegate_context),
+        .get_height = workbenchPagedHeight,
+        .get_template_id = workbenchPagedTemplateId,
+    });
+    defer widget.deinit();
+    var focus = mod.ListFocus.init(allocator);
+    defer focus.deinit();
+    try service.register(.{
+        .context = &widget,
+        .focus = &focus,
+        .run = NoopList.run,
+        .list_widget = &widget,
+    });
+    try std.testing.expectEqual(@as(f64, 1), widget.view.mouse_wheel_scroll_sensitivity);
+    try std.testing.expectEqual(@as(f64, 5), widget.view.fast_scroll_sensitivity);
+
+    try config.setMouseWheelScrollSensitivity(2);
+    try std.testing.expectEqual(@as(f64, 2), widget.view.mouse_wheel_scroll_sensitivity);
+    try std.testing.expectEqual(@as(f64, 5), widget.view.fast_scroll_sensitivity);
+    try config.setFastScrollSensitivity(3);
+    try std.testing.expectEqual(@as(f64, 3), widget.view.fast_scroll_sensitivity);
+
+    // Config overrides caller-supplied ListWidget options, matching upstream
+    // `toWorkbenchListOptions`, which always writes these two fields.
+    var explicit = try list_widget_mod.ListWidget.initWithOptions(
+        allocator,
+        .{
+            .context = @ptrCast(&workbench_paged_delegate_context),
+            .get_height = workbenchPagedHeight,
+            .get_template_id = workbenchPagedTemplateId,
+        },
+        .{
+            .mouse_wheel_scroll_sensitivity = 7,
+            .fast_scroll_sensitivity = 9,
+        },
+    );
+    defer explicit.deinit();
+    var explicit_focus = mod.ListFocus.init(allocator);
+    defer explicit_focus.deinit();
+    try service.register(.{
+        .context = &explicit,
+        .focus = &explicit_focus,
+        .run = NoopList.run,
+        .list_widget = &explicit,
+    });
+    try std.testing.expectEqual(@as(f64, 2), explicit.view.mouse_wheel_scroll_sensitivity);
+    try std.testing.expectEqual(@as(f64, 3), explicit.view.fast_scroll_sensitivity);
+
+    // Keyless reset re-reads the defaults when the user values are removed.
+    config.service.user.removeValue(mod.mouse_wheel_scroll_sensitivity_setting_key);
+    config.service.user.removeValue(mod.fast_scroll_sensitivity_setting_key);
+    config.api.on_did_change_configuration.?.fire(.{ .source = .DEFAULT, .keys = &.{} }) catch {};
+    try std.testing.expectEqual(@as(f64, 1), widget.view.mouse_wheel_scroll_sensitivity);
+    try std.testing.expectEqual(@as(f64, 5), widget.view.fast_scroll_sensitivity);
+    try std.testing.expectEqual(@as(f64, 1), explicit.view.mouse_wheel_scroll_sensitivity);
+    try std.testing.expectEqual(@as(f64, 5), explicit.view.fast_scroll_sensitivity);
 }
 
 test "WorkbenchList evaluates listHasSelectionOrFocus from selection and focus" {
@@ -693,6 +784,13 @@ test "WorkbenchTable horizontalScrolling follows configuration unless explicitly
     try std.testing.expect(!default_table.table.list.view.horizontal_scrolling);
     try std.testing.expect(!disabled_table.table.list.view.horizontal_scrolling);
     try std.testing.expect(enabled_table.table.list.view.horizontal_scrolling);
+
+    try config.setMouseWheelScrollSensitivity(2);
+    try config.setFastScrollSensitivity(3);
+    try std.testing.expectEqual(@as(f64, 2), default_table.table.list.view.mouse_wheel_scroll_sensitivity);
+    try std.testing.expectEqual(@as(f64, 3), default_table.table.list.view.fast_scroll_sensitivity);
+    try std.testing.expectEqual(@as(f64, 2), disabled_table.table.list.view.mouse_wheel_scroll_sensitivity);
+    try std.testing.expectEqual(@as(f64, 3), enabled_table.table.list.view.fast_scroll_sensitivity);
 }
 
 fn workbenchPagedDelegate() list_mod.VirtualDelegate {
@@ -788,6 +886,8 @@ test "WorkbenchPagedList applies options and exposes selection navigation at reg
                 .horizontal_scrolling = true,
                 .padding_bottom = 1.5,
                 .multiple_selection_support = false,
+                .mouse_wheel_scroll_sensitivity = 2.5,
+                .fast_scroll_sensitivity = 4,
             },
         },
     );
@@ -799,6 +899,8 @@ test "WorkbenchPagedList applies options and exposes selection navigation at reg
     try std.testing.expect(paged.paged.widget().view.horizontal_scrolling);
     try std.testing.expectEqual(@as(f64, 1.5), paged.paged.widget().view.padding_bottom);
     try std.testing.expect(!paged.paged.widget().multiple_selection_support);
+    try std.testing.expectEqual(@as(f64, 2.5), paged.paged.widget().view.mouse_wheel_scroll_sensitivity);
+    try std.testing.expectEqual(@as(f64, 4), paged.paged.widget().view.fast_scroll_sensitivity);
 }
 
 test "WorkbenchPagedList horizontalScrolling follows configuration unless explicitly set" {
@@ -852,4 +954,11 @@ test "WorkbenchPagedList horizontalScrolling follows configuration unless explic
     try std.testing.expect(!default_paged.paged.widget().view.horizontal_scrolling);
     try std.testing.expect(!disabled_paged.paged.widget().view.horizontal_scrolling);
     try std.testing.expect(enabled_paged.paged.widget().view.horizontal_scrolling);
+
+    try config.setMouseWheelScrollSensitivity(2);
+    try config.setFastScrollSensitivity(3);
+    try std.testing.expectEqual(@as(f64, 2), default_paged.paged.widget().view.mouse_wheel_scroll_sensitivity);
+    try std.testing.expectEqual(@as(f64, 3), default_paged.paged.widget().view.fast_scroll_sensitivity);
+    try std.testing.expectEqual(@as(f64, 2), disabled_paged.paged.widget().view.mouse_wheel_scroll_sensitivity);
+    try std.testing.expectEqual(@as(f64, 3), enabled_paged.paged.widget().view.fast_scroll_sensitivity);
 }

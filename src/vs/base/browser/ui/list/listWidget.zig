@@ -397,12 +397,16 @@ pub const ListWidget = struct {
         switch (event.kind) {
             .wheel => {
                 var handled = false;
+                const sensitivity = self.view.mouse_wheel_scroll_sensitivity *
+                    (if (event.mods.alt) self.view.fast_scroll_sensitivity else 1);
                 if (event.delta_y != 0) {
-                    self.view.scrollBy(@as(f64, @floatFromInt(event.delta_y)) * 3);
+                    self.view.scrollBy(self.wheelScrollDelta(event.delta_y, sensitivity));
                     handled = true;
                 }
                 if (self.view.horizontal_scrolling and event.delta_x != 0) {
-                    _ = self.view.scrollByX(@as(i64, event.delta_x) * 3);
+                    const delta = self.wheelScrollDelta(event.delta_x, sensitivity);
+                    const safe_delta = std.math.clamp(delta, -9.0e15, 9.0e15);
+                    _ = self.view.scrollByX(@intFromFloat(safe_delta));
                     handled = true;
                 }
                 return handled;
@@ -449,5 +453,16 @@ pub const ListWidget = struct {
             },
             else => return false,
         }
+    }
+
+    /// Terminal wheel deltas are reported in lines (TermDOM reports three per
+    /// notch). Keep the existing three-cell scale, then apply the upstream
+    /// ScrollableElement multipliers. Like upstream, round the resulting delta
+    /// away from zero so a fractional sensitivity still scrolls.
+    fn wheelScrollDelta(_: *const ListWidget, delta: i32, sensitivity: f64) f64 {
+        const value = @as(f64, @floatFromInt(delta)) * 3 * sensitivity;
+        if (value > 0) return @ceil(value);
+        if (value < 0) return @floor(value);
+        return 0;
     }
 };

@@ -33,6 +33,8 @@ pub const Options = struct {
     padding_bottom: f64 = 0,
     user_selection: bool = false,
     multiple_selection_support: bool = true,
+    mouse_wheel_scroll_sensitivity: f64 = 1,
+    fast_scroll_sensitivity: f64 = 5,
 };
 
 /// Terminal subset of `IListOptionsUpdate`.
@@ -40,6 +42,8 @@ pub const OptionsUpdate = struct {
     padding_bottom: ?f64 = null,
     horizontal_scrolling: ?bool = null,
     multiple_selection_support: ?bool = null,
+    mouse_wheel_scroll_sensitivity: ?f64 = null,
+    fast_scroll_sensitivity: ?f64 = null,
 };
 
 pub fn ResolveResult(comptime T: type) type {
@@ -173,6 +177,8 @@ pub fn PagedList(comptime T: type) type {
                     .support_dynamic_heights = options.support_dynamic_heights,
                     .padding_bottom = options.padding_bottom,
                     .user_selection = options.user_selection,
+                    .mouse_wheel_scroll_sensitivity = options.mouse_wheel_scroll_sensitivity,
+                    .fast_scroll_sensitivity = options.fast_scroll_sensitivity,
                 }),
                 .renderers = states,
                 .index_elements = std.array_list.Managed(*IndexElement).init(allocator),
@@ -196,6 +202,8 @@ pub fn PagedList(comptime T: type) type {
             try self.list.updateOptions(.{
                 .padding_bottom = options.padding_bottom,
                 .horizontal_scrolling = options.horizontal_scrolling,
+                .mouse_wheel_scroll_sensitivity = options.mouse_wheel_scroll_sensitivity,
+                .fast_scroll_sensitivity = options.fast_scroll_sensitivity,
             });
             if (options.multiple_selection_support) |value| {
                 self.list.multiple_selection_support = value;
