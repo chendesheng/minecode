@@ -116,6 +116,7 @@ pub const MarkersView = struct {
     table: ?*table_mod.MarkersTable = null,
     table_dirty: bool = true,
     filter_text: []u8 = &.{},
+    filter_editing: bool = false,
     show_errors: bool = true,
     show_warnings: bool = true,
     show_infos: bool = true,
@@ -255,6 +256,70 @@ pub const MarkersView = struct {
             self.syncTableSelection();
         }
         self.notifyChanged();
+    }
+
+    pub fn focusFilter(self: *MarkersView) void {
+        if (self.filter_editing) return;
+        self.filter_editing = true;
+        self.notifyChanged();
+    }
+
+    pub fn focusProblemsFromFilter(self: *MarkersView) void {
+        if (!self.filter_editing) return;
+        self.filter_editing = false;
+        self.notifyChanged();
+    }
+
+    pub fn clearFilterText(self: *MarkersView) !void {
+        try self.setFilter("");
+    }
+
+    /// Terminal input for the Problems filter. Text is applied immediately to
+    /// the active (table) projection; Escape clears and closes, Enter closes
+    /// while retaining the filter.
+    pub fn filterInputKey(self: *MarkersView, event: *const ui.KeyEvent) !bool {
+        if (!self.filter_editing) return false;
+        switch (event.key) {
+            .escape => {
+                try self.setFilter("");
+                self.filter_editing = false;
+                self.notifyChanged();
+                return true;
+            },
+            .enter => {
+                self.filter_editing = false;
+                self.notifyChanged();
+                return true;
+            },
+            .backspace => {
+                if (self.filter_text.len == 0) return true;
+                var index = self.filter_text.len - 1;
+                while (index > 0 and (self.filter_text[index] & 0xC0) == 0x80) index -= 1;
+                try self.setFilter(self.filter_text[0..index]);
+                return true;
+            },
+            .char => |codepoint| {
+                if (event.mods.ctrl or event.mods.alt) return false;
+                var encoded: [4]u8 = undefined;
+                const len = std.unicode.utf8Encode(codepoint, &encoded) catch return true;
+                var buffer: [512]u8 = undefined;
+                if (self.filter_text.len + len > buffer.len) return true;
+                @memcpy(buffer[0..self.filter_text.len], self.filter_text);
+                @memcpy(buffer[self.filter_text.len..][0..len], encoded[0..len]);
+                try self.setFilter(buffer[0 .. self.filter_text.len + len]);
+                return true;
+            },
+            .text => |text| {
+                if (event.mods.ctrl or event.mods.alt) return false;
+                var buffer: [512]u8 = undefined;
+                if (self.filter_text.len + text.len > buffer.len) return true;
+                @memcpy(buffer[0..self.filter_text.len], self.filter_text);
+                @memcpy(buffer[self.filter_text.len..][0..text.len], text);
+                try self.setFilter(buffer[0 .. self.filter_text.len + text.len]);
+                return true;
+            },
+            else => return false,
+        }
     }
 
     pub fn init(allocator: Allocator) MarkersView {

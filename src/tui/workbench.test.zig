@@ -3098,6 +3098,45 @@ test "Workbench: Problems table mode renders rows and follows filter and tree sw
     try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_AS_TABLE_ACTION_ID);
     try std.testing.expectEqual(@as(usize, 1), view.table.?.length());
     try std.testing.expectEqualStrings("boom", view.table.?.items[0].marker.message);
+
+    const keys = (try workbench.ensureContextKeys()).interface();
+    try std.testing.expect(keys.getContextKeyValue("problemsVisibility").boolean);
+    try std.testing.expect(keys.getContextKeyValue("problems.filter.errors").boolean);
+    try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_FOCUS_FILTER);
+    try std.testing.expect(view.filter_editing);
+    try std.testing.expectEqualStrings("boom", view.filter_text);
+    try std.testing.expect(keys.getContextKeyValue("problemsFilterFocus").boolean);
+    try std.testing.expect(try terminal_workbench.handlePanelKey(workbench, &.{ .key = .escape }));
+    try std.testing.expect(!view.filter_editing);
+    try std.testing.expectEqualStrings("", view.filter_text);
+    try std.testing.expectEqual(@as(usize, 2), view.table.?.length());
+    try std.testing.expect(!keys.getContextKeyValue("problemsFilterFocus").boolean);
+
+    try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_FOCUS_FILTER);
+    try std.testing.expect(try terminal_workbench.handlePanelKey(workbench, &.{ .key = .{ .text = "sec" } }));
+    try std.testing.expectEqualStrings("sec", view.filter_text);
+    try std.testing.expectEqual(@as(usize, 1), view.table.?.length());
+    try std.testing.expectEqualStrings("second", view.table.?.items[0].marker.message);
+    try std.testing.expect(try terminal_workbench.handlePanelKey(workbench, &.{ .key = .backspace }));
+    try std.testing.expectEqualStrings("se", view.filter_text);
+    out.clearRetainingCapacity();
+    try renderFrame(workbench, &out.writer);
+    try std.testing.expect(try workbenchFrameHasText(workbench, allocator, "Filter: se"));
+    try std.testing.expect(try terminal_workbench.handlePanelKey(workbench, &.{ .key = .enter }));
+    try std.testing.expect(!view.filter_editing);
+    try std.testing.expectEqualStrings("se", view.filter_text);
+
+    try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_CLEAR_FILTER_TEXT);
+    try std.testing.expectEqualStrings("", view.filter_text);
+    try std.testing.expectEqual(@as(usize, 2), view.table.?.length());
+    try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_TOGGLE_ERRORS_ACTION_ID);
+    try std.testing.expect(!view.show_errors);
+    try std.testing.expectEqual(@as(usize, 1), view.table.?.length());
+    try std.testing.expectEqualStrings("second", view.table.?.items[0].marker.message);
+    try std.testing.expect(!keys.getContextKeyValue("problems.filter.errors").boolean);
+    try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_TOGGLE_ERRORS_ACTION_ID);
+    try std.testing.expect(view.show_errors);
+    try std.testing.expectEqual(@as(usize, 2), view.table.?.length());
 }
 
 test "Workbench: Problems view mode persists across a fresh window reload" {

@@ -571,6 +571,7 @@ pub const TerminalWorkbench = struct {
     definitions_peek_dispose_listener: ?usize = null,
     definitions_peek_model_listener: ?usize = null,
     list_search_label: ?*ui.Node = null,
+    markers_filter_label: ?*ui.Node = null,
     sidebar_placeholder: ?*ui.Node = null,
     panel_placeholder: ?*ui.Node = null,
     document_semantic_tokens: ?*@import("../vs/editor/contrib/semanticTokens/browser/documentSemanticTokens.zig").DocumentSemanticTokensFeature = null,
@@ -656,6 +657,7 @@ pub const TerminalWorkbench = struct {
         self.definitions_peek_dispose_listener = null;
         self.definitions_peek_model_listener = null;
         self.list_search_label = null;
+        self.markers_filter_label = null;
         self.sidebar_placeholder = null;
         self.panel_placeholder = null;
         self.allocator = allocator;
@@ -2504,7 +2506,7 @@ pub const TerminalWorkbench = struct {
     }
 
     pub fn removeHostLabels(self: *TerminalWorkbench) void {
-        for ([_]*?*ui.Node{ &self.list_search_label, &self.sidebar_placeholder, &self.panel_placeholder }) |slot| {
+        for ([_]*?*ui.Node{ &self.list_search_label, &self.markers_filter_label, &self.sidebar_placeholder, &self.panel_placeholder }) |slot| {
             if (slot.*) |node| {
                 node.remove();
                 node.release();
@@ -5760,6 +5762,11 @@ pub const TerminalWorkbench = struct {
             .repl_view_focused = self.focus == .repl,
             .active_panel = if (geometry_value.panelShown()) geometry_value.activePanelId() else "",
             .problems_view_mode = if (self.problems_view) |*view| @tagName(view.view_mode) else "tree",
+            .problems_visible = self.problemsVisible(),
+            .problems_filter_focus = if (self.problems_view) |*view| view.filter_editing else false,
+            .problems_filter_errors = if (self.problems_view) |*view| view.show_errors else true,
+            .problems_filter_warnings = if (self.problems_view) |*view| view.show_warnings else true,
+            .problems_filter_info = if (self.problems_view) |*view| view.show_infos else true,
             .quick_access_open = self.quick_access.isOpen(),
             .files_picker_open = self.quick_access.isOpen() and !self.quick_access.isPickOpen(),
             .workspace_folder_count = self.workspace.getWorkspace().folders.items.len,

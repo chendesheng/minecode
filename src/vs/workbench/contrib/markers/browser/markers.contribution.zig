@@ -13,6 +13,11 @@ const MarkersView = @import("markersView.zig").MarkersView;
 
 const tree_view_mode: contextkey.Expr = .{ .Equals = .{ .key = markers.MARKERS_VIEW_MODE_CONTEXT_KEY, .value = .{ .string = "tree" } } };
 const table_view_mode: contextkey.Expr = .{ .Equals = .{ .key = markers.MARKERS_VIEW_MODE_CONTEXT_KEY, .value = .{ .string = "table" } } };
+const problems_visible: contextkey.Expr = .{ .Equals = .{ .key = markers.MARKERS_VISIBILITY_CONTEXT_KEY, .value = .{ .boolean = true } } };
+const filter_focused: contextkey.Expr = .{ .Equals = .{ .key = markers.MARKERS_VIEW_FILTER_FOCUS_CONTEXT_KEY, .value = .{ .boolean = true } } };
+const show_errors: contextkey.Expr = .{ .Equals = .{ .key = markers.MARKERS_FILTER_ERRORS_CONTEXT_KEY, .value = .{ .boolean = true } } };
+const show_warnings: contextkey.Expr = .{ .Equals = .{ .key = markers.MARKERS_FILTER_WARNINGS_CONTEXT_KEY, .value = .{ .boolean = true } } };
+const show_infos: contextkey.Expr = .{ .Equals = .{ .key = markers.MARKERS_FILTER_INFO_CONTEXT_KEY, .value = .{ .boolean = true } } };
 
 pub const properties = [_]@import("../../../../platform/configuration/common/configurationRegistry.zig").PropertySchema{
     .{ .key = "problems.sortOrder", .value_type = "string", .default = .{ .string = "severity" }, .enum_values = &.{ .{ .string = "severity" }, .{ .string = "position" } } },
@@ -51,6 +56,36 @@ pub const view_actions = [_]actions.Action2{
         .context = @constCast(&{}),
         .run_fn = viewAsTableAction,
     },
+    .{
+        .command = .{ .id = markers.Markers.MARKERS_VIEW_TOGGLE_ERRORS_ACTION_ID, .title = "Show Errors", .category = "Problems", .precondition = &problems_visible, .toggled = &show_errors },
+        .context = @constCast(&{}),
+        .run_fn = toggleErrorsAction,
+    },
+    .{
+        .command = .{ .id = markers.Markers.MARKERS_VIEW_TOGGLE_WARNINGS_ACTION_ID, .title = "Show Warnings", .category = "Problems", .precondition = &problems_visible, .toggled = &show_warnings },
+        .context = @constCast(&{}),
+        .run_fn = toggleWarningsAction,
+    },
+    .{
+        .command = .{ .id = markers.Markers.MARKERS_VIEW_TOGGLE_INFOS_ACTION_ID, .title = "Show Infos", .category = "Problems", .precondition = &problems_visible, .toggled = &show_infos },
+        .context = @constCast(&{}),
+        .run_fn = toggleInfosAction,
+    },
+    .{
+        .command = .{ .id = markers.Markers.MARKERS_VIEW_FOCUS_FILTER, .title = "Focus problems filter", .precondition = &problems_visible },
+        .context = @constCast(&{}),
+        .run_fn = focusFilterAction,
+    },
+    .{
+        .command = .{ .id = markers.Markers.MARKERS_VIEW_CLEAR_FILTER_TEXT, .title = "Clear filters text", .category = "Problems", .precondition = &problems_visible },
+        .context = @constCast(&{}),
+        .run_fn = clearFilterAction,
+    },
+    .{
+        .command = .{ .id = markers.Markers.FOCUS_PROBLEMS_FROM_FILTER, .title = "Focus problems view", .precondition = &filter_focused },
+        .context = @constCast(&{}),
+        .run_fn = focusProblemsFromFilterAction,
+    },
 };
 
 pub fn show(views_api: views_service.IViewsService) !void {
@@ -83,4 +118,39 @@ fn setViewMode(accessor: ServicesAccessor, mode: markers.MarkersViewMode) !void 
     const views_api = (try accessor.get(views_service.views_service_id)).*;
     const view = views_api.getActiveViewWithId(MarkersView) orelse return;
     view.setViewMode(mode);
+}
+
+fn activeMarkersView(accessor: ServicesAccessor) !?*MarkersView {
+    const views_api = (try accessor.get(views_service.views_service_id)).*;
+    return views_api.getActiveViewWithId(MarkersView);
+}
+
+fn toggleErrorsAction(_: *anyopaque, accessor: ServicesAccessor) !void {
+    const view = (try activeMarkersView(accessor)) orelse return;
+    try view.setSeverityFilters(!view.show_errors, view.show_warnings, view.show_infos);
+}
+
+fn toggleWarningsAction(_: *anyopaque, accessor: ServicesAccessor) !void {
+    const view = (try activeMarkersView(accessor)) orelse return;
+    try view.setSeverityFilters(view.show_errors, !view.show_warnings, view.show_infos);
+}
+
+fn toggleInfosAction(_: *anyopaque, accessor: ServicesAccessor) !void {
+    const view = (try activeMarkersView(accessor)) orelse return;
+    try view.setSeverityFilters(view.show_errors, view.show_warnings, !view.show_infos);
+}
+
+fn focusFilterAction(_: *anyopaque, accessor: ServicesAccessor) !void {
+    const view = (try activeMarkersView(accessor)) orelse return;
+    view.focusFilter();
+}
+
+fn clearFilterAction(_: *anyopaque, accessor: ServicesAccessor) !void {
+    const view = (try activeMarkersView(accessor)) orelse return;
+    try view.clearFilterText();
+}
+
+fn focusProblemsFromFilterAction(_: *anyopaque, accessor: ServicesAccessor) !void {
+    const view = (try activeMarkersView(accessor)) orelse return;
+    view.focusProblemsFromFilter();
 }

@@ -293,6 +293,7 @@ pub fn renderFrame(workbench: *Workbench, writer: *std.Io.Writer) !void {
 pub fn cursorCell(workbench: *Workbench) ?@import("../vs/editor/standalone/browser/terminalEditorView.zig").Cell {
     if (workbench.tree_find.active) return treeFindCursor(workbench);
     if (workbench.list_search.active) return listSearchCursor(workbench);
+    if (workbench.problems_view) |*view| if (view.filter_editing) return markersFilterCursor(workbench);
     if (workbench.core.notification_controller) |controller| if (controller.focusedItem() != null or (controller.center.is_visible and controller.center_focus)) return null;
     if (workbench.isDialogOpen() or workbench.context_menu_service.current != null) return null;
     if (workbench.breadcrumbs.pickerVisible()) return null;
@@ -355,11 +356,29 @@ fn treeFindCursor(workbench: *Workbench) ?@import("../vs/editor/standalone/brows
     return searchCursor(workbench, query, 7);
 }
 
+/// Caret cell for the Problems filter overlay at the top of panel content.
+fn markersFilterCursor(workbench: *Workbench) ?@import("../vs/editor/standalone/browser/terminalEditorView.zig").Cell {
+    const view = if (workbench.problems_view) |*value| value else return null;
+    const content = panel_part_mod.contentRect(workbench.geometry().panelRect());
+    const width = content.w.snap();
+    if (width == 0) return null;
+    var col = content.x.snap() + 9;
+    var offset: usize = 0;
+    while (offset < view.filter_text.len) {
+        const decoded = ui.dom.decodeAt(view.filter_text, offset);
+        offset += decoded.len;
+        col += ui.dom.defaultMeasureWidth(decoded.cp);
+    }
+    if (col >= content.x.snap() + width) return null;
+    return .{ .row = content.y.snap(), .col = col };
+}
+
 fn resolveCursor(context: *anyopaque) ?ui.screen.TextCursor {
     const workbench: *Workbench = @ptrCast(@alignCast(context));
     const cell = cursorCell(workbench) orelse return null;
     var caret = ui.screen.TextCursor{ .row = cell.row, .col = cell.col };
     if (workbench.list_search.active or workbench.tree_find.active or workbench.ui_window.textCursor() != null) return caret;
+    if (workbench.problems_view) |*view| if (view.filter_editing) return caret;
     caret.shape = .block;
     if (workbench.focus == .editor) {
         // Read the style from the same pane that owns the caret. Multi-diff
@@ -660,6 +679,7 @@ fn renderPanel(self: *Workbench) !void {
         if (self.problems_view) |*view| {
             try view.mount(panel_container);
             try view.render(content, self.focus == .problems, .{ .show_header = false });
+            if (view.filter_editing) try renderMarkersFilter(self, content);
         } else {
             try renderPlaceholder(self, .panel, content);
         }
@@ -669,6 +689,31 @@ fn renderPanel(self: *Workbench) !void {
     } else {
         try renderPlaceholder(self, .panel, content);
     }
+}
+
+fn renderMarkersFilter(self: *Workbench, content: ui.Rect) !void {
+    const width = content.w.snap();
+    if (width == 0) return;
+    const view = if (self.problems_view) |*value| value else return;
+    const foreground = self.themeColor("input.foreground", .{ 204, 204, 204 });
+    const background = self.themeColor("input.background", .{ 60, 60, 60 });
+    const query = view.filter_text;
+    const suffix_x = 9 + textCellWidth(query) + 2;
+    const segments = [_]HostTextSegment{
+        .{ .x = 1, .text = "Filter: ", .color = foreground },
+        .{ .x = 9, .text = query, .color = foreground },
+        .{ .x = suffix_x, .text = "Esc clears", .color = .{ .r = 150, .g = 150, .b = 150 } },
+    };
+    self.markers_filter_label = try createHostLabel(
+        self,
+        .panel,
+        content.x.snap(),
+        content.y.snap(),
+        width,
+        1,
+        background,
+        &segments,
+    );
 }
 
 fn renderSearchEditorQueries(self: *Workbench) !void {
@@ -1319,6 +1364,9 @@ pub fn handlePanelKey(self: *Workbench, event: *const ui.KeyEvent) !bool {
     switch (self.focus) {
         .bulk_edit, .output, .repl, .problems, .panel => {},
         else => return false,
+    }
+    if (self.problems_view) |*view| {
+        if (view.filter_editing and try view.filterInputKey(event)) return true;
     }
     if (event.key == .escape and self.layout.isZenModeActive()) return false;
     _ = try self.ensureGlobalService();

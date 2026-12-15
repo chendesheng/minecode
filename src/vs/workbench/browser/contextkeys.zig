@@ -77,6 +77,11 @@ pub const WindowContextState = struct {
     panel_focused: bool,
     active_panel: []const u8,
     problems_view_mode: []const u8 = "tree",
+    problems_visible: bool = false,
+    problems_filter_focus: bool = false,
+    problems_filter_errors: bool = true,
+    problems_filter_warnings: bool = true,
+    problems_filter_info: bool = true,
     quick_access_open: bool,
     files_picker_open: bool,
     resource_scheme: []const u8,
@@ -169,6 +174,11 @@ const WindowContextKeys = struct {
     panel_focus: contextkeys.IContextKey,
     active_panel: contextkeys.IContextKey,
     problems_view_mode: contextkeys.IContextKey,
+    problems_visible: contextkeys.IContextKey,
+    problems_filter_focus: contextkeys.IContextKey,
+    problems_filter_errors: contextkeys.IContextKey,
+    problems_filter_warnings: contextkeys.IContextKey,
+    problems_filter_info: contextkeys.IContextKey,
     in_quick_open: contextkeys.IContextKey,
     in_files_picker: contextkeys.IContextKey,
     explorer_viewlet_visible: contextkeys.IContextKey,
@@ -269,6 +279,11 @@ const WindowContextKeys = struct {
             .panel_focus = try service.createKey("panelFocus", .{ .boolean = false }),
             .active_panel = try service.createKey("activePanel", .{ .string = "" }),
             .problems_view_mode = try service.createKey("problemsViewMode", .{ .string = "tree" }),
+            .problems_visible = try service.createKey("problemsVisibility", .{ .boolean = false }),
+            .problems_filter_focus = try service.createKey("problemsFilterFocus", .{ .boolean = false }),
+            .problems_filter_errors = try service.createKey("problems.filter.errors", .{ .boolean = true }),
+            .problems_filter_warnings = try service.createKey("problems.filter.warnings", .{ .boolean = true }),
+            .problems_filter_info = try service.createKey("problems.filter.info", .{ .boolean = true }),
             .in_quick_open = try service.createKey("inQuickOpen", .{ .boolean = false }),
             .in_files_picker = try service.createKey("inFilesPicker", .{ .boolean = false }),
             .explorer_viewlet_visible = try service.createKey("explorerViewletVisible", .{ .boolean = false }),
@@ -459,6 +474,11 @@ pub const WorkbenchContextKeysHandler = struct {
         keys.panel_focus.set(.{ .boolean = state.panel_focused });
         keys.active_panel.set(.{ .string = state.active_panel });
         keys.problems_view_mode.set(.{ .string = state.problems_view_mode });
+        keys.problems_visible.set(.{ .boolean = state.problems_visible });
+        keys.problems_filter_focus.set(.{ .boolean = state.problems_filter_focus });
+        keys.problems_filter_errors.set(.{ .boolean = state.problems_filter_errors });
+        keys.problems_filter_warnings.set(.{ .boolean = state.problems_filter_warnings });
+        keys.problems_filter_info.set(.{ .boolean = state.problems_filter_info });
         keys.in_quick_open.set(.{ .boolean = state.quick_access_open });
         keys.in_files_picker.set(.{ .boolean = state.files_picker_open });
         keys.explorer_viewlet_visible.set(.{ .boolean = state.sidebar_visible and explorer_active });
