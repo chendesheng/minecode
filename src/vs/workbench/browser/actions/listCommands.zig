@@ -14,6 +14,15 @@ const has_selection_or_focus = contextkey.Expr{ .Defined = "listHasSelectionOrFo
 const supports_multiselect = contextkey.Expr{ .Defined = "listSupportsMultiselect" };
 const clear_when = contextkey.Expr{ .And = @constCast(&[_]*const contextkey.Expr{ &list_focus, &no_input_focus, &has_selection_or_focus }) };
 const select_all_when = contextkey.Expr{ .And = @constCast(&[_]*const contextkey.Expr{ &list_focus, &supports_multiselect }) };
+const scroll_boundary_none = contextkey.Expr{ .Equals = .{ .key = "listScrollAtBoundary", .value = .{ .string = "none" } } };
+const scroll_boundary_top = contextkey.Expr{ .Equals = .{ .key = "listScrollAtBoundary", .value = .{ .string = "top" } } };
+const scroll_boundary_bottom = contextkey.Expr{ .Equals = .{ .key = "listScrollAtBoundary", .value = .{ .string = "bottom" } } };
+const scroll_boundary_both = contextkey.Expr{ .Equals = .{ .key = "listScrollAtBoundary", .value = .{ .string = "both" } } };
+const scroll_not_at_top = contextkey.Expr{ .Or = @constCast(&[_]*const contextkey.Expr{ &scroll_boundary_none, &scroll_boundary_bottom }) };
+const scroll_not_at_bottom = contextkey.Expr{ .Or = @constCast(&[_]*const contextkey.Expr{ &scroll_boundary_none, &scroll_boundary_top }) };
+const scroll_up_when = contextkey.Expr{ .And = @constCast(&[_]*const contextkey.Expr{ &list_focus, &scroll_not_at_top }) };
+const scroll_down_when = contextkey.Expr{ .And = @constCast(&[_]*const contextkey.Expr{ &list_focus, &scroll_not_at_bottom }) };
+const sticky_scroll_focused = contextkey.Expr{ .Defined = "treestickyScrollFocused" };
 const list_weight = @backingInt(keybindings.KeybindingWeight.WorkbenchContrib);
 
 const focus_any_down_binding: keybindings.IKeybindingRule = .{
@@ -69,6 +78,75 @@ const select_all_binding: keybindings.IKeybindingRule = .{
     .weight = list_weight,
     .when = &select_all_when,
     .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyA) },
+};
+const expand_selection_down_binding: keybindings.IKeybindingRule = .{
+    .id = "list.expandSelectionDown",
+    .weight = list_weight,
+    .when = &select_all_when,
+    .bindings = .{ .primary = key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.DownArrow) },
+};
+const expand_selection_up_binding: keybindings.IKeybindingRule = .{
+    .id = "list.expandSelectionUp",
+    .weight = list_weight,
+    .when = &select_all_when,
+    .bindings = .{ .primary = key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.UpArrow) },
+};
+const toggle_selection_binding: keybindings.IKeybindingRule = .{
+    .id = "list.toggleSelection",
+    .weight = list_weight,
+    .when = &list_focus,
+    .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.Enter) },
+};
+const scroll_up_binding: keybindings.IKeybindingRule = .{
+    .id = "list.scrollUp",
+    .weight = list_weight,
+    .when = &scroll_up_when,
+    .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.UpArrow) },
+};
+const scroll_down_binding: keybindings.IKeybindingRule = .{
+    .id = "list.scrollDown",
+    .weight = list_weight,
+    .when = &scroll_down_when,
+    .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.DownArrow) },
+};
+const show_hover_binding: keybindings.IKeybindingRule = .{
+    .id = "list.showHover",
+    .weight = list_weight,
+    .when = &list_focus,
+    .bindings = .{ .primary = key_codes.KeyChord(
+        key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyK),
+        key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyI),
+    ) },
+};
+const sticky_scroll_collapse_binding: keybindings.IKeybindingRule = .{
+    .id = "list.stickyScroll.collapse",
+    .weight = list_weight + 50,
+    .when = &sticky_scroll_focused,
+    .bindings = .{
+        .primary = @backingInt(key_codes.KeyCode.LeftArrow),
+        .mac = .{
+            .primary = @backingInt(key_codes.KeyCode.LeftArrow),
+            .secondary = &.{key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.UpArrow)},
+        },
+    },
+};
+const sticky_scroll_select_binding: keybindings.IKeybindingRule = .{
+    .id = "list.stickyScrollselect",
+    .weight = list_weight + 50,
+    .when = &sticky_scroll_focused,
+    .bindings = .{
+        .primary = @backingInt(key_codes.KeyCode.Enter),
+        .mac = .{
+            .primary = @backingInt(key_codes.KeyCode.Enter),
+            .secondary = &.{key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.DownArrow)},
+        },
+    },
+};
+const sticky_scroll_toggle_expand_binding: keybindings.IKeybindingRule = .{
+    .id = "list.stickyScrolltoggleExpand",
+    .weight = list_weight + 50,
+    .when = &sticky_scroll_focused,
+    .bindings = .{ .primary = @backingInt(key_codes.KeyCode.Space) },
 };
 
 fn listAction(comptime id: []const u8, title: []const u8, comptime operation: lists.Navigation) actions.Action2 {
@@ -160,6 +238,81 @@ pub const list_actions = [_]actions.Action2{
         .run_fn = collapseAllToFocus,
     },
     .{
+        .command = .{ .id = "list.expandSelectionDown", .title = "Expand Selection Down", .category = "List", .precondition = &select_all_when },
+        .f1 = true,
+        .context = @constCast(&{}),
+        .run_fn = expandSelectionDownList,
+        .keybindings = &.{expand_selection_down_binding},
+    },
+    .{
+        .command = .{ .id = "list.expandSelectionUp", .title = "Expand Selection Up", .category = "List", .precondition = &select_all_when },
+        .f1 = true,
+        .context = @constCast(&{}),
+        .run_fn = expandSelectionUpList,
+        .keybindings = &.{expand_selection_up_binding},
+    },
+    .{
+        .command = .{ .id = "list.toggleSelection", .title = "Toggle Selection", .category = "List", .precondition = &list_focus },
+        .f1 = true,
+        .context = @constCast(&{}),
+        .run_fn = toggleSelectionList,
+        .keybindings = &.{toggle_selection_binding},
+    },
+    .{
+        .command = .{ .id = "list.showHover", .title = "Show Hover", .category = "List", .precondition = &list_focus },
+        .f1 = true,
+        .context = @constCast(&{}),
+        .run_fn = showHoverList,
+        .keybindings = &.{show_hover_binding},
+    },
+    .{
+        .command = .{ .id = "list.scrollUp", .title = "Scroll Up", .category = "List", .precondition = &scroll_up_when },
+        .f1 = true,
+        .context = @constCast(&{}),
+        .run_fn = scrollUpList,
+        .keybindings = &.{scroll_up_binding},
+    },
+    .{
+        .command = .{ .id = "list.scrollDown", .title = "Scroll Down", .category = "List", .precondition = &scroll_down_when },
+        .f1 = true,
+        .context = @constCast(&{}),
+        .run_fn = scrollDownList,
+        .keybindings = &.{scroll_down_binding},
+    },
+    .{
+        .command = .{ .id = "list.scrollLeft", .title = "Scroll Left", .category = "List", .precondition = &list_focus },
+        .f1 = true,
+        .context = @constCast(&{}),
+        .run_fn = scrollLeftList,
+    },
+    .{
+        .command = .{ .id = "list.scrollRight", .title = "Scroll Right", .category = "List", .precondition = &list_focus },
+        .f1 = true,
+        .context = @constCast(&{}),
+        .run_fn = scrollRightList,
+    },
+    .{
+        .command = .{ .id = "list.stickyScroll.collapse", .title = "Collapse Sticky Scroll", .category = "List", .precondition = &sticky_scroll_focused },
+        .f1 = true,
+        .context = @constCast(&{}),
+        .run_fn = stickyScrollCollapseList,
+        .keybindings = &.{sticky_scroll_collapse_binding},
+    },
+    .{
+        .command = .{ .id = "list.stickyScrollselect", .title = "Select Sticky Scroll", .category = "List", .precondition = &sticky_scroll_focused },
+        .f1 = true,
+        .context = @constCast(&{}),
+        .run_fn = stickyScrollSelectList,
+        .keybindings = &.{sticky_scroll_select_binding},
+    },
+    .{
+        .command = .{ .id = "list.stickyScrolltoggleExpand", .title = "Toggle Sticky Scroll Expand", .category = "List", .precondition = &sticky_scroll_focused },
+        .f1 = true,
+        .context = @constCast(&{}),
+        .run_fn = stickyScrollToggleExpandList,
+        .keybindings = &.{sticky_scroll_toggle_expand_binding},
+    },
+    .{
         .command = .{ .id = "tree.toggleStickyScroll", .title = "Toggle Tree Sticky Scroll", .category = "View" },
         .f1 = true,
         .context = @constCast(&{}),
@@ -222,6 +375,69 @@ fn collapseAllToFocus(_: *anyopaque, accessor: ServicesAccessor) !void {
     const service = try accessor.get(lists.list_service_id);
     const widget = service.lastFocusedList() orelse return;
     if (widget.collapse_all_to_focus) |collapse| collapse(widget.context);
+}
+
+fn expandSelectionDownList(_: *anyopaque, accessor: ServicesAccessor) !void {
+    const service = try accessor.get(lists.list_service_id);
+    try service.expandSelection(.down);
+}
+
+fn expandSelectionUpList(_: *anyopaque, accessor: ServicesAccessor) !void {
+    const service = try accessor.get(lists.list_service_id);
+    try service.expandSelection(.up);
+}
+
+fn toggleSelectionList(_: *anyopaque, accessor: ServicesAccessor) !void {
+    const service = try accessor.get(lists.list_service_id);
+    service.toggleSelection();
+}
+
+fn showHoverList(_: *anyopaque, accessor: ServicesAccessor) !void {
+    const service = try accessor.get(lists.list_service_id);
+    const widget = service.lastFocusedList() orelse return;
+    if (widget.show_hover) |show_hover| show_hover(widget.context);
+}
+
+fn scrollUpList(_: *anyopaque, accessor: ServicesAccessor) !void {
+    const service = try accessor.get(lists.list_service_id);
+    const widget = service.lastFocusedList() orelse return;
+    lists.ListService.widgetSetScrollTop(widget, lists.ListService.widgetScrollTop(widget) - 10);
+}
+
+fn scrollDownList(_: *anyopaque, accessor: ServicesAccessor) !void {
+    const service = try accessor.get(lists.list_service_id);
+    const widget = service.lastFocusedList() orelse return;
+    lists.ListService.widgetSetScrollTop(widget, lists.ListService.widgetScrollTop(widget) + 10);
+}
+
+fn scrollLeftList(_: *anyopaque, accessor: ServicesAccessor) !void {
+    const service = try accessor.get(lists.list_service_id);
+    const widget = service.lastFocusedList() orelse return;
+    lists.ListService.widgetSetScrollLeft(widget, lists.ListService.widgetScrollLeft(widget) -| 10);
+}
+
+fn scrollRightList(_: *anyopaque, accessor: ServicesAccessor) !void {
+    const service = try accessor.get(lists.list_service_id);
+    const widget = service.lastFocusedList() orelse return;
+    lists.ListService.widgetSetScrollLeft(widget, lists.ListService.widgetScrollLeft(widget) + 10);
+}
+
+fn stickyScrollCollapseList(_: *anyopaque, accessor: ServicesAccessor) !void {
+    const service = try accessor.get(lists.list_service_id);
+    const widget = service.lastFocusedList() orelse return;
+    if (widget.sticky_scroll_collapse) |collapse| collapse(widget.context);
+}
+
+fn stickyScrollSelectList(_: *anyopaque, accessor: ServicesAccessor) !void {
+    const service = try accessor.get(lists.list_service_id);
+    const widget = service.lastFocusedList() orelse return;
+    if (widget.sticky_scroll_select) |select| select(widget.context);
+}
+
+fn stickyScrollToggleExpandList(_: *anyopaque, accessor: ServicesAccessor) !void {
+    const service = try accessor.get(lists.list_service_id);
+    const widget = service.lastFocusedList() orelse return;
+    if (widget.sticky_scroll_toggle_expand) |toggle_expand| toggle_expand(widget.context);
 }
 
 fn toggleStickyScroll(_: *anyopaque, accessor: ServicesAccessor) !void {

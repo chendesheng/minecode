@@ -1013,6 +1013,13 @@ pub const Picker = struct {
             .collapse_all = collapseAllList,
             .collapse_all_to_focus = collapseAllToFocusList,
             .select_all = selectAllList,
+            .scroll_top = scrollTopValue,
+            .set_scroll_top = setScrollTopValue,
+            .scroll_left = scrollLeftValue,
+            .set_scroll_left = setScrollLeftValue,
+            .sticky_scroll_collapse = stickyScrollCollapseList,
+            .sticky_scroll_select = stickyScrollSelectList,
+            .sticky_scroll_toggle_expand = stickyScrollToggleExpandList,
         });
     }
 
@@ -1105,6 +1112,78 @@ pub const Picker = struct {
         }
         if (self.outline) |picker| {
             if (picker.isVisible()) picker.tree.tree.view.selectAll();
+        }
+    }
+
+    fn scrollTopValue(context: *anyopaque) f64 {
+        const self: *Picker = @ptrCast(@alignCast(context));
+        if (self.file) |picker| {
+            if (picker.isVisible()) return picker.tree.tree.view.widget.scrollTop();
+        }
+        if (self.outline) |picker| {
+            if (picker.isVisible()) return picker.tree.tree.view.widget.scrollTop();
+        }
+        return 0;
+    }
+
+    fn setScrollTopValue(context: *anyopaque, value: f64) void {
+        const self: *Picker = @ptrCast(@alignCast(context));
+        if (self.file) |picker| {
+            if (picker.isVisible()) return picker.tree.tree.view.widget.setScrollTop(value);
+        }
+        if (self.outline) |picker| {
+            if (picker.isVisible()) picker.tree.tree.view.widget.setScrollTop(value);
+        }
+    }
+
+    fn scrollLeftValue(context: *anyopaque) usize {
+        const self: *Picker = @ptrCast(@alignCast(context));
+        if (self.file) |picker| {
+            if (picker.isVisible()) return picker.tree.tree.view.widget.scrollLeft();
+        }
+        if (self.outline) |picker| {
+            if (picker.isVisible()) return picker.tree.tree.view.widget.scrollLeft();
+        }
+        return 0;
+    }
+
+    fn setScrollLeftValue(context: *anyopaque, value: usize) void {
+        const self: *Picker = @ptrCast(@alignCast(context));
+        if (self.file) |picker| {
+            if (picker.isVisible()) return picker.tree.tree.view.widget.setScrollLeft(value);
+        }
+        if (self.outline) |picker| {
+            if (picker.isVisible()) picker.tree.tree.view.widget.setScrollLeft(value);
+        }
+    }
+
+    fn stickyScrollCollapseList(context: *anyopaque) void {
+        const self: *Picker = @ptrCast(@alignCast(context));
+        if (self.file) |picker| {
+            if (picker.isVisible()) return picker.tree.tree.view.stickyScrollCollapseFocused();
+        }
+        if (self.outline) |picker| {
+            if (picker.isVisible()) picker.tree.tree.view.stickyScrollCollapseFocused();
+        }
+    }
+
+    fn stickyScrollSelectList(context: *anyopaque) void {
+        const self: *Picker = @ptrCast(@alignCast(context));
+        if (self.file) |picker| {
+            if (picker.isVisible()) return picker.tree.tree.view.stickyScrollSelectFocused();
+        }
+        if (self.outline) |picker| {
+            if (picker.isVisible()) picker.tree.tree.view.stickyScrollSelectFocused();
+        }
+    }
+
+    fn stickyScrollToggleExpandList(context: *anyopaque) void {
+        const self: *Picker = @ptrCast(@alignCast(context));
+        if (self.file) |picker| {
+            if (picker.isVisible()) return picker.tree.tree.view.stickyScrollToggleExpandFocused();
+        }
+        if (self.outline) |picker| {
+            if (picker.isVisible()) picker.tree.tree.view.stickyScrollToggleExpandFocused();
         }
     }
 

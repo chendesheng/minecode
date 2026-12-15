@@ -3812,6 +3812,57 @@ test "Workbench: select all, focus parent, collapse all and preserve-focus comma
     try std.testing.expectEqual(Focus.sidebar, wb.focus);
 }
 
+test "Workbench: list scroll, expand selection and toggle selection commands" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var first_path_owned: ?[]u8 = null;
+    defer if (first_path_owned) |path| allocator.free(path);
+    for (0..20) |index| {
+        var name_buffer: [32]u8 = undefined;
+        const name = try std.fmt.bufPrint(&name_buffer, "f{d:0>2}.txt", .{index});
+        const path = try seedFile(allocator, io, &tmp, name, "x");
+        if (index == 0) {
+            first_path_owned = path;
+        } else {
+            allocator.free(path);
+        }
+    }
+    const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer allocator.free(root);
+
+    const window = try TestWindow.init(allocator, io, &.{}, 70, 16);
+    const wb = window.workbench;
+    defer window.deinit();
+    try wb.initSidebar(root);
+    pumpSidebarForTests(wb);
+    const sidebar = wb.sidebar.?;
+    try sidebar.revealPath(first_path_owned.?);
+    pumpSidebarForTests(wb);
+    wb.focusSidebar();
+    const widget = &sidebar.tree.tree.view.widget;
+    try std.testing.expectEqualStrings("f00.txt", sidebar.selectedNode().?.name);
+    try std.testing.expectEqual(@as(f64, 0), widget.scrollTop());
+
+    try wb.commands.execute("list.scrollDown");
+    try std.testing.expect(widget.scrollTop() > 0);
+    try wb.commands.execute("list.scrollUp");
+    try std.testing.expectEqual(@as(f64, 0), widget.scrollTop());
+
+    try wb.commands.execute("list.expandSelectionDown");
+    try std.testing.expectEqualSlices(usize, &.{ 0, 1 }, widget.getSelection());
+    try std.testing.expectEqual(@as(?usize, 1), sidebar.tree.tree.view.focusIndex());
+    try wb.commands.execute("list.expandSelectionUp");
+    try std.testing.expectEqualSlices(usize, &.{0}, widget.getSelection());
+    try std.testing.expectEqual(@as(?usize, 0), sidebar.tree.tree.view.focusIndex());
+
+    try wb.commands.execute("list.toggleSelection");
+    try std.testing.expectEqualSlices(usize, &.{}, widget.getSelection());
+    try wb.commands.execute("list.toggleSelection");
+    try std.testing.expectEqualSlices(usize, &.{0}, widget.getSelection());
+}
+
 test "Workbench: list keybindings route to the focused sidebar" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
@@ -9429,6 +9480,26 @@ test "Workbench: explorer sticky headers pin the folder ancestors" {
     try std.testing.expectEqual(Focus.sidebar, workbench.focus);
     try std.testing.expect(try terminal_workbench.handleSidebarKey(workbench, &escape));
     try std.testing.expectEqual(Focus.editor, workbench.focus);
+
+    // Sticky-scroll-focused commands operate on the pinned row and clear the
+    // sticky focus before returning to normal tree focus.
+    workbench.focusSidebar();
+    var sticky_tab = ui.KeyEvent{ .key = .tab };
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(workbench, &sticky_tab));
+    try std.testing.expect(sidebar.tree.stickyScrollFocused());
+    try workbench.commands.execute("list.stickyScrollselect");
+    try std.testing.expect(!sidebar.tree.stickyScrollFocused());
+    try std.testing.expectEqualStrings("aaa", sidebar.selectedNode().?.name);
+
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(workbench, &sticky_tab));
+    try workbench.commands.execute("list.stickyScrolltoggleExpand");
+    try std.testing.expect(!sidebar.tree.stickyScrollFocused());
+    try std.testing.expectEqualStrings("aaa", sidebar.selectedNode().?.name);
+
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(workbench, &sticky_tab));
+    try workbench.commands.execute("list.stickyScroll.collapse");
+    try std.testing.expect(!sidebar.tree.stickyScrollFocused());
+    try std.testing.expect(sidebar.tree.isCollapsed(sidebar.selectedNode().?));
 }
 
 test "Workbench: Explorer window hit dispatch toggles folders, opens previews and keeps focus across recycle" {

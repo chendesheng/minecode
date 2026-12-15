@@ -370,6 +370,9 @@ pub const Sidebar = struct {
             .collapse_all = collapseAllList,
             .collapse_all_to_focus = collapseAllToFocusList,
             .select_all = selectAllList,
+            .sticky_scroll_collapse = stickyScrollCollapseList,
+            .sticky_scroll_select = stickyScrollSelectList,
+            .sticky_scroll_toggle_expand = stickyScrollToggleExpandList,
             .type_navigation = .{
                 .context = self,
                 .count = typeNavigationCount,
@@ -418,6 +421,24 @@ pub const Sidebar = struct {
     fn selectAllList(context: *anyopaque) void {
         const self: *Sidebar = @ptrCast(@alignCast(context));
         self.tree.tree.view.selectAll();
+    }
+
+    fn stickyScrollCollapseList(context: *anyopaque) void {
+        const self: *Sidebar = @ptrCast(@alignCast(context));
+        self.tree.tree.view.stickyScrollCollapseFocused();
+        self.list_focus.notifySelectionChanged();
+    }
+
+    fn stickyScrollSelectList(context: *anyopaque) void {
+        const self: *Sidebar = @ptrCast(@alignCast(context));
+        self.tree.tree.view.stickyScrollSelectFocused();
+        self.list_focus.notifySelectionChanged();
+    }
+
+    fn stickyScrollToggleExpandList(context: *anyopaque) void {
+        const self: *Sidebar = @ptrCast(@alignCast(context));
+        self.tree.tree.view.stickyScrollToggleExpandFocused();
+        self.list_focus.notifySelectionChanged();
     }
 
     fn onListSelection(context: ?*anyopaque, _: ?usize) void {

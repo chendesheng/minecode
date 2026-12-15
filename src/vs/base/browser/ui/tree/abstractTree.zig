@@ -800,6 +800,38 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             self.refresh() catch {};
         }
 
+        const StickyScrollAction = enum { focus, collapse, select };
+
+        fn revealFocusedStickyScroll(self: *AbstractTreeForModel(T, Model), action: StickyScrollAction) void {
+            const node = self.stickyScrollFocus() orelse return;
+            const index = self.getNodeIndex(node) orelse return;
+            self.focus_index = index;
+            self.widget.setFocus(true);
+            self.clearStickyScrollFocus();
+            self.syncTraitsFromRendered();
+            switch (action) {
+                .focus => {},
+                .select => self.setSelectionIndices(&.{index}),
+                .collapse => {
+                    const element = node.element orelse return;
+                    _ = self.model.setCollapsedElement(element, true, false) catch return;
+                    self.refresh() catch {};
+                },
+            }
+        }
+
+        pub fn stickyScrollCollapseFocused(self: *AbstractTreeForModel(T, Model)) void {
+            self.revealFocusedStickyScroll(.collapse);
+        }
+
+        pub fn stickyScrollSelectFocused(self: *AbstractTreeForModel(T, Model)) void {
+            self.revealFocusedStickyScroll(.select);
+        }
+
+        pub fn stickyScrollToggleExpandFocused(self: *AbstractTreeForModel(T, Model)) void {
+            self.revealFocusedStickyScroll(.focus);
+        }
+
         fn onStickyScrollKey(self: *AbstractTreeForModel(T, Model), event: *const ui.KeyEvent) bool {
             self.updateStickyScroll();
             if (self.sticky_nodes.items.len == 0) {
@@ -1033,8 +1065,10 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             }
             if (self.focus_index) |index| {
                 self.focus_trait = if (index < self.rendered.items.len) self.rendered.items[index].element else null;
+                self.widget.setFocusIndices(&.{index});
             } else {
                 self.focus_trait = null;
+                self.widget.setFocusIndices(&.{});
             }
         }
 

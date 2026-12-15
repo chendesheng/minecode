@@ -126,6 +126,14 @@ pub const ListWidget = struct {
         return self.view.scrollLeft();
     }
 
+    pub fn scrollTop(self: *const ListWidget) f64 {
+        return self.view.scroll_top;
+    }
+
+    pub fn setScrollTop(self: *ListWidget, value: f64) void {
+        self.view.setScrollTop(value);
+    }
+
     pub fn setScrollLeft(self: *ListWidget, value: usize) void {
         self.view.setScrollLeft(value);
     }

@@ -25,6 +25,8 @@ pub const list_automatic_keyboard_navigation_context_key = "listAutomaticKeyboar
 /// Upstream `TypeNavigationMode` from `base/browser/ui/list/listWidget.ts`.
 pub const TypeNavigationMode = enum { automatic, trigger };
 
+pub const ExpandSelectionDirection = enum { up, down };
+
 pub const ListScrollBoundary = enum { none, top, bottom, both };
 
 pub const TreeElementState = struct {
@@ -228,6 +230,14 @@ pub const WorkbenchListWidget = struct {
     supports_find: bool = true,
     /// Scroll boundary computed from the widget's current viewport/content.
     scroll_boundary: ?*const fn (context: *anyopaque) ListScrollBoundary = null,
+    scroll_top: ?*const fn (context: *anyopaque) f64 = null,
+    set_scroll_top: ?*const fn (context: *anyopaque, value: f64) void = null,
+    scroll_left: ?*const fn (context: *anyopaque) usize = null,
+    set_scroll_left: ?*const fn (context: *anyopaque, value: usize) void = null,
+    show_hover: ?*const fn (context: *anyopaque) void = null,
+    sticky_scroll_collapse: ?*const fn (context: *anyopaque) void = null,
+    sticky_scroll_select: ?*const fn (context: *anyopaque) void = null,
+    sticky_scroll_toggle_expand: ?*const fn (context: *anyopaque) void = null,
     tree_element_state: ?*const fn (context: *anyopaque) ?TreeElementState = null,
     /// Performs the widget-specific selection/focus/anchor reset for
     /// `list.clear`. The boolean is `listSelectionNavigation`.
@@ -291,6 +301,8 @@ pub const IListService = struct {
     last_focused_list: *const fn (*anyopaque) ?WorkbenchListWidget,
     clear_selection: *const fn (*anyopaque) void,
     navigate_fn: *const fn (*anyopaque, Navigation) anyerror!void,
+    expand_selection_fn: *const fn (*anyopaque, ExpandSelectionDirection) anyerror!void,
+    toggle_selection_fn: *const fn (*anyopaque) void,
 
     pub fn lastFocusedList(self: IListService) ?WorkbenchListWidget {
         return self.last_focused_list(self.context);
@@ -302,6 +314,14 @@ pub const IListService = struct {
 
     pub fn navigate(self: IListService, operation: Navigation) !void {
         return self.navigate_fn(self.context, operation);
+    }
+
+    pub fn expandSelection(self: IListService, direction: ExpandSelectionDirection) !void {
+        return self.expand_selection_fn(self.context, direction);
+    }
+
+    pub fn toggleSelection(self: IListService) void {
+        self.toggle_selection_fn(self.context);
     }
 };
 
@@ -374,6 +394,8 @@ pub const ListService = struct {
             .last_focused_list = lastFocusedListContext,
             .clear_selection = clearSelectionContext,
             .navigate_fn = navigateContext,
+            .expand_selection_fn = expandSelectionContext,
+            .toggle_selection_fn = toggleSelectionContext,
         };
     }
 
@@ -569,6 +591,116 @@ pub const ListService = struct {
             return set_selection_indices(widget.context, indices);
         }
         if (widget.list_widget) |list_widget| list_widget.selectOnlyArray(indices);
+    }
+
+    fn expandSelectionContext(context: *anyopaque, direction: ExpandSelectionDirection) anyerror!void {
+        const self: *ListService = @ptrCast(@alignCast(context));
+        try self.expandSelection(direction);
+    }
+
+    fn toggleSelectionContext(context: *anyopaque) void {
+        const self: *ListService = @ptrCast(@alignCast(context));
+        self.toggleSelection();
+    }
+
+    /// Port of `expandMultiSelection` plus the focus move from
+    /// `list.expandSelectionUp/Down`. Focus moves first; a single selection is
+    /// extended to (or removes the previous row for) the new focus row.
+    pub fn expandSelection(self: *ListService, direction: ExpandSelectionDirection) !void {
+        const widget = self.lastFocusedList() orelse return;
+        if ((widget.selection_indices == null or widget.set_selection_indices == null) and
+            widget.list_widget == null) return;
+        if (widget.focus_indices == null and widget.focus_index == null and widget.list_widget == null) return;
+
+        var old_focus_buffer = [_]usize{0};
+        const old_focus = try self.allocator.dupe(usize, widgetFocusIndices(widget, &old_focus_buffer));
+        defer self.allocator.free(old_focus);
+        const old_selection = try self.allocator.dupe(usize, widgetSelectionIndices(widget));
+        defer self.allocator.free(old_selection);
+
+        if (!std.mem.eql(usize, old_selection, old_focus)) {
+            widgetSetSelectionIndices(widget, old_focus);
+        }
+        try widget.run(widget.context, if (direction == .up) .focus_previous else .focus_next);
+
+        var new_focus_buffer = [_]usize{0};
+        const new_focus = widgetFocusIndices(widget, &new_focus_buffer);
+        if (new_focus.len == 0 or std.mem.eql(usize, old_focus, new_focus)) {
+            if (!std.mem.eql(usize, widgetSelectionIndices(widget), old_selection)) {
+                widgetSetSelectionIndices(widget, old_selection);
+            }
+            return;
+        }
+
+        const new_index = new_focus[0];
+        var next: std.ArrayList(usize) = .empty;
+        defer next.deinit(self.allocator);
+        try next.appendSlice(self.allocator, old_selection);
+        const contains = blk: {
+            for (next.items) |value| if (value == new_index) break :blk true;
+            break :blk false;
+        };
+        if (contains) {
+            if (old_focus.len > 0) {
+                const previous_focus = old_focus[0];
+                var write: usize = 0;
+                for (next.items) |value| {
+                    if (value == previous_focus) continue;
+                    next.items[write] = value;
+                    write += 1;
+                }
+                next.items.len = write;
+            }
+        } else {
+            try next.append(self.allocator, new_index);
+        }
+        widgetSetSelectionIndices(widget, next.items);
+    }
+
+    /// Port of `list.toggleSelection`: add or remove the first focus row from
+    /// the current selection, preserving selection order.
+    pub fn toggleSelection(self: *ListService) void {
+        const widget = self.lastFocusedList() orelse return;
+        var focus_buffer = [_]usize{0};
+        const focus = widgetFocusIndices(widget, &focus_buffer);
+        if (focus.len == 0) return;
+        const selected = widgetSelectionIndices(widget);
+
+        var next: std.ArrayList(usize) = .empty;
+        defer next.deinit(self.allocator);
+        next.ensureTotalCapacity(self.allocator, selected.len + 1) catch return;
+        var found = false;
+        for (selected) |value| {
+            if (value == focus[0]) {
+                found = true;
+                continue;
+            }
+            next.appendAssumeCapacity(value);
+        }
+        if (!found) next.appendAssumeCapacity(focus[0]);
+        widgetSetSelectionIndices(widget, next.items);
+    }
+
+    pub fn widgetScrollTop(widget: WorkbenchListWidget) f64 {
+        if (widget.scroll_top) |scroll_top| return scroll_top(widget.context);
+        if (widget.list_widget) |list_widget| return list_widget.scrollTop();
+        return 0;
+    }
+
+    pub fn widgetSetScrollTop(widget: WorkbenchListWidget, value: f64) void {
+        if (widget.set_scroll_top) |set_scroll_top| return set_scroll_top(widget.context, value);
+        if (widget.list_widget) |list_widget| list_widget.setScrollTop(value);
+    }
+
+    pub fn widgetScrollLeft(widget: WorkbenchListWidget) usize {
+        if (widget.scroll_left) |scroll_left| return scroll_left(widget.context);
+        if (widget.list_widget) |list_widget| return list_widget.scrollLeft();
+        return 0;
+    }
+
+    pub fn widgetSetScrollLeft(widget: WorkbenchListWidget, value: usize) void {
+        if (widget.set_scroll_left) |set_scroll_left| return set_scroll_left(widget.context, value);
+        if (widget.list_widget) |list_widget| list_widget.setScrollLeft(value);
     }
 
     pub fn lastFocusedList(self: *const ListService) ?WorkbenchListWidget {

@@ -188,6 +188,13 @@ pub const MultiDiffEditorFileList = struct {
             .collapse_all = collapseAllList,
             .collapse_all_to_focus = collapseAllToFocusList,
             .select_all = selectAllList,
+            .scroll_top = scrollTopValue,
+            .set_scroll_top = setScrollTopValue,
+            .scroll_left = scrollLeftValue,
+            .set_scroll_left = setScrollLeftValue,
+            .sticky_scroll_collapse = stickyScrollCollapseList,
+            .sticky_scroll_select = stickyScrollSelectList,
+            .sticky_scroll_toggle_expand = stickyScrollToggleExpandList,
         });
         try self.setModel(widget.getViewModel());
         return self;
@@ -231,6 +238,44 @@ pub const MultiDiffEditorFileList = struct {
     fn selectAllList(context: *anyopaque) void {
         const self: *Self = @ptrCast(@alignCast(context));
         self.tree.view.selectAll();
+    }
+
+    fn scrollTopValue(context: *anyopaque) f64 {
+        const self: *Self = @ptrCast(@alignCast(context));
+        return self.tree.view.widget.scrollTop();
+    }
+
+    fn setScrollTopValue(context: *anyopaque, value: f64) void {
+        const self: *Self = @ptrCast(@alignCast(context));
+        self.tree.view.widget.setScrollTop(value);
+    }
+
+    fn scrollLeftValue(context: *anyopaque) usize {
+        const self: *Self = @ptrCast(@alignCast(context));
+        return self.tree.view.widget.scrollLeft();
+    }
+
+    fn setScrollLeftValue(context: *anyopaque, value: usize) void {
+        const self: *Self = @ptrCast(@alignCast(context));
+        self.tree.view.widget.setScrollLeft(value);
+    }
+
+    fn stickyScrollCollapseList(context: *anyopaque) void {
+        const self: *Self = @ptrCast(@alignCast(context));
+        self.tree.view.stickyScrollCollapseFocused();
+        self.list_focus.notifySelectionChanged();
+    }
+
+    fn stickyScrollSelectList(context: *anyopaque) void {
+        const self: *Self = @ptrCast(@alignCast(context));
+        self.tree.view.stickyScrollSelectFocused();
+        self.list_focus.notifySelectionChanged();
+    }
+
+    fn stickyScrollToggleExpandList(context: *anyopaque) void {
+        const self: *Self = @ptrCast(@alignCast(context));
+        self.tree.view.stickyScrollToggleExpandFocused();
+        self.list_focus.notifySelectionChanged();
     }
 
     fn onListSelection(context: ?*anyopaque, _: ?usize) void {
