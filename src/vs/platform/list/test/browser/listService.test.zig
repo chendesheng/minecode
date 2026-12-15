@@ -1323,3 +1323,135 @@ test "ListService navigate follows focus under selection navigation" {
     try std.testing.expectEqual(@as(?usize, 1), list.focus_index);
     try std.testing.expectEqualSlices(usize, &.{0}, NavigationList.selectionIndices(&list));
 }
+
+test "ListResourceNavigator opens keyboard and pointer selections with metadata" {
+    const allocator = std.testing.allocator;
+    var widget = list_widget_mod.ListWidget.init(allocator, .{
+        .context = @ptrCast(&workbench_paged_delegate_context),
+        .get_height = workbenchPagedHeight,
+        .get_template_id = workbenchPagedTemplateId,
+    });
+    defer widget.deinit();
+
+    const Item = struct { label: u8 };
+    var items = [_]Item{ .{ .label = 'a' }, .{ .label = 'b' }, .{ .label = 'c' } };
+    var elements: [items.len]list_mod.Element = undefined;
+    for (&items, &elements) |*item, *element| element.* = @ptrCast(item);
+    try widget.splice(0, 0, &elements);
+    widget.prepareRender(ui.Rect.fromFloats(0, 0, 10, 3));
+
+    const ElementSource = struct {
+        items: []Item,
+        fn get(context: *anyopaque, index: usize) ?*Item {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            if (index >= self.items.len) return null;
+            return &self.items[index];
+        }
+    };
+    var source: ElementSource = .{ .items = &items };
+    const navigator = try mod.ListResourceNavigator(*Item).init(
+        allocator,
+        &widget,
+        @ptrCast(&source),
+        ElementSource.get,
+        .{ .open_on_single_click = true },
+    );
+    var disposed = false;
+    defer if (!disposed) navigator.dispose();
+
+    const Capture = struct {
+        opened: usize = 0,
+        element: ?*Item = null,
+        preserve_focus: bool = false,
+        pinned: bool = false,
+        side_by_side: bool = false,
+        browser_key: ?ui.Key = null,
+        browser_mouse_detail: ?usize = null,
+
+        fn onOpen(event: mod.OpenEvent(*Item), self: *@This()) !void {
+            self.opened += 1;
+            self.element = event.element;
+            self.preserve_focus = event.editor_options.preserve_focus;
+            self.pinned = event.editor_options.pinned;
+            self.side_by_side = event.side_by_side;
+            self.browser_key = switch (event.browser_event.?) {
+                .keyboard => |key| key.key,
+                .mouse => null,
+            };
+            self.browser_mouse_detail = switch (event.browser_event.?) {
+                .keyboard => null,
+                .mouse => |mouse| mouse.detail,
+            };
+        }
+    };
+    var capture: Capture = .{};
+    const listener = try navigator.navigator.on_did_open.listen(&capture, Capture.onOpen);
+    _ = listener;
+
+    widget.focused = true;
+    widget.setSelection(0);
+    widget.setFocusIndices(&.{0});
+    var key = ui.KeyEvent{ .key = .down };
+    try std.testing.expect(widget.handleKey(&key));
+    try std.testing.expectEqual(@as(usize, 1), capture.opened);
+    try std.testing.expect(capture.element == &items[1]);
+    try std.testing.expect(capture.preserve_focus);
+    try std.testing.expect(!capture.pinned);
+    try std.testing.expect(!capture.side_by_side);
+    try std.testing.expectEqual(@as(?ui.Key, .down), capture.browser_key);
+
+    capture = .{};
+    widget.setSelection(0);
+    widget.setFocusIndices(&.{0});
+    var pinned_key = mod.getSelectionKeyboardEventWithKey(.down, false, true);
+    try std.testing.expect(widget.handleKey(&pinned_key));
+    try std.testing.expectEqual(@as(usize, 1), capture.opened);
+    try std.testing.expect(!capture.preserve_focus);
+    try std.testing.expect(capture.pinned);
+
+    // Selection events without exactly one selected element do not open.
+    capture = .{};
+    widget.setSelectionArray(&.{ 0, 1 });
+    navigator.navigator.onSelectionFromKeyboard(&pinned_key);
+    try std.testing.expectEqual(@as(usize, 0), capture.opened);
+
+    capture = .{};
+    var click = ui.MouseEvent{ .kind = .down, .x = 1, .y = 1, .button = .left, .detail = 1 };
+    try std.testing.expect(widget.handleMouse(&click));
+    try std.testing.expectEqual(@as(usize, 1), capture.opened);
+    try std.testing.expect(capture.element == &items[1]);
+    try std.testing.expect(capture.preserve_focus);
+    try std.testing.expect(!capture.pinned);
+    try std.testing.expect(!capture.side_by_side);
+    try std.testing.expectEqual(@as(?usize, 1), capture.browser_mouse_detail);
+
+    capture = .{};
+    var ctrl_click = ui.MouseEvent{ .kind = .down, .x = 1, .y = 1, .button = .left, .detail = 1, .mods = .{ .ctrl = true } };
+    try std.testing.expect(widget.handleMouse(&ctrl_click));
+    try std.testing.expectEqual(@as(usize, 0), capture.opened);
+
+    capture = .{};
+    var double_click = ui.MouseEvent{ .kind = .down, .x = 1, .y = 1, .button = .left, .detail = 2 };
+    try std.testing.expect(widget.handleMouse(&double_click));
+    try std.testing.expectEqual(@as(usize, 1), capture.opened);
+    try std.testing.expect(!capture.preserve_focus);
+    try std.testing.expect(capture.pinned);
+    try std.testing.expectEqual(@as(?usize, 2), capture.browser_mouse_detail);
+
+    capture = .{};
+    var alt_click = ui.MouseEvent{ .kind = .down, .x = 1, .y = 1, .button = .left, .detail = 1, .mods = .{ .alt = true } };
+    try std.testing.expect(widget.handleMouse(&alt_click));
+    try std.testing.expectEqual(@as(usize, 1), capture.opened);
+    try std.testing.expect(capture.side_by_side);
+
+    navigator.navigator.open_on_single_click = false;
+    capture = .{};
+    try std.testing.expect(widget.handleMouse(&click));
+    try std.testing.expectEqual(@as(usize, 0), capture.opened);
+    try std.testing.expect(widget.handleMouse(&double_click));
+    try std.testing.expectEqual(@as(usize, 1), capture.opened);
+
+    navigator.dispose();
+    disposed = true;
+    try std.testing.expect(widget.resource_navigator == null);
+}

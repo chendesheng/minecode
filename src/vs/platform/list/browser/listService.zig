@@ -25,6 +25,7 @@ pub const list_automatic_keyboard_navigation_context_key = "listAutomaticKeyboar
 pub const default_find_mode_setting_key = "workbench.list.defaultFindMode";
 pub const default_find_match_type_setting_key = "workbench.list.defaultFindMatchType";
 pub const keyboard_navigation_setting_key = "workbench.list.keyboardNavigation";
+pub const open_mode_setting_key = "workbench.list.openMode";
 
 pub const TreeFindMode = abstract_tree.TreeFindMode;
 pub const TreeFindMatchType = abstract_tree.TreeFindMatchType;
@@ -130,6 +131,228 @@ pub const Navigation = enum {
         return .{ .key = self.key() };
     }
 };
+
+pub const ResourceNavigatorOptions = struct {
+    configuration: ?configuration.IConfigurationService = null,
+    open_on_single_click: ?bool = null,
+};
+
+pub const OpenEventEditorOptions = struct {
+    preserve_focus: bool = false,
+    pinned: bool = false,
+    reveal_if_visible: bool = true,
+};
+
+pub const OpenEventBrowserEvent = union(enum) {
+    keyboard: ui.KeyEvent,
+    mouse: ui.MouseEvent,
+};
+
+pub fn OpenEvent(comptime T: type) type {
+    return struct {
+        editor_options: OpenEventEditorOptions,
+        side_by_side: bool,
+        element: T,
+        browser_event: ?OpenEventBrowserEvent = null,
+    };
+}
+
+/// Port of `ResourceNavigator` from `platform/list/browser/listService.ts`.
+/// Browser event emitters are replaced by explicit terminal-keyboard/mouse
+/// entry points; owners supply selection getters because the terminal list
+/// stores element pointers externally from its generic ListWidget.
+pub fn ResourceNavigator(comptime T: type) type {
+    return struct {
+        const Self = @This();
+
+        allocator: std.mem.Allocator,
+        context: *anyopaque,
+        get_selected_element: *const fn (context: *anyopaque) ?T,
+        get_selection_count: *const fn (context: *anyopaque) usize,
+        configuration_service: ?configuration.IConfigurationService = null,
+        configuration_listener: ?SignalSubscription = null,
+        open_on_single_click: bool = true,
+        on_did_open: Emitter(OpenEvent(T)),
+
+        pub fn init(
+            allocator: std.mem.Allocator,
+            context: *anyopaque,
+            get_selected_element: *const fn (context: *anyopaque) ?T,
+            get_selection_count: *const fn (context: *anyopaque) usize,
+            options: ResourceNavigatorOptions,
+        ) !*Self {
+            const self = try allocator.create(Self);
+            errdefer allocator.destroy(self);
+            self.* = .{
+                .allocator = allocator,
+                .context = context,
+                .get_selected_element = get_selected_element,
+                .get_selection_count = get_selection_count,
+                .on_did_open = Emitter(OpenEvent(T)).init(allocator),
+            };
+            if (options.open_on_single_click) |value| {
+                self.open_on_single_click = value;
+            } else if (options.configuration) |service| {
+                self.configuration_service = service;
+                self.open_on_single_click = self.readOpenMode();
+                if (service.on_did_change_configuration) |changes| {
+                    self.configuration_listener = changes.listenDisposable(self, onConfigurationChanged) catch null;
+                }
+            }
+            return self;
+        }
+
+        fn readOpenMode(self: *const Self) bool {
+            const service = self.configuration_service orelse return true;
+            const value = service.getString(open_mode_setting_key) orelse return true;
+            return !std.mem.eql(u8, value, "doubleClick");
+        }
+
+        fn onConfigurationChanged(change: configuration.Change, self: *Self) !void {
+            if (configuration.affectsConfiguration(change, open_mode_setting_key)) {
+                self.open_on_single_click = self.readOpenMode();
+            }
+        }
+
+        fn fireOpen(
+            self: *Self,
+            element: ?T,
+            preserve_focus: bool,
+            pinned: bool,
+            side_by_side: bool,
+            browser_event: ?OpenEventBrowserEvent,
+        ) void {
+            const selected = element orelse return;
+            self.on_did_open.fire(.{
+                .editor_options = .{
+                    .preserve_focus = preserve_focus,
+                    .pinned = pinned,
+                    .reveal_if_visible = true,
+                },
+                .side_by_side = side_by_side,
+                .element = selected,
+                .browser_event = browser_event,
+            }) catch {};
+        }
+
+        pub fn onSelectionFromKeyboard(self: *Self, event: *const ui.KeyEvent) void {
+            if (self.get_selection_count(self.context) != 1) return;
+            const preserve_focus = event.preserve_focus orelse true;
+            const pinned = event.pinned orelse !preserve_focus;
+            self.fireOpen(
+                self.get_selected_element(self.context),
+                preserve_focus,
+                pinned,
+                false,
+                .{ .keyboard = event.* },
+            );
+        }
+
+        pub fn onPointer(self: *Self, event: *const ui.MouseEvent) void {
+            if (!self.open_on_single_click or event.detail == 2) return;
+            self.fireOpen(
+                self.get_selected_element(self.context),
+                true,
+                event.button == .middle,
+                event.mods.ctrl or event.mods.alt,
+                .{ .mouse = event.* },
+            );
+        }
+
+        pub fn onMouseDblClick(self: *Self, event: *const ui.MouseEvent) void {
+            self.fireOpen(
+                self.get_selected_element(self.context),
+                false,
+                true,
+                event.mods.ctrl or event.mods.alt,
+                .{ .mouse = event.* },
+            );
+        }
+
+        pub fn dispose(self: *Self) void {
+            if (self.configuration_listener) |listener| listener.dispose();
+            self.configuration_listener = null;
+            self.on_did_open.deinit();
+            self.allocator.destroy(self);
+        }
+    };
+}
+
+/// List-backed ResourceNavigator adapter. Selection callbacks are supplied by
+/// the owner because ListWidget stores only opaque element pointers.
+pub fn ListResourceNavigator(comptime T: type) type {
+    return struct {
+        const Self = @This();
+        const Base = ResourceNavigator(T);
+
+        allocator: std.mem.Allocator,
+        widget: *list_widget_mod.ListWidget,
+        element_context: *anyopaque,
+        get_element: *const fn (context: *anyopaque, index: usize) ?T,
+        navigator: *Base,
+
+        pub fn init(
+            allocator: std.mem.Allocator,
+            widget: *list_widget_mod.ListWidget,
+            element_context: *anyopaque,
+            get_element: *const fn (context: *anyopaque, index: usize) ?T,
+            options: ResourceNavigatorOptions,
+        ) !*Self {
+            const self = try allocator.create(Self);
+            errdefer allocator.destroy(self);
+            self.* = .{
+                .allocator = allocator,
+                .widget = widget,
+                .element_context = element_context,
+                .get_element = get_element,
+                .navigator = undefined,
+            };
+            self.navigator = try Base.init(allocator, self, selectedElement, selectionCount, options);
+            widget.resource_navigator = .{
+                .context = self,
+                .selection_from_keyboard = selectionFromKeyboard,
+                .pointer = onPointer,
+                .mouse_double_click = onMouseDblClick,
+            };
+            return self;
+        }
+
+        fn selectedElement(context: *anyopaque) ?T {
+            const self: *Self = @ptrCast(@alignCast(context));
+            const selection = self.widget.getSelection();
+            if (selection.len == 0) return null;
+            return self.get_element(self.element_context, selection[0]);
+        }
+
+        fn selectionCount(context: *anyopaque) usize {
+            const self: *Self = @ptrCast(@alignCast(context));
+            return self.widget.getSelection().len;
+        }
+
+        fn selectionFromKeyboard(context: *anyopaque, event: *const ui.KeyEvent) void {
+            const self: *Self = @ptrCast(@alignCast(context));
+            self.navigator.onSelectionFromKeyboard(event);
+        }
+
+        fn onPointer(context: *anyopaque, event: *const ui.MouseEvent) void {
+            const self: *Self = @ptrCast(@alignCast(context));
+            self.navigator.onPointer(event);
+        }
+
+        fn onMouseDblClick(context: *anyopaque, event: *const ui.MouseEvent) void {
+            const self: *Self = @ptrCast(@alignCast(context));
+            self.navigator.onMouseDblClick(event);
+        }
+
+        pub fn dispose(self: *Self) void {
+            if (self.widget.resource_navigator) |hooks| {
+                if (hooks.context == @as(*anyopaque, @ptrCast(self))) self.widget.resource_navigator = null;
+            }
+            self.navigator.dispose();
+            self.allocator.destroy(self);
+        }
+    };
+}
 
 pub const ListFocus = struct {
     focused: bool = false,

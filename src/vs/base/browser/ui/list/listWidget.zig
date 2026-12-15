@@ -24,6 +24,13 @@ pub const IMultipleSelectionController = struct {
 };
 
 pub const ListWidget = struct {
+    pub const ResourceNavigatorHooks = struct {
+        context: *anyopaque,
+        selection_from_keyboard: ?*const fn (context: *anyopaque, event: *const ui.KeyEvent) void = null,
+        pointer: ?*const fn (context: *anyopaque, event: *const ui.MouseEvent) void = null,
+        mouse_double_click: ?*const fn (context: *anyopaque, event: *const ui.MouseEvent) void = null,
+    };
+
     view: ListView,
     focused: bool = false,
     /// Upstream `multipleSelectionSupport`, enabled by default. Shift range
@@ -45,6 +52,10 @@ pub const ListWidget = struct {
     on_focus: ?*const fn (context: ?*anyopaque) void = null,
     activation_context: ?*anyopaque = null,
     on_activate: ?*const fn (context: ?*anyopaque, index: usize) void = null,
+    /// Terminal adapter for upstream ListWidget's `onDidChangeSelection`,
+    /// `onPointer` and `onMouseDblClick` subscriptions used by
+    /// ResourceNavigator. A single owner may install one navigator callback set.
+    resource_navigator: ?ResourceNavigatorHooks = null,
 
     pub fn init(
         allocator: std.mem.Allocator,
@@ -318,31 +329,39 @@ pub const ListWidget = struct {
         if (!self.focused or self.view.count() == 0) return false;
         const item_count = self.view.count();
         const current = self.primaryFocus() orelse self.view.selection() orelse 0;
+        const previous_selection = self.view.selection();
+        const previous_selection_len = self.view.getSelection().len;
         switch (event.key) {
             .up => {
                 self.selectAndFocus(if (current == 0) 0 else current - 1);
+                self.notifyKeyboardSelection(event, previous_selection, previous_selection_len);
                 return true;
             },
             .down => {
                 self.selectAndFocus(@min(current + 1, item_count - 1));
+                self.notifyKeyboardSelection(event, previous_selection, previous_selection_len);
                 return true;
             },
             .home => {
                 self.selectAndFocus(0);
+                self.notifyKeyboardSelection(event, previous_selection, previous_selection_len);
                 return true;
             },
             .end => {
                 self.selectAndFocus(item_count - 1);
+                self.notifyKeyboardSelection(event, previous_selection, previous_selection_len);
                 return true;
             },
             .page_up => {
                 self.focusPreviousPage(padding_top);
                 self.syncFocusToSelection();
+                self.notifyKeyboardSelection(event, previous_selection, previous_selection_len);
                 return true;
             },
             .page_down => {
                 self.focusNextPage();
                 self.syncFocusToSelection();
+                self.notifyKeyboardSelection(event, previous_selection, previous_selection_len);
                 return true;
             },
             .enter => {
@@ -351,6 +370,17 @@ pub const ListWidget = struct {
             },
             else => return false,
         }
+    }
+
+    fn notifyKeyboardSelection(
+        self: *ListWidget,
+        event: *const ui.KeyEvent,
+        previous_selection: ?usize,
+        previous_selection_len: usize,
+    ) void {
+        if (self.view.selection() == previous_selection and self.view.getSelection().len == previous_selection_len) return;
+        const hooks = self.resource_navigator orelse return;
+        if (hooks.selection_from_keyboard) |callback| callback(hooks.context, event);
     }
 
     fn selectAndFocus(self: *ListWidget, index: usize) void {
@@ -502,7 +532,15 @@ pub const ListWidget = struct {
                 return handled;
             },
             .down => {
-                if (event.button != .left) return false;
+                if (event.button != .left) {
+                    if (event.button == .middle) {
+                        if (self.resource_navigator) |hooks| {
+                            if (hooks.pointer) |callback| callback(hooks.context, event);
+                            return true;
+                        }
+                    }
+                    return false;
+                }
                 const index = self.eventIndex(event) orelse return event.target == null;
                 if (self.multiple_selection_support and self.isSelectionRangeChangeEvent(event)) {
                     const anchor = self.anchor orelse self.view.selection() orelse index;
@@ -542,7 +580,21 @@ pub const ListWidget = struct {
                 self.setSelection(index);
                 self.anchor = index;
                 self.setFocusIndices(&.{index});
+                if (self.resource_navigator) |hooks| {
+                    if (hooks.pointer) |callback| callback(hooks.context, event);
+                    if (event.detail >= 2) {
+                        if (hooks.mouse_double_click) |callback| callback(hooks.context, event);
+                    }
+                }
                 return true;
+            },
+            .dblclick => {
+                if (event.button != .left) return false;
+                if (self.resource_navigator) |hooks| {
+                    if (hooks.mouse_double_click) |callback| callback(hooks.context, event);
+                    return true;
+                }
+                return false;
             },
             else => return false,
         }
