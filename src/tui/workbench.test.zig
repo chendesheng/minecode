@@ -9789,6 +9789,65 @@ test "Workbench: Explorer resource navigator centralizes keyboard and pointer op
     try std.testing.expectEqual(Focus.sidebar, wb.focus);
 }
 
+test "Workbench: Ctrl-click toggles Explorer selection without opening a resource" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path_a = try seedFile(allocator, io, &tmp, "ctrl-click-a.txt", "a");
+    defer allocator.free(path_a);
+    const path_b = try seedFile(allocator, io, &tmp, "ctrl-click-b.txt", "b");
+    defer allocator.free(path_b);
+    const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer allocator.free(root);
+    const window = try TestWindow.init(allocator, io, &.{}, 70, 14);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.initSidebar(root);
+    pumpSidebarForTests(wb);
+    wb.focusSidebar();
+    const sidebar = wb.sidebar orelse return error.ExpectedExplorerSidebar;
+    try sidebar.revealPath(path_a);
+    pumpSidebarForTests(wb);
+    const root_item = sidebar.model.roots.items[0];
+    const file_b = root_item.getChild("ctrl-click-b.txt") orelse return error.ExpectedFile;
+    const Row = struct {
+        fn locate(sidebar_: *Sidebar, item: anytype) ?usize {
+            for (0..sidebar_.count()) |index| {
+                if (sidebar_.renderedItem(index) == item) return index;
+            }
+            return null;
+        }
+    };
+    var frame: std.Io.Writer.Allocating = .init(allocator);
+    defer frame.deinit();
+    try renderFrame(wb, &frame.writer);
+    const body = wb.explorer_container.?.bodyRect("explorer") orelse return error.ExpectedExplorerBody;
+    const y_b = body.y.snap() + (Row.locate(sidebar, file_b) orelse return error.ExpectedFileRow);
+    const selection = &sidebar.tree.tree.view.widget;
+
+    // Upstream ListView returns from pointer handling when the multiple-selection
+    // controller recognizes Ctrl-click. It toggles selection but never fires
+    // onPointer, so no ResourceNavigator open event is emitted.
+    try std.testing.expectEqual(@as(usize, 0), wb.tabCount());
+    const before = selection.getSelection();
+    var ctrl_click = ui.MouseEvent{ .kind = .down, .button = .left, .x = body.x.snap() + 10, .y = y_b, .mods = .{ .ctrl = true } };
+    try std.testing.expect(terminal_workbench.handleSidebarMouse(wb, &ctrl_click));
+    pumpOpenForTests(wb);
+    try std.testing.expectEqual(@as(usize, 0), wb.tabCount());
+    try std.testing.expectEqual(@as(usize, 1), wb.groupCount());
+    try std.testing.expectEqual(Focus.sidebar, wb.focus);
+    try std.testing.expect(before.len == 1);
+    try std.testing.expectEqual(@as(usize, 2), selection.getSelection().len);
+    try std.testing.expect(std.mem.indexOfScalar(usize, selection.getSelection(), Row.locate(sidebar, file_b).?) != null);
+
+    // A second Ctrl-click removes the row again, still without opening it.
+    try std.testing.expect(terminal_workbench.handleSidebarMouse(wb, &ctrl_click));
+    pumpOpenForTests(wb);
+    try std.testing.expectEqual(@as(usize, 0), wb.tabCount());
+    try std.testing.expectEqual(@as(usize, 1), selection.getSelection().len);
+}
+
 test "Workbench: right click on a tab neither closes nor activates it" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
