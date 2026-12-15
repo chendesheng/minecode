@@ -18,7 +18,6 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const ui = @import("ui");
-const dom_list = @import("../../../../../base/browser/ui/list/listView.zig");
 const explorer = @import("../../common/explorerModel.zig");
 const workspace_context = @import("../../../../services/workspaces/common/workspaceContextService.zig");
 const configuration_mod = @import("../../../../services/configuration/browser/configurationService.zig");
@@ -40,7 +39,6 @@ const ConfigurationService = configuration_mod.ConfigurationService;
 const AsyncTree = async_tree.CompressibleAsyncDataTree(ExplorerInput, *ExplorerItem);
 const AsyncNode = AsyncTree.Node;
 
-const CellGrid = ui.CellGrid;
 const PaintStyle = ui.cell.PaintStyle;
 const theme_colors_mod = @import("../../../../browser/themeColors.zig");
 
@@ -66,18 +64,6 @@ const unfocused_dir_selection_style = PaintStyle{
     .fg = dir_style.fg,
     .bg = unfocused_selection_style.bg,
 };
-
-/// Background shared by the Explorer container and its rows. Upstream rows have
-/// a transparent background and inherit the list background through CSS; the
-/// terminal paints rows directly, so they must carry it explicitly. A row paint
-/// that leaves `bg` unset resets those cells to the terminal default and reads
-/// as a different rectangle behind the labels.
-fn sidebarBackground(palette: ?*const theme_colors_mod.ThemeColors) PaintStyle {
-    return if (palette) |theme|
-        .{ .bg = ui.cell.packColor(theme.color("sideBar.background", .{ 30, 30, 33 })) }
-    else
-        .{};
-}
 
 const domFileForeground = ui.Color{ .r = 190, .g = 190, .b = 190 };
 
@@ -166,7 +152,6 @@ pub const Sidebar = struct {
     /// Visible tree rows mount inside a ScrollView in this body.
     list_body: ViewBody = .{},
     header_body: ViewBody = .{},
-    list_scroll_view: ui.ScrollView = undefined,
     /// Rows above the tree: one while the view paints its own section header,
     /// zero when the side bar part paints the title.
     header_rows: usize = 1,
@@ -233,9 +218,6 @@ pub const Sidebar = struct {
         );
         self.data_source.delivery = .{ .queue = window, .context = self, .run = onChildrenResolved, .progress = true };
         self.tree = try AsyncTree.init(allocator, "explorer", self.data_source.interface(), .{
-            .context = @ptrCast(self),
-            .render = skipCellRow,
-        }, .{
             .compression_enabled = compression_enabled,
             .auto_expand_compressed_children = true,
             .indent = self.indent_cells,
@@ -243,6 +225,7 @@ pub const Sidebar = struct {
             .enable_sticky_scroll = readEnableStickyScroll(configuration),
             .sticky_scroll_max_item_count = readStickyScrollMaxItemCount(configuration),
         });
+        self.tree.setDomRenderer(explorerDomRenderer(self));
         errdefer {
             self.tree.deinit();
             self.data_source.delivery.schedule(null);
@@ -745,7 +728,7 @@ pub const Sidebar = struct {
         self.theme = palette;
     }
 
-    pub fn render(self: *Sidebar, grid: ?*CellGrid, rect: ui.Rect, focused: bool, options: RenderOptions) !void {
+    pub fn render(self: *Sidebar, rect: ui.Rect, focused: bool, options: RenderOptions) !void {
         self.last_rect = rect;
         const x = rect.x.snap();
         const y = rect.y.snap();
@@ -753,24 +736,21 @@ pub const Sidebar = struct {
         const height = rect.h.snap();
         if (width == 0 or height == 0) return;
 
-        const background = sidebarBackground(self.theme);
-        if (grid) |target| target.fillRect(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), @floatFromInt(height), background);
-
         // Upstream the Explorer view pane container has no section header: the
         // side bar title area shows `EXPLORER` and its actions. The header
         // remains for standalone preview/test rendering and is DOM like the
         // rows.
         self.header_rows = if (options.show_header) 1 else 0;
         self.cell_borders = options.cell_borders;
-        if (options.show_header) try self.renderHeaderDom(grid, x, y, width, focused);
+        if (options.show_header) try self.renderHeaderDom(x, y, width, focused);
 
         if (height <= self.header_rows) return;
         const rows = height - self.header_rows;
         self.tree.setFocus(focused);
-        try self.renderDomBody(grid, x, y + self.header_rows, width, rows);
+        try self.renderDomBody(x, y + self.header_rows, width, rows);
     }
 
-    fn renderHeaderDom(self: *Sidebar, grid: ?*CellGrid, x: usize, y: usize, width: usize, focused: bool) !void {
+    fn renderHeaderDom(self: *Sidebar, x: usize, y: usize, width: usize, focused: bool) !void {
         const HeaderColors = struct { fg: ui.Color, bg: ui.Color };
         const colors: HeaderColors = if (self.theme) |palette| .{
             .fg = palette.color("sideBarSectionHeader.foreground", .{ 200, 200, 200 }),
@@ -791,7 +771,6 @@ pub const Sidebar = struct {
         try text.setStyle(.{ .color = colors.fg });
         _ = try span.appendChild(text);
         _ = try root.appendChild(span);
-        try self.header_body.paint(grid);
     }
 
     pub fn mount(self: *Sidebar, parent: *ui.Node) !void {
@@ -806,117 +785,15 @@ pub const Sidebar = struct {
     /// Paints the visible Explorer rows under their mounted ScrollView.
     fn renderDomBody(
         self: *Sidebar,
-        grid: ?*CellGrid,
         x: usize,
         y: usize,
         width: usize,
         rows: usize,
     ) !void {
-        self.tree.tree.view.prepareRender(ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), @floatFromInt(rows)));
         const background = sidebarBackgroundColor(self.theme);
-        const root = try self.list_body.update(x, y, width, rows, background);
+        const root = try self.list_body.layout(x, y, width, rows, background);
         const doc = root.ownerDocument();
-
-        const total = self.tree.count();
-        const scroll_top = ui.cell.snap(self.tree.scrollTop());
-        try self.list_scroll_view.init(doc, root, .{
-            .width = width,
-            .height = rows,
-            .content_height = total,
-            .handle_mouse_wheel = false,
-            .initial_scroll = @min(scroll_top, total),
-            .scrollbar = true,
-            .background = background,
-            // The bar column stays transparent; only the thumb is visible.
-            .track_color = null,
-            .thumb_color = if (self.theme) |palette|
-                palette.color("scrollbarSlider.background", .{ 105, 108, 122 })
-            else
-                ui.ScrollView.default_bar_colors.thumb,
-        });
-        const content_width = self.list_scroll_view.viewportWidth();
-        const start = @min(scroll_top, total);
-        const end = @min(start + rows, total);
-        const view = &self.tree.tree.view.widget.view;
-        const selected = view.selection();
-        const list_focused = view.focused;
-        const hovered = view.hovered;
-        const list_hovered = view.mouse_inside;
-        const guides = switch (self.tree.tree.view.options.render_indent_guides) {
-            .none => false,
-            .always => true,
-            .on_hover => list_hovered,
-        };
-        const renderer = explorerDomRenderer(self);
-        var index = start;
-        while (index < end) : (index += 1) {
-            const row_data = self.tree.renderedRow(index) orelse continue;
-            const row_node = try doc.createElement(.div);
-            try dom_list.setRowIndex(row_node, index);
-            try row_node.setStyle(.{
-                .position = .absolute,
-                .left = .{ .cells = 0 },
-                .top = .{ .cells = @floatFromInt(index) },
-                .width = .{ .cells = @floatFromInt(content_width) },
-                .height = .{ .cells = 1 },
-                .overflow = .hidden,
-            });
-            const template = try renderer.render_template(renderer.context, row_node);
-            defer doc.allocator.destroy(@as(*ExplorerDomTemplate, @ptrCast(@alignCast(template))));
-            try renderer.render_element(renderer.context, @ptrCast(&row_data), index, template, .{
-                .selected = selected != null and selected.? == index,
-                .focused = list_focused,
-                .hovered = hovered != null and hovered.? == index,
-                .list_hovered = list_hovered,
-                .render_indent_guides = guides,
-            });
-            _ = try self.list_scroll_view.contentNode().appendChild(row_node);
-        }
-
-        // Sticky rows are a separate overlay above the scrolling content.
-        const sticky = self.tree.tree.view.stickyScrollNodes();
-        if (sticky.len > 0) {
-            const overlay = try doc.createElement(.div);
-            overlay.setPointerEvents(false);
-            try overlay.setStyle(.{
-                .position = .absolute,
-                .left = .{ .cells = 0 },
-                .top = .{ .cells = 0 },
-                .width = .{ .cells = @floatFromInt(content_width) },
-                .height = .{ .cells = @floatFromInt(rows) },
-            });
-            _ = try root.appendChild(overlay);
-            for (sticky, 0..) |node, sticky_index| {
-                const last = sticky_index + 1 == sticky.len;
-                _ = self.tree.stickyRenderedRow(sticky_index) orelse continue;
-                const row_node = try doc.createElement(.div);
-                try dom_list.setRowIndex(row_node, node.start_index);
-                var sticky_buf: [32]u8 = undefined;
-                try row_node.setAttribute("data-sticky-index", try std.fmt.bufPrint(&sticky_buf, "{d}", .{sticky_index}));
-                try row_node.setStyle(.{
-                    .position = .absolute,
-                    .left = .{ .cells = 0 },
-                    .top = .{ .cells = @floatCast(node.position) },
-                    .width = .{ .cells = @floatFromInt(content_width) },
-                    .height = .{ .cells = @floatCast(node.height) },
-                    .overflow = .hidden,
-                });
-                const template = try renderer.render_template(renderer.context, row_node);
-                defer doc.allocator.destroy(@as(*ExplorerDomTemplate, @ptrCast(@alignCast(template))));
-                try renderer.render_element(renderer.context, @ptrCast(&node), node.start_index, template, .{
-                    .sticky = true,
-                    .sticky_focused = self.tree.tree.view.stickyScrollFocused() and
-                        self.tree.tree.view.stickyScrollFocus() == node.node,
-                    .sticky_hovered = self.tree.tree.view.stickyScrollHovered() == sticky_index,
-                    .sticky_last = last,
-                    .sticky_index = sticky_index,
-                    .render_indent_guides = guides,
-                });
-                _ = try overlay.appendChild(row_node);
-            }
-        }
-
-        try self.list_body.paint(grid);
+        try self.tree.renderDom(doc, root, ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), @floatFromInt(rows)), background);
     }
 
     const ExplorerDomTemplate = struct {
@@ -935,7 +812,13 @@ pub const Sidebar = struct {
             .template_id = 0,
             .render_template = renderExplorerTemplate,
             .render_element = renderExplorerElement,
+            .dispose_template = disposeExplorerTemplate,
         };
+    }
+
+    fn disposeExplorerTemplate(_: *anyopaque, template_ptr: *anyopaque) void {
+        const template: *ExplorerDomTemplate = @ptrCast(@alignCast(template_ptr));
+        template.surface.ownerDocument().allocator.destroy(template);
     }
 
     fn renderExplorerTemplate(_: *anyopaque, container: *ui.Node) anyerror!*anyopaque {
@@ -1223,8 +1106,6 @@ const label_offset = row_padding + 4;
 
 /// The Explorer body is built from DOM row templates (`renderDomBody`); the
 /// tree's cell renderer is not part of the normal paint path.
-fn skipCellRow(_: *anyopaque, _: *const list.Row, _: *AsyncNode, _: []const *AsyncNode) void {}
-
 /// Drives the async tree and data source until the initial listing (or a
 /// requested expansion/reveal) has landed. Tests use it in place of the old
 /// synchronous `Sidebar.init` behavior.
@@ -1272,11 +1153,11 @@ test "explorer tree sidebar: renders and uses the ported tree view" {
 
     try std.testing.expectEqual(@as(usize, 3), sidebar.count());
 
-    var grid = try ui.CellGrid.init(allocator, 24, 8);
-    defer grid.deinit();
+    try ui_window.resize(24, 8);
     try sidebar.mount(parent);
-    try sidebar.render(&grid, ui.Rect.fromFloats(0, 0, 24, 8), true, .{});
-    const first = try grid.rowText(allocator, 1);
+    try sidebar.render(ui.Rect.fromFloats(0, 0, 24, 8), true, .{});
+    try ui_window.paintFrame();
+    const first = try ui_window.grid().rowText(allocator, 1);
     defer allocator.free(first);
     try std.testing.expect(std.mem.indexOf(u8, first, "alpha") != null);
     try std.testing.expect(std.mem.indexOf(u8, first, "▸") != null);
@@ -1288,10 +1169,9 @@ test "explorer tree sidebar: renders and uses the ported tree view" {
     _ = try sidebar.handleKey(&right);
     pumpSidebar(sidebar, io);
     try std.testing.expect(sidebar.isExpanded(alpha));
-    var expanded_grid = try ui.CellGrid.init(allocator, 24, 8);
-    defer expanded_grid.deinit();
-    try sidebar.render(&expanded_grid, ui.Rect.fromFloats(0, 0, 24, 8), true, .{});
-    const expanded_row = try expanded_grid.rowText(allocator, 1);
+    try sidebar.render(ui.Rect.fromFloats(0, 0, 24, 8), true, .{});
+    try ui_window.paintFrame();
+    const expanded_row = try ui_window.grid().rowText(allocator, 1);
     defer allocator.free(expanded_row);
     try std.testing.expect(std.mem.indexOf(u8, expanded_row, "▾") != null);
 
@@ -1332,11 +1212,11 @@ test "explorer tree sidebar: nerd font icons and hover indent guides" {
     defer sidebar.deinit();
     pumpSidebar(sidebar, io);
 
-    var grid = try ui.CellGrid.init(allocator, 24, 8);
-    defer grid.deinit();
+    try ui_window.resize(24, 8);
     try sidebar.mount(parent);
-    try sidebar.render(&grid, ui.Rect.fromFloats(0, 0, 24, 8), true, .{ .show_header = false });
-    const closed = try grid.rowText(allocator, 0);
+    try sidebar.render(ui.Rect.fromFloats(0, 0, 24, 8), true, .{ .show_header = false });
+    try ui_window.paintFrame();
+    const closed = try ui_window.grid().rowText(allocator, 0);
     defer allocator.free(closed);
     try std.testing.expect(std.mem.indexOf(u8, closed, "\u{f07b}") != null);
 
@@ -1345,13 +1225,12 @@ test "explorer tree sidebar: nerd font icons and hover indent guides" {
     var right = ui.KeyEvent{ .key = .right };
     _ = try sidebar.handleKey(&right);
     pumpSidebar(sidebar, io);
-    var expanded_grid = try ui.CellGrid.init(allocator, 24, 8);
-    defer expanded_grid.deinit();
-    try sidebar.render(&expanded_grid, ui.Rect.fromFloats(0, 0, 24, 8), true, .{ .show_header = false });
-    const open_folder = try expanded_grid.rowText(allocator, 0);
+    try sidebar.render(ui.Rect.fromFloats(0, 0, 24, 8), true, .{ .show_header = false });
+    try ui_window.paintFrame();
+    const open_folder = try ui_window.grid().rowText(allocator, 0);
     defer allocator.free(open_folder);
     try std.testing.expect(std.mem.indexOf(u8, open_folder, "\u{f07c}") != null);
-    const child = try expanded_grid.rowText(allocator, 1);
+    const child = try ui_window.grid().rowText(allocator, 1);
     defer allocator.free(child);
     try std.testing.expect(std.mem.indexOf(u8, child, "beta.txt") != null);
     try std.testing.expect(std.mem.indexOf(u8, child, "\u{f15b}") != null);
@@ -1360,8 +1239,9 @@ test "explorer tree sidebar: nerd font icons and hover indent guides" {
 
     const move = ui.MouseEvent{ .kind = .move, .x = 2, .y = 1, .button = .left };
     try std.testing.expect(sidebar.handleMouse(&move));
-    try sidebar.render(&expanded_grid, ui.Rect.fromFloats(0, 0, 24, 8), true, .{ .show_header = false });
-    const hovered_child = try expanded_grid.rowText(allocator, 1);
+    try sidebar.render(ui.Rect.fromFloats(0, 0, 24, 8), true, .{ .show_header = false });
+    try ui_window.paintFrame();
+    const hovered_child = try ui_window.grid().rowText(allocator, 1);
     defer allocator.free(hovered_child);
     try std.testing.expect(std.mem.indexOf(u8, hovered_child, "│") != null);
 }
@@ -1408,21 +1288,22 @@ test "explorer tree sidebar: overflowing labels preserve indentation and show el
         .{ .width = 40, .height = 6 },
         .{ .width = 24, .height = 3 }, // A vertical scrollbar consumes one cell.
     }) |viewport| {
-        var grid = try ui.CellGrid.init(allocator, viewport.width, viewport.height);
-        defer grid.deinit();
+        try ui_window.resize(viewport.width, viewport.height);
         try sidebar.mount(parent);
-        try sidebar.render(&grid, ui.Rect.fromFloats(0, 0, @floatFromInt(viewport.width), @floatFromInt(viewport.height)), true, .{ .show_header = false });
+        try sidebar.render(ui.Rect.fromFloats(0, 0, @floatFromInt(viewport.width), @floatFromInt(viewport.height)), true, .{ .show_header = false });
+        try ui_window.paintFrame();
+        const painted = ui_window.grid();
         const content_width = ui.ScrollView.contentWidth(viewport.width, viewport.height, sidebar.count());
         for (1..@min(4, viewport.height)) |row| {
-            try std.testing.expectEqual(@as(u32, 0xF15B), grid.cluster[grid.index(label_col - 2, row)]);
-            try std.testing.expectEqual(@as(u32, if (row == 3) 'm' else 'g'), grid.cluster[grid.index(label_col, row)]);
+            try std.testing.expectEqual(@as(u32, 0xF15B), painted.cluster[painted.index(label_col - 2, row)]);
+            try std.testing.expectEqual(@as(u32, if (row == 3) 'm' else 'g'), painted.cluster[painted.index(label_col, row)]);
         }
         for (1..3) |row| {
             const name = sidebar.renderedItem(row).?.name;
-            const label = try grid.rowText(allocator, row);
+            const label = try painted.rowText(allocator, row);
             defer allocator.free(label);
             if (name.len > content_width - label_col) {
-                try std.testing.expectEqual(@as(u32, ui.text.ellipsis), grid.cluster[grid.index(content_width - 1, row)]);
+                try std.testing.expectEqual(@as(u32, ui.text.ellipsis), painted.cluster[painted.index(content_width - 1, row)]);
             } else {
                 try std.testing.expect(std.mem.indexOf(u8, label, name) != null);
                 try std.testing.expect(std.mem.indexOf(u8, label, "…") == null);
@@ -1468,14 +1349,15 @@ test "explorer tree sidebar: row text keeps the theme side bar background" {
     const palette = theme_colors_mod.ThemeColors.init(theme);
     sidebar.setThemeColors(&palette);
 
-    var grid = try ui.CellGrid.init(allocator, 24, 6);
-    defer grid.deinit();
+    try ui_window.resize(24, 6);
     var home = ui.KeyEvent{ .key = .home };
     _ = try sidebar.handleKey(&home);
     try sidebar.mount(parent);
-    try sidebar.render(&grid, ui.Rect.fromFloats(0, 0, 24, 6), true, .{ .show_header = false });
+    try sidebar.render(ui.Rect.fromFloats(0, 0, 24, 6), true, .{ .show_header = false });
+    try ui_window.paintFrame();
+    const painted = ui_window.grid();
 
-    const file_row = try grid.rowText(allocator, 1);
+    const file_row = try painted.rowText(allocator, 1);
     defer allocator.free(file_row);
     try std.testing.expect(std.mem.indexOf(u8, file_row, "z.txt") != null);
 
@@ -1484,12 +1366,12 @@ test "explorer tree sidebar: row text keeps the theme side bar background" {
     // terminal default and shows a differently colored rectangle behind it.
     const side_bar_bg = ui.cell.packColor(palette.color("sideBar.background", .{ 0, 0, 0 }));
     for (0..24) |col| {
-        try std.testing.expectEqual(side_bar_bg, grid.bg[grid.index(col, 1)]);
+        try std.testing.expectEqual(side_bar_bg, painted.bg[painted.index(col, 1)]);
     }
 
     // The selected first row keeps the active selection background.
     const selection_bg = ui.cell.packColor(palette.color("list.activeSelectionBackground", .{ 55, 65, 80 }));
-    try std.testing.expectEqual(selection_bg, grid.bg[grid.index(0, 0)]);
+    try std.testing.expectEqual(selection_bg, painted.bg[painted.index(0, 0)]);
 }
 
 test "explorer tree sidebar: wheel scrolls the tree viewport" {
@@ -1521,11 +1403,11 @@ test "explorer tree sidebar: wheel scrolls the tree viewport" {
     pumpSidebar(sidebar, io);
 
     try std.testing.expectEqual(@as(usize, 12), sidebar.count());
-    var grid = try ui.CellGrid.init(allocator, 24, 6);
-    defer grid.deinit();
+    try ui_window.resize(24, 6);
     try sidebar.mount(parent);
-    try sidebar.render(&grid, ui.Rect.fromFloats(0, 0, 24, 6), true, .{});
-    try std.testing.expect(grid.bg[grid.index(23, 1)] != 0);
+    try sidebar.render(ui.Rect.fromFloats(0, 0, 24, 6), true, .{});
+    try ui_window.paintFrame();
+    try std.testing.expect(ui_window.grid().bg[ui_window.grid().index(23, 1)] != 0);
     const before = sidebar.tree.scrollTop();
 
     const wheel = ui.MouseEvent{ .kind = .wheel, .x = 1, .y = 2, .delta_y = 1 };
@@ -1586,10 +1468,10 @@ test "explorer tree sidebar: directory rows only toggle from the twistie" {
     defer sidebar.deinit();
     pumpSidebar(sidebar, io);
 
-    var grid = try ui.CellGrid.init(allocator, 24, 6);
-    defer grid.deinit();
+    try ui_window.resize(24, 6);
     try sidebar.mount(parent);
-    try sidebar.render(&grid, ui.Rect.fromFloats(0, 0, 24, 6), true, .{});
+    try sidebar.render(ui.Rect.fromFloats(0, 0, 24, 6), true, .{});
+    try ui_window.paintFrame();
 
     const alpha = sidebar.selectedNode().?;
     try std.testing.expectEqualStrings("alpha", alpha.name);
@@ -1696,10 +1578,10 @@ test "explorer tree sidebar: compactFolders compresses single-child chains" {
     try std.testing.expectEqual(@as(usize, 1), sidebar.count());
     try std.testing.expectEqualStrings("a", sidebar.selectedNode().?.name);
 
-    var grid = try ui.CellGrid.init(allocator, 24, 8);
-    defer grid.deinit();
+    try ui_window.resize(24, 8);
     try sidebar.mount(parent);
-    try sidebar.render(&grid, ui.Rect.fromFloats(0, 0, 24, 8), true, .{});
+    try sidebar.render(ui.Rect.fromFloats(0, 0, 24, 8), true, .{});
+    try ui_window.paintFrame();
 
     var right = ui.KeyEvent{ .key = .right };
     _ = try sidebar.handleKey(&right);
@@ -1708,8 +1590,9 @@ test "explorer tree sidebar: compactFolders compresses single-child chains" {
     try std.testing.expectEqualStrings("c", sidebar.renderedItem(0).?.name);
     try std.testing.expectEqualStrings("deep.txt", sidebar.renderedItem(1).?.name);
 
-    try sidebar.render(&grid, ui.Rect.fromFloats(0, 0, 24, 8), true, .{});
-    const compressed_row = try grid.rowText(allocator, 1);
+    try sidebar.render(ui.Rect.fromFloats(0, 0, 24, 8), true, .{});
+    try ui_window.paintFrame();
+    const compressed_row = try ui_window.grid().rowText(allocator, 1);
     defer allocator.free(compressed_row);
     try std.testing.expect(std.mem.indexOf(u8, compressed_row, "a/b/c") != null);
     try std.testing.expect(std.mem.indexOf(u8, compressed_row, "▾") != null);
@@ -1717,8 +1600,9 @@ test "explorer tree sidebar: compactFolders compresses single-child chains" {
     var left = ui.KeyEvent{ .key = .left };
     _ = try sidebar.handleKey(&left);
     try std.testing.expectEqual(@as(usize, 1), sidebar.count());
-    try sidebar.render(&grid, ui.Rect.fromFloats(0, 0, 24, 8), true, .{});
-    const collapsed_row = try grid.rowText(allocator, 1);
+    try sidebar.render(ui.Rect.fromFloats(0, 0, 24, 8), true, .{});
+    try ui_window.paintFrame();
+    const collapsed_row = try ui_window.grid().rowText(allocator, 1);
     defer allocator.free(collapsed_row);
     try std.testing.expect(std.mem.indexOf(u8, collapsed_row, "a/b/c") != null);
     try std.testing.expect(std.mem.indexOf(u8, collapsed_row, "▸") != null);
@@ -1762,10 +1646,10 @@ test "explorer tree sidebar: compactFolders false keeps folders separate" {
     // `.minecode` (which holds the setting) and `a` are the top-level rows.
     try std.testing.expectEqual(@as(usize, 2), sidebar.count());
 
-    var grid = try ui.CellGrid.init(allocator, 24, 8);
-    defer grid.deinit();
+    try ui_window.resize(24, 8);
     try sidebar.mount(parent);
-    try sidebar.render(&grid, ui.Rect.fromFloats(0, 0, 24, 8), true, .{});
+    try sidebar.render(ui.Rect.fromFloats(0, 0, 24, 8), true, .{});
+    try ui_window.paintFrame();
 
     const a_item = sidebar.model.roots.items[0].getChild("a").?;
     sidebar.tree.setSelectionElement(a_item);
@@ -1791,8 +1675,9 @@ test "explorer tree sidebar: compactFolders false keeps folders separate" {
     try std.testing.expectEqual(@as(usize, 5), sidebar.count());
     try std.testing.expectEqualStrings("deep.txt", sidebar.renderedItem(4).?.name);
 
-    try sidebar.render(&grid, ui.Rect.fromFloats(0, 0, 24, 8), true, .{});
-    const second_row = try grid.rowText(allocator, 2);
+    try sidebar.render(ui.Rect.fromFloats(0, 0, 24, 8), true, .{});
+    try ui_window.paintFrame();
+    const second_row = try ui_window.grid().rowText(allocator, 2);
     defer allocator.free(second_row);
     try std.testing.expect(std.mem.indexOf(u8, second_row, "a") != null);
     try std.testing.expect(std.mem.indexOf(u8, second_row, "/") == null);
@@ -1965,11 +1850,11 @@ test "explorer tree sidebar: symbolic link directories render and expand" {
 
     // The link row paints the folder twistie and the folder glyph instead of
     // the generic file icon it used before resolving the target type.
-    var grid = try ui.CellGrid.init(allocator, 24, 8);
-    defer grid.deinit();
+    try ui_window.resize(24, 8);
     try sidebar.mount(parent);
-    try sidebar.render(&grid, ui.Rect.fromFloats(0, 0, 24, 8), true, .{ .show_header = false });
-    const link_row = try grid.rowText(allocator, 0);
+    try sidebar.render(ui.Rect.fromFloats(0, 0, 24, 8), true, .{ .show_header = false });
+    try ui_window.paintFrame();
+    const link_row = try ui_window.grid().rowText(allocator, 0);
     defer allocator.free(link_row);
     try std.testing.expect(std.mem.indexOf(u8, link_row, "link") != null);
     try std.testing.expect(std.mem.indexOf(u8, link_row, "▸") != null);
@@ -1981,14 +1866,13 @@ test "explorer tree sidebar: symbolic link directories render and expand" {
     try std.testing.expect(sidebar.isExpanded(link));
     try std.testing.expect(link.getChild("inner.txt") != null);
 
-    var expanded_grid = try ui.CellGrid.init(allocator, 24, 8);
-    defer expanded_grid.deinit();
-    try sidebar.render(&expanded_grid, ui.Rect.fromFloats(0, 0, 24, 8), true, .{ .show_header = false });
-    const link_expanded_row = try expanded_grid.rowText(allocator, 0);
+    try sidebar.render(ui.Rect.fromFloats(0, 0, 24, 8), true, .{ .show_header = false });
+    try ui_window.paintFrame();
+    const link_expanded_row = try ui_window.grid().rowText(allocator, 0);
     defer allocator.free(link_expanded_row);
     try std.testing.expect(std.mem.indexOf(u8, link_expanded_row, "▾") != null);
     try std.testing.expect(std.mem.indexOf(u8, link_expanded_row, "\u{f07c}") != null);
-    const inner_row = try expanded_grid.rowText(allocator, 1);
+    const inner_row = try ui_window.grid().rowText(allocator, 1);
     defer allocator.free(inner_row);
     try std.testing.expect(std.mem.indexOf(u8, inner_row, "inner.txt") != null);
 
@@ -2043,27 +1927,28 @@ test "explorer tree sidebar: sticky headers pin folder ancestors" {
     defer sidebar.deinit();
     pumpSidebar(sidebar, io);
 
-    var grid = try ui.CellGrid.init(allocator, 32, 8);
-    defer grid.deinit();
+    try ui_window.resize(32, 8);
     // Lay the tree out once so the selection reveal knows the viewport height,
     // like the workbench's render-before-reveal ordering.
     try sidebar.mount(parent);
-    try sidebar.render(&grid, ui.Rect.fromFloats(0, 0, 32, 8), true, .{ .show_header = false });
+    try sidebar.render(ui.Rect.fromFloats(0, 0, 32, 8), true, .{ .show_header = false });
+    try ui_window.paintFrame();
 
     const deep = try std.fs.path.join(allocator, &.{ root, "aaa", "bbb", "ccc", "f11.txt" });
     defer allocator.free(deep);
     try sidebar.revealPath(deep);
     pumpSidebar(sidebar, io);
-    try sidebar.render(&grid, ui.Rect.fromFloats(0, 0, 32, 8), true, .{ .show_header = false });
+    try sidebar.render(ui.Rect.fromFloats(0, 0, 32, 8), true, .{ .show_header = false });
+    try ui_window.paintFrame();
 
     try std.testing.expectEqual(@as(usize, 3), sidebar.tree.stickyScrollNodes().len);
-    const row0 = try grid.rowText(allocator, 0);
+    const row0 = try ui_window.grid().rowText(allocator, 0);
     defer allocator.free(row0);
-    const row1 = try grid.rowText(allocator, 1);
+    const row1 = try ui_window.grid().rowText(allocator, 1);
     defer allocator.free(row1);
-    const row2 = try grid.rowText(allocator, 2);
+    const row2 = try ui_window.grid().rowText(allocator, 2);
     defer allocator.free(row2);
-    const row3 = try grid.rowText(allocator, 3);
+    const row3 = try ui_window.grid().rowText(allocator, 3);
     defer allocator.free(row3);
     try std.testing.expect(std.mem.indexOf(u8, row0, "aaa") != null);
     try std.testing.expect(std.mem.indexOf(u8, row1, "bbb") != null);
@@ -2091,7 +1976,8 @@ test "explorer tree sidebar: sticky headers pin folder ancestors" {
     // the auto-reveal that follows opening it must not move it either.
     try sidebar.revealPath(deep);
     pumpSidebar(sidebar, io);
-    try sidebar.render(&grid, ui.Rect.fromFloats(0, 0, 32, 8), true, .{ .show_header = false });
+    try sidebar.render(ui.Rect.fromFloats(0, 0, 32, 8), true, .{ .show_header = false });
+    try ui_window.paintFrame();
     const scroll_before_file_click = sidebar.tree.scrollTop();
     const clicked = try sidebar.handleClick(10, 3);
     try std.testing.expect(clicked != null);
@@ -2104,7 +1990,8 @@ test "explorer tree sidebar: sticky headers pin folder ancestors" {
     // matching upstream `handleStickyScrollMouseEvent`.
     try sidebar.revealPath(deep);
     pumpSidebar(sidebar, io);
-    try sidebar.render(&grid, ui.Rect.fromFloats(0, 0, 32, 8), true, .{ .show_header = false });
+    try sidebar.render(ui.Rect.fromFloats(0, 0, 32, 8), true, .{ .show_header = false });
+    try ui_window.paintFrame();
     const down = ui.MouseEvent{ .kind = .down, .x = 10, .y = 1, .button = .left };
     try std.testing.expect(sidebar.handleMouse(&down));
     try std.testing.expect(!sidebar.tree.stickyScrollFocused());
@@ -2116,7 +2003,8 @@ test "explorer tree sidebar: sticky headers pin folder ancestors" {
     // Clicking the sticky row's twistie also toggles the folder.
     try sidebar.revealPath(deep);
     pumpSidebar(sidebar, io);
-    try sidebar.render(&grid, ui.Rect.fromFloats(0, 0, 32, 8), true, .{ .show_header = false });
+    try sidebar.render(ui.Rect.fromFloats(0, 0, 32, 8), true, .{ .show_header = false });
+    try ui_window.paintFrame();
     const ccc = sidebar.selectedNode().?.parent.?;
     try std.testing.expectEqualStrings("ccc", ccc.name);
     try std.testing.expect(sidebar.isExpanded(ccc));
@@ -2131,6 +2019,10 @@ test "explorer tree sidebar: sticky headers honor the tree settings" {
     ui_window.document().setRoot(parent);
     const allocator = std.testing.allocator;
     const io = std.testing.io;
+    var disabled_window = try ui.Window.init(allocator, .{ .cols = 32, .rows = 8 });
+    defer disabled_window.deinit();
+    const disabled_parent = try disabled_window.document().createElement(.div);
+    disabled_window.document().setRoot(disabled_parent);
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
@@ -2167,18 +2059,19 @@ test "explorer tree sidebar: sticky headers honor the tree settings" {
     defer sidebar.deinit();
     pumpSidebar(sidebar, io);
 
-    var grid = try ui.CellGrid.init(allocator, 32, 8);
-    defer grid.deinit();
+    try ui_window.resize(32, 8);
     try sidebar.mount(parent);
-    try sidebar.render(&grid, ui.Rect.fromFloats(0, 0, 32, 8), true, .{ .show_header = false });
+    try sidebar.render(ui.Rect.fromFloats(0, 0, 32, 8), true, .{ .show_header = false });
+    try ui_window.paintFrame();
 
     const deep = try std.fs.path.join(allocator, &.{ root, "aaa", "bbb", "ccc", "f11.txt" });
     defer allocator.free(deep);
     try sidebar.revealPath(deep);
     pumpSidebar(sidebar, io);
-    try sidebar.render(&grid, ui.Rect.fromFloats(0, 0, 32, 8), true, .{ .show_header = false });
+    try sidebar.render(ui.Rect.fromFloats(0, 0, 32, 8), true, .{ .show_header = false });
+    try ui_window.paintFrame();
     try std.testing.expectEqual(@as(usize, 1), sidebar.tree.stickyScrollNodes().len);
-    const row0 = try grid.rowText(allocator, 0);
+    const row0 = try ui_window.grid().rowText(allocator, 0);
     defer allocator.free(row0);
     // The overflow chain renders as one compressed sticky row.
     try std.testing.expect(std.mem.indexOf(u8, row0, "aaa/bbb/ccc") != null);
@@ -2196,13 +2089,13 @@ test "explorer tree sidebar: sticky headers honor the tree settings" {
     const disabled_sidebar = try Sidebar.init(allocator, io, context, disabled_configuration);
     defer disabled_sidebar.deinit();
     pumpSidebar(disabled_sidebar, io);
-    var disabled_grid = try ui.CellGrid.init(allocator, 32, 8);
-    defer disabled_grid.deinit();
-    try disabled_sidebar.mount(parent);
-    try disabled_sidebar.render(&disabled_grid, ui.Rect.fromFloats(0, 0, 32, 8), true, .{ .show_header = false });
+    try disabled_sidebar.mount(disabled_parent);
+    try disabled_sidebar.render(ui.Rect.fromFloats(0, 0, 32, 8), true, .{ .show_header = false });
+    try disabled_window.paintFrame();
     try disabled_sidebar.revealPath(deep);
     pumpSidebar(disabled_sidebar, io);
-    try disabled_sidebar.render(&disabled_grid, ui.Rect.fromFloats(0, 0, 32, 8), true, .{ .show_header = false });
+    try disabled_sidebar.render(ui.Rect.fromFloats(0, 0, 32, 8), true, .{ .show_header = false });
+    try disabled_window.paintFrame();
     try std.testing.expectEqual(@as(usize, 0), disabled_sidebar.tree.stickyScrollNodes().len);
 }
 
@@ -2256,61 +2149,66 @@ test "explorer tree sidebar: sticky rows use a header tint and a themed bottom b
     const palette = theme_colors_mod.ThemeColors.init(theme);
     sidebar.setThemeColors(&palette);
 
-    var grid = try ui.CellGrid.init(allocator, 32, 8);
-    defer grid.deinit();
+    try ui_window.resize(32, 8);
     try sidebar.mount(parent);
-    try sidebar.render(&grid, ui.Rect.fromFloats(0, 0, 32, 8), true, .{ .show_header = false });
+    try sidebar.render(ui.Rect.fromFloats(0, 0, 32, 8), true, .{ .show_header = false });
+    try ui_window.paintFrame();
 
     const deep = try std.fs.path.join(allocator, &.{ root, "aaa", "bbb", "ccc", "f11.txt" });
     defer allocator.free(deep);
     try sidebar.revealPath(deep);
     pumpSidebar(sidebar, io);
-    try sidebar.render(&grid, ui.Rect.fromFloats(0, 0, 32, 8), true, .{ .show_header = false });
+    try sidebar.render(ui.Rect.fromFloats(0, 0, 32, 8), true, .{ .show_header = false });
+    try ui_window.paintFrame();
     try std.testing.expectEqual(@as(usize, 3), sidebar.tree.stickyScrollNodes().len);
 
     // Pinned rows use the section-header tint, while a normal row keeps the
     // side bar background.
     const sticky_bg = ui.cell.packColor(palette.color("sideBarSectionHeader.background", .{ 0, 0, 0 }));
     const side_bar_bg = ui.cell.packColor(palette.color("sideBar.background", .{ 0, 0, 0 }));
-    try std.testing.expectEqual(sticky_bg, grid.bg[grid.index(0, 0)]);
-    try std.testing.expectEqual(sticky_bg, grid.bg[grid.index(0, 2)]);
-    try std.testing.expectEqual(side_bar_bg, grid.bg[grid.index(0, 3)]);
+    const painted = ui_window.grid();
+    try std.testing.expectEqual(sticky_bg, painted.bg[painted.index(0, 0)]);
+    try std.testing.expectEqual(sticky_bg, painted.bg[painted.index(0, 2)]);
+    try std.testing.expectEqual(side_bar_bg, painted.bg[painted.index(0, 3)]);
 
     // Without the cell-border protocol there is no border attribute; a themed
     // border falls back to underlining the bottom pinned row so the separator
     // still draws on an existing row. Rows above it and the list rows below
     // are untouched.
-    try std.testing.expectEqual(@as(u16, 0), grid.borderIdAt(0, 2));
-    try std.testing.expect(grid.attrs[grid.index(0, 2)] & ui.cell.Attr.underline != 0);
-    try std.testing.expectEqual(@as(u16, 0), grid.attrs[grid.index(0, 1)] & ui.cell.Attr.underline);
-    try std.testing.expectEqual(@as(u16, 0), grid.attrs[grid.index(0, 3)] & ui.cell.Attr.underline);
-    try sidebar.render(&grid, ui.Rect.fromFloats(0, 0, 32, 8), true, .{
+    try std.testing.expectEqual(@as(u16, 0), painted.borderIdAt(0, 2));
+    try std.testing.expect(painted.attrs[painted.index(0, 2)] & ui.cell.Attr.underline != 0);
+    try std.testing.expectEqual(@as(u16, 0), painted.attrs[painted.index(0, 1)] & ui.cell.Attr.underline);
+    try std.testing.expectEqual(@as(u16, 0), painted.attrs[painted.index(0, 3)] & ui.cell.Attr.underline);
+    try sidebar.render(ui.Rect.fromFloats(0, 0, 32, 8), true, .{
         .show_header = false,
         .cell_borders = true,
     });
-    const border = grid.borderSetAt(0, 2);
+    try ui_window.paintFrame();
+    const bordered = ui_window.grid();
+    const border = bordered.borderSetAt(0, 2);
     try std.testing.expect(border.count > 0);
     var has_bottom = false;
     for (border.groups[0..border.count]) |group| {
         if (group.mask & ui.cell_border.Segment.bottom != 0) has_bottom = true;
     }
     try std.testing.expect(has_bottom);
-    try std.testing.expectEqual(@as(u16, 0), grid.borderIdAt(0, 3));
+    try std.testing.expectEqual(@as(u16, 0), bordered.borderIdAt(0, 3));
     // The cell-border path replaces the underline fallback.
-    try std.testing.expectEqual(@as(u16, 0), grid.attrs[grid.index(0, 2)] & ui.cell.Attr.underline);
+    try std.testing.expectEqual(@as(u16, 0), bordered.attrs[bordered.index(0, 2)] & ui.cell.Attr.underline);
 
     // Upstream registers `sideBarStickyScroll.border` with a null default, so
     // a theme without the id draws no separator at all: no cell border and no
     // underline fallback on the pinned rows.
     sidebar.setThemeColors(null);
-    try sidebar.render(&grid, ui.Rect.fromFloats(0, 0, 32, 8), true, .{ .show_header = false });
-    try std.testing.expectEqual(@as(u16, 0), grid.attrs[grid.index(0, 2)] & ui.cell.Attr.underline);
-    grid.clear();
-    try sidebar.render(&grid, ui.Rect.fromFloats(0, 0, 32, 8), true, .{
+    try sidebar.render(ui.Rect.fromFloats(0, 0, 32, 8), true, .{ .show_header = false });
+    try ui_window.paintFrame();
+    try std.testing.expectEqual(@as(u16, 0), ui_window.grid().attrs[ui_window.grid().index(0, 2)] & ui.cell.Attr.underline);
+    try sidebar.render(ui.Rect.fromFloats(0, 0, 32, 8), true, .{
         .show_header = false,
         .cell_borders = true,
     });
-    try std.testing.expectEqual(@as(u16, 0), grid.borderIdAt(0, 2));
+    try ui_window.paintFrame();
+    try std.testing.expectEqual(@as(u16, 0), ui_window.grid().borderIdAt(0, 2));
 }
 
 test "explorer tree sidebar: optimal width reserves the scrollbar column" {
@@ -2339,10 +2237,10 @@ test "explorer tree sidebar: optimal width reserves the scrollbar column" {
     defer sidebar.deinit();
     pumpSidebar(sidebar, io);
 
-    var grid = try ui.CellGrid.init(allocator, 24, 6);
-    defer grid.deinit();
+    try ui_window.resize(24, 6);
     try sidebar.mount(parent);
-    try sidebar.render(&grid, ui.Rect.fromFloats(0, 0, 24, 6), true, .{});
+    try sidebar.render(ui.Rect.fromFloats(0, 0, 24, 6), true, .{});
+    try ui_window.paintFrame();
 
     const count = sidebar.count();
     try std.testing.expect(count > 2);
