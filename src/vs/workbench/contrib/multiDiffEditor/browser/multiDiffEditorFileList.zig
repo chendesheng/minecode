@@ -599,6 +599,9 @@ pub const MultiDiffEditorFileList = struct {
             bg = self.color("list.hoverBackground", .{ .r = 42, .g = 45, .b = 46 });
             fg = self.color("list.hoverForeground", .{ .r = 255, .g = 255, .b = 255 });
         }
+        if (details.find_match) {
+            bg = self.color(if (details.find_current) "editor.findMatchBackground" else "editor.findMatchHighlightBackground", .{ .r = 63, .g = 56, .b = 24 });
+        }
         try template.surface.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },

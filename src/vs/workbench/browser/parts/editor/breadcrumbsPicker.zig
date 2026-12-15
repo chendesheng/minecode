@@ -1062,6 +1062,12 @@ pub const Picker = struct {
             .set_match_type = treeFindSetMatchType,
             .get_mode = treeFindGetMode,
             .get_match_type = treeFindGetMatchType,
+            .get_pattern = treeFindGetPattern,
+            .set_pattern = treeFindSetPattern,
+            .find_next = treeFindNext,
+            .get_match_count = treeFindGetMatchCount,
+            .get_total_count = treeFindGetTotalCount,
+            .get_current_match = treeFindGetCurrentMatch,
         };
     }
 
@@ -1117,6 +1123,42 @@ pub const Picker = struct {
         const self: *Picker = @ptrCast(@alignCast(context));
         const access = self.visibleTreeFind() orelse return .fuzzy;
         return access.get_match_type(access.context);
+    }
+
+    fn treeFindGetPattern(context: *anyopaque) []const u8 {
+        const self: *Picker = @ptrCast(@alignCast(context));
+        const access = self.visibleTreeFind() orelse return "";
+        return access.get_pattern(access.context);
+    }
+
+    fn treeFindSetPattern(context: *anyopaque, pattern: []const u8) anyerror!void {
+        const self: *Picker = @ptrCast(@alignCast(context));
+        const access = self.visibleTreeFind() orelse return;
+        try access.set_pattern(access.context, pattern);
+    }
+
+    fn treeFindNext(context: *anyopaque, reverse: bool) bool {
+        const self: *Picker = @ptrCast(@alignCast(context));
+        const access = self.visibleTreeFind() orelse return false;
+        return access.find_next(access.context, reverse);
+    }
+
+    fn treeFindGetMatchCount(context: *anyopaque) usize {
+        const self: *Picker = @ptrCast(@alignCast(context));
+        const access = self.visibleTreeFind() orelse return 0;
+        return access.get_match_count(access.context);
+    }
+
+    fn treeFindGetTotalCount(context: *anyopaque) usize {
+        const self: *Picker = @ptrCast(@alignCast(context));
+        const access = self.visibleTreeFind() orelse return 0;
+        return access.get_total_count(access.context);
+    }
+
+    fn treeFindGetCurrentMatch(context: *anyopaque) usize {
+        const self: *Picker = @ptrCast(@alignCast(context));
+        const access = self.visibleTreeFind() orelse return 0;
+        return access.get_current_match(access.context);
     }
 
     fn applyListOptions(context: *anyopaque, options: list_view_mod.OptionsUpdate) !void {

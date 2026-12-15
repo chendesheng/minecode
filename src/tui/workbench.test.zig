@@ -23519,3 +23519,81 @@ test "Workbench: reopening an editor stores pane options and visibility follows 
     try wb.part.setVisible(true);
     try std.testing.expect(tab.visible);
 }
+
+test "Workbench: interactive tree find input drives pattern, navigation and highlight decoration" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const alpha = try seedFile(allocator, io, &tmp, "alpha.txt", "alpha");
+    defer allocator.free(alpha);
+    const alphabet = try seedFile(allocator, io, &tmp, "alphabet.txt", "alphabet");
+    defer allocator.free(alphabet);
+    const beta = try seedFile(allocator, io, &tmp, "beta.txt", "beta");
+    defer allocator.free(beta);
+    const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer allocator.free(root);
+    const window = try TestWindow.init(allocator, io, &.{alpha}, 70, 16);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.initSidebar(root);
+    pumpSidebarForTests(wb);
+    wb.focusSidebar();
+    _ = try wb.ensureContextKeys();
+    const explorer = wb.sidebar.?;
+    const tree = explorer.tree.tree.view;
+    const initial_count = tree.count();
+
+    try wb.commands.execute("list.find");
+    try std.testing.expect(tree.isFindOpen());
+    try std.testing.expect(shell.treeFindInputActive(wb));
+    try std.testing.expectEqualStrings("", wb.tree_find.query[0..wb.tree_find.query_len]);
+
+    var alpha_text = ui.KeyEvent{ .key = .{ .text = "alpha" } };
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &alpha_text));
+    try std.testing.expectEqualStrings("alpha", tree.find_pattern.items);
+    try std.testing.expectEqual(@as(usize, 2), tree.find_match_count);
+    try std.testing.expectEqual(@as(usize, 2), tree.find_match_rows.items.len);
+    try std.testing.expectEqual(@as(usize, 2), tree.widget.view.find_matches.len);
+    try std.testing.expect(tree.widget.view.find_current != null);
+    try std.testing.expectEqual(@as(usize, 1), tree.currentFindMatch());
+
+    var enter = ui.KeyEvent{ .key = .enter };
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &enter));
+    try std.testing.expect(tree.isFindOpen());
+    try std.testing.expectEqual(@as(usize, 2), tree.currentFindMatch());
+    try std.testing.expectEqual(tree.widget.view.find_current.?, tree.focus_index.?);
+
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &enter));
+    try std.testing.expectEqual(@as(usize, 1), tree.currentFindMatch());
+    var reverse = ui.KeyEvent{ .key = .enter, .mods = .{ .shift = true } };
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &reverse));
+    try std.testing.expectEqual(@as(usize, 2), tree.currentFindMatch());
+
+    var backspace = ui.KeyEvent{ .key = .backspace };
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &backspace));
+    try std.testing.expectEqualStrings("alph", tree.find_pattern.items);
+    try std.testing.expectEqualStrings("alph", wb.tree_find.query[0..wb.tree_find.query_len]);
+
+    try wb.commands.execute("list.toggleFindMode");
+    try std.testing.expect(tree.find_mode == .filter);
+    try std.testing.expect(tree.count() < initial_count);
+    try std.testing.expectEqual(@as(usize, 0), tree.widget.view.find_matches.len);
+    try std.testing.expect(shell.treeFindInputActive(wb));
+    try wb.commands.execute("list.toggleFindMode");
+    try std.testing.expect(tree.find_mode == .highlight);
+    try std.testing.expectEqual(@as(usize, 2), tree.widget.view.find_matches.len);
+
+    var escape = ui.KeyEvent{ .key = .escape };
+    try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &escape));
+    try std.testing.expect(!tree.isFindOpen());
+    try std.testing.expect(!shell.treeFindInputActive(wb));
+    try std.testing.expectEqual(@as(usize, 0), tree.find_pattern.items.len);
+    try std.testing.expectEqual(initial_count, tree.count());
+
+    try wb.commands.execute("list.find");
+    try std.testing.expect(shell.treeFindInputActive(wb));
+    try wb.commands.execute("list.closeFind");
+    try std.testing.expect(!tree.isFindOpen());
+    try std.testing.expect(!shell.treeFindInputActive(wb));
+}

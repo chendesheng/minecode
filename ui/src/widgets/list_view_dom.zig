@@ -44,6 +44,10 @@ pub const RowDetails = struct {
     sticky_hovered: bool = false,
     sticky_last: bool = false,
     sticky_index: ?usize = null,
+    /// The row matches the active tree find pattern; `find_current` is the
+    /// focused match (the terminal counterpart of the find-match decoration).
+    find_match: bool = false,
+    find_current: bool = false,
 };
 
 /// Port of `IListRenderer` for DOM rows. `render_template` builds the row
@@ -100,6 +104,8 @@ pub const Selection = struct {
     hovered: ?usize = null,
     list_hovered: bool = false,
     render_indent_guides: bool = false,
+    find_matches: []const usize = &.{},
+    find_current: ?usize = null,
 };
 
 /// One sticky-scroll row, positioned in viewport coordinates.
@@ -818,6 +824,8 @@ fn detailsFor(selection: Selection, index: usize) RowDetails {
         .hovered = selection.hovered != null and selection.hovered.? == index,
         .list_hovered = selection.list_hovered,
         .render_indent_guides = selection.render_indent_guides,
+        .find_match = isSelected(.{ .selected_indexes = selection.find_matches }, index),
+        .find_current = selection.find_current != null and selection.find_current.? == index,
     };
 }
 

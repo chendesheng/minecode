@@ -226,6 +226,7 @@ const extensions_viewlet = @import("../vs/workbench/contrib/extensions/browser/e
 const workbench_services = @import("workbenchServices.zig");
 const desktop_keybindings = @import("../vs/workbench/electron-browser/desktopKeybindings.zig");
 const ListSearch = @import("../vs/platform/list/browser/listSearch.zig").ListSearch;
+const TreeFindInput = @import("../vs/platform/list/browser/listSearch.zig").TreeFindInput;
 const scm_common = @import("../vs/workbench/contrib/scm/common/scm.zig");
 const repository_mod = @import("../extensions/git/src/repository.zig");
 const scm_view_mod = @import("../vs/workbench/contrib/scm/browser/scmViewPane.zig");
@@ -298,6 +299,7 @@ pub const TerminalWorkbench = struct {
     list_api: @import("../vs/platform/list/browser/listService.zig").IListService,
     list_search_api: list_service.IListSearchService,
     list_search: ListSearch = .{},
+    tree_find: TreeFindInput = .{},
     host_service: @import("../vs/workbench/services/host/browser/browserHostService.zig").BrowserHostService,
     host_api: @import("../vs/workbench/services/host/browser/host.zig").IHostService,
     storage_api: storage_mod.IStorageService,
@@ -732,6 +734,7 @@ pub const TerminalWorkbench = struct {
         self.pointer_shapes = false;
         self.focus = .editor;
         self.list_search = .{};
+        self.tree_find = .{};
         self.sidebar = null;
         self.explorer_container = null;
         self.explorer_view_model = null;
@@ -1891,6 +1894,7 @@ pub const TerminalWorkbench = struct {
         self.list_scroll_subscription = try self.lists.on_did_change_scroll.listenSignal(self, onListScrollChanged);
         try self.terminal_tabbed_view.attachList(&self.lists);
         self.list_search = .{};
+        self.tree_find = .{};
         self.host_service = .init(self.allocator, .{ .context = self, .run = requestQuit });
         errdefer self.host_service.deinit();
         self.dialog_service = .init(self.allocator);
@@ -5566,9 +5570,34 @@ pub const TerminalWorkbench = struct {
         self.updateContextKeys();
     }
 
+    /// Connect the terminal find input to the tree's find state. The tree
+    /// remains the owner of open/pattern/matches; the input is shown whenever
+    /// the focused widget has an open find controller and closes when that
+    /// controller is closed by a command or focus moves elsewhere.
+    fn syncTreeFindInput(self: *TerminalWorkbench) void {
+        const focused_widget = self.lists.lastFocusedList();
+        if (self.tree_find.active) {
+            const active_widget = self.tree_find.widget orelse {
+                self.tree_find.stop();
+                return;
+            };
+            const same_widget = focused_widget != null and focused_widget.?.focus == active_widget.focus;
+            const is_open = if (active_widget.tree_find) |tree_find| tree_find.is_open(tree_find.context) else false;
+            if (!same_widget or !active_widget.focus.focused or !is_open) self.tree_find.stop();
+        }
+        if (!self.tree_find.active) {
+            if (focused_widget) |widget| {
+                if (widget.focus.focused) if (widget.tree_find) |tree_find| {
+                    if (tree_find.is_open(tree_find.context)) _ = self.tree_find.start(widget);
+                };
+            }
+        }
+    }
+
     fn updateContextKeys(self: *TerminalWorkbench) void {
         if (self.context_keys == null or !self.workbench_context_bound) return;
         self.lists.refreshContextKeyScopes();
+        self.syncTreeFindInput();
         const active = self.activeTab();
         const terminal_editor = if (active) |tab| tab.terminal_control != null else false;
         const markdown_preview = if (active) |tab| tab.markdown_preview != null else false;
@@ -5631,7 +5660,7 @@ pub const TerminalWorkbench = struct {
             .tree_element_has_child = if (tree_element) |state| state.has_child else false,
             .tree_sticky_scroll_focused = sticky_scroll_focused,
             .tree_find_open = self.lists.treeFindOpen(),
-            .list_search_active = self.list_search.active,
+            .list_search_active = self.list_search.active or self.tree_find.active,
             .breadcrumbs_picker_focused = self.breadcrumbs.pickerVisible(),
             .statusbar_focused = self.focus == .statusbar,
             .terminal_focused = self.terminalFocused(),
@@ -6198,6 +6227,7 @@ pub const TerminalWorkbench = struct {
         if (focus != .sidebar) {
             if (self.list_search.active) stopListSearch(self, false);
             self.list_search.in_chord = false;
+            if (self.tree_find.active) self.tree_find.stop();
         }
         const document = self.ui_window.document();
         if (self.activity_bar_part.dom_root) |root| {
@@ -6940,6 +6970,21 @@ pub fn maybeStartAutomaticListSearch(
 
 pub fn listSearchActive(self: *const TerminalWorkbench) bool {
     return self.list_search.active;
+}
+
+pub fn treeFindInputActive(self: *const TerminalWorkbench) bool {
+    return self.tree_find.active;
+}
+
+pub fn handleTreeFindKey(self: *TerminalWorkbench, event: *const ui.KeyEvent) bool {
+    switch (self.tree_find.handleKey(event)) {
+        .unhandled => return false,
+        .updated, .closed => {
+            self.updateContextKeys();
+            self.requestFrame();
+            return true;
+        },
+    }
 }
 
 pub fn handleListSearchKey(self: *TerminalWorkbench, event: *const ui.KeyEvent) bool {

@@ -126,6 +126,97 @@ pub const ListSearch = struct {
     }
 };
 
+/// Terminal input overlay for the tree find/widget search. TreeFind owns the
+/// pattern, matches, filtering and match navigation; this state mirrors the
+/// input query and routes typing, Enter/Shift+Enter and Escape to that owner.
+pub const TreeFindInput = struct {
+    active: bool = false,
+    query: [256]u8 = undefined,
+    query_len: usize = 0,
+    widget: ?list_service.WorkbenchListWidget = null,
+
+    pub fn start(self: *TreeFindInput, widget: list_service.WorkbenchListWidget) bool {
+        if (self.active) return false;
+        const tree_find = widget.tree_find orelse return false;
+        const pattern = tree_find.get_pattern(tree_find.context);
+        const copy_len = @min(pattern.len, self.query.len);
+        @memcpy(self.query[0..copy_len], pattern[0..copy_len]);
+        self.active = true;
+        self.query_len = copy_len;
+        self.widget = widget;
+        return true;
+    }
+
+    pub fn stop(self: *TreeFindInput) void {
+        self.* = .{};
+    }
+
+    pub const KeyOutcome = enum { unhandled, updated, closed };
+
+    pub fn handleKey(self: *TreeFindInput, event: *const ui.KeyEvent) KeyOutcome {
+        if (!self.active) return .unhandled;
+        const widget = self.widget orelse return .unhandled;
+        const tree_find = widget.tree_find orelse return .unhandled;
+        switch (event.key) {
+            .escape => {
+                tree_find.close(tree_find.context);
+                self.stop();
+                return .closed;
+            },
+            .enter => {
+                _ = tree_find.find_next(tree_find.context, event.mods.shift);
+                return .updated;
+            },
+            .backspace => {
+                self.removeCodepoint();
+                self.apply();
+                return .updated;
+            },
+            .char => |codepoint| {
+                if (event.mods.ctrl or event.mods.alt) return .unhandled;
+                self.append(codepoint);
+                self.apply();
+                return .updated;
+            },
+            .text => |text| {
+                if (event.mods.ctrl or event.mods.alt) return .unhandled;
+                var index: usize = 0;
+                while (index < text.len) {
+                    const len = std.unicode.utf8ByteSequenceLength(text[index]) catch break;
+                    if (index + len > text.len) break;
+                    const codepoint = std.unicode.utf8Decode(text[index..][0..len]) catch break;
+                    self.append(codepoint);
+                    index += len;
+                }
+                self.apply();
+                return .updated;
+            },
+            else => return .unhandled,
+        }
+    }
+
+    fn append(self: *TreeFindInput, codepoint: u21) void {
+        var buffer: [4]u8 = undefined;
+        const len = std.unicode.utf8Encode(codepoint, &buffer) catch return;
+        if (self.query_len + len > self.query.len) return;
+        @memcpy(self.query[self.query_len..][0..len], buffer[0..len]);
+        self.query_len += len;
+    }
+
+    fn removeCodepoint(self: *TreeFindInput) void {
+        if (self.query_len == 0) return;
+        var index = self.query_len - 1;
+        while (index > 0 and (self.query[index] & 0xC0) == 0x80) index -= 1;
+        self.query_len = index;
+    }
+
+    fn apply(self: *TreeFindInput) void {
+        const widget = self.widget orelse return;
+        const tree_find = widget.tree_find orelse return;
+        tree_find.set_pattern(tree_find.context, self.query[0..self.query_len]) catch {};
+    }
+};
+
 fn isPrintableCodepoint(codepoint: u21) bool {
     return codepoint > ' ' and codepoint != 0x7f and !(codepoint >= 0x80 and codepoint <= 0x9f);
 }

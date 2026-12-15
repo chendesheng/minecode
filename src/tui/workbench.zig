@@ -291,6 +291,7 @@ pub fn renderFrame(workbench: *Workbench, writer: *std.Io.Writer) !void {
 }
 
 pub fn cursorCell(workbench: *Workbench) ?@import("../vs/editor/standalone/browser/terminalEditorView.zig").Cell {
+    if (workbench.tree_find.active) return treeFindCursor(workbench);
     if (workbench.list_search.active) return listSearchCursor(workbench);
     if (workbench.core.notification_controller) |controller| if (controller.focusedItem() != null or (controller.center.is_visible and controller.center_focus)) return null;
     if (workbench.isDialogOpen() or workbench.context_menu_service.current != null) return null;
@@ -321,15 +322,17 @@ pub fn cursorCell(workbench: *Workbench) ?@import("../vs/editor/standalone/brows
     return .{ .row = row, .col = col };
 }
 
-/// Caret cell for the `/` title-row input.
-fn listSearchCursor(workbench: *Workbench) ?@import("../vs/editor/standalone/browser/terminalEditorView.zig").Cell {
+fn searchCursor(
+    workbench: *Workbench,
+    query: []const u8,
+    start_col: usize,
+) ?@import("../vs/editor/standalone/browser/terminalEditorView.zig").Cell {
     const title = sidebar_part_mod.layout(&workbench.sidebar_part, workbench.geometry().sidebarRect()).title;
     if (title.floatH() == 0) return null;
     const x = title.x.snap();
     const y = title.y.snap();
     const width = title.w.snap();
-    var col = x + 2;
-    const query = workbench.list_search.query[0..workbench.list_search.query_len];
+    var col = x + start_col;
     var offset: usize = 0;
     while (offset < query.len) {
         const decoded = ui.dom.decodeAt(query, offset);
@@ -340,11 +343,23 @@ fn listSearchCursor(workbench: *Workbench) ?@import("../vs/editor/standalone/bro
     return .{ .row = y, .col = col };
 }
 
+/// Caret cell for the `/` title-row input.
+fn listSearchCursor(workbench: *Workbench) ?@import("../vs/editor/standalone/browser/terminalEditorView.zig").Cell {
+    const query = workbench.list_search.query[0..workbench.list_search.query_len];
+    return searchCursor(workbench, query, 2);
+}
+
+/// Caret cell for the `Find: ` tree find input.
+fn treeFindCursor(workbench: *Workbench) ?@import("../vs/editor/standalone/browser/terminalEditorView.zig").Cell {
+    const query = workbench.tree_find.query[0..workbench.tree_find.query_len];
+    return searchCursor(workbench, query, 7);
+}
+
 fn resolveCursor(context: *anyopaque) ?ui.screen.TextCursor {
     const workbench: *Workbench = @ptrCast(@alignCast(context));
     const cell = cursorCell(workbench) orelse return null;
     var caret = ui.screen.TextCursor{ .row = cell.row, .col = cell.col };
-    if (workbench.list_search.active or workbench.ui_window.textCursor() != null) return caret;
+    if (workbench.list_search.active or workbench.tree_find.active or workbench.ui_window.textCursor() != null) return caret;
     caret.shape = .block;
     if (workbench.focus == .editor) {
         // Read the style from the same pane that owns the caret. Multi-diff
@@ -391,6 +406,55 @@ fn renderListSearch(self: *Workbench, sidebar_rect: ui.Rect) !void {
     const segments = [_]HostTextSegment{
         .{ .x = 1, .text = "/", .color = foreground },
         .{ .x = 2, .text = query, .color = foreground },
+    };
+    self.list_search_label = try createHostLabel(self, .sidebar, x, y, width, 1, background, &segments);
+}
+
+fn textCellWidth(text: []const u8) usize {
+    var width: usize = 0;
+    var offset: usize = 0;
+    while (offset < text.len) {
+        const decoded = ui.dom.decodeAt(text, offset);
+        offset += decoded.len;
+        width += ui.dom.defaultMeasureWidth(decoded.cp);
+    }
+    return width;
+}
+
+/// Paints the interactive tree find input on the side bar title row. The
+/// query text is owned by `TreeFindInput`; the match count/current index and
+/// filter mode come from the tree's find controller state.
+fn renderTreeFind(self: *Workbench, sidebar_rect: ui.Rect) !void {
+    const title = sidebar_part_mod.layout(&self.sidebar_part, sidebar_rect).title;
+    if (title.floatH() == 0) return;
+    const x = title.x.snap();
+    const y = title.y.snap();
+    const width = title.w.snap();
+    if (width == 0) return;
+    const widget = self.tree_find.widget orelse return;
+    const tree_find = widget.tree_find orelse return;
+    const foreground = self.themeColor("input.foreground", .{ 204, 204, 204 });
+    const background = self.themeColor("input.background", .{ 60, 60, 60 });
+    const query = self.tree_find.query[0..self.tree_find.query_len];
+    var status_buffer: [96]u8 = undefined;
+    var status: []const u8 = "";
+    if (query.len > 0) {
+        const match_count = tree_find.get_match_count(tree_find.context);
+        const current = tree_find.get_current_match(tree_find.context);
+        const filter = tree_find.get_mode(tree_find.context) == .filter;
+        if (match_count == 0) {
+            status = if (filter) "  filter 0" else "  no results";
+        } else if (current > 0) {
+            status = std.fmt.bufPrint(&status_buffer, "  {d}/{d}{s}", .{ current, match_count, if (filter) " filter" else "" }) catch "";
+        } else {
+            status = std.fmt.bufPrint(&status_buffer, "  {d}{s}", .{ match_count, if (filter) " filter" else "" }) catch "";
+        }
+    }
+    const status_x = 7 + textCellWidth(query) + 1;
+    const segments = [_]HostTextSegment{
+        .{ .x = 1, .text = "Find: ", .color = foreground },
+        .{ .x = 7, .text = query, .color = foreground },
+        .{ .x = status_x, .text = status, .color = .{ .r = 150, .g = 150, .b = 150 } },
     };
     self.list_search_label = try createHostLabel(self, .sidebar, x, y, width, 1, background, &segments);
 }
@@ -456,7 +520,11 @@ fn renderSidebarContents(self: *Workbench) !void {
         self.theme_palette,
         sidebarBadges(self, &badge_texts, &badges),
     );
-    if (self.list_search.active) try renderListSearch(self, rect);
+    if (self.tree_find.active) {
+        try renderTreeFind(self, rect);
+    } else if (self.list_search.active) {
+        try renderListSearch(self, rect);
+    }
     const content = sidebar_part_mod.contentRect(&self.sidebar_part, rect);
     const parent = self.sidebar_part.pane.activeContainer() orelse return renderPlaceholder(self, .sidebar, content);
     const active_id = self.activity_bar_part.active_id orelse "";
@@ -1131,6 +1199,7 @@ pub fn handleStatusbarKey(self: *Workbench, event: *const ui.KeyEvent) !bool {
 }
 
 pub fn handleSidebarKey(self: *Workbench, event: *const ui.KeyEvent) !bool {
+    if (self.tree_find.active and shell.handleTreeFindKey(self, event)) return true;
     if (self.list_search.active and shell.handleListSearchKey(self, event)) return true;
     const service = try self.ensureGlobalService();
     const resolution = service.softDispatch(event.*);

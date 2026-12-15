@@ -2248,7 +2248,6 @@ fn searchRowElement(
     details: ui.RowDetails,
 ) anyerror!void {
     _ = element;
-    _ = details;
     const self: *SearchView = @ptrCast(@alignCast(context));
     const template: *SearchRowTemplate = @ptrCast(@alignCast(template_ptr));
     if (index >= self.rows.items.len) return;
@@ -2258,7 +2257,9 @@ fn searchRowElement(
     const row = self.rows.items[index];
     const selected = self.results_focused and index == self.selected;
     const hovered = index == self.hovered_row;
-    const row_bg = if (selected)
+    const row_bg = if (details.find_match)
+        self.color(if (details.find_current) "editor.findMatchBackground" else "editor.findMatchHighlightBackground", .{ .r = 63, .g = 56, .b = 24 })
+    else if (selected)
         self.render_selected_background
     else if (hovered)
         self.render_hover_background
@@ -2278,6 +2279,8 @@ fn searchRowElement(
         @intFromBool(self.results_focused),
         @intFromBool(selected),
         @intFromBool(hovered),
+        @intFromBool(details.find_match),
+        @intFromBool(details.find_current),
     });
     hasher.update(row.id());
     hasher.update(std.mem.asBytes(&index));

@@ -191,6 +191,10 @@ pub const ListView = struct {
     /// AbstractTree computes this from its `RenderIndentGuides` option for
     /// the DOM row details; list-only callers leave it off.
     render_indent_guides: bool = false,
+    /// Tree find decoration rows, computed by AbstractTree. Plain lists leave
+    /// these empty.
+    find_matches: []const usize = &.{},
+    find_current: ?usize = null,
     /// Single row renderer, the common case. Multiple renderers registered
     /// through `setDomRenderers` are selected by `delegate.templateId`.
     dom_renderer: ?list.DomRenderer = null,
@@ -912,6 +916,8 @@ pub const ListView = struct {
             .hovered = self.hovered,
             .list_hovered = self.mouse_inside,
             .render_indent_guides = self.render_indent_guides,
+            .find_matches = self.find_matches,
+            .find_current = self.find_current,
         };
     }
 

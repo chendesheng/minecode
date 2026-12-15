@@ -112,6 +112,12 @@ pub const TreeFindAccess = struct {
     set_match_type: *const fn (context: *anyopaque, match_type: TreeFindMatchType) void,
     get_mode: *const fn (context: *anyopaque) TreeFindMode,
     get_match_type: *const fn (context: *anyopaque) TreeFindMatchType,
+    get_pattern: *const fn (context: *anyopaque) []const u8,
+    set_pattern: *const fn (context: *anyopaque, pattern: []const u8) anyerror!void,
+    find_next: *const fn (context: *anyopaque, reverse: bool) bool,
+    get_match_count: *const fn (context: *anyopaque) usize,
+    get_total_count: *const fn (context: *anyopaque) usize,
+    get_current_match: *const fn (context: *anyopaque) usize,
 };
 
 /// Port of `IStickyScrollNodeSourceRange`. Positions are rows in the terminal.
@@ -264,6 +270,9 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
         find_match_type: TreeFindMatchType = .fuzzy,
         find_match_count: usize = 0,
         find_total_count: usize = 0,
+        /// Matching rows after the current find projection; consumed by the
+        /// terminal row decoration and next/previous navigation.
+        find_match_rows: std.ArrayList(usize),
         find_label_context: ?*anyopaque = null,
         find_label_provider: ?*const fn (context: *anyopaque, element: *const anyopaque) []const u8 = null,
         find_open_listener_context: ?*anyopaque = null,
@@ -297,6 +306,7 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
                 .sticky_constrained = .empty,
                 .find_pattern = std.array_list.Managed(u8).init(allocator),
                 .find_previous_pattern = std.array_list.Managed(u8).init(allocator),
+                .find_match_rows = .empty,
             };
             self.widget.view.delegate.context = @ptrCast(self);
             self.widget.multiple_selection_support = validated_options.multiple_selection_support;
@@ -313,6 +323,7 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             self.selection_buffer.deinit();
             self.find_pattern.deinit();
             self.find_previous_pattern.deinit();
+            self.find_match_rows.deinit(self.allocator);
             self.widget.deinit();
             self.allocator.destroy(self);
         }
@@ -1112,6 +1123,7 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
                 self.focus_trait = null;
                 self.widget.setFocusIndices(&.{});
             }
+            self.syncFindDecorations();
         }
 
         /// Port of the identity lookup used by upstream `Trait.onDidModelSplice`.
@@ -1367,6 +1379,7 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
         }
 
         fn applyFindProjection(self: *AbstractTreeForModel(T, Model)) !void {
+            self.find_match_rows.clearRetainingCapacity();
             self.find_match_count = 0;
             self.find_total_count = self.rendered.items.len;
             if (self.find_label_provider == null) return;
@@ -1381,7 +1394,10 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
                 if (self.findNodeMatches(node)) try matches.append(self.allocator, index);
             }
             self.find_match_count = matches.items.len;
-            if (self.find_mode != .filter) return;
+            if (self.find_mode != .filter) {
+                for (matches.items) |index| try self.find_match_rows.append(self.allocator, index);
+                return;
+            }
 
             var keep = std.AutoHashMap(*const Node, void).init(self.allocator);
             defer keep.deinit();
@@ -1399,6 +1415,16 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
                 write += 1;
             }
             self.rendered.items.len = write;
+            self.find_match_rows.clearRetainingCapacity();
+            for (self.rendered.items, 0..) |node, index| {
+                if (self.findNodeMatches(node)) try self.find_match_rows.append(self.allocator, index);
+            }
+        }
+
+        fn syncFindDecorations(self: *AbstractTreeForModel(T, Model)) void {
+            const highlight = self.find_mode == .highlight and self.find_pattern.items.len > 0;
+            self.widget.view.find_matches = if (highlight) self.find_match_rows.items else &.{};
+            self.widget.view.find_current = if (highlight) self.focus_index else null;
         }
 
         fn focusFirstFindMatch(self: *AbstractTreeForModel(T, Model)) void {
@@ -1408,6 +1434,47 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
                 self.setSelectionNode(node);
                 return;
             }
+        }
+
+        /// Moves the focus to the next (or previous) match in the current
+        /// find projection, wrapping once. Mirrors `FindController` calling
+        /// the tree's focusNext with a filter-data predicate.
+        pub fn findNext(self: *AbstractTreeForModel(T, Model), reverse: bool) bool {
+            if (self.find_pattern.items.len == 0 or self.find_match_rows.items.len == 0) return false;
+            const rows = self.find_match_rows.items;
+            var target = rows[0];
+            if (self.focus_index) |focus| {
+                if (reverse) {
+                    target = rows[rows.len - 1];
+                    for (rows) |row| {
+                        if (row >= focus) break;
+                        target = row;
+                    }
+                } else {
+                    target = rows[0];
+                    for (rows) |row| {
+                        if (row > focus) {
+                            target = row;
+                            break;
+                        }
+                    }
+                }
+            } else if (reverse) {
+                target = rows[rows.len - 1];
+            }
+            if (target >= self.rendered.items.len) return false;
+            self.setSelectionNode(self.rendered.items[target]);
+            return true;
+        }
+
+        /// 1-based position of the focused match, or zero when focus is not
+        /// on a match. Used by the terminal find input status.
+        pub fn currentFindMatch(self: *const AbstractTreeForModel(T, Model)) usize {
+            const focus = self.focus_index orelse return 0;
+            for (self.find_match_rows.items, 0..) |row, index| {
+                if (row == focus) return index + 1;
+            }
+            return 0;
         }
 
         pub fn setFindPattern(self: *AbstractTreeForModel(T, Model), pattern: []const u8) !void {
@@ -1506,6 +1573,36 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             return self.find_match_type;
         }
 
+        fn findAccessGetPattern(context: *anyopaque) []const u8 {
+            const self: *const AbstractTreeForModel(T, Model) = @ptrCast(@alignCast(context));
+            return self.find_pattern.items;
+        }
+
+        fn findAccessSetPattern(context: *anyopaque, pattern: []const u8) anyerror!void {
+            const self: *AbstractTreeForModel(T, Model) = @ptrCast(@alignCast(context));
+            try self.setFindPattern(pattern);
+        }
+
+        fn findAccessFindNext(context: *anyopaque, reverse: bool) bool {
+            const self: *AbstractTreeForModel(T, Model) = @ptrCast(@alignCast(context));
+            return self.findNext(reverse);
+        }
+
+        fn findAccessGetMatchCount(context: *anyopaque) usize {
+            const self: *const AbstractTreeForModel(T, Model) = @ptrCast(@alignCast(context));
+            return self.find_match_count;
+        }
+
+        fn findAccessGetTotalCount(context: *anyopaque) usize {
+            const self: *const AbstractTreeForModel(T, Model) = @ptrCast(@alignCast(context));
+            return self.find_total_count;
+        }
+
+        fn findAccessGetCurrentMatch(context: *anyopaque) usize {
+            const self: *const AbstractTreeForModel(T, Model) = @ptrCast(@alignCast(context));
+            return self.currentFindMatch();
+        }
+
         pub fn treeFindAccess(self: *AbstractTreeForModel(T, Model)) TreeFindAccess {
             return .{
                 .context = self,
@@ -1518,6 +1615,12 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
                 .set_match_type = findAccessSetMatchType,
                 .get_mode = findAccessGetMode,
                 .get_match_type = findAccessGetMatchType,
+                .get_pattern = findAccessGetPattern,
+                .set_pattern = findAccessSetPattern,
+                .find_next = findAccessFindNext,
+                .get_match_count = findAccessGetMatchCount,
+                .get_total_count = findAccessGetTotalCount,
+                .get_current_match = findAccessGetCurrentMatch,
             };
         }
 

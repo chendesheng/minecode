@@ -1117,6 +1117,10 @@ pub const Sidebar = struct {
         if (sticky_highlight) {
             bg = if (self.theme) |palette| palette.color("list.hoverBackground", .{ 42, 45, 46 }) else .{ .r = 42, .g = 45, .b = 46 };
         }
+        if (details.find_match) {
+            const color_key = if (details.find_current) "editor.findMatchBackground" else "editor.findMatchHighlightBackground";
+            bg = if (self.theme) |palette| palette.color(color_key, .{ 63, 56, 24 }) else .{ .r = 63, .g = 56, .b = 24 };
+        }
         var surface_style: ui.Style = .{
             .position = .absolute,
             .left = .{ .cells = 0 },

@@ -823,7 +823,7 @@ pub const OutlinePane = struct {
         const width = self.dom_width;
         if (width == 0) return;
 
-        const paint = rowColors(self.theme, details.selected, details.selected and details.focused, details.hovered);
+        const paint = rowColors(self.theme, details.selected, details.selected and details.focused, details.hovered, details.find_match, details.find_current);
         try template.surface.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
@@ -1141,6 +1141,8 @@ fn rowColors(
     selected: bool,
     focused_selection: bool,
     hovered: bool,
+    find_match: bool,
+    find_current: bool,
 ) OutlineRowColors {
     var bg = if (theme) |palette| palette.color("sideBar.background", .{ 30, 30, 33 }) else ui.Color{ .r = 30, .g = 30, .b = 33 };
     var fg = if (theme) |palette| palette.color("sideBar.foreground", .{ 204, 204, 204 }) else ui.Color{ .r = 204, .g = 204, .b = 204 };
@@ -1154,6 +1156,10 @@ fn rowColors(
     } else if (hovered) {
         bg = if (theme) |palette| palette.color("list.hoverBackground", .{ 42, 45, 46 }) else ui.Color{ .r = 42, .g = 45, .b = 46 };
         fg = if (theme) |palette| palette.color("list.hoverForeground", .{ 255, 255, 255 }) else ui.Color{ .r = 255, .g = 255, .b = 255 };
+    }
+    if (find_match) {
+        const color_key = if (find_current) "editor.findMatchBackground" else "editor.findMatchHighlightBackground";
+        bg = if (theme) |palette| palette.color(color_key, .{ 63, 56, 24 }) else ui.Color{ .r = 63, .g = 56, .b = 24 };
     }
     return .{ .fg = fg, .bg = bg };
 }
