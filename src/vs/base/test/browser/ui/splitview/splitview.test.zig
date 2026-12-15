@@ -1,8 +1,8 @@
 // Port of the layout cases in
 // `src/vs/base/test/browser/ui/splitview/splitview.test.ts`, adapted to the
-// portable `SplitViewState`. DOM containers, sash widgets and synchronous
-// view callbacks are not part of the state; tests that relied on them either
-// drive the equivalent state change directly or are omitted (see the report).
+// portable `SplitViewState` and its callback-facing `SplitView` wrapper. DOM
+// containers and sash widgets are not part of the state; tests that relied on
+// them either drive the equivalent state change directly or are omitted.
 
 const std = @import("std");
 const splitview = @import("../../../../browser/ui/splitview/splitview.zig");
@@ -12,6 +12,8 @@ const View = splitview.ViewItem;
 const Sizing = splitview.Sizing;
 const SashState = splitview.SashState;
 const ViewSize = splitview.ViewSize;
+const Split = splitview.SplitView(usize);
+const HostView = splitview.IView(usize);
 const inf = std.math.maxInt(usize);
 
 fn view(minimum: usize, maximum: usize) View {
@@ -33,6 +35,159 @@ fn expectSizes(split: *const State, expected: []const usize) !void {
     for (expected, 0..) |size, index| {
         try std.testing.expectEqual(size, split.getViewSize(index).?);
     }
+}
+
+fn expectHostSizes(split: *const Split, expected: []const usize) !void {
+    try std.testing.expectEqual(expected.len, split.length());
+    for (expected, 0..) |size, index| {
+        try std.testing.expectEqual(size, split.getViewSize(index).?);
+    }
+}
+
+const LayoutCall = struct {
+    size: usize,
+    offset: usize,
+    context: ?usize,
+};
+
+const TestView = struct {
+    allocator: std.mem.Allocator,
+    minimum_size: usize,
+    maximum_size: usize,
+    priority: splitview.LayoutPriority = .normal,
+    proportional_layout: bool = true,
+    path_independent_layout: bool = false,
+    snap: bool = false,
+    size: usize = 0,
+    orthogonal_size: ?usize = null,
+    layouts: std.array_list.Managed(LayoutCall),
+    visible_events: std.array_list.Managed(bool),
+    change: splitview.ChangeEmitter,
+    visible_callback: ?*const fn (context: *anyopaque, visible: bool) anyerror!void = null,
+    visible_context: ?*anyopaque = null,
+
+    fn init(allocator: std.mem.Allocator, minimum_size: usize, maximum_size: usize) TestView {
+        return .{
+            .allocator = allocator,
+            .minimum_size = minimum_size,
+            .maximum_size = maximum_size,
+            .layouts = std.array_list.Managed(LayoutCall).init(allocator),
+            .visible_events = std.array_list.Managed(bool).init(allocator),
+            .change = splitview.ChangeEmitter.init(allocator),
+        };
+    }
+
+    fn deinit(self: *TestView) void {
+        self.layouts.deinit();
+        self.visible_events.deinit();
+        self.change.deinit();
+    }
+
+    fn setMinimumSize(self: *TestView, size: usize) !void {
+        self.minimum_size = size;
+        try self.change.fire(null);
+    }
+
+    fn setMaximumSize(self: *TestView, size: usize) !void {
+        self.maximum_size = size;
+        try self.change.fire(null);
+    }
+
+    fn setSizeConstraints(self: *TestView, minimum_size: usize, maximum_size: usize) !void {
+        self.minimum_size = minimum_size;
+        self.maximum_size = maximum_size;
+        try self.change.fire(null);
+    }
+
+    fn layout(self: *TestView, size: usize, offset: usize, context: ?usize) void {
+        self.layouts.append(.{ .size = size, .offset = offset, .context = context }) catch @panic("test view layout log");
+        self.size = size;
+        self.orthogonal_size = context;
+    }
+
+    fn setVisible(self: *TestView, visible: bool) void {
+        self.visible_events.append(visible) catch @panic("test view visibility log");
+        if (self.visible_callback) |callback| {
+            callback(self.visible_context.?, visible) catch @panic("test view visibility callback");
+        }
+    }
+
+    fn interface(self: *TestView) HostView {
+        return .{
+            .context = self,
+            .get_minimum_size = minimumSizeCallback,
+            .get_maximum_size = maximumSizeCallback,
+            .get_priority = priorityCallback,
+            .get_proportional_layout = proportionalLayoutCallback,
+            .get_path_independent_layout = pathIndependentLayoutCallback,
+            .get_snap = snapCallback,
+            .get_on_did_change = onDidChangeCallback,
+            .layout_fn = layoutCallback,
+            .set_visible = setVisibleCallback,
+        };
+    }
+
+    fn minimumSizeCallback(context: *anyopaque) usize {
+        const self: *TestView = @ptrCast(@alignCast(context));
+        return self.minimum_size;
+    }
+
+    fn maximumSizeCallback(context: *anyopaque) usize {
+        const self: *TestView = @ptrCast(@alignCast(context));
+        return self.maximum_size;
+    }
+
+    fn priorityCallback(context: *anyopaque) splitview.LayoutPriority {
+        const self: *TestView = @ptrCast(@alignCast(context));
+        return self.priority;
+    }
+
+    fn proportionalLayoutCallback(context: *anyopaque) bool {
+        const self: *TestView = @ptrCast(@alignCast(context));
+        return self.proportional_layout;
+    }
+
+    fn pathIndependentLayoutCallback(context: *anyopaque) bool {
+        const self: *TestView = @ptrCast(@alignCast(context));
+        return self.path_independent_layout;
+    }
+
+    fn snapCallback(context: *anyopaque) bool {
+        const self: *TestView = @ptrCast(@alignCast(context));
+        return self.snap;
+    }
+
+    fn onDidChangeCallback(context: *anyopaque) *splitview.ChangeEmitter {
+        const self: *TestView = @ptrCast(@alignCast(context));
+        return &self.change;
+    }
+
+    fn layoutCallback(context: *anyopaque, size: usize, offset: usize, layout_context: ?usize) void {
+        const self: *TestView = @ptrCast(@alignCast(context));
+        self.layout(size, offset, layout_context);
+    }
+
+    fn setVisibleCallback(context: *anyopaque, visible: bool) void {
+        const self: *TestView = @ptrCast(@alignCast(context));
+        self.setVisible(visible);
+    }
+};
+
+fn expectLayoutSizes(test_view: *const TestView, expected: []const usize) !void {
+    try std.testing.expectEqual(expected.len, test_view.layouts.items.len);
+    for (expected, test_view.layouts.items) |size, call| {
+        try std.testing.expectEqual(size, call.size);
+    }
+}
+
+fn clearLayouts(views: []TestView) void {
+    for (views) |*test_view| test_view.layouts.clearRetainingCapacity();
+}
+
+fn activityBarVisibilityChanged(context: *anyopaque, visible: bool) anyerror!void {
+    const activity_bar: *TestView = @ptrCast(@alignCast(context));
+    const width: usize = if (visible) 10 else 12;
+    try activity_bar.setSizeConstraints(width, width);
 }
 
 test "splitview: stretches view to viewport" {
@@ -561,4 +716,238 @@ test "splitview: two-view sash helpers retain upstream behavior" {
     const drag = splitview.SashDragState.onSashStart(100, .{ before, after });
     try std.testing.expectEqual([2]usize{ 150, 50 }, drag.onSashChange(150, .{ before, after }));
     try std.testing.expectEqual([2]usize{ 180, 20 }, drag.onSashChange(300, .{ before, after }));
+}
+
+test "splitview host: calls view methods on addView and removeView" {
+    const allocator = std.testing.allocator;
+    var first = TestView.init(allocator, 20, 20);
+    defer first.deinit();
+    var second = TestView.init(allocator, 20, 20);
+    defer second.deinit();
+    var split = Split.init(allocator);
+    defer split.deinit();
+
+    try split.addView(first.interface(), .{ .fixed = 20 }, null, false);
+    try std.testing.expectEqual(@as(usize, 20), first.size);
+    try std.testing.expectEqual(@as(usize, 1), first.layouts.items.len);
+    try std.testing.expectEqual(@as(usize, 20), first.layouts.items[0].size);
+    try std.testing.expectEqual(@as(usize, 0), first.layouts.items[0].offset);
+
+    try split.addView(second.interface(), .{ .fixed = 20 }, null, false);
+    first.layouts.clearRetainingCapacity();
+    second.layouts.clearRetainingCapacity();
+
+    const removed = try split.removeView(0, null);
+    try std.testing.expect(removed.context == @as(*anyopaque, @ptrCast(&first)));
+    try expectLayoutSizes(&first, &.{});
+    try expectLayoutSizes(&second, &.{20});
+    try std.testing.expectEqual(@as(usize, 20), second.layouts.items[0].size);
+    try std.testing.expectEqual(@as(usize, 0), second.layouts.items[0].offset);
+
+    // Removal disposes the onDidChange subscription.
+    try first.change.fire(null);
+    try std.testing.expectEqual(@as(usize, 1), split.length());
+}
+
+test "splitview host: reacts to view min/max change events" {
+    const allocator = std.testing.allocator;
+    var view1 = TestView.init(allocator, 20, inf);
+    defer view1.deinit();
+    var view2 = TestView.init(allocator, 20, inf);
+    defer view2.deinit();
+    var view3 = TestView.init(allocator, 20, inf);
+    defer view3.deinit();
+    var split = Split.init(allocator);
+    defer split.deinit();
+    try split.layout(200, null);
+
+    try split.addView(view1.interface(), .{ .fixed = 20 }, null, false);
+    try split.addView(view2.interface(), .{ .fixed = 20 }, null, false);
+    try split.addView(view3.interface(), .{ .fixed = 20 }, null, false);
+    try expectHostSizes(&split, &.{ 160, 20, 20 });
+
+    try view1.setMaximumSize(20);
+    try expectHostSizes(&split, &.{ 20, 20, 160 });
+    try std.testing.expectEqual(@as(usize, 20), view1.size);
+
+    try view3.setMaximumSize(40);
+    try expectHostSizes(&split, &.{ 20, 140, 40 });
+
+    try view2.setMaximumSize(200);
+    try expectHostSizes(&split, &.{ 20, 140, 40 });
+
+    try view3.setMaximumSize(inf);
+    try view3.setMinimumSize(100);
+    try expectHostSizes(&split, &.{ 20, 80, 100 });
+}
+
+test "splitview host: onDidChange preferred size is applied" {
+    const allocator = std.testing.allocator;
+    var view1 = TestView.init(allocator, 20, inf);
+    defer view1.deinit();
+    var view2 = TestView.init(allocator, 20, inf);
+    defer view2.deinit();
+    var split = Split.init(allocator);
+    defer split.deinit();
+    try split.layout(200, null);
+
+    try split.addView(view1.interface(), .distribute, null, false);
+    try split.addView(view2.interface(), .distribute, null, false);
+    try expectHostSizes(&split, &.{ 100, 100 });
+
+    try view1.change.fire(150);
+    try expectHostSizes(&split, &.{ 150, 50 });
+    try std.testing.expectEqual(@as(usize, 150), view1.size);
+    try std.testing.expectEqual(@as(usize, 50), view2.size);
+}
+
+test "splitview host: context propagates to views" {
+    const allocator = std.testing.allocator;
+    var view1 = TestView.init(allocator, 20, inf);
+    defer view1.deinit();
+    var view2 = TestView.init(allocator, 20, inf);
+    defer view2.deinit();
+    var view3 = TestView.init(allocator, 20, inf);
+    defer view3.deinit();
+    view3.priority = .low;
+    var split = Split.init(allocator);
+    defer split.deinit();
+    try split.layout(200, null);
+
+    try split.addView(view1.interface(), .distribute, null, false);
+    try split.addView(view2.interface(), .distribute, null, false);
+    try split.addView(view3.interface(), .distribute, null, false);
+
+    try split.layout(200, 100);
+    try std.testing.expectEqual(@as(?usize, 100), view1.orthogonal_size);
+    try std.testing.expectEqual(@as(?usize, 100), view2.orthogonal_size);
+    try std.testing.expectEqual(@as(?usize, 100), view3.orthogonal_size);
+    try std.testing.expectEqual(@as(?usize, 100), split.layout_context);
+    var expected_offset: usize = 0;
+    for ([_]*const TestView{ &view1, &view2, &view3 }, 0..) |test_view, index| {
+        try std.testing.expectEqual(@as(?usize, 100), test_view.layouts.items[test_view.layouts.items.len - 1].context);
+        try std.testing.expectEqual(expected_offset, test_view.layouts.items[test_view.layouts.items.len - 1].offset);
+        expected_offset += split.getViewSize(index).?;
+    }
+}
+
+test "splitview host: path-independent views only receive final layouts" {
+    const allocator = std.testing.allocator;
+    for ([_]splitview.AddSizing{ .distribute, .{ .auto = 0 } }) |sizing| {
+        var views: [3]TestView = undefined;
+        for (&views) |*test_view| {
+            test_view.* = TestView.init(allocator, 220, inf);
+            test_view.path_independent_layout = true;
+        }
+        defer for (&views) |*test_view| test_view.deinit();
+
+        var split = Split.init(allocator);
+        defer split.deinit();
+        try split.layout(1200, null);
+        try split.addView(views[0].interface(), .{ .fixed = 1200 }, null, false);
+        clearLayouts(views[0..]);
+
+        try split.addView(views[1].interface(), sizing, null, false);
+        try expectLayoutSizes(&views[0], &.{600});
+        try expectLayoutSizes(&views[1], &.{600});
+        try expectLayoutSizes(&views[2], &.{});
+        clearLayouts(views[0..]);
+
+        try split.addView(views[2].interface(), sizing, null, false);
+        try expectLayoutSizes(&views[0], &.{400});
+        try expectLayoutSizes(&views[1], &.{400});
+        try expectLayoutSizes(&views[2], &.{400});
+        clearLayouts(views[0..]);
+
+        const remove_sizing: ?splitview.Sizing = switch (sizing) {
+            .distribute => .distribute,
+            .auto => |index| .{ .auto = index },
+            else => unreachable,
+        };
+        _ = try split.removeView(2, remove_sizing);
+        try expectLayoutSizes(&views[0], &.{600});
+        try expectLayoutSizes(&views[1], &.{600});
+        try expectLayoutSizes(&views[2], &.{});
+        clearLayouts(views[0..]);
+
+        try split.layout(600, null);
+        try expectLayoutSizes(&views[0], &.{300});
+        try expectLayoutSizes(&views[1], &.{300});
+        try expectLayoutSizes(&views[2], &.{});
+    }
+}
+
+test "splitview host: distribution retains intermediate layouts unless every view is path independent" {
+    const allocator = std.testing.allocator;
+    var first = TestView.init(allocator, 220, inf);
+    defer first.deinit();
+    var second = TestView.init(allocator, 220, inf);
+    defer second.deinit();
+    var split = Split.init(allocator);
+    defer split.deinit();
+    first.path_independent_layout = true;
+    try split.layout(1200, null);
+    try split.addView(first.interface(), .{ .fixed = 1200 }, null, false);
+    first.layouts.clearRetainingCapacity();
+
+    try split.addView(second.interface(), .distribute, null, false);
+    try expectLayoutSizes(&first, &.{ 980, 600 });
+    try expectLayoutSizes(&second, &.{ 220, 600 });
+}
+
+test "splitview host: skipLayout defers distributed view notifications" {
+    const allocator = std.testing.allocator;
+    var first = TestView.init(allocator, 20, inf);
+    defer first.deinit();
+    var second = TestView.init(allocator, 20, inf);
+    defer second.deinit();
+    var split = Split.init(allocator);
+    defer split.deinit();
+    try split.layout(200, null);
+    try split.addView(first.interface(), .{ .fixed = 200 }, null, false);
+    first.layouts.clearRetainingCapacity();
+
+    try split.addView(second.interface(), .distribute, 1, true);
+    try expectLayoutSizes(&first, &.{});
+    try expectLayoutSizes(&second, &.{});
+
+    try split.layout(200, null);
+    try expectLayoutSizes(&first, &.{180});
+    try expectLayoutSizes(&second, &.{20});
+    try std.testing.expectEqual(@as(usize, 200), split.contentSize());
+}
+
+test "splitview host: synchronous setVisible callback keeps sibling constraints (#334167)" {
+    const allocator = std.testing.allocator;
+    var editor = TestView.init(allocator, 20, inf);
+    defer editor.deinit();
+    editor.priority = .high;
+    var side_bar = TestView.init(allocator, 20, inf);
+    defer side_bar.deinit();
+    side_bar.priority = .low;
+    var activity_bar = TestView.init(allocator, 10, 10);
+    defer activity_bar.deinit();
+    side_bar.visible_callback = activityBarVisibilityChanged;
+    side_bar.visible_context = &activity_bar;
+    var split = Split.init(allocator);
+    defer split.deinit();
+    split.state.proportional_layout = false;
+
+    try split.layout(200, null);
+    try split.addView(editor.interface(), .{ .fixed = 120 }, null, false);
+    try split.addView(side_bar.interface(), .{ .fixed = 70 }, null, false);
+    try split.addView(activity_bar.interface(), .{ .fixed = 10 }, null, false);
+    try split.resizeView(1, 70);
+    try expectHostSizes(&split, &.{ 120, 70, 10 });
+
+    try split.setViewVisible(1, false);
+    try expectHostSizes(&split, &.{ 188, 0, 12 });
+    try std.testing.expectEqual(@as(usize, 1), side_bar.visible_events.items.len);
+    try std.testing.expect(!side_bar.visible_events.items[0]);
+
+    try split.setViewVisible(1, true);
+    try expectHostSizes(&split, &.{ 120, 70, 10 });
+    try std.testing.expectEqual(@as(usize, 2), side_bar.visible_events.items.len);
+    try std.testing.expect(side_bar.visible_events.items[1]);
+    try std.testing.expectEqual(@as(usize, 70), side_bar.size);
 }

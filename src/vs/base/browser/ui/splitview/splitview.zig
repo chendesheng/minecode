@@ -1,20 +1,23 @@
-// Port of the layout state in src/vs/base/browser/ui/splitview/splitview.ts.
-// Terminal cells replace CSS pixels. DOM containers, sash widgets, scrolling
-// and the view `layout`/`setVisible` callbacks stay at the host boundary. This
-// file keeps the existing two-view sash helpers and the portable multi-view
-// sizing state (`SplitViewState`): constraints, priorities, proportional
-// layout, distribution, visibility, add/remove/move and sash enablement.
+// Port of the layout state and view callback contract in
+// src/vs/base/browser/ui/splitview/splitview.ts. Terminal cells replace CSS
+// pixels. DOM containers, sash widgets and scrolling stay at the host
+// boundary. This file keeps the existing two-view sash helpers, the portable
+// multi-view sizing state (`SplitViewState`), and the callback-facing
+// `SplitView` wrapper (`IView` onDidChange, layout and setVisible callbacks
+// with layout-context propagation).
 // The initial `split` size and proportional rounding use whole terminal cells,
 // so upstream's fractional pixel calculations are rounded or floored where a
 // cell size is stored.
 
 const std = @import("std");
 const sash = @import("../sash/sash.zig");
+const event = @import("../../../common/event.zig");
 
 const Allocator = std.mem.Allocator;
 const IntList = std.array_list.Managed(usize);
 
 pub const SashState = sash.SashState;
+pub const ChangeEmitter = event.Emitter(?usize);
 
 /// Port of the two-view case of `SplitView.updateSashEnablement`.
 pub fn sashState(views: [2]ViewSize) SashState {
@@ -134,6 +137,7 @@ pub const ViewItem = struct {
     maximum: usize = std.math.maxInt(usize),
     priority: LayoutPriority = .normal,
     proportional_layout: bool = true,
+    path_independent_layout: bool = false,
     snap: bool = false,
     cached_visible_size: ?usize = null,
 
@@ -180,6 +184,19 @@ pub const ViewDescriptor = struct {
 
 /// Portable state and algorithm of `SplitView`.
 pub const SplitViewState = struct {
+    /// Host hook called whenever the upstream `layoutViews` step runs. The
+    /// browser-free state has no view callbacks of its own.
+    pub const LayoutObserver = struct {
+        context: *anyopaque,
+        notify: *const fn (context: *anyopaque, state: *SplitViewState) anyerror!void,
+    };
+
+    /// Host hook for `ViewItem.setVisible` calling the wrapped view.
+    pub const VisibilityObserver = struct {
+        context: *anyopaque,
+        notify: *const fn (context: *anyopaque, index: usize, visible: bool) anyerror!void,
+    };
+
     allocator: Allocator,
     view_items: IntListView,
     proportions: ?std.array_list.Managed(?f64) = null,
@@ -189,6 +206,8 @@ pub const SplitViewState = struct {
     inverse_alt_behavior: bool = false,
     start_snapping_enabled: bool = true,
     end_snapping_enabled: bool = true,
+    layout_observer: ?LayoutObserver = null,
+    visibility_observer: ?VisibilityObserver = null,
 
     const IntListView = std.array_list.Managed(ViewItem);
 
@@ -285,9 +304,9 @@ pub const SplitViewState = struct {
     pub fn setViewVisible(self: *SplitViewState, index: usize, visible: bool) !void {
         if (index >= self.view_items.items.len) return error.OutOfBounds;
 
-        self.view_items.items[index].setVisible(visible, null);
+        try self.setItemVisible(index, visible, null);
         try self.distributeEmptySpace(index);
-        self.layoutViews();
+        try self.layoutViews();
         try self.saveProportions();
     }
 
@@ -344,7 +363,7 @@ pub const SplitViewState = struct {
         }
 
         try self.distributeEmptySpace(null);
-        self.layoutViews();
+        try self.layoutViews();
     }
 
     /// Port of `SplitView.onViewChange`. Update a view's `ViewItem` constraints
@@ -360,7 +379,7 @@ pub const SplitViewState = struct {
             const delta: i64 = @intCast(@divFloor(difference, 2));
             _ = try self.resize(index - 1, delta, null, null, null, std.math.minInt(i128), std.math.maxInt(i128), null, null);
             try self.distributeEmptySpace(null);
-            self.layoutViews();
+            try self.layoutViews();
         } else {
             item.size = size;
             var low = IntList.init(self.allocator);
@@ -647,21 +666,39 @@ pub const SplitViewState = struct {
     }
 
     fn relayout(self: *SplitViewState, low_priority_indexes: ?[]const usize, high_priority_indexes: ?[]const usize, skip_layout: bool) !void {
-        _ = skip_layout; // View callbacks make `pathIndependentLayout` observable; this state has none.
-
         const content_size = self.sumSizes();
         if (self.view_items.items.len > 0) {
             const delta: i64 = @intCast(@as(i128, @intCast(self.size)) - @as(i128, @intCast(content_size)));
             _ = try self.resize(self.view_items.items.len - 1, delta, null, low_priority_indexes, high_priority_indexes, std.math.minInt(i128), std.math.maxInt(i128), null, null);
         }
         try self.distributeEmptySpace(null);
-        self.layoutViews();
-        try self.saveProportions();
+        if (!skip_layout or !self.allViewsPathIndependent()) {
+            try self.layoutViews();
+            try self.saveProportions();
+        }
     }
 
-    fn layoutViews(self: *SplitViewState) void {
-        // Upstream also calls each view's layout callback and lays out sashes.
+    fn layoutViews(self: *SplitViewState) !void {
         self.content_size = self.sumSizes();
+        if (self.layout_observer) |observer| try observer.notify(observer.context, self);
+    }
+
+    fn allViewsPathIndependent(self: *const SplitViewState) bool {
+        for (self.view_items.items) |item| {
+            if (!item.path_independent_layout) return false;
+        }
+        return true;
+    }
+
+    fn setItemVisible(self: *SplitViewState, index: usize, visible: bool, size: ?usize) !void {
+        const item = &self.view_items.items[index];
+        const was_visible = item.visible();
+        item.setVisible(visible, size);
+        if (was_visible != item.visible()) {
+            if (self.visibility_observer) |observer| {
+                try observer.notify(observer.context, index, item.visible());
+            }
+        }
     }
 
     fn saveProportions(self: *SplitViewState) !void {
@@ -780,14 +817,14 @@ pub const SplitViewState = struct {
             const snap_item = &self.view_items.items[snap.index];
             const visible = requested_delta >= snap.limit_delta;
             snapped = visible != snap_item.visible();
-            snap_item.setVisible(visible, snap.size);
+            try self.setItemVisible(snap.index, visible, snap.size);
         }
         if (!snapped) {
             if (snap_after) |snap| {
                 const snap_item = &self.view_items.items[snap.index];
                 const visible = requested_delta < snap.limit_delta;
                 snapped = visible != snap_item.visible();
-                snap_item.setVisible(visible, snap.size);
+                try self.setItemVisible(snap.index, visible, snap.size);
             }
         }
         if (snapped) {
@@ -941,4 +978,362 @@ fn clampFloatToSize(value: f64, minimum: usize, maximum: usize) usize {
     if (clamped >= max_value) return maximum;
     if (clamped <= min_value) return minimum;
     return @intFromFloat(clamped);
+}
+
+/// Port of `IView<TLayoutContext>` as a Zig vtable interface. The layout
+/// context is the generic parameter because upstream passes it through to
+/// every view's callbacks.
+pub fn IView(comptime LayoutContext: type) type {
+    return struct {
+        const Self = @This();
+
+        context: *anyopaque,
+        get_minimum_size: *const fn (context: *anyopaque) usize,
+        get_maximum_size: *const fn (context: *anyopaque) usize,
+        get_on_did_change: *const fn (context: *anyopaque) *ChangeEmitter,
+        layout_fn: *const fn (context: *anyopaque, size: usize, offset: usize, layout_context: ?LayoutContext) void,
+        get_priority: ?*const fn (context: *anyopaque) LayoutPriority = null,
+        get_proportional_layout: ?*const fn (context: *anyopaque) bool = null,
+        get_path_independent_layout: ?*const fn (context: *anyopaque) bool = null,
+        get_snap: ?*const fn (context: *anyopaque) bool = null,
+        set_visible: ?*const fn (context: *anyopaque, visible: bool) void = null,
+
+        pub fn minimumSize(self: Self) usize {
+            return self.get_minimum_size(self.context);
+        }
+
+        pub fn maximumSize(self: Self) usize {
+            return self.get_maximum_size(self.context);
+        }
+
+        pub fn priority(self: Self) LayoutPriority {
+            const callback = self.get_priority orelse return .normal;
+            return callback(self.context);
+        }
+
+        pub fn proportionalLayout(self: Self) bool {
+            const callback = self.get_proportional_layout orelse return true;
+            return callback(self.context);
+        }
+
+        pub fn pathIndependentLayout(self: Self) bool {
+            const callback = self.get_path_independent_layout orelse return false;
+            return callback(self.context);
+        }
+
+        pub fn snap(self: Self) bool {
+            const callback = self.get_snap orelse return false;
+            return callback(self.context);
+        }
+
+        pub fn onDidChange(self: Self) *ChangeEmitter {
+            return self.get_on_did_change(self.context);
+        }
+
+        pub fn layout(self: Self, size: usize, view_offset: usize, layout_context: ?LayoutContext) void {
+            self.layout_fn(self.context, size, view_offset, layout_context);
+        }
+
+        pub fn setVisible(self: Self, visible: bool) void {
+            if (self.set_visible) |callback| callback(self.context, visible);
+        }
+    };
+}
+
+/// Port of the `size: number | Sizing` argument of `SplitView.addView`.
+pub const AddSizing = union(enum) {
+    fixed: usize,
+    distribute,
+    split: usize,
+    auto: usize,
+    invisible: usize,
+};
+
+/// Port of the callback-facing `SplitView` surface around `SplitViewState`.
+/// Views are `IView` vtables; their `onDidChange` emitters are subscribed on
+/// add and released on remove, and every state layout pass invokes each view's
+/// `layout(size, offset, context)` callback in index order.
+pub fn SplitView(comptime LayoutContext: type) type {
+    return struct {
+        const Self = @This();
+        pub const View = IView(LayoutContext);
+
+        const Binding = struct {
+            owner: *Self,
+
+            fn onDidChange(preferred_size: ?usize, binding: *Binding) anyerror!void {
+                const self = binding.owner;
+                const index = self.indexOfBinding(binding) orelse return;
+                self.syncItemFromView(index);
+                const previous = self.installHooks();
+                defer self.restoreHooks(previous);
+                try self.state.onViewChange(index, preferred_size);
+            }
+        };
+
+        const Entry = struct {
+            view: View,
+            binding: *Binding,
+            change_source: *ChangeEmitter,
+            listener_id: ChangeEmitter.ListenerId,
+        };
+
+        const HookState = struct {
+            layout: ?SplitViewState.LayoutObserver,
+            visibility: ?SplitViewState.VisibilityObserver,
+        };
+
+        allocator: Allocator,
+        state: SplitViewState,
+        views: std.array_list.Managed(Entry),
+        layout_context: ?LayoutContext = null,
+
+        pub fn init(allocator: Allocator) Self {
+            return .{
+                .allocator = allocator,
+                .state = SplitViewState.init(allocator),
+                .views = std.array_list.Managed(Entry).init(allocator),
+            };
+        }
+
+        pub fn deinit(self: *Self) void {
+            for (self.views.items) |entry| {
+                entry.change_source.unlisten(entry.listener_id);
+                self.allocator.destroy(entry.binding);
+            }
+            self.views.deinit();
+            self.state.layout_observer = null;
+            self.state.visibility_observer = null;
+            self.state.deinit();
+        }
+
+        pub fn length(self: *const Self) usize {
+            return self.state.length();
+        }
+
+        pub fn minimumSize(self: *const Self) usize {
+            return self.state.minimumSize();
+        }
+
+        pub fn maximumSize(self: *const Self) usize {
+            return self.state.maximumSize();
+        }
+
+        pub fn contentSize(self: *const Self) usize {
+            return self.state.content_size;
+        }
+
+        pub fn getViewSize(self: *const Self, index: usize) ?usize {
+            return self.state.getViewSize(index);
+        }
+
+        pub fn getViewOffset(self: *const Self, index: usize) ?usize {
+            return self.state.getViewOffset(index);
+        }
+
+        pub fn isViewVisible(self: *const Self, index: usize) !bool {
+            return self.state.isViewVisible(index);
+        }
+
+        pub fn getViewCachedVisibleSize(self: *const Self, index: usize) !?usize {
+            return self.state.getViewCachedVisibleSize(index);
+        }
+
+        pub fn isViewExpanded(self: *const Self, index: usize) bool {
+            return self.state.isViewExpanded(index);
+        }
+
+        pub fn sashStateAt(self: *const Self, index: usize) ?SashState {
+            return self.state.sashStateAt(index);
+        }
+
+        pub fn viewAt(self: *const Self, index: usize) ?View {
+            if (index >= self.views.items.len) return null;
+            return self.views.items[index].view;
+        }
+
+        /// Port of `SplitView.addView` / `doAddView`.
+        pub fn addView(self: *Self, view: View, size: AddSizing, index: ?usize, skip_layout: bool) !void {
+            var item = Self.itemFromView(view);
+            var state_sizing: ?Sizing = null;
+            switch (size) {
+                .fixed => |fixed_size| item.size = fixed_size,
+                .distribute => state_sizing = .distribute,
+                .split => |reference| state_sizing = .{ .split = reference },
+                .auto => |reference| state_sizing = .{ .auto = reference },
+                .invisible => |cached_visible_size| state_sizing = .{ .invisible = cached_visible_size },
+            }
+
+            const insertion_index = @min(index orelse self.views.items.len, self.views.items.len);
+
+            const binding = try self.allocator.create(Binding);
+            errdefer self.allocator.destroy(binding);
+            binding.* = .{ .owner = self };
+            const change_source = view.onDidChange();
+            const listener_id = try change_source.listen(binding, Binding.onDidChange);
+            errdefer change_source.unlisten(listener_id);
+
+            try self.views.insert(insertion_index, .{
+                .view = view,
+                .binding = binding,
+                .change_source = change_source,
+                .listener_id = listener_id,
+            });
+            errdefer _ = self.views.orderedRemove(insertion_index);
+
+            const previous_hooks = self.installHooks();
+            defer self.restoreHooks(previous_hooks);
+            try self.state.addView(item, state_sizing, index, skip_layout);
+        }
+
+        /// Port of `SplitView.removeView`. The removed view's change
+        /// subscription is disposed after the remaining views are laid out.
+        pub fn removeView(self: *Self, index: usize, sizing: ?Sizing) !View {
+            if (index >= self.views.items.len) return error.OutOfBounds;
+
+            const entry = self.views.orderedRemove(index);
+            const previous_hooks = self.installHooks();
+            defer self.restoreHooks(previous_hooks);
+            _ = self.state.removeView(index, sizing) catch |err| {
+                self.views.insert(index, entry) catch {};
+                return err;
+            };
+            self.releaseEntry(entry);
+            return entry.view;
+        }
+
+        /// Port of `SplitView.removeAllViews`.
+        pub fn removeAllViews(self: *Self) !void {
+            for (self.views.items) |entry| self.releaseEntry(entry);
+            self.views.clearRetainingCapacity();
+
+            const previous_hooks = self.installHooks();
+            defer self.restoreHooks(previous_hooks);
+            try self.state.removeAllViews();
+        }
+
+        /// Port of `SplitView.moveView`.
+        pub fn moveView(self: *Self, from: usize, to: usize) !void {
+            if (from >= self.views.items.len) return error.OutOfBounds;
+
+            const cached_visible_size = try self.state.getViewCachedVisibleSize(from);
+            const sizing: AddSizing = if (cached_visible_size) |cached|
+                .{ .invisible = cached }
+            else
+                .{ .fixed = self.state.getViewSize(from).? };
+            const view = try self.removeView(from, null);
+            try self.addView(view, sizing, to, false);
+        }
+
+        /// Port of `SplitView.swapViews`.
+        pub fn swapViews(self: *Self, from: usize, to: usize) !void {
+            if (from >= self.views.items.len or to >= self.views.items.len) return error.OutOfBounds;
+            if (from > to) return self.swapViews(to, from);
+
+            const from_size = self.state.getViewSize(from).?;
+            const to_size = self.state.getViewSize(to).?;
+            const to_view = try self.removeView(to, null);
+            const from_view = try self.removeView(from, null);
+            try self.addView(to_view, .{ .fixed = from_size }, from, false);
+            try self.addView(from_view, .{ .fixed = to_size }, to, false);
+        }
+
+        /// Port of `SplitView.layout`. `layout_context` is stored and passed
+        /// to every subsequent view layout callback.
+        pub fn layout(self: *Self, size: usize, layout_context: ?LayoutContext) !void {
+            self.layout_context = layout_context;
+            const previous_hooks = self.installHooks();
+            defer self.restoreHooks(previous_hooks);
+            try self.state.layout(size);
+        }
+
+        /// Port of `SplitView.resizeView`.
+        pub fn resizeView(self: *Self, index: usize, size: usize) !void {
+            const previous_hooks = self.installHooks();
+            defer self.restoreHooks(previous_hooks);
+            try self.state.resizeView(index, size);
+        }
+
+        /// Port of `SplitView.distributeViewSizes`.
+        pub fn distributeViewSizes(self: *Self) !void {
+            const previous_hooks = self.installHooks();
+            defer self.restoreHooks(previous_hooks);
+            try self.state.distributeViewSizes();
+        }
+
+        /// Port of `SplitView.setViewVisible`; forwards the visibility change
+        /// to the view's optional `setVisible` callback.
+        pub fn setViewVisible(self: *Self, index: usize, visible: bool) !void {
+            const previous_hooks = self.installHooks();
+            defer self.restoreHooks(previous_hooks);
+            try self.state.setViewVisible(index, visible);
+        }
+
+        fn itemFromView(view: View) ViewItem {
+            return .{
+                .minimum = view.minimumSize(),
+                .maximum = view.maximumSize(),
+                .priority = view.priority(),
+                .proportional_layout = view.proportionalLayout(),
+                .path_independent_layout = view.pathIndependentLayout(),
+                .snap = view.snap(),
+            };
+        }
+
+        fn syncItemFromView(self: *Self, index: usize) void {
+            const view = self.views.items[index].view;
+            const item = &self.state.view_items.items[index];
+            item.minimum = view.minimumSize();
+            item.maximum = view.maximumSize();
+            item.priority = view.priority();
+            item.proportional_layout = view.proportionalLayout();
+            item.path_independent_layout = view.pathIndependentLayout();
+            item.snap = view.snap();
+        }
+
+        fn indexOfBinding(self: *const Self, binding: *Binding) ?usize {
+            for (self.views.items, 0..) |entry, index| {
+                if (entry.binding == binding) return index;
+            }
+            return null;
+        }
+
+        fn releaseEntry(self: *Self, entry: Entry) void {
+            entry.change_source.unlisten(entry.listener_id);
+            self.allocator.destroy(entry.binding);
+        }
+
+        fn installHooks(self: *Self) HookState {
+            const previous = HookState{
+                .layout = self.state.layout_observer,
+                .visibility = self.state.visibility_observer,
+            };
+            self.state.layout_observer = .{ .context = self, .notify = layoutViewsCallback };
+            self.state.visibility_observer = .{ .context = self, .notify = visibilityCallback };
+            return previous;
+        }
+
+        fn restoreHooks(self: *Self, previous: HookState) void {
+            self.state.layout_observer = previous.layout;
+            self.state.visibility_observer = previous.visibility;
+        }
+
+        fn layoutViewsCallback(context: *anyopaque, state: *SplitViewState) anyerror!void {
+            const self: *Self = @ptrCast(@alignCast(context));
+            var view_offset: usize = 0;
+            const count = @min(self.views.items.len, state.view_items.items.len);
+            for (0..count) |index| {
+                const entry = self.views.items[index];
+                const size = state.view_items.items[index].size;
+                entry.view.layout(size, view_offset, self.layout_context);
+                view_offset +|= state.view_items.items[index].size;
+            }
+        }
+
+        fn visibilityCallback(context: *anyopaque, index: usize, visible: bool) anyerror!void {
+            const self: *Self = @ptrCast(@alignCast(context));
+            if (index >= self.views.items.len) return;
+            self.views.items[index].view.setVisible(visible);
+        }
+    };
 }
