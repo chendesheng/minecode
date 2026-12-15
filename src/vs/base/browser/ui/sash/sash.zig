@@ -1,4 +1,5 @@
-// Port of the mouse path of Sash and MouseEventFactory from `src/vs/base/browser/ui/sash/sash.ts`.
+// Port of the mouse path, SashState and enablement of Sash and
+// MouseEventFactory from `src/vs/base/browser/ui/sash/sash.ts`.
 // The terminal document root is the window event target. Capture move/up
 // while dragging so controls under the pointer cannot consume the gesture.
 // Terminal events carry cell coordinates and have no touch pointer IDs.
@@ -32,13 +33,51 @@ pub const MouseEventFactory = struct {
 const std = @import("std");
 const css = @import("sash_css.zig");
 
+/// Port of `SashState` from `src/vs/base/browser/ui/sash/sash.ts`.
+pub const SashState = enum {
+    /// Disable any UI interaction.
+    disabled,
+    /// Allow dragging down or to the right, depending on the sash orientation.
+    at_minimum,
+    /// Allow dragging up or to the left, depending on the sash orientation.
+    at_maximum,
+    /// Enable dragging.
+    enabled,
+};
+
+/// Upstream toggles the `minimum`/`maximum`/`disabled` classes; the terminal
+/// stylesheet folds orientation and state into distinct class IDs because it
+/// has no compound selector matching.
+pub fn stateClass(orientation: css.Class, state: SashState) ?css.Class {
+    return switch (state) {
+        .enabled => null,
+        .disabled => .disabled,
+        .at_minimum => if (orientation == .horizontal) .horizontal_minimum else .vertical_minimum,
+        .at_maximum => if (orientation == .horizontal) .horizontal_maximum else .vertical_maximum,
+    };
+}
+
+pub fn classesFor(orientation: css.Class, state: SashState, buffer: *[3]css.Class) []const css.Class {
+    buffer[0] = .sash;
+    buffer[1] = orientation;
+    if (stateClass(orientation, state)) |value| {
+        buffer[2] = value;
+        return buffer[0..3];
+    }
+    return buffer[0..2];
+}
+
+pub fn pointerFor(orientation: css.Class, state: SashState) ui.Pointer {
+    return css.pointer(stateClass(orientation, state) orelse orientation);
+}
+
 /// SplitView owns one separator per boundary. A grid can split the mouse
 /// target into adjacent rectangles where a title shares the border row.
 /// Geometry is local to the parent. Listeners outlive individual layouts.
 pub fn SashContainer(comptime Boundary: type) type {
     return struct {
         const Self = @This();
-        const Item = struct { node: *ui.Node, boundary: Boundary, class: css.Class };
+        const Item = struct { node: *ui.Node, boundary: Boundary, orientation: css.Class, state: SashState };
         const Handler = *const fn (*anyopaque, Boundary, *ui.MouseEvent) void;
         items: std.ArrayList(Item) = .empty,
         count: usize = 0,
@@ -69,8 +108,24 @@ pub fn SashContainer(comptime Boundary: type) type {
             self.count = 0;
         }
 
-        pub fn layout(self: *Self, allocator: std.mem.Allocator, parent: *ui.Node, boundary: Boundary, rect: ui.Rect, class: css.Class) !void {
+        pub fn boundaryState(self: *const Self, boundary: Boundary) ?SashState {
+            for (self.items.items[0..self.count]) |item| {
+                if (item.boundary == boundary) return item.state;
+            }
+            return null;
+        }
+
+        pub fn layout(
+            self: *Self,
+            allocator: std.mem.Allocator,
+            parent: *ui.Node,
+            boundary: Boundary,
+            rect: ui.Rect,
+            orientation: css.Class,
+            state: SashState,
+        ) !void {
             if (rect.w.snap() == 0 or rect.h.snap() == 0) return;
+            var created = false;
             if (self.count == self.items.items.len) {
                 try self.items.ensureUnusedCapacity(allocator, 1);
                 const element = try parent.appendChild(try parent.ownerDocument().createElement(.div));
@@ -83,17 +138,28 @@ pub fn SashContainer(comptime Boundary: type) type {
                     .mouse_up = onPointerStart,
                     .dblclick = onPointerStart,
                 });
-                self.items.appendAssumeCapacity(.{ .node = element.retain(), .boundary = boundary, .class = class });
+                self.items.appendAssumeCapacity(.{ .node = element.retain(), .boundary = boundary, .orientation = orientation, .state = state });
+                created = true;
             }
             const item = &self.items.items[self.count];
             self.count += 1;
+            const changed = created or item.orientation != orientation or item.state != state;
             item.boundary = boundary;
-            item.class = class;
+            item.orientation = orientation;
+            item.state = state;
             const node = item.node;
             if (node.parent != parent) _ = try parent.appendChild(node);
-            if (!node.hasClass(class)) {
-                try node.setClasses(&[_]css.Class{ .sash, class });
-                try node.setAttribute("aria-orientation", if (class == .horizontal) "horizontal" else "vertical");
+            if (changed) {
+                var classes: [3]css.Class = undefined;
+                try node.setClasses(classesFor(orientation, state, &classes));
+                try node.setAttribute("aria-orientation", if (orientation == .horizontal) "horizontal" else "vertical");
+                if (state == .disabled) {
+                    if (self.active == null or self.active.? != boundary) {
+                        if (self.hovered) |hovered| {
+                            if (hovered == boundary) self.hovered = null;
+                        }
+                    }
+                }
             }
             const style: ui.Style = .{
                 .position = .absolute,
@@ -124,6 +190,7 @@ pub fn SashContainer(comptime Boundary: type) type {
             const boundary = self.target(node) orelse return;
             event.preventDefault();
             event.stopPropagation();
+            if ((self.boundaryState(boundary) orelse .enabled) == .disabled) return;
             if (event.kind == .move) self.hovered = boundary;
             if (event.kind == .down and event.button == .left and self.capture == null) {
                 self.capture = MouseEventFactory.init(node, self, onPointerChange) catch return;
@@ -147,7 +214,7 @@ pub fn SashContainer(comptime Boundary: type) type {
         pub fn pointer(self: *const Self) ?ui.Pointer {
             const boundary = self.active orelse self.hovered orelse return null;
             for (self.items.items) |item| {
-                if (item.boundary == boundary) return css.pointer(item.class);
+                if (item.boundary == boundary) return pointerFor(item.orientation, item.state);
             }
             return null;
         }

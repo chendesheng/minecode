@@ -130,9 +130,9 @@ pub const WorkbenchGrid = struct {
         return drag.sash;
     }
 
-    /// The fixed-size part in each branch contributes its size constraints.
-    /// Its sibling takes the rest of the available space.
-    pub fn onSashStart(self: *WorkbenchGrid, sash: Sash, start: usize, rects: Rects, limits: Limits, sibling_minimum: usize, alt: bool) void {
+    const DragViews = struct { views: [2]split_view.ViewSize, fixed_index: usize };
+
+    fn sashViews(sash: Sash, rects: Rects, limits: Limits, sibling_minimum: usize) DragViews {
         const side = switch (sash) {
             .sidebar => rects.sidebar.w.snap(),
             .panel => ui.cell.snap(if (isHorizontal(rects.panel_position)) rects.panel.floatH() else rects.panel.floatW()),
@@ -144,8 +144,18 @@ pub const WorkbenchGrid = struct {
         const fixed: split_view.ViewSize = .{ .size = side, .minimum = limits.minimum, .maximum = limits.maximum, .snap = sash == .sidebar };
         const flexible: split_view.ViewSize = .{ .size = remaining, .minimum = sibling_minimum, .maximum = std.math.maxInt(usize) };
         const fixed_first = if (sash == .sidebar) rects.sidebar_position == .left else rects.panel_position == .top or rects.panel_position == .left;
-        const views = if (fixed_first) [2]split_view.ViewSize{ fixed, flexible } else .{ flexible, fixed };
-        self.drag = .{ .sash = sash, .current = start, .state = .onSashStart(start, views), .views = views, .fixed_index = @intFromBool(!fixed_first) };
+        return .{ .views = if (fixed_first) [2]split_view.ViewSize{ fixed, flexible } else .{ flexible, fixed }, .fixed_index = @intFromBool(!fixed_first) };
+    }
+
+    pub fn sashState(sash: Sash, rects: Rects, limits: Limits, sibling_minimum: usize) split_view.SashState {
+        return split_view.sashState(sashViews(sash, rects, limits, sibling_minimum).views);
+    }
+
+    /// The fixed-size part in each branch contributes its size constraints.
+    /// Its sibling takes the rest of the available space.
+    pub fn onSashStart(self: *WorkbenchGrid, sash: Sash, start: usize, rects: Rects, limits: Limits, sibling_minimum: usize, alt: bool) void {
+        const drag_views = sashViews(sash, rects, limits, sibling_minimum);
+        self.drag = .{ .sash = sash, .current = start, .state = .onSashStart(start, drag_views.views), .views = drag_views.views, .fixed_index = drag_views.fixed_index };
         self.drag.?.state.alt = alt;
     }
 
@@ -528,25 +538,20 @@ pub const Layout = struct {
         if (g.sidebar_available and g.cols > g.activityBarWidth() + g.sidebarMinimum() and
             (if (g.sidebarShown()) g.clampSidebarWidth(g.sidebar_part.maximum_width) != g.sidebar_part.minimum_width else !self.isZenModeActive()))
         {
-            const left = rects.sidebar_position == .left;
-            const class: @import("../../base/browser/ui/sash/sash_css.zig").Class =
-                if (!g.sidebarShown() or g.sidebarWidth() == g.sidebar_part.minimum_width)
-                    (if (left) .vertical_minimum else .vertical_maximum)
-                else if (g.sidebarWidth() == g.clampSidebarWidth(g.sidebar_part.maximum_width))
-                    (if (left) .vertical_maximum else .vertical_minimum)
-                else
-                    .vertical;
+            const limits: WorkbenchGrid.Limits = .{ .minimum = g.sidebarMinimum(), .maximum = g.sidebar_part.maximum_width +| g.sidebarFrameInset() };
+            const state = WorkbenchGrid.sashState(.sidebar, rects, limits, g.editorColumnMinimum());
             const x = rects.sidebarSashCell();
-            try handles.layout(self.allocator, parent, .sidebar, .fromFloats(@floatFromInt(x), rects.sidebar.floatY(), 1, rects.sidebar.floatH()), class);
+            try handles.layout(self.allocator, parent, .sidebar, .fromFloats(@floatFromInt(x), rects.sidebar.floatY(), 1, rects.sidebar.floatH()), .vertical, state);
             if (borders and g.sidebarShown()) {
                 const adjacent = if (rects.sidebar_position == .left) x + 1 else x -| 1;
                 const span = if (g.part.cell_borders) rects.sidebar else rects.editor;
-                try handles.layout(self.allocator, parent, .sidebar, .fromFloats(@floatFromInt(adjacent), span.floatY(), 1, span.floatH()), class);
+                try handles.layout(self.allocator, parent, .sidebar, .fromFloats(@floatFromInt(adjacent), span.floatY(), 1, span.floatH()), .vertical, state);
             }
         }
         if (!g.panelShown()) return;
         const limits = g.panelPrimaryLimits();
         if (limits.minimum == limits.maximum) return;
+        const state = WorkbenchGrid.sashState(.panel, rects, limits, 0);
         const frame = g.panelFrameRect();
         const top = frame.y.snap();
         switch (rects.panel_position) {
@@ -554,22 +559,22 @@ pub const Layout = struct {
                 const left = rects.panel_position == .left;
                 const x = if (left) frame.right().snap() -| 1 else frame.x.snap();
                 const skip: usize = @intFromBool(!g.glyphPanelFrame(frame));
-                try handles.layout(self.allocator, parent, .panel, .fromFloats(@floatFromInt(x), @floatFromInt(top + skip), 1, @floatFromInt(frame.h.snap() -| skip)), .vertical);
-                if (borders) try handles.layout(self.allocator, parent, .panel, .fromFloats(@floatFromInt(if (left) x + 1 else x -| 1), frame.floatY(), 1, frame.floatH()), .vertical);
+                try handles.layout(self.allocator, parent, .panel, .fromFloats(@floatFromInt(x), @floatFromInt(top + skip), 1, @floatFromInt(frame.h.snap() -| skip)), .vertical, state);
+                if (borders) try handles.layout(self.allocator, parent, .panel, .fromFloats(@floatFromInt(if (left) x + 1 else x -| 1), frame.floatY(), 1, frame.floatH()), .vertical, state);
             },
-            .top => try handles.layout(self.allocator, parent, .panel, .fromFloats(frame.floatX(), @floatFromInt(frame.bottom().snap() -| 1), frame.floatW(), if (borders) 2 else 1), .horizontal),
+            .top => try handles.layout(self.allocator, parent, .panel, .fromFloats(frame.floatX(), @floatFromInt(frame.bottom().snap() -| 1), frame.floatW(), if (borders) 2 else 1), .horizontal, state),
             .bottom => {
                 if (borders and top > 0) {
                     const editor = g.part.viewport;
                     const x = @max(frame.x.snap(), editor.x.snap());
                     const end = @min(frame.right().snap(), editor.right().snap());
-                    try handles.layout(self.allocator, parent, .panel, .fromFloats(@floatFromInt(x), @floatFromInt(top - 1), @floatFromInt(end -| x), 1), .horizontal);
+                    try handles.layout(self.allocator, parent, .panel, .fromFloats(@floatFromInt(x), @floatFromInt(top - 1), @floatFromInt(end -| x), 1), .horizontal, state);
                 }
                 const title = g.panelRect();
                 const shared = !g.glyphPanelFrame(frame);
                 const x = if (shared) panel_part_mod.titleContentEnd(g.panel_part, title) else frame.x.snap();
                 const end = if (shared) panel_part_mod.titleActionsStart(g.panel_part, title) -| toolbar_width else frame.right().snap();
-                try handles.layout(self.allocator, parent, .panel, .fromFloats(@floatFromInt(x), frame.floatY(), @floatFromInt(end -| x), 1), .horizontal);
+                try handles.layout(self.allocator, parent, .panel, .fromFloats(@floatFromInt(x), frame.floatY(), @floatFromInt(end -| x), 1), .horizontal, state);
             },
         }
     }

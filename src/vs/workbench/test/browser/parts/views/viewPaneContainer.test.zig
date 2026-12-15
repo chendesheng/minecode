@@ -5,6 +5,7 @@ const ui = @import("ui");
 const views = @import("../../../../common/views.zig");
 const model_mod = @import("../../../../services/views/common/viewContainerModel.zig");
 const container_mod = @import("../../../../browser/parts/views/viewPaneContainer.zig");
+const sash_css = @import("../../../../../base/browser/ui/sash/sash_css.zig");
 
 const TestPane = struct {
     renders: usize = 0,
@@ -166,6 +167,81 @@ test "ViewPaneContainer: mounted body events and sash capture follow the DOM acr
     _ = try window.dispatchMouseAt(&wheel);
     try testing.expectEqual(@as(usize, 1), second.wheels);
     try testing.expectEqual(@as(usize, 1), first.wheels);
+}
+
+test "ViewPaneContainer: sash enablement follows pane minimums and blocks disabled drags" {
+    const allocator = testing.allocator;
+    var model = model_mod.ViewContainerModel.init(allocator, .{ .id = "scm", .title = "Source Control", .icon = "" });
+    defer model.deinit();
+    var first: TestPane = .{};
+    var second: TestPane = .{};
+    const panes = [_]container_mod.Pane{
+        .{ .id = "changes", .title = "Changes", .context = &first, .render_body = TestPane.render, .handle_key = TestPane.key, .handle_mouse = TestPane.mouse, .title_actions = TestPane.actions },
+        .{ .id = "graph", .title = "Graph", .context = &second, .render_body = TestPane.render, .handle_key = TestPane.key, .handle_mouse = TestPane.mouse, .title_actions = TestPane.actions },
+    };
+    try model.addView(.{ .id = "changes", .name = "Changes", .order = 0, .weight = 1 });
+    try model.addView(.{ .id = "graph", .name = "Graph", .order = 1, .weight = 1000 });
+    var window = try ui.Window.init(allocator, .{ .cols = 20, .rows = 12 });
+    defer window.deinit();
+    const doc = window.document();
+    _ = try doc.registerSheet(sash_css.sheet);
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+    const container = try container_mod.ViewPaneContainer.init(allocator, std.testing.io, &model, &panes);
+    defer {
+        container.deinit();
+        allocator.destroy(container);
+    }
+    const rect = ui.Rect.fromFloats(0, 0, 20, 12);
+    try container.create(root);
+    container.setVisible(true);
+    try container.render(rect, true, null);
+
+    // The first pane is at its minimum: only growing it remains possible.
+    try testing.expect(container.body_rows.items[0] == 1);
+    try testing.expect(container.body_rows.items[1] > 1);
+    try testing.expect(container.sash_nodes.items[0].hasClass(sash_css.Class.horizontal_minimum));
+    const sash_y = container.sashes.items[0].rect.y.snap();
+    var move: ui.MouseEvent = .{ .kind = .move, .x = 1, .y = sash_y };
+    _ = try window.dispatchMouseAt(&move);
+    try testing.expectEqual(ui.Pointer.s_resize, container.sashPointer().?);
+
+    var down: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = 1, .y = sash_y };
+    _ = try window.dispatchMouseAt(&down);
+    try testing.expect(container.sash_dragging != null);
+    var blocked: ui.MouseEvent = .{ .kind = .move, .button = .left, .x = 1, .y = sash_y -| 4 };
+    _ = try window.dispatchMouseAt(&blocked);
+    try testing.expectEqual(@as(usize, 1), container.body_rows.items[0]);
+    var up: ui.MouseEvent = .{ .kind = .up, .button = .left, .x = 1, .y = sash_y };
+    _ = try window.dispatchMouseAt(&up);
+    try testing.expect(container.sash_dragging == null);
+
+    // The second pane at its minimum makes the boundary AtMaximum.
+    for (model.views.items, 0..) |*descriptor, index| {
+        descriptor.size = null;
+        descriptor.weight = if (index == 0) 1000 else 1;
+    }
+    try container.render(rect, true, null);
+    try testing.expect(container.body_rows.items[1] == 1);
+    try testing.expect(container.sash_nodes.items[0].hasClass(sash_css.Class.horizontal_maximum));
+    try testing.expectEqual(ui.Pointer.n_resize, container.sashPointer().?);
+
+    // Both panes at their minimums: the boundary is disabled and blocks a drag.
+    for (model.views.items) |*descriptor| {
+        descriptor.size = null;
+        descriptor.weight = 40;
+    }
+    const compact = ui.Rect.fromFloats(0, 0, 20, 5);
+    try container.render(compact, true, null);
+    try testing.expect(container.body_rows.items[0] == 1 and container.body_rows.items[1] == 1);
+    try testing.expect(container.sash_nodes.items[0].hasClass(sash_css.Class.disabled));
+    try testing.expect(container.sashPointer() == null);
+    const captures = doc.active_capture_listeners;
+    down = .{ .kind = .down, .button = .left, .x = 1, .y = container.sashes.items[0].rect.y.snap() };
+    _ = try window.dispatchMouseAt(&down);
+    try testing.expect(container.sash_dragging == null);
+    try testing.expectEqual(captures, doc.active_capture_listeners);
+    try testing.expect(container.sash_nodes.items[0].hasClass(sash_css.Class.disabled));
 }
 
 test "ViewPaneContainer: splits rows by weight and collapses to a header" {

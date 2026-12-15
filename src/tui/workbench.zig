@@ -811,7 +811,7 @@ pub fn handleCapturedMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
     _ = window.dispatchMouseAt(&mouse) catch return false;
     if (self.activeSidebarViewContainer()) |view| {
         if (view.dragging_header) self.pointer = .grabbing;
-        if (view.sash_dragging != null or view.sash_hovered != null) self.pointer = sash_css.pointer(.horizontal);
+        if (view.sashPointer()) |pointer| self.pointer = pointer;
     }
     self.pointer = self.layout.workbench_grid.sashes.pointer() orelse self.part.sashes.pointer() orelse self.pointer;
     return true;

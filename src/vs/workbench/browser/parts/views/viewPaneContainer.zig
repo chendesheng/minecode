@@ -9,7 +9,8 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ui = @import("ui");
 const sash_css = @import("../../../../base/browser/ui/sash/sash_css.zig");
-const MouseEventFactory = @import("../../../../base/browser/ui/sash/sash.zig").MouseEventFactory;
+const sash_ui = @import("../../../../base/browser/ui/sash/sash.zig");
+const MouseEventFactory = sash_ui.MouseEventFactory;
 const views = @import("../../../common/views.zig");
 const model_mod = @import("../../../services/views/common/viewContainerModel.zig");
 const view_pane = @import("./viewPane.zig");
@@ -594,7 +595,7 @@ pub const ViewPaneContainer = struct {
     }
 
     fn onSashMouse(self: *ViewPaneContainer, event: *const ui.MouseEvent, hovered: ?usize) bool {
-        self.sash_hovered = hovered;
+        self.sash_hovered = if (hovered) |index| if (index < self.sashes.items.len and self.sashState(index) != .disabled) index else null else null;
         if (self.sash_dragging) |drag| {
             if (drag.index >= self.sashes.items.len) {
                 self.cancelSashDrag();
@@ -612,6 +613,7 @@ pub const ViewPaneContainer = struct {
             return true;
         }
         const index = self.sash_hovered orelse return false;
+        if (self.sashState(index) == .disabled) return false;
         if (event.kind != .down or event.button != .left) return true;
         const sash = self.sashes.items[index];
         const first = self.body_rows.items[sash.first];
@@ -632,6 +634,24 @@ pub const ViewPaneContainer = struct {
         };
         self.sash_dragging = .{ .index = index, .state = split_view.SashDragState.onSashStart(event.y, sizes), .views = sizes };
         return true;
+    }
+
+    fn sashState(self: *const ViewPaneContainer, index: usize) sash_ui.SashState {
+        const sash = self.sashes.items[index];
+        const first = self.body_rows.items[sash.first];
+        const second = self.body_rows.items[sash.second];
+        const total = first + second;
+        return split_view.sashState(.{
+            .{ .size = first, .minimum = 1, .maximum = total -| 1 },
+            .{ .size = second, .minimum = 1, .maximum = total -| 1 },
+        });
+    }
+
+    /// Pointer shape for the hovered or dragged pane divider.
+    pub fn sashPointer(self: *const ViewPaneContainer) ?ui.Pointer {
+        const index = if (self.sash_dragging) |drag| drag.index else self.sash_hovered orelse return null;
+        if (index >= self.sashes.items.len) return null;
+        return sash_ui.pointerFor(.horizontal, self.sashState(index));
     }
 
     fn storeSizes(self: *ViewPaneContainer, sash: Sash, sizes: [2]usize) void {
@@ -815,10 +835,27 @@ pub const ViewPaneContainer = struct {
         }
         for (self.sashes.items, 0..) |divider, index| {
             const sash = divider.rect;
-            const active = self.sash_hovered == index or if (self.sash_dragging) |drag| drag.index == index else false;
+            const state = self.sashState(index);
+            const dragging = if (self.sash_dragging) |drag| drag.index == index else false;
+            if (state == .disabled and !dragging and self.sash_hovered == index) self.sash_hovered = null;
+            const active = dragging or (state != .disabled and self.sash_hovered == index);
+            var classes: [3]sash_css.Class = undefined;
+            const desired = sash_ui.classesFor(.horizontal, state, &classes);
+            const node = self.sash_nodes.items[index];
+            const current = node.classList();
+            var same = current.len == desired.len;
+            if (same) {
+                for (desired, current) |want, have| {
+                    if (@backingInt(want) != have) {
+                        same = false;
+                        break;
+                    }
+                }
+            }
+            if (!same) try node.setClasses(desired);
             const fallback = if (active) ui.Color{ .r = 0, .g = 127, .b = 212 } else ui.Color{ .r = 62, .g = 62, .b = 66 };
             const color = if (palette) |colors| colors.colorOr(if (active) "sash.hoverBorder" else "sideBarSectionHeader.border", fallback) else fallback;
-            try self.renderSash(index, self.sash_nodes.items[index], sash, color, background);
+            try self.renderSash(index, node, sash, color, background);
         }
     }
 

@@ -29,6 +29,7 @@ const ConfigurationService = @import("../../../services/configuration/browser/co
 const Part = @import("../../part.zig").Part;
 const editor_panes = @import("editorPanes.zig");
 const grid = @import("../../../../base/browser/ui/grid/grid.zig");
+const split_view = @import("../../../../base/browser/ui/splitview/splitview.zig");
 const editor_groups = @import("../../../services/editor/common/editorGroupsService.zig");
 const editor_mod = @import("../../../common/editor.zig");
 
@@ -893,7 +894,31 @@ pub fn EditorPart(comptime GroupView: type) type {
                 ui.Rect.fromFloats(split.first.rect.floatRight() - origin.floatX() - shared, rect.floatY() - origin.floatY(), 1 + shared, rect.floatH())
             else
                 ui.Rect.fromFloats(rect.floatX() - origin.floatX(), split.first.rect.floatBottom() - origin.floatY() - shared, rect.floatW(), 1 + shared);
-            try self.sashes.layout(self.allocator, parent, node, area, if (vertical) .vertical else .horizontal);
+            try self.sashes.layout(self.allocator, parent, node, area, if (vertical) .vertical else .horizontal, self.sashState(split, rect));
+        }
+
+        /// Enablement for a binary split boundary. The branch minima include
+        /// every leaf on that side, as the grid branch constraints do.
+        fn sashState(self: *const Self, split: anytype, rect: ui.Rect) split_view.SashState {
+            const horizontal = split.direction == .horizontal;
+            const gutter: usize = @intFromFloat(self.gap(split.direction, rect));
+            const available = (if (horizontal) rect.w.snap() else rect.h.snap()) -| gutter;
+            const leaf_minimum = if (horizontal) min_pane_width else min_pane_height;
+            const first_minimum = if (horizontal) split.first.minimumWidth(leaf_minimum, gutter) else split.first.minimumHeight(leaf_minimum, gutter);
+            const second_minimum = if (horizontal) split.second.minimumWidth(leaf_minimum, gutter) else split.second.minimumHeight(leaf_minimum, gutter);
+            if (available < first_minimum + second_minimum) return .disabled;
+            return split_view.sashState(.{
+                .{
+                    .size = if (horizontal) split.first.rect.w.snap() else split.first.rect.h.snap(),
+                    .minimum = first_minimum,
+                    .maximum = available -| second_minimum,
+                },
+                .{
+                    .size = if (horizontal) split.second.rect.w.snap() else split.second.rect.h.snap(),
+                    .minimum = second_minimum,
+                    .maximum = available -| first_minimum,
+                },
+            });
         }
 
         /// Groups in `GroupsOrder.GRID_APPEARANCE` order: depth-first over the
@@ -1253,6 +1278,79 @@ test "EditorPart: sash drag clamps the split ratio to the pane minimums" {
     // Dragging past the minimum clamps to the minimum pane width.
     part.resizeSash(part.root, 1, 2);
     try std.testing.expectEqual(@as(usize, min_pane_width), first.rect.w.snap());
+}
+
+test "EditorPart: sash enablement follows pane minimums and blocks disabled drags" {
+    const allocator = std.testing.allocator;
+    const service = try editor_groups.EditorGroupsService.init(allocator, .{});
+    defer service.deinit();
+
+    var window = try ui.Window.init(allocator, .{ .cols = 50, .rows = 10 });
+    defer window.deinit();
+    const doc = window.document();
+    const root = try doc.createElement(.div);
+    try root.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 0 },
+        .width = .{ .cells = 50 },
+        .height = .{ .cells = 10 },
+    });
+    doc.setRoot(root);
+
+    const part = try TestPart.init(allocator, service);
+    defer part.deinit();
+    const first = part.group_views.items[0];
+    _ = try part.splitGroup(first, .horizontal, false);
+    part.setCellBorders(true);
+    part.grid_element = root;
+    part.base.bounds = ui.Rect.fromFloats(0, 0, 50, 10);
+    part.layout(ui.Rect.fromFloats(0, 0, 50, 10));
+    const split = &part.root.kind.split;
+
+    // First pane at its minimum: only growing it remains possible.
+    split.ratio = @as(f64, @floatFromInt(min_pane_width)) / 50.0;
+    part.layout(ui.Rect.fromFloats(0, 0, 50, 10));
+    try std.testing.expectEqual(split_view.SashState.at_minimum, part.sashes.boundaryState(part.root).?);
+    const boundary = first.rect.right().snap();
+    var move: ui.MouseEvent = .{ .kind = .move, .x = boundary - 1, .y = 2 };
+    _ = try window.dispatchMouseAt(&move);
+    try std.testing.expectEqual(ui.Pointer.e_resize, part.sashes.pointer().?);
+
+    var down: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = boundary - 1, .y = 2 };
+    _ = try window.dispatchMouseAt(&down);
+    try std.testing.expect(part.sashes.capture != null);
+    try std.testing.expectEqual(part.root, part.active_sash.?);
+    var blocked: ui.MouseEvent = .{ .kind = .move, .button = .left, .x = 0, .y = 2 };
+    _ = try window.dispatchMouseAt(&blocked);
+    try std.testing.expectEqual(@as(usize, min_pane_width), first.rect.w.snap());
+    try std.testing.expectEqual(split_view.SashState.at_minimum, part.sashes.boundaryState(part.root).?);
+    var grow: ui.MouseEvent = .{ .kind = .move, .button = .left, .x = 30, .y = 2 };
+    _ = try window.dispatchMouseAt(&grow);
+    try std.testing.expectEqual(@as(usize, 30), first.rect.w.snap());
+    try std.testing.expectEqual(split_view.SashState.enabled, part.sashes.boundaryState(part.root).?);
+    var up: ui.MouseEvent = .{ .kind = .up, .button = .left, .x = 30, .y = 2 };
+    _ = try window.dispatchMouseAt(&up);
+    try std.testing.expect(part.sashes.capture == null);
+    try std.testing.expectEqual(split_view.SashState.enabled, part.sashes.boundaryState(part.root).?);
+
+    // Second pane at its minimum: only shrinking the first remains possible.
+    split.ratio = 37.0 / 50.0;
+    part.layout(ui.Rect.fromFloats(0, 0, 50, 10));
+    try std.testing.expectEqual(split_view.SashState.at_maximum, part.sashes.boundaryState(part.root).?);
+    move = .{ .kind = .move, .x = first.rect.right().snap() - 1, .y = 2 };
+    _ = try window.dispatchMouseAt(&move);
+    try std.testing.expectEqual(ui.Pointer.w_resize, part.sashes.pointer().?);
+
+    // Both panes at their minimums: the boundary is disabled and cannot capture.
+    split.ratio = 0.5;
+    part.layout(ui.Rect.fromFloats(0, 0, 2 * min_pane_width, 10));
+    try std.testing.expectEqual(split_view.SashState.disabled, part.sashes.boundaryState(part.root).?);
+    down = .{ .kind = .down, .button = .left, .x = min_pane_width - 1, .y = 2 };
+    _ = try window.dispatchMouseAt(&down);
+    try std.testing.expect(part.sashes.capture == null);
+    try std.testing.expect(part.active_sash == null);
+    try std.testing.expectEqual(split_view.SashState.disabled, part.sashes.boundaryState(part.root).?);
 }
 
 test "EditorPart: a focused group becomes the active group" {

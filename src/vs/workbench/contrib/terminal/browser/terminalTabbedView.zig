@@ -11,13 +11,14 @@ const ThemeColors = @import("../../../browser/themeColors.zig").ThemeColors;
 const panel_part = @import("../../../browser/parts/panel/panelPart.zig");
 const TerminalService = @import("./terminalService.zig").TerminalService;
 const Config = @import("../common/terminalConfiguration.zig").Config;
-const sash_css = @import("../../../../base/browser/ui/sash/sash_css.zig");
+const sash_ui = @import("../../../../base/browser/ui/sash/sash.zig");
+const split_view = @import("../../../../base/browser/ui/splitview/splitview.zig");
 const tabs = @import("./terminalTabsList.zig");
 const terminal_view = @import("./terminalRenderer.zig");
 const list_service = @import("../../../../platform/list/browser/listService.zig");
 
 pub const TerminalTabbedView = struct {
-    const Capture = @import("../../../../base/browser/ui/sash/sash.zig").MouseEventFactory;
+    const Capture = sash_ui.MouseEventFactory;
     capture: ?Capture = null,
     host: ?MouseHost = null,
     service: ?*TerminalService = null,
@@ -137,6 +138,36 @@ pub const TerminalTabbedView = struct {
         return result;
     }
 
+    fn tabSashState(l: Layout, config: Config) sash_ui.SashState {
+        const tab_width = l.tabs.w.snap();
+        const terminal_width = l.terminal.w.snap();
+        const total = tab_width + terminal_width;
+        const tab_size: split_view.ViewSize = .{
+            .size = tab_width,
+            .minimum = tabs.narrow_view_width,
+            .maximum = @min(tabs.maximum_width, total -| tabs.narrow_view_width),
+        };
+        const terminal_size: split_view.ViewSize = .{
+            .size = terminal_width,
+            .minimum = tabs.narrow_view_width,
+            .maximum = total -| tabs.narrow_view_width,
+        };
+        return split_view.sashState(if (config.tabs_location == .left) .{ tab_size, terminal_size } else .{ terminal_size, tab_size });
+    }
+
+    fn paneSashState(service: *const TerminalService, l: Layout, index: usize) sash_ui.SashState {
+        if (index == 0 or index >= service.count() or service.group.groupRange(index).first == index) return .disabled;
+        const left = service.group.paneRect(l.terminal, index - 1);
+        const right = service.group.paneRect(l.terminal, index);
+        const left_width = left.w.snap();
+        const right_width = right.w.snap();
+        const total = left_width + right_width;
+        return split_view.sashState(.{
+            .{ .size = left_width, .minimum = 2, .maximum = total -| 2 },
+            .{ .size = right_width, .minimum = 2, .maximum = total -| 2 },
+        });
+    }
+
     /// Only PTY mouse reporting, terminal resize and OSC pointer output
     /// depend on the native window. Commands use the terminal contribution.
     pub const MouseHost = struct {
@@ -244,15 +275,16 @@ pub const TerminalTabbedView = struct {
     fn handleTarget(self: *TerminalTabbedView, service: *TerminalService, rect: ui.Rect, hit: Hit, event: *const ui.MouseEvent, now_ms: i64, host: MouseHost) ?bool {
         const config = Config.load(service.options.configuration);
         const left_press = event.kind == .down and event.button == .left;
-        const geometry = self.layoutForService(rect, service);
+        var geometry = self.layoutForService(rect, service);
         const list = &self.tab_list;
         if (list.dragging_pane_sash) |index| {
             if (event.kind == .up or service.at(index) == null) list.dragging_pane_sash = null;
             if (event.kind == .move and service.at(index) != null) {
                 service.group.resizePaneBoundary(geometry.terminal, index, event.x);
                 host.sync_size(host.context);
+                geometry = self.layoutForService(rect, service);
             }
-            host.pointer.* = sash_css.pointer(.vertical);
+            host.pointer.* = sash_ui.pointerFor(.vertical, paneSashState(service, geometry, index));
             return true;
         }
         if (list.dragging_sash) {
@@ -267,8 +299,9 @@ pub const TerminalTabbedView = struct {
                     ui.cell.snap(rect.floatX() + rect.floatW()) -| event.x -| 1;
                 list.resize(width);
                 host.sync_size(host.context);
+                geometry = self.layoutForService(rect, service);
             }
-            host.pointer.* = sash_css.pointer(.vertical);
+            host.pointer.* = sash_ui.pointerFor(.vertical, tabSashState(geometry, config));
             return true;
         }
         if (list.dragged_instance) |id| {
@@ -346,7 +379,9 @@ pub const TerminalTabbedView = struct {
                 return true;
             },
             .sash => {
-                host.pointer.* = sash_css.pointer(.vertical);
+                const state = tabSashState(geometry, config);
+                if (state == .disabled) return null;
+                host.pointer.* = sash_ui.pointerFor(.vertical, state);
                 if (event.kind == .down and event.button == .right) host.actions.showMenu(.tab_list, host.menus, .mouse(event)) catch {};
                 if (left_press) {
                     const now = now_ms;
@@ -364,7 +399,9 @@ pub const TerminalTabbedView = struct {
                 return true;
             },
             .pane_sash => |index| {
-                host.pointer.* = sash_css.pointer(.vertical);
+                const state = paneSashState(service, geometry, index);
+                if (state == .disabled) return null;
+                host.pointer.* = sash_ui.pointerFor(.vertical, state);
                 if (left_press) list.dragging_pane_sash = index;
                 return true;
             },
@@ -522,6 +559,7 @@ pub const TerminalTabbedView = struct {
         const width = rect.w.snap();
         const height = rect.h.snap();
         if (width == 0 or height == 0) return;
+        const config = Config.load(service.options.configuration);
         const chrome_toolbar = toolbar(rect, title_end, title_right, toolbarItems(service, l));
         const active_title = if (service.active()) |instance| instance.displayTitle() else null;
         const signature = self.chromeSignature(service, rect, l, chrome_toolbar, active_title, palette);
@@ -539,7 +577,7 @@ pub const TerminalTabbedView = struct {
                 const tabs_width = l.tabs.w.snap();
                 const tabs_height = l.tabs.h.snap();
                 try tabs.renderDom(doc, root, service, &self.tab_list, tabs_left, tabs_top, tabs_width, tabs_height, palette);
-                try appendDivider(doc, root, sash -| origin_x, tabs_top, tabs_height, panel_bg, palette, null);
+                try appendDivider(doc, root, sash -| origin_x, tabs_top, tabs_height, panel_bg, palette, null, tabSashState(l, config));
             }
             if (chrome_toolbar) |t| {
                 try appendToolbarDom(doc, root, t, active_title, rect, palette);
@@ -551,7 +589,7 @@ pub const TerminalTabbedView = struct {
                     const previous = service.group.paneRect(l.terminal, index - 1);
                     if (pane.floatX() <= previous.floatX() + previous.floatW()) continue;
                     const divider_x = pane.x.snap() - 1;
-                    try appendDivider(doc, root, divider_x -| origin_x, pane.y.snap() -| origin_y, pane.h.snap(), terminal_bg, palette, index);
+                    try appendDivider(doc, root, divider_x -| origin_x, pane.y.snap() -| origin_y, pane.h.snap(), terminal_bg, palette, index, paneSashState(service, l, index));
                 }
             }
             self.dom_signature = signature;
@@ -796,7 +834,7 @@ pub const contains = @import("../../../../base/browser/ui/geometry.zig").contain
 
 /// Vertical split divider as DOM: a one-cell column with the panel/terminal
 /// background and one `│` glyph per row, matching the former per-cell paint.
-fn appendDivider(doc: *ui.Document, parent: *ui.Node, left: usize, top: usize, height: usize, background: ui.Color, palette: ?*const ThemeColors, index: ?usize) !void {
+fn appendDivider(doc: *ui.Document, parent: *ui.Node, left: usize, top: usize, height: usize, background: ui.Color, palette: ?*const ThemeColors, index: ?usize, state: sash_ui.SashState) !void {
     if (height == 0) return;
     const foreground = tabs.color(palette, "terminal.border", .{ 69, 69, 69 });
     const column = try doc.createElement(.div);
@@ -805,7 +843,8 @@ fn appendDivider(doc: *ui.Document, parent: *ui.Node, left: usize, top: usize, h
     var buf: [32]u8 = undefined;
     if (index) |i| try column.setAttribute("data-index", try std.fmt.bufPrint(&buf, "{d}", .{i}));
     try column.setStyle(.{
-        .pointer = .ew_resize,
+        .pointer = sash_ui.pointerFor(.vertical, state),
+        .pointer_events = if (state == .disabled) .none else null,
         .position = .absolute,
         .left = .{ .cells = @floatFromInt(left) },
         .top = .{ .cells = @floatFromInt(top) },

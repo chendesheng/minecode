@@ -3,6 +3,25 @@
 // with an optional snapping view on either side of the sash.
 
 const std = @import("std");
+const sash = @import("../sash/sash.zig");
+
+pub const SashState = sash.SashState;
+
+/// Port of the two-view case of `SplitView.updateSashEnablement`.
+pub fn sashState(views: [2]ViewSize) SashState {
+    const before = views[0];
+    const after = views[1];
+    const collapses_before = before.size > before.minimum;
+    const expands_before = before.maximum > before.size;
+    const collapses_after = after.size > after.minimum;
+    const expands_after = after.maximum > after.size;
+    const at_min = !(collapses_before and expands_after);
+    const at_max = !(expands_before and collapses_after);
+    if (at_min and at_max) return .disabled;
+    if (at_min) return .at_minimum;
+    if (at_max) return .at_maximum;
+    return .enabled;
+}
 
 pub const ViewSize = struct {
     size: usize,

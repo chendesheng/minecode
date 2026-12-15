@@ -13,6 +13,9 @@ pub const Class = enum(u16) {
     horizontal = base + 2,
     vertical_minimum = base + 3,
     vertical_maximum = base + 4,
+    horizontal_minimum = base + 5,
+    horizontal_maximum = base + 6,
+    disabled = base + 7,
 };
 
 const styles = [_]ui.Style{
@@ -24,6 +27,9 @@ const styles = [_]ui.Style{
     .{ .pointer = .ns_resize, .left = .{ .cells = 0 }, .width = .{ .percent = 100 }, .height = .{ .cells = 1 } },
     .{ .pointer = .e_resize },
     .{ .pointer = .w_resize },
+    .{ .pointer = .s_resize },
+    .{ .pointer = .n_resize },
+    .{ .pointer = .default, .pointer_events = .none },
 };
 
 pub const sheet = ui.css.Sheet{ .base = base, .styles = &styles };

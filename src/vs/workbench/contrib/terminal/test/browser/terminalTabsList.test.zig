@@ -25,6 +25,44 @@ test "terminal tabs live beside the terminal and hide for a single instance by d
     try std.testing.expectEqual(@as(?usize, 19), left.sash_x);
 }
 
+test "terminal tab sash state selects its pointer cursor" {
+    const allocator = std.testing.allocator;
+    var ui_window = try ui.Window.init(allocator, .{ .cols = 80, .rows = 20 });
+    defer ui_window.deinit();
+    const parent = try ui_window.document().createElement(.div);
+    ui_window.document().setRoot(parent);
+    const service = try TerminalService.init(allocator, std.testing.io, .{ .launch = launchFakeTerminal });
+    defer service.deinit();
+    _ = try service.create();
+    _ = try service.create();
+    var view: TerminalTabbedView = .{};
+    defer view.deinit(allocator);
+    const rect: ui.Rect = ui.Rect.fromFloats(3, 8, 70, 9);
+    const Divider = struct {
+        fn find(root: *ui.Node) ?*ui.Node {
+            var child = root.firstChild();
+            while (child) |node| : (child = node.nextSibling()) {
+                if (node.isElement() and std.mem.eql(u8, node.getAttribute("data-terminal") orelse "", "sash")) return node;
+            }
+            return null;
+        }
+    };
+
+    try view.render(parent, service, rect, 10, 73, null);
+    const divider = Divider.find(view.body.element.?) orelse return error.MissingSash;
+    try std.testing.expectEqual(ui.Pointer.ew_resize, divider.style().pointer.?);
+
+    view.tab_list.width = tabs_mod.narrow_view_width;
+    try view.render(parent, service, rect, 10, 73, null);
+    const narrow = Divider.find(view.body.element.?) orelse return error.MissingSash;
+    try std.testing.expectEqual(ui.Pointer.w_resize, narrow.style().pointer.?);
+
+    view.tab_list.width = tabs_mod.maximum_width;
+    try view.render(parent, service, rect, 10, 73, null);
+    const wide = Divider.find(view.body.element.?) orelse return error.MissingSash;
+    try std.testing.expectEqual(ui.Pointer.e_resize, wide.style().pointer.?);
+}
+
 test "terminal tabs register their list focus with IListService" {
     var lists = list_service.ListService.init(std.testing.allocator);
     defer lists.deinit();

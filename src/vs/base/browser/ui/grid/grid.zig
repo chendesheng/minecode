@@ -135,6 +135,18 @@ pub fn Node(comptime T: type) type {
             };
         }
 
+        /// Same branch constraint as minimumWidth along the vertical axis.
+        pub fn minimumHeight(self: *const Self, leaf_height: usize, gutter: usize) usize {
+            return switch (self.kind) {
+                .leaf => leaf_height,
+                .split => |split| blk: {
+                    const first = split.first.minimumHeight(leaf_height, gutter);
+                    const second = split.second.minimumHeight(leaf_height, gutter);
+                    break :blk if (split.direction == .vertical) first + gutter + second else @max(first, second);
+                },
+            };
+        }
+
         /// Distribute each binary SplitView and recurse into its child branches.
         /// This is the terminal grid subset of GridView.distributeViewSizes(true).
         pub fn distributeViewSizes(self: *Self) void {
