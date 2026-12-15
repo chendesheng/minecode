@@ -250,17 +250,41 @@ test "quickinput: selected items do not carry over to the next set of items" {
     try std.testing.expectEqual(@as(usize, 0), picker.checked_ids.items.len);
 }
 
-test "quickinput: itemActivation none leaves no active item after setting items" {
+test "quickinput: itemActivation none triggers the active listener with an empty payload #207832" {
+    const ActiveProbe = struct {
+        picker: *QuickPick,
+        events: usize = 0,
+        empty_payloads: usize = 0,
+        nonempty_payloads: usize = 0,
+
+        fn changed(context: *anyopaque) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.events += 1;
+            if (self.picker.activeItem() == null) {
+                self.empty_payloads += 1;
+            } else {
+                self.nonempty_payloads += 1;
+            }
+        }
+    };
     var picker = try QuickPick.init(std.testing.allocator, std.testing.io);
     defer picker.deinit();
     const values = items();
     try picker.setItems(&values);
     try std.testing.expectEqualStrings("a", picker.activeItem().?.id);
+    // Upstream `onDidChangeActive(items)` supplies an empty array here. This
+    // model's listener has no argument, so sample `activeItem()` when called.
+    var state: ActiveProbe = .{ .picker = &picker };
+    picker.on_active_context = &state;
+    picker.on_active = ActiveProbe.changed;
     picker.item_activation = .none;
     try picker.setItems(&values);
     try std.testing.expect(picker.activeItem() == null);
     try std.testing.expect(picker.active_index == null);
     try std.testing.expectEqual(quick_input.ItemActivation.first, picker.item_activation);
+    try std.testing.expectEqual(@as(usize, 1), state.events);
+    try std.testing.expectEqual(@as(usize, 1), state.empty_payloads);
+    try std.testing.expectEqual(@as(usize, 0), state.nonempty_payloads);
 }
 
 test "quickinput: isKeyModified returns false when no modifiers are pressed" {
@@ -332,10 +356,11 @@ test "quickinput: keepScrollPosition works with items" {
 }
 
 test "quickinput: filtered action headers focus the first visible command" {
-    // Adapted from upstream's click/next/previous cases. The model exercises
-    // NextSeparator and PreviousSeparator; separator-header clicks and their
-    // DOM action buttons are not ported.
-    for ([_]bool{ true, false }) |next| {
+    // Adapted from upstream's click/next/previous cases. Browser clicks target
+    // `.quick-input-list-separator-as-item` and reach the list's selection
+    // handler; the portable model exposes that transition as `clickSeparator`.
+    const Action = enum { next, previous, click };
+    for ([_]Action{ .next, .previous, .click }) |action| {
         var state: PickProbe = .{};
         const service = try QuickInputService.init(std.testing.allocator, std.testing.io, .{
             .context = &state,
@@ -353,7 +378,11 @@ test "quickinput: filtered action headers focus the first visible command" {
         try service.showPick(&entries, .{}, PickProbe.accept, &state);
         try service.picker.setValue("hit");
         service.picker.setActiveIndex(itemIndexByLabel(&service.picker, "hit two").?);
-        if (next) service.picker.focusNextSeparator() else service.picker.focusPreviousSeparator();
+        switch (action) {
+            .next => service.picker.focusNextSeparator(),
+            .previous => service.picker.focusPreviousSeparator(),
+            .click => service.picker.clickSeparator(separatorIndexByLabel(&service.picker, "Commands").?),
+        }
         try std.testing.expectEqualStrings("hit one", service.picker.activeItem().?.label);
         service.picker.accept();
         try std.testing.expectEqualStrings("hit one", state.accepted);

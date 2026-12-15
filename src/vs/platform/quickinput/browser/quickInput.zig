@@ -373,6 +373,25 @@ pub const QuickPick = struct {
         self.focusSection(false);
     }
 
+    /// Portable equivalent of clicking an action-bearing separator header.
+    /// Browser clicks target `.quick-input-list-separator-as-item` and reach
+    /// `QuickInputList`'s tree selection handler, which focuses the first
+    /// visible item after that separator. The DOM selector and mouse dispatch
+    /// remain browser-only.
+    pub fn clickSeparator(self: *QuickPick, index: usize) void {
+        if (index >= self.items.items.len) return;
+        switch (self.items.items[index]) {
+            .item => return,
+            .separator => |separator| if (separator.buttons.len == 0) return,
+        }
+        for (self.items.items[index + 1 ..], 0..) |entry, offset| {
+            if (entry == .item) {
+                self.setActiveIndex(index + 1 + offset);
+                return;
+            }
+        }
+    }
+
     pub fn accept(self: *QuickPick) void {
         if (!self.enabled) return;
         self.selected_index = self.active_index;
