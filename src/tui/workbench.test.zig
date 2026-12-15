@@ -10979,6 +10979,59 @@ test "Workbench: list selection and capability context keys follow the focused l
     try std.testing.expect(keys.getContextKeyValue("listHasSelectionOrFocus").boolean);
 }
 
+test "Workbench: multiSelectModifier configuration updates registered list mouse toggles" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const first = try seedFile(allocator, io, &tmp, "list-modifier-a.txt", "alpha");
+    defer allocator.free(first);
+    const second = try seedFile(allocator, io, &tmp, "list-modifier-b.txt", "beta");
+    defer allocator.free(second);
+    const third = try seedFile(allocator, io, &tmp, "list-modifier-c.txt", "gamma");
+    defer allocator.free(third);
+    const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer allocator.free(root);
+    const settings_path = try std.fmt.allocPrint(allocator, "{s}/settings.json", .{root});
+    defer allocator.free(settings_path);
+    const window = try TestWindow.init(allocator, io, &.{first}, 80, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.setUserSettingsPaths(&.{settings_path});
+    wb.ensureConfigurationReady();
+    try wb.initSidebar(root);
+    pumpSidebarForTests(wb);
+    wb.focusSidebar();
+    const explorer = wb.sidebar.?;
+    const list = &explorer.tree.tree.view.widget;
+    try std.testing.expect(list.count() >= 3);
+    try std.testing.expect(list.multiple_selection_controller != null);
+    try std.testing.expect(!wb.lists.multiple_selection_controller.use_alt_as_multiple_selection_modifier);
+
+    list.view.setScrollTop(0);
+    list.prepareRender(ui.Rect.fromFloats(0, 0, 40, 10));
+    list.selectOnly(0);
+    var alt_click = ui.MouseEvent{ .kind = .down, .x = 1, .y = 1, .button = .left, .mods = .{ .alt = true } };
+    try std.testing.expect(list.handleMouse(&alt_click));
+    try std.testing.expectEqualSlices(usize, &.{1}, list.getSelection());
+
+    try wb.setUserConfigurationValue("workbench.list.multiSelectModifier", .{ .string = "alt" });
+    try std.testing.expect(wb.lists.multiple_selection_controller.use_alt_as_multiple_selection_modifier);
+    alt_click.y = 2;
+    try std.testing.expect(list.handleMouse(&alt_click));
+    try std.testing.expectEqualSlices(usize, &.{ 1, 2 }, list.getSelection());
+
+    var ctrl_click = ui.MouseEvent{ .kind = .down, .x = 1, .y = 0, .button = .left, .mods = .{ .ctrl = true } };
+    try std.testing.expect(list.handleMouse(&ctrl_click));
+    try std.testing.expectEqualSlices(usize, &.{0}, list.getSelection());
+
+    try wb.setUserConfigurationValue("workbench.list.multiSelectModifier", .{ .string = "ctrlCmd" });
+    try std.testing.expect(!wb.lists.multiple_selection_controller.use_alt_as_multiple_selection_modifier);
+    ctrl_click.y = 2;
+    try std.testing.expect(list.handleMouse(&ctrl_click));
+    try std.testing.expectEqualSlices(usize, &.{ 0, 2 }, list.getSelection());
+}
+
 test "Workbench: listScrollAtBoundary follows the focused list scroll position" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

@@ -4,11 +4,16 @@
 const std = @import("std");
 const ui = @import("ui");
 const Emitter = @import("../../../base/common/event.zig").Emitter;
+const SignalSubscription = @import("../../../base/common/event.zig").SignalSubscription;
 const list_mod = @import("../../../base/browser/ui/list/list.zig");
+const list_widget_mod = @import("../../../base/browser/ui/list/listWidget.zig");
 const list_paging = @import("../../../base/browser/ui/list/listPaging.zig");
 const table_mod = @import("../../../base/browser/ui/table/tableWidget.zig");
 const contextkey = @import("../../contextkey/common/contextkey.zig");
+const configuration = @import("../../configuration/common/configuration.zig");
 const instantiation = @import("../../instantiation/common/instantiation.zig");
+
+pub const multiple_select_modifier_setting_key = "workbench.list.multiSelectModifier";
 
 pub const ListScrollBoundary = enum { none, top, bottom, both };
 
@@ -125,6 +130,11 @@ pub const WorkbenchListWidget = struct {
     context: *anyopaque,
     focus: *ListFocus,
     run: *const fn (*anyopaque, Navigation) anyerror!void,
+    /// The low-level list whose mouse selection follows the shared
+    /// configuration-driven `MultipleSelectionController`. Upstream every
+    /// `WorkbenchList` wrapper owns its controller; terminal list owners that
+    /// expose their underlying `ListWidget` receive the service-owned one.
+    list_widget: ?*list_widget_mod.ListWidget = null,
     /// Optional type-navigation support. The terminal host owns the `/` input,
     /// matching and input row; the focused widget supplies its visible rows.
     type_navigation: ?ListTypeNavigation = null,
@@ -146,6 +156,33 @@ pub const WorkbenchListWidget = struct {
     /// Scroll boundary computed from the widget's current viewport/content.
     scroll_boundary: ?*const fn (context: *anyopaque) ListScrollBoundary = null,
     tree_element_state: ?*const fn (context: *anyopaque) ?TreeElementState = null,
+};
+
+/// Port of `listService.ts` `MultipleSelectionController` behavior. Upstream
+/// creates one per `WorkbenchList` and listens to configuration there. The
+/// terminal list owners register directly with `ListService`, so the service
+/// owns one controller bound at workbench startup; every registered
+/// `list_widget` keeps a pointer to it and observes configuration changes.
+pub const MultipleSelectionController = struct {
+    use_alt_as_multiple_selection_modifier: bool = false,
+
+    pub fn interface(self: *MultipleSelectionController) list_widget_mod.IMultipleSelectionController {
+        return .{
+            .context = self,
+            .is_selection_single_change_event = isSelectionSingleChangeEvent,
+            .is_selection_range_change_event = isSelectionRangeChangeEvent,
+        };
+    }
+
+    fn isSelectionSingleChangeEvent(context: *anyopaque, event: *const ui.MouseEvent) bool {
+        const self: *MultipleSelectionController = @ptrCast(@alignCast(context));
+        if (self.use_alt_as_multiple_selection_modifier) return event.mods.alt;
+        return event.mods.ctrl;
+    }
+
+    fn isSelectionRangeChangeEvent(_: *anyopaque, event: *const ui.MouseEvent) bool {
+        return event.mods.shift;
+    }
 };
 
 /// The visible-row access a list exposes to the terminal's type-navigation
@@ -185,6 +222,9 @@ pub const ListService = struct {
     allocator: std.mem.Allocator,
     lists: std.ArrayList(*Registration) = .empty,
     last_focused_widget: ?*Registration = null,
+    multiple_selection_controller: MultipleSelectionController = .{},
+    configuration: ?configuration.IConfigurationService = null,
+    configuration_listener: ?SignalSubscription = null,
     on_did_change_focus: Emitter(void),
     on_did_change_selection: Emitter(void),
     on_did_change_scroll: Emitter(void),
@@ -229,6 +269,9 @@ pub const ListService = struct {
     }
 
     pub fn deinit(self: *ListService) void {
+        if (self.configuration_listener) |listener| listener.dispose();
+        self.configuration_listener = null;
+        self.configuration = null;
         while (self.lists.items.len != 0) self.unregister(self.lists.items[self.lists.items.len - 1]);
         self.lists.deinit(self.allocator);
         self.on_did_change_focus.deinit();
@@ -238,6 +281,41 @@ pub const ListService = struct {
 
     pub fn interface(self: *ListService) IListService {
         return .{ .context = self, .last_focused_list = lastFocusedListContext };
+    }
+
+    /// Upstream `toWorkbenchListOptions`/`WorkbenchList` subscribe to
+    /// `workbench.list.multiSelectModifier` individually. The terminal
+    /// workbench binds its stable configuration-service interface once at
+    /// startup; all registered list widgets share this controller.
+    pub fn bindConfiguration(self: *ListService, configuration_service: configuration.IConfigurationService) !void {
+        if (self.configuration_listener) |listener| listener.dispose();
+        self.configuration_listener = null;
+        self.configuration = configuration_service;
+        self.refreshMultipleSelectionModifier();
+        if (configuration_service.on_did_change_configuration) |changes| {
+            self.configuration_listener = try changes.listenDisposable(self, onConfigurationChanged);
+        }
+    }
+
+    pub fn multipleSelectionController(self: *ListService) list_widget_mod.IMultipleSelectionController {
+        return self.multiple_selection_controller.interface();
+    }
+
+    fn onConfigurationChanged(change: configuration.Change, self: *ListService) !void {
+        if (self.configuration == null) return;
+        if (change.keys.len == 0 or configuration.affectsConfiguration(change, multiple_select_modifier_setting_key)) {
+            self.refreshMultipleSelectionModifier();
+        }
+    }
+
+    fn refreshMultipleSelectionModifier(self: *ListService) void {
+        const configuration_service = self.configuration orelse {
+            self.multiple_selection_controller.use_alt_as_multiple_selection_modifier = false;
+            return;
+        };
+        const modifier = configuration_service.getString(multiple_select_modifier_setting_key);
+        self.multiple_selection_controller.use_alt_as_multiple_selection_modifier =
+            if (modifier) |value| std.mem.eql(u8, value, "alt") else false;
     }
 
     fn lastFocusedListContext(context: *anyopaque) ?WorkbenchListWidget {
@@ -330,6 +408,11 @@ pub const ListService = struct {
         errdefer widget.focus.on_did_dispose.unlisten(entry.dispose_listener);
         try self.lists.append(self.allocator, entry);
         if (widget.focus.focused) self.last_focused_widget = entry;
+        if (widget.list_widget) |list_widget| {
+            if (list_widget.multiple_selection_controller == null) {
+                list_widget.multiple_selection_controller = self.multipleSelectionController();
+            }
+        }
     }
 
     fn unregister(self: *ListService, entry: *Registration) void {
@@ -347,11 +430,12 @@ pub const ListService = struct {
 
 /// Portable slice of `WorkbenchTable<TRow>`.
 ///
-/// The workbench-owned context key service, configuration listeners,
+/// The workbench-owned context key service, remaining configuration options,
 /// resource navigator/open events, scoped styles and instantiation-service
 /// option normalization are not part of the current portable list service.
-/// What is kept is the table owner wrapping a `Table`, list-focus tracking,
-/// ListService registration, scroll/selection notifications and the
+/// Registration supplies the shared `workbench.list.multiSelectModifier`
+/// controller. What is kept is the table owner wrapping a `Table`, list-focus
+/// tracking, ListService registration, scroll/selection notifications and the
 /// `multipleSelectionSupport` option update.
 pub const WorkbenchTableOptions = struct {
     table: table_mod.Options = .{},
@@ -439,6 +523,7 @@ pub const WorkbenchTable = struct {
             .context = self,
             .focus = &self.focus,
             .run = runNavigation,
+            .list_widget = &self.table.list,
             .selection_count = selectionCount,
             .multiple_selection_support = self.multiple_selection_support,
             .selection_navigation = self.selection_navigation,
@@ -479,12 +564,14 @@ pub const WorkbenchTable = struct {
 
 /// Portable slice of `WorkbenchPagedList<T>`.
 ///
-/// The workbench-owned scoped context key service, configuration listeners,
-/// resource navigator/open events, scoped styles and instantiation-service
-/// option normalization are not part of the current portable list service.
-/// What is kept is the workbench owner wrapping a `PagedList`, list-focus
-/// tracking, ListService registration, scroll/selection notifications and the
-/// `selectionNavigation` / `multipleSelectionSupport` options.
+/// The workbench-owned scoped context key service, remaining configuration
+/// options, resource navigator/open events, scoped styles and
+/// instantiation-service option normalization are not part of the current
+/// portable list service. Registration supplies the shared
+/// `workbench.list.multiSelectModifier` controller. What is kept is the
+/// workbench owner wrapping a `PagedList`, list-focus tracking, ListService
+/// registration, scroll/selection notifications and the `selectionNavigation`
+/// / `multipleSelectionSupport` options.
 pub const WorkbenchPagedListOptions = struct {
     paged: list_paging.Options = .{},
     selection_navigation: bool = false,
@@ -580,6 +667,7 @@ pub fn WorkbenchPagedList(comptime T: type) type {
                 .context = self,
                 .focus = &self.focus,
                 .run = runNavigation,
+                .list_widget = self.paged.widget(),
                 .selection_count = selectionCount,
                 .multiple_selection_support = self.multiple_selection_support,
                 .selection_navigation = self.selection_navigation,

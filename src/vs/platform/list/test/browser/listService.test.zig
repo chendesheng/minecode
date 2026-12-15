@@ -4,8 +4,12 @@ const ui = @import("ui");
 const mod = @import("../../browser/listService.zig");
 const contextkey = @import("../../../contextkey/common/contextkey.zig");
 const list_mod = @import("../../../../base/browser/ui/list/list.zig");
+const list_widget_mod = @import("../../../../base/browser/ui/list/listWidget.zig");
 const list_paging = @import("../../../../base/browser/ui/list/listPaging.zig");
 const table_mod = @import("../../../../base/browser/ui/table/tableWidget.zig");
+const configuration = @import("../../../configuration/common/configuration.zig");
+const configuration_service_mod = @import("../../../configuration/common/configurationService.zig");
+const configuration_registry = @import("../../../configuration/common/configurationRegistry.zig");
 
 const NoopList = struct {
     selected: bool = false,
@@ -85,6 +89,87 @@ test "ListService notifies focus changes for registered list focus handles" {
     first.setFocused(false);
     try std.testing.expectEqual(@as(usize, 2), changes);
     try std.testing.expect(service.lastFocusedList().?.focus == &first);
+}
+
+test "ListService binds multiSelectModifier and updates registered ListWidget controllers" {
+    const allocator = std.testing.allocator;
+    const registry = try configuration_registry.ConfigurationRegistry.init(allocator);
+    defer registry.deinit();
+    try registry.registerConfiguration("_listServiceTest", &.{
+        .{
+            .key = mod.multiple_select_modifier_setting_key,
+            .default = .{ .string = "ctrlCmd" },
+        },
+    });
+    const config = try configuration_service_mod.ConfigurationService.init(allocator, registry);
+    defer config.deinit();
+    try config.initialize();
+    var config_api = config.interface();
+    config_api.on_did_change_configuration = &config.onDidChange;
+
+    var service = mod.ListService.init(allocator);
+    defer service.deinit();
+    try service.bindConfiguration(config_api);
+
+    var widget = list_widget_mod.ListWidget.init(allocator, .{
+        .context = @ptrCast(&workbench_paged_delegate_context),
+        .get_height = workbenchPagedHeight,
+        .get_template_id = workbenchPagedTemplateId,
+    });
+    defer widget.deinit();
+    var focus = mod.ListFocus.init(allocator);
+    defer focus.deinit();
+    try service.register(.{
+        .context = &widget,
+        .focus = &focus,
+        .run = NoopList.run,
+        .list_widget = &widget,
+    });
+    var controller = widget.multiple_selection_controller orelse return error.MissingMultipleSelectionController;
+    try std.testing.expect(controller.context == @as(*anyopaque, @ptrCast(&service.multiple_selection_controller)));
+
+    var alt_event = ui.MouseEvent{ .mods = .{ .alt = true } };
+    var ctrl_event = ui.MouseEvent{ .mods = .{ .ctrl = true } };
+    try std.testing.expect(!controller.is_selection_single_change_event(controller.context, &alt_event));
+    try std.testing.expect(controller.is_selection_single_change_event(controller.context, &ctrl_event));
+
+    try config.updateValue(mod.multiple_select_modifier_setting_key, .{ .string = "alt" }, .USER);
+    try std.testing.expect(controller.is_selection_single_change_event(controller.context, &alt_event));
+    try std.testing.expect(!controller.is_selection_single_change_event(controller.context, &ctrl_event));
+
+    try config.updateValue(mod.multiple_select_modifier_setting_key, .{ .string = "ctrlCmd" }, .USER);
+    try std.testing.expect(!controller.is_selection_single_change_event(controller.context, &alt_event));
+    try std.testing.expect(controller.is_selection_single_change_event(controller.context, &ctrl_event));
+}
+
+test "ListService re-reads multiSelectModifier after a configuration reset" {
+    const allocator = std.testing.allocator;
+    const registry = try configuration_registry.ConfigurationRegistry.init(allocator);
+    defer registry.deinit();
+    try registry.registerConfiguration("_listServiceResetTest", &.{
+        .{
+            .key = mod.multiple_select_modifier_setting_key,
+            .default = .{ .string = "ctrlCmd" },
+        },
+    });
+    const config = try configuration_service_mod.ConfigurationService.init(allocator, registry);
+    defer config.deinit();
+    try config.initialize();
+    var config_api = config.interface();
+    config_api.on_did_change_configuration = &config.onDidChange;
+
+    try config.updateValue(mod.multiple_select_modifier_setting_key, .{ .string = "alt" }, .USER);
+    var service = mod.ListService.init(allocator);
+    defer service.deinit();
+    try service.bindConfiguration(config_api);
+    try std.testing.expect(service.multiple_selection_controller.use_alt_as_multiple_selection_modifier);
+
+    // ConfigurationServiceBinding emits a keyless reset whenever the native
+    // configuration source is replaced, matching a full settings reload. The
+    // reloaded source can have a different value without a per-key change.
+    config.user.removeValue(mod.multiple_select_modifier_setting_key);
+    config_api.on_did_change_configuration.?.fire(.{ .source = .DEFAULT, .keys = &.{} }) catch {};
+    try std.testing.expect(!service.multiple_selection_controller.use_alt_as_multiple_selection_modifier);
 }
 
 test "WorkbenchList evaluates listHasSelectionOrFocus from selection and focus" {
@@ -413,6 +498,7 @@ test "WorkbenchTable registers focus, selection and navigation with ListService"
         };
         try table.table.splice(0, 0, &elements);
         try table.attachList(&service);
+        try std.testing.expect(table.table.list.multiple_selection_controller != null);
 
         var selection_changes: usize = 0;
         const Counter = struct {
@@ -500,6 +586,7 @@ test "WorkbenchPagedList registers focus, selection, scroll and navigation with 
         );
         defer paged.deinit();
         try paged.attachList(&service);
+        try std.testing.expect(paged.paged.widget().multiple_selection_controller != null);
 
         var selection_changes: usize = 0;
         var scroll_changes: usize = 0;

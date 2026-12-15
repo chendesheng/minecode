@@ -874,6 +874,7 @@ pub const TerminalWorkbench = struct {
         self.configuration_binding = .init(allocator);
         errdefer self.configuration_binding.deinit();
         self.configuration_api = self.configuration_binding.interface();
+        try self.lists.bindConfiguration(self.configuration_api);
         self.json_runtime = .{
             .allocator = allocator,
             .io = io,

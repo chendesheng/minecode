@@ -14,12 +14,25 @@ pub const VirtualDelegate = list.VirtualDelegate;
 pub const ListView = list_view_mod.ListView;
 pub const OptionsUpdate = list_view_mod.OptionsUpdate;
 
+/// Port of `IMultipleSelectionController<T>` from
+/// `src/vs/base/browser/ui/list/listWidget.ts`. Workbench-owned controllers
+/// decide whether a mouse event toggles one row or extends a range.
+pub const IMultipleSelectionController = struct {
+    context: *anyopaque,
+    is_selection_single_change_event: *const fn (context: *anyopaque, event: *const ui.MouseEvent) bool,
+    is_selection_range_change_event: *const fn (context: *anyopaque, event: *const ui.MouseEvent) bool,
+};
+
 pub const ListWidget = struct {
     view: ListView,
     focused: bool = false,
     /// Upstream `multipleSelectionSupport`, enabled by default. Shift range
     /// selection and Ctrl toggle are gated on this option.
     multiple_selection_support: bool = true,
+    /// Upstream `multipleSelectionController` option. When unset, Ctrl toggles
+    /// a single row and Shift extends the range. The terminal's `ui.Modifiers`
+    /// has no Meta state, so the workbench's `ctrlCmd` modifier maps to Ctrl.
+    multiple_selection_controller: ?IMultipleSelectionController = null,
     anchor: ?usize = null,
     last_rect: ui.Rect = .{},
     selection_context: ?*anyopaque = null,
@@ -348,6 +361,20 @@ pub const ListWidget = struct {
         return if (index < self.view.count()) index else null;
     }
 
+    fn isSelectionSingleChangeEvent(self: *const ListWidget, event: *const ui.MouseEvent) bool {
+        if (self.multiple_selection_controller) |controller| {
+            return controller.is_selection_single_change_event(controller.context, event);
+        }
+        return event.mods.ctrl;
+    }
+
+    fn isSelectionRangeChangeEvent(self: *const ListWidget, event: *const ui.MouseEvent) bool {
+        if (self.multiple_selection_controller) |controller| {
+            return controller.is_selection_range_change_event(controller.context, event);
+        }
+        return event.mods.shift;
+    }
+
     pub fn handleMouse(self: *ListWidget, event: *const ui.MouseEvent) bool {
         const rect = self.last_rect;
         const x = rect.x.snap();
@@ -383,7 +410,7 @@ pub const ListWidget = struct {
             .down => {
                 if (event.button != .left) return false;
                 const index = self.eventIndex(event) orelse return event.target == null;
-                if (self.multiple_selection_support and event.mods.shift) {
+                if (self.multiple_selection_support and self.isSelectionRangeChangeEvent(event)) {
                     const anchor = self.anchor orelse self.view.selection() orelse index;
                     self.anchor = anchor;
                     const lo = @min(anchor, index);
@@ -398,7 +425,7 @@ pub const ListWidget = struct {
                     self.selectOnlyArray(next.items);
                     return true;
                 }
-                if (self.multiple_selection_support and event.mods.ctrl) {
+                if (self.multiple_selection_support and self.isSelectionSingleChangeEvent(event)) {
                     var next: std.array_list.Managed(usize) = .init(self.view.allocator);
                     defer next.deinit();
                     const current = self.view.getSelection();

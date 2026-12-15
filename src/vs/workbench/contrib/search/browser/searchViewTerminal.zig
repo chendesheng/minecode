@@ -436,6 +436,7 @@ pub const SearchView = struct {
             .context = self,
             .focus = &self.list_focus,
             .run = runListCommand,
+            .list_widget = list,
             .selection_count = listSelectionCount,
             .multiple_selection_support = true,
             .selection_navigation = true,

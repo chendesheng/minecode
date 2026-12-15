@@ -385,3 +385,70 @@ test "ListWidget: shift click extends the selection range" {
     try testing.expect(widget.handleMouse(&click));
     try testing.expectEqualSlices(usize, &.{4}, widget.getSelection());
 }
+
+test "ListWidget: multiple selection controller decides toggle and range modifiers" {
+    const allocator = testing.allocator;
+    var widget = makeWidget(allocator);
+
+    var items: [5]Item = undefined;
+    var elements: [5]list.Element = undefined;
+    for (&items, &elements, 0..) |*item, *element, index| {
+        item.* = .{ .label = 'a' + @as(u21, @intCast(index)) };
+        element.* = @ptrCast(item);
+    }
+    try widget.splice(0, 0, &elements);
+
+    var fixture: WindowFixture = undefined;
+    try fixture.init(allocator, 10, 5);
+    defer fixture.deinit();
+    defer widget.deinit();
+    widget.view.setDomRenderer(itemRenderer());
+    try fixture.paint(&widget, ui.Rect.fromFloats(0, 0, 10, 5));
+
+    var first = ui.MouseEvent{ .kind = .down, .x = 1, .y = 1, .button = .left };
+    try testing.expect(widget.handleMouse(&first));
+    try testing.expectEqualSlices(usize, &.{1}, widget.getSelection());
+
+    // The default controller is CtrlCommand mapped to Ctrl by the terminal
+    // modifier set; Alt is a plain selection change.
+    var ctrl = ui.MouseEvent{ .kind = .down, .x = 1, .y = 3, .button = .left, .mods = .{ .ctrl = true } };
+    try testing.expect(widget.handleMouse(&ctrl));
+    try testing.expectEqualSlices(usize, &.{ 1, 3 }, widget.getSelection());
+    var alt = ui.MouseEvent{ .kind = .down, .x = 1, .y = 0, .button = .left, .mods = .{ .alt = true } };
+    try testing.expect(widget.handleMouse(&alt));
+    try testing.expectEqualSlices(usize, &.{0}, widget.getSelection());
+
+    const Controller = struct {
+        alt: bool,
+        fn single(context: *anyopaque, event: *const ui.MouseEvent) bool {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            return if (self.alt) event.mods.alt else event.mods.ctrl;
+        }
+        fn range(_: *anyopaque, event: *const ui.MouseEvent) bool {
+            return event.mods.shift;
+        }
+    };
+    var controller = Controller{ .alt = true };
+    widget.multiple_selection_controller = .{
+        .context = &controller,
+        .is_selection_single_change_event = Controller.single,
+        .is_selection_range_change_event = Controller.range,
+    };
+
+    var alt_toggle = ui.MouseEvent{ .kind = .down, .x = 1, .y = 2, .button = .left, .mods = .{ .alt = true } };
+    try testing.expect(widget.handleMouse(&alt_toggle));
+    try testing.expectEqualSlices(usize, &.{ 0, 2 }, widget.getSelection());
+
+    var ignored_ctrl = ui.MouseEvent{ .kind = .down, .x = 1, .y = 4, .button = .left, .mods = .{ .ctrl = true } };
+    try testing.expect(widget.handleMouse(&ignored_ctrl));
+    try testing.expectEqualSlices(usize, &.{4}, widget.getSelection());
+
+    var extend = ui.MouseEvent{ .kind = .down, .x = 1, .y = 1, .button = .left, .mods = .{ .shift = true } };
+    try testing.expect(widget.handleMouse(&extend));
+    try testing.expectEqualSlices(usize, &.{ 1, 2, 3, 4 }, widget.getSelection());
+
+    controller.alt = false;
+    var ctrl_toggle = ui.MouseEvent{ .kind = .down, .x = 1, .y = 0, .button = .left, .mods = .{ .ctrl = true } };
+    try testing.expect(widget.handleMouse(&ctrl_toggle));
+    try testing.expectEqualSlices(usize, &.{ 1, 2, 3, 4, 0 }, widget.getSelection());
+}

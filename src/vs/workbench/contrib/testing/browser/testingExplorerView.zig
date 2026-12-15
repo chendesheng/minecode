@@ -142,6 +142,7 @@ pub const TestingExplorerView = struct {
             .context = self,
             .focus = &self.list_focus,
             .run = runListCommand,
+            .list_widget = &self.tree.view.widget,
             .selection_count = listSelectionCount,
             .multiple_selection_support = true,
             .supports_find = false,

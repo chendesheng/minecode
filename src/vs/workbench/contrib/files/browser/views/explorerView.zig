@@ -345,6 +345,7 @@ pub const Sidebar = struct {
             .context = self,
             .focus = &self.list_focus,
             .run = runListCommand,
+            .list_widget = list_widget,
             .selection_count = listSelectionCount,
             .multiple_selection_support = true,
             .scroll_boundary = listScrollBoundary,
