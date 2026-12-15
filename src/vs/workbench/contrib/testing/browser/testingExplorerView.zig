@@ -1,11 +1,10 @@
 // Port of the Test Explorer tree and run/refresh interactions from
 // src/vs/workbench/contrib/testing/browser/testingExplorerView.ts.
 // The shared ObjectTree supplies selection, collapse, scrolling and pointer
-// behavior. Terminal adaptation: only the visible row surface is a `ui` DOM
-// subtree inside a `ui.ScrollView` (`renderDomBody`). The cell renderer registered with the tree is unused.
+// behavior. Rows are mounted as reusable DOM templates through the shared
+// tree row host (`renderDomBody`); the legacy cell renderer is unused.
 const std = @import("std");
 const ui = @import("ui");
-const dom_list = @import("../../../../base/browser/ui/list/listView.zig");
 const codicons = @import("../../../../base/common/codicons.zig");
 const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 const types = @import("../common/testTypes.zig");
@@ -13,7 +12,7 @@ const test_id = @import("../common/testId.zig");
 const TestService = @import("../common/testServiceImpl.zig").TestService;
 const projection = @import("explorerProjections/treeProjection.zig");
 const Pane = @import("../../../browser/parts/views/viewPaneContainer.zig").Pane;
-const Row = @import("../../../../base/browser/ui/list/list.zig").Row;
+const list = @import("../../../../base/browser/ui/list/list.zig");
 const ViewBody = @import("../../../../base/browser/ui/viewBody.zig").ViewBody;
 const views = @import("../../../common/views.zig");
 const Subscription = @import("../../../../base/common/event.zig").SignalSubscription;
@@ -58,7 +57,6 @@ pub const TestingExplorerView = struct {
     show_output: ?struct { context: *anyopaque, run: *const fn (*anyopaque) anyerror!void } = null,
     /// Retained body surface for the virtualized tree body.
     body: ViewBody = .{},
-    scroll_view: ui.ScrollView = undefined,
     icons: ?icon_presentation.IIconPresenter = null,
 
     pub fn setIconPresenter(self: *TestingExplorerView, icons: ?icon_presentation.IIconPresenter) void {
@@ -73,12 +71,13 @@ pub const TestingExplorerView = struct {
         const self = try a.create(TestingExplorerView);
         errdefer a.destroy(self);
         self.* = .{ .allocator = a, .service = service, .window = window, .host = host, .tree = undefined, .projection = .{ .allocator = a } };
-        self.tree = try projection.Tree.init(a, ID, .{ .context = self, .render = renderCellRow }, false, .{});
+        self.tree = try projection.Tree.init(a, ID, false, .{});
         errdefer {
             self.tree.deinit();
             self.projection.deinit();
         }
         self.tree.view.setActivateHandler(self, activate);
+        self.tree.setDomRenderer(testingExplorerDomRenderer(self));
         self.collection_listener = try service.collection.on_did_change.listenSignal(self, collectionChanged);
         errdefer self.collection_listener.?.dispose();
         self.result_listener = try service.results.on_did_change.listenSignal(self, resultsChanged);
@@ -370,121 +369,85 @@ pub const TestingExplorerView = struct {
         try self.scheduleTargets(a, .run, targets);
     }
 
-    /// The shared tree's cell renderer contract. Rows are DOM now; the tree
-    /// still requires a renderer slot, but this path paints no cells.
-    fn renderCellRow(_: *anyopaque, _: *const Row, _: *const projection.Tree.Model.Node) void {}
-
-    /// Read-only snapshot of the row state the shared tree/list owns.
-    const RowDetails = struct {
-        selected: bool = false,
-        focused: bool = false,
-        hovered: bool = false,
-        sticky: bool = false,
-        sticky_focused: bool = false,
-        sticky_hovered: bool = false,
-        sticky_last: bool = false,
-    };
-
-    /// Builds the visible rows plus the sticky-scroll overlay as `ui` nodes.
-    /// Selection, focus, hover, scrolling and
-    /// hit testing stay in the ported tree/list model.
+    /// Builds the shared tree's visible rows through its DOM row host. The
+    /// tree owns virtualization, row template reuse, sticky rows, selection,
+    /// focus, hover and hit testing; this view only supplies the row template.
     fn renderDomBody(self: *TestingExplorerView, rect: ui.Rect) !void {
         const width = rect.w.snap();
         const height = rect.h.snap();
         if (width == 0 or height == 0) return;
-
-        const view = self.tree.view;
-        view.prepareRender(rect);
-        const list_view = &view.widget.view;
-        const total = self.tree.count();
-        const root = try self.body.update(rect.x.snap(), rect.y.snap(), width, height, row_background);
-        const doc = root.ownerDocument();
-
-        const scroll_top = ui.cell.snap(list_view.scroll_top);
-        try self.scroll_view.init(doc, root, .{
-            .width = width,
-            .height = height,
-            .content_height = total,
-            .handle_mouse_wheel = false,
-            .initial_scroll = @min(scroll_top, total),
-            // The tree's cell path painted full-width rows and no bar; keep
-            // that output and leave wheel handling with the shared tree.
-            .scrollbar = false,
-            .background = row_background,
-        });
-        const content_width = self.scroll_view.viewportWidth();
-        const guides = switch (view.options.render_indent_guides) {
-            .none => false,
-            .always => true,
-            .on_hover => list_view.mouse_inside,
-        };
-        const start = @min(scroll_top, total);
-        const end = @min(start + height, total);
-        const selected = list_view.selection();
-        const focused = list_view.focused;
-        const hovered = list_view.hovered;
-        var index = start;
-        while (index < end) : (index += 1) {
-            if (index >= view.rendered.items.len) break;
-            const node = view.rendered.items[index];
-            const element = node.element orelse continue;
-            try self.appendRow(doc, self.scroll_view.contentNode(), node, element, @floatFromInt(index), 1, content_width, guides, .{
-                .selected = selected != null and selected.? == index,
-                .focused = focused,
-                .hovered = hovered != null and hovered.? == index,
-            });
-        }
-
-        const sticky = view.stickyScrollNodes();
-        if (sticky.len > 0) {
-            const overlay = try doc.createElement(.div);
-            overlay.setPointerEvents(false);
-            try overlay.setStyle(.{
-                .position = .absolute,
-                .left = .{ .cells = 0 },
-                .top = .{ .cells = 0 },
-                .width = .{ .cells = @floatFromInt(content_width) },
-                .height = .{ .cells = @floatFromInt(height) },
-            });
-            _ = try root.appendChild(overlay);
-            var last_painted: ?usize = null;
-            for (sticky, 0..) |entry, sticky_index| {
-                const visible_top = @ceil(entry.position);
-                const visible_bottom = @floor(entry.position + entry.height);
-                if (visible_bottom <= 0 or visible_top >= @as(f64, @floatFromInt(height))) continue;
-                last_painted = sticky_index;
-            }
-            for (sticky, 0..) |entry, sticky_index| {
-                const visible_top = @ceil(entry.position);
-                const visible_bottom = @floor(entry.position + entry.height);
-                if (visible_bottom <= 0 or visible_top >= @as(f64, @floatFromInt(height))) continue;
-                const element = entry.node.element orelse continue;
-                try self.appendRow(doc, overlay, entry.node, element, entry.position, entry.height, content_width, guides, .{
-                    .sticky = true,
-                    .sticky_focused = view.stickyScrollFocused() and view.stickyScrollFocus() == entry.node,
-                    .sticky_hovered = view.stickyScrollHovered() != null and view.stickyScrollHovered().? == sticky_index,
-                    .sticky_last = last_painted != null and last_painted.? == sticky_index,
-                });
-            }
-        }
+        const root = try self.body.layout(rect.x.snap(), rect.y.snap(), width, height, row_background);
+        try self.tree.renderDom(root.ownerDocument(), root, rect, row_background);
     }
 
-    /// Builds one tree row: indent guides, twistie, result glyph and label.
+    const TestingExplorerDomTemplate = struct {
+        surface: *ui.Node,
+        indent: *ui.Node,
+        twistie: *ui.Node,
+        glyph: *ui.Node,
+        label: *ui.Node,
+    };
+
+    fn testingExplorerDomRenderer(self: *TestingExplorerView) list.DomRenderer {
+        return .{
+            .context = self,
+            .template_id = 0,
+            .render_template = renderExplorerTemplate,
+            .render_element = renderExplorerElement,
+            .dispose_template = disposeExplorerTemplate,
+        };
+    }
+
+    fn disposeExplorerTemplate(_: *anyopaque, template_ptr: *anyopaque) void {
+        const template: *TestingExplorerDomTemplate = @ptrCast(@alignCast(template_ptr));
+        template.surface.ownerDocument().allocator.destroy(template);
+    }
+
+    fn renderExplorerTemplate(_: *anyopaque, container: *ui.Node) anyerror!*anyopaque {
+        const doc = container.ownerDocument();
+        const template = try doc.allocator.create(TestingExplorerDomTemplate);
+        errdefer doc.allocator.destroy(template);
+        const surface = try doc.createElement(.div);
+        try surface.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = 0 },
+            .top = .{ .cells = 0 },
+            .width = .{ .percent = 100 },
+            .height = .{ .percent = 100 },
+            .overflow = .hidden,
+        });
+        _ = try container.appendChild(surface);
+
+        const indent = try createDomRun(doc, surface);
+        const twistie = try createDomRun(doc, surface);
+        const glyph = try createDomRun(doc, surface);
+        const label = try createDomRun(doc, surface);
+        template.* = .{
+            .surface = surface,
+            .indent = indent,
+            .twistie = twistie,
+            .glyph = glyph,
+            .label = label,
+        };
+        return @ptrCast(template);
+    }
+
+    /// Updates one tree row: indent guides, twistie, result glyph and label.
     /// Positions reproduce the previous cell renderer (one leading cell, then
     /// two cells per depth level, twistie, glyph and label).
-    fn appendRow(
-        self: *TestingExplorerView,
-        doc: *ui.Document,
-        parent: *ui.Node,
-        node: *const projection.Tree.Model.Node,
-        element: *projection.Element,
-        top: f64,
-        height: f64,
-        width: usize,
-        render_indent_guides: bool,
-        details: RowDetails,
-    ) !void {
-        const item = self.service.collection.getItem(element.id) orelse return;
+    fn renderExplorerElement(
+        context: *anyopaque,
+        element: list.Element,
+        _: usize,
+        template_ptr: *anyopaque,
+        details: list.DomRowDetails,
+    ) anyerror!void {
+        const self: *TestingExplorerView = @ptrCast(@alignCast(context));
+        const template: *TestingExplorerDomTemplate = @ptrCast(@alignCast(template_ptr));
+        const node: *const projection.Tree.Model.Node = @ptrCast(@alignCast(element));
+        const element_data = node.element orelse return;
+        const item = self.service.collection.getItem(element_data.id) orelse return;
+
         const sticky_highlight = details.sticky and (details.sticky_hovered or details.sticky_focused);
         var background = row_background;
         var bold = false;
@@ -498,35 +461,30 @@ pub const TestingExplorerView = struct {
         } else if (details.hovered) {
             background = hover_background;
         }
-
-        const row = try doc.createElement(.div);
-        try dom_list.setRowIndex(row, @intFromFloat(@max(0, top)));
-        try row.setStyle(.{
+        try template.surface.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
-            .top = .{ .cells = @floatCast(top) },
-            .width = .{ .cells = @floatFromInt(width) },
-            .height = .{ .cells = @floatCast(height) },
+            .top = .{ .cells = 0 },
+            .width = .{ .percent = 100 },
+            .height = .{ .percent = 100 },
             .overflow = .hidden,
             .background = background,
             .color = text_foreground,
             .bold = bold,
             .underline = details.sticky and details.sticky_last,
         });
-        _ = try parent.appendChild(row);
 
         const indent_width = (node.depth -| 1) * indent_cells;
         var indent_text: std.ArrayList(u8) = .empty;
         defer indent_text.deinit(self.allocator);
         for (0..indent_width) |cell| {
-            if (render_indent_guides and cell % indent_cells == 0) {
+            if (details.render_indent_guides and cell % indent_cells == 0) {
                 try indent_text.appendSlice(self.allocator, "│");
             } else {
                 try indent_text.append(self.allocator, ' ');
             }
         }
-        const indent = try doc.createElement(.span);
-        try indent.setStyle(.{
+        try template.indent.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 1 },
             .top = .{ .cells = 0 },
@@ -534,11 +492,9 @@ pub const TestingExplorerView = struct {
             .white_space = .pre,
             .overflow = .hidden,
         });
-        try indent.setTextContent(indent_text.items);
-        _ = try row.appendChild(indent);
+        try setDomRunText(template.indent, indent_text.items);
 
-        const twistie = try doc.createElement(.span);
-        try twistie.setStyle(.{
+        try template.twistie.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = @floatFromInt(1 + indent_width) },
             .top = .{ .cells = 0 },
@@ -551,10 +507,9 @@ pub const TestingExplorerView = struct {
             self.iconText(icon_presentation.disclosureIcon(!node.collapsed))
         else
             " ";
-        try twistie.setTextContent(twistie_text);
-        _ = try row.appendChild(twistie);
+        try setDomRunText(template.twistie, twistie_text);
 
-        const state = self.service.results.stateById(element.id);
+        const state = self.service.results.stateById(element_data.id);
         const glyph: []const u8 = switch (state) {
             .passed => self.iconText(icon_presentation.codicon(codicons.Codicon.pass, "✓")),
             .failed => self.iconText(icon_presentation.codicon(codicons.Codicon.@"error", "×")),
@@ -569,8 +524,7 @@ pub const TestingExplorerView = struct {
             .failed, .errored => failed_foreground,
             else => pending_foreground,
         };
-        const glyph_node = try doc.createElement(.span);
-        try glyph_node.setStyle(.{
+        try template.glyph.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = @floatFromInt(1 + indent_width + 2) },
             .top = .{ .cells = 0 },
@@ -580,11 +534,9 @@ pub const TestingExplorerView = struct {
             .overflow = .hidden,
             .color = glyph_color,
         });
-        try glyph_node.setTextContent(glyph);
-        _ = try row.appendChild(glyph_node);
+        try setDomRunText(template.glyph, glyph);
 
-        const label = try doc.createElement(.span);
-        try label.setStyle(.{
+        try template.label.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = @floatFromInt(1 + indent_width + 4) },
             .top = .{ .cells = 0 },
@@ -593,8 +545,7 @@ pub const TestingExplorerView = struct {
             .overflow = .hidden,
             .pointer = .pointer,
         });
-        try self.setRowText(label, item.label);
-        _ = try row.appendChild(label);
+        try self.setRowText(template.label, item.label);
     }
 
     /// Test labels are single-line text; the previous cell renderer mapped
@@ -615,9 +566,28 @@ pub const TestingExplorerView = struct {
             const length = std.unicode.utf8Encode(cp, &buffer) catch continue;
             try value.appendSlice(self.allocator, buffer[0..length]);
         }
-        try node.setTextContent(value.items);
+        if (node.firstChild()) |text_node| {
+            try text_node.setTextContent(value.items);
+        } else {
+            try node.setTextContent(value.items);
+        }
     }
 };
+
+fn createDomRun(doc: *ui.Document, parent: *ui.Node) !*ui.Node {
+    const span = try doc.createElement(.span);
+    _ = try span.appendChild(try doc.createText(""));
+    _ = try parent.appendChild(span);
+    return span;
+}
+
+fn setDomRunText(span: *ui.Node, text: []const u8) !void {
+    if (span.firstChild()) |text_node| {
+        try text_node.setTextContent(text);
+    } else {
+        try span.setTextContent(text);
+    }
+}
 
 fn testHostChanged(_: *anyopaque) void {}
 
@@ -703,47 +673,49 @@ test "View: test explorer paints DOM rows, selection, hover and guides" {
     view.tree.setFocus(true);
 
     const rect = ui.Rect.fromFloats(0, 0, 32, 6);
-    var grid = try ui.CellGrid.init(allocator, 32, 6);
-    defer grid.deinit();
     try view.body.mount(parent);
     try TestingExplorerView.renderBody(view, rect, true);
-    try view.body.paint(&grid);
+    try ui_window.paintFrame();
 
-    const root_row = try grid.rowText(allocator, 0);
+    const root_row = try ui_window.grid().rowText(allocator, 0);
     defer allocator.free(root_row);
     try std.testing.expectEqualStrings(" ▾ ○ Fixture", std.mem.trimEnd(u8, root_row, " "));
-    const child_row = try grid.rowText(allocator, 1);
+    const child_row = try ui_window.grid().rowText(allocator, 1);
     defer allocator.free(child_row);
     try std.testing.expectEqualStrings("     ○ Alpha", std.mem.trimEnd(u8, child_row, " "));
-    try std.testing.expectEqual(ui.cell.packColor(focused_selection_background), grid.bg[grid.index(0, 0)]);
-    try std.testing.expectEqual(ui.cell.packColor(row_background), grid.bg[grid.index(0, 1)]);
+    try std.testing.expectEqual(ui.cell.packColor(focused_selection_background), ui_window.grid().bg[ui_window.grid().index(0, 0)]);
+    try std.testing.expectEqual(ui.cell.packColor(row_background), ui_window.grid().bg[ui_window.grid().index(0, 1)]);
 
-    // DOM structure: body root -> scroll view -> viewport -> content -> rows.
+    // DOM structure: body root -> row host -> scroll view -> viewport ->
+    // content -> rows. The shared tree owns the row host and its templates.
     const content = explorerContent(view.body.element.?);
     try std.testing.expectEqual(@as(usize, 2), contentChildren(content));
     try std.testing.expectEqual(ui.Pointer.pointer, firstRowLabel(content).style().pointer.?);
+    const held_row = content.firstChild().?;
 
     // Pointer hover stays owned by the tree: the row repaints with the hover
-    // background and `onHover` indent guides become visible.
+    // background and `onHover` indent guides become visible. Re-rendering
+    // reuses the row host and its materialized row template.
     var move = ui.MouseEvent{ .kind = .move, .x = 2, .y = 1 };
     try std.testing.expect(try TestingExplorerView.handleMouse(view, &move, rect));
     try TestingExplorerView.renderBody(view, rect, true);
-    try view.body.paint(&grid);
-    try std.testing.expectEqual(ui.cell.packColor(hover_background), grid.bg[grid.index(0, 1)]);
-    try std.testing.expectEqual(@as(u32, '│'), grid.cluster[grid.index(1, 1)]);
-    const hovered_row = try grid.rowText(allocator, 1);
+    try ui_window.paintFrame();
+    try std.testing.expect(held_row == explorerContent(view.body.element.?).firstChild().?);
+    try std.testing.expectEqual(ui.cell.packColor(hover_background), ui_window.grid().bg[ui_window.grid().index(0, 1)]);
+    try std.testing.expectEqual(@as(u32, '│'), ui_window.grid().cluster[ui_window.grid().index(1, 1)]);
+    const hovered_row = try ui_window.grid().rowText(allocator, 1);
     defer allocator.free(hovered_row);
     try std.testing.expectEqualStrings(" │   ○ Alpha", std.mem.trimEnd(u8, hovered_row, " "));
     try std.testing.expectEqual(ui.Pointer.pointer, firstRowLabel(explorerContent(view.body.element.?)).style().pointer.?);
 }
 
-/// `root -> scroll view root -> viewport -> content`.
+/// `body root -> row host -> scroll view root -> viewport -> content`.
 fn explorerContent(root: *ui.Node) *ui.Node {
-    return root.firstChild().?.firstChild().?.firstChild().?;
+    return root.firstChild().?.firstChild().?.firstChild().?.firstChild().?;
 }
 
 fn firstRowLabel(content: *ui.Node) *ui.Node {
-    return content.firstChild().?.lastChild().?;
+    return content.firstChild().?.firstChild().?.lastChild().?;
 }
 
 fn contentChildren(node: *const ui.Node) usize {

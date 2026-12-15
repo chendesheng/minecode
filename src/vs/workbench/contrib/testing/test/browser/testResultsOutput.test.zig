@@ -1,6 +1,6 @@
 // Portable display assertions adapted from
 // src/vs/workbench/contrib/testing/test/browser/testResultsOutput.test.ts.
-// The output subject renders a DOM body now; the tests read the blitted grid
+// The output subject renders a DOM body; the tests paint the test-owned window
 // and assert the produced node structure. Native xterm DOM/marker selection or
 // detached asynchronous terminal creation stay deferred.
 const std = @import("std");
@@ -34,8 +34,6 @@ test "Testing output subjects preserve task, test, and message byte ranges" {
 }
 
 test "Testing output does not paint terminal marker sequences as text" {
-    var grid = try ui.CellGrid.init(a, 50, 8);
-    defer grid.deinit();
     var scroll: usize = 0;
     var ui_window = try ui.Window.init(a, .{ .cols = 48, .rows = 8 });
     defer ui_window.deinit();
@@ -43,10 +41,10 @@ test "Testing output does not paint terminal marker sequences as text" {
     ui_window.document().setRoot(parent);
     try parent.setStyle(.{ .background = background });
     try output.renderDom(parent, ui.Rect.fromFloats(0, 0, 48, 8), "task", "\x1b]633;SetMark;Id=s1\x07hello ✓\x1b]633;SetMark;Id=e1\x1b\\\r\nstreamed\r\n", &scroll, false);
-    try ui_window.paintElementInto(parent, &grid);
-    const first = try grid.rowText(a, 1);
+    try ui_window.paintFrame();
+    const first = try ui_window.grid().rowText(a, 1);
     defer a.free(first);
-    const second = try grid.rowText(a, 2);
+    const second = try ui_window.grid().rowText(a, 2);
     defer a.free(second);
     try std.testing.expectEqualStrings("hello ✓", std.mem.trimEnd(u8, first, " "));
     try std.testing.expectEqualStrings("streamed", std.mem.trimEnd(u8, second, " "));
@@ -101,4 +99,13 @@ test "Testing output builds absolute title and line spans and focuses the title"
     // The body surface hit-tests the span rather than the background root.
     const hit = (try ui_window.elementFromPoint(0, 0)) orelse return error.MissingHit;
     try std.testing.expectEqual(title_span.?, hit);
+}
+
+// These Testing view modules carry inline rendering tests. The workbench layer
+// test root imports this file directly, so reach them from the same test root
+// rather than relying on a transitive import that Zig does not collect tests
+// from.
+comptime {
+    _ = @import("../../browser/testResultsView/testResultsTree.zig");
+    _ = @import("../../browser/testResultsView/testResultsViewContent.zig");
 }

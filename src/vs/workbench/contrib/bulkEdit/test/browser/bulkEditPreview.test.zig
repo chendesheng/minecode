@@ -406,43 +406,41 @@ test "BulkEditPreview: DOM tree paints checked rows, token context, focus and ho
         }
     };
     tree.setFocus(true);
-    var frame = try ui.Frame.init(a, 80, 12);
-    defer frame.deinit();
     try tree.body.mount(parent);
-    try tree.render(&frame.next, ui.Rect.fromFloats(0, 0, 80, 10), true, null);
+    try tree.render(ui.Rect.fromFloats(0, 0, 80, 10), true, null);
+    try ui_window.paintFrame();
 
-    const file_row = try frame.next.rowText(a, 0);
+    const file_row = try ui_window.grid().rowText(a, 0);
     defer a.free(file_row);
     try std.testing.expect(std.mem.indexOf(u8, file_row, "▾") != null);
     try std.testing.expect(std.mem.indexOf(u8, file_row, "☑") != null);
     try std.testing.expect(std.mem.indexOf(u8, file_row, "preview.txt") != null);
     // The first row is selected and the tree is focused, so it paints the
     // active-selection background.
-    try std.testing.expectEqual(ui.cell.packColor(.{ .r = 55, .g = 55, .b = 61 }), frame.next.bg[frame.next.index(0, 0)]);
+    try std.testing.expectEqual(ui.cell.packColor(.{ .r = 55, .g = 55, .b = 61 }), ui_window.grid().bg[ui_window.grid().index(0, 0)]);
 
-    const text_row = try frame.next.rowText(a, 1);
+    const text_row = try ui_window.grid().rowText(a, 1);
     defer a.free(text_row);
     try std.testing.expect(std.mem.indexOf(u8, text_row, "alpha ") != null);
     const beta_index = std.mem.indexOf(u8, text_row, "beta") orelse return error.MissingSelectingText;
     try std.testing.expect(std.mem.indexOf(u8, text_row, "new") != null);
     // `rowText` covers the full row width, so the glyph index is the cell
     // column of the selecting span.
-    try std.testing.expect(frame.next.attrs[frame.next.index(beta_index, 1)] & ui.cell.Attr.strikethrough != 0);
-    try std.testing.expectEqual(ui.cell.packColor(.{ .r = 245, .g = 120, .b = 120 }), frame.next.fg[frame.next.index(beta_index, 1)]);
+    try std.testing.expect(ui_window.grid().attrs[ui_window.grid().index(beta_index, 1)] & ui.cell.Attr.strikethrough != 0);
+    try std.testing.expectEqual(ui.cell.packColor(.{ .r = 245, .g = 120, .b = 120 }), ui_window.grid().fg[ui_window.grid().index(beta_index, 1)]);
 
     // Hover stays in the list model and repaints the token row background.
     try std.testing.expect(tree.handleMouse(&.{ .kind = .move, .x = 5, .y = 1 }));
-    frame.begin();
-    try tree.render(&frame.next, ui.Rect.fromFloats(0, 0, 80, 10), true, null);
-    try std.testing.expectEqual(ui.cell.packColor(.{ .r = 42, .g = 45, .b = 46 }), frame.next.bg[frame.next.index(0, 1)]);
+    try tree.render(ui.Rect.fromFloats(0, 0, 80, 10), true, null);
+    try ui_window.paintFrame();
+    try std.testing.expectEqual(ui.cell.packColor(.{ .r = 42, .g = 45, .b = 46 }), ui_window.grid().bg[ui_window.grid().index(0, 1)]);
 
     // A narrow row is one inline line: the edit runs keep their paint and the
     // tail ends in the shared text ellipsis instead of a hard cut.
-    var narrow = try ui.Frame.init(a, 20, 12);
-    defer narrow.deinit();
-    narrow.begin();
-    try tree.render(&narrow.next, ui.Rect.fromFloats(0, 0, 20, 10), true, null);
-    const narrow_row = try narrow.next.rowText(a, 1);
+    try ui_window.resize(20, 10);
+    try tree.render(ui.Rect.fromFloats(0, 0, 20, 10), true, null);
+    try ui_window.paintFrame();
+    const narrow_row = try ui_window.grid().rowText(a, 1);
     defer a.free(narrow_row);
     try std.testing.expect(std.mem.indexOf(u8, narrow_row, "beta") != null);
     try std.testing.expect(std.mem.indexOf(u8, narrow_row, "\u{2026}") != null);
@@ -471,11 +469,10 @@ test "BulkEditPreview: pane renders its empty message as DOM" {
         .context_menu = undefined,
     }, .{ .context = undefined, .changed = Noop.changed, .finished = Noop.finished });
     defer pane.deinit();
-    var frame = try ui.Frame.init(a, 48, 6);
-    defer frame.deinit();
     try pane.body.mount(parent);
-    pane.render(&frame.next, ui.Rect.fromFloats(0, 0, 48, 6), false, null);
-    const row = try frame.next.rowText(a, 0);
+    pane.render(ui.Rect.fromFloats(0, 0, 48, 6), false, null);
+    try ui_window.paintFrame();
+    const row = try ui_window.grid().rowText(a, 0);
     defer a.free(row);
     try std.testing.expectEqualStrings("Invoke a refactoring to preview changes.", std.mem.trim(u8, row, " "));
     try std.testing.expect(std.mem.indexOf(u8, row, "Apply") == null);

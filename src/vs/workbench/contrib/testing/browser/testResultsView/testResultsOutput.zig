@@ -1,16 +1,17 @@
 // Port of the content selection in testResultsOutput.ts. The output title and
-// its lines are a DOM body built by `renderDom`; the caller owns the body
-// surface and blits it. Terminal text cells substitute for the browser
-// output/editor widgets. Full terminal ANSI styling, Markdown links, diff
-// editor and interactive stack frames remain unported. Terminal marker
+// its lines are retained DOM runs built by `renderDom`; the caller owns the
+// body pane and its window paints it. Terminal text cells substitute for the
+// browser output/editor widgets. Full terminal ANSI styling, Markdown links,
+// diff editor and interactive stack frames remain unported. Terminal marker
 // sequences are stripped before the line becomes a DOM text run, so control
 // bytes never reach the text layout.
 const std = @import("std");
 const ui = @import("ui");
 
-/// Builds the output title row and visible lines under `doc`'s root. `rect` is
-/// in the caller's body coordinates; the caller prepared the root and its
-/// background with `domViewSurface.BodySurface.begin`.
+/// Builds or updates the output title row and visible lines under `parent`.
+/// `rect` is in the caller's pane coordinates. Existing run nodes and their
+/// text children are reused across repaints and relayouts; surplus runs are
+/// removed.
 pub fn renderDom(parent: *ui.Node, rect: ui.Rect, title: []const u8, text: []const u8, scroll: *usize, focused: bool) !void {
     const x = rect.x.snap();
     const y = rect.y.snap();
@@ -19,7 +20,8 @@ pub fn renderDom(parent: *ui.Node, rect: ui.Rect, title: []const u8, text: []con
     if (width == 0 or height == 0) return;
     const doc = parent.ownerDocument();
     const fg = ui.Color{ .r = 210, .g = 210, .b = 210 };
-    try appendTextSpan(doc, parent, x, y, width, title, fg, focused);
+    var cursor = parent.firstChild();
+    _ = try updateTextSpan(doc, parent, &cursor, x, y, width, title, fg, focused);
     const count = std.mem.count(u8, text, "\n") + 1;
     const page = height -| 1;
     scroll.* = @min(scroll.*, count -| page);
@@ -28,16 +30,25 @@ pub fn renderDom(parent: *ui.Node, rect: ui.Rect, title: []const u8, text: []con
     while (lines.next()) |entry| : (line += 1) {
         if (line < scroll.*) continue;
         if (line - scroll.* >= page) break;
-        try appendTextSpan(doc, parent, x, y + 1 + line - scroll.*, width, std.mem.trimEnd(u8, entry, "\r"), fg, false);
+        _ = try updateTextSpan(doc, parent, &cursor, x, y + 1 + line - scroll.*, width, std.mem.trimEnd(u8, entry, "\r"), fg, false);
+    }
+    while (cursor) |node| {
+        const next = node.next;
+        node.remove();
+        cursor = next;
     }
 }
 
-/// Appends one absolutely positioned, single-cell-high text span. The span
-/// clips at `width` without an ellipsis, matching the cell painter's hard
-/// truncation at the line width.
-fn appendTextSpan(doc: *ui.Document, parent: *ui.Node, left: usize, top: usize, width: usize, value: []const u8, fg: ui.Color, bold: bool) !void {
-    if (width == 0) return;
-    const span = try doc.createElement(.span);
+/// Appends one absolutely positioned, single-cell-high text span, or updates
+/// the next existing span slot. The span clips at `width` without an ellipsis,
+/// matching the cell painter's hard truncation at the line width.
+fn updateTextSpan(doc: *ui.Document, parent: *ui.Node, cursor: *?*ui.Node, left: usize, top: usize, width: usize, value: []const u8, fg: ui.Color, bold: bool) !*ui.Node {
+    const span = if (cursor.*) |node| node else blk: {
+        const node = try doc.createElement(.span);
+        _ = try parent.appendChild(node);
+        break :blk node;
+    };
+    cursor.* = span.next;
     try span.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = @floatFromInt(left) },
@@ -51,10 +62,15 @@ fn appendTextSpan(doc: *ui.Document, parent: *ui.Node, left: usize, top: usize, 
     });
     var buffer: std.ArrayList(u8) = .empty;
     defer buffer.deinit(doc.allocator);
-    const text = try doc.createText(try visibleLine(doc.allocator, &buffer, value));
-    try text.setStyle(.{ .color = fg, .bold = bold });
-    _ = try span.appendChild(text);
-    _ = try parent.appendChild(span);
+    const text = try visibleLine(doc.allocator, &buffer, value);
+    const text_node = if (span.firstChild()) |node| node else blk: {
+        const node = try doc.createText("");
+        _ = try span.appendChild(node);
+        break :blk node;
+    };
+    try text_node.setTextContent(text);
+    try text_node.setStyle(.{ .color = fg, .bold = bold });
+    return span;
 }
 
 /// The DOM text run for an output line: terminal CSI/OSC marker sequences are

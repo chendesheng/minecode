@@ -58,6 +58,7 @@ pub const BulkEditPane = struct {
     /// The pane chrome (background, status/message and action row) is a DOM
     /// subtree alongside the tree body.
     body: ViewBody = .{},
+    chrome_root: ?*ui.Node = null,
 
     const Session = struct {
         owner: *BulkEditPane,
@@ -246,7 +247,7 @@ pub const BulkEditPane = struct {
     /// Builds the pane chrome as DOM (`content` root plus the message/status
     /// span and the buttons row), paints it, then lets the converted tree
     /// paint its own body into the rows above the footer.
-    pub fn render(self: *BulkEditPane, grid: ?*ui.CellGrid, rect: ui.Rect, focused: bool, palette: ?*const ThemeColors) void {
+    pub fn render(self: *BulkEditPane, rect: ui.Rect, focused: bool, palette: ?*const ThemeColors) void {
         const height = rect.h.snap();
         const width = rect.w.snap();
         const x = rect.x.snap();
@@ -254,7 +255,7 @@ pub const BulkEditPane = struct {
         if (height == 0 or width == 0) return;
         const bg: ui.Color = if (palette) |colors| colors.color("editor.background", .{ 30, 30, 33 }) else .{ .r = 30, .g = 30, .b = 33 };
         const fg: ui.Color = if (palette) |colors| colors.color("editor.foreground", .{ 204, 204, 204 }) else .{ .r = 204, .g = 204, .b = 204 };
-        self.renderDomChrome(grid, x, y, width, height, fg, bg, palette) catch |err| {
+        self.renderDomChrome(x, y, width, height, fg, bg, palette) catch |err| {
             std.log.scoped(.bulk_edit).err("bulk edit pane render failed: {s}", .{@errorName(err)});
         };
         const session = self.session orelse return;
@@ -266,7 +267,7 @@ pub const BulkEditPane = struct {
                 .mouse_move = onTreeMouse,
                 .wheel = onTreeMouse,
             }) catch return;
-            view.render(grid, ui.Rect.fromFloats(rect.floatX(), rect.floatY(), rect.floatW(), @max(0, rect.floatH() - 1)), focused, palette) catch |err| {
+            view.render(ui.Rect.fromFloats(rect.floatX(), rect.floatY(), rect.floatW(), @max(0, rect.floatH() - 1)), focused, palette) catch |err| {
                 std.log.scoped(.bulk_edit).err("bulk edit tree render failed: {s}", .{@errorName(err)});
             };
         }
@@ -274,7 +275,6 @@ pub const BulkEditPane = struct {
 
     fn renderDomChrome(
         self: *BulkEditPane,
-        grid: ?*ui.CellGrid,
         x: usize,
         y: usize,
         width: usize,
@@ -283,18 +283,39 @@ pub const BulkEditPane = struct {
         bg: ui.Color,
         palette: ?*const ThemeColors,
     ) !void {
-        const root = try self.body.update(x, y, width, height, bg);
+        const root = try self.body.layout(x, y, width, height, bg);
         const doc = root.ownerDocument();
+        const chrome = if (self.chrome_root) |existing|
+            if (existing.ownerDocument() == doc) existing else blk: {
+                const node = try doc.createElement(.div);
+                _ = try root.appendChild(node);
+                self.chrome_root = node;
+                break :blk node;
+            }
+        else blk: {
+            const node = try doc.createElement(.div);
+            _ = try root.appendChild(node);
+            self.chrome_root = node;
+            break :blk node;
+        };
+        try chrome.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = 0 },
+            .top = .{ .cells = 0 },
+            .width = .{ .percent = 100 },
+            .height = .{ .percent = 100 },
+            .pointer_events = .none,
+        });
+        chrome.clearChildren();
         if (self.session) |session| {
-            if (session.tree_view == null) try appendTextSpan(doc, root, 0, 1, width -| 1, self.status, .{ .color = fg });
+            if (session.tree_view == null) try appendTextSpan(doc, chrome, 0, 1, width -| 1, self.status, .{ .color = fg });
             const enabled = session.operations.checked.checked_count > 0 and session.provider.failure == null;
             const button_bg: ui.Color = if (palette) |colors| colors.color("button.background", .{ 0, 122, 204 }) else .{ .r = 0, .g = 122, .b = 204 };
-            try appendTextSpan(doc, root, height - 1, 1, @min(7, width -| 1), " Apply ", .{ .color = fg, .background = button_bg, .dim = !enabled, .button = .{ .pane = self, .apply = true } });
-            try appendTextSpan(doc, root, height - 1, 10, @min(9, width -| 10), " Discard ", .{ .color = fg, .button = .{ .pane = self, .apply = false } });
+            try appendTextSpan(doc, chrome, height - 1, 1, @min(7, width -| 1), " Apply ", .{ .color = fg, .background = button_bg, .dim = !enabled, .button = .{ .pane = self, .apply = true } });
+            try appendTextSpan(doc, chrome, height - 1, 10, @min(9, width -| 10), " Discard ", .{ .color = fg, .button = .{ .pane = self, .apply = false } });
         } else {
-            try appendTextSpan(doc, root, 0, 1, width -| 1, "Invoke a refactoring to preview changes.", .{ .color = fg });
+            try appendTextSpan(doc, chrome, 0, 1, width -| 1, "Invoke a refactoring to preview changes.", .{ .color = fg });
         }
-        try self.body.paint(grid);
     }
 
     fn showContextMenu(self: *BulkEditPane, anchor: context_menus.Anchor) !void {
@@ -387,6 +408,7 @@ fn appendTextSpan(
         .height = .{ .cells = 1 },
         .white_space = .nowrap,
         .overflow = .hidden,
+        .pointer_events = if (options.button != null) .auto else null,
     });
     const value = try span.appendText(text);
     try value.setStyle(.{

@@ -1,9 +1,10 @@
 // Port of TestResultsViewContent in testResultsViewContent.ts. The result
-// history is a shared ObjectTree and the inspected subject is a separate
-// content area. Terminal adaptation: the split divider and output pane are a
-// mounted `ui` DOM body (`renderContentDom`); the history pane is
-// the history tree's own DOM body. Scroll positions, focus and hit testing stay
-// in this ported owner.
+// history is a shared CompressibleObjectTree and the inspected subject is a separate
+// content area. Terminal adaptation: the split divider and output pane are
+// retained `ui` DOM nodes mounted in the body (`renderContentDom`); the
+// history pane is the history tree's own DOM body, with rows hosted through
+// the shared tree row host. Scroll positions, focus and hit testing stay in
+// this ported owner.
 const std = @import("std");
 const ui = @import("ui");
 const results_mod = @import("../../common/testResultService.zig");
@@ -34,6 +35,9 @@ pub const TestResultsViewContent = struct {
     host: Host,
     /// Retained body surface for the output pane and the split divider.
     body: ViewBody = .{},
+    output_host: ?*ui.Node = null,
+    divider_host: ?*ui.Node = null,
+    divider_rows: std.ArrayList(*ui.Node) = .empty,
 
     pub const Host = struct { context: *anyopaque, changed: *const fn (*anyopaque) void };
 
@@ -45,13 +49,14 @@ pub const TestResultsViewContent = struct {
             self.history.deinit();
             self.display.deinit();
         }
-        self.history.tree.view.setActivateHandler(self, activate);
+        self.history.tree.setActivateHandler(self, activate);
         self.listener = try results.on_did_change.listenSignal(self, resultsChanged);
         return self;
     }
 
     pub fn deinit(self: *TestResultsViewContent) void {
         if (self.listener) |listener| listener.dispose();
+        self.divider_rows.deinit(self.allocator);
         self.body.deinit();
         self.history.deinit();
         self.display.deinit();
@@ -108,7 +113,7 @@ pub const TestResultsViewContent = struct {
         }
     }
 
-    pub fn render(self: *TestResultsViewContent, grid: ?*ui.CellGrid, rect: ui.Rect) !void {
+    pub fn render(self: *TestResultsViewContent, rect: ui.Rect) !void {
         const width = rect.w.snap();
         const height = rect.h.snap();
         if (width < 3 or height == 0) return;
@@ -118,46 +123,78 @@ pub const TestResultsViewContent = struct {
         const output_width = width -| history_width -| 1;
         self.output_rect = ui.Rect.fromFloats(rect.floatX(), rect.floatY(), @floatFromInt(output_width), rect.floatH());
         self.history_rect = ui.Rect.fromFloats(rect.floatX() + @as(f64, @floatFromInt(output_width + 1)), rect.floatY(), @floatFromInt(history_width), rect.floatH());
-        try self.renderContentDom(grid, rect, output_width, width, height);
+        try self.renderContentDom(rect, output_width, width, height);
         try self.history.body.mount(self.body.element.?);
-        try self.history.renderDom(grid, self.history_rect);
+        try self.history.renderDom(self.history_rect);
     }
 
     /// Builds the output pane (through the converted output DOM renderer) and
-    /// the split divider as DOM nodes. The output renderer appends absolute
-    /// spans under the body root, so the pane starts at the body origin.
+    /// the split divider as retained DOM nodes. Re-rendering updates these
+    /// pane hosts in place so the history tree and its row templates survive.
     fn renderContentDom(
         self: *TestResultsViewContent,
-        grid: ?*ui.CellGrid,
         rect: ui.Rect,
         output_width: usize,
         width: usize,
         height: usize,
     ) !void {
-        const root = try self.body.update(rect.x.snap(), rect.y.snap(), width, height, output_background);
+        const root = try self.body.layout(rect.x.snap(), rect.y.snap(), width, height, output_background);
         const doc = root.ownerDocument();
-
-        const title = if (self.current) |value| value.title() else "Test Output";
-        try output.renderDom(root, ui.Rect.fromFloats(0, 0, @floatFromInt(output_width), @floatFromInt(height)), title, self.text, &self.scroll, self.focused and !self.tree_focused);
-
-        // The one-cell split divider between the subject and the history.
-        for (0..height) |row| {
-            const divider = try doc.createElement(.span);
-            try divider.setStyle(.{
-                .position = .absolute,
-                .left = .{ .cells = @floatFromInt(output_width) },
-                .top = .{ .cells = @floatFromInt(row) },
-                .width = .{ .cells = 1 },
-                .height = .{ .cells = 1 },
-                .white_space = .pre,
-                .overflow = .hidden,
-                .color = divider_foreground,
-            });
-            try divider.setTextContent("│");
-            _ = try root.appendChild(divider);
+        if (self.output_host == null) {
+            const output_host = try doc.createElement(.div);
+            _ = try root.appendChild(output_host);
+            self.output_host = output_host;
+        }
+        if (self.divider_host == null) {
+            const divider_host = try doc.createElement(.div);
+            _ = try root.appendChild(divider_host);
+            self.divider_host = divider_host;
         }
 
-        try self.body.paint(grid);
+        const output_host = self.output_host.?;
+        try output_host.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = 0 },
+            .top = .{ .cells = 0 },
+            .width = .{ .cells = @floatFromInt(output_width) },
+            .height = .{ .cells = @floatFromInt(height) },
+            .overflow = .hidden,
+        });
+        const title = if (self.current) |value| value.title() else "Test Output";
+        try output.renderDom(output_host, ui.Rect.fromFloats(0, 0, @floatFromInt(output_width), @floatFromInt(height)), title, self.text, &self.scroll, self.focused and !self.tree_focused);
+
+        // The one-cell split divider between the subject and the history.
+        const divider_host = self.divider_host.?;
+        try divider_host.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = @floatFromInt(output_width) },
+            .top = .{ .cells = 0 },
+            .width = .{ .cells = 1 },
+            .height = .{ .cells = @floatFromInt(height) },
+            .overflow = .hidden,
+        });
+        while (self.divider_rows.items.len < height) {
+            const row = try doc.createElement(.span);
+            _ = try row.appendChild(try doc.createText("│"));
+            _ = try divider_host.appendChild(row);
+            try self.divider_rows.append(self.allocator, row);
+        }
+        for (self.divider_rows.items, 0..) |divider, row| {
+            if (row < height) {
+                try divider.setStyle(.{
+                    .position = .absolute,
+                    .left = .{ .cells = 0 },
+                    .top = .{ .cells = @floatFromInt(row) },
+                    .width = .{ .cells = 1 },
+                    .height = .{ .cells = 1 },
+                    .white_space = .pre,
+                    .overflow = .hidden,
+                    .color = divider_foreground,
+                });
+            } else {
+                try divider.setStyle(.{ .display = .none });
+            }
+        }
     }
 
     pub fn handleKey(self: *TestResultsViewContent, event: *ui.KeyEvent) !bool {
@@ -235,57 +272,89 @@ test "View: test results content paints output, divider and history DOM" {
     content.setFocused(true);
 
     const rect = ui.Rect.fromFloats(0, 0, 40, 8);
-    var grid = try ui.CellGrid.init(allocator, 40, 8);
-    defer grid.deinit();
     try content.body.mount(parent);
-    try content.render(&grid, rect);
+    try content.render(rect);
+    try ui_window.paintFrame();
 
-    const title = try grid.rowText(allocator, 0);
+    const title = try ui_window.grid().rowText(allocator, 0);
     defer allocator.free(title);
     try std.testing.expect(std.mem.startsWith(u8, title, "task"));
-    const first = try grid.rowText(allocator, 1);
+    const first = try ui_window.grid().rowText(allocator, 1);
     defer allocator.free(first);
     try std.testing.expect(std.mem.startsWith(u8, first, "hello ✓"));
-    const second = try grid.rowText(allocator, 2);
+    const second = try ui_window.grid().rowText(allocator, 2);
     defer allocator.free(second);
     try std.testing.expect(std.mem.startsWith(u8, second, "world"));
-    const third = try grid.rowText(allocator, 3);
+    const third = try ui_window.grid().rowText(allocator, 3);
     defer allocator.free(third);
     try std.testing.expect(std.mem.startsWith(u8, third, "red"));
+    const retained_title = content.body.element.?.firstChild().?.firstChild().?;
 
     // Split layout: 40 cells -> 19 output, divider at 19, 20 history cells.
-    for (0..8) |row| try std.testing.expectEqual(@as(u32, '│'), grid.cluster[grid.index(19, row)]);
+    for (0..8) |row| try std.testing.expectEqual(@as(u32, '│'), ui_window.grid().cluster[ui_window.grid().index(19, row)]);
     // The history pane starts at column 20; its tree row paints twistie at
     // 20+1, status glyph at 20+3 and the label at 20+5.
-    try std.testing.expectEqual(@as(u32, '▾'), grid.cluster[grid.index(21, 0)]);
-    try std.testing.expectEqual(@as(u32, '▶'), grid.cluster[grid.index(23, 0)]);
-    try std.testing.expectEqual(@as(u32, 't'), grid.cluster[grid.index(25, 0)]);
-    const history_row = try grid.rowText(allocator, 0);
+    try std.testing.expectEqual(@as(u32, '▾'), ui_window.grid().cluster[ui_window.grid().index(21, 0)]);
+    try std.testing.expectEqual(@as(u32, '▶'), ui_window.grid().cluster[ui_window.grid().index(23, 0)]);
+    try std.testing.expectEqual(@as(u32, 't'), ui_window.grid().cluster[ui_window.grid().index(25, 0)]);
+    const history_row = try ui_window.grid().rowText(allocator, 0);
     defer allocator.free(history_row);
     const divider_byte = std.mem.indexOf(u8, history_row, "│").?;
     try std.testing.expectEqualStrings(" ▾ ▶ task", std.mem.trimEnd(u8, history_row[divider_byte + "│".len ..], " "));
 
     // Focus: the title is bold only while the output pane owns focus.
-    try std.testing.expect((grid.attrs[grid.index(0, 0)] & ui.cell.Attr.bold) == 0);
+    try std.testing.expect((ui_window.grid().attrs[ui_window.grid().index(0, 0)] & ui.cell.Attr.bold) == 0);
     var tab = ui.KeyEvent{ .key = .tab };
     try std.testing.expect(try content.handleKey(&tab));
-    try content.render(&grid, rect);
-    try std.testing.expect((grid.attrs[grid.index(0, 0)] & ui.cell.Attr.bold) != 0);
+    try content.render(rect);
+    try ui_window.paintFrame();
+    try std.testing.expect((ui_window.grid().attrs[ui_window.grid().index(0, 0)] & ui.cell.Attr.bold) != 0);
+    try std.testing.expect(retained_title == content.body.element.?.firstChild().?.firstChild().?);
 
     // Pointer hover over the second history row repaints it and shows the
     // tree's `onHover` indent guide; the clickable label is a DOM node.
     var move = ui.MouseEvent{ .kind = .move, .x = 21, .y = 1 };
     try std.testing.expect(content.handleMouse(&move));
-    try content.render(&grid, rect);
-    try std.testing.expectEqual(ui.cell.packColor(.{ .r = 42, .g = 45, .b = 46 }), grid.bg[grid.index(20, 1)]);
-    try std.testing.expectEqual(@as(u32, '│'), grid.cluster[grid.index(21, 1)]);
+    try content.render(rect);
+    try ui_window.paintFrame();
+    try std.testing.expectEqual(ui.cell.packColor(.{ .r = 42, .g = 45, .b = 46 }), ui_window.grid().bg[ui_window.grid().index(20, 1)]);
+    try std.testing.expectEqual(@as(u32, '│'), ui_window.grid().cluster[ui_window.grid().index(21, 1)]);
 
     const content_root = content.body.element.?;
-    // Title, four output lines, eight divider spans and the history subtree.
-    try std.testing.expectEqual(@as(usize, 14), contentChildren(content_root));
-    const history_content = content.history.body.element.?.firstChild().?.firstChild().?.firstChild().?;
+    // Retained pane hosts: output pane, divider pane and history body.
+    try std.testing.expectEqual(@as(usize, 3), contentChildren(content_root));
+    const output_host = content_root.firstChild().?;
+    const divider_host = output_host.next.?;
+    try std.testing.expectEqual(@as(usize, 5), contentChildren(output_host));
+    try std.testing.expectEqual(@as(usize, 8), contentChildren(divider_host));
+    const history_content = content.history.body.element.?.firstChild().?.firstChild().?.firstChild().?.firstChild().?;
     try std.testing.expectEqual(@as(usize, 2), contentChildren(history_content));
-    try std.testing.expectEqual(ui.Pointer.pointer, history_content.firstChild().?.lastChild().?.style().pointer.?);
+    try std.testing.expectEqual(ui.Pointer.pointer, history_content.firstChild().?.firstChild().?.lastChild().?.prev.?.style().pointer.?);
+}
+
+test "View: test results content skips rendering below the minimum split width" {
+    const allocator = std.testing.allocator;
+    var results = results_mod.TestResultService.init(allocator, std.testing.io);
+    defer results.deinit();
+    var ui_window = try ui.Window.init(allocator, .{ .cols = 2, .rows = 4 });
+    defer ui_window.deinit();
+    const parent = try ui_window.document().createElement(.div);
+    ui_window.document().setRoot(parent);
+    var changed: usize = 0;
+    const content = try TestResultsViewContent.create(allocator, &results, .{
+        .context = &changed,
+        .changed = testHostChanged,
+    });
+    defer content.deinit();
+    content.setVisible(true);
+    content.setFocused(true);
+    try content.body.mount(parent);
+    try content.render(ui.Rect.fromFloats(0, 0, 2, 4));
+    try ui_window.paintFrame();
+    try std.testing.expect(content.body.element.?.firstChild() == null);
+    try content.render(ui.Rect.fromFloats(0, 0, 20, 4));
+    try ui_window.paintFrame();
+    try std.testing.expect(content.body.element.?.firstChild() != null);
 }
 
 fn contentChildren(node: *const ui.Node) usize {

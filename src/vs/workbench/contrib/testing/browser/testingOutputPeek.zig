@@ -46,7 +46,7 @@ pub const TestResultsView = struct {
 
     fn renderBody(context: *anyopaque, rect: ui.Rect, _: bool) !void {
         const self: *TestResultsView = @ptrCast(@alignCast(context));
-        try self.content.render(null, rect);
+        try self.content.render(rect);
     }
     fn setFocused(context: *anyopaque, focused: bool) void {
         const self: *TestResultsView = @ptrCast(@alignCast(context));

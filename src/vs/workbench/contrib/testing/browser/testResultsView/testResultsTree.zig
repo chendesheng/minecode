@@ -1,12 +1,12 @@
 // Port of OutputPeekTree in
 // src/vs/workbench/contrib/testing/browser/testResultsView/testResultsTree.ts.
-// The shared ObjectTree retains identities and collapse state. Browser
-// compression, context menus and coverage nodes are not yet ported.
+// The shared CompressibleObjectTree retains identities, collapse state and
+// compressed paths. Browser context menus and coverage nodes are not yet
+// ported.
 //
 // Terminal adaptation: the tree keeps its range map, scrolling, selection,
-// focus, hover and activation, and only the visible row surface is a `ui`
-// DOM subtree inside a `ui.ScrollView` (`renderDom`). The cell renderer passed
-// to the shared tree is a no-op; rows are painted by the body surface.
+// focus, hover, compression and activation, while reusable row templates are
+// mounted through the shared tree DOM row host (`renderDom`).
 const std = @import("std");
 const icon_presentation = @import("../../../../../platform/theme/common/iconPresentation.zig");
 const ui = @import("ui");
@@ -14,7 +14,7 @@ const types = @import("../../common/testTypes.zig");
 const Result = @import("../../common/testResult.zig").LiveTestResult;
 const Results = @import("../../common/testResultService.zig").TestResultService;
 const subject = @import("testResultsSubject.zig");
-const Row = @import("../../../../../base/browser/ui/list/list.zig").Row;
+const list = @import("../../../../../base/browser/ui/list/list.zig");
 const ViewBody = @import("../../../../../base/browser/ui/viewBody.zig").ViewBody;
 const Allocator = std.mem.Allocator;
 
@@ -83,20 +83,7 @@ pub const Element = struct {
     }
 };
 
-pub const Tree = @import("../../../../../base/browser/ui/tree/objectTree.zig").ObjectTree(*Element);
-
-/// Per-row paint state owned by the shared tree/list, passed through to the DOM
-/// row builder. The owner keeps selection/focus/hover; this is a read-only
-/// snapshot for one paint.
-const RowDetails = struct {
-    selected: bool = false,
-    focused: bool = false,
-    hovered: bool = false,
-    sticky: bool = false,
-    sticky_focused: bool = false,
-    sticky_hovered: bool = false,
-    sticky_last: bool = false,
-};
+pub const Tree = @import("../../../../../base/browser/ui/tree/compressibleObjectTree.zig").CompressibleObjectTree(*Element);
 
 pub const OutputPeekTree = struct {
     allocator: Allocator,
@@ -104,14 +91,13 @@ pub const OutputPeekTree = struct {
     icons: ?icon_presentation.IIconPresenter = null,
     tree: *Tree,
     elements: std.StringHashMapUnmanaged(*Element) = .empty,
-    /// Retained body surface for the virtualized row body. Rows are `ui` nodes
-    /// inside a `ScrollView`.
+    /// Retained body surface for the virtualized row body.
     body: ViewBody = .{},
-    scroll_view: ui.ScrollView = undefined,
 
     pub fn init(a: Allocator, results: *Results) !OutputPeekTree {
         // Rows are DOM; the shared tree still requires a cell renderer slot.
-        const tree = try Tree.init(a, "testResultsTree", .{ .context = @constCast(&{}), .render = renderCellRow }, false, .{});
+        // The upstream result tree is a compressed object tree.
+        const tree = try Tree.init(a, "testResultsTree", true, .{});
         return .{ .allocator = a, .results = results, .tree = tree };
     }
 
@@ -140,15 +126,11 @@ pub const OutputPeekTree = struct {
         return element;
     }
 
-    fn identity(_: *anyopaque, node: *Element) []const u8 {
-        return node.id;
-    }
-
     pub fn refresh(self: *OutputPeekTree) !void {
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
         const a = arena.allocator();
-        const selected = self.tree.view.selectedElement();
+        const selected = self.tree.selectionElement();
         var roots: std.ArrayList(Tree.Element) = .empty;
         var older: std.ArrayList(Tree.Element) = .empty;
         var index = self.results.runs.count();
@@ -163,21 +145,20 @@ pub const OutputPeekTree = struct {
                 latest = false;
             } else {
                 const element = try self.getOrCreate(.{ .id = run.id, .kind = .run, .result = run });
-                try older.append(a, .{ .element = element, .children = children, .collapsible = true, .collapsed = if (self.tree.hasElement(element)) null else true });
+                try older.append(a, .{ .element = element, .children = children, .collapsible = true, .incompressible = true, .collapsed = if (self.tree.has(element)) null else true });
             }
         }
         if (older.items.len > 0) {
             const node = try self.getOrCreate(.{ .id = "older", .kind = .older });
-            try roots.append(a, .{ .element = node, .children = older.items, .collapsible = true, .collapsed = if (self.tree.hasElement(node)) null else true });
+            try roots.append(a, .{ .element = node, .children = older.items, .collapsible = true, .incompressible = true, .collapsed = if (self.tree.has(node)) null else true });
         }
-        try self.tree.model.setChildrenWithOptions(null, roots.items, .{ .diff_identity_provider = .{ .context = self, .get_id = identity }, .diff_depth = std.math.maxInt(usize) });
-        try self.tree.view.refresh();
-        if (selected) |element| if (self.tree.hasElement(element)) self.tree.view.setSelectionNodeNoReveal(self.tree.model.getNode(element) catch null);
+        try self.tree.setChildren(null, roots.items);
+        if (selected) |element| if (self.tree.has(element)) self.tree.setSelectionElementNoReveal(element);
         // Prune discarded history only after the tree detached its nodes.
         var removed: std.ArrayList([]const u8) = .empty;
         var iterator = self.elements.iterator();
         while (iterator.next()) |entry| {
-            if (!self.tree.hasElement(entry.value_ptr.*)) try removed.append(a, entry.key_ptr.*);
+            if (!self.tree.has(entry.value_ptr.*)) try removed.append(a, entry.key_ptr.*);
         }
         for (removed.items) |id| self.destroy(self.elements.fetchRemove(id).?.value);
     }
@@ -198,20 +179,30 @@ pub const OutputPeekTree = struct {
                     const message_node = try self.getOrCreate(.{ .id = try std.fmt.allocPrint(a, "{s}/message/{d}/{d}/{s}", .{ run.id, task_index, message_index, item.id }), .kind = .message, .result = run, .task_index = task_index, .test_id = item.id, .message_index = message_index });
                     try messages.append(a, .{ .element = message_node });
                 }
-                try tests.append(a, .{ .element = test_node, .children = messages.items, .collapsible = messages.items.len > 0, .collapsed = if (self.tree.hasElement(test_node)) null else false });
+                try tests.append(a, .{ .element = test_node, .children = messages.items, .collapsible = messages.items.len > 0, .incompressible = true, .collapsed = if (self.tree.has(test_node)) null else false });
             }
-            task.* = .{ .element = task_node, .children = tests.items, .collapsible = true, .collapsed = if (self.tree.hasElement(task_node)) null else false };
+            task.* = .{ .element = task_node, .children = tests.items, .collapsible = true, .collapsed = if (self.tree.has(task_node)) null else false };
         }
         return tasks;
     }
 
     pub fn renderedItem(self: *OutputPeekTree, index: usize) ?*Element {
-        if (index >= self.tree.view.rendered.items.len) return null;
-        return self.tree.view.rendered.items[index].element;
+        const elements = self.renderedElements(index);
+        return if (elements.len == 0) null else elements[elements.len - 1];
+    }
+
+    /// The raw elements represented by one rendered compressed row. The last
+    /// element is what upstream's `DefaultElementMapper` exposes as the
+    /// selected/activated value; tests that look up a logical test case in a
+    /// row compressed with its message must inspect the whole chain.
+    pub fn renderedElements(self: *const OutputPeekTree, index: usize) []const *Element {
+        const node = self.tree.renderedNode(index) orelse return &.{};
+        const compressed = node.element orelse return &.{};
+        return compressed.elements;
     }
 
     pub fn select(self: *OutputPeekTree, element: *Element) void {
-        self.tree.view.setSelectionNode(self.tree.model.getNode(element) catch null);
+        self.tree.setSelectionElement(element);
     }
 
     pub fn firstTask(self: *OutputPeekTree) ?*Element {
@@ -222,109 +213,98 @@ pub const OutputPeekTree = struct {
         return null;
     }
 
-    /// The shared tree's cell renderer contract. Rows are DOM (`renderDom`), so
-    /// no cells are painted through this path.
-    fn renderCellRow(_: *anyopaque, _: *const Row, _: *const Tree.Model.Node) void {}
-
-    /// Builds the visible rows plus the sticky-scroll overlay as `ui` nodes.
-    /// Selection, hover, focus, scrolling and
+    /// Builds the tree's visible rows, sticky rows and compressed paths through
+    /// the shared tree DOM row host. Selection, hover, focus, scrolling and
     /// hit testing stay in the shared tree/list.
-    pub fn renderDom(self: *OutputPeekTree, grid: ?*ui.CellGrid, rect: ui.Rect) !void {
+    pub fn renderDom(self: *OutputPeekTree, rect: ui.Rect) !void {
         const width = rect.w.snap();
         const height = rect.h.snap();
         if (width == 0 or height == 0) return;
-
-        const view = self.tree.view;
-        view.prepareRender(rect);
-        const list_view = &view.widget.view;
-        const total = self.tree.count();
-        const root = try self.body.update(rect.x.snap(), rect.y.snap(), width, height, row_background);
-        const doc = root.ownerDocument();
-
-        const scroll_top = ui.cell.snap(list_view.scroll_top);
-        try self.scroll_view.init(doc, root, .{
-            .width = width,
-            .height = height,
-            .content_height = total,
-            .initial_scroll = @min(scroll_top, total),
-            // The tree's cell path painted full-width rows and no bar; keep
-            // that output and leave wheel handling with the shared tree.
-            .scrollbar = false,
-            .background = row_background,
-        });
-        const content_width = self.scroll_view.viewportWidth();
-        const guides = switch (view.options.render_indent_guides) {
-            .none => false,
-            .always => true,
-            .on_hover => list_view.mouse_inside,
-        };
-        const start = @min(scroll_top, total);
-        const end = @min(start + height, total);
-        const selected = list_view.selection();
-        const focused = list_view.focused;
-        const hovered = list_view.hovered;
-        var index = start;
-        while (index < end) : (index += 1) {
-            if (index >= view.rendered.items.len) break;
-            const node = view.rendered.items[index];
-            const element = node.element orelse continue;
-            try self.appendRow(doc, self.scroll_view.contentNode(), node, element, @floatFromInt(index), 1, content_width, guides, .{
-                .selected = selected != null and selected.? == index,
-                .focused = focused,
-                .hovered = hovered != null and hovered.? == index,
-            });
-        }
-
-        const sticky = view.stickyScrollNodes();
-        if (sticky.len > 0) {
-            const overlay = try doc.createElement(.div);
-            try overlay.setStyle(.{
-                .position = .absolute,
-                .left = .{ .cells = 0 },
-                .top = .{ .cells = 0 },
-                .width = .{ .cells = @floatFromInt(content_width) },
-                .height = .{ .cells = @floatFromInt(height) },
-            });
-            _ = try root.appendChild(overlay);
-            var last_painted: ?usize = null;
-            for (sticky, 0..) |entry, sticky_index| {
-                const visible_top = @ceil(entry.position);
-                const visible_bottom = @floor(entry.position + entry.height);
-                if (visible_bottom <= 0 or visible_top >= @as(f64, @floatFromInt(height))) continue;
-                last_painted = sticky_index;
-            }
-            for (sticky, 0..) |entry, sticky_index| {
-                const visible_top = @ceil(entry.position);
-                const visible_bottom = @floor(entry.position + entry.height);
-                if (visible_bottom <= 0 or visible_top >= @as(f64, @floatFromInt(height))) continue;
-                const element = entry.node.element orelse continue;
-                try self.appendRow(doc, overlay, entry.node, element, entry.position, entry.height, content_width, guides, .{
-                    .sticky = true,
-                    .sticky_focused = view.stickyScrollFocused() and view.stickyScrollFocus() == entry.node,
-                    .sticky_hovered = view.stickyScrollHovered() != null and view.stickyScrollHovered().? == sticky_index,
-                    .sticky_last = last_painted != null and last_painted.? == sticky_index,
-                });
-            }
-        }
-
-        try self.body.paint(grid);
+        self.tree.setDomRenderer(outputPeekTreeDomRenderer(self));
+        const root = try self.body.layout(rect.x.snap(), rect.y.snap(), width, height, row_background);
+        try self.tree.renderDom(root.ownerDocument(), root, rect, row_background);
     }
 
-    /// Builds one tree row: indent guides, twistie, result glyph and label.
-    /// Positions reproduce the previous cell renderer (one leading cell, then
-    /// two cells per depth level, twistie, glyph and label).
-    fn appendRow(
-        self: *OutputPeekTree,
-        doc: *ui.Document,
-        parent: *ui.Node,
-        node: *const Tree.Model.Node,
-        element: *Element,
-        top: f64,
-        height: f64,
-        width: usize,
-        render_indent_guides: bool,
-        details: RowDetails,
-    ) !void {
+    const OutputPeekDomTemplate = struct {
+        surface: *ui.Node,
+        indent: *ui.Node,
+        twistie: *ui.Node,
+        glyph: *ui.Node,
+        label: *ui.Node,
+        description: *ui.Node,
+    };
+
+    fn outputPeekTreeDomRenderer(self: *OutputPeekTree) list.DomRenderer {
+        return .{
+            .context = self,
+            .template_id = 0,
+            .render_template = renderOutputPeekTemplate,
+            .render_element = renderOutputPeekElement,
+            .dispose_template = disposeOutputPeekTemplate,
+        };
+    }
+
+    fn disposeOutputPeekTemplate(_: *anyopaque, template_ptr: *anyopaque) void {
+        const template: *OutputPeekDomTemplate = @ptrCast(@alignCast(template_ptr));
+        template.surface.ownerDocument().allocator.destroy(template);
+    }
+
+    fn renderOutputPeekTemplate(_: *anyopaque, container: *ui.Node) anyerror!*anyopaque {
+        const doc = container.ownerDocument();
+        const template = try doc.allocator.create(OutputPeekDomTemplate);
+        errdefer doc.allocator.destroy(template);
+        const surface = try doc.createElement(.div);
+        try surface.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = 0 },
+            .top = .{ .cells = 0 },
+            .width = .{ .percent = 100 },
+            .height = .{ .percent = 100 },
+            .overflow = .hidden,
+        });
+        _ = try container.appendChild(surface);
+
+        const indent = try createDomRun(doc, surface);
+        const twistie = try createDomRun(doc, surface);
+        const glyph = try createDomRun(doc, surface);
+        const label = try createDomRun(doc, surface);
+        const description = try createDomRun(doc, surface);
+        try description.setStyle(.{ .display = .none });
+        template.* = .{
+            .surface = surface,
+            .indent = indent,
+            .twistie = twistie,
+            .glyph = glyph,
+            .label = label,
+            .description = description,
+        };
+        return @ptrCast(template);
+    }
+
+    /// Updates one tree row: indent guides, twistie, result glyph and label.
+    /// Compressed chains follow the upstream renderer: when the last element
+    /// is a task/message, the preceding element supplies the row and the last
+    /// element supplies its description.
+    fn renderOutputPeekElement(
+        context: *anyopaque,
+        element: list.Element,
+        _: usize,
+        template_ptr: *anyopaque,
+        details: list.DomRowDetails,
+    ) anyerror!void {
+        const self: *OutputPeekTree = @ptrCast(@alignCast(context));
+        const template: *OutputPeekDomTemplate = @ptrCast(@alignCast(template_ptr));
+        const node: *const Tree.Node = @ptrCast(@alignCast(element));
+        const compressed = node.element orelse return;
+        const chain = compressed.elements;
+        if (chain.len == 0) return;
+        var base = chain[chain.len - 1];
+        var subject_element: ?*Element = null;
+        if ((base.kind == .task or base.kind == .message) and chain.len >= 2) {
+            subject_element = base;
+            base = chain[chain.len - 2];
+        }
+
         const sticky_highlight = details.sticky and (details.sticky_hovered or details.sticky_focused);
         var background = row_background;
         var bold = false;
@@ -338,34 +318,30 @@ pub const OutputPeekTree = struct {
         } else if (details.hovered) {
             background = hover_background;
         }
-
-        const row = try doc.createElement(.div);
-        try row.setStyle(.{
+        try template.surface.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
-            .top = .{ .cells = @floatCast(top) },
-            .width = .{ .cells = @floatFromInt(width) },
-            .height = .{ .cells = @floatCast(height) },
+            .top = .{ .cells = 0 },
+            .width = .{ .percent = 100 },
+            .height = .{ .percent = 100 },
             .overflow = .hidden,
             .background = background,
             .color = text_foreground,
             .bold = bold,
             .underline = details.sticky and details.sticky_last,
         });
-        _ = try parent.appendChild(row);
 
         const indent_width = (node.depth -| 1) * indent_cells;
         var indent_text: std.ArrayList(u8) = .empty;
         defer indent_text.deinit(self.allocator);
         for (0..indent_width) |cell| {
-            if (render_indent_guides and cell % indent_cells == 0) {
+            if (details.render_indent_guides and cell % indent_cells == 0) {
                 try indent_text.appendSlice(self.allocator, "│");
             } else {
                 try indent_text.append(self.allocator, ' ');
             }
         }
-        const indent = try doc.createElement(.span);
-        try indent.setStyle(.{
+        try template.indent.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 1 },
             .top = .{ .cells = 0 },
@@ -373,11 +349,9 @@ pub const OutputPeekTree = struct {
             .white_space = .pre,
             .overflow = .hidden,
         });
-        try indent.setTextContent(indent_text.items);
-        _ = try row.appendChild(indent);
+        try setDomRunText(template.indent, indent_text.items);
 
-        const twistie = try doc.createElement(.span);
-        try twistie.setStyle(.{
+        try template.twistie.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = @floatFromInt(1 + indent_width) },
             .top = .{ .cells = 0 },
@@ -386,25 +360,26 @@ pub const OutputPeekTree = struct {
             .white_space = .pre,
             .overflow = .hidden,
         });
-        try twistie.setTextContent(if (node.collapsible) icon_presentation.disclosureGlyph(self.icons, !node.collapsed) else " ");
-        _ = try row.appendChild(twistie);
+        try setDomRunText(
+            template.twistie,
+            if (node.collapsible) icon_presentation.disclosureGlyph(self.icons, !node.collapsed) else " ",
+        );
 
-        const state = element.state();
+        const state = base.state();
         const glyph: []const u8 = switch (state) {
             .passed => "✓",
             .failed, .errored => "×",
             .running => "▶",
             .queued => "◷",
             .skipped => "−",
-            .unset => if (element.kind == .task or element.kind == .run or element.kind == .older) " " else "○",
+            .unset => if (base.kind == .task or base.kind == .run or base.kind == .older) " " else "○",
         };
         const glyph_color: ui.Color = switch (state) {
             .passed => passed_foreground,
             .failed, .errored => failed_foreground,
             else => pending_foreground,
         };
-        const glyph_node = try doc.createElement(.span);
-        try glyph_node.setStyle(.{
+        try template.glyph.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = @floatFromInt(1 + indent_width + 2) },
             .top = .{ .cells = 0 },
@@ -414,29 +389,50 @@ pub const OutputPeekTree = struct {
             .overflow = .hidden,
             .color = glyph_color,
         });
-        try glyph_node.setTextContent(glyph);
-        _ = try row.appendChild(glyph_node);
+        try setDomRunText(template.glyph, glyph);
 
-        const label = try doc.createElement(.span);
-        try label.setStyle(.{
+        const label_left = 1 + indent_width + 4;
+        var label_text: std.ArrayList(u8) = .empty;
+        defer label_text.deinit(self.allocator);
+        try self.appendSanitizedText(&label_text, base.label());
+        try template.label.setStyle(.{
             .position = .absolute,
-            .left = .{ .cells = @floatFromInt(1 + indent_width + 4) },
+            .left = .{ .cells = @floatFromInt(label_left) },
             .top = .{ .cells = 0 },
             .height = .{ .cells = 1 },
             .white_space = .pre,
             .overflow = .hidden,
             .pointer = .pointer,
         });
-        try self.setSanitizedText(label, element.label());
-        _ = try row.appendChild(label);
+        try setDomRunText(template.label, label_text.items);
+
+        if (subject_element) |value| {
+            var description_text: std.ArrayList(u8) = .empty;
+            defer description_text.deinit(self.allocator);
+            try self.appendSanitizedText(&description_text, value.label());
+            if (description_text.items.len > 0) {
+                try template.description.setStyle(.{
+                    .position = .absolute,
+                    .left = .{ .cells = @floatFromInt(label_left + ui.text.width(label_text.items) + 1) },
+                    .top = .{ .cells = 0 },
+                    .height = .{ .cells = 1 },
+                    .white_space = .pre,
+                    .overflow = .hidden,
+                    .color = pending_foreground,
+                });
+                try setDomRunText(template.description, description_text.items);
+            } else {
+                try template.description.setStyle(.{ .display = .none });
+            }
+        } else {
+            try template.description.setStyle(.{ .display = .none });
+        }
     }
 
     /// Result labels are raw output text in places; the previous cell renderer
     /// skipped terminal control sequences and mapped control characters to a
     /// space. Do the same before handing the string to the DOM text run.
-    fn setSanitizedText(self: *OutputPeekTree, node: *ui.Node, text: []const u8) !void {
-        var value: std.ArrayList(u8) = .empty;
-        defer value.deinit(self.allocator);
+    fn appendSanitizedText(self: *OutputPeekTree, value: *std.ArrayList(u8), text: []const u8) !void {
         var index: usize = 0;
         while (index < text.len) {
             if (text[index] == 0x1b and index + 1 < text.len and text[index + 1] == '[') {
@@ -471,9 +467,23 @@ pub const OutputPeekTree = struct {
             const length = std.unicode.utf8Encode(cp, &buffer) catch continue;
             try value.appendSlice(self.allocator, buffer[0..length]);
         }
-        try node.setTextContent(value.items);
     }
 };
+
+fn createDomRun(doc: *ui.Document, parent: *ui.Node) !*ui.Node {
+    const span = try doc.createElement(.span);
+    _ = try span.appendChild(try doc.createText(""));
+    _ = try parent.appendChild(span);
+    return span;
+}
+
+fn setDomRunText(span: *ui.Node, text: []const u8) !void {
+    if (span.firstChild()) |text_node| {
+        try text_node.setTextContent(text);
+    } else {
+        try span.setTextContent(text);
+    }
+}
 
 test "View: test results tree paints DOM rows, selection and hover" {
     const allocator = std.testing.allocator;
@@ -499,48 +509,86 @@ test "View: test results tree paints DOM rows, selection and hover" {
     tree.tree.setFocus(true);
     tree.select(tree.renderedItem(0).?);
 
-    var grid = try ui.CellGrid.init(allocator, 30, 6);
-    defer grid.deinit();
     try tree.body.mount(parent);
-    try tree.renderDom(&grid, ui.Rect.fromFloats(0, 0, 30, 6));
+    try tree.renderDom(ui.Rect.fromFloats(0, 0, 30, 6));
+    try ui_window.paintFrame();
 
-    const task_row = try grid.rowText(allocator, 0);
+    const task_row = try ui_window.grid().rowText(allocator, 0);
     defer allocator.free(task_row);
     try std.testing.expectEqualStrings(" ▾ ▶ task", std.mem.trimEnd(u8, task_row, " "));
-    const test_row = try grid.rowText(allocator, 1);
+    const test_row = try ui_window.grid().rowText(allocator, 1);
     defer allocator.free(test_row);
     try std.testing.expectEqualStrings("     ✓ test", std.mem.trimEnd(u8, test_row, " "));
 
     // Focused selection paints the shared active-selection background.
-    try std.testing.expectEqual(ui.cell.packColor(focused_selection_background), grid.bg[grid.index(0, 0)]);
-    try std.testing.expectEqual(ui.cell.packColor(row_background), grid.bg[grid.index(0, 1)]);
+    try std.testing.expectEqual(ui.cell.packColor(focused_selection_background), ui_window.grid().bg[ui_window.grid().index(0, 0)]);
+    try std.testing.expectEqual(ui.cell.packColor(row_background), ui_window.grid().bg[ui_window.grid().index(0, 1)]);
 
-    // The row template is DOM under the scroll view: indent, twistie, glyph,
-    // label, with a clickable label span.
+    // The row template is DOM under the shared row host: indent, twistie,
+    // glyph, label, with a clickable label span.
     const content = treeContent(tree.body.element.?);
     try std.testing.expectEqual(@as(usize, 2), contentChildren(content));
     try std.testing.expectEqual(ui.Pointer.pointer, firstRowLabel(content).style().pointer.?);
+    const held_row = content.firstChild().?;
 
     // Hover stays owned by the tree; the row repaints with the hover color and
-    // `onHover` indent guides appear.
+    // `onHover` indent guides appear. Repainting reuses the row template.
     var hover = ui.MouseEvent{ .kind = .move, .x = 2, .y = 1 };
     try std.testing.expect(tree.tree.handleMouse(&hover));
-    try tree.renderDom(&grid, ui.Rect.fromFloats(0, 0, 30, 6));
-    try std.testing.expectEqual(ui.cell.packColor(hover_background), grid.bg[grid.index(0, 1)]);
-    try std.testing.expectEqual(@as(u32, '│'), grid.cluster[grid.index(1, 1)]);
-    const hovered_row = try grid.rowText(allocator, 1);
+    try tree.renderDom(ui.Rect.fromFloats(0, 0, 30, 6));
+    try ui_window.paintFrame();
+    try std.testing.expect(held_row == treeContent(tree.body.element.?).firstChild().?);
+    try std.testing.expectEqual(ui.cell.packColor(hover_background), ui_window.grid().bg[ui_window.grid().index(0, 1)]);
+    try std.testing.expectEqual(@as(u32, '│'), ui_window.grid().cluster[ui_window.grid().index(1, 1)]);
+    const hovered_row = try ui_window.grid().rowText(allocator, 1);
     defer allocator.free(hovered_row);
     try std.testing.expectEqualStrings(" │   ✓ test", std.mem.trimEnd(u8, hovered_row, " "));
     try std.testing.expectEqual(ui.Pointer.pointer, firstRowLabel(treeContent(tree.body.element.?)).style().pointer.?);
 }
 
-/// `root -> scroll view root -> viewport -> content`.
+test "View: test results tree compresses a single message with its test row" {
+    const allocator = std.testing.allocator;
+    var results = Results.init(allocator, std.testing.io);
+    defer results.deinit();
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const run = try results.create("run", .null, false);
+    const task = try std.json.parseFromSliceLeaky(types.Value, a, "{\"id\":\"task\",\"name\":\"task\"}", .{});
+    try run.addTask(task);
+    const items = try std.json.parseFromSliceLeaky(types.Value, a, "[{\"extId\":\"ctrl\",\"label\":\"test\"}]", .{});
+    try run.addTests("ctrl", items.array.items);
+    try run.updateState("task", "ctrl", .passed, null);
+    const message = try std.json.parseFromSliceLeaky(types.Value, a, "{\"type\":0,\"message\":\"failure detail\"}", .{});
+    try run.appendMessages("task", "ctrl", &.{message});
+
+    var ui_window = try ui.Window.init(allocator, .{ .cols = 34, .rows = 4 });
+    defer ui_window.deinit();
+    const parent = try ui_window.document().createElement(.div);
+    ui_window.document().setRoot(parent);
+    var tree = try OutputPeekTree.init(allocator, &results);
+    defer tree.deinit();
+    try tree.refresh();
+    try tree.body.mount(parent);
+    try tree.renderDom(ui.Rect.fromFloats(0, 0, 34, 4));
+    try ui_window.paintFrame();
+
+    // The compressible result tree joins the test and its only message into
+    // one rendered row, displaying the test label and the message description.
+    try std.testing.expectEqual(@as(usize, 2), tree.tree.count());
+    try std.testing.expectEqual(@as(usize, 2), contentChildren(treeContent(tree.body.element.?)));
+    const row = try ui_window.grid().rowText(allocator, 1);
+    defer allocator.free(row);
+    try std.testing.expectEqualStrings("     ✓ test failure detail", std.mem.trimEnd(u8, row, " "));
+}
+
+/// `body root -> row host -> scroll view root -> viewport -> content`.
 fn treeContent(root: *ui.Node) *ui.Node {
-    return root.firstChild().?.firstChild().?.firstChild().?;
+    return root.firstChild().?.firstChild().?.firstChild().?.firstChild().?;
 }
 
 fn firstRowLabel(content: *ui.Node) *ui.Node {
-    return content.firstChild().?.lastChild().?;
+    return content.firstChild().?.firstChild().?.lastChild().?.prev.?;
 }
 
 fn contentChildren(node: *const ui.Node) usize {
