@@ -38,6 +38,19 @@ pub const ListWidget = struct {
         self.view.deinit();
     }
 
+    fn snapshotSelection(self: *const ListWidget) ?[]usize {
+        return self.view.allocator.dupe(usize, self.view.getSelection()) catch null;
+    }
+
+    fn freeSelectionSnapshot(self: *const ListWidget, snapshot: ?[]usize) void {
+        if (snapshot) |value| self.view.allocator.free(value);
+    }
+
+    fn selectionChanged(self: *const ListWidget, previous: ?[]usize) bool {
+        const before = previous orelse return true;
+        return !std.mem.eql(usize, before, self.view.getSelection());
+    }
+
     pub fn count(self: *const ListWidget) usize {
         return self.view.count();
     }
@@ -47,7 +60,8 @@ pub const ListWidget = struct {
     }
 
     pub fn splice(self: *ListWidget, index: usize, delete_count: usize, elements: []const Element) !void {
-        const previous = self.view.selection();
+        const previous = self.snapshotSelection();
+        defer self.freeSelectionSnapshot(previous);
         try self.view.splice(index, delete_count, elements);
         const end = index +| delete_count;
         if (self.anchor) |anchor| {
@@ -58,9 +72,8 @@ pub const ListWidget = struct {
                 self.anchor = null;
             }
         }
-        const current = self.view.selection();
-        if (previous != current) {
-            if (self.on_selection) |callback| callback(self.selection_context, current);
+        if (self.selectionChanged(previous)) {
+            if (self.on_selection) |callback| callback(self.selection_context, self.view.selection());
         }
     }
 
@@ -137,9 +150,10 @@ pub const ListWidget = struct {
     }
 
     pub fn setSelectionArrayWithPadding(self: *ListWidget, indexes: []const usize, padding_top: f64) void {
-        const previous = self.view.selection();
+        const previous = self.snapshotSelection();
+        defer self.freeSelectionSnapshot(previous);
         self.view.setSelectionArrayWithPadding(indexes, padding_top);
-        if (previous != self.view.selection()) {
+        if (self.selectionChanged(previous)) {
             if (self.on_selection) |callback| callback(self.selection_context, self.view.selection());
         }
     }
@@ -147,17 +161,19 @@ pub const ListWidget = struct {
     /// Restores a selection without scrolling the viewport, like the
     /// selection rewrite a list splice performs upstream.
     pub fn selectOnly(self: *ListWidget, index: ?usize) void {
-        const previous = self.view.selection();
+        const previous = self.snapshotSelection();
+        defer self.freeSelectionSnapshot(previous);
         self.view.selectOnly(index);
-        if (previous != index) {
-            if (self.on_selection) |callback| callback(self.selection_context, index);
+        if (self.selectionChanged(previous)) {
+            if (self.on_selection) |callback| callback(self.selection_context, self.view.selection());
         }
     }
 
     pub fn selectOnlyArray(self: *ListWidget, indexes: []const usize) void {
-        const previous = self.view.selection();
+        const previous = self.snapshotSelection();
+        defer self.freeSelectionSnapshot(previous);
         self.view.selectOnlyArray(indexes);
-        if (previous != self.view.selection()) {
+        if (self.selectionChanged(previous)) {
             if (self.on_selection) |callback| callback(self.selection_context, self.view.selection());
         }
     }

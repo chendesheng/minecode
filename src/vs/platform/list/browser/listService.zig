@@ -86,6 +86,14 @@ pub const WorkbenchListWidget = struct {
     /// selection. Upstream binds `listHasSelectionOrFocus` to
     /// `selection.length > 0 || focus.length > 0`.
     has_selection: ?*const fn (context: *anyopaque) bool = null,
+    /// Number of rows in this widget's selection array.
+    selection_count: ?*const fn (context: *anyopaque) usize = null,
+    /// Upstream `WorkbenchListSupportsMultiSelectContextKey` mirrors the
+    /// widget's `multipleSelectionSupport` option.
+    multiple_selection_support: bool = true,
+    /// Upstream `WorkbenchListSelectionNavigation` mirrors the widget's
+    /// `selectionNavigation` option.
+    selection_navigation: bool = false,
 };
 
 /// The visible-row access a list exposes to the terminal's type-navigation
@@ -181,15 +189,42 @@ pub const ListService = struct {
         return if (self.last_focused_widget) |registration| registration.widget else null;
     }
 
+    /// The last focused list's current selection length. `has_selection`
+    /// remains supported for single-selection widgets/tests that predate the
+    /// selection array.
+    pub fn selectionCount(self: *const ListService) usize {
+        const widget = self.lastFocusedList() orelse return 0;
+        if (widget.selection_count) |selection_count| return selection_count(widget.context);
+        if (widget.has_selection) |has_selection| return if (has_selection(widget.context)) 1 else 0;
+        return 0;
+    }
+
     /// Port of the value WorkbenchList/WorkbenchTree assign to
     /// `WorkbenchListHasSelectionOrFocus`: a selection exists, or the list
-    /// itself has focus. The single-selection model has no separate focus
-    /// row, so `ListFocus.focused` is the terminal counterpart of
-    /// `getFocus().length > 0`.
+    /// itself has focus. The single-focus model has no separate focus row, so
+    /// `ListFocus.focused` is the terminal counterpart of `getFocus().length > 0`.
     pub fn hasSelectionOrFocus(self: *const ListService) bool {
         const widget = self.lastFocusedList() orelse return false;
         if (widget.focus.focused) return true;
-        return if (widget.has_selection) |has_selection| has_selection(widget.context) else false;
+        return self.selectionCount() > 0;
+    }
+
+    pub fn hasDoubleSelection(self: *const ListService) bool {
+        return self.selectionCount() == 2;
+    }
+
+    pub fn hasMultiSelection(self: *const ListService) bool {
+        return self.selectionCount() > 1;
+    }
+
+    pub fn supportsMultiselect(self: *const ListService) bool {
+        const widget = self.lastFocusedList() orelse return true;
+        return widget.multiple_selection_support;
+    }
+
+    pub fn selectionNavigation(self: *const ListService) bool {
+        const widget = self.lastFocusedList() orelse return false;
+        return widget.selection_navigation;
     }
 
     /// The native widget lifetime owns the registration; its dispose event

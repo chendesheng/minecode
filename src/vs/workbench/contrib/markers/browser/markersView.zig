@@ -142,13 +142,15 @@ pub const MarkersView = struct {
             .context = self,
             .focus = focus,
             .run = runListCommand,
-            .has_selection = hasListSelection,
+            .selection_count = listSelectionCount,
+            .multiple_selection_support = true,
+            .selection_navigation = true,
         });
     }
 
-    fn hasListSelection(context: *anyopaque) bool {
+    fn listSelectionCount(context: *anyopaque) usize {
         const self: *MarkersView = @ptrCast(@alignCast(context));
-        return self.selectedMarker() != null;
+        return if (self.selectedMarker() != null) 1 else 0;
     }
 
     pub fn setListFocused(self: *MarkersView, focused: bool) void {

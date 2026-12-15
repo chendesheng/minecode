@@ -435,13 +435,15 @@ pub const SearchView = struct {
             .context = self,
             .focus = &self.list_focus,
             .run = runListCommand,
-            .has_selection = hasListSelection,
+            .selection_count = listSelectionCount,
+            .multiple_selection_support = true,
+            .selection_navigation = true,
         });
     }
 
-    fn hasListSelection(context: *anyopaque) bool {
+    fn listSelectionCount(context: *anyopaque) usize {
         const self: *SearchView = @ptrCast(@alignCast(context));
-        return self.selectedRow() != null;
+        return self.tree.tree.view.widget.getSelection().len;
     }
 
     fn onListSelection(context: ?*anyopaque, _: ?usize) void {

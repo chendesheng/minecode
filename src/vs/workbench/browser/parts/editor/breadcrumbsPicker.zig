@@ -995,19 +995,20 @@ pub const Picker = struct {
             .context = self,
             .focus = &self.list_focus,
             .run = runListCommand,
-            .has_selection = hasListSelection,
+            .selection_count = listSelectionCount,
+            .multiple_selection_support = false,
         });
     }
 
-    fn hasListSelection(context: *anyopaque) bool {
+    fn listSelectionCount(context: *anyopaque) usize {
         const self: *Picker = @ptrCast(@alignCast(context));
         if (self.file) |picker| {
-            if (picker.isVisible()) return picker.selectedPath() != null;
+            if (picker.isVisible()) return if (picker.selectedPath() != null) 1 else 0;
         }
         if (self.outline) |picker| {
-            if (picker.isVisible()) return picker.selectedLabel() != null;
+            if (picker.isVisible()) return if (picker.selectedLabel() != null) 1 else 0;
         }
-        return false;
+        return 0;
     }
 
     fn onListSelection(context: ?*anyopaque, _: ?usize) void {
@@ -1017,12 +1018,14 @@ pub const Picker = struct {
 
     fn bindFileListHandle(self: *Picker) void {
         const list_widget = &self.file.?.tree.tree.view.widget;
+        list_widget.multiple_selection_support = false;
         list_widget.selection_context = self;
         list_widget.on_selection = onListSelection;
     }
 
     fn bindOutlineListHandle(self: *Picker) void {
         const list_widget = &self.outline.?.tree.tree.view.widget;
+        list_widget.multiple_selection_support = false;
         list_widget.selection_context = self;
         list_widget.on_selection = onListSelection;
     }

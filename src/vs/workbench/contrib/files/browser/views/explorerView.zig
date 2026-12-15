@@ -344,7 +344,8 @@ pub const Sidebar = struct {
             .context = self,
             .focus = &self.list_focus,
             .run = runListCommand,
-            .has_selection = hasListSelection,
+            .selection_count = listSelectionCount,
+            .multiple_selection_support = true,
             .type_navigation = .{
                 .context = self,
                 .count = typeNavigationCount,
@@ -355,9 +356,9 @@ pub const Sidebar = struct {
         });
     }
 
-    fn hasListSelection(context: *anyopaque) bool {
+    fn listSelectionCount(context: *anyopaque) usize {
         const self: *Sidebar = @ptrCast(@alignCast(context));
-        return self.tree.selectionElement() != null;
+        return self.tree.tree.view.widget.getSelection().len;
     }
 
     fn onListSelection(context: ?*anyopaque, _: ?usize) void {

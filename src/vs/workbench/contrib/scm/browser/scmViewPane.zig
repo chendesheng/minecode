@@ -1234,13 +1234,14 @@ pub const SCMViewPane = struct {
             .context = self,
             .focus = &self.list_focus,
             .run = runListCommand,
-            .has_selection = hasListSelection,
+            .selection_count = listSelectionCount,
+            .multiple_selection_support = true,
         });
     }
 
-    fn hasListSelection(context: *anyopaque) bool {
+    fn listSelectionCount(context: *anyopaque) usize {
         const self: *SCMViewPane = @ptrCast(@alignCast(context));
-        return self.selectedRowIndex() != null;
+        return if (self.selectedRowIndex() != null) 1 else 0;
     }
 
     pub fn setPaneFocused(self: *SCMViewPane, focused: bool) void {

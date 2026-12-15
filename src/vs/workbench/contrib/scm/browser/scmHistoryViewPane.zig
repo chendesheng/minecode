@@ -1150,13 +1150,14 @@ pub const SCMHistoryViewPane = struct {
             .context = self,
             .focus = &self.list_focus,
             .run = runListCommand,
-            .has_selection = hasListSelection,
+            .selection_count = listSelectionCount,
+            .multiple_selection_support = false,
         });
     }
 
-    fn hasListSelection(context: *anyopaque) bool {
+    fn listSelectionCount(context: *anyopaque) usize {
         const self: *SCMHistoryViewPane = @ptrCast(@alignCast(context));
-        return self.selection_active and self.rows.items.len > 0;
+        return if (self.selection_active and self.rows.items.len > 0) 1 else 0;
     }
 
     pub fn setPaneFocused(self: *SCMHistoryViewPane, focused: bool) void {

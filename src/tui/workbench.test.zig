@@ -10927,6 +10927,57 @@ test "Workbench: listHasSelectionOrFocus follows list selection and focus events
     try std.testing.expect(!keys.getContextKeyValue("listHasSelectionOrFocus").boolean);
 }
 
+test "Workbench: list selection and capability context keys follow the focused list" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, io, &tmp, "list-state-a.txt", "alpha");
+    defer allocator.free(path);
+    const second_path = try seedFile(allocator, io, &tmp, "list-state-b.txt", "beta");
+    defer allocator.free(second_path);
+    const third_path = try seedFile(allocator, io, &tmp, "list-state-c.txt", "gamma");
+    defer allocator.free(third_path);
+    const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer allocator.free(root);
+    const window = try TestWindow.init(allocator, io, &.{path}, 80, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.initSidebar(root);
+    pumpSidebarForTests(wb);
+    const keys = (try wb.ensureContextKeys()).interface();
+    wb.focusSidebar();
+    const explorer = wb.sidebar.?;
+    const explorer_list = &explorer.tree.tree.view.widget;
+    try std.testing.expect(explorer.tree.count() >= 3);
+    try std.testing.expect(keys.getContextKeyValue("listSupportsMultiselect").boolean);
+    try std.testing.expect(!keys.getContextKeyValue("listSelectionNavigation").boolean);
+
+    // The ListWidget selection callback must distinguish array lengths even
+    // when the primary selected index does not change.
+    explorer_list.selectOnlyArray(&.{0});
+    try std.testing.expect(!keys.getContextKeyValue("listDoubleSelection").boolean);
+    try std.testing.expect(!keys.getContextKeyValue("listMultiSelection").boolean);
+    explorer_list.selectOnlyArray(&.{ 0, 1 });
+    try std.testing.expect(keys.getContextKeyValue("listDoubleSelection").boolean);
+    try std.testing.expect(keys.getContextKeyValue("listMultiSelection").boolean);
+    explorer_list.selectOnlyArray(&.{ 0, 1, 2 });
+    try std.testing.expect(!keys.getContextKeyValue("listDoubleSelection").boolean);
+    try std.testing.expect(keys.getContextKeyValue("listMultiSelection").boolean);
+    explorer_list.selectOnlyArray(&.{0});
+    try std.testing.expect(!keys.getContextKeyValue("listDoubleSelection").boolean);
+    try std.testing.expect(!keys.getContextKeyValue("listMultiSelection").boolean);
+
+    try wb.showActivity(1);
+    const search = wb.search_window.view.?;
+    search.focusResults();
+    try std.testing.expect(keys.getContextKeyValue("listSelectionNavigation").boolean);
+    try std.testing.expect(keys.getContextKeyValue("listSupportsMultiselect").boolean);
+    try std.testing.expect(!keys.getContextKeyValue("listDoubleSelection").boolean);
+    try std.testing.expect(!keys.getContextKeyValue("listMultiSelection").boolean);
+    try std.testing.expect(keys.getContextKeyValue("listHasSelectionOrFocus").boolean);
+}
+
 test "Workbench: panel positions, alignment and orthogonal sash sizes follow Layout" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

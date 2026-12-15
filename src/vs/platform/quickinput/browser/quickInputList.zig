@@ -181,15 +181,16 @@ pub const QuickPickWidget = struct {
             .context = self,
             .focus = focus,
             .run = runListCommand,
-            .has_selection = hasListSelection,
+            .selection_count = listSelectionCount,
+            .multiple_selection_support = false,
         });
         if (self.list_focused) focus.setFocused(true);
     }
 
-    fn hasListSelection(context: *anyopaque) bool {
+    fn listSelectionCount(context: *anyopaque) usize {
         const self: *QuickPickWidget = @ptrCast(@alignCast(context));
-        const picker = self.active_picker orelse return false;
-        return picker.activeItem() != null;
+        const picker = self.active_picker orelse return 0;
+        return if (picker.activeItem() != null) 1 else 0;
     }
 
     fn notifySelectionChangedIfNeeded(self: *QuickPickWidget, picker: *const QuickPick, had_selection: bool) void {

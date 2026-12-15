@@ -4,6 +4,9 @@ const mod = @import("../../browser/listService.zig");
 
 const NoopList = struct {
     selected: bool = false,
+    count: usize = 0,
+    multiple_selection_support: bool = true,
+    selection_navigation: bool = false,
     focus: mod.ListFocus,
 
     fn init(allocator: std.mem.Allocator, selected: bool) NoopList {
@@ -19,6 +22,11 @@ const NoopList = struct {
     fn hasSelection(context: *anyopaque) bool {
         const self: *NoopList = @ptrCast(@alignCast(context));
         return self.selected;
+    }
+
+    fn countSelection(context: *anyopaque) usize {
+        const self: *NoopList = @ptrCast(@alignCast(context));
+        return self.count;
     }
 };
 
@@ -138,4 +146,64 @@ test "WorkbenchList selection changes notify the list service" {
     list.focus.notifySelectionChanged();
     try std.testing.expectEqual(@as(usize, 2), changes);
     try std.testing.expect(!service.hasSelectionOrFocus());
+}
+
+test "WorkbenchList exposes double and multi selection state plus list options" {
+    var service = mod.ListService.init(std.testing.allocator);
+    defer service.deinit();
+    try std.testing.expectEqual(@as(usize, 0), service.selectionCount());
+    try std.testing.expect(!service.hasDoubleSelection());
+    try std.testing.expect(!service.hasMultiSelection());
+    try std.testing.expect(service.supportsMultiselect());
+    try std.testing.expect(!service.selectionNavigation());
+
+    var list = NoopList.init(std.testing.allocator, false);
+    defer list.deinit();
+    list.multiple_selection_support = true;
+    list.selection_navigation = true;
+    try service.register(.{
+        .context = &list,
+        .focus = &list.focus,
+        .run = NoopList.run,
+        .selection_count = NoopList.countSelection,
+        .multiple_selection_support = list.multiple_selection_support,
+        .selection_navigation = list.selection_navigation,
+    });
+    list.focus.setFocused(true);
+    try std.testing.expectEqual(@as(usize, 0), service.selectionCount());
+    try std.testing.expect(!service.hasDoubleSelection());
+    try std.testing.expect(!service.hasMultiSelection());
+    try std.testing.expect(service.supportsMultiselect());
+    try std.testing.expect(service.selectionNavigation());
+
+    list.count = 1;
+    try std.testing.expect(!service.hasDoubleSelection());
+    try std.testing.expect(!service.hasMultiSelection());
+    list.count = 2;
+    try std.testing.expect(service.hasDoubleSelection());
+    try std.testing.expect(service.hasMultiSelection());
+    try std.testing.expect(service.hasSelectionOrFocus());
+    list.count = 3;
+    try std.testing.expect(!service.hasDoubleSelection());
+    try std.testing.expect(service.hasMultiSelection());
+
+    var single = NoopList.init(std.testing.allocator, false);
+    defer single.deinit();
+    single.count = 1;
+    single.multiple_selection_support = false;
+    single.selection_navigation = false;
+    try service.register(.{
+        .context = &single,
+        .focus = &single.focus,
+        .run = NoopList.run,
+        .selection_count = NoopList.countSelection,
+        .multiple_selection_support = single.multiple_selection_support,
+        .selection_navigation = single.selection_navigation,
+    });
+    single.focus.setFocused(true);
+    try std.testing.expectEqual(@as(usize, 1), service.selectionCount());
+    try std.testing.expect(!service.hasDoubleSelection());
+    try std.testing.expect(!service.hasMultiSelection());
+    try std.testing.expect(!service.supportsMultiselect());
+    try std.testing.expect(!service.selectionNavigation());
 }

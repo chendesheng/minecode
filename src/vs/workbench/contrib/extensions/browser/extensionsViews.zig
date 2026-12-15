@@ -153,6 +153,7 @@ pub const ExtensionsListView = struct {
             .selected_id = .empty,
         };
         errdefer self.deinitContents();
+        self.list.multiple_selection_support = false;
         self.list.selection_context = self;
         self.list.on_selection = onListSelection;
         self.search_delayer = .{ .queue = self.host.window, .context = self, .run = startGallery };
@@ -161,16 +162,17 @@ pub const ExtensionsListView = struct {
             .context = self,
             .focus = &self.list_focus,
             .run = runListCommand,
-            .has_selection = hasListSelection,
+            .selection_count = listSelectionCount,
+            .multiple_selection_support = false,
         });
         // An empty inventory still opens the view.
         self.rebuild() catch {};
         return self;
     }
 
-    fn hasListSelection(context: *anyopaque) bool {
+    fn listSelectionCount(context: *anyopaque) usize {
         const self: *ExtensionsListView = @ptrCast(@alignCast(context));
-        return self.list.selection() != null;
+        return self.list.getSelection().len;
     }
 
     fn onListSelection(context: ?*anyopaque, _: ?usize) void {

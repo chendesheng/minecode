@@ -55,6 +55,10 @@ pub const WindowContextState = struct {
     /// Upstream `listHasSelectionOrFocus` on the last focused list's scoped
     /// context key service.
     list_has_selection_or_focus: bool = false,
+    list_double_selection: bool = false,
+    list_multi_selection: bool = false,
+    list_selection_navigation: bool = false,
+    list_supports_multiselect: bool = true,
     list_search_active: bool = false,
     /// The anchored breadcrumb picker tree owns the keyboard. This is the
     /// terminal stand-in for upstream's scoped `listFocus` on the picker's
@@ -132,6 +136,10 @@ const WindowContextKeys = struct {
     input_focus: contextkeys.IContextKey,
     list_focus: contextkeys.IContextKey,
     list_has_selection_or_focus: contextkeys.IContextKey,
+    list_double_selection: contextkeys.IContextKey,
+    list_multi_selection: contextkeys.IContextKey,
+    list_selection_navigation: contextkeys.IContextKey,
+    list_supports_multiselect: contextkeys.IContextKey,
     breadcrumbs_picker_focus: contextkeys.IContextKey,
     focused_view: contextkeys.IContextKey,
     side_bar_focus: contextkeys.IContextKey,
@@ -218,6 +226,10 @@ const WindowContextKeys = struct {
             .input_focus = try service.createKey("inputFocus", .{ .boolean = false }),
             .list_focus = try service.createKey("listFocus", .{ .boolean = false }),
             .list_has_selection_or_focus = try service.createKey("listHasSelectionOrFocus", .{ .boolean = false }),
+            .list_double_selection = try service.createKey("listDoubleSelection", .{ .boolean = false }),
+            .list_multi_selection = try service.createKey("listMultiSelection", .{ .boolean = false }),
+            .list_selection_navigation = try service.createKey("listSelectionNavigation", .{ .boolean = false }),
+            .list_supports_multiselect = try service.createKey("listSupportsMultiselect", .{ .boolean = true }),
             .breadcrumbs_picker_focus = try service.createKey("breadcrumbsPickerFocus", .{ .boolean = false }),
             .focused_view = try service.createKey("focusedView", .{ .string = "" }),
             .side_bar_focus = try service.createKey("sideBarFocus", .{ .boolean = false }),
@@ -390,6 +402,10 @@ pub const WorkbenchContextKeysHandler = struct {
         keys.side_bar_focus.set(.{ .boolean = state.sidebar_focused });
         keys.list_focus.set(.{ .boolean = state.list_focused });
         keys.list_has_selection_or_focus.set(.{ .boolean = state.list_has_selection_or_focus });
+        keys.list_double_selection.set(.{ .boolean = state.list_double_selection });
+        keys.list_multi_selection.set(.{ .boolean = state.list_multi_selection });
+        keys.list_selection_navigation.set(.{ .boolean = state.list_selection_navigation });
+        keys.list_supports_multiselect.set(.{ .boolean = state.list_supports_multiselect });
         keys.breadcrumbs_picker_focus.set(.{ .boolean = state.breadcrumbs_picker_focused });
         keys.focused_view.set(.{ .string = if (state.bulk_edit_preview_focused)
             "refactorPreview"

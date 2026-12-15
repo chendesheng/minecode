@@ -144,7 +144,9 @@ pub const MultiDiffEditorFileList = struct {
     pub fn create(allocator: Allocator, widget: *Widget, workspace: ?*Workspace, lists: ?*list_service.ListService, host: Host, mode: common.MultiDiffEditorFileListViewMode) !*Self {
         const self = try allocator.create(Self);
         errdefer allocator.destroy(self);
-        const tree = try Tree.init(allocator, "MultiDiffEditorFileList", true, .{});
+        const tree = try Tree.init(allocator, "MultiDiffEditorFileList", true, .{
+            .multiple_selection_support = false,
+        });
         errdefer tree.deinit();
         self.* = .{
             .allocator = allocator,
@@ -171,15 +173,16 @@ pub const MultiDiffEditorFileList = struct {
             .context = self,
             .focus = &self.list_focus,
             .run = runListCommand,
-            .has_selection = hasListSelection,
+            .selection_count = listSelectionCount,
+            .multiple_selection_support = false,
         });
         try self.setModel(widget.getViewModel());
         return self;
     }
 
-    fn hasListSelection(context: *anyopaque) bool {
+    fn listSelectionCount(context: *anyopaque) usize {
         const self: *Self = @ptrCast(@alignCast(context));
-        return self.tree.selectionElement() != null;
+        return self.tree.view.widget.getSelection().len;
     }
 
     fn onListSelection(context: ?*anyopaque, _: ?usize) void {
