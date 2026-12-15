@@ -556,7 +556,7 @@ pub const ListView = struct {
                 .background = background,
                 .track_color = null,
                 .handle_mouse_wheel = false,
-                .row_cache_limit = if (self.support_dynamic_heights) measurement_pool_limit else 0,
+                .row_cache_limit = measurement_pool_limit,
             });
         }
         var host = &self.dom_host.?;
@@ -574,7 +574,7 @@ pub const ListView = struct {
         host.options.width = width;
         host.options.height = height;
         host.options.background = background;
-        host.options.row_cache_limit = if (self.support_dynamic_heights) measurement_pool_limit else 0;
+        host.options.row_cache_limit = measurement_pool_limit;
 
         var retained: std.array_list.Managed(RetainedMeasurement) = .init(self.allocator);
         defer {
@@ -614,16 +614,42 @@ pub const ListView = struct {
         }
     }
 
+    /// Port of the protected `ListView.render` path for a caller that supplies
+    /// an outdated estimated render range: existing rows in the recomputed
+    /// range are updated in place, not rendered again.
+    pub fn renderWithEstimatedRange(self: *ListView, render_top: f64, render_height: f64) !void {
+        const host = if (self.dom_host) |*mounted| mounted else return;
+        const height: usize = @intFromFloat(@max(0, render_height));
+        try self.updateDomPlacementsAt(height, render_top);
+        try host.renderPreservingExistingRows(
+            self.scrollHeight(),
+            ui.cell.snap(render_top),
+            self.dom_placements.items,
+            .{
+                .selected = self.selected,
+                .focused = self.focused,
+                .hovered = self.hovered,
+                .list_hovered = self.mouse_inside,
+                .render_indent_guides = self.render_indent_guides,
+            },
+        );
+        try self.updateDomPlacements(@intFromFloat(@max(0, self.viewport_height)));
+    }
+
     fn updateDomPlacements(self: *ListView, height: usize) !void {
-        const start: usize = @intCast(@max(0, self.range_map.indexAt(self.scroll_top)));
+        try self.updateDomPlacementsAt(height, self.scroll_top);
+    }
+
+    fn updateDomPlacementsAt(self: *ListView, height: usize, scroll_top: f64) !void {
+        const start: usize = @intCast(@max(0, self.range_map.indexAt(scroll_top)));
         self.dom_placements.clearRetainingCapacity();
         var index = start;
         while (index < self.items.items.len) : (index += 1) {
             const element = self.items.items[index].element;
             const row_height = self.elementHeight(index);
             const content_top = self.range_map.positionAt(@intCast(index));
-            if (content_top - self.scroll_top >= @as(f64, @floatFromInt(height))) break;
-            if (content_top + row_height <= self.scroll_top) continue;
+            if (content_top - scroll_top >= @as(f64, @floatFromInt(height))) break;
+            if (content_top + row_height <= scroll_top) continue;
             try self.dom_placements.append(.{
                 .index = index,
                 .element = element,

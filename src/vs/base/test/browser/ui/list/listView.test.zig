@@ -432,6 +432,87 @@ fn promotionDisposeTemplate(context: *anyopaque, template: *anyopaque) void {
     self.allocator.destroy(promotion);
 }
 
+const BehaviorTemplate = struct {
+    text: *ui.Node,
+};
+
+const BehaviorRenderContext = struct {
+    allocator: std.mem.Allocator,
+    rendered: std.array_list.Managed(usize),
+    disposed: std.array_list.Managed(usize),
+    templates: usize = 0,
+    view: ?*ListView = null,
+    fixture: ?*WindowFixture = null,
+    collapse_on_render: bool = false,
+
+    fn init(allocator: std.mem.Allocator) BehaviorRenderContext {
+        return .{
+            .allocator = allocator,
+            .rendered = std.array_list.Managed(usize).init(allocator),
+            .disposed = std.array_list.Managed(usize).init(allocator),
+        };
+    }
+
+    fn deinit(self: *BehaviorRenderContext) void {
+        self.rendered.deinit();
+        self.disposed.deinit();
+    }
+
+    fn renderer(self: *BehaviorRenderContext) list.DomRenderer {
+        return .{
+            .context = @ptrCast(self),
+            .render_template = behaviorTemplate,
+            .render_element = behaviorRenderElement,
+            .dispose_element = behaviorDisposeElement,
+            .dispose_template = behaviorDisposeTemplate,
+        };
+    }
+};
+
+fn behaviorTemplate(context: *anyopaque, container: *ui.Node) anyerror!*anyopaque {
+    const self: *BehaviorRenderContext = @ptrCast(@alignCast(context));
+    const template = try self.allocator.create(BehaviorTemplate);
+    errdefer self.allocator.destroy(template);
+    const text = try container.ownerDocument().createText("");
+    _ = try container.appendChild(text);
+    template.* = .{ .text = text };
+    self.templates += 1;
+    return @ptrCast(template);
+}
+
+fn behaviorRenderElement(
+    context: *anyopaque,
+    element: list.Element,
+    _: usize,
+    template: *anyopaque,
+    _: list.DomRowDetails,
+) anyerror!void {
+    const self: *BehaviorRenderContext = @ptrCast(@alignCast(context));
+    const item: *const AnchorItem = @ptrCast(@alignCast(element));
+    const behavior: *BehaviorTemplate = @ptrCast(@alignCast(template));
+    var buffer: [32]u8 = undefined;
+    const text = try std.fmt.bufPrint(&buffer, "{d}", .{item.id});
+    try behavior.text.setTextContent(text);
+    try self.rendered.append(item.id);
+    if (self.collapse_on_render) {
+        self.collapse_on_render = false;
+        try self.fixture.?.paint(self.view.?, ui.Rect.fromFloats(0, 0, 20, 0));
+    }
+}
+
+fn behaviorDisposeElement(context: *anyopaque, element: list.Element, _: usize, _: *anyopaque) void {
+    const self: *BehaviorRenderContext = @ptrCast(@alignCast(context));
+    const item: *const AnchorItem = @ptrCast(@alignCast(element));
+    self.disposed.append(item.id) catch {};
+}
+
+fn behaviorDisposeTemplate(context: *anyopaque, template: *anyopaque) void {
+    const self: *BehaviorRenderContext = @ptrCast(@alignCast(context));
+    const behavior: *BehaviorTemplate = @ptrCast(@alignCast(template));
+    self.templates -= 1;
+    self.allocator.destroy(behavior);
+}
+
 fn expectAnchorSnapshot(
     context: *AnchorRenderContext,
     view: *ListView,
@@ -1330,6 +1411,117 @@ test "ListView: reuses a bounded row pool while measuring appended rows" {
     try testing.expectEqual(@as(usize, 0), render_context.live_templates);
 }
 
+test "ListView: does not render an existing row again when the estimated render range changes" {
+    const allocator = testing.allocator;
+    var context = BehaviorRenderContext.init(allocator);
+    defer context.deinit();
+    var view = ListView.init(allocator, .{
+        .context = @ptrCast(&renderer_context),
+        .get_height = anchorGetHeight20,
+        .get_template_id = anchorTemplateId,
+    });
+    view.setDomRenderer(context.renderer());
+
+    var items = [_]AnchorItem{
+        .{ .id = 1, .height = 20 },
+        .{ .id = 2, .height = 20 },
+    };
+    var refs: [items.len]list.Element = undefined;
+    for (&items, &refs) |*item, *ref| ref.* = @ptrCast(item);
+
+    var fixture: WindowFixture = undefined;
+    try fixture.init(allocator, 20, 100);
+    defer fixture.deinit();
+    defer view.deinit();
+    try fixture.paint(&view, ui.Rect.fromFloats(0, 0, 20, 100));
+    try view.splice(0, 0, &refs);
+    try fixture.paint(&view, ui.Rect.fromFloats(0, 0, 20, 100));
+    try testing.expectEqualSlices(usize, &.{ 1, 2 }, context.rendered.items);
+
+    var row1_node: ?*ui.Node = null;
+    for (view.dom_host.?.rows.items) |row| {
+        if (row.index == 1) row1_node = row.node;
+    }
+    try testing.expect(row1_node != null);
+
+    try view.renderWithEstimatedRange(0, 100);
+    try testing.expectEqualSlices(usize, &.{ 1, 2 }, context.rendered.items);
+    var row1_after: ?*ui.Node = null;
+    for (view.dom_host.?.rows.items) |row| {
+        if (row.index == 1) row1_after = row.node;
+    }
+    try testing.expectEqual(row1_node, row1_after);
+}
+
+fn runCollapseRecoveryCase(allocator: std.mem.Allocator, support_dynamic_heights: bool) !void {
+    var context = BehaviorRenderContext.init(allocator);
+    defer context.deinit();
+    var view = ListView.init(allocator, .{
+        .context = @ptrCast(&renderer_context),
+        .get_height = anchorGetHeight20,
+        .get_template_id = anchorTemplateId,
+        .get_dynamic_height = anchorConstant20,
+    });
+    view.support_dynamic_heights = support_dynamic_heights;
+    view.setDomRenderer(context.renderer());
+
+    var fixture: WindowFixture = undefined;
+    try fixture.init(allocator, 20, 200);
+    defer fixture.deinit();
+    var view_open = true;
+    defer if (view_open) view.deinit();
+    context.view = &view;
+    context.fixture = &fixture;
+    try fixture.paint(&view, ui.Rect.fromFloats(0, 0, 20, 200));
+
+    var first = [_]AnchorItem{.{ .id = 42, .height = 20 }};
+    var first_refs = [_]list.Element{@ptrCast(&first[0])};
+    try view.splice(0, 0, &first_refs);
+    context.collapse_on_render = true;
+    try fixture.paint(&view, ui.Rect.fromFloats(0, 0, 20, 200));
+    try testing.expectEqual(@as(usize, 1), view.count());
+    try testing.expectEqual(@as(usize, 0), view.domRowCount());
+    try testing.expectEqualSlices(usize, &.{42}, context.rendered.items);
+    try testing.expectEqualSlices(usize, &.{42}, context.disposed.items);
+
+    try fixture.paint(&view, ui.Rect.fromFloats(0, 0, 20, 200));
+    try testing.expectEqualSlices(usize, &.{ 42, 42 }, context.rendered.items);
+    try testing.expectEqual(@as(usize, 1), context.templates);
+    var row_node: ?*ui.Node = null;
+    for (view.dom_host.?.rows.items) |row| {
+        if (row.index == 0) row_node = row.node;
+    }
+    try testing.expect(row_node != null);
+    try expectDomRowText(&view, allocator, 0, "42");
+
+    var replacement = [_]AnchorItem{.{ .id = 7, .height = 20 }};
+    var replacement_refs = [_]list.Element{@ptrCast(&replacement[0])};
+    try view.splice(0, 1, &replacement_refs);
+    try fixture.paint(&view, ui.Rect.fromFloats(0, 0, 20, 200));
+    var replaced_row_node: ?*ui.Node = null;
+    for (view.dom_host.?.rows.items) |row| {
+        if (row.index == 0) replaced_row_node = row.node;
+    }
+    try testing.expectEqual(row_node, replaced_row_node);
+    try expectDomRowText(&view, allocator, 0, "7");
+    try testing.expectEqualSlices(usize, &.{ 42, 42, 7 }, context.rendered.items);
+    try testing.expectEqualSlices(usize, &.{ 42, 42 }, context.disposed.items);
+    try testing.expectEqual(@as(usize, 1), context.templates);
+
+    view.deinit();
+    view_open = false;
+    try testing.expectEqual(@as(usize, 0), context.templates);
+    try testing.expectEqualSlices(usize, &.{ 42, 42, 7 }, context.disposed.items);
+}
+
+test "ListView: recovers when rendering collapses the viewport (dynamic: false)" {
+    try runCollapseRecoveryCase(testing.allocator, false);
+}
+
+test "ListView: recovers when rendering collapses the viewport (dynamic: true)" {
+    try runCollapseRecoveryCase(testing.allocator, true);
+}
+
 test "ListView: splice replaces and deletes rows" {
     const allocator = testing.allocator;
     var view = makeView(allocator);
@@ -1434,22 +1626,22 @@ test "ListView: DOM rows reuse their template while the window is stable" {
     try testing.expectEqual(@as(usize, 6), counter.elements);
     try testing.expectEqual(@as(usize, 3), view.domRowCount());
 
-    // Scrolling removes the row that left the window and creates only the
-    // entering row; the shared rows keep their templates.
+    // Scrolling removes the row that left the window; the entering row reuses
+    // the pooled template and the shared rows keep their templates.
     view.scrollBy(1);
     try view.renderDom(&doc, root, ui.Rect.fromFloats(0, 0, 10, 3), null);
-    try testing.expectEqual(@as(usize, 4), counter.templates);
-    try testing.expectEqual(@as(usize, 1), counter.disposed);
+    try testing.expectEqual(@as(usize, 3), counter.templates);
+    try testing.expectEqual(@as(usize, 0), counter.disposed);
     try testing.expectEqual(@as(usize, 3), view.domRowCount());
 
-    // Replacing an element disposes its old template and element binding; the
-    // other visible rows keep their nodes.
+    // Replacing an element releases its old element binding; the pooled row
+    // and template are reused and the other visible rows keep their nodes.
     counter.disposed_elements = 0;
     var replacement = Item{ .label = 'f' };
     try view.splice(2, 1, &.{@ptrCast(&replacement)});
     try view.renderDom(&doc, root, ui.Rect.fromFloats(0, 0, 10, 3), null);
     try testing.expectEqual(@as(usize, 1), counter.disposed_elements);
-    try testing.expectEqual(@as(usize, 5), counter.templates);
+    try testing.expectEqual(@as(usize, 3), counter.templates);
     try testing.expectEqual(@as(usize, 3), view.domRowCount());
 }
 
@@ -1546,12 +1738,12 @@ test "ListView: delegate template id changes select and dispose the matching tem
         try testing.expect(std.mem.startsWith(u8, second, "b1"));
     }
 
-    // Changing the delegate template id for the same visible element disposes
-    // the old element/template pair and creates the newly selected template.
+    // Changing the delegate template id for the same visible element releases
+    // the old element binding and creates the newly selected template.
     items[0].template_id = 1;
     try fixture.paint(&view, ui.Rect.fromFloats(0, 0, 10, 2));
     try testing.expectEqual(@as(usize, 1), counter.disposed_elements[0]);
-    try testing.expectEqual(@as(usize, 1), counter.disposed_templates[0]);
+    try testing.expectEqual(@as(usize, 0), counter.disposed_templates[0]);
     try testing.expectEqual(@as(usize, 2), counter.templates[1]);
     try testing.expectEqual(@as(usize, 0), counter.disposed_templates[1]);
     try testing.expectEqual(@as(usize, 2), view.domRowCount());
@@ -1565,13 +1757,13 @@ test "ListView: delegate template id changes select and dispose the matching tem
         try testing.expect(std.mem.startsWith(u8, second, "b1"));
     }
 
-    // Switching back reuses the other template id again and replaces only the
-    // changed row; the unchanged row keeps its template binding.
+    // Switching back reuses the pooled template id again (without another
+    // template allocation) and replaces only the changed row.
     items[0].template_id = 0;
     try fixture.paint(&view, ui.Rect.fromFloats(0, 0, 10, 2));
-    try testing.expectEqual(@as(usize, 2), counter.templates[0]);
-    try testing.expectEqual(@as(usize, 1), counter.disposed_templates[1]);
-    try testing.expectEqual(@as(usize, 1), counter.disposed_templates[0]);
+    try testing.expectEqual(@as(usize, 1), counter.templates[0]);
+    try testing.expectEqual(@as(usize, 0), counter.disposed_templates[1]);
+    try testing.expectEqual(@as(usize, 0), counter.disposed_templates[0]);
     try testing.expectEqual(@as(usize, 2), counter.elements[0]);
     try testing.expectEqual(@as(usize, 1), counter.disposed_elements[1]);
 }

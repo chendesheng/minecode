@@ -397,7 +397,7 @@ test "ObjectTree: DOM templates reuse rows and keep sticky rows in the row host"
     tree.view.widget.view.setScrollTop(1);
     try tree.renderDom(doc, root, rect, null);
     try window.paintFrame();
-    try testing.expectEqual(@as(usize, 7), counter.templates);
+    try testing.expectEqual(@as(usize, 6), counter.templates);
     try testing.expectEqual(@as(usize, 1), tree.view.widget.view.dom_host.?.stickyRowCount());
     const sticky = tree.view.widget.view.dom_host.?.sticky_root.?.firstChild().?;
     try testing.expectEqualStrings("0", sticky.getAttribute("data-index").?);

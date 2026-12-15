@@ -528,11 +528,11 @@ pub fn Tests(comptime View: type) type {
             try testing.expectEqual(row3.template, rowIdentity(host, 3).?.template);
             try testing.expectEqual(row4.node, rowIdentity(host, 4).?.node);
             try testing.expectEqual(row4.template, rowIdentity(host, 4).?.template);
-            try testing.expectEqual(created + 3, f.list().dom_templates_created);
-            try testing.expectEqual(disposed + 3, f.list().dom_templates_disposed);
+            try testing.expectEqual(created, f.list().dom_templates_created);
+            try testing.expectEqual(disposed, f.list().dom_templates_disposed);
 
-            // Scrolling back recreates the three rows that had left and
-            // disposes the three that entered; the two stable rows remain.
+            // Scrolling back recycles the three pooled rows; the two stable
+            // rows remain and no templates are recreated or disposed.
             var wheel_up: ui.MouseEvent = .{ .kind = .wheel, .delta_y = -1, .x = f.composite.listX() + 4, .y = 0 };
             try testing.expect(try f.composite.dispatchMouse(&wheel_up));
             _ = try f.draw();
@@ -546,8 +546,8 @@ pub fn Tests(comptime View: type) type {
             try testing.expectEqual(row3.template, rowIdentity(host, 3).?.template);
             try testing.expectEqual(row4.node, rowIdentity(host, 4).?.node);
             try testing.expectEqual(row4.template, rowIdentity(host, 4).?.template);
-            try testing.expectEqual(created + 6, f.list().dom_templates_created);
-            try testing.expectEqual(disposed + 6, f.list().dom_templates_disposed);
+            try testing.expectEqual(created, f.list().dom_templates_created);
+            try testing.expectEqual(disposed, f.list().dom_templates_disposed);
         }
     };
 }

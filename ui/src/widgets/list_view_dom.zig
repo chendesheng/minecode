@@ -435,6 +435,30 @@ pub const RowHost = struct {
         placements: []const Placement,
         selection: Selection,
     ) !void {
+        return self.renderInternal(content_height, scroll_top, placements, selection, true);
+    }
+
+    /// Reconciles the same plane without re-rendering existing rows. Used when
+    /// a caller supplies a narrower previous render range whose estimated
+    /// complement contains rows that are already materialized.
+    pub fn renderPreservingExistingRows(
+        self: *RowHost,
+        content_height: f64,
+        scroll_top: usize,
+        placements: []const Placement,
+        selection: Selection,
+    ) !void {
+        return self.renderInternal(content_height, scroll_top, placements, selection, false);
+    }
+
+    fn renderInternal(
+        self: *RowHost,
+        content_height: f64,
+        scroll_top: usize,
+        placements: []const Placement,
+        selection: Selection,
+        rerender_existing: bool,
+    ) !void {
         self.content_height = content_height;
         if (self.options.row_cache_limit == 0) self.clearRowPool();
         try self.ensureGeometry();
@@ -468,6 +492,7 @@ pub const RowHost = struct {
             }
             var row_node: *dom.Node = undefined;
             var template: *anyopaque = undefined;
+            var render_row = false;
             if (existing) |row| {
                 row.top = placement.top;
                 row.height = placement.height;
@@ -475,6 +500,7 @@ pub const RowHost = struct {
                 row_node = row.node;
                 template = row.template;
             } else {
+                render_row = true;
                 if (self.takePooledRow(placement.template_id)) |pooled| {
                     row_node = pooled.node;
                     template = pooled.template;
@@ -512,13 +538,15 @@ pub const RowHost = struct {
             const index_text = std.fmt.bufPrint(&index_buffer, "{d}", .{placement.index}) catch unreachable;
             if (!std.mem.eql(u8, row_node.getAttribute("data-index") orelse "", index_text))
                 try row_node.setAttribute("data-index", index_text);
-            try renderer.render_element(
-                renderer.context,
-                placement.element,
-                placement.index,
-                template,
-                detailsFor(selection, placement.index),
-            );
+            if (rerender_existing or render_row) {
+                try renderer.render_element(
+                    renderer.context,
+                    placement.element,
+                    placement.index,
+                    template,
+                    detailsFor(selection, placement.index),
+                );
+            }
         }
     }
 
