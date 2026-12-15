@@ -1630,6 +1630,7 @@ pub fn WorkbenchPagedList(comptime T: type) type {
             const widget = self.paged.widget();
             widget.selection_context = self;
             widget.on_selection = onSelection;
+            widget.on_focus = onFocus;
             widget.view.setScrollObserver(.{ .context = self, .callback = onScroll });
             return self;
         }
@@ -1641,6 +1642,11 @@ pub fn WorkbenchPagedList(comptime T: type) type {
         }
 
         fn onSelection(context: ?*anyopaque, _: ?usize) void {
+            const self: *Self = @ptrCast(@alignCast(context orelse return));
+            self.focus.notifySelectionChanged();
+        }
+
+        fn onFocus(context: ?*anyopaque) void {
             const self: *Self = @ptrCast(@alignCast(context orelse return));
             self.focus.notifySelectionChanged();
         }

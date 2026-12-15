@@ -14,6 +14,7 @@ const Allocator = std.mem.Allocator;
 const ui = @import("ui");
 const list_mod = @import("../../../../base/browser/ui/list/list.zig");
 const list_widget_mod = @import("../../../../base/browser/ui/list/listWidget.zig");
+const list_paging = @import("../../../../base/browser/ui/list/listPaging.zig");
 const SignalSubscription = @import("../../../../base/common/event.zig").SignalSubscription;
 const views = @import("../../../common/views.zig");
 const list_renderer = @import("extensionsList.zig");
@@ -93,14 +94,19 @@ fn queryGallery(allocator: Allocator, io: std.Io, url: []const u8, text: []const
 
 pub const BuiltinGroup = enum { all, features, themes, languages };
 
+const ExtensionsPagedList = list_service.WorkbenchPagedList(list_mod.Element);
+
 pub const ExtensionsListView = struct {
     pub const ID = model.VIEW_ID;
 
     allocator: Allocator,
     service: ?*service_mod.ExtensionsWorkbenchService = null,
     host: Host,
-    list: list_widget_mod.ListWidget,
-    list_focus: list_service.ListFocus,
+    /// Production consumer of `WorkbenchPagedList`: the paged model resolves
+    /// every row in the current gallery page synchronously while the wrapper
+    /// owns the list, focus handle and ListService registration.
+    paged_list: ?*ExtensionsPagedList = null,
+    list: *list_widget_mod.ListWidget,
     input_box: ui.InputBox,
     search_element: ?*ui.Node = null,
     input_holder: ?*ui.Node = null,
@@ -143,55 +149,107 @@ pub const ExtensionsListView = struct {
             .allocator = allocator,
             .service = options.service,
             .host = options.host,
-            .list_focus = .init(allocator),
-            .list = list_widget_mod.ListWidget.init(allocator, .{
-                .context = self,
-                .get_height = delegateHeight,
-                .get_template_id = delegateTemplateId,
-            }),
+            .paged_list = null,
+            .list = undefined,
             .input_box = input_box,
             .selected_id = .empty,
         };
         errdefer self.deinitContents();
-        self.list.multiple_selection_support = false;
-        self.list.selection_context = self;
-        self.list.on_selection = onListSelection;
-        self.list.on_focus = onListFocus;
-        self.list.view.setScrollObserver(.{ .context = self, .callback = onListScroll });
+        const paged_list = try ExtensionsPagedList.init(
+            allocator,
+            .{
+                .context = self,
+                .get_height = delegateHeight,
+                .get_template_id = delegateTemplateId,
+            },
+            &.{extensionsPagedRenderer(self)},
+            extensionsPagedModel(self),
+            .{
+                .paged = .{ .multiple_selection_support = false },
+                .selection_navigation = false,
+            },
+        );
+        self.paged_list = paged_list;
+        self.list = paged_list.paged.widget();
         self.search_delayer = .{ .queue = self.host.window, .context = self, .run = startGallery };
         try self.subscribe();
-        if (options.lists) |lists| try lists.register(.{
-            .context = self,
-            .focus = &self.list_focus,
-            .run = runListCommand,
-            .selection_count = listSelectionCount,
-            .multiple_selection_support = false,
-            .scroll_boundary = listScrollBoundary,
-            .clear_selection = clearListSelection,
-            .has_focus = listHasFocus,
-            .selection_indices = listSelectionIndices,
-            .set_selection_indices = setListSelectionIndices,
-            .focus_indices = listFocusIndices,
-            .set_focus_indices = setListFocusIndices,
-        });
+        if (options.lists) |lists| {
+            try lists.register(.{
+                .context = self,
+                .focus = &paged_list.focus,
+                .run = runListCommand,
+                .selection_count = listSelectionCount,
+                .multiple_selection_support = false,
+                .scroll_boundary = listScrollBoundary,
+                .clear_selection = clearListSelection,
+                .has_focus = listHasFocus,
+                .selection_indices = listSelectionIndices,
+                .set_selection_indices = setListSelectionIndices,
+                .focus_indices = listFocusIndices,
+                .set_focus_indices = setListFocusIndices,
+            });
+            paged_list.service = lists;
+        }
         // An empty inventory still opens the view.
         self.rebuild() catch {};
         return self;
     }
 
+    fn extensionsPagedRenderer(view: *ExtensionsListView) list_paging.IPagedRenderer(list_mod.Element) {
+        return .{
+            .context = view,
+            .template_id = 0,
+            .render_template = renderExtensionTemplate,
+            .render_element = renderExtensionElement,
+            .render_placeholder = renderExtensionPlaceholder,
+            .dispose_template = disposeExtensionTemplate,
+        };
+    }
+
+    fn renderExtensionPlaceholder(_: *anyopaque, _: usize, _: *anyopaque) anyerror!void {}
+
+    /// Gallery pages are already appended to `rows` by the view; the paged
+    /// model exposes every currently loaded row synchronously to the wrapper.
+    fn extensionsPagedModel(view: *ExtensionsListView) list_paging.IPagedModel(list_mod.Element) {
+        return .{
+            .context = view,
+            .length = pagedModelLength,
+            .is_resolved = pagedModelIsResolved,
+            .get = pagedModelGet,
+            .resolve = pagedModelResolve,
+        };
+    }
+
+    fn pagedModelLength(context: *anyopaque) usize {
+        const self: *ExtensionsListView = @ptrCast(@alignCast(context));
+        return self.rows.len;
+    }
+
+    fn pagedModelIsResolved(context: *anyopaque, index: usize) bool {
+        const self: *ExtensionsListView = @ptrCast(@alignCast(context));
+        return index < self.rows.len;
+    }
+
+    fn pagedModelGet(context: *anyopaque, index: usize) list_mod.Element {
+        const self: *ExtensionsListView = @ptrCast(@alignCast(context));
+        return @ptrCast(self.rows[index]);
+    }
+
+    fn pagedModelResolve(
+        context: *anyopaque,
+        index: usize,
+        token: list_paging.CancellationToken,
+        completion: list_paging.ResolveCompletion(list_mod.Element),
+    ) anyerror!void {
+        _ = token;
+        const self: *ExtensionsListView = @ptrCast(@alignCast(context));
+        if (index >= self.rows.len) return error.IndexOutOfBounds;
+        completion.complete(completion.context, .{ .element = @ptrCast(self.rows[index]) });
+    }
+
     fn listSelectionCount(context: *anyopaque) usize {
         const self: *ExtensionsListView = @ptrCast(@alignCast(context));
         return self.list.getSelection().len;
-    }
-
-    fn onListSelection(context: ?*anyopaque, _: ?usize) void {
-        const self: *ExtensionsListView = @ptrCast(@alignCast(context.?));
-        self.list_focus.notifySelectionChanged();
-    }
-
-    fn onListFocus(context: ?*anyopaque) void {
-        const self: *ExtensionsListView = @ptrCast(@alignCast(context.?));
-        self.list_focus.notifySelectionChanged();
     }
 
     fn listHasFocus(context: *anyopaque) bool {
@@ -224,15 +282,10 @@ pub const ExtensionsListView = struct {
         return list_service.scrollBoundaryFor(self.list.view.scroll_top, self.list.view.scrollHeight(), self.list.view.viewport_height);
     }
 
-    fn onListScroll(context: *anyopaque) void {
-        const self: *ExtensionsListView = @ptrCast(@alignCast(context));
-        self.list_focus.notifyScrollChanged();
-    }
-
     fn clearListSelection(context: *anyopaque, use_selection_navigation: bool) void {
         const self: *ExtensionsListView = @ptrCast(@alignCast(context));
         self.list.clearSelection(use_selection_navigation);
-        self.list_focus.notifySelectionChanged();
+        self.paged_list.?.focus.notifySelectionChanged();
     }
 
     pub fn deinit(self: *ExtensionsListView) void {
@@ -247,8 +300,10 @@ pub const ExtensionsListView = struct {
         self.suggestion_picker = null;
         self.unsubscribe();
         if (self.filter_override) |query| self.allocator.free(query);
-        self.list_focus.deinit();
-        self.list.deinit();
+        if (self.paged_list) |paged_list| {
+            paged_list.deinit();
+            self.paged_list = null;
+        }
         self.input_box.deinit();
         if (self.search_element) |element| {
             element.remove();
@@ -599,12 +654,11 @@ pub const ExtensionsListView = struct {
             self.allocator.free(rows);
             rows = result;
         }
-        var elements = try self.allocator.alloc(list_mod.Element, rows.len);
-        defer self.allocator.free(elements);
-        for (rows, 0..) |extension, index| elements[index] = @ptrCast(extension);
-        try self.list.replaceAll(elements);
-        self.allocator.free(self.rows);
+        const old_rows = self.rows;
         self.rows = rows;
+        errdefer self.rows = old_rows;
+        try self.paged_list.?.paged.setModel(extensionsPagedModel(self));
+        self.allocator.free(old_rows);
 
         if (rows.len == 0) {
             self.list.setSelection(null);
@@ -690,8 +744,7 @@ pub const ExtensionsListView = struct {
                 _ = input.focus();
             } else input.blur();
         } else self.input_box.focused = focused and self.focused;
-        self.list.setFocus(self.focused and !focused);
-        self.list_focus.setFocused(self.focused and !focused);
+        self.paged_list.?.setDomFocus(self.focused and !focused);
         self.requestFrame();
     }
 
@@ -1012,7 +1065,6 @@ pub const ExtensionsListView = struct {
     ) !void {
         const root = try self.list_body.layout(x, y, width, height, palette.background);
         const doc = root.ownerDocument();
-        self.list.view.setDomRenderer(extensionDomRenderer(self));
         try self.list.renderDom(doc, root, ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), @floatFromInt(height)), palette.background);
     }
 
@@ -1032,16 +1084,6 @@ pub const ExtensionsListView = struct {
         button: *ui.Node,
         manage: *ui.Node,
     };
-
-    fn extensionDomRenderer(view: *ExtensionsListView) list_mod.DomRenderer {
-        return .{
-            .context = view,
-            .template_id = 0,
-            .render_template = renderExtensionTemplate,
-            .dispose_template = disposeExtensionTemplate,
-            .render_element = renderExtensionElement,
-        };
-    }
 
     fn disposeExtensionTemplate(context: *anyopaque, ptr: *anyopaque) void {
         const self: *ExtensionsListView = @ptrCast(@alignCast(context));

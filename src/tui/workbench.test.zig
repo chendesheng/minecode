@@ -19287,13 +19287,16 @@ test "Workbench: extensions panel lists, filters, opens and disables; markdown s
     const view = workbench.extensions_list.?;
     var extension_list_registered = false;
     for (workbench.lists.lists.items) |entry| {
-        if (entry.widget.focus == &view.list_focus) {
+        if (entry.widget.focus == &view.paged_list.?.focus) {
             extension_list_registered = true;
             break;
         }
     }
     try std.testing.expect(extension_list_registered);
+    try std.testing.expect(view.paged_list != null);
+    try std.testing.expect(view.list == view.paged_list.?.paged.widget());
     try std.testing.expectEqual(@as(usize, 1), view.rows.len);
+    try std.testing.expectEqual(view.rows.len, view.paged_list.?.paged.length());
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     try renderFrame(workbench, &out.writer);
