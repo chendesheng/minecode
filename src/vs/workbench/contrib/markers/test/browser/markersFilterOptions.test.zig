@@ -113,3 +113,44 @@ test "markersFilterOptions: severity, source and text metadata filtering" {
     try std.testing.expectEqual(@as(usize, 2), files_exclude_items.len);
     for (files_exclude_items) |item| try std.testing.expect(!std.mem.eql(u8, item.marker.resource.path, "/src/hidden.ts"));
 }
+
+test "markersFilterOptions: files.exclude select per-root config and sibling clauses" {
+    const allocator = std.testing.allocator;
+
+    var root_value = try std.json.parseFromSlice(std.json.Value, allocator, "{\"*.ts\":true}", .{});
+    defer root_value.deinit();
+    var child_value = try std.json.parseFromSlice(std.json.Value, allocator, "{}", .{});
+    defer child_value.deinit();
+    var roots = [_]filter_mod.FilesExcludeRoot{
+        .{ .root = "/src", .value = &root_value.value },
+        .{ .root = "/src/app.ts", .value = &child_value.value },
+    };
+    var root_options = try FilterOptions.initWithFilesExcludeRoots(allocator, "", true, true, true, null, &roots, null);
+    defer root_options.deinit();
+    try std.testing.expect(root_options.matchesFilesExcludePath("/src/hidden.ts"));
+    try std.testing.expect(!root_options.matchesFilesExcludePath("/src/app.ts"));
+
+    var sibling_value = try std.json.parseFromSlice(std.json.Value, allocator, "{\"*.js\":{\"when\":\"$(basename).ts\"}}", .{});
+    defer sibling_value.deinit();
+    var sibling_state = SiblingState{ .exists = true };
+    const sibling_query = filter_mod.SiblingQuery{ .context = &sibling_state, .callback = SiblingState.callback };
+    const sibling_roots = [_]filter_mod.FilesExcludeRoot{.{ .root = "/src", .value = &sibling_value.value }};
+    var sibling_options = try FilterOptions.initWithFilesExcludeRoots(allocator, "", true, true, true, null, &sibling_roots, sibling_query);
+    defer sibling_options.deinit();
+    try std.testing.expect(sibling_options.matchesFilesExcludePath("/src/drop.js"));
+    try std.testing.expectEqual(@as(usize, 1), sibling_state.calls);
+    sibling_state.exists = false;
+    try std.testing.expect(!sibling_options.matchesFilesExcludePath("/src/drop.js"));
+    try std.testing.expectEqual(@as(usize, 2), sibling_state.calls);
+}
+
+const SiblingState = struct {
+    exists: bool,
+    calls: usize = 0,
+
+    fn callback(context: *anyopaque, path: []const u8, name: []const u8) bool {
+        const self: *SiblingState = @ptrCast(@alignCast(context));
+        self.calls += 1;
+        return self.exists and std.mem.eql(u8, path, "/src/drop.js") and std.mem.eql(u8, name, "drop.ts");
+    }
+};

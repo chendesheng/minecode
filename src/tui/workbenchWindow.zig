@@ -153,6 +153,7 @@ const QuickPickItem = quick_input_common.QuickPickItem;
 const QuickPick = @import("../vs/platform/quickinput/browser/quickInput.zig").QuickPick;
 const dialogs = @import("../vs/platform/dialogs/common/dialogs.zig");
 const markers_common = @import("../vs/workbench/contrib/markers/common/markers.zig");
+const markers_filter_options_mod = @import("../vs/workbench/contrib/markers/browser/markersFilterOptions.zig");
 const memento_mod = @import("../vs/workbench/common/memento.zig");
 const markers_contribution = @import("../vs/workbench/contrib/markers/browser/markers.contribution.zig");
 const MarkersStatusBar = @import("../vs/workbench/contrib/markers/browser/markersStatusBar.zig").MarkersStatusBar;
@@ -3329,6 +3330,8 @@ pub const TerminalWorkbench = struct {
             .view_mode_changed = problemsViewModeChanged,
             .active_resource = problemsActiveResource,
             .files_exclude = problemsFilesExclude,
+            .files_exclude_roots = problemsFilesExcludeRoots,
+            .has_sibling = problemsHasSibling,
         });
         try self.problems_view.?.attachList(&self.lists);
         try self.ensureMarkersMemento();
@@ -6971,6 +6974,39 @@ fn problemsFilesExclude(context: *anyopaque) ?*const std.json.Value {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     const configuration = self.configuration orelse return null;
     return configuration.getValue("files.exclude", .{});
+}
+
+fn problemsFilesExcludeRoots(context: *anyopaque, allocator: Allocator) anyerror![]const markers_filter_options_mod.FilesExcludeRoot {
+    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    const folders = self.workspace.getWorkspace().folders.items;
+    const roots = try allocator.alloc(markers_filter_options_mod.FilesExcludeRoot, folders.len);
+    errdefer allocator.free(roots);
+    for (folders, 0..) |folder, index| {
+        const value = if (self.configuration) |configuration|
+            configuration.getValue("files.exclude", .{ .resource = folder.resource })
+        else
+            null;
+        roots[index] = .{ .root = folder.resource, .value = value };
+    }
+    return roots;
+}
+
+fn problemsHasSibling(context: *anyopaque, path: []const u8, name: []const u8) bool {
+    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    const directory = std.fs.path.dirname(path) orelse return false;
+    if (std.fs.path.dirname(name) != null) {
+        const candidate = std.fs.path.join(self.allocator, &.{ directory, name }) catch return false;
+        defer self.allocator.free(candidate);
+        std.Io.Dir.cwd().access(self.io, candidate, .{}) catch return false;
+        return true;
+    }
+    var dir = std.Io.Dir.cwd().openDir(self.io, directory, .{ .iterate = true }) catch return false;
+    defer dir.close(self.io);
+    var iterator = dir.iterate();
+    while (iterator.next(self.io) catch null) |child| {
+        if (std.mem.eql(u8, child.name, name)) return true;
+    }
+    return false;
 }
 
 fn problemsOpenEditor(context: *anyopaque, marker: *const markers_mod.Marker, preserve_focus: bool, pinned: bool) anyerror!void {

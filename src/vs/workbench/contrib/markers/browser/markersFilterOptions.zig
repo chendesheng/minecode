@@ -19,6 +19,21 @@ pub const TextFilter = struct {
     negate: bool,
 };
 
+pub const FilesExcludeRoot = struct {
+    root: []const u8,
+    value: ?*const std.json.Value = null,
+};
+
+pub const SiblingQuery = struct {
+    context: *anyopaque,
+    callback: *const fn (context: *anyopaque, path: []const u8, name: []const u8) bool,
+};
+
+const CompiledFilesExcludeRoot = struct {
+    root: []const u8,
+    parsed: glob.ParsedExcludeExpression,
+};
+
 pub const FileLabel = struct {
     context: *anyopaque,
     get: *const fn (context: *anyopaque, marker: *const markers.Marker) []const u8,
@@ -36,6 +51,8 @@ pub const FilterOptions = struct {
     include_patterns: []const []const u8,
     exclude_patterns: []const []const u8,
     files_exclude: ?glob.ParsedExcludeExpression = null,
+    files_exclude_roots: []const CompiledFilesExcludeRoot = &.{},
+    sibling_query: ?SiblingQuery = null,
 
     pub fn init(
         allocator: Allocator,
@@ -54,6 +71,19 @@ pub const FilterOptions = struct {
         show_errors: bool,
         show_infos: bool,
         files_exclude_value: ?*const std.json.Value,
+    ) !FilterOptions {
+        return initWithFilesExcludeRoots(allocator, filter_text, show_warnings, show_errors, show_infos, files_exclude_value, &.{}, null);
+    }
+
+    pub fn initWithFilesExcludeRoots(
+        allocator: Allocator,
+        filter_text: []const u8,
+        show_warnings: bool,
+        show_errors: bool,
+        show_infos: bool,
+        files_exclude_value: ?*const std.json.Value,
+        files_exclude_roots: []const FilesExcludeRoot,
+        sibling_query: ?SiblingQuery,
     ) !FilterOptions {
         var arena = std.heap.ArenaAllocator.init(allocator);
         errdefer arena.deinit();
@@ -117,6 +147,17 @@ pub const FilterOptions = struct {
         }
         errdefer if (files_exclude) |*expression| expression.deinit();
 
+        var compiled_roots: std.ArrayList(CompiledFilesExcludeRoot) = .empty;
+        errdefer {
+            for (compiled_roots.items) |*entry| entry.parsed.deinit();
+            compiled_roots.deinit(a);
+        }
+        for (files_exclude_roots) |root| {
+            const entries = if (root.value) |value| try buildFilesExcludeEntries(a, value) else &.{};
+            const parsed = try glob.ParsedExcludeExpression.init(allocator, entries, .{});
+            try compiled_roots.append(a, .{ .root = try a.dupe(u8, root.root), .parsed = parsed });
+        }
+
         return .{
             .arena = arena,
             .allocator = allocator,
@@ -129,10 +170,16 @@ pub const FilterOptions = struct {
             .include_patterns = try include_patterns.toOwnedSlice(a),
             .exclude_patterns = try exclude_patterns.toOwnedSlice(a),
             .files_exclude = files_exclude,
+            .files_exclude_roots = try compiled_roots.toOwnedSlice(a),
+            .sibling_query = sibling_query,
         };
     }
 
     pub fn deinit(self: *FilterOptions) void {
+        for (self.files_exclude_roots) |entry| {
+            var parsed = entry.parsed;
+            parsed.deinit();
+        }
         if (self.files_exclude) |*expression| expression.deinit();
         self.arena.deinit();
         self.* = undefined;
@@ -156,8 +203,35 @@ pub const FilterOptions = struct {
     }
 
     pub fn matchesFilesExcludePath(self: *const FilterOptions, path: []const u8) bool {
-        if (self.files_exclude) |*expression| return expression.matches(path, null);
+        if (self.files_exclude_roots.len > 0) {
+            var best_root: ?*const CompiledFilesExcludeRoot = null;
+            var best_len: usize = 0;
+            for (self.files_exclude_roots) |*entry| {
+                if (relativeUnderRoot(path, entry.root)) |_| {
+                    if (entry.root.len > best_len) {
+                        best_root = entry;
+                        best_len = entry.root.len;
+                    }
+                }
+            }
+            const root = best_root orelse return false;
+            const relative = relativeUnderRoot(path, root.root) orelse return false;
+            return self.matchesCompiledExclude(&root.parsed, relative, path);
+        }
+        if (self.files_exclude) |*expression| return self.matchesCompiledExclude(expression, path, path);
         return false;
+    }
+
+    fn matchesCompiledExclude(self: *const FilterOptions, expression: *const glob.ParsedExcludeExpression, relative_path: []const u8, full_path: []const u8) bool {
+        const basename = std.fs.path.basename(relative_path);
+        if (self.sibling_query) |query| {
+            var context = SiblingContext{ .query = query, .path = full_path };
+            return expression.matchesWithSiblings(relative_path, basename, .{
+                .context = &context,
+                .callback = hasSiblingCallback,
+            });
+        }
+        return expression.matches(relative_path, basename);
     }
 
     pub fn matchesIncludePath(self: *const FilterOptions, path: []const u8) bool {
@@ -224,6 +298,40 @@ pub const FilterOptions = struct {
         return try items.toOwnedSlice(allocator);
     }
 };
+
+fn relativeUnderRoot(path: []const u8, root_input: []const u8) ?[]const u8 {
+    var root = root_input;
+    while (root.len > 0 and (root[root.len - 1] == '/' or root[root.len - 1] == '\\')) root = root[0 .. root.len - 1];
+    if (root.len == 0) return null;
+    if (std.fs.path.isAbsolute(root)) {
+        if (path.len < root.len or !std.mem.startsWith(u8, path, root)) return null;
+        if (path.len == root.len) return "";
+        if (path[root.len] != '/' and path[root.len] != '\\') return null;
+        return path[root.len + 1 ..];
+    }
+    // Relative workspace roots (used by terminal test harnesses) are matched
+    // at a directory boundary inside the absolute marker path.
+    var search: usize = 0;
+    while (std.mem.indexOfPos(u8, path, search, root)) |index| {
+        if (index > 0 and (path[index - 1] == '/' or path[index - 1] == '\\')) {
+            const end = index + root.len;
+            if (end == path.len) return "";
+            if (path[end] == '/' or path[end] == '\\') return path[end + 1 ..];
+        }
+        search = index + 1;
+    }
+    return null;
+}
+
+const SiblingContext = struct {
+    query: SiblingQuery,
+    path: []const u8,
+};
+
+fn hasSiblingCallback(context: *anyopaque, name: []const u8) bool {
+    const self: *SiblingContext = @ptrCast(@alignCast(context));
+    return self.query.callback(self.query.context, self.path, name);
+}
 
 fn buildFilesExcludeEntries(arena: Allocator, value: *const std.json.Value) ![]glob.ExcludeEntry {
     if (value.* != .object) return &.{};

@@ -70,6 +70,8 @@ pub const Host = struct {
     view_mode_changed: ?*const fn (context: *anyopaque, mode: MarkersViewMode) void = null,
     active_resource: ?*const fn (context: *anyopaque) ?[]const u8 = null,
     files_exclude: ?*const fn (context: *anyopaque) ?*const std.json.Value = null,
+    files_exclude_roots: ?*const fn (context: *anyopaque, allocator: std.mem.Allocator) anyerror![]const filter_mod.FilesExcludeRoot = null,
+    has_sibling: ?*const fn (context: *anyopaque, path: []const u8, name: []const u8) bool = null,
 };
 
 pub const MarkersView = struct {
@@ -206,18 +208,30 @@ pub const MarkersView = struct {
     }
 
     fn makeFilterOptions(self: *MarkersView) !filter_mod.FilterOptions {
-        const files_exclude = if (self.excluded_files) blk: {
-            const host = self.host orelse break :blk null;
-            const callback = host.files_exclude orelse break :blk null;
-            break :blk callback(host.context);
-        } else null;
-        return filter_mod.FilterOptions.initWithFilesExclude(
+        var files_exclude: ?*const std.json.Value = null;
+        var files_exclude_roots: []const filter_mod.FilesExcludeRoot = &.{};
+        var sibling_query: ?filter_mod.SiblingQuery = null;
+        if (self.excluded_files) {
+            if (self.host) |host| {
+                if (host.files_exclude_roots) |callback| {
+                    files_exclude_roots = try callback(host.context, self.allocator);
+                }
+                if (host.files_exclude) |callback| files_exclude = callback(host.context);
+                if (host.has_sibling) |callback| {
+                    sibling_query = .{ .context = host.context, .callback = callback };
+                }
+            }
+        }
+        defer if (files_exclude_roots.len > 0) self.allocator.free(files_exclude_roots);
+        return filter_mod.FilterOptions.initWithFilesExcludeRoots(
             self.allocator,
             self.filter_text,
             self.show_warnings,
             self.show_errors,
             self.show_infos,
-            files_exclude,
+            if (files_exclude_roots.len > 0) null else files_exclude,
+            files_exclude_roots,
+            sibling_query,
         );
     }
 
