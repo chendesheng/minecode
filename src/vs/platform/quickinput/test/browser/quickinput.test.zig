@@ -159,6 +159,48 @@ test "quickinput: setting items notifies the active-item listener" {
     try std.testing.expectEqualStrings("a", picker.activeItem().?.id);
 }
 
+test "quickinput: selected items do not carry over to the next set of items" {
+    const State = struct {
+        picker: *QuickPick,
+        next_items: []const quick_input.QuickPickItem,
+        accepted: usize = 0,
+        selections: usize = 0,
+
+        fn selected(context: *anyopaque) void {
+            const state: *@This() = @ptrCast(@alignCast(context));
+            state.selections += 1;
+        }
+        fn accept(context: *anyopaque) void {
+            const state: *@This() = @ptrCast(@alignCast(context));
+            state.accepted += 1;
+            if (state.accepted == 1) {
+                state.picker.can_select_many = true;
+                state.picker.setItems(state.next_items) catch {};
+            }
+        }
+    };
+    var picker = try QuickPick.init(std.testing.allocator, std.testing.io);
+    defer picker.deinit();
+    const first = [_]quick_input.QuickPickItem{.{ .item = .{ .label = "step 1" } }};
+    const next = [_]quick_input.QuickPickItem{
+        .{ .item = .{ .label = "a" } },
+        .{ .item = .{ .label = "b" } },
+        .{ .item = .{ .label = "c" } },
+    };
+    try picker.setItems(&first);
+    picker.show();
+    var state = State{ .picker = &picker, .next_items = &next };
+    picker.on_selection_context = &state;
+    picker.on_selection = State.selected;
+    picker.on_accept_context = &state;
+    picker.on_accept = State.accept;
+    picker.accept();
+    picker.accept();
+    try std.testing.expectEqual(@as(usize, 2), state.accepted);
+    try std.testing.expectEqual(@as(usize, 2), state.selections);
+    try std.testing.expectEqual(@as(usize, 0), picker.checked_ids.items.len);
+}
+
 test "quickinput: itemActivation none leaves no active item after setting items" {
     var picker = try QuickPick.init(std.testing.allocator, std.testing.io);
     defer picker.deinit();

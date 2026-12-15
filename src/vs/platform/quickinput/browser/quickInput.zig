@@ -352,7 +352,9 @@ pub const QuickPick = struct {
     pub fn accept(self: *QuickPick) void {
         if (!self.enabled) return;
         self.selected_index = self.active_index;
-        if (!self.can_select_many) self.notifySelection();
+        // Upstream clears `_selectedItems` on accept in multi-select mode
+        // when the list has no checked items, then emits the empty selection.
+        if (!self.can_select_many) self.notifySelection() else if (self.checked_ids.items.len == 0) self.notifySelection();
         if (self.on_accept) |callback| callback(self.on_accept_context.?);
     }
 
