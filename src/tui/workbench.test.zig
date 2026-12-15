@@ -3090,11 +3090,20 @@ test "Workbench: Problems table mode renders rows and follows filter and tree sw
 
     try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_AS_TREE_ACTION_ID);
     try std.testing.expectEqual(markers_common.MarkersViewMode.tree, view.view_mode);
+    try std.testing.expectEqual(@as(usize, 1), view.markerCount());
+    try std.testing.expectEqualStrings("boom", view.selectedMarker().?.message);
+    out.clearRetainingCapacity();
+    try renderFrame(workbench, &out.writer);
+    try std.testing.expect(try workbenchFrameHasText(workbench, allocator, "boom"));
+    try std.testing.expect(!try workbenchFrameHasText(workbench, allocator, "second"));
+    try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_CLEAR_FILTER_TEXT);
+    try std.testing.expectEqualStrings("", view.filter_text);
     try std.testing.expectEqual(@as(usize, 2), view.markerCount());
     out.clearRetainingCapacity();
     try renderFrame(workbench, &out.writer);
     try std.testing.expect(try workbenchFrameHasText(workbench, allocator, "second"));
-
+    try view.setFilter("boom");
+    try std.testing.expectEqual(@as(usize, 1), view.markerCount());
     try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_AS_TABLE_ACTION_ID);
     try std.testing.expectEqual(@as(usize, 1), view.table.?.length());
     try std.testing.expectEqualStrings("boom", view.table.?.items[0].marker.message);
@@ -3176,6 +3185,20 @@ test "Workbench: Problems table mode renders rows and follows filter and tree sw
     var ctrl_down = ui.KeyEvent{ .key = .down, .mods = .{ .ctrl = true } };
     try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &ctrl_down));
     try std.testing.expect(!view.filter_editing);
+
+    try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_AS_TREE_ACTION_ID);
+    try std.testing.expectEqual(@as(usize, 3), view.markerCount());
+    try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_TOGGLE_ERRORS_ACTION_ID);
+    try std.testing.expectEqual(@as(usize, 2), view.markerCount());
+    try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_TOGGLE_ERRORS_ACTION_ID);
+    try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_TOGGLE_ACTIVE_FILE_ACTION_ID);
+    try std.testing.expectEqual(@as(usize, 2), view.markerCount());
+    try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_TOGGLE_ACTIVE_FILE_ACTION_ID);
+    try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_TOGGLE_EXCLUDED_FILES_ACTION_ID);
+    try std.testing.expectEqual(@as(usize, 1), view.markerCount());
+    try std.testing.expectEqualStrings("external", view.markerRows()[0].marker.message);
+    try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_TOGGLE_EXCLUDED_FILES_ACTION_ID);
+    try std.testing.expectEqual(@as(usize, 3), view.markerCount());
 }
 
 test "Workbench: Problems view mode persists across a fresh window reload" {

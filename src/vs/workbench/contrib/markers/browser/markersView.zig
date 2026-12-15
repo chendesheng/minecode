@@ -203,17 +203,13 @@ pub const MarkersView = struct {
         return if (self.view_mode == .table) self.activeMarkerCount() else self.rows.items.len;
     }
 
-    fn resetTable(self: *MarkersView) !void {
-        if (self.table == null) {
-            self.table = try table_mod.MarkersTable.init(self.allocator, .{ .view_model = &self.view_model });
-            self.table_dirty = true;
-        }
+    fn makeFilterOptions(self: *MarkersView) !filter_mod.FilterOptions {
         const files_exclude = if (self.excluded_files) blk: {
             const host = self.host orelse break :blk null;
             const callback = host.files_exclude orelse break :blk null;
             break :blk callback(host.context);
         } else null;
-        var options = try filter_mod.FilterOptions.initWithFilesExclude(
+        return filter_mod.FilterOptions.initWithFilesExclude(
             self.allocator,
             self.filter_text,
             self.show_warnings,
@@ -221,17 +217,28 @@ pub const MarkersView = struct {
             self.show_infos,
             files_exclude,
         );
+    }
+
+    fn filterResources(self: *MarkersView, buffer: *std.ArrayList(*ResourceMarkers)) ![]const *ResourceMarkers {
+        if (!self.active_file) return self.model.resourceMarkers();
+        if (self.active_file_path) |path| {
+            for (self.model.resourceMarkers()) |group| {
+                if (sameActiveResourcePath(group.resource.path, path)) try buffer.append(self.allocator, group);
+            }
+        }
+        return buffer.items;
+    }
+
+    fn resetTable(self: *MarkersView) !void {
+        if (self.table == null) {
+            self.table = try table_mod.MarkersTable.init(self.allocator, .{ .view_model = &self.view_model });
+            self.table_dirty = true;
+        }
+        var options = try self.makeFilterOptions();
         defer options.deinit();
         var active_resources: std.ArrayList(*ResourceMarkers) = .empty;
         defer active_resources.deinit(self.allocator);
-        const resources: []const *ResourceMarkers = if (self.active_file) blk: {
-            if (self.active_file_path) |path| {
-                for (self.model.resourceMarkers()) |group| {
-                    if (sameActiveResourcePath(group.resource.path, path)) try active_resources.append(self.allocator, group);
-                }
-            }
-            break :blk active_resources.items;
-        } else self.model.resourceMarkers();
+        const resources = try self.filterResources(&active_resources);
         try self.table.?.reset(&options, resources);
         self.table_dirty = false;
     }
@@ -248,23 +255,12 @@ pub const MarkersView = struct {
         }
     }
 
-    /// Marker text filter consumed by the table projection. The tree keeps
-    /// its existing all-marker view until the filter widget is ported.
+    /// Marker text filter consumed by both tree and table projections.
     pub fn setFilter(self: *MarkersView, filter_text: []const u8) !void {
         const copy = try self.allocator.dupe(u8, filter_text);
         if (self.filter_text.len > 0) self.allocator.free(self.filter_text);
         self.filter_text = copy;
-        if (self.view_mode == .table) {
-            var fingerprint = self.captureSelection();
-            defer if (fingerprint) |*value| value.deinit(self.allocator);
-            try self.resetTable();
-            self.restoreSelection(fingerprint);
-            self.clampSelection();
-            self.focus_index = if (self.selection_active and self.activeMarkerCount() > 0) self.selection else null;
-            self.scroll = 0;
-            self.syncTableSelection();
-        }
-        self.notifyChanged();
+        try self.refreshFilterProjection();
     }
 
     pub fn setSeverityFilters(self: *MarkersView, show_errors: bool, show_warnings: bool, show_infos: bool) !void {
@@ -272,22 +268,13 @@ pub const MarkersView = struct {
         self.show_errors = show_errors;
         self.show_warnings = show_warnings;
         self.show_infos = show_infos;
-        if (self.view_mode == .table) {
-            var fingerprint = self.captureSelection();
-            defer if (fingerprint) |*value| value.deinit(self.allocator);
-            try self.resetTable();
-            self.restoreSelection(fingerprint);
-            self.clampSelection();
-            self.focus_index = if (self.selection_active and self.activeMarkerCount() > 0) self.selection else null;
-            self.scroll = 0;
-            self.syncTableSelection();
-        }
-        self.notifyChanged();
+        try self.refreshFilterProjection();
     }
 
     fn refreshFilterProjection(self: *MarkersView) !void {
         var fingerprint = self.captureSelection();
         defer if (fingerprint) |*value| value.deinit(self.allocator);
+        try self.rebuildRows();
         if (self.view_mode == .table) try self.resetTable();
         self.restoreSelection(fingerprint);
         self.clampSelection();
@@ -588,17 +575,41 @@ pub const MarkersView = struct {
         self.counts = .{};
 
         for (self.model.resourceMarkers()) |group| {
-            try self.rows.append(.{
-                .kind = .resource,
-                .resource = group,
-                .depth = 0,
-            });
             for (group.markers.items) |marker| {
                 switch (marker.severity) {
                     markers.MarkerSeverity.Error => self.counts.errors += 1,
                     markers.MarkerSeverity.Warning => self.counts.warnings += 1,
                     markers.MarkerSeverity.Info => self.counts.infos += 1,
                     else => {},
+                }
+            }
+        }
+
+        var options = try self.makeFilterOptions();
+        defer options.deinit();
+        var filtered_resources: std.ArrayList(*ResourceMarkers) = .empty;
+        defer filtered_resources.deinit(self.allocator);
+        const resources = try self.filterResources(&filtered_resources);
+        const items = try options.filterMarkers(self.allocator, resources, null);
+        defer {
+            for (items) |*item| item.deinit(self.allocator);
+            self.allocator.free(items);
+        }
+        var included = std.AutoHashMap(*const markers.Marker, void).init(self.allocator);
+        defer included.deinit();
+        for (items) |item| try included.put(item.marker, {});
+
+        for (self.model.resourceMarkers()) |group| {
+            var wrote_resource = false;
+            for (group.markers.items) |marker| {
+                if (!included.contains(marker)) continue;
+                if (!wrote_resource) {
+                    try self.rows.append(.{
+                        .kind = .resource,
+                        .resource = group,
+                        .depth = 0,
+                    });
+                    wrote_resource = true;
                 }
                 const row_index = self.rows.items.len;
                 try self.marker_rows.append(.{
@@ -1093,9 +1104,13 @@ pub const MarkersView = struct {
                 try hideDomRun(template.severity);
                 try hideDomRun(template.message);
                 var label_buf: [1024]u8 = undefined;
+                var displayed_total: usize = 0;
+                for (self.marker_rows.items) |marker_row| {
+                    if (marker_row.resource == entry.resource) displayed_total += 1;
+                }
                 const label = std.fmt.bufPrint(&label_buf, "{s} ({d})", .{
                     relativeLabel(entry.resource.path, if (self.host) |host| host.workspace_root(host.context) else null),
-                    entry.resource.total(),
+                    displayed_total,
                 }) catch entry.resource.path;
                 try setDomRun(template.label, 1, width -| 2, label, .{ .r = 200, .g = 200, .b = 200 }, true, false, background);
             },
