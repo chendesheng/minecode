@@ -14,6 +14,8 @@ const Allocator = std.mem.Allocator;
 const markers = @import("../../../../platform/markers/common/markers.zig");
 const MarkerService = @import("../../../../platform/markers/common/markerService.zig").MarkerService;
 const common = @import("../common/markers.zig");
+const filters = @import("../../../../base/common/filters.zig");
+const MarkersViewMode = common.MarkersViewMode;
 
 pub const ResourceMarkers = struct {
     allocator: Allocator,
@@ -53,6 +55,103 @@ pub const ResourceMarkers = struct {
 
     pub fn total(self: *const ResourceMarkers) usize {
         return self.markers.items.len;
+    }
+};
+
+/// Port of `MarkerTableItem` from upstream markersModel.ts. The terminal
+/// borrows the service-owned marker; the match arrays are owned by the item.
+pub const MarkerTableItem = struct {
+    marker: *markers.Marker,
+    source_matches: []const filters.Match = &.{},
+    code_matches: []const filters.Match = &.{},
+    message_matches: []const filters.Match = &.{},
+    file_matches: []const filters.Match = &.{},
+
+    pub fn init(marker: *markers.Marker) MarkerTableItem {
+        return .{ .marker = marker };
+    }
+
+    pub fn deinit(self: *MarkerTableItem, allocator: Allocator) void {
+        for ([_][]const filters.Match{ self.source_matches, self.code_matches, self.message_matches, self.file_matches }) |matches| {
+            if (matches.len > 0) allocator.free(@constCast(matches));
+        }
+        self.* = .{ .marker = self.marker };
+    }
+};
+
+/// Portable quick-fix/action state for a marker row. Code-action discovery is
+/// a language-feature service concern and remains outside this model.
+pub const QuickFixAction = struct {
+    quick_fixes: []const []const u8 = &.{},
+    enabled: bool = false,
+    auto_fixable: bool = false,
+
+    pub fn setQuickFixes(self: *QuickFixAction, quick_fixes: []const []const u8) void {
+        self.quick_fixes = quick_fixes;
+        self.enabled = quick_fixes.len > 0;
+    }
+
+    pub fn autoFixable(self: *QuickFixAction, auto_fixable: bool) void {
+        self.auto_fixable = auto_fixable;
+    }
+};
+
+pub const MarkerViewModel = struct {
+    marker: *const markers.Marker,
+    multiline: bool = true,
+    quick_fix_action: QuickFixAction = .{},
+};
+
+/// Portable per-marker view-model state plus view-mode/multiline state needed
+/// by the Markers table. Upstream uses marker ids and disposable map entries;
+/// the terminal uses the stable marker pointer as the map key.
+pub const MarkersViewModel = struct {
+    allocator: Allocator,
+    multiline: bool = true,
+    view_mode: MarkersViewMode = .tree,
+    states: std.AutoHashMap(*const markers.Marker, *MarkerViewModel),
+
+    pub fn init(allocator: Allocator) MarkersViewModel {
+        return .{
+            .allocator = allocator,
+            .states = std.AutoHashMap(*const markers.Marker, *MarkerViewModel).init(allocator),
+        };
+    }
+
+    pub fn deinit(self: *MarkersViewModel) void {
+        var iterator = self.states.valueIterator();
+        while (iterator.next()) |view_model| self.allocator.destroy(view_model.*);
+        self.states.deinit();
+        self.* = undefined;
+    }
+
+    pub fn add(self: *MarkersViewModel, marker: *const markers.Marker) !*MarkerViewModel {
+        if (self.states.get(marker)) |existing| return existing;
+        const view_model = try self.allocator.create(MarkerViewModel);
+        view_model.* = .{ .marker = marker, .multiline = self.multiline };
+        try self.states.put(marker, view_model);
+        return view_model;
+    }
+
+    pub fn get(self: *const MarkersViewModel, marker: *const markers.Marker) ?*MarkerViewModel {
+        return self.states.get(marker);
+    }
+
+    pub fn remove(self: *MarkersViewModel, marker: *const markers.Marker) void {
+        if (self.states.fetchRemove(marker)) |entry| self.allocator.destroy(entry.value);
+    }
+
+    pub fn setMultiline(self: *MarkersViewModel, value: bool) void {
+        if (self.multiline == value) return;
+        self.multiline = value;
+        var iterator = self.states.valueIterator();
+        while (iterator.next()) |view_model| view_model.*.multiline = value;
+    }
+
+    pub fn setViewMode(self: *MarkersViewModel, mode: MarkersViewMode) bool {
+        if (self.view_mode == mode) return false;
+        self.view_mode = mode;
+        return true;
     }
 };
 

@@ -1,0 +1,245 @@
+// Port of `src/vs/workbench/contrib/markers/browser/markersFilterOptions.ts`.
+//
+// Terminal adaptation: files-exclude configuration and URI identity/glob
+// matcher trees remain outside this slice. The portable filter keeps the
+// upstream text/source/severity fields and glob parsing for include/exclude
+// patterns; `filterMarkers` mirrors MarkersTable.reset's row selection and
+// metadata collection.
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const markers = @import("../../../../platform/markers/common/markers.zig");
+const MarkerService = @import("../../../../platform/markers/common/markerService.zig").MarkerService;
+const filters = @import("../../../../base/common/filters.zig");
+const glob = @import("../../../../base/common/glob.zig");
+const model_mod = @import("./markersModel.zig");
+
+pub const TextFilter = struct {
+    text: []const u8,
+    negate: bool,
+};
+
+pub const FileLabel = struct {
+    context: *anyopaque,
+    get: *const fn (context: *anyopaque, marker: *const markers.Marker) []const u8,
+};
+
+pub const FilterOptions = struct {
+    arena: std.heap.ArenaAllocator,
+    allocator: Allocator,
+    show_warnings: bool,
+    show_errors: bool,
+    show_infos: bool,
+    text_filter: TextFilter,
+    include_source_filters: []const []const u8,
+    exclude_source_filters: []const []const u8,
+    include_patterns: []const []const u8,
+    exclude_patterns: []const []const u8,
+
+    pub fn init(
+        allocator: Allocator,
+        filter_text: []const u8,
+        show_warnings: bool,
+        show_errors: bool,
+        show_infos: bool,
+    ) !FilterOptions {
+        var arena = std.heap.ArenaAllocator.init(allocator);
+        errdefer arena.deinit();
+        const a = arena.allocator();
+
+        const trimmed = std.mem.trim(u8, filter_text, " \t\r\n");
+        var remaining: std.ArrayList(u8) = .empty;
+        var include_sources: std.ArrayList([]const u8) = .empty;
+        var exclude_sources: std.ArrayList([]const u8) = .empty;
+
+        var cursor: usize = 0;
+        while (findSourceFilter(trimmed, cursor)) |source_start| {
+            const negated = source_start > 0 and trimmed[source_start - 1] == '!';
+            const remove_start = if (negated) source_start - 1 else source_start;
+            const value_start = source_start + "@source:".len;
+            if (value_start >= trimmed.len) break;
+            var value_end = value_start;
+            if (trimmed[value_start] == '"') {
+                value_end = value_start + 1;
+                while (value_end < trimmed.len and trimmed[value_end] != '"') value_end += 1;
+                if (value_end >= trimmed.len) break;
+                try includeOrExcludeSource(a, &include_sources, &exclude_sources, trimmed[value_start + 1 .. value_end], negated);
+                value_end += 1;
+            } else {
+                while (value_end < trimmed.len and
+                    !std.ascii.isWhitespace(trimmed[value_end]) and trimmed[value_end] != ',') value_end += 1;
+                if (value_end == value_start) break;
+                try includeOrExcludeSource(a, &include_sources, &exclude_sources, trimmed[value_start..value_end], negated);
+            }
+            try remaining.appendSlice(a, trimmed[cursor..remove_start]);
+            cursor = value_end;
+            while (cursor < trimmed.len and std.ascii.isWhitespace(trimmed[cursor])) cursor += 1;
+        }
+        try remaining.appendSlice(a, trimmed[cursor..]);
+        const remaining_text = std.mem.trim(u8, remaining.items, " \t\r\n");
+        const negate = remaining_text.len > 0 and remaining_text[0] == '!';
+        var text = remaining_text;
+        if (negate) {
+            while (text.len > 0 and text[0] == '!') text = text[1..];
+        }
+        text = std.mem.trim(u8, text, " \t\r\n");
+
+        var include_patterns: std.ArrayList([]const u8) = .empty;
+        var exclude_patterns: std.ArrayList([]const u8) = .empty;
+        var parts = std.mem.splitScalar(u8, remaining_text, ',');
+        while (parts.next()) |part| {
+            const item = std.mem.trim(u8, part, " \t\r\n");
+            if (item.len == 0) continue;
+            if (item[0] == '!') {
+                const pattern = std.mem.trim(u8, item[1..], " \t\r\n");
+                if (pattern.len > 0) try exclude_patterns.append(a, try a.dupe(u8, pattern));
+            } else {
+                try include_patterns.append(a, try a.dupe(u8, item));
+            }
+        }
+
+        return .{
+            .arena = arena,
+            .allocator = allocator,
+            .show_warnings = show_warnings,
+            .show_errors = show_errors,
+            .show_infos = show_infos,
+            .text_filter = .{ .text = try a.dupe(u8, text), .negate = negate },
+            .include_source_filters = try include_sources.toOwnedSlice(a),
+            .exclude_source_filters = try exclude_sources.toOwnedSlice(a),
+            .include_patterns = try include_patterns.toOwnedSlice(a),
+            .exclude_patterns = try exclude_patterns.toOwnedSlice(a),
+        };
+    }
+
+    pub fn deinit(self: *FilterOptions) void {
+        self.arena.deinit();
+        self.* = undefined;
+    }
+
+    pub fn matchesSourceFilters(self: *const FilterOptions, marker_source: ?[]const u8) bool {
+        if (self.include_source_filters.len == 0 and self.exclude_source_filters.len == 0) return true;
+        const source = marker_source orelse return self.include_source_filters.len == 0;
+        for (self.exclude_source_filters) |excluded| {
+            if (std.ascii.eqlIgnoreCase(source, excluded)) return false;
+        }
+        if (self.include_source_filters.len == 0) return true;
+        for (self.include_source_filters) |included| {
+            if (std.ascii.eqlIgnoreCase(source, included)) return true;
+        }
+        return false;
+    }
+
+    pub fn matchesExcludePath(self: *const FilterOptions, path: []const u8) bool {
+        return matchesPatterns(self.allocator, self.exclude_patterns, path);
+    }
+
+    pub fn matchesIncludePath(self: *const FilterOptions, path: []const u8) bool {
+        return matchesPatterns(self.allocator, self.include_patterns, path);
+    }
+
+    fn matchesSeverity(self: *const FilterOptions, severity: u32) bool {
+        return (self.show_errors and severity == markers.MarkerSeverity.Error) or
+            (self.show_warnings and severity == markers.MarkerSeverity.Warning) or
+            (self.show_infos and severity == markers.MarkerSeverity.Info);
+    }
+
+    /// Mirrors MarkersTable.reset's row projection. Caller owns the returned
+    /// items and must call `MarkerTableItem.deinit` for each.
+    pub fn filterMarkers(
+        self: *const FilterOptions,
+        allocator: Allocator,
+        resources: []const *model_mod.ResourceMarkers,
+        file_label: ?FileLabel,
+    ) ![]model_mod.MarkerTableItem {
+        var items: std.ArrayList(model_mod.MarkerTableItem) = .empty;
+        errdefer {
+            for (items.items) |*item| item.deinit(allocator);
+            items.deinit(allocator);
+        }
+        for (resources) |resource| {
+            for (resource.markers.items) |marker| {
+                if (MarkerService.isUnsupportedScheme(marker.resource.scheme)) continue;
+                if (self.matchesExcludePath(marker.resource.path)) continue;
+                if (self.matchesIncludePath(marker.resource.path)) {
+                    try items.append(allocator, model_mod.MarkerTableItem.init(marker));
+                    continue;
+                }
+                if (!self.matchesSeverity(marker.severity)) continue;
+                if (!self.matchesSourceFilters(if (marker.source) |source| source else null)) continue;
+                if (self.text_filter.text.len == 0) {
+                    try items.append(allocator, model_mod.MarkerTableItem.init(marker));
+                    continue;
+                }
+                var item = model_mod.MarkerTableItem.init(marker);
+                var matched = false;
+                const query = self.text_filter.text;
+                if (marker.source) |source| {
+                    item.source_matches = (try filters.matchesFuzzy(allocator, query, source)) orelse &.{};
+                    matched = matched or item.source_matches.len > 0;
+                }
+                if (marker.code) |code| {
+                    item.code_matches = (try filters.matchesFuzzy(allocator, query, code)) orelse &.{};
+                    matched = matched or item.code_matches.len > 0;
+                }
+                item.message_matches = (try filters.matchesFuzzy(allocator, query, marker.message)) orelse &.{};
+                matched = matched or item.message_matches.len > 0;
+                const label = if (file_label) |provider| provider.get(provider.context, marker) else marker.resource.path;
+                item.file_matches = (try filters.matchesFuzzy(allocator, query, label)) orelse &.{};
+                matched = matched or item.file_matches.len > 0;
+                if (matched == self.text_filter.negate) {
+                    item.deinit(allocator);
+                    continue;
+                }
+                try items.append(allocator, item);
+            }
+        }
+        return try items.toOwnedSlice(allocator);
+    }
+};
+
+fn includeOrExcludeSource(
+    arena: Allocator,
+    includes: *std.ArrayList([]const u8),
+    excludes: *std.ArrayList([]const u8),
+    source: []const u8,
+    negated: bool,
+) !void {
+    const lowered = try arena.alloc(u8, source.len);
+    for (source, 0..) |ch, index| lowered[index] = std.ascii.toLower(ch);
+    if (negated) try excludes.append(arena, lowered) else try includes.append(arena, lowered);
+}
+
+fn findSourceFilter(text: []const u8, from: usize) ?usize {
+    if (text.len < "@source:".len) return null;
+    var index = from;
+    while (index + "@source:".len <= text.len) : (index += 1) {
+        var matched = true;
+        for ("@source:", 0..) |ch, offset| {
+            if (std.ascii.toLower(text[index + offset]) != std.ascii.toLower(ch)) {
+                matched = false;
+                break;
+            }
+        }
+        if (matched) return index;
+    }
+    return null;
+}
+
+/// Applies the text-filter include/exclude patterns as upstream's
+/// FilterOptions does: a positive pattern is expanded to the two glob forms
+/// `**/<pattern>/**` and `**/<pattern>`, while an exclude match wins.
+fn matchesPatterns(allocator: Allocator, patterns: []const []const u8, path: []const u8) bool {
+    if (patterns.len == 0) return false;
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var sources: std.ArrayList([]const u8) = .empty;
+    for (patterns) |pattern| {
+        const prefix = if (pattern.len > 0 and pattern[0] == '.') "*" else "";
+        sources.append(a, std.fmt.allocPrint(a, "**/{s}{s}/**", .{ prefix, pattern }) catch return false) catch return false;
+        sources.append(a, std.fmt.allocPrint(a, "**/{s}{s}", .{ prefix, pattern }) catch return false) catch return false;
+    }
+    const expression = glob.Expression.init(a, sources.items, .{}) catch return false;
+    return expression.matches(path);
+}

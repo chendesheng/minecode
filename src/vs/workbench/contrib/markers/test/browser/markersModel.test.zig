@@ -69,3 +69,41 @@ test "markersModel: unsupported schemes are skipped" {
     try model.refresh(&service);
     try std.testing.expectEqual(@as(usize, 0), model.total());
 }
+
+test "markersModel: table item metadata and MarkersViewModel state" {
+    const allocator = std.testing.allocator;
+    var service = MarkerService.init(allocator);
+    defer service.deinit();
+    try service.changeOne("owner", .{ .scheme = "file", .path = "/a.zig" }, &.{
+        .{ .severity = markers.MarkerSeverity.Error, .message = "broken", .source = "lint" },
+    }, null);
+    var model = MarkersModel.init(allocator);
+    defer model.deinit();
+    try model.refresh(&service);
+    const marker = model.resourceMarkers()[0].markers.items[0];
+
+    var item = model_mod.MarkerTableItem.init(marker);
+    defer item.deinit(allocator);
+    item.message_matches = try @import("../../../../../base/common/filters.zig").matchesFuzzy(allocator, "brok", marker.message) orelse &.{};
+    try std.testing.expect(item.message_matches.len > 0);
+
+    var view_model = model_mod.MarkersViewModel.init(allocator);
+    defer view_model.deinit();
+    const first = try view_model.add(marker);
+    try std.testing.expect(try view_model.add(marker) == first);
+    first.quick_fix_action.setQuickFixes(&.{ "Fix one", "Fix two" });
+    first.quick_fix_action.autoFixable(true);
+    try std.testing.expect(first.quick_fix_action.enabled);
+    try std.testing.expect(first.quick_fix_action.auto_fixable);
+    try std.testing.expectEqual(@as(usize, 2), first.quick_fix_action.quick_fixes.len);
+    first.quick_fix_action.setQuickFixes(&.{});
+    try std.testing.expect(!first.quick_fix_action.enabled);
+
+    view_model.setMultiline(false);
+    try std.testing.expect(!first.multiline);
+    try std.testing.expect(view_model.setViewMode(.table));
+    try std.testing.expect(!view_model.setViewMode(.table));
+    try std.testing.expectEqual(@import("../../common/markers.zig").MarkersViewMode.table, view_model.view_mode);
+    view_model.remove(marker);
+    try std.testing.expect(view_model.get(marker) == null);
+}

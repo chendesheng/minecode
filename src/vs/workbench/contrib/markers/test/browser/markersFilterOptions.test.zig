@@ -1,0 +1,103 @@
+// Tests of the portable `markersFilterOptions.zig` port.
+
+const std = @import("std");
+const markers = @import("../../../../../platform/markers/common/markers.zig");
+const MarkerService = @import("../../../../../platform/markers/common/markerService.zig").MarkerService;
+const model_mod = @import("../../browser/markersModel.zig");
+const filter_mod = @import("../../browser/markersFilterOptions.zig");
+const FilterOptions = filter_mod.FilterOptions;
+
+test "markersFilterOptions: parses source filters and remaining text" {
+    const allocator = std.testing.allocator;
+    var include = try FilterOptions.init(allocator, "@source:ts error", true, true, true);
+    defer include.deinit();
+    try std.testing.expectEqual(@as(usize, 1), include.include_source_filters.len);
+    try std.testing.expectEqualStrings("ts", include.include_source_filters[0]);
+    try std.testing.expectEqualStrings("error", include.text_filter.text);
+    try std.testing.expect(!include.text_filter.negate);
+
+    var exclude = try FilterOptions.init(allocator, "!@source:eslint foo !@source:ts", true, true, true);
+    defer exclude.deinit();
+    try std.testing.expectEqual(@as(usize, 2), exclude.exclude_source_filters.len);
+    try std.testing.expectEqualStrings("eslint", exclude.exclude_source_filters[0]);
+    try std.testing.expectEqualStrings("ts", exclude.exclude_source_filters[1]);
+    try std.testing.expectEqualStrings("foo", exclude.text_filter.text);
+
+    var quoted = try FilterOptions.init(allocator, "foo @source:\"hello world\" bar", true, true, true);
+    defer quoted.deinit();
+    try std.testing.expectEqualStrings("hello world", quoted.include_source_filters[0]);
+    try std.testing.expectEqualStrings("foo bar", quoted.text_filter.text);
+
+    var negated_text = try FilterOptions.init(allocator, "!needle", true, true, true);
+    defer negated_text.deinit();
+    try std.testing.expect(negated_text.text_filter.negate);
+    try std.testing.expectEqualStrings("needle", negated_text.text_filter.text);
+}
+
+test "markersFilterOptions: severity, source and text metadata filtering" {
+    const allocator = std.testing.allocator;
+    var service = MarkerService.init(allocator);
+    defer service.deinit();
+    try service.changeOne("owner", .{ .scheme = "file", .path = "/src/app.ts" }, &.{
+        .{
+            .severity = markers.MarkerSeverity.Error,
+            .message = "Unexpected foo",
+            .source = "eslint",
+            .code = "no-foo",
+            .start_line_number = 1,
+        },
+    }, null);
+    try service.changeOne("owner", .{ .scheme = "file", .path = "/src/other.zig" }, &.{
+        .{ .severity = markers.MarkerSeverity.Warning, .message = "bar", .source = "ts" },
+    }, null);
+    try service.changeOne("owner", .{ .scheme = "file", .path = "/src/hidden.ts" }, &.{
+        .{ .severity = markers.MarkerSeverity.Info, .message = "foo hidden", .source = "eslint" },
+    }, null);
+
+    var model = model_mod.MarkersModel.init(allocator);
+    defer model.deinit();
+    try model.refresh(&service);
+
+    var text_filter = try FilterOptions.init(allocator, "foo", true, true, true);
+    defer text_filter.deinit();
+    const text_items = try text_filter.filterMarkers(allocator, model.resourceMarkers(), null);
+    defer {
+        for (text_items) |*item| item.deinit(allocator);
+        allocator.free(text_items);
+    }
+    try std.testing.expectEqual(@as(usize, 2), text_items.len);
+    var saw_code = false;
+    var saw_message = false;
+    for (text_items) |item| {
+        if (item.code_matches.len > 0) saw_code = true;
+        if (item.message_matches.len > 0) saw_message = true;
+    }
+    try std.testing.expect(saw_code);
+    try std.testing.expect(saw_message);
+
+    var source_filter = try FilterOptions.init(allocator, "@source:ts", true, true, true);
+    defer source_filter.deinit();
+    const source_items = try source_filter.filterMarkers(allocator, model.resourceMarkers(), null);
+    defer {
+        for (source_items) |*item| item.deinit(allocator);
+        allocator.free(source_items);
+    }
+    try std.testing.expectEqual(@as(usize, 1), source_items.len);
+    try std.testing.expectEqualStrings("bar", source_items[0].marker.message);
+
+    var warning_filter = try FilterOptions.init(allocator, "", true, false, false);
+    defer warning_filter.deinit();
+    const warning_items = try warning_filter.filterMarkers(allocator, model.resourceMarkers(), null);
+    defer allocator.free(warning_items);
+    try std.testing.expectEqual(@as(usize, 1), warning_items.len);
+    try std.testing.expectEqualStrings("bar", warning_items[0].marker.message);
+
+    var include_filter = try FilterOptions.init(allocator, "*.ts", false, false, false);
+    defer include_filter.deinit();
+    const include_items = try include_filter.filterMarkers(allocator, model.resourceMarkers(), null);
+    defer {
+        for (include_items) |*item| item.deinit(allocator);
+        allocator.free(include_items);
+    }
+    try std.testing.expectEqual(@as(usize, 2), include_items.len);
+}
