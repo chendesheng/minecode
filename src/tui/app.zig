@@ -1,6 +1,4 @@
 const pager = @import("pager.zig");
-const preview_mode = @import("preview.zig");
-const editor_all = @import("../vs/editor/editor.all.zig");
 const std = @import("std");
 const terminal_markdown_preview = @import("../extensions/markdown-language-features/src/preview/previewTerminal.zig");
 const word_character_classifier = @import("../vs/editor/common/core/wordCharacterClassifier.zig");
@@ -23,7 +21,6 @@ const ExtensionEnablementService = @import("../vs/workbench/services/extensionMa
 const ExtensionsWorkbenchService = @import("../vs/workbench/contrib/extensions/browser/extensionsWorkbenchService.zig").ExtensionsWorkbenchService;
 const VimRuntime = @import("../extensions/vim/src/vimRuntime.zig").VimRuntime;
 const HelixRuntime = @import("../extensions/helix/src/helixRuntime.zig").HelixRuntime;
-const json_language = @import("../vs/workbench/services/language/common/jsonLanguageClient.zig");
 const session = @import("../vs/workbench/browser/parts/editor/editorSession.zig");
 const FileEditorSerializer = @import("../vs/workbench/contrib/files/browser/editors/fileEditorInputTerminal.zig").FileEditorSerializer;
 const ImagePreviewEditorInput = @import("../vs/workbench/contrib/mediaPreview/browser/imagePreviewEditorInput.zig").ImagePreviewEditorInput;
@@ -270,16 +267,11 @@ pub fn main(init: std.process.Init) !u8 {
     };
     defer args.deinit();
 
-    if (args.preview and (args.session != null or args.positionals.len != 1)) {
-        try streams.stderr.print("Usage: minecode [options] [paths...]\n", .{});
-        return 0;
-    }
     var paths: std.ArrayList([]const u8) = .empty;
     defer paths.deinit(allocator);
     try paths.appendSlice(allocator, args.positionals);
     if (!args.pager) try desktop_main.appendDefaultPath(allocator, &paths, args.session);
-    infoLog(log_service, "starting: preview={} session={s} paths={d}", .{
-        args.preview,
+    infoLog(log_service, "starting: session={s} paths={d}", .{
         args.session orelse "-",
         paths.items.len,
     });
@@ -470,48 +462,6 @@ fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const 
     defer screen_owns_terminal = false;
     const out = terminal_session.writer();
     const size = terminal_session.size;
-
-    if (args.preview) {
-        var json_client: ?*json_language.Client = null;
-        if (preview_mode.isJsonPath(paths[0])) {
-            json_client = json_language.Client.start(allocator, io) catch |err| blk: {
-                infoLog(log_service, "JSON language service unavailable: {s}", .{@errorName(err)});
-                break :blk null;
-            };
-        }
-        defer if (json_client) |client| client.deinit();
-        var json_features: ?*@import("../vs/workbench/services/language/common/jsonLanguageFeatures.zig").JsonLanguageFeatures = null;
-        if (json_client) |client| {
-            const features = try @import("../vs/workbench/services/language/common/jsonLanguageFeatures.zig").JsonLanguageFeatures.create(allocator, null, null);
-            features.setClient(client);
-            json_features = features;
-        }
-        defer if (json_features) |features| features.deinit();
-        const editor_files = @import("../vs/workbench/services/textfile/common/textFileService.zig");
-        var disk = @import("../vs/platform/files/common/fileService.zig").DiskFileService.init(allocator, io);
-        defer disk.deinit();
-        var text_files = editor_files.TextFileService.init(allocator, &disk);
-        defer text_files.deinit();
-        var loaded = try text_files.resolve(paths[0], true);
-        defer loaded.deinit(allocator);
-        const resolved: @import("../vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").LoadedText = .{
-            .text = loaded.text,
-            .encoding_name = @tagName(loaded.encoding),
-            .absolute_path = loaded.absolute_path,
-            .disk_version = loaded.disk_version,
-        };
-        var preview_catalog = try @import("../vs/workbench/services/language/common/languageCatalog.zig").WorkbenchLanguageCatalog.create(allocator, io);
-        defer preview_catalog.deinit();
-        if (declarative) |*registry| try preview_catalog.setDeclarative(registry);
-        var editor = try editor_all.createWithLanguageCatalogFromLoadedText(allocator, io, &resolved, paths[0], size.width, size.height, preview_catalog.interface(), .{});
-        if (json_features) |features| features.attachDocument(editor.document);
-        defer {
-            editor.deinit();
-            allocator.destroy(editor);
-        }
-        try preview_mode.run(allocator, io, out, editor, size, json_features, profile.keybindings_paths);
-        return 0;
-    }
 
     // Pipeline both capability queries under a single DA1 sentinel and overlap
     // the terminal round-trip with local workbench initialization below.

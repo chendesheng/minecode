@@ -1467,7 +1467,6 @@ remains separate from the service's optional delegate.
   collapse out of the split tree when their last tab closes. Pane dividers are
   draggable sashes. Editor drags preview the destination side of a split or the
   insertion position in a tab strip.
-  `--preview` remains a single-file mode.
 
 ### Outline view
 
@@ -2687,16 +2686,13 @@ implementation and records remaining differences.
   The controller projects the active code editor into
   `IEditorStatusTarget` itself (`createTarget`); the editor widget no longer
   imports the status contribution. The workbench uses its status-bar part; the
-  editor view no longer renders a built-in fallback status string. The read-only preview supplies its own status
-  row text through `setStatusText`. The bar's terminal adaptations are documented in
+  editor view no longer renders a built-in fallback status string.
+  The bar's terminal adaptations are documented in
   [terminal-ui.md](terminal-ui.md): codicons are plain text, text ellipsis is
   pre-truncation, focus is an underline, the tooltip is plain text, hidden
   entry state is in memory; Escape dismisses the hover tooltip, a right-click
   opens a menu with status-bar and entry visibility actions. Extension-owned entries also
-  offer Manage Extension. The
-  `zig build run -- --preview <file>` read-only mode uses the same token
-  renderer and adds Up/Down, PageUp/PageDown, Home, End and mouse-wheel
-  scrolling; Alt-Q quits. Overlay widgets and a single-line terminal input box
+  offer Manage Extension. Overlay widgets and a single-line terminal input box
   (`ui/src/widgets/inputbox.zig`) are in place, and the find bar is wired: Ctrl-F opens
   find (a single-line selection seeds the query), Ctrl-R opens the replace row,
   Enter/Shift-Enter go to the next/previous match, Escape closes, Tab switches
@@ -3384,9 +3380,8 @@ The image preview pane and its terminal image handle are owned by `src/vs/workbe
   Clicking the track jumps the viewport and dragging the thumb scrolls; the
   thumb hit box covers every row its painted half-cell edge touches, and the
   caret does not move. Cells have no alpha, so the upstream translucent colors
-  are composited over the dark background. The read-only `--preview` mode does
-  not reserve this column. The horizontal scrollbar follows VS Code's
-  `HorizontalScrollbar` and `ScrollbarState`, using the editor's measured
+  are composited over the dark background. The horizontal scrollbar
+  follows VS Code's `HorizontalScrollbar` and `ScrollbarState`, using the editor's measured
   scroll width and scroll-left offset. The terminal reserves one bottom row
   when content overflows (rather than overlaying a translucent slider on
   text); its track spans the text viewport, excluding gutter and ruler. Track
@@ -3682,8 +3677,7 @@ a palette item.
   leaves the terminal window without another event leaves the hover visible
   until the next input.
   A focused hover returns the keyboard to the editor with Tab, and Escape
-  closes it. The read-only `--preview` mode does not wire the hover
-  contribution.
+  closes it.
 - Auto-closing brackets are ported from
   `src/vs/editor/common/cursor/cursorTypeEditOperations.ts` into
   `src/vs/editor/common/cursor/autoClosing.zig`. Single-character bracket pairs

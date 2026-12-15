@@ -70,7 +70,8 @@ wide or narrower. Set `diffEditor.renderSideBySideInlineBreakpoint` in columns
 to change that threshold.
 [`minecode --pager`](docs/usage.md#use-minecode-as-a-git-pager)
 opens other output in a read-only text editor with your usual Helix or Vim
-bindings. Close the editor or press `Alt+Q` to quit.
+bindings. To read a text file this way, run `minecode --pager < file` in a
+terminal. Close the editor or press `Alt+Q` to quit.
 
 JavaScript and TypeScript [auto-close braces](docs/usage.md#editor-and-appearance-commands)
 in code blocks and template strings without a language server.

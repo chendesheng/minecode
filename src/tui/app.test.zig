@@ -735,6 +735,20 @@ test "app: reload joins configured autosave before taking backups" {
     try std.testing.expectEqualStrings("saved original", contents);
 }
 
+test "app: standalone preview is absent from help and treated as an unknown option" {
+    const a = std.testing.allocator;
+    var stdout = Io.Writer.Allocating.init(a);
+    defer stdout.deinit();
+    var stderr = Io.Writer.Allocating.init(a);
+    defer stderr.deinit();
+    const streams = cli_mod.Streams{ .stdout = &stdout.writer, .stderr = &stderr.writer };
+    const result = try cli_mod.dispatch(a, std.testing.io, &.{ "--help", "--preview" }, .{}, streams, true);
+    try std.testing.expectEqual(@as(u8, 0), result.handled);
+    try std.testing.expect(std.mem.indexOf(u8, stdout.written(), "--preview") == null);
+    try std.testing.expect(std.mem.indexOf(u8, stdout.written(), "--pager") != null);
+    try std.testing.expect(std.mem.indexOf(u8, stderr.written(), "'preview' is not in the list of known options") != null);
+}
+
 test "app: external editor flags preserve literal filenames and reject incompatible launches" {
     const a = std.testing.allocator;
     var buffer: [4096]u8 = undefined;
@@ -752,11 +766,9 @@ test "app: external editor flags preserve literal filenames and reject incompati
     try std.testing.expect(zen.zen and !zen.editor);
     for ([_][]const []const u8{
         &.{"--editor"},
-        &.{ "--editor", "--preview", "file" },
         &.{ "--editor", "--session", "state", "file" },
         &.{ "--editor", "--diff", "a", "b" },
         &.{ "--editor", "--merge", "a", "b", "c", "d" },
-        &.{ "--zen", "--preview", "file" },
     }) |invalid| {
         const rejected = try cli_mod.dispatch(a, std.testing.io, invalid, .{}, streams, true);
         try std.testing.expectEqual(@as(u8, 1), rejected.handled);
@@ -854,7 +866,6 @@ test "app: pager takes stdin exclusively" {
     try std.testing.expect(args.pager);
     for ([_][]const []const u8{
         &.{ "--pager", "file" },
-        &.{ "--pager", "--preview" },
         &.{ "--pager", "--editor" },
         &.{ "--pager", "--zen" },
         &.{ "--pager", "--diff", "a", "b" },

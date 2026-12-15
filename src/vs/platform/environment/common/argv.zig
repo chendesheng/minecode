@@ -89,7 +89,6 @@ pub const NativeParsedArgs = struct {
     editor: bool = false,
     zen: bool = false,
     pager: bool = false,
-    preview: bool = false,
     session: ?[]const u8 = null,
 
     /// The selected native subcommand (`tunnel`, `serve-web`, `agent` or

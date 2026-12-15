@@ -27,7 +27,6 @@ comptime {
     _ = @import("./markdown_extension_tests.zig");
     _ = @import("./tui/app.zig");
     _ = @import("./tui/app.test.zig");
-    _ = @import("./tui/preview.zig");
     _ = @import("./tui/pager.zig");
     _ = @import("./tui/pagerDiff.zig");
     _ = @import("./vs/workbench/api/browser/extensionHostAdapter.zig").Tests(@import("./tui/workbench.zig").TerminalWorkbench, @import("./vs/editor/standalone/browser/terminalEditorView.zig").View.createHandle);

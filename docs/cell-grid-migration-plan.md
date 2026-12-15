@@ -28,8 +28,8 @@ View / ViewPart / list renderer → ui.Node and styles
 Keep [CellGrid](../ui/src/render/cell.zig) and double buffering in `ui/`.
 The [window](../ui/src/window.zig) already owns rendering, and the
 [workbench](../src/tui/workbench.zig) already renders one document per window.
-Preserve that path. A standalone preview can own a separate window. A mounted
-view must never allocate a second window to render itself.
+Preserve that path. A mounted view must never allocate a second window to
+render itself.
 
 ## Required evidence for every view
 
@@ -352,7 +352,7 @@ widget and contribution suites for each pane.
 
 | View | Pinned files and behavior to compare |
 | --- | --- |
-| Text editor and standalone preview | `editor/browser/widget/codeEditor/codeEditorWidget.ts`, `editor/browser/view.ts`, view parts and contribution controllers. Preserve the model → view model → decorations → view parts path. Only the standalone host owns preview presentation. |
+| Text editor | `editor/browser/widget/codeEditor/codeEditorWidget.ts`, `editor/browser/view.ts`, view parts and contribution controllers. Preserve the model → view model → decorations → view parts path. |
 | Diff and accessible diff | `textDiffEditor.ts`, `diffEditorWidget.ts`, `components/accessibleDiffViewer.ts`. Compare sub-editor lifetime, layout, accessible navigation, focus and disposal against `diffEditorWidget.test.ts`. |
 | Multi Diff | `multiDiffEditorWidget.ts`, `multiDiffEditorWidgetImpl.ts`, `diffEditorItemTemplate.ts` and workbench `multiDiffEditor.ts`, `multiDiffEditorWithFileListWidget.ts`, `multiDiffEditorFileList.ts`. Preserve virtualization, binding lifetime, `SplitView`, sash and `WorkbenchCompressibleObjectTree`. Port widget and file-list tests. |
 | Settings | `preferences/browser/settingsEditor2.ts` · `createHeader`, `createTOC`, `createSettingsTree`, `SplitView`, `TOCTree`, `SettingsTree`. Test search, scope, control reuse, dropdown focus and edits. |
@@ -362,7 +362,7 @@ widget and contribution suites for each pane.
 
 - [x] **Editor view.** Remove `IEditorView.grid`, its vtable entry and the
   standalone `View.grid` forwarding method. Use `Window.textCursor()` for
-  the preview's focused-input check and preserve the editor caret fallback.
+  the focused-input check and preserve the editor caret fallback.
   Move sticky scroll, editor view, color-picker and diff tests to the owning
   window in the same change. In `colorPickerPointerMonitor.test.zig`, read
   the painted swatch from that window, then exercise the real editor mouse
@@ -397,7 +397,7 @@ widget and contribution suites for each pane.
 
 **Exit** — No editor or extension API exposes a grid or frame. Run
 `test-view`, `test-editor`, `test-workbench` and `test-tui`. Exercise
-`--preview`, split panes, focus changes, typing immediately after opening,
+split panes, focus changes, typing immediately after opening,
 diff navigation and Markdown preview updates in a real terminal.
 
 ### 6. Capture panel drag images inside the UI library

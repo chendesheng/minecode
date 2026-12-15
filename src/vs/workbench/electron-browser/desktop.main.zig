@@ -198,9 +198,8 @@ pub fn workspaceStoragePath(
 
 /// A terminal launch always has a working directory, so a command line with no
 /// paths opens it as the workspace folder. Upstream `code` shows an empty
-/// window instead; `--preview` already requires a file, and `--session`
-/// restores its own editor group and keeps the empty-workspace fallback for a
-/// session file that does not exist yet.
+/// window instead. `--session` restores its own editor group and keeps the
+/// empty-workspace fallback for a session file that does not exist yet.
 pub fn appendDefaultPath(allocator: Allocator, paths: *std.ArrayList([]const u8), session_path: ?[]const u8) !void {
     if (paths.items.len != 0 or session_path != null) return;
     try paths.append(allocator, ".");

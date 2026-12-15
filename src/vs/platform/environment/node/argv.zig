@@ -140,8 +140,7 @@ const tunnel_options = [_]Entry{
 };
 
 // ---------------------------------------------------------------------------
-// `OPTIONS`: the pinned native option table, plus Minecode's own
-// `--preview`/`--session` switches.
+// `OPTIONS`: the pinned native option table plus Minecode's terminal switches.
 // ---------------------------------------------------------------------------
 pub const OPTIONS = [_]Entry{
     command("chat", "Pass in a prompt to run in a chat session in the current working directory.", &chat_options),
@@ -305,7 +304,6 @@ pub const OPTIONS = [_]Entry{
     flag("editor", .{ .cat = .options, .description = "Edit files for a calling program and return when they close. Discarding changes returns failure." }),
     flag("zen", .{ .cat = .options, .description = "Start the workbench in Zen Mode." }),
     flag("pager", .{ .cat = .options, .description = "Read standard input in the interactive read-only pager." }),
-    flag("preview", .{ .cat = .options, .description = "Open a single file in the read-only terminal preview." }),
     string("session", .{ .cat = .options, .args = &.{"file"}, .description = "Restore the saved editor group from a session file." }),
 };
 
@@ -941,7 +939,6 @@ pub fn parseNativeArgs(allocator: Allocator, args: []const []const u8, reporter:
     result.editor = parsed.getBool("editor");
     result.zen = parsed.getBool("zen");
     result.pager = parsed.getBool("pager");
-    result.preview = parsed.getBool("preview");
     result.session = parsed.getString("session");
     return result;
 }

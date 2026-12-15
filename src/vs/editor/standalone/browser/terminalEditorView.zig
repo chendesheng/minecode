@@ -383,7 +383,6 @@ pub const View = struct {
     surface: ui.Window,
     owns_surface: bool = false,
     requires_mount: bool = false,
-    pointer_shapes: bool = false,
     mount: ?Mount = null,
     viewport_width: usize = 0,
     viewport_height: usize = 0,
@@ -586,7 +585,6 @@ pub const View = struct {
             .rows = self.editor.screen_height,
             .tab_size = self.editor.tabSize(),
             .measure_width = CursorColumns.measureCodepoint,
-            .pointer_shapes = self.pointer_shapes,
         });
         errdefer self.surface.deinit();
         try editor_css.register(self.surface.document());
@@ -862,19 +860,7 @@ pub const View = struct {
         self.invalidate();
     }
 
-    /// Enables or disables the view's own status row. Disabling it gives the
-    /// surface's last row back to editor text.
-    /// Changes the cell columns reserved for the overview ruler/scrollbar.
-    /// The read-only preview uses zero; the multi-pane workbench keeps the
-    /// default computed width.
-    pub fn setScrollbarWidth(self: *View, width: usize) !void {
-        if (self.scrollbar_width == width) return;
-        self.scrollbar_width = width;
-        self.editor.setScrollbarWidth(width);
-        self.document_ready = false;
-        try self.refresh();
-    }
-
+    /// Disabling the standalone status row gives the last row back to editor text.
     pub fn setStatusBarVisible(self: *View, visible: bool) !void {
         if (self.status_bar_visible == visible) return;
         self.status_bar_visible = visible;
@@ -2082,9 +2068,7 @@ pub const View = struct {
         return .{ .border_color = border };
     }
 
-    /// Renders the surface diff to an ANSI writer. This is the standalone
-    /// preview/read-loop entry point; it is not the upstream `View.render`
-    /// orchestration entry point.
+    /// Renders the standalone editor surface to an ANSI writer.
     pub fn renderAnsi(self: *View, writer: *std.Io.Writer) !void {
         try self.ensureRendered();
         try self.surface.render(writer, .{ .synchronized = true });
@@ -2096,18 +2080,6 @@ pub const View = struct {
         try self.ensureRendered();
         const mount = self.mount orelse return (try self.surface.pointerAt(x, y)) orelse .default;
         return (try mount.surface.pointerAt(mount.x + x, mount.y + y)) orelse .default;
-    }
-
-    /// Records the pointer shape for the next `render`. Returns true when it
-    /// changed, so the read-only preview can request a redraw.
-    pub fn setPointer(self: *View, shape: ui.Pointer) bool {
-        return self.surface.setPointer(shape);
-    }
-
-    /// Enables OSC 22 emission for the standalone preview.
-    pub fn setPointerShapes(self: *View, enabled: bool) void {
-        self.pointer_shapes = enabled;
-        if (self.owns_surface) self.surface.setPointerShapes(enabled);
     }
 
     pub const CursorPresentation = struct {

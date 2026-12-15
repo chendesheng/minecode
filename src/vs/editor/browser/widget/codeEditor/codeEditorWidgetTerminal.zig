@@ -439,8 +439,7 @@ pub const Editor = struct {
     tab_focus: ?*@import("../../config/tabFocus.zig").TabFocus = null,
     contributions: @import("codeEditorContributions.zig").CodeEditorContributions = .{},
     /// Rightmost columns reserved by the view for the overview ruler and
-    /// scrollbar. Zero for the read-only preview and for editors used without
-    /// the TUI view.
+    /// scrollbar. Zero for editors used without the TUI view.
     scrollbar_width: usize,
     /// Vertical scroll state of this editor. Upstream keeps it on the view
     /// model's `ViewLayout`; the terminal editor is the view model, so it owns

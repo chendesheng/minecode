@@ -40,7 +40,7 @@ and selects UTF-8 console code pages. For actual console handles it writes
 the ANSI stream with `WriteConsoleW`, converting UTF-8 to UTF-16 without
 splitting a scalar at a writer buffer boundary. Redirected output remains
 raw UTF-8. Exit sequences are flushed before restoring the console modes
-and code pages, including on the read-only preview path.
+and code pages.
 Terminal cells supply part bounds and pointer input. Browser DOM
 font measurement, macOS font smoothing, auxiliary windows, floating panels,
 traffic-light title controls, ARIA live regions/accessible view and browser-managed
@@ -63,7 +63,7 @@ imports src/tui.
 This repository is a Zig 0.17 port of VS Code editor internals. The model,
 commands and contributions are ported; `src/tui/` contains the terminal
 frontend. The editor is now rendered through the standalone `ui` library
-(`src/vs/editor/standalone/browser/terminalEditorView.zig`); the read-only `--preview` mode (`src/tui/preview.zig`) shares the same renderer.
+(`src/vs/editor/standalone/browser/terminalEditorView.zig`).
 The next step is to port the browser-facing editor UI (`viewParts`, widgets,
 and the contributions in `src/vs/editor/contrib`) while keeping the code close
 to upstream.
@@ -1640,8 +1640,6 @@ The terminal view currently has no minimap surface that can display it.
   Not ported: the extension management UI, window-focus/inactive
   backgrounds, auxiliary/scoped status bars, storage persistence of hidden
   entries and codicon rendering.
-- `src/tui/editorView.zig` remains the read-only `--preview` variant, adding
-  Up/Down, PageUp/PageDown, Home/End and mouse-wheel scrolling.
 - Overlay widgets use the terminal adaptation of upstream `IOverlayWidget`
   in `src/vs/editor/browser/editorBrowser.zig`. A widget reports its size in
   cells, builds a `ui` subtree each frame and is anchored to a corner
@@ -2112,8 +2110,8 @@ The terminal view currently has no minimap surface that can display it.
   through the context-view service, which mounts its child in the active container.
   Stacking order places mounted popups above the editors. Text and diff views hit-test
   against that same tree, and wheel listeners run through DOM propagation.
-  Each tab keeps its scroll position and decorations while detached. The
-  standalone preview uses its own window. Workbench chrome and previews
+  Each tab keeps its scroll position and decorations while detached.
+  Workbench chrome and previews
   mount elements in the shared document. Group state is serialized
   through the workbench editor serializer registry. The session stores the
   editor grid with group models at its leaves, the active group ID and the

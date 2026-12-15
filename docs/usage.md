@@ -36,7 +36,6 @@ Emmet, tasks and Copilot need the optional Node host described below.
 minecode                              # open the current directory
 minecode [<folder>] [<file>...]
 minecode --session <file> [<folder>] [<file>...]
-minecode --preview <file>
 command | minecode --pager
 minecode --zen [<folder>] [<file>...]
 minecode --editor [--zen] [--] <file>...
@@ -65,7 +64,10 @@ version and discard the buffer edits, run **File: Revert File**.
 and writes it back on exit; a missing session file falls back to the given
 paths, so `--session` still needs a restorable file or a path of its own and
 does not add the current directory. Without `--session`, the workspace profile
-keeps the editor group state automatically. `--preview` opens a single file read-only.
+keeps the editor group state automatically.
+
+For read-only text, use `minecode --pager < file` in a terminal. The pager
+reads the stream without opening the original file for editing.
 
 `--zen` enters Zen Mode before the first frame, using your `zenMode.*` settings.
 Use `Ctrl+K Z` to toggle it or press Escape twice to leave it.
@@ -532,7 +534,6 @@ scripts/install.sh --local --output-dir /tmp/minecode-dev  # isolated installati
 zig build run -- <folder> [<file>...]          # open a workspace folder and files
 zig build run -- <file>...                     # open files in an empty workspace
 zig build run -- --session <file> [<folder>] [<file>...]
-zig build run -- --preview <file>              # read-only terminal preview
 zig build test                                 # editor and ui library tests
 zig build test-terminal                        # terminal tests without the editor
 zig build test-oracle                          # strict Neovim/Helix conformance
