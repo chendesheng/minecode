@@ -153,10 +153,6 @@ const QuickPick = @import("../vs/platform/quickinput/browser/quickInput.zig").Qu
 const dialogs = @import("../vs/platform/dialogs/common/dialogs.zig");
 const markers_common = @import("../vs/workbench/contrib/markers/common/markers.zig");
 const markers_filter_options_mod = @import("../vs/workbench/contrib/markers/browser/markersFilterOptions.zig");
-const code_action_mod = @import("../vs/editor/contrib/codeAction/browser/codeAction.zig");
-const code_action_types = @import("../vs/editor/contrib/codeAction/common/types.zig");
-const quick_input_mod = @import("../vs/platform/quickinput/browser/quickInput.zig");
-const memento_mod = @import("../vs/workbench/common/memento.zig");
 const markers_contribution = @import("../vs/workbench/contrib/markers/browser/markers.contribution.zig");
 const MarkersStatusBar = @import("../vs/workbench/contrib/markers/browser/markersStatusBar.zig").MarkersStatusBar;
 
