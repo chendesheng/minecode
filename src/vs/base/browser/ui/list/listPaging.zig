@@ -34,6 +34,7 @@ pub const Options = struct {
     user_selection: bool = false,
     multiple_selection_support: bool = true,
     scroll_by_page: bool = false,
+    smooth_scrolling: bool = false,
     mouse_wheel_scroll_sensitivity: f64 = 1,
     fast_scroll_sensitivity: f64 = 5,
 };
@@ -44,6 +45,7 @@ pub const OptionsUpdate = struct {
     horizontal_scrolling: ?bool = null,
     multiple_selection_support: ?bool = null,
     scroll_by_page: ?bool = null,
+    smooth_scrolling: ?bool = null,
     mouse_wheel_scroll_sensitivity: ?f64 = null,
     fast_scroll_sensitivity: ?f64 = null,
 };
@@ -180,6 +182,7 @@ pub fn PagedList(comptime T: type) type {
                     .padding_bottom = options.padding_bottom,
                     .user_selection = options.user_selection,
                     .scroll_by_page = options.scroll_by_page,
+                    .smooth_scrolling = options.smooth_scrolling,
                     .mouse_wheel_scroll_sensitivity = options.mouse_wheel_scroll_sensitivity,
                     .fast_scroll_sensitivity = options.fast_scroll_sensitivity,
                 }),
@@ -206,6 +209,7 @@ pub fn PagedList(comptime T: type) type {
                 .padding_bottom = options.padding_bottom,
                 .horizontal_scrolling = options.horizontal_scrolling,
                 .scroll_by_page = options.scroll_by_page,
+                .smooth_scrolling = options.smooth_scrolling,
                 .mouse_wheel_scroll_sensitivity = options.mouse_wheel_scroll_sensitivity,
                 .fast_scroll_sensitivity = options.fast_scroll_sensitivity,
             });

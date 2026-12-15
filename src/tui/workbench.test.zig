@@ -11535,6 +11535,14 @@ test "Workbench: shared workbench.tree settings update AbstractTree owners" {
     try std.testing.expectEqual(abstract_tree_mod.RenderIndentGuides.always, explorer.tree.tree.view.options.render_indent_guides);
     try std.testing.expectEqual(abstract_tree_mod.RenderIndentGuides.always, search_view.tree.tree.view.options.render_indent_guides);
     try std.testing.expectEqual(abstract_tree_mod.RenderIndentGuides.always, wb.testing_contribution.view.tree.view.options.render_indent_guides);
+    try std.testing.expect(explorer.tree.tree.view.options.enable_sticky_scroll);
+    try std.testing.expect(search_view.tree.tree.view.options.enable_sticky_scroll);
+    try std.testing.expect(wb.testing_contribution.view.tree.view.options.enable_sticky_scroll);
+
+    try wb.setUserConfigurationValue("workbench.tree.enableStickyScroll", .{ .bool = false });
+    try std.testing.expect(!explorer.tree.tree.view.options.enable_sticky_scroll);
+    try std.testing.expect(!search_view.tree.tree.view.options.enable_sticky_scroll);
+    try std.testing.expect(!wb.testing_contribution.view.tree.view.options.enable_sticky_scroll);
 }
 
 test "Workbench: listScrollAtBoundary follows the focused list scroll position" {

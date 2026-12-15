@@ -84,6 +84,10 @@ const HorizontalScrollingConfiguration = struct {
                 .key = mod.scroll_by_page_setting_key,
                 .default = .{ .bool = false },
             },
+            .{
+                .key = mod.smooth_scrolling_setting_key,
+                .default = .{ .bool = false },
+            },
         });
         const service = try configuration_service_mod.ConfigurationService.init(allocator, registry);
         errdefer service.deinit();
@@ -120,6 +124,10 @@ const HorizontalScrollingConfiguration = struct {
 
     fn setScrollByPage(self: *HorizontalScrollingConfiguration, enabled: bool) !void {
         try self.service.updateValue(mod.scroll_by_page_setting_key, .{ .bool = enabled }, .USER);
+    }
+
+    fn setSmoothScrolling(self: *HorizontalScrollingConfiguration, enabled: bool) !void {
+        try self.service.updateValue(mod.smooth_scrolling_setting_key, .{ .bool = enabled }, .USER);
     }
 };
 
@@ -473,6 +481,35 @@ test "ListService applies scrollByPage to registered list widgets and option sin
     try std.testing.expect(!sink.scroll_by_page);
 }
 
+test "ListService stores smoothScrolling option state on registered list views" {
+    const allocator = std.testing.allocator;
+    var config = try HorizontalScrollingConfiguration.init(allocator);
+    defer config.deinit();
+    var service = mod.ListService.init(allocator);
+    defer service.deinit();
+    try service.bindConfiguration(config.api);
+    var widget = list_widget_mod.ListWidget.init(allocator, .{
+        .context = @ptrCast(&workbench_paged_delegate_context),
+        .get_height = workbenchPagedHeight,
+        .get_template_id = workbenchPagedTemplateId,
+    });
+    defer widget.deinit();
+    var focus = mod.ListFocus.init(allocator);
+    defer focus.deinit();
+    try service.register(.{
+        .context = &widget,
+        .focus = &focus,
+        .run = NoopList.run,
+        .list_widget = &widget,
+    });
+    try std.testing.expect(!widget.view.smooth_scrolling);
+    try config.setSmoothScrolling(true);
+    try std.testing.expect(widget.view.smooth_scrolling);
+    config.service.user.removeValue(mod.smooth_scrolling_setting_key);
+    config.api.on_did_change_configuration.?.fire(.{ .source = .DEFAULT, .keys = &.{} }) catch {};
+    try std.testing.expect(!widget.view.smooth_scrolling);
+}
+
 test "ListService applies shared workbench.tree settings and keeps explicit overrides" {
     const allocator = std.testing.allocator;
     const registry = try configuration_registry.ConfigurationRegistry.init(allocator);
@@ -481,6 +518,7 @@ test "ListService applies shared workbench.tree settings and keeps explicit over
         .{ .key = mod.tree_indent_setting_key, .default = .{ .integer = 2 } },
         .{ .key = mod.tree_render_indent_guides_setting_key, .default = .{ .string = "onHover" } },
         .{ .key = mod.tree_expand_mode_setting_key, .default = .{ .string = "singleClick" } },
+        .{ .key = mod.tree_enable_sticky_scroll_setting_key, .default = .{ .bool = true } },
     });
     const config = try configuration_service_mod.ConfigurationService.init(allocator, registry);
     defer config.deinit();
@@ -510,13 +548,16 @@ test "ListService applies shared workbench.tree settings and keeps explicit over
     try std.testing.expectEqual(@as(?usize, 2), sink.update.indent);
     try std.testing.expectEqual(abstract_tree.RenderIndentGuides.on_hover, sink.update.render_indent_guides.?);
     try std.testing.expectEqual(@as(?bool, false), sink.update.expand_only_on_twistie_click);
+    try std.testing.expectEqual(@as(?bool, true), sink.update.enable_sticky_scroll);
 
     try config.updateValue(mod.tree_indent_setting_key, .{ .integer = 4 }, .USER);
     try config.updateValue(mod.tree_render_indent_guides_setting_key, .{ .string = "always" }, .USER);
     try config.updateValue(mod.tree_expand_mode_setting_key, .{ .string = "doubleClick" }, .USER);
+    try config.updateValue(mod.tree_enable_sticky_scroll_setting_key, .{ .bool = false }, .USER);
     try std.testing.expectEqual(@as(?usize, 4), sink.update.indent);
     try std.testing.expectEqual(abstract_tree.RenderIndentGuides.always, sink.update.render_indent_guides.?);
     try std.testing.expectEqual(@as(?bool, true), sink.update.expand_only_on_twistie_click);
+    try std.testing.expectEqual(@as(?bool, false), sink.update.enable_sticky_scroll);
 
     var explicit_sink = Sink{};
     var explicit_focus = mod.ListFocus.init(allocator);
@@ -530,19 +571,23 @@ test "ListService applies shared workbench.tree settings and keeps explicit over
             .indent = true,
             .render_indent_guides = true,
             .expand_only_on_twistie_click = true,
+            .enable_sticky_scroll = true,
         },
     });
     try std.testing.expect(explicit_sink.update.indent == null);
     try std.testing.expect(explicit_sink.update.render_indent_guides == null);
     try std.testing.expect(explicit_sink.update.expand_only_on_twistie_click == null);
+    try std.testing.expect(explicit_sink.update.enable_sticky_scroll == null);
 
     config.user.removeValue(mod.tree_indent_setting_key);
     config.user.removeValue(mod.tree_render_indent_guides_setting_key);
     config.user.removeValue(mod.tree_expand_mode_setting_key);
+    config.user.removeValue(mod.tree_enable_sticky_scroll_setting_key);
     config_api.on_did_change_configuration.?.fire(.{ .source = .DEFAULT, .keys = &.{} }) catch {};
     try std.testing.expectEqual(@as(?usize, 2), sink.update.indent);
     try std.testing.expectEqual(abstract_tree.RenderIndentGuides.on_hover, sink.update.render_indent_guides.?);
     try std.testing.expectEqual(@as(?bool, false), sink.update.expand_only_on_twistie_click);
+    try std.testing.expectEqual(@as(?bool, true), sink.update.enable_sticky_scroll);
 }
 
 test "ListService clearSelection clears or collapses the focused ListWidget" {

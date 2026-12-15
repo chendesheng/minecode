@@ -19,6 +19,7 @@ pub const horizontal_scrolling_setting_key = "workbench.list.horizontalScrolling
 pub const mouse_wheel_scroll_sensitivity_setting_key = "workbench.list.mouseWheelScrollSensitivity";
 pub const fast_scroll_sensitivity_setting_key = "workbench.list.fastScrollSensitivity";
 pub const scroll_by_page_setting_key = "workbench.list.scrollByPage";
+pub const smooth_scrolling_setting_key = "workbench.list.smoothScrolling";
 pub const type_navigation_mode_setting_key = "workbench.list.typeNavigationMode";
 pub const list_type_navigation_mode_context_key = "listTypeNavigationMode";
 pub const list_automatic_keyboard_navigation_context_key = "listAutomaticKeyboardNavigation";
@@ -29,6 +30,7 @@ pub const open_mode_setting_key = "workbench.list.openMode";
 pub const tree_expand_mode_setting_key = "workbench.tree.expandMode";
 pub const tree_indent_setting_key = "workbench.tree.indent";
 pub const tree_render_indent_guides_setting_key = "workbench.tree.renderIndentGuides";
+pub const tree_enable_sticky_scroll_setting_key = "workbench.tree.enableStickyScroll";
 
 pub const TreeFindMode = abstract_tree.TreeFindMode;
 pub const TreeFindMatchType = abstract_tree.TreeFindMatchType;
@@ -41,6 +43,7 @@ pub const WorkbenchTreeSettings = struct {
     indent: usize = 2,
     render_indent_guides: abstract_tree.RenderIndentGuides = .on_hover,
     expand_only_on_twistie_click: bool = false,
+    enable_sticky_scroll: bool = true,
 
     pub fn read(configuration_service: configuration.IConfigurationService) WorkbenchTreeSettings {
         var result = WorkbenchTreeSettings{};
@@ -56,6 +59,7 @@ pub const WorkbenchTreeSettings = struct {
         if (configuration_service.getString(tree_expand_mode_setting_key)) |text| {
             result.expand_only_on_twistie_click = std.mem.eql(u8, text, "doubleClick");
         }
+        result.enable_sticky_scroll = configuration_service.getBool(tree_enable_sticky_scroll_setting_key, true);
         return result;
     }
 };
@@ -66,6 +70,7 @@ pub const WorkbenchTreeOptionOverrides = struct {
     indent: bool = false,
     render_indent_guides: bool = false,
     expand_only_on_twistie_click: bool = false,
+    enable_sticky_scroll: bool = false,
 };
 
 pub fn workbenchTreeOptionsUpdate(
@@ -79,6 +84,7 @@ pub fn workbenchTreeOptionsUpdate(
             null
         else
             settings.expand_only_on_twistie_click,
+        .enable_sticky_scroll = if (overrides.enable_sticky_scroll) null else settings.enable_sticky_scroll,
     };
 }
 
@@ -86,7 +92,8 @@ pub fn affectsWorkbenchTreeSettings(change: configuration.Change) bool {
     if (change.keys.len == 0) return true;
     return configuration.affectsConfiguration(change, tree_expand_mode_setting_key) or
         configuration.affectsConfiguration(change, tree_indent_setting_key) or
-        configuration.affectsConfiguration(change, tree_render_indent_guides_setting_key);
+        configuration.affectsConfiguration(change, tree_render_indent_guides_setting_key) or
+        configuration.affectsConfiguration(change, tree_enable_sticky_scroll_setting_key);
 }
 
 /// Upstream `TypeNavigationMode` from `base/browser/ui/list/listWidget.ts`.
@@ -810,6 +817,7 @@ pub const ListService = struct {
             configuration.affectsConfiguration(change, mouse_wheel_scroll_sensitivity_setting_key) or
             configuration.affectsConfiguration(change, fast_scroll_sensitivity_setting_key) or
             configuration.affectsConfiguration(change, scroll_by_page_setting_key) or
+            configuration.affectsConfiguration(change, smooth_scrolling_setting_key) or
             affectsWorkbenchTreeSettings(change))
         {
             try self.refreshConfiguredOptions();
@@ -889,6 +897,7 @@ pub const ListService = struct {
             .mouse_wheel_scroll_sensitivity = self.configuredNumber(mouse_wheel_scroll_sensitivity_setting_key, 1),
             .fast_scroll_sensitivity = self.configuredNumber(fast_scroll_sensitivity_setting_key, 5),
             .scroll_by_page = self.configuration.?.getBool(scroll_by_page_setting_key, false),
+            .smooth_scrolling = self.configuration.?.getBool(smooth_scrolling_setting_key, false),
         };
         if (widget.horizontal_scrolling == null) {
             update.horizontal_scrolling = self.configuredHorizontalScrolling();
@@ -903,6 +912,10 @@ pub const ListService = struct {
     fn configuredTreeSettings(self: *const ListService) WorkbenchTreeSettings {
         const configuration_service = self.configuration orelse return .{};
         return WorkbenchTreeSettings.read(configuration_service);
+    }
+
+    pub fn workbenchTreeSettings(self: *const ListService) WorkbenchTreeSettings {
+        return self.configuredTreeSettings();
     }
 
     /// Shared update for lazily created trees and owners that configure their
@@ -927,6 +940,7 @@ pub const ListService = struct {
             .fast_scroll_sensitivity = self.configuredNumber(fast_scroll_sensitivity_setting_key, 5),
             .horizontal_scrolling = self.configuredHorizontalScrolling(),
             .scroll_by_page = self.configuration.?.getBool(scroll_by_page_setting_key, false),
+            .smooth_scrolling = self.configuration.?.getBool(smooth_scrolling_setting_key, false),
         });
     }
 

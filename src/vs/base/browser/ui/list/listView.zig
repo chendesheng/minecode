@@ -93,6 +93,7 @@ pub const OptionsUpdate = struct {
     padding_bottom: ?f64 = null,
     horizontal_scrolling: ?bool = null,
     scroll_by_page: ?bool = null,
+    smooth_scrolling: ?bool = null,
     mouse_wheel_scroll_sensitivity: ?f64 = null,
     fast_scroll_sensitivity: ?f64 = null,
 };
@@ -112,6 +113,7 @@ pub const Options = struct {
     padding_bottom: f64 = 0,
     user_selection: bool = false,
     scroll_by_page: bool = false,
+    smooth_scrolling: bool = false,
     mouse_wheel_scroll_sensitivity: f64 = 1,
     fast_scroll_sensitivity: f64 = 5,
 };
@@ -156,6 +158,9 @@ pub const ListView = struct {
     /// Mirrors upstream `ListView.options.scrollByPage`: scrollbar track
     /// clicks page instead of centering the slider.
     scroll_by_page: bool = false,
+    /// Stored upstream `smoothScrolling` option. The terminal list currently
+    /// applies every scroll immediately; no animation host exists here.
+    smooth_scrolling: bool = false,
     /// Upstream ScrollableElement wheel multipliers (defaults 1 and 5).
     mouse_wheel_scroll_sensitivity: f64 = 1,
     fast_scroll_sensitivity: f64 = 5,
@@ -226,6 +231,7 @@ pub const ListView = struct {
         view.padding_bottom = options.padding_bottom;
         view.user_selection = options.user_selection;
         view.scroll_by_page = options.scroll_by_page;
+        view.smooth_scrolling = options.smooth_scrolling;
         view.mouse_wheel_scroll_sensitivity = options.mouse_wheel_scroll_sensitivity;
         view.fast_scroll_sensitivity = options.fast_scroll_sensitivity;
         return view;
@@ -587,6 +593,7 @@ pub const ListView = struct {
     /// `horizontalScrolling` and the wheel sensitivity options.
     pub fn updateOptions(self: *ListView, options: OptionsUpdate) !void {
         if (options.scroll_by_page) |value| self.scroll_by_page = value;
+        if (options.smooth_scrolling) |value| self.smooth_scrolling = value;
         if (options.mouse_wheel_scroll_sensitivity) |value| {
             self.mouse_wheel_scroll_sensitivity = value;
         }

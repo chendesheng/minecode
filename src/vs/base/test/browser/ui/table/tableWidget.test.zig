@@ -376,6 +376,7 @@ test "Table: updateOptions forwards list width/padding and multi-selection optio
         .horizontal_scrolling = true,
         .multiple_selection_support = false,
         .scroll_by_page = true,
+        .smooth_scrolling = true,
         .mouse_wheel_scroll_sensitivity = 2.5,
         .fast_scroll_sensitivity = 4,
     });
@@ -383,6 +384,7 @@ test "Table: updateOptions forwards list width/padding and multi-selection optio
     try testing.expect(table.list.view.horizontal_scrolling);
     try testing.expect(!table.list.multiple_selection_support);
     try testing.expect(table.list.view.scroll_by_page);
+    try testing.expect(table.list.view.smooth_scrolling);
     try testing.expectEqual(@as(f64, 2.5), table.list.view.mouse_wheel_scroll_sensitivity);
     try testing.expectEqual(@as(f64, 4), table.list.view.fast_scroll_sensitivity);
 

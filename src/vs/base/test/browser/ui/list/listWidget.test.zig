@@ -247,10 +247,13 @@ test "ListWidget: scrollByPage option flows through init and updateOptions" {
             .get_height = getHeight,
             .get_template_id = getTemplateId,
         },
-        .{ .scroll_by_page = true },
+        .{ .scroll_by_page = true, .smooth_scrolling = true },
     );
     defer widget.deinit();
     try testing.expect(widget.view.scroll_by_page);
+    try testing.expect(widget.view.smooth_scrolling);
+    try widget.updateOptions(.{ .smooth_scrolling = false });
+    try testing.expect(!widget.view.smooth_scrolling);
     try widget.updateOptions(.{ .scroll_by_page = false });
     try testing.expect(!widget.view.scroll_by_page);
     try widget.updateOptions(.{ .scroll_by_page = true });

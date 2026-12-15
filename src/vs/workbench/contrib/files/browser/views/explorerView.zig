@@ -226,7 +226,7 @@ pub const Sidebar = struct {
             .indent = self.indent_cells,
             .render_indent_guides = self.render_indent_guides,
             .expand_only_on_twistie_click = tree_settings.expand_only_on_twistie_click,
-            .enable_sticky_scroll = readEnableStickyScroll(configuration),
+            .enable_sticky_scroll = tree_settings.enable_sticky_scroll,
             .sticky_scroll_max_item_count = readStickyScrollMaxItemCount(configuration),
         });
         self.tree.setDomRenderer(explorerDomRenderer(self));
@@ -1252,17 +1252,6 @@ fn readSortOrder(configuration: *ConfigurationService, model: *ExplorerModel) ex
     return .FilesFirst;
 }
 
-/// `workbench.tree.enableStickyScroll` defaults to true, like upstream's
-/// workbench tree service. The Explorer reads it at construction time, the
-/// same lifecycle as `workbench.tree.indent`.
-fn readEnableStickyScroll(configuration: *ConfigurationService) bool {
-    const value = configuration.getValue("workbench.tree.enableStickyScroll", .{}) orelse return true;
-    return switch (value.*) {
-        .bool => |inner| inner,
-        else => true,
-    };
-}
-
 /// `workbench.tree.stickyScrollMaxItemCount`, clamped to at least one, like
 /// `validateStickySettings` in upstream's sticky controller.
 fn readStickyScrollMaxItemCount(configuration: *ConfigurationService) usize {
@@ -1702,6 +1691,9 @@ test "explorer tree sidebar: workbench.tree.expandMode controls directory expans
     try configuration.updateValue("workbench.tree.renderIndentGuides", .{ .string = "always" }, .USER);
     try std.testing.expectEqual(abstract_tree.RenderIndentGuides.always, sidebar.render_indent_guides);
     try std.testing.expectEqual(abstract_tree.RenderIndentGuides.always, sidebar.tree.tree.view.options.render_indent_guides);
+    try std.testing.expect(sidebar.tree.tree.view.options.enable_sticky_scroll);
+    try configuration.updateValue("workbench.tree.enableStickyScroll", .{ .bool = false }, .USER);
+    try std.testing.expect(!sidebar.tree.tree.view.options.enable_sticky_scroll);
 }
 
 test "explorer tree sidebar: sort order comes from settings" {

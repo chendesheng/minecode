@@ -2135,6 +2135,7 @@ fn initSearchTree(self: *SearchView) !*SearchTree {
             .indent = tree_settings.indent,
             .render_indent_guides = tree_settings.render_indent_guides,
             .expand_only_on_twistie_click = tree_settings.expand_only_on_twistie_click,
+            .enable_sticky_scroll = tree_settings.enable_sticky_scroll,
         },
     );
     errdefer search_tree.deinit();

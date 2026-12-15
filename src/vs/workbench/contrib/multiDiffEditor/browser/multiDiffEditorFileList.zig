@@ -145,8 +145,13 @@ pub const MultiDiffEditorFileList = struct {
     pub fn create(allocator: Allocator, widget: *Widget, workspace: ?*Workspace, lists: ?*list_service.ListService, host: Host, mode: common.MultiDiffEditorFileListViewMode) !*Self {
         const self = try allocator.create(Self);
         errdefer allocator.destroy(self);
+        const tree_settings = if (lists) |service| service.workbenchTreeSettings() else list_service.WorkbenchTreeSettings{};
         const tree = try Tree.init(allocator, "MultiDiffEditorFileList", true, .{
             .multiple_selection_support = false,
+            .indent = tree_settings.indent,
+            .render_indent_guides = tree_settings.render_indent_guides,
+            .expand_only_on_twistie_click = tree_settings.expand_only_on_twistie_click,
+            .enable_sticky_scroll = tree_settings.enable_sticky_scroll,
         });
         errdefer tree.deinit();
         self.* = .{
