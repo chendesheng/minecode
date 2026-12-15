@@ -39,6 +39,7 @@ const LanguageIdCodec = @import("../../../common/languages.zig").LanguageIdCodec
 const languages = @import("../../../common/languages.zig");
 const ProjectedViewModelLines = @import("../../../common/viewModel/viewModelLines.zig").ProjectedViewModelLines;
 const ViewLayout = @import("../../../common/viewLayout/viewLayout.zig").ViewLayout;
+const view_model_impl = @import("../../../common/viewModel/viewModelImpl.zig");
 const scrollable_mod = @import("../../../../base/common/scrollable.zig");
 const OutgoingViewModelEvent = @import("../../../common/viewModelEventDispatcher.zig").OutgoingViewModelEvent;
 const ContentSizeChangedEvent = @import("../../../common/viewModelEventDispatcher.zig").ContentSizeChangedEvent;
@@ -429,6 +430,8 @@ pub const Editor = struct {
     /// model's `ViewLayout`; the terminal editor is the view model, so it owns
     /// the layout directly. `top_view_line` is derived from it.
     view_layout: ViewLayout,
+    /// Upstream `ViewModelImpl._viewportStart`.
+    viewport_start: ?view_model_impl.ViewportStart = null,
     /// Selection slices owned by the last `ViewCursorStateChanged` event.
     /// Upstream's arrays stay alive until the next event; view parts retain
     /// these slices for their next render pass.
@@ -1186,6 +1189,11 @@ pub const Editor = struct {
             allocator.destroy(view);
             self.attached_view = null;
         };
+        self.viewport_start = try view_model_impl.ViewportStart.create(model);
+        errdefer if (self.viewport_start) |*viewport_start| {
+            viewport_start.dispose();
+            self.viewport_start = null;
+        };
         try document.addView(.{ .context = self, .notify = onDocumentEvent, .apply_language = applyDocumentLanguage, .is_writable = isDocumentViewWritable });
         self.model_attached = true;
         if (self.window_queue) |window| {
@@ -1848,6 +1856,10 @@ pub const Editor = struct {
         self.model.removeDidChangeContentListener(self.content_listener_id);
         self.model.removeDidChangeDecorationsListener(self.decorations_listener_id);
         self.model.removeDidChangeInjectedTextListener(self.injected_text_listener_id);
+        if (self.viewport_start) |*viewport_start| {
+            viewport_start.dispose();
+            self.viewport_start = null;
+        }
         if (self.marker_decorations) |service| {
             if (self.marker_model_registered) {
                 service.unregisterModel(self.model);
@@ -1935,7 +1947,8 @@ pub const Editor = struct {
     /// are untouched; the view events precede the model decoration event.
     fn injectedTextChangedCallback(event: @import("../../../common/textModelEvents.zig").ModelInjectedTextChangedEvent, editor: *Editor) anyerror!void {
         _ = editor.view_event_dispatcher.beginEmitViewEvents();
-        defer editor.view_event_dispatcher.endEmitViewEvents();
+        var emitting = true;
+        defer if (emitting) editor.view_event_dispatcher.endEmitViewEvents();
         var mapping_changed = false;
         for (event.changes) |change| {
             const line = change.lineNumber;
@@ -1958,6 +1971,9 @@ pub const Editor = struct {
             editor.emitViewEvent(.{ .ViewDecorationsChanged = view_events.ViewDecorationsChangedEvent.init(null) });
         }
         try editor.resetCursorViewState();
+        editor.view_event_dispatcher.endEmitViewEvents();
+        emitting = false;
+        editor.onViewportStartContentChanged();
     }
 
     fn emitModelContentChangedEvents(self: *Editor) void {
@@ -2007,6 +2023,7 @@ pub const Editor = struct {
         self.refreshDirtyState();
         self.emitModelContentChangedEvents();
         self.recoverCursorFromModel(event);
+        self.onViewportStartContentChanged();
         for (self.working_copy_content_listeners.items) |listener| listener.callback(listener.context);
     }
 
@@ -2347,6 +2364,21 @@ pub const Editor = struct {
         self.on_did_change_view_focus.fire(focused) catch {};
     }
 
+    /// Port of upstream `ViewModelImpl.setViewport`: only the start line is
+    /// used; `endLineNumber` and `centeredLineNumber` are part of the
+    /// `IViewModel` hint contract.
+    pub fn setViewportHint(self: *Editor, start_line: usize, end_line: usize, centered_line: usize) void {
+        _ = end_line;
+        _ = centered_line;
+        const viewport_start = &(self.viewport_start orelse return);
+        viewport_start.update(
+            self.converter.interface(),
+            self.view_lines.getLineMinColumn(start_line),
+            self.view_layout.interface(),
+            start_line,
+        );
+    }
+
     pub fn hasViewFocus(self: *const Editor) bool {
         return self.view_focus;
     }
@@ -2604,6 +2636,9 @@ pub const Editor = struct {
 
     fn onViewLayoutScroll(event: scrollable_mod.ScrollEvent, editor: *Editor) anyerror!void {
         editor.cursor_config.pageSize = editor.textHeight();
+        if (event.scrollTopChanged) {
+            if (editor.viewport_start) |*viewport_start| viewport_start.invalidate();
+        }
         editor.emitViewEvent(.{ .ViewScrollChanged = view_events.ViewScrollChangedEvent.init(event) });
         for (editor.scroll_listeners.items) |listener| listener.callback(listener.context);
     }
@@ -2621,6 +2656,7 @@ pub const Editor = struct {
     /// of hidden ranges; this entry point exists for callers/tests that hide
     /// model lines directly.
     pub fn setHiddenAreas(self: *Editor, ranges: []const Range) !void {
+        const stable_viewport = self.captureStableViewport();
         const top_model_line = self.modelLineNumber(self.topViewLine());
         const changed = try self.view_lines.setHiddenAreas(ranges);
         if (!changed) return;
@@ -2628,8 +2664,26 @@ pub const Editor = struct {
         self.emitViewEvent(.{ .ViewLineMappingChanged = .{} });
         self.emitViewEvent(.{ .ViewDecorationsChanged = view_events.ViewDecorationsChangedEvent.init(null) });
         try self.resetCursorViewState();
-        const top_position = self.viewPositionOfModelPosition(Position.init(top_model_line, 1));
-        _ = self.setTopViewLine(top_position.lineNumber);
+        if (stable_viewport.viewport_start_model_position) |start_position| {
+            var first_model_line_is_hidden = false;
+            for (ranges) |range| {
+                if (range.startLineNumber <= start_position.lineNumber and start_position.lineNumber <= range.endLineNumber) {
+                    first_model_line_is_hidden = true;
+                    break;
+                }
+            }
+            if (!first_model_line_is_hidden) {
+                stable_viewport.recoverViewportStart(self.converter.interface(), &self.view_layout);
+            } else {
+                // Terminal adaptation: the hidden anchor has no view line to
+                // recover to, so keep the previous top-line remap contract.
+                const top_position = self.viewPositionOfModelPosition(Position.init(top_model_line, 1));
+                _ = self.setTopViewLine(top_position.lineNumber);
+            }
+        } else {
+            const top_position = self.viewPositionOfModelPosition(Position.init(top_model_line, 1));
+            _ = self.setTopViewLine(top_position.lineNumber);
+        }
     }
 
     /// Hidden model lines still have content, but no view row. View parts that
@@ -2990,10 +3044,59 @@ pub const Editor = struct {
     /// The terminal layout uses the existing model/view scroll-state mapping
     /// rather than implicitly revealing the (possibly off-screen) caret.
     fn refreshLayoutPreservingViewport(self: *Editor) !void {
-        const StableViewport = @import("../../../common/viewModel/viewModelImpl.zig").StableViewport;
-        const stable = StableViewport.capture(&self.view_lines, self.converter.interface(), &self.view_layout);
+        const stable = self.captureStableViewport();
+        const fallback = if (stable.viewport_start_model_position == null and self.view_layout.getCurrentScrollTop() > 0)
+            view_model_impl.StableViewport.capture(&self.view_lines, self.converter.interface(), &self.view_layout)
+        else
+            null;
         try self.refreshLayout();
-        stable.recoverViewportStart(self.converter.interface(), &self.view_layout);
+        if (stable.viewport_start_model_position != null) {
+            stable.recoverViewportStart(self.converter.interface(), &self.view_layout);
+        } else if (fallback) |fallback_stable| {
+            fallback_stable.recoverViewportStart(self.converter.interface(), &self.view_layout);
+        }
+    }
+
+    /// Port of upstream `ViewModelImpl._captureStableViewport`.
+    fn captureStableViewport(self: *Editor) view_model_impl.StableViewport {
+        if (self.viewport_start) |*viewport_start| {
+            if (viewport_start.is_valid and self.view_layout.getCurrentScrollTop() > 0) {
+                return view_model_impl.captureStableViewport(
+                    viewport_start,
+                    self.converter.interface(),
+                    self.view_lines.getLineMinColumn(viewport_start.view_line_number),
+                    self.view_layout.interface(),
+                );
+            }
+        }
+        return .{ .viewport_start_model_position = null, .start_line_delta = 0 };
+    }
+
+    /// Port of the viewport-start invalidation and the unfocused shared-model
+    /// recovery at the end of
+    /// `ViewModelImpl.onDidChangeContentOrInjectedText`.
+    fn onViewportStartContentChanged(self: *Editor) void {
+        const viewport_start = &(self.viewport_start orelse return);
+        const viewport_start_was_valid = viewport_start.is_valid;
+        viewport_start.invalidate();
+        if (self.view_focus) return;
+        if (self.model.getAttachedEditorCount() < 2) return;
+        if (!viewport_start_was_valid) return;
+        const range_id = viewport_start.model_tracked_range orelse return;
+        const model_range = self.model.getTrackedRange(range_id) orelse return;
+        const converter = self.converter.interface();
+        const view_position = converter.convertModelPositionToViewPosition(
+            converter.context,
+            model_range.getStartPosition(),
+            .None,
+            false,
+            false,
+        );
+        const view_position_top = self.view_layout.getVerticalOffsetForLineNumber(view_position.lineNumber, false);
+        self.view_layout.setScrollPosition(
+            .{ .scrollTop = view_position_top + viewport_start.start_line_delta },
+            true,
+        );
     }
 
     fn refreshLayout(self: *Editor) !void {

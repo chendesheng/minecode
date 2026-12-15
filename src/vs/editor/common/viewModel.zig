@@ -587,6 +587,9 @@ pub const IViewLayout = struct {
     get_scroll_width: *const fn (context: *anyopaque) f64,
     get_scroll_height: *const fn (context: *anyopaque) f64,
     get_current_viewport: *const fn (context: *anyopaque) Viewport,
+    /// Upstream `IViewLayout.getCurrentScrollTop`. Optional for the small
+    /// test layouts that only model a whole-pixel viewport.
+    get_current_scroll_top: ?*const fn (context: *anyopaque) f64 = null,
     get_vertical_offset_for_line_number: *const fn (context: *anyopaque, line_number: usize, include_view_zones: bool) f64,
     get_vertical_offset_after_line_number: *const fn (context: *anyopaque, line_number: usize, include_view_zones: bool) f64,
     get_line_height_for_line_number: *const fn (context: *anyopaque, line_number: usize) f64,
@@ -616,6 +619,11 @@ pub const IViewLayout = struct {
         return self.get_current_viewport(self.context);
     }
 
+    pub fn getCurrentScrollTop(self: IViewLayout) f64 {
+        if (self.get_current_scroll_top) |get| return get(self.context);
+        return @floatFromInt(self.get_current_viewport(self.context).top);
+    }
+
     pub fn getVerticalOffsetForLineNumber(self: IViewLayout, line_number: usize, include_view_zones: bool) f64 {
         return self.get_vertical_offset_for_line_number(self.context, line_number, include_view_zones);
     }
@@ -634,5 +642,13 @@ pub const IViewLayout = struct {
 
     pub fn setOverlayMinWidth(self: IViewLayout, width: usize) void {
         if (self.set_overlay_min_width) |set| set(self.context, width);
+    }
+
+    pub fn setScrollPosition(
+        self: IViewLayout,
+        position: @import("../../base/common/scrollable.zig").INewScrollPosition,
+        scroll_type: @import("./editorCommon.zig").ScrollType,
+    ) void {
+        if (self.set_scroll_position) |set| set(self.context, position, scroll_type);
     }
 };

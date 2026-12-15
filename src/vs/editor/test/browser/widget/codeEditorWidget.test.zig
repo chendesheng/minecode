@@ -24,6 +24,10 @@ const ModelDecorationOptions = model_module.ModelDecorationOptions;
 const language_catalog = @import("../../../common/services/languageCatalog.zig");
 const model_module = @import("../../../common/model.zig");
 
+fn isTrackedRangeDecoration(decoration: model_module.ModelDecoration) bool {
+    return std.mem.startsWith(u8, decoration.options.description, "tracked-range-");
+}
+
 const ModelChanges = struct {
     editor: *Editor,
     old: ?*TextModel = null,
@@ -546,6 +550,57 @@ test "Editor: split copy shares the model and keeps view state independent" {
     const after_close = try source.model.getLineContent(1);
     defer after_close.deinit();
     try std.testing.expectEqualStrings("Y0", after_close.items);
+}
+
+test "Editor: unfocused split preserves viewport start when lines are inserted above it" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const document = try EditorDocument.createFromText(
+        allocator,
+        io,
+        "viewport.txt",
+        "0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14",
+        null,
+    );
+    defer document.release();
+    const active = try Editor.createViewFromDocument(document, 40, 6, .{});
+    defer {
+        active.deinit();
+        allocator.destroy(active);
+    }
+    const inactive = try Editor.createViewFromDocument(document, 40, 6, .{});
+    defer {
+        inactive.deinit();
+        allocator.destroy(inactive);
+    }
+    active.setViewFocus(true);
+    try std.testing.expect(!inactive.hasViewFocus());
+    _ = inactive.setTopViewLine(10);
+
+    const TerminalViewHost = @import("../../../browser/widget/codeEditor/terminalViewHost.zig").TerminalViewHost;
+    const host = try TerminalViewHost.init(allocator, inactive);
+    defer host.deinit();
+    try host.renderViewport();
+    try std.testing.expectEqual(@as(usize, 10), host.viewport_hint_start);
+    try std.testing.expect(inactive.viewport_start.?.is_valid);
+    try std.testing.expectEqual(@as(usize, 10), inactive.topViewLine());
+
+    // Lines inserted above the anchor move the model tracked range, so the
+    // unfocused split keeps the same model line at its viewport start.
+    try active.setCursorPosition(Position.init(1, 1));
+    try active.insertText("a\nb\n");
+    try std.testing.expectEqual(@as(usize, 12), inactive.topViewLine());
+    const line = try document.model.getLineContent(12);
+    defer line.deinit();
+    try std.testing.expectEqualStrings("9", line.items);
+
+    // Scrolling invalidates the hint; a later edit must not recover the old
+    // viewport-start model position.
+    _ = inactive.setTopViewLine(10);
+    try std.testing.expect(!inactive.viewport_start.?.is_valid);
+    try active.setCursorPosition(Position.init(1, 1));
+    try active.insertText("c\n");
+    try std.testing.expectEqual(@as(usize, 10), inactive.topViewLine());
 }
 
 test "Editor: model injected-text event changes projected lines without editing the model" {
@@ -1999,15 +2054,22 @@ test "CodeEditorWidget: selection highlighter excludes selections, follows Find 
     {
         const items = try editor.model.getAllDecorations(@intFromPtr(editor), false);
         defer a.free(items);
-        try std.testing.expectEqual(@as(usize, 2), items.len);
-        try std.testing.expectEqual(@as(usize, 5), items[0].range.startColumn);
+        var visible_count: usize = 0;
+        var first_decoration: ?model_module.ModelDecoration = null;
+        for (items) |item| {
+            if (isTrackedRangeDecoration(item)) continue;
+            if (first_decoration == null) first_decoration = item;
+            visible_count += 1;
+        }
+        try std.testing.expectEqual(@as(usize, 2), visible_count);
+        try std.testing.expectEqual(@as(usize, 5), first_decoration.?.range.startColumn);
         const split = try Editor.createViewFromEditor(editor, 80, 20);
         defer {
             split.deinit();
             a.destroy(split);
         }
-        try std.testing.expect(items[0].visibleTo(@intFromPtr(editor)));
-        try std.testing.expect(!items[0].visibleTo(@intFromPtr(split)));
+        try std.testing.expect(first_decoration.?.visibleTo(@intFromPtr(editor)));
+        try std.testing.expect(!first_decoration.?.visibleTo(@intFromPtr(split)));
     }
     find.state.change(.{ .search_string = "foo", .is_revealed = true }, false, false);
     try std.testing.expect(highlighter.state == null);

@@ -744,7 +744,9 @@ pub fn Tests(comptime View: type) type {
             try testing.expectEqual(@as(usize, 1), widget.originalModel().getLineCount());
             const original = try widget.originalModel().getAllDecorations(1000, false);
             defer testing.allocator.free(original);
-            try testing.expectEqual(@as(usize, 0), original.len);
+            for (original) |decoration| {
+                try testing.expect(std.mem.startsWith(u8, decoration.options.description, "tracked-range-"));
+            }
             const whitespace = try widget.original_editor.viewLayout().getWhitespaces(testing.allocator);
             defer testing.allocator.free(whitespace);
             try testing.expectEqual(@as(usize, 1), whitespace.len);

@@ -15,6 +15,7 @@ const view_model = @import("../viewModel.zig");
 const scrollable_mod = @import("../../../base/common/scrollable.zig");
 const event = @import("../../../base/common/event.zig");
 const ContentSizeChangedEvent = @import("../viewModelEventDispatcher.zig").ContentSizeChangedEvent;
+const editor_common = @import("../editorCommon.zig");
 
 const LinesLayout = lines_layout_mod.LinesLayout;
 const LinesViewportData = lines_layout_mod.LinesViewportData;
@@ -213,6 +214,65 @@ pub const ViewLayout = struct {
         const dimensions = self.scrollable.getScrollDimensions();
         const position = self.scrollable.getCurrentScrollPosition();
         return Viewport.init(position.scrollTop, position.scrollLeft, dimensions.width, dimensions.height);
+    }
+
+    /// Terminal adaptation of upstream's concrete-native `IViewLayout`:
+    /// expose the layout through the same interface the browser ViewModel
+    /// consumes.
+    pub fn interface(self: *ViewLayout) view_model.IViewLayout {
+        return .{
+            .context = self,
+            .get_whitespaces = interfaceGetWhitespaces,
+            .get_scroll_width = interfaceGetScrollWidth,
+            .get_scroll_height = interfaceGetScrollHeight,
+            .get_current_viewport = interfaceGetCurrentViewport,
+            .get_current_scroll_top = interfaceGetCurrentScrollTop,
+            .get_vertical_offset_for_line_number = interfaceGetVerticalOffsetForLineNumber,
+            .get_vertical_offset_after_line_number = interfaceGetVerticalOffsetAfterLineNumber,
+            .get_line_height_for_line_number = interfaceGetLineHeightForLineNumber,
+            .set_max_line_width = interfaceSetMaxLineWidth,
+            .set_overlay_min_width = interfaceSetOverlayMinWidth,
+            .set_scroll_position = interfaceSetScrollPosition,
+            .validate_scroll_position = interfaceValidateScrollPosition,
+        };
+    }
+
+    fn interfaceGetWhitespaces(context: *anyopaque, allocator: Allocator) anyerror![]view_model.IEditorWhitespace {
+        const self: *ViewLayout = @ptrCast(@alignCast(context));
+        return self.getWhitespaces(allocator);
+    }
+    fn interfaceGetScrollWidth(context: *anyopaque) f64 {
+        return @as(*ViewLayout, @ptrCast(@alignCast(context))).getScrollWidth();
+    }
+    fn interfaceGetScrollHeight(context: *anyopaque) f64 {
+        return @as(*ViewLayout, @ptrCast(@alignCast(context))).getScrollHeight();
+    }
+    fn interfaceGetCurrentViewport(context: *anyopaque) Viewport {
+        return @as(*ViewLayout, @ptrCast(@alignCast(context))).getCurrentViewport();
+    }
+    fn interfaceGetCurrentScrollTop(context: *anyopaque) f64 {
+        return @as(*ViewLayout, @ptrCast(@alignCast(context))).getCurrentScrollTop();
+    }
+    fn interfaceGetVerticalOffsetForLineNumber(context: *anyopaque, line_number: usize, include_view_zones: bool) f64 {
+        return @as(*ViewLayout, @ptrCast(@alignCast(context))).getVerticalOffsetForLineNumber(line_number, include_view_zones);
+    }
+    fn interfaceGetVerticalOffsetAfterLineNumber(context: *anyopaque, line_number: usize, include_view_zones: bool) f64 {
+        return @as(*ViewLayout, @ptrCast(@alignCast(context))).getVerticalOffsetAfterLineNumber(line_number, include_view_zones);
+    }
+    fn interfaceGetLineHeightForLineNumber(context: *anyopaque, line_number: usize) f64 {
+        return @as(*ViewLayout, @ptrCast(@alignCast(context))).getLineHeightForLineNumber(line_number);
+    }
+    fn interfaceSetMaxLineWidth(context: *anyopaque, max_line_width: f64) void {
+        @as(*ViewLayout, @ptrCast(@alignCast(context))).setMaxLineWidth(max_line_width);
+    }
+    fn interfaceSetOverlayMinWidth(context: *anyopaque, width: usize) void {
+        @as(*ViewLayout, @ptrCast(@alignCast(context))).setOverlayMinWidth(width);
+    }
+    fn interfaceSetScrollPosition(context: *anyopaque, position: scrollable_mod.INewScrollPosition, scroll_type: editor_common.ScrollType) void {
+        @as(*ViewLayout, @ptrCast(@alignCast(context))).setScrollPosition(position, scroll_type == .Immediate);
+    }
+    fn interfaceValidateScrollPosition(context: *anyopaque, position: scrollable_mod.INewScrollPosition) scrollable_mod.IScrollPosition {
+        return @as(*ViewLayout, @ptrCast(@alignCast(context))).validateScrollPosition(position);
     }
 
     pub fn getContentWidth(self: *const ViewLayout) f64 {

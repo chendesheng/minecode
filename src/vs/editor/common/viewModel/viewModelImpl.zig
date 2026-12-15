@@ -36,6 +36,7 @@ const IActiveIndentGuideInfo = @import("../textModelGuides.zig").IActiveIndentGu
 const BracketGuideOptions = @import("../textModelGuides.zig").BracketGuideOptions;
 const LineGuides = @import("../textModelGuides.zig").LineGuides;
 const ModelDecoration = @import("../model.zig").ModelDecoration;
+const TrackedRangeStickiness = @import("../model.zig").TrackedRangeStickiness;
 const InternalModelContentChangeEvent = @import("../textModelEvents.zig").InternalModelContentChangeEvent;
 const view_events = @import("../viewEvents.zig");
 const ViewEventHandler = @import("../viewEventHandler.zig").ViewEventHandler;
@@ -129,9 +130,83 @@ pub fn reduceRestoreState(model: *text_model.TextModel, converter: ICoordinatesC
     };
 }
 
-/// Port of ViewModelImpl._captureStableViewport and StableViewport.
-/// The terminal's layout already stores the first visible row and its
-/// offset; saveState uses the same model-position mapping.
+/// Port of upstream `ViewportStart`: the viewport hint's view line and its
+/// model tracked range. The tracked range follows edits while the hint is
+/// valid, allowing unfocused split views to keep their first visible line.
+pub const ViewportStart = struct {
+    model: *text_model.TextModel,
+    view_line_number: usize,
+    is_valid: bool,
+    model_tracked_range: ?u64,
+    start_line_delta: f64,
+
+    pub fn create(model: *text_model.TextModel) !ViewportStart {
+        const model_tracked_range = try model.setTrackedRange(null, Range.init(1, 1, 1, 1), .NeverGrowsWhenTypingAtEdges);
+        return .{
+            .model = model,
+            .view_line_number = 1,
+            .is_valid = false,
+            .model_tracked_range = model_tracked_range,
+            .start_line_delta = 0,
+        };
+    }
+
+    pub fn dispose(self: *ViewportStart) void {
+        if (self.model_tracked_range) |id| self.model.removeTrackedRange(id);
+        self.model_tracked_range = null;
+    }
+
+    pub fn update(
+        self: *ViewportStart,
+        converter: ICoordinatesConverter,
+        line_min_column: usize,
+        layout: IViewLayout,
+        start_line_number: usize,
+    ) void {
+        const view_position = Position.init(start_line_number, line_min_column);
+        const model_position = converter.convertViewPositionToModelPosition(converter.context, view_position);
+        const range = Range.init(model_position.lineNumber, model_position.column, model_position.lineNumber, model_position.column);
+        if (self.model.setTrackedRange(self.model_tracked_range, range, .NeverGrowsWhenTypingAtEdges) catch null) |id| {
+            self.model_tracked_range = id;
+        }
+        const viewport_start_line_top = layout.getVerticalOffsetForLineNumber(start_line_number, false);
+        const scroll_top = layout.getCurrentScrollTop();
+
+        self.view_line_number = start_line_number;
+        self.is_valid = true;
+        self.start_line_delta = scroll_top - viewport_start_line_top;
+    }
+
+    pub fn invalidate(self: *ViewportStart) void {
+        self.is_valid = false;
+    }
+};
+
+/// Port of ViewModelImpl._captureStableViewport. The upstream method reads the
+/// current ViewportStart hint instead of the layout's current first line.
+pub fn captureStableViewport(
+    viewport_start: *const ViewportStart,
+    converter: ICoordinatesConverter,
+    line_min_column: usize,
+    layout: IViewLayout,
+) StableViewport {
+    if (viewport_start.is_valid and layout.getCurrentScrollTop() > 0) {
+        const previous_viewport_start_view_position = Position.init(viewport_start.view_line_number, line_min_column);
+        const previous_viewport_start_model_position = converter.convertViewPositionToModelPosition(
+            converter.context,
+            previous_viewport_start_view_position,
+        );
+        return .{
+            .viewport_start_model_position = previous_viewport_start_model_position,
+            .start_line_delta = viewport_start.start_line_delta,
+        };
+    }
+    return .{ .viewport_start_model_position = null, .start_line_delta = 0 };
+}
+
+/// Port of StableViewport. `capture` is the terminal fallback for callers that
+/// have not received a viewport hint yet; rendered views use
+/// `captureStableViewport` above.
 pub const StableViewport = struct {
     viewport_start_model_position: ?Position,
     start_line_delta: f64,
@@ -162,6 +237,7 @@ pub const ViewModel = struct {
     selections: std.ArrayList(Selection),
     focus: bool = false,
     viewport: Viewport = Viewport.init(0, 0, 0, 0),
+    viewport_start: ViewportStart = undefined,
     viewport_start_line: usize = 1,
     viewport_end_line: usize = 0,
     glyph_lanes: glyph_lanes.GlyphMarginLanesModel,
@@ -238,6 +314,10 @@ pub const ViewModel = struct {
             const self: *Layout = @ptrCast(@alignCast(context));
             return self.view_model.viewport;
         }
+        fn getCurrentScrollTop(context: *anyopaque) f64 {
+            const self: *Layout = @ptrCast(@alignCast(context));
+            return @floatFromInt(self.view_model.viewport.top);
+        }
         fn getVerticalOffsetForLineNumber(context: *anyopaque, line_number: usize, _: bool) f64 {
             const self: *Layout = @ptrCast(@alignCast(context));
             return @as(f64, @floatFromInt(line_number -| 1)) * self.view_model.lineHeight();
@@ -254,6 +334,16 @@ pub const ViewModel = struct {
             const self: *Layout = @ptrCast(@alignCast(context));
             self.max_line_width = max_line_width;
         }
+        fn setScrollPosition(
+            context: *anyopaque,
+            position: @import("../../../base/common/scrollable.zig").INewScrollPosition,
+            _: @import("../editorCommon.zig").ScrollType,
+        ) void {
+            const self: *Layout = @ptrCast(@alignCast(context));
+            if (position.scrollTop) |top| {
+                self.view_model.viewport.top = @intFromFloat(@trunc(top));
+            }
+        }
 
         fn interface(self: *Layout) IViewLayout {
             return .{
@@ -261,10 +351,12 @@ pub const ViewModel = struct {
                 .get_scroll_width = getScrollWidth,
                 .get_scroll_height = getScrollHeight,
                 .get_current_viewport = getCurrentViewport,
+                .get_current_scroll_top = getCurrentScrollTop,
                 .get_vertical_offset_for_line_number = getVerticalOffsetForLineNumber,
                 .get_vertical_offset_after_line_number = getVerticalOffsetAfterLineNumber,
                 .get_line_height_for_line_number = getLineHeightForLineNumber,
                 .set_max_line_width = setMaxLineWidth,
+                .set_scroll_position = setScrollPosition,
             };
         }
     };
@@ -298,6 +390,7 @@ pub const ViewModel = struct {
             .event_dispatcher = ViewModelEventDispatcher.init(allocator),
             .selections = .empty,
             .layout = undefined,
+            .viewport_start = undefined,
         };
         errdefer {
             self.lines.deinit();
@@ -326,12 +419,15 @@ pub const ViewModel = struct {
         );
         self.layout = .{ .view_model = self };
         errdefer self.decorations.destroy();
+        self.viewport_start = try ViewportStart.create(model);
+        errdefer self.viewport_start.dispose();
         try model.onDidChangeContentWithContext(self, onModelContentChanged);
         self.updateGlyphMarginLanes();
         return self;
     }
 
     pub fn deinit(self: *ViewModel) void {
+        self.viewport_start.dispose();
         self.decorations.destroy();
         self.lines_adapter.deinit();
         self.lines.deinit();
@@ -393,6 +489,29 @@ pub const ViewModel = struct {
         }};
         collector.emitViewEvent(.{ .ViewTokensChanged = .{ .ranges = &token_ranges } }) catch {};
         self.event_dispatcher.endEmitViewEvents();
+
+        const viewport_start_was_valid = self.viewport_start.is_valid;
+        self.viewport_start.invalidate();
+        if (!self.focus and self.model.getAttachedEditorCount() >= 2 and viewport_start_was_valid) {
+            if (self.viewport_start.model_tracked_range) |range_id| {
+                if (self.model.getTrackedRange(range_id)) |model_range| {
+                    const converter = self.converter.interface();
+                    const view_position = converter.convertModelPositionToViewPosition(
+                        converter.context,
+                        model_range.getStartPosition(),
+                        .None,
+                        false,
+                        false,
+                    );
+                    const view_layout = self.layout.interface();
+                    const view_position_top = view_layout.getVerticalOffsetForLineNumber(view_position.lineNumber, false);
+                    view_layout.setScrollPosition(
+                        .{ .scrollTop = view_position_top + self.viewport_start.start_line_delta },
+                        .Immediate,
+                    );
+                }
+            }
+        }
     }
 
     /// Recomputes the glyph-margin lanes from model decorations that carry
@@ -486,9 +605,15 @@ pub const ViewModel = struct {
 
     pub fn setViewport(self: *ViewModel, start_line: usize, end_line: usize, centered_line: usize, viewport: Viewport) void {
         _ = centered_line;
+        self.viewport = viewport;
         self.viewport_start_line = start_line;
         self.viewport_end_line = end_line;
-        self.viewport = viewport;
+        self.viewport_start.update(
+            self.converter.interface(),
+            self.lines.getLineMinColumn(start_line),
+            self.layout.interface(),
+            start_line,
+        );
     }
 
     pub fn viewportStartLine(self: *const ViewModel) usize {

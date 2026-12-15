@@ -93,6 +93,25 @@ test "view model: selections, focus and viewport" {
     try testing.expectEqual(@as(f64, 19), instance.lineHeight());
 }
 
+test "view model: viewport start tracks model edits and disposes its tracked range" {
+    const allocator = testing.allocator;
+    var fixture: Fixture = undefined;
+    const instance = try fixture.init(allocator, "one\ntwo\nthree", 80);
+    try testing.expect(!instance.viewport_start.is_valid);
+    instance.setViewport(2, 3, 2, Viewport.init(0, 0, 80, 40));
+    try testing.expect(instance.viewport_start.is_valid);
+    const tracked_id = instance.viewport_start.model_tracked_range.?;
+
+    try fixture.model.applyEdit(Range.init(1, 1, 1, 1), "zero\n");
+    try testing.expect(!instance.viewport_start.is_valid);
+    const tracked = fixture.model.model.getTrackedRange(tracked_id).?;
+    try testing.expectEqual(@as(usize, 3), tracked.startLineNumber);
+
+    instance.deinit();
+    try testing.expect(fixture.model.model.getTrackedRange(tracked_id) == null);
+    fixture.deinit();
+}
+
 test "view model: maps model decorations into the viewport" {
     const allocator = testing.allocator;
     var fixture: Fixture = undefined;
@@ -118,9 +137,15 @@ test "view model: maps model decorations into the viewport" {
 
     const decorations = try instance.interface().decorationsInViewport(Range.init(1, 1, 2, 1), allocator);
     defer allocator.free(decorations);
-    try testing.expectEqual(@as(usize, 1), decorations.len);
-    try testing.expectEqual(@as(usize, 1), decorations[0].range.startLineNumber);
-    try testing.expectEqual(@as(usize, 4), decorations[0].range.endColumn);
+    var found: ?@import("../../../common/viewModel/viewModelDecoration.zig").ViewModelDecoration = null;
+    for (decorations) |candidate| {
+        if (candidate.options.className) |class_name| {
+            if (std.mem.eql(u8, class_name, "test-decoration")) found = candidate;
+        }
+    }
+    try testing.expect(found != null);
+    try testing.expectEqual(@as(usize, 1), found.?.range.startLineNumber);
+    try testing.expectEqual(@as(usize, 4), found.?.range.endColumn);
 
     const rendering = try instance.interface().viewportViewLineRenderingData(Range.init(1, 1, 2, 1), 1);
     try testing.expectEqual(@as(usize, 1), rendering.inlineDecorations.len);

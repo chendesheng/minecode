@@ -99,7 +99,9 @@ pub fn Tests(comptime ViewType: type) type {
             try std.testing.expect(!controller.isOpen());
             const find_decorations = try editor.model.getAllDecorations(1, false);
             defer allocator.free(find_decorations);
-            try std.testing.expectEqual(@as(usize, 0), find_decorations.len);
+            for (find_decorations) |decoration| {
+                try std.testing.expect(std.mem.startsWith(u8, decoration.options.description, "tracked-range-"));
+            }
 
             try view.refresh();
             try view.renderAnsi(&out.writer);

@@ -21,17 +21,28 @@ test "DecorationRenderOptions: registered background ranges replace and clear on
     try registry.setDecorationsByType(editor.model, "coverage", &.{Range.init(1, 1, 1, 3)});
     const first = try editor.model.getAllDecorations(0, false);
     defer a.free(first);
-    try std.testing.expectEqual(@as(usize, 1), first.len);
-    try std.testing.expectEqual(@as(u8, 64), first[0].options.terminal_background.?.r);
-    try std.testing.expectEqual(@as(f32, 0.5), first[0].options.terminal_background.?.a);
+    var first_background: ?@TypeOf(first[0]) = null;
+    for (first) |decoration| {
+        if (decoration.options.terminal_background != null) first_background = decoration;
+    }
+    try std.testing.expect(first_background != null);
+    try std.testing.expectEqual(@as(u8, 64), first_background.?.options.terminal_background.?.r);
+    try std.testing.expectEqual(@as(f32, 0.5), first_background.?.options.terminal_background.?.a);
     try registry.setDecorationsByType(editor.model, "coverage", &.{Range.init(2, 1, 2, 4)});
     const second = try editor.model.getAllDecorations(0, false);
     defer a.free(second);
-    try std.testing.expectEqual(@as(usize, 1), second.len);
-    try std.testing.expectEqual(Range.init(2, 1, 2, 4), second[0].range);
+    var background_count: usize = 0;
+    for (second) |decoration| {
+        if (decoration.options.terminal_background == null) continue;
+        try std.testing.expectEqual(Range.init(2, 1, 2, 4), decoration.range);
+        background_count += 1;
+    }
+    try std.testing.expectEqual(@as(usize, 1), background_count);
     registry.clearEditor();
     const cleared = try editor.model.getAllDecorations(0, false);
     defer a.free(cleared);
-    try std.testing.expectEqual(@as(usize, 0), cleared.len);
+    for (cleared) |decoration| {
+        try std.testing.expect(decoration.options.terminal_background == null);
+    }
     try registry.removeDecorationType("coverage");
 }

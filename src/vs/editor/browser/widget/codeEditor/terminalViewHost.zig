@@ -1372,6 +1372,7 @@ pub const TerminalViewHost = struct {
             .get_scroll_width = getScrollWidth,
             .get_scroll_height = getScrollHeight,
             .get_current_viewport = getCurrentViewport,
+            .get_current_scroll_top = getCurrentScrollTop,
             .get_vertical_offset_for_line_number = getVerticalOffsetBefore,
             .get_vertical_offset_after_line_number = getVerticalOffsetAfter,
             .get_line_height_for_line_number = getLineHeight,
@@ -1411,6 +1412,9 @@ pub const TerminalViewHost = struct {
     fn getCurrentViewport(context: *anyopaque) view_model.Viewport {
         return host(context).editor.viewLayout().getCurrentViewport();
     }
+    fn getCurrentScrollTop(context: *anyopaque) f64 {
+        return host(context).editor.viewLayout().getCurrentScrollTop();
+    }
     fn getVerticalOffsetBefore(context: *anyopaque, line_number: usize, include_view_zones: bool) f64 {
         return host(context).editor.viewLayout().getVerticalOffsetForLineNumber(line_number, include_view_zones);
     }
@@ -1446,6 +1450,7 @@ pub const TerminalViewHost = struct {
         self.viewport_hint_start = start_line;
         self.viewport_hint_end = end_line;
         self.viewport_hint_centered = centered_line;
+        self.editor.setViewportHint(start_line, end_line, centered_line);
     }
 
     fn getSelections(context: *anyopaque) []const Selection {

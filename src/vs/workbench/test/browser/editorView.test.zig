@@ -3587,13 +3587,22 @@ test "View: contribution highlights are stored as model decorations" {
 
     const decorations = try editor.model.getAllDecorations(1, false);
     defer allocator.free(decorations);
-    try std.testing.expectEqual(@as(usize, 2), decorations.len);
-    try std.testing.expectEqualStrings("findMatch", decorations[0].options.className.?);
+    var visible_count: usize = 0;
+    var first_decoration: ?@TypeOf(decorations[0]) = null;
+    for (decorations) |decoration| {
+        if (std.mem.startsWith(u8, decoration.options.description, "tracked-range-")) continue;
+        if (first_decoration == null) first_decoration = decoration;
+        visible_count += 1;
+    }
+    try std.testing.expectEqual(@as(usize, 2), visible_count);
+    try std.testing.expectEqualStrings("findMatch", first_decoration.?.options.className.?);
 
     try view.setDecorations(&.{});
     const cleared = try editor.model.getAllDecorations(1, false);
     defer allocator.free(cleared);
-    try std.testing.expectEqual(@as(usize, 0), cleared.len);
+    for (cleared) |decoration| {
+        try std.testing.expect(std.mem.startsWith(u8, decoration.options.description, "tracked-range-"));
+    }
 }
 
 test "view: snippet placeholder decoration classes map to cell flags" {
