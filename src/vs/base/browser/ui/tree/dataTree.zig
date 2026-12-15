@@ -84,7 +84,7 @@ pub fn DataTree(comptime T: type) type {
             errdefer allocator.destroy(self);
             self.* = .{
                 .allocator = allocator,
-                .tree = try Tree.init(allocator, user, collapse_by_default, options),
+                .tree = try Tree.init(allocator, user, collapse_by_default, Tree.Options.fromViewOptions(options)),
                 .data_source = data_source,
             };
             return self;

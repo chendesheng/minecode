@@ -1,8 +1,11 @@
 // Port of `src/vs/base/browser/ui/tree/objectTree.ts`.
 //
 // Terminal adaptation: wraps the ported `ObjectTreeModel` and `AbstractTree`.
-// Sorter/identity-provider options are not part of this terminal subset yet;
-// tree options (indent, indent guides and sticky scroll) are passed through.
+// Sorter options are not part of this terminal subset yet; tree options
+// (indent, indent guides and sticky scroll) are passed through. The shared
+// `abstract_tree.Options` is not generic over the element type, so the typed
+// `identity_provider` option lives on `ObjectTree.Options` and is installed on
+// the view, mirroring upstream's `IAbstractTreeOptions.identityProvider`.
 
 const std = @import("std");
 const ui = @import("ui");
@@ -21,6 +24,44 @@ pub fn ObjectTree(comptime T: type) type {
         pub const ElementType = T;
         pub const Navigator = abstract_tree.TreeNavigatorFor(Self);
 
+        /// Port of upstream `IObjectTreeOptions<T>` for this terminal subset:
+        /// the shared tree options plus the element-typed identity provider.
+        pub const Options = struct {
+            indent: usize = 2,
+            render_indent_guides: abstract_tree.RenderIndentGuides = .on_hover,
+            enable_sticky_scroll: bool = false,
+            sticky_scroll_max_item_count: usize = 7,
+            sticky_scroll_max_node_height: ?f64 = null,
+            sticky_scroll_node_source_range_provider: ?abstract_tree.StickyScrollNodeSourceRangeProvider = null,
+            identity_provider: ?tree.IdentityProvider(T) = null,
+
+            pub fn viewOptions(self: Options) abstract_tree.Options {
+                return .{
+                    .indent = self.indent,
+                    .render_indent_guides = self.render_indent_guides,
+                    .enable_sticky_scroll = self.enable_sticky_scroll,
+                    .sticky_scroll_max_item_count = self.sticky_scroll_max_item_count,
+                    .sticky_scroll_max_node_height = self.sticky_scroll_max_node_height,
+                    .sticky_scroll_node_source_range_provider = self.sticky_scroll_node_source_range_provider,
+                };
+            }
+
+            pub fn fromViewOptions(options: abstract_tree.Options) Options {
+                return .{
+                    .indent = options.indent,
+                    .render_indent_guides = options.render_indent_guides,
+                    .enable_sticky_scroll = options.enable_sticky_scroll,
+                    .sticky_scroll_max_item_count = options.sticky_scroll_max_item_count,
+                    .sticky_scroll_max_node_height = options.sticky_scroll_max_node_height,
+                    .sticky_scroll_node_source_range_provider = options.sticky_scroll_node_source_range_provider,
+                };
+            }
+        };
+
+        /// Partial options accepted by `ObjectTree.updateOptions`; the
+        /// identity provider is construction-only, like upstream.
+        pub const OptionsUpdate = abstract_tree.OptionsUpdate;
+
         const FilterAdapter = struct {
             tree_filter: tree.TreeFilter(T),
 
@@ -35,12 +76,13 @@ pub fn ObjectTree(comptime T: type) type {
         model: *Model,
         view: *View,
         filter_adapter: FilterAdapter = undefined,
+        identity_provider: ?tree.IdentityProvider(T) = null,
 
         pub fn init(
             allocator: std.mem.Allocator,
             user: []const u8,
             collapse_by_default: bool,
-            options: abstract_tree.Options,
+            options: Options,
         ) !*ObjectTree(T) {
             const self = try allocator.create(ObjectTree(T));
             errdefer allocator.destroy(self);
@@ -52,8 +94,10 @@ pub fn ObjectTree(comptime T: type) type {
             self.* = .{
                 .allocator = allocator,
                 .model = model,
-                .view = try View.init(allocator, model, options),
+                .view = try View.init(allocator, model, options.viewOptions()),
+                .identity_provider = options.identity_provider,
             };
+            self.view.identity_provider = options.identity_provider;
             return self;
         }
 
@@ -106,6 +150,12 @@ pub fn ObjectTree(comptime T: type) type {
             const changed = try self.model.setCollapsed(element, collapsed, recursive);
             if (changed) try self.view.refresh();
             return changed;
+        }
+
+        /// Port of `AbstractTree.updateOptions`: update the view options
+        /// while keeping the construction-time identity provider.
+        pub fn updateOptions(self: *ObjectTree(T), update: OptionsUpdate) void {
+            self.view.updateOptions(update);
         }
 
         pub fn refilter(self: *ObjectTree(T)) !void {

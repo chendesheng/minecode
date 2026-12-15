@@ -20,6 +20,7 @@ const ui = @import("ui");
 const list = @import("../list/list.zig");
 const list_widget = @import("../list/listWidget.zig");
 const object_tree = @import("./objectTreeModel.zig");
+const tree_mod = @import("./tree.zig");
 
 pub fn AbstractTree(comptime T: type) type {
     return AbstractTreeForModel(T, object_tree.ObjectTreeModel(T));
@@ -205,6 +206,15 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
         /// changes move focus with them unless `setFocusNode` explicitly
         /// points it at another rendered row.
         focus_index: ?usize = null,
+        /// Upstream AbstractTree's focus/selection `Trait` identity provider,
+        /// supplied by `ObjectTree` from its typed options.
+        identity_provider: ?tree_mod.IdentityProvider(T) = null,
+        /// Elements of the single-row focus and selection traits from the
+        /// last projection. Upstream traits keep node references; the model
+        /// destroys old nodes during a splice before `refresh` rebuilds the
+        /// projection, so the terminal model keeps the element values.
+        selection_trait: ?T = null,
+        focus_trait: ?T = null,
 
         /// Current sticky-scroll projection, top row first. Upstream keeps the
         /// same state in `StickyScrollController`; the terminal recomputes it
@@ -328,6 +338,7 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             self.widget.setFocus(true);
             self.widget.setSelection(node_index);
             self.focus_index = node_index;
+            self.syncTraitsFromRendered();
         }
 
         /// Port of `StickyScrollFocus.domFocus`. The terminal has no DOM focus,
@@ -758,6 +769,7 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             self.clearStickyScrollFocus();
             self.widget.setSelection(node_index);
             self.focus_index = node_index;
+            self.syncTraitsFromRendered();
             self.scrollNodeUnderWidget(node_index);
         }
 
@@ -844,18 +856,50 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             return self.rendered.items[index];
         }
 
+        /// Records the elements currently carrying the single-row selection
+        /// and focus traits, the terminal counterpart of the node references
+        /// kept by upstream's `Trait`.
+        fn syncTraitsFromRendered(self: *AbstractTreeForModel(T, Model)) void {
+            if (self.widget.selection()) |index| {
+                self.selection_trait = if (index < self.rendered.items.len) self.rendered.items[index].element else null;
+            } else {
+                self.selection_trait = null;
+            }
+            if (self.focus_index) |index| {
+                self.focus_trait = if (index < self.rendered.items.len) self.rendered.items[index].element else null;
+            } else {
+                self.focus_trait = null;
+            }
+        }
+
+        /// Port of the identity lookup used by upstream `Trait.onDidModelSplice`.
+        fn traitRenderedIndex(
+            self: *const AbstractTreeForModel(T, Model),
+            identity: tree_mod.IdentityProvider(T),
+            element: T,
+        ) ?usize {
+            const id = identity.get_id(identity.context, element);
+            for (self.rendered.items, 0..) |node, index| {
+                const candidate = node.element orelse continue;
+                if (std.mem.eql(u8, id, identity.get_id(identity.context, candidate))) return index;
+            }
+            return null;
+        }
+
         pub fn setSelectionNode(self: *AbstractTreeForModel(T, Model), node: ?*Node) void {
             if (node) |value| {
                 for (self.rendered.items, 0..) |candidate, index| {
                     if (candidate == value) {
                         self.focus_index = index;
                         self.widget.setSelectionWithPadding(index, self.selectionPadding(value));
+                        self.syncTraitsFromRendered();
                         return;
                     }
                 }
             }
             self.focus_index = null;
             self.widget.setSelection(null);
+            self.syncTraitsFromRendered();
         }
 
         /// Restores a selection without revealing it, used by model splices
@@ -867,12 +911,14 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
                     if (candidate == value) {
                         self.focus_index = index;
                         self.widget.selectOnly(index);
+                        self.syncTraitsFromRendered();
                         return;
                     }
                 }
             }
             self.focus_index = null;
             self.widget.selectOnly(null);
+            self.syncTraitsFromRendered();
         }
 
         pub fn focusedNode(self: *AbstractTreeForModel(T, Model)) ?*Node {
@@ -894,11 +940,13 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
                 for (self.rendered.items, 0..) |candidate, index| {
                     if (candidate == value) {
                         self.focus_index = index;
+                        self.syncTraitsFromRendered();
                         return;
                     }
                 }
             }
             self.focus_index = null;
+            self.syncTraitsFromRendered();
         }
 
         pub fn getViewState(self: *AbstractTreeForModel(T, Model), identity: @import("tree.zig").IdentityProvider(T)) !AbstractTreeViewState {
@@ -986,14 +1034,18 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
 
         /// Rebuilds the rendered row projection after a model mutation.
         ///
-        /// The selected row index is preserved without revealing it. The
-        /// compressible model rebuilds its nodes, so a node pointer captured
-        /// before the splice may dangle; upstream lists preserve their
-        /// selection across a splice and never scroll because of one.
+        /// With an identity provider the focus and selection traits follow
+        /// their elements by `getId`, like upstream `Trait.onDidModelSplice`;
+        /// otherwise the selected row index is preserved. The compressible
+        /// model rebuilds its nodes, so a node pointer captured before the
+        /// splice may dangle; upstream lists preserve their selection across a
+        /// splice and never scroll because of one.
         pub fn refresh(self: *AbstractTreeForModel(T, Model)) !void {
             self.invalidateStickyScroll();
             const selected_index = self.widget.selection();
             const focused_index = self.focus_index;
+            const previous_selection_trait = self.selection_trait;
+            const previous_focus_trait = self.focus_trait;
             self.rendered.clearRetainingCapacity();
             try self.model.collectRendered(&self.rendered);
 
@@ -1009,32 +1061,55 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             }
 
             const new_count = self.widget.count();
-            if (selected_index) |index| {
-                if (new_count == 0) {
-                    self.widget.selectOnly(null);
-                } else {
-                    self.widget.selectOnly(@min(index, new_count - 1));
+            var selection_from_trait = false;
+            if (self.identity_provider) |identity| {
+                if (previous_selection_trait) |element| {
+                    if (self.traitRenderedIndex(identity, element)) |index| {
+                        self.widget.selectOnly(index);
+                        selection_from_trait = true;
+                    }
                 }
-            } else if (new_count > 0) {
-                self.widget.selectOnly(0);
-            } else {
-                self.widget.selectOnly(null);
+            }
+            if (!selection_from_trait) {
+                if (selected_index) |index| {
+                    if (new_count == 0) {
+                        self.widget.selectOnly(null);
+                    } else {
+                        self.widget.selectOnly(@min(index, new_count - 1));
+                    }
+                } else if (new_count > 0) {
+                    self.widget.selectOnly(0);
+                } else {
+                    self.widget.selectOnly(null);
+                }
             }
 
             const new_selection = self.widget.selection();
-            if (new_count == 0) {
-                self.focus_index = null;
-            } else if (focused_index) |index| {
-                if (selected_index != null and index == selected_index.?) {
+            var focus_from_trait = false;
+            if (self.identity_provider) |identity| {
+                if (previous_focus_trait) |element| {
+                    if (self.traitRenderedIndex(identity, element)) |index| {
+                        self.focus_index = index;
+                        focus_from_trait = true;
+                    }
+                }
+            }
+            if (!focus_from_trait) {
+                if (new_count == 0) {
+                    self.focus_index = null;
+                } else if (focused_index) |index| {
+                    if (selected_index != null and index == selected_index.?) {
+                        self.focus_index = new_selection;
+                    } else {
+                        self.focus_index = @min(index, new_count - 1);
+                    }
+                } else if (selected_index == null) {
                     self.focus_index = new_selection;
                 } else {
-                    self.focus_index = @min(index, new_count - 1);
+                    self.focus_index = null;
                 }
-            } else if (selected_index == null) {
-                self.focus_index = new_selection;
-            } else {
-                self.focus_index = null;
             }
+            self.syncTraitsFromRendered();
         }
 
         pub fn setDomRenderer(self: *AbstractTreeForModel(T, Model), renderer: ?list.DomRenderer) void {
@@ -1125,7 +1200,10 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             const previous_selection = self.widget.selection();
             const handled = self.handleKeyInner(event);
             const current_selection = self.widget.selection();
-            if (handled and current_selection != previous_selection) self.focus_index = current_selection;
+            if (handled) {
+                if (current_selection != previous_selection) self.focus_index = current_selection;
+                self.syncTraitsFromRendered();
+            }
             return handled;
         }
 
@@ -1192,7 +1270,10 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             const previous_selection = self.widget.selection();
             const handled = self.handleMouseInner(event);
             const current_selection = self.widget.selection();
-            if (handled and current_selection != previous_selection) self.focus_index = current_selection;
+            if (handled) {
+                if (current_selection != previous_selection) self.focus_index = current_selection;
+                self.syncTraitsFromRendered();
+            }
             return handled;
         }
 
@@ -1237,6 +1318,7 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             const index = self.widget.eventIndex(event) orelse return null;
             self.widget.selectOnly(index);
             self.focus_index = index;
+            self.syncTraitsFromRendered();
             return self.selectedElement();
         }
 

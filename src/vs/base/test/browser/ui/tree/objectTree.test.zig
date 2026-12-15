@@ -407,6 +407,95 @@ test "ObjectTree: DOM templates reuse rows and keep sticky rows in the row host"
     try testing.expect(std.mem.startsWith(u8, sticky_row, "S0"));
 }
 
+fn moduloIdentityGetId(_: *anyopaque, element: i32) []const u8 {
+    return switch (@mod(element, 100)) {
+        0 => "0",
+        1 => "1",
+        2 => "2",
+        3 => "3",
+        else => unreachable,
+    };
+}
+
+test "ObjectTree: traits are preserved according to string identity" {
+    const allocator = testing.allocator;
+    var context: u8 = 0;
+    const tree = try Tree.init(allocator, "test", false, .{
+        .identity_provider = .{ .context = &context, .get_id = moduloIdentityGetId },
+    });
+    defer tree.deinit();
+
+    try tree.setChildren(null, &.{
+        .{ .element = 0 },
+        .{ .element = 1 },
+        .{ .element = 2 },
+        .{ .element = 3 },
+    });
+    tree.view.setFocusNode(try tree.model.getNode(1));
+    try testing.expectEqual(@as(?i32, 1), tree.view.focusedElement());
+
+    try tree.setChildren(null, &.{
+        .{ .element = 100 },
+        .{ .element = 101 },
+        .{ .element = 102 },
+        .{ .element = 103 },
+    });
+    try testing.expectEqual(@as(?i32, 101), tree.view.focusedElement());
+
+    tree.view.setSelectionNode(try tree.model.getNode(102));
+    tree.view.setFocusNode(try tree.model.getNode(101));
+    try testing.expectEqual(@as(?i32, 102), tree.view.selectedElement());
+    try testing.expectEqual(@as(?i32, 101), tree.view.focusedElement());
+
+    // A reorder still follows the traits by id rather than by row index.
+    try tree.setChildren(null, &.{
+        .{ .element = 202 },
+        .{ .element = 203 },
+        .{ .element = 200 },
+        .{ .element = 201 },
+    });
+    try testing.expectEqual(@as(?i32, 202), tree.view.selectedElement());
+    try testing.expectEqual(@as(?i32, 201), tree.view.focusedElement());
+}
+
+test "ObjectTree: updateOptions preserves wrapped identity provider in view options" {
+    const allocator = testing.allocator;
+    var context: u8 = 0;
+    const tree = try Tree.init(allocator, "test", false, .{
+        .identity_provider = .{ .context = &context, .get_id = moduloIdentityGetId },
+    });
+    defer tree.deinit();
+
+    try tree.setChildren(null, &.{
+        .{ .element = 0 },
+        .{ .element = 1 },
+        .{ .element = 2 },
+        .{ .element = 3 },
+    });
+    tree.view.prepareRender(ui.Rect.fromFloats(0, 0, 20, 4));
+    const first_down = ui.MouseEvent{ .kind = .down, .x = 1, .y = 0, .button = .left };
+    try testing.expect(tree.handleMouse(&first_down));
+    try testing.expectEqual(@as(?i32, 0), tree.view.selectedElement());
+
+    tree.updateOptions(.{ .indent = 12 });
+    try testing.expect(tree.view.identity_provider != null);
+    try testing.expectEqual(@as(usize, 12), tree.view.options.indent);
+
+    const second_down = ui.MouseEvent{ .kind = .down, .x = 1, .y = 1, .button = .left };
+    try testing.expect(tree.handleMouse(&second_down));
+    try testing.expectEqual(@as(?i32, 1), tree.view.selectedElement());
+
+    // The provider is still wired into trait preservation after the update.
+    tree.view.setFocusNode(try tree.model.getNode(1));
+    try tree.setChildren(null, &.{
+        .{ .element = 100 },
+        .{ .element = 101 },
+        .{ .element = 102 },
+        .{ .element = 103 },
+    });
+    try testing.expectEqual(@as(?i32, 101), tree.view.focusedElement());
+}
+
 // Port of the `CompressibleObjectTree` cases of
 // `src/vs/base/test/browser/ui/tree/objectTree.test.ts`.
 //
@@ -595,7 +684,7 @@ const abstract_tree = @import("../../../../browser/ui/tree/abstractTree.zig");
 
 fn initStickyTree(
     allocator: std.mem.Allocator,
-    options: abstract_tree.Options,
+    options: Tree.Options,
 ) !*Tree {
     const tree = try Tree.init(allocator, "test", false, options);
     tree.setDomRenderer(objectDomRenderer());
