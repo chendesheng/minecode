@@ -318,6 +318,13 @@ native capabilities through narrow service interfaces.
 Disposing an editor, pane, contribution or extension detaches its listeners
 and cancels pending work even when the rest of the window remains open.
 
+**Progress** — Problems quick-fix request, action-set, label, picker-item and
+completion state moved from `TerminalWorkbench` to the markers-owned
+`markersQuickFix.Controller` in
+`src/vs/workbench/contrib/markers/browser/markersQuickFix.zig`. The window now
+supplies only the narrow service bundle and view pointer; marker view
+selection drives the controller directly.
+
 ### Phase 5 — Remove centralized frame preparation
 
 - [ ] Move `renderActivityBar`, `renderSidebarContents`, `renderPanel`,
