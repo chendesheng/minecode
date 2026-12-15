@@ -223,7 +223,7 @@ and `listView.ts`, then `tree/abstractTree.ts` (`TreeRenderer` and
   required. Port the workbench wrappers' focus, selection, configuration,
   context keys and service registrations. Use the pinned control for each
   consumer in stages 3–5.
-- [ ] **Pane and editor prerequisites.** Port missing pieces of
+- [x] **Pane and editor prerequisites.** Port missing pieces of
   `base/browser/ui/splitview/paneview.ts`, `splitview.ts`, `base/browser/ui/sash/sash.ts`,
   `workbench/browser/parts/editor/editorPane.ts`,
   `editor/browser/widget/codeEditor/codeEditorWidget.ts` and
