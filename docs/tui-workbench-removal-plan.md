@@ -327,7 +327,8 @@ selection drives the controller directly. Problems view persistence (memento
 store, view mode, filter state and filter history) moved to
 `markersViewState.State` in the same owner directory. Sidebar view-state
 storage moved from the terminal window into the views-layer
-`sidebarViewState.State`.
+`sidebarViewState.State`, and the sticky-scroll definition lookup cache moved
+to `stickyDefinition.Cache` in the sticky-scroll contribution.
 
 ### Phase 5 — Remove centralized frame preparation
 

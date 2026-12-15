@@ -195,6 +195,7 @@ const Range = @import("../vs/editor/common/core/range.zig").Range;
 const LanguageFeaturesService = @import("../vs/editor/common/services/languageFeaturesService.zig").LanguageFeaturesService;
 const languages = @import("../vs/editor/common/languages.zig");
 const go_to_commands = @import("../vs/editor/contrib/gotoSymbol/browser/goToCommands.zig");
+const sticky_definition_mod = @import("../vs/editor/contrib/stickyScroll/browser/stickyDefinition.zig");
 const goto_symbol_quick_access = @import("../vs/workbench/contrib/codeEditor/browser/quickaccess/gotoSymbolQuickAccess.zig");
 const hover_actions = @import("../vs/editor/contrib/hover/browser/hoverActions.zig");
 const MarkdownPreviewManager = @import("../extensions/markdown-language-features/src/preview/previewManager.zig").MarkdownPreviewManager;
@@ -559,9 +560,7 @@ pub const TerminalWorkbench = struct {
     link_opener: links_contrib_mod.OpenUrlHost,
     language_features: ?*LanguageFeaturesService = null,
     language_features_api: @import("../vs/editor/common/services/languageFeatures.zig").ILanguageFeaturesService = undefined,
-    sticky_definition_position: ?@import("../vs/editor/common/core/position.zig").Position = null,
-    sticky_definition_version: u64 = std.math.maxInt(u64),
-    sticky_definition_present: bool = false,
+    sticky_definition: sticky_definition_mod.Cache = .{},
     definitions_peek: ?*definitions_peek_mod.DefinitionsPeek = null,
     definitions_peek_owner: ?*Tab = null,
     definitions_peek_dispose_listener: ?usize = null,
@@ -643,9 +642,7 @@ pub const TerminalWorkbench = struct {
         self.working_copy_backups = options.working_copy_backups;
         const previous_editor_state = if (state) |previous| previous.data else null;
         self.references_view_registered = false;
-        self.sticky_definition_position = null;
-        self.sticky_definition_version = std.math.maxInt(u64);
-        self.sticky_definition_present = false;
+        self.sticky_definition = .{};
         self.focus_hints = null;
         self.definitions_peek = null;
         self.definitions_peek_owner = null;
@@ -4313,28 +4310,8 @@ pub const TerminalWorkbench = struct {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         const tab = self.activeTab() orelse return false;
         if (!tab.editor.hasModel()) return false;
-        const version = tab.editor.model.getVersionId();
-        if (self.sticky_definition_position) |cached| {
-            if (std.meta.eql(cached, position) and self.sticky_definition_version == version) return self.sticky_definition_present;
-        }
-        self.sticky_definition_position = position;
-        self.sticky_definition_version = version;
-        self.sticky_definition_present = false;
         const features = self.language_features orelse return false;
-        const links = @import("../vs/editor/contrib/gotoSymbol/browser/goToSymbol.zig").getDefinitionsAtPosition(
-            self.allocator,
-            &features.definition_provider,
-            tab.editor.model,
-            position,
-            false,
-            .None,
-        ) catch return false;
-        defer {
-            for (links) |link| self.allocator.free(link.uri);
-            self.allocator.free(links);
-        }
-        self.sticky_definition_present = links.len > 0;
-        return self.sticky_definition_present;
+        return self.sticky_definition.hasDefinition(self.allocator, tab.editor.model, &features.definition_provider, position);
     }
 
     fn stickyGoToDefinition(context: *anyopaque, position: @import("../vs/editor/common/core/position.zig").Position) void {
