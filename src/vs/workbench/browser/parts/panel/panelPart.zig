@@ -318,8 +318,12 @@ pub const PanelPart = struct {
     }
 
     fn onTitleMenuChanged(self: *PanelPart) !void {
+        // Keep the current action nodes attached until the next title render.
+        // Context changes can invalidate the menu after the title was rendered
+        // in this frame; clearing the hit-test metadata immediately would leave
+        // the rendered buttons unclickable for that frame. The render loop
+        // clears and rebuilds the nodes after `title_signature` invalidation.
         self.title_signature = null;
-        self.title_action_nodes.clearRetainingCapacity();
         try self.on_did_change.fire({});
     }
 

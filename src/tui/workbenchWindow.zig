@@ -1650,6 +1650,12 @@ pub const TerminalWorkbench = struct {
         errdefer self.part.disposeTitleMenus();
         try self.panel_part.attachTitleMenu(&self.menu_service, self.core.context_keys.getContext());
         try self.panel_part.attachViewTitleMenu(BulkEditPane.ID, BulkEditPane.title_menu_id, &self.menu_service, self.core.context_keys.getContext());
+        try self.panel_part.attachViewTitleMenu(
+            markers_common.Markers.MARKERS_CONTAINER_ID,
+            @import("../vs/platform/actions/common/actions.zig").menu_ids.ViewTitle,
+            &self.menu_service,
+            self.core.context_keys.getContext(),
+        );
         _ = try self.panel_part.on_did_change.listenSignal(self, struct {
             fn run(host: *TerminalWorkbench) !void {
                 host.requestFrame();

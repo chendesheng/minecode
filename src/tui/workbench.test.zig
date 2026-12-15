@@ -2994,10 +2994,19 @@ test "Workbench: Problems view mode setting, context and title actions persist" 
     const view = &wb.problems_view.?;
     try std.testing.expectEqual(markers_common.MarkersViewMode.table, view.view_mode);
     try std.testing.expectEqualStrings("table", keys.getContextKeyValue("problemsViewMode").string);
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try renderFrame(wb, &out.writer);
+    try std.testing.expect(findPanelTitleActionCell(wb, markers_common.Markers.MARKERS_VIEW_AS_TREE_ACTION_ID) != null);
+    try std.testing.expect(findPanelTitleActionCell(wb, "workbench.action.toggleMaximizedPanel") != null);
 
     try wb.commands.execute(markers_common.Markers.MARKERS_VIEW_AS_TREE_ACTION_ID);
     try std.testing.expectEqual(markers_common.MarkersViewMode.tree, view.view_mode);
     try std.testing.expectEqualStrings("tree", keys.getContextKeyValue("problemsViewMode").string);
+    out.clearRetainingCapacity();
+    try renderFrame(wb, &out.writer);
+    try std.testing.expect(findPanelTitleActionCell(wb, markers_common.Markers.MARKERS_VIEW_AS_TABLE_ACTION_ID) != null);
+    try std.testing.expect(findPanelTitleActionCell(wb, "workbench.action.toggleMaximizedPanel") != null);
 
     try wb.commands.execute(markers_common.Markers.MARKERS_VIEW_AS_TABLE_ACTION_ID);
     try std.testing.expectEqual(markers_common.MarkersViewMode.table, view.view_mode);
