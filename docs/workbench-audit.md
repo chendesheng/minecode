@@ -27,8 +27,20 @@ own instance elements. The Zig equivalent keeps VT encoding on the live
 instance across moves and detaches the old editor listener on disposal.
 For Markdown, the preview delegate handles the equivalents of webview
 `openLink` and `didClick` messages. The desktop still decides when to
-offer a key to the terminal, editor or other parts. Header and pane
-pointer targeting still starts in the native adapter.
+offer a key to the terminal, editor or other parts. The adapter still
+selects editor tab, breadcrumb and overlay targets.
+
+As in `AbstractPaneCompositePart.create`, the composite subtree owns
+focus. The terminal uses a press listener to transfer part focus before
+a child selects its field. TerminalTabbedView chooses the focus target
+for its own tabs and panes. Sash and ViewPaneContainer own hover and
+pointer feedback through window capture. The terminal retains immediate
+sash highlighting. The delayed and linked hover behavior of
+`Sash.onMouseEnter` remains open.
+
+The terminal loop uses one presentation path. The editor's view-event
+handlers determine when to render. EditorPart hit tests mounted nodes and
+EditorGroupView translates window coordinates without a layout traversal.
 
 The Quick Input controller follows `quickInputController.ts` in keeping its
 listeners across shows. Document capture lets a window dialog or context
@@ -289,11 +301,11 @@ Show All Commands resolves the quick input service through its Action2 handler.
 * Git discovery, CLI initialization, repository and Git-service delegate ownership now live in the native extension Model (extensions/git/src/model.zig); the single-root discovery behavior is preserved. Parent-repository consent, ignored/unsafe repository tracking and multiple open repositories remain unported.
 * Markdown and image preview view controllers and their asynchronous rendering/image ownership now live in their contribution directories. The terminal host supplies the ui image runtime and cell geometry. These features no longer require editorPane to import src/tui.
 * TextDiffEditor reads its diff configuration through IConfigurationService rather than the shell.
-* Layout owns terminal grid geometry, part constraints, sidebar/panel sizing and the application of centered/maximized editor layout. The geometry adapter receives only the registered part instances and terminal dimensions. Sash hit testing and pointer feedback are in the native host; EditorPart owns mounting and laying out visible editor panes on its surface.
+* Layout owns terminal grid geometry, part constraints, sidebar/panel sizing and the application of centered/maximized editor layout. The geometry adapter receives only the registered part instances and terminal dimensions. Sash nodes own pointer feedback and capture. EditorPart owns mounting and laying out visible editor panes on its surface.
 * HistoryService owns active-editor subscriptions, pane selection/edit event recording, navigation restore suppression, back/forward and recently-closed editor batches. It opens resources through an explicit editor-service host adapter. The regression changes the active editor and edits it before drawing a frame, then verifies the inactive editor is detached.
 * BreadcrumbsControlFactory now owns a persistent control for each editor group. The collection listens to group lifetimes, mounted active editor changes and breadcrumb configuration; it unbinds models before workspace/configuration replacement. The collection owns file and outline picker selection, tree lifetime, scratch allocation, theme updates, workspace roots and the active group’s breadcrumb context keys. The bar and picker take DOM focus. The window keybinding service resolves the registered bar commands and picker chord continuations. The desktop still selects the pointer target and checks overlay visibility. Painting only reads the existing controls. The regression verifies same-control identity and new model resource before rendering, as well as inactive-group persistence.
 * EditorDropTarget owns the drag session, selection anchor, preview overlay, transfer validation, drag image and hover/animation deadlines. Its owner receives EditorPart and the terminal frame/pointer adapters; the root provides only the remaining tab/group disposal, transfer and focus hooks. The existing drag/copy/merge and timed-hover integration tests exercise the same behavior.
-* Dialogs capture window events and the keybinding service observes bubbling keydowns. Editor and panel tab drags use the UI queue's pointer capture. Native routing still selects among terminal, sidebar, status bar, panel, search editor, breadcrumb, watermark and editor targets. Tests still call several native handlers directly.
+* Dialogs capture window events and the keybinding service observes bubbling keydowns. Editor and panel tab drags use the UI queue's pointer capture. Native routing still selects keyboard scopes, overlays and editor targets. Tests still call several native handlers directly.
 * All 19 terminal command IDs now register through TerminalActions Action2 and explicit terminal service/view dependencies. Their existing palette order, label, category and native availability semantics are retained. TerminalContextKeys binds terminal counts, editor location, panel visibility and split state directly to instance/group and editor/view events. The palette snapshot now includes Action2 context expressions, including 22 previously unrecorded conditions. All 272 IDs, order, labels, categories and visibility were compared unchanged. The terminal split and move regressions check availability changes before rendering.
 * TerminalEditorService opens terminal inputs in the chosen editor group. TerminalService owns side-by-side placement, error-safe instance transfers between panel and editor, and selected-tab split/join/kill operations. TerminalActions resolves native menu IDs and rename-picker lifetimes; the shell supplies cell layout, focus and panel visibility.
 * EditorGroupView owns dirty-close detection, duplicate-group checks, reveal and save/revert veto decisions through EditorInput and the file dialog service. The window-close action uses the same file confirmation, reveals the first dirty editor per group, and saves/reverts before disposing the groups. The async custom-close callback, autosave confirmation buckets and progress service remain unported.

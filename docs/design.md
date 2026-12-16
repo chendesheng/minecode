@@ -1401,6 +1401,14 @@ instantiation service. NativeWindow observes completed shutdown and tracks
 wait files for external editing and paging. The terminal document is ready
 synchronously. Its host loop joins input handlers before desktop teardown.
 
+The first frame and later frames use the same window presentation path.
+Editor view events drive repaint. EditorPart resolves the mounted group
+under the pointer. EditorGroupView converts terminal cells into the
+pane’s coordinates, preserving focus for wheel input in another group.
+Sidebar and panel presses reach mounted controls. The terminal sash
+uses immediate hover feedback. Linked sash hover and the upstream
+delay remain open.
+
 PaneCompositePart retains the body across hides, including its listeners.
 The sidebar and panel register view containers and mount them when shown.
 Terminal tabs can explicitly unmount their native surface. Dialogs capture

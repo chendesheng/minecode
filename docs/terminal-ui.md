@@ -47,8 +47,12 @@ pointer events.
 The title and status bars use the document's ordinary hit testing. The
 status bar clears its hover on mouse leave. The editor view forwards the
 same transition through ViewUserInputEvents to its hover controllers.
-The activity bar, sidebar title and horizontal composite bar still use
-host containment checks.
+Activity buttons, sidebar headers and panel controls receive events from
+the same hit test. View containers clear hover when the pointer leaves.
+Sashes capture move and release at the document root and select the
+resize pointer themselves. Both cells of a shared divider remain active.
+The terminal highlights the sash immediately. Linked hover and the
+browser hover delay remain unported.
 `Window.dispatchMouseAt` matches press and release on the same button.
 Status labels have stable element IDs so a focus repaint between the two
 events preserves the click. A release over another action cancels activation.
@@ -73,8 +77,8 @@ layout for both height measurement and painting, severity glyph and action
 buttons), with terminal cell bounds, link hit regions derived from line
 fragments, explicit button hit regions, and
 the status-bar bell in lieu of the browser title bar. Notification deadlines use the shared window scheduler;
-there is no notification-state poll. The terminal routes tab, sash and quick
-input hit testing and terminal pixel/capability changes in `src/vs/workbench/electron-browser/terminalHost.zig`.
+there is no notification-state poll. The terminal still handles editor tab
+hit testing and terminal pixel and capability changes in `src/vs/workbench/electron-browser/terminalHost.zig`.
 The editor pane accepts an explicit view factory and an IEditorView handle;
 the terminal renderer lives in `src/vs/editor/standalone/browser/terminalEditorView.zig`. No portable source
 imports src/tui.

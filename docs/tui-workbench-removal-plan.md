@@ -383,6 +383,9 @@ startup, configuration and some feature consumers.
   publishes diagnostic counts to the activity service at Restored and
   on subsequent changes. The terminal uses separate error and warning
   counts in place of the browser's single numeric badge.
+- [x] Present the first frame, input batches and background updates through
+  the same window. The loop no longer forces the active view to refresh.
+  EditorPart hit tests mounted groups without laying them out on motion.
 - [ ] Finish moving overlay preparation into the view and controller
   lifecycles. Retain their nodes across frames.
 - [x] Host text labels for list search, tree find, Problems filters and empty
@@ -464,6 +467,12 @@ only while open. EditorPane delivers Markdown, registered pane and diff
 input. The Markdown preview manager supplies clipboard and click actions.
 Search Editor uses the mounted query form and checks tab focus. Terminal
 editor and panel listeners deliver mouse input to the live instance.
+The watermark uses DOM key and pointer events. Window mouse boundaries
+reach content and glyph hovers through the editor view and ViewController.
+The title bar, status bar, activity bar, sidebar, panel and split dividers
+receive pointer samples on their mounted elements. Press focus, leave and
+drag feedback belong to the controls. EditorGroupView supplies local
+coordinates, including for wheel events over inactive groups.
 Desktop dispatch still checks modal visibility and selects among other
 input targets. Native adapters still perform hit testing and some direct
 keybinding dispatch.
@@ -884,6 +893,72 @@ catalog start before the dispatcher delivers its completion.
 
 Linux, Windows/ConPTY and the remaining routing, preparation and activation
 work are open.
+
+### Window presentation and pointer checks on 2026-12-16
+
+At `925df6cdc` on macOS arm64 with Zig 0.17.1 Debug and the same pin,
+the full command from the Git and editor lifecycle run completed 218/218
+steps. Uncached tests reported 6,037 passes and 109 skips including 43
+extension host passes and two skips. An earlier run timed out waiting for
+the workbench runner. Its same-seed repeat and this later run succeeded.
+
+The default build completed 392/392 steps. All 175 scripts validated.
+All 83 installed offline cases passed, including real Git diff and show.
+The new window-bars case uses a right sidebar and horizontal activity bar.
+It opens Manage and Settings, invokes the indentation picker, checks
+entry focus by reopening it with Enter, returns to the editor with Escape,
+then verifies the caret, typing and saved bytes. The runner's pane locators
+assume borders on row zero. With the extra title row the case checks the
+whole screen for file text and scopes the picker and status assertions.
+
+Separate installed PTYs passed empty and redirected input, display before
+EOF, split UTF-8, cancellation during a pending read and final EOF.
+Both merge choices saved the expected result with unchanged source files.
+These checks cover local macOS behavior. Linux, Windows and online cases
+remain unverified.
+
+### Matched Debug startup through the divider migration
+
+The same two startup benchmark tests passed at `5ea5c564c`. The benchmark
+uses a fixed file and explicitly refreshes the text view before presenting
+the first frame in both builds. This isolates the existing benchmark from
+the installed loop change. Six samples per build used ABBA three times,
+seed `0x42`, identical staged extensions and no concurrent builds.
+
+| Median | `77bfe5bd2` | `5ea5c564c` |
+| --- | ---: | ---: |
+| Workbench creation and file open | 66,231.5 µs | 61,677.5 µs |
+| First frame | 29,402 µs | 28,074.5 µs |
+| Startup through first frame | 111,511 µs | 105,181.5 µs |
+| First frame allocations / requested bytes | 2,275 / 3,112,319 | 1,461 / 2,898,028 |
+| Startup allocations / requested bytes | 28,767 / 25,429,916 | 30,188 / 23,267,111 |
+| Live bytes after first frame | 15,221,337 | 14,945,303 |
+| Live bytes after disposal | 0 | 0 |
+
+Startup ranged from 110,488 to 212,395 µs and 104,574 to 180,966 µs
+respectively. The extension scans each requested 7,907,818 bytes.
+Workbench creation and file open accounted for 2,235 additional allocation
+calls. First paint saved 814 calls. Overall the newer build made 1,421
+more allocations and requested 2,162,805 fewer bytes. The cause of the
+extra calls is still open.
+
+### Installed PTY comparison after editor hit testing
+
+The matched installed protocol above ran again at `925df6cdc`. Both
+Debug installations had identical `lib` and `share` trees. ABBA then BAAB
+twice gave eight fresh profiles per revision with no build running.
+
+| Measurement | `77bfe5bd2` | `925df6cdc` |
+| --- | ---: | ---: |
+| First source text, median ms (range) | 433.70 (394.43–555.84) | 424.76 (385.13–427.82) |
+| Median per-run arrow response, ms (range) | 15.45 (13.07–16.91) | 15.65 (13.98–16.78) |
+| Early CPU, s | 0.23–0.35 | 0.21–0.35 |
+| Settled CPU, s | 0.00–0.01 | 0.00–0.01 |
+| Settled output | 0 bytes | 0 bytes |
+
+All 16 processes exited cleanly. The first baseline launch took 555.84 ms
+and is included. These overlapping samples do not establish a response
+time improvement.
 
 **Done** means all seven baseline production files are retired, the pager and
 Git patch parser remain separately testable, and the executable uses
