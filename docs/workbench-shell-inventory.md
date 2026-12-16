@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-16 working tree based on `22ae13a79`.
+This snapshot covers the 2026-12-16 working tree based on `f3f4c4fcf`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -11,10 +11,10 @@ Paths are relative to `src/vs/workbench/`.
 | File | Lines | Responsibility | Remaining work |
 | --- | ---: | --- | --- |
 | `browser/workbench.zig` | 335 | Strict instantiation, registry startup, context-key handler, lifecycle listeners, part construction, notifications, layout and restore | Separate the cell geometry and editor listener dependencies still reached through Layout |
-| `electron-browser/desktop.main.zig` | 1109 | DesktopMain.open, launch setup, restore and reload, launch options, input delivery | Transfer launch-only service setup and the remaining InputDelivery.route branches |
+| `electron-browser/desktop.main.zig` | 1082 | DesktopMain.open, launch setup, restore and reload, launch options, input delivery | Transfer launch-only service setup and the remaining InputDelivery.route branches |
 | `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
 | `electron-browser/terminalHost.zig` | 376 | Readiness, decoding, resize, presentation, pointer capture and hit testing | Replace direct keybinding dispatch with window listeners |
-| `electron-browser/terminalWorkbench.zig` | 6177 | Concrete storage, service and context bindings, part wiring and feature adapters | Split configuration and context initialization, provider setup and remaining feature callbacks |
+| `electron-browser/terminalWorkbench.zig` | 6156 | Concrete storage, service and context bindings, part wiring and feature adapters | Split configuration and context initialization, provider setup and remaining feature callbacks |
 
 The production import graph has no `src/tui/` exceptions. The earlier
 `terminalServices.zig` adapter and `browser/workbenchHost.zig` have been
@@ -47,8 +47,8 @@ entry and the generic workbench test fixture.
 | Host notification and restore callbacks | Notifications factory in `browser/parts/notifications/notificationsCommands.zig` and one-shot Restoration in `browser/parts/editor/editorRestoration.zig` | Notification, session and workspace restoration tests |
 | Window-owned language registrations | `vs/editor/editor.all.zig` owns provider registrations, marker navigation and semantic tokens. CodeEditorService announces changes after updating its lists. PasteDropHost binds per control. The JSON and Markdown extensions own their clients and subscribe to file and settings changes. LanguageActivation follows rich language requests from shared models. The desktop still assembles editor services. | Late activation on file and diff, split paste, close, unshown models and last reference |
 | Explorer, Outline and panel mounting | ExplorerViewPaneContainer, OutlineView and PaneCompositePart register, show and detach bodies. View owners release them on disposal. | Sidebar visibility, panel switching and Refactor Preview reopen tests |
-| Local extension host | WindowExtensionHost owns the initial process request and cancellation. ExtensionHostRuntime handles description changes, vetoes, replay and restart. The built-in catalog can start without the management service. | Empty inventory, cancellation before dispatch, async start, veto and restart tests |
-| SCM views and repository actions | SCMContribution mounts Changes and Graph before provider activation. Group subscriptions own the inline menus. Git owns the accept command, the observable button and repository refresh after operations. The Changes view handles refresh input. | Repeated attach and detach, disabled group action, commit retry and local sync |
+| Local extension host | ModalExtensions owns Vim and Helix startup and teardown. WindowExtensionHost owns the initial process request and cancellation. ExtensionHostRuntime handles description changes, vetoes, replay and restart. The built-in catalog can start without the management service. | Empty inventory, cancellation before dispatch, async start, veto and restart tests |
+| SCM views and repository actions | SCMContribution mounts Changes and Graph before provider activation. Group subscriptions own the inline menus. Git owns the accept command, the observable button and repository refresh after operations. Graph opens provider revisions through IEditorService. The Changes view handles refresh input and still uses desktop callbacks for individual resource actions. | Repeated attach and detach, disabled group action, commit retry, local sync and installed Graph add/delete/rename |
 | Git activation dependencies | `extensions/git/src/main.zig` owns the model, commands and filesystem provider. Model tracks SCMViewService selection while enabled. Desktop supplies native options. | Git activation, SCM and Git pager scenarios |
 | Dialog and global keys | The window identifies modal layers. Dialog capture precedes focused controls and the window keybinding listener. Other native key paths still call the resolver directly. | Modal interception, bubbling and shortcut tests |
 | Context menus | ContextMenuService attaches capture and blur listeners for the popup lifetime. Context and floating menus request labels at display time. | Open, Escape, pointer, blur and reopen. Shortcut display before first key and zero hidden menu lookups |

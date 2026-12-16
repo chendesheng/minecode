@@ -371,8 +371,10 @@ content. Reopening Refactor Preview reuses its original button listeners.
 SCMContribution mounts and unregisters Changes and Graph independently
 of Git activation. Group menus follow the visible repository lifetime.
 The Git provider supplies the input command and an observable action
-button, including the secondary commands. Resource and history actions
-still have desktop callbacks.
+button, including the secondary commands. Graph ViewChanges opens the provider's
+multi-diff source. File entries open either a read-only revision or a
+diff of the two provider URIs. Changes still has desktop callbacks for
+individual resource actions.
 The Git extension resolves dependencies, owns its model, commands and
 filesystem provider and starts and stops active-repository tracking. The
 desktop supplies native launch options and still connects editor providers,
@@ -541,8 +543,9 @@ and session orchestration. `TerminalHostLoop.run` handles readiness, input
 batches and presentation. It joins handlers before returning to a single
 desktop finish path. NativeWindow observes completed shutdown and releases
 its editor wait subscription. WindowExtensionHost now starts and cancels the local
-process through ExtensionHostRuntime or the catalog fallback. The desktop
-still owns discovery, modal runtime setup, consumer cleanup and final
+process through ExtensionHostRuntime or the catalog fallback. ModalExtensions in
+workbench.desktop.main owns the mutually exclusive Vim and Helix
+runtimes. The desktop still owns discovery, consumer cleanup and final
 host disposal. The restart tests use the same asynchronous start path as
 the application.
 
@@ -1244,6 +1247,21 @@ the following checks.
   passthrough, early display, later chunks, split UTF-8, EOF and pending
   read cancellation. Both merge choices saved the expected result,
   preserved the input files and exited cleanly.
+
+The matched installed Debug comparison of `77bfe5bd2` and `22ae13a79`
+used identical share and lib trees on this Mac. Eight interleaved
+fresh profiles per revision each sent 64 paced arrow keys. All 16
+processes exited cleanly. Median time to first source was 434.91 and
+435.35 ms respectively. Across 512 events per revision, median arrow
+latency was 15.09 and 14.31 ms, p95 was 22.46 and 22.99 ms and the
+maxima were 35.00 and 39.30 ms. Both settled output medians were zero.
+These samples do not establish a speedup.
+
+At `f3f4c4fcf` all 178 E2E scripts validated. A fresh Debug install
+passed all 86 offline cases, including Graph opening uncached added,
+deleted and renamed revisions and preserving working files. The same
+combined Zig command passed 218 of 218 steps with cached results
+reused, 5,176 tests passed and 106 skipped in this invocation.
 
 These runs exclude online E2E and other operating systems.
 
