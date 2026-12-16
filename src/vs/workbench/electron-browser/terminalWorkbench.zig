@@ -219,6 +219,7 @@ const terminal_actions = @import("../contrib/terminal/browser/terminalActions.zi
 const terminal_common = @import("../contrib/terminal/common/terminal.zig");
 const terminal_panel = @import("../contrib/terminal/browser/terminalTabbedView.zig");
 const terminal_input_mod = @import("../contrib/terminal/browser/terminalInput.zig");
+const task_terminal_host = @import("../contrib/tasks/browser/taskTerminalHost.zig");
 const git_model_mod = @import("../../../extensions/git/src/model.zig");
 const git_mod = @import("../../../extensions/git/src/git.zig");
 const scm_contribution = @import("../contrib/scm/browser/scm.contribution.zig");
@@ -337,10 +338,7 @@ pub const TerminalWorkbench = struct {
     progress_service: @import("../services/progress/browser/progressService.zig").ProgressService,
     extension_logger_service: @import("../../platform/log/common/fileLog.zig").FileLoggerService,
     output_service: @import("../contrib/output/browser/outputServices.zig").OutputService,
-    task_service: ?*@import("../contrib/tasks/browser/abstractTaskService.zig").AbstractTaskService = null,
-    task_user_tasks_path: ?[]u8 = null,
-    /// Task id -> panel terminal id for reuse across reruns.
-    task_terminal_ids: std.StringHashMapUnmanaged(usize) = .empty,
+    task_host: ?task_terminal_host.Controller = null,
     testing_contribution: *@import("../contrib/testing/browser/testing.contribution.zig").TestingContribution,
     debug_service: @import("../contrib/debug/browser/debugService.zig").DebugService,
     testing_service: @import("../contrib/testing/common/testServiceImpl.zig").TestService,
@@ -759,9 +757,7 @@ pub const TerminalWorkbench = struct {
         });
         self.output_view = null;
         self.repl_view = null;
-        self.task_service = null;
-        self.task_user_tasks_path = null;
-        self.task_terminal_ids = .empty;
+        self.task_host = null;
         self.working_copy_file_service = .init(allocator, self.file_service_api, &self.working_copy_service);
         errdefer self.working_copy_file_service.deinit();
         self.working_copy_file_api = self.working_copy_file_service.interface();
@@ -1505,7 +1501,7 @@ pub const TerminalWorkbench = struct {
             .language_status = .{ .allocator = allocator, .statusbar = &self.statusbar, .editors = &self.editors, .theme = &self.theme_palette },
             .markers = .{ .allocator = allocator, .statusbar = &self.statusbar, .markers = &self.marker_service, .theme = &self.theme_palette, .instance = &self.markers_status },
             .media_status = .{ .allocator = allocator, .statusbar = &self.statusbar },
-            .tasks = .{ .allocator = allocator, .service = self.task_service.?, .statusbar = &self.statusbar, .progress = &self.progress_service },
+            .tasks = .{ .allocator = allocator, .service = self.task_host.?.service.?, .statusbar = &self.statusbar, .progress = &self.progress_service },
             .scm_activity = .{ .scm_owner = &self.scm, .activity_service = &self.activity_service, .statusbar_service = &self.statusbar, .configuration = &self.configuration },
             .scm_resolver = .{ .allocator = allocator, .activities = &self.activity_service },
         });
@@ -1596,11 +1592,8 @@ pub const TerminalWorkbench = struct {
     }
 
     fn registerNativeListeners(self: *TerminalWorkbench) !void {
-        if (self.task_service) |service| {
-            if (self.context_keys) |keys| {
-                service.execution_context.bind(keys.interface()) catch {};
-                service.bindContextKeys(keys.interface()) catch {};
-            }
+        if (self.task_host) |*tasks| {
+            if (self.context_keys) |keys| tasks.bindContextKeys(keys.interface());
         }
         _ = try self.dialog_api.on_will_show_dialog.listenSignal(self, onDialogStateChanged);
         _ = try self.dialog_api.on_did_show_dialog.listenSignal(self, onDialogStateChanged);
@@ -1817,7 +1810,7 @@ pub const TerminalWorkbench = struct {
         _ = try self.services.set(@import("../services/filesConfiguration/common/filesConfigurationService.zig").service_id, &self.files_configuration);
         _ = try self.services.set(@import("../services/history/browser/historyService.zig").history_service_id, &self.history);
         _ = try self.services.set(@import("../../platform/workspace/common/workspaceTrust.zig").workspace_trust_request_service_id, &self.trust_request_api);
-        if (self.task_service) |service| service.loadRecentTasks();
+        if (self.task_host) |*tasks| tasks.loadRecentTasks();
         self.panel_part.attachWindow(&self.window_events);
         self.panel_part.attachStorage(self.storage_api);
         try self.panel_part.restoreCompositeBarOrder();
@@ -2189,18 +2182,10 @@ pub const TerminalWorkbench = struct {
         self.activity_service.deinit();
         self.core.disposeNotifications();
         self.host_service.deinit();
-        if (self.task_service) |service| {
-            service.deinit();
-            self.allocator.destroy(service);
-            self.task_service = null;
+        if (self.task_host) |*tasks| {
+            tasks.deinit();
+            self.task_host = null;
         }
-        if (self.task_user_tasks_path) |path| {
-            self.allocator.free(path);
-            self.task_user_tasks_path = null;
-        }
-        var terminal_keys = self.task_terminal_ids.keyIterator();
-        while (terminal_keys.next()) |key| self.allocator.free(key.*);
-        self.task_terminal_ids.deinit(self.allocator);
         if (self.output_view) |*view| view.deinit();
         self.output_view = null;
         if (self.repl_view) |*view| view.deinit();
@@ -3480,84 +3465,73 @@ pub const TerminalWorkbench = struct {
         return service;
     }
 
-    fn userTasksPath(self: *TerminalWorkbench, allocator: std.mem.Allocator) !?[]u8 {
-        for (self.user_settings_paths) |path| {
-            if (!std.mem.endsWith(u8, path, "settings.json")) continue;
-            return try std.fs.path.join(allocator, &.{ std.fs.path.dirname(path) orelse path, "tasks.json" });
-        }
-        return null;
-    }
-
     fn initTaskService(self: *TerminalWorkbench) !void {
-        const TaskService = @import("../contrib/tasks/browser/abstractTaskService.zig").AbstractTaskService;
-        self.task_user_tasks_path = self.userTasksPath(self.allocator) catch null;
-        const service = try self.allocator.create(TaskService);
-        errdefer self.allocator.destroy(service);
-        try service.init(self.allocator, &self.commands, self.quick_access.inputService(), &.{}, .{
+        const Adapter = struct {
+            fn ensureTerminal(context: *anyopaque) anyerror!*TerminalService {
+                const window: *TerminalWorkbench = @ptrCast(@alignCast(context));
+                return window.ensureTerminalService();
+            }
+            fn showTerminal(context: *anyopaque, id: usize, preserve_focus: bool) anyerror!void {
+                const window: *TerminalWorkbench = @ptrCast(@alignCast(context));
+                try window.showExtensionTerminal(id, preserve_focus);
+            }
+            fn requestFrame(context: *anyopaque) void {
+                const window: *TerminalWorkbench = @ptrCast(@alignCast(context));
+                window.requestFrame();
+            }
+            fn openPathWithOptions(context: *anyopaque, path: []const u8, options: editor_service_mod.OpenOptions) anyerror!void {
+                const window: *TerminalWorkbench = @ptrCast(@alignCast(context));
+                try window.openPathWithOptions(path, options);
+            }
+            fn workspaceFolderPath(context: *anyopaque) ?[]const u8 {
+                const window: *TerminalWorkbench = @ptrCast(@alignCast(context));
+                return window.workspaceFolderPath();
+            }
+            fn openOutputChannel(context: *anyopaque, id: []const u8, focus: bool) anyerror!void {
+                const window: *TerminalWorkbench = @ptrCast(@alignCast(context));
+                try window.showOutputChannel(id, focus);
+            }
+            fn panelTerminalsRemoved(context: *anyopaque, service: *TerminalService) anyerror!void {
+                const window: *TerminalWorkbench = @ptrCast(@alignCast(context));
+                try window.onPanelTerminalsRemoved(service);
+            }
+            fn closeTab(context: *anyopaque, pane: *GroupPane, tab: *Tab) anyerror!void {
+                const window: *TerminalWorkbench = @ptrCast(@alignCast(context));
+                try window.performCloseTab(pane, tab);
+            }
+            fn quickInputVisible(context: *anyopaque) bool {
+                const window: *TerminalWorkbench = @ptrCast(@alignCast(context));
+                return window.quick_access.isOpen();
+            }
+        };
+        self.task_host = .{ .host = .{
             .context = self,
+            .allocator = self.allocator,
+            .io = self.io,
             .window = &self.window_events,
-            .workspace = .{ .context = self.workspace, .io = self.io },
+            .commands = &self.commands,
+            .quick_input = self.quick_access.inputService(),
+            .workspace = self.workspace,
             .marker_service = self.marker_service,
             .file_service = self.file_service_api,
-            .user_tasks_path = self.task_user_tasks_path,
             .output = &self.output_service,
-            .run_terminal = runTaskInTerminalHost,
-            .reuse_terminal = reuseTaskTerminalHost,
-            .terminate_terminal = terminateTaskTerminalHost,
-            .show_terminal = showTaskTerminalHost,
-            .show_output = showTaskOutputHost,
-            .open_tasks_config = openTasksConfigHost,
-            .resolve_config = resolveTaskConfigVariable,
-            .recent_tasks_get = loadRecentTasksHost,
-            .recent_tasks_store = storeRecentTasksHost,
-            .is_resource_open = isTaskResourceOpen,
-            .save_all = saveEditorsBeforeTaskHost,
-            .set_configuration = setTaskConfigurationHost,
-            .is_quick_input_visible = taskQuickInputVisibleHost,
-        });
-        errdefer service.deinit();
-        self.task_service = service;
-        _ = self.commands.bindings.registerKeybindingRule(.{
-            .id = "workbench.action.tasks.build",
-            .weight = @backingInt(@import("../../platform/keybinding/common/keybindingsRegistry.zig").KeybindingWeight.WorkbenchContrib),
-            .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.KeyB) },
-        }) catch {};
-    }
-
-    /// Called after the extension host has published its task descriptions.
-    const task_recent_storage_key = "workbench.tasks.recent";
-
-    fn loadRecentTasksHost(context: *anyopaque, a: std.mem.Allocator) anyerror!?[]const std.json.Value {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        const text = self.storage_api.get(task_recent_storage_key, .profile, null) orelse return null;
-        const value = std.json.parseFromSliceLeaky(std.json.Value, a, text, .{}) catch return null;
-        return if (value == .array) value.array.items else null;
-    }
-
-    fn storeRecentTasksHost(context: *anyopaque, tasks: []const std.json.Value) anyerror!void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        var arena = std.heap.ArenaAllocator.init(self.allocator);
-        defer arena.deinit();
-        const a = arena.allocator();
-        var array = std.json.Array.init(a);
-        try array.appendSlice(tasks);
-        const text = try std.json.Stringify.valueAlloc(a, std.json.Value{ .array = array }, .{});
-        try self.storage_api.store(task_recent_storage_key, .{ .string = text }, .profile, .user);
-    }
-
-    fn taskQuickInputVisibleHost(context: *anyopaque) bool {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        return self.quick_access.isOpen();
-    }
-
-    fn setTaskConfigurationHost(context: *anyopaque, key: []const u8, value: []const u8) anyerror!void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        try self.configuration_api.updateValue(key, .{ .string = value }, .USER);
-    }
-
-    fn saveEditorsBeforeTaskHost(context: *anyopaque) anyerror!void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        if (!try self.editors.saveAll(&self.window_events, false)) return error.SaveFailed;
+            .storage = self.storage_api,
+            .configuration = self.configuration_api,
+            .text_files = &self.text_file_service,
+            .editors = &self.editors,
+            .part = self.part,
+            .user_settings_paths = self.user_settings_paths,
+            .ensure_terminal_service = Adapter.ensureTerminal,
+            .show_extension_terminal = Adapter.showTerminal,
+            .request_frame = Adapter.requestFrame,
+            .is_quick_input_visible = Adapter.quickInputVisible,
+            .close_tab = Adapter.closeTab,
+            .open_path_with_options = Adapter.openPathWithOptions,
+            .workspace_folder_path = Adapter.workspaceFolderPath,
+            .open_output_channel = Adapter.openOutputChannel,
+            .on_panel_terminals_removed = Adapter.panelTerminalsRemoved,
+        } };
+        try self.task_host.?.init();
     }
 
     fn openOutputPathHost(context: *anyopaque, path: []const u8) void {
@@ -3570,190 +3544,6 @@ pub const TerminalWorkbench = struct {
         const full = std.fs.path.join(self.allocator, &.{ root, path }) catch return;
         defer self.allocator.free(full);
         self.openPathWithOptions(full, .{ .force_text = true }) catch {};
-    }
-
-    fn isTaskResourceOpen(context: ?*anyopaque, path: []const u8) bool {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context orelse return false));
-        return (editor_service_mod.EditorService{ .part = self.part }).findOpenFileTab(self.io, path) != null;
-    }
-
-    fn resolveTaskConfigVariable(context: *anyopaque, a: std.mem.Allocator, key: []const u8) anyerror!?[]const u8 {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        const value = self.configuration_api.getValue(key) orelse return null;
-        return switch (value.*) {
-            .string => |text| try a.dupe(u8, text),
-            .integer => |number| try std.fmt.allocPrint(a, "{d}", .{number}),
-            .float => |number| try std.fmt.allocPrint(a, "{d}", .{number}),
-            .bool => |flag| if (flag) "true" else "false",
-            else => null,
-        };
-    }
-
-    fn shouldReuseTaskTerminal(task: std.json.Value) bool {
-        const task_types = @import("../contrib/tasks/common/tasks.zig");
-        if (task_types.field(task, "isBackground") == .bool and task_types.field(task, "isBackground").bool) return false;
-        const presentation = task_types.field(task, "presentationOptions");
-        if (task_types.string(presentation, "panel")) |panel| if (std.mem.eql(u8, panel, "new")) return false;
-        if (task_types.field(presentation, "close") == .bool and task_types.field(presentation, "close").bool) return false;
-        return true;
-    }
-
-    fn displayId(task: std.json.Value) []const u8 {
-        const task_types = @import("../contrib/tasks/common/tasks.zig");
-        return task_types.string(task, "_id") orelse "";
-    }
-
-    fn allowsSharedTaskTerminal(_: *TerminalWorkbench, task: std.json.Value) bool {
-        const task_types = @import("../contrib/tasks/common/tasks.zig");
-        const presentation = task_types.field(task, "presentationOptions");
-        const panel = task_types.string(presentation, "panel") orelse return true;
-        return std.mem.eql(u8, panel, "shared");
-    }
-
-    fn rememberTaskTerminal(self: *TerminalWorkbench, task: std.json.Value, terminal_id: usize) void {
-        const task_types = @import("../contrib/tasks/common/tasks.zig");
-        const id = task_types.string(task, "_id") orelse return;
-        if (self.task_terminal_ids.fetchRemove(id)) |removed| self.allocator.free(removed.key);
-        const key = self.allocator.dupe(u8, id) catch return;
-        self.task_terminal_ids.put(self.allocator, key, terminal_id) catch self.allocator.free(key);
-    }
-
-    fn forgetTaskTerminal(self: *TerminalWorkbench, id: []const u8) void {
-        if (self.task_terminal_ids.fetchRemove(id)) |removed| self.allocator.free(removed.key);
-    }
-
-    fn reuseTaskTerminalHost(context: *anyopaque, arena: std.mem.Allocator, task: std.json.Value) anyerror!?*terminal_service_mod.TerminalInstance {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        const task_types = @import("../contrib/tasks/common/tasks.zig");
-        const id = task_types.string(task, "_id") orelse return null;
-        const service = try self.ensureTerminalService();
-        var terminal_id: ?usize = self.task_terminal_ids.get(id);
-        var instance: ?*terminal_service_mod.TerminalInstance = if (terminal_id) |candidate| service.getInstanceFromId(candidate) else null;
-        if (instance == null or !instance.?.canReuseProcess()) {
-            if (!self.allowsSharedTaskTerminal(task)) return null;
-            const presentation = task_types.field(task, "presentationOptions");
-            const desired_group = task_types.string(presentation, "group") orelse displayId(task);
-            var candidates = self.task_terminal_ids.valueIterator();
-            while (candidates.next()) |candidate_id| {
-                const candidate = service.getInstanceFromId(candidate_id.*) orelse continue;
-                if (!candidate.canReuseProcess()) continue;
-                if (candidate.task_group) |group| if (!std.mem.eql(u8, group, desired_group)) continue;
-                terminal_id = candidate.id;
-                instance = candidate;
-                break;
-            }
-        }
-        const reusable = instance orelse return null;
-        if (!reusable.canReuseProcess()) return null;
-        const terminal_id_value = terminal_id orelse return null;
-        const system = @import("../contrib/tasks/browser/terminalTaskSystem.zig");
-        const shell = if (service.profiles.defaultProfile()) |profile| profile.path else if (@import("builtin").os.tag == .windows) "C:\\Windows\\System32\\cmd.exe" else "/bin/sh";
-        const launch = try system.launchConfig(arena, task, shell);
-        const reused = try service.reuseTaskTerminal(terminal_id_value, launch) orelse {
-            self.forgetTaskTerminal(id);
-            return null;
-        };
-        self.rememberTaskTerminal(task, reused.id);
-        const presentation_options = task_types.field(task, "presentationOptions");
-        if (task_types.field(presentation_options, "clear") == .bool and task_types.field(presentation_options, "clear").bool) {
-            reused.emulator.feed("\x1b[2J\x1b[3J\x1b[H");
-        }
-        const show_reuse = task_types.field(presentation_options, "showReuseMessage");
-        reused.show_reuse_message = show_reuse != .bool or show_reuse.bool;
-        reused.setTaskGroup(task_types.string(presentation_options, "group") orelse displayId(task));
-        if (task_types.field(presentation_options, "echo") != .bool or task_types.field(presentation_options, "echo").bool) {
-            if (try system.commandDisplay(arena, task)) |command_line| {
-                reused.emulator.feed(try std.fmt.allocPrint(arena, "\r\n> {s}\r\n", .{command_line}));
-            }
-        }
-        const presentation = task_types.field(task, "presentationOptions");
-        const reveal = task_types.field(presentation, "reveal");
-        const focus = task_types.field(presentation, "focus");
-        if (reveal != .integer or reveal.integer == 1) try self.showExtensionTerminal(reused.id, !(focus == .bool and focus.bool));
-        self.requestFrame();
-        return reused;
-    }
-
-    fn runTaskInTerminalHost(context: *anyopaque, arena: std.mem.Allocator, task: std.json.Value) anyerror!?*terminal_service_mod.TerminalInstance {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        const system = @import("../contrib/tasks/browser/terminalTaskSystem.zig");
-        const task_types = @import("../contrib/tasks/common/tasks.zig");
-        const service = try self.ensureTerminalService();
-        const shell = if (service.profiles.defaultProfile()) |profile| profile.path else if (@import("builtin").os.tag == .windows) "C:\\Windows\\System32\\cmd.exe" else "/bin/sh";
-        const launch = try system.launchConfig(arena, task, shell);
-        const instance = try service.createExtensionTerminal(launch);
-        instance.reuse_on_exit = shouldReuseTaskTerminal(task);
-        const presentation = task_types.field(task, "presentationOptions");
-        const show_reuse = task_types.field(presentation, "showReuseMessage");
-        instance.show_reuse_message = show_reuse != .bool or show_reuse.bool;
-        instance.setTaskGroup(task_types.string(presentation, "group") orelse displayId(task));
-        if (task_types.field(presentation, "echo") != .bool or task_types.field(presentation, "echo").bool) {
-            if (try system.commandDisplay(arena, task)) |command_line| {
-                instance.emulator.feed(try std.fmt.allocPrint(arena, "\r\n> {s}\r\n", .{command_line}));
-            }
-        }
-        self.rememberTaskTerminal(task, instance.id);
-        const reveal = task_types.field(presentation, "reveal");
-        const focus = task_types.field(presentation, "focus");
-        const show = reveal != .integer or reveal.integer == 1;
-        if (show) try self.showExtensionTerminal(instance.id, !(focus == .bool and focus.bool));
-        self.requestFrame();
-        return instance;
-    }
-
-    fn terminateTaskTerminalHost(context: *anyopaque, id: usize) anyerror!void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        const service = try self.ensureTerminalService();
-        if (service.disposePanelInstance(id, .user)) {
-            _ = try self.onPanelTerminalsRemoved(service);
-            return;
-        }
-        for (self.part.group_views.items) |pane| {
-            for (pane.tabs.items) |tab| {
-                const instance = @import("../contrib/terminal/browser/terminalEditorInput.zig").TerminalEditorInput.instanceOf(tab.input) orelse continue;
-                if (instance.id != id) continue;
-                instance.exit_reason = .user;
-                return self.performCloseTab(pane, tab);
-            }
-        }
-    }
-
-    fn showTaskTerminalHost(context: *anyopaque, id: usize, focus: bool) anyerror!void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        try self.showExtensionTerminal(id, !focus);
-    }
-
-    fn showTaskOutputHost(context: *anyopaque) void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        self.showOutputChannel(@import("../services/output/common/output.zig").TASKS_OUTPUT_CHANNEL_ID, true) catch {};
-        self.requestFrame();
-    }
-
-    fn tasksConfigPath(self: *TerminalWorkbench, allocator: std.mem.Allocator, file: @import("../contrib/tasks/browser/abstractTaskService.zig").TaskConfigFile) !?[]u8 {
-        switch (file) {
-            .workspace => {
-                const folder = self.workspaceFolderPath() orelse return null;
-                return try @import("../services/configuration/common/configuration.zig").folderConfigPath(allocator, folder, "tasks.json");
-            },
-            .user => {
-                if (self.user_settings_paths.len == 0) return null;
-                for (self.user_settings_paths) |path| {
-                    if (!std.mem.endsWith(u8, path, "settings.json")) continue;
-                    return try std.fs.path.join(allocator, &.{ std.fs.path.dirname(path) orelse path, "tasks.json" });
-                }
-                return null;
-            },
-        }
-    }
-
-    fn openTasksConfigHost(context: *anyopaque, file: @import("../contrib/tasks/browser/abstractTaskService.zig").TaskConfigFile) anyerror!void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        const path = (try self.tasksConfigPath(self.allocator, file)) orelse return error.TaskConfigUnavailable;
-        defer self.allocator.free(path);
-        if (!self.text_file_service.exists(path)) {
-            self.text_file_service.write(path, "{\n\t\"version\": \"2.0.0\",\n\t\"tasks\": []\n}\n") catch {};
-        }
-        try self.openPathWithOptions(path, .{});
     }
 
     fn onNativeTerminalExit(context: *anyopaque, id: usize) void {
@@ -4108,7 +3898,7 @@ pub const TerminalWorkbench = struct {
         _ = try self.services.set(@import("../../editor/contrib/semanticTokens/browser/documentSemanticTokens.zig").document_semantic_tokens_id, self.document_semantic_tokens.?);
         self.language_features = features;
         self.marker_service = marker_service;
-        if (self.task_service) |service| service.host.marker_service = marker_service;
+        if (self.task_host) |*tasks| tasks.setMarkerService(marker_service);
         self.files_configuration.marker_service = marker_service;
         self.marker_decorations = marker_decorations;
         self.outline_service.notifyOutlineChanged();

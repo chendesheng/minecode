@@ -54,7 +54,7 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
             };
             var recorder: Recorder = .{ .kinds = .empty };
             defer recorder.kinds.deinit(a);
-            const service = wb.task_service.?;
+            const service = wb.task_host.?.service.?;
             const listener = try service.on_did_state_change.listen(&recorder, Recorder.changed);
             defer service.on_did_state_change.unlisten(listener);
 
@@ -267,7 +267,7 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
             const window = try TestWindow.initWithOptions(a, io, &.{}, 100, 30, .{ .initial_workspace_folders = &.{root} }, null);
             defer window.deinit();
             const wb = window.workbench;
-            const service = wb.task_service.?;
+            const service = wb.task_host.?.service.?;
             var task_arena = std.heap.ArenaAllocator.init(a);
             defer task_arena.deinit();
             const configured = try @import("../../common/taskConfiguration.zig").load(task_arena.allocator(), io, wb.workspace);

@@ -23160,7 +23160,7 @@ test "Workbench: build progress joins matching tasks and handles termination bef
     defer window.deinit();
     const wb = window.workbench;
     try restoreContributions(wb);
-    const changes = &wb.task_service.?.on_did_state_change;
+    const changes = &wb.task_host.?.service.?.on_did_state_change;
     const progress = &wb.progress_service;
     const before = progress.tasks.items.len;
     var event = @import("../vs/workbench/contrib/tasks/common/taskService.zig").TaskEvent{ .id = "one", .task = .null, .terminal_id = 1, .kind = .active, .group = .build };
@@ -23216,7 +23216,7 @@ fn checkAutomaticTaskPermission(setting: ?[]const u8, expected_runs: usize, expe
     const window = try TestWindow.initWithOptions(a, io, &.{}, 100, 24, .{ .initial_workspace_folders = &.{root} }, null);
     defer window.deinit();
     const wb = window.workbench;
-    const service = wb.task_service.?;
+    const service = wb.task_host.?.service.?;
     const previous = service.on_did_state_change.listenerCount();
     try wb.setUserSettingsPaths(&.{settings});
     wb.ensureConfigurationReady();

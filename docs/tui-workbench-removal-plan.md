@@ -346,7 +346,11 @@ provider command host is now built by `CommandRegistry.commandHost` instead of
 a terminal-window callback adapter, and command-keybinding label lookup lives
 in the keybinding service module against the window's service slot, and the
 Definitions/References peek tab/listener lifecycle moved into a
-`definitionsPeekController.Controller` in the goto-symbol contribution.
+`definitionsPeekController.Controller` in the goto-symbol contribution. The
+local task service's terminal host moved out of TerminalWorkbench into
+`src/vs/workbench/contrib/tasks/browser/taskTerminalHost.zig`; its controller
+owns the task service, recent-task storage, task-to-terminal reuse map and
+terminal callbacks through a narrow Host surface.
 
 ### Phase 5 — Remove centralized frame preparation
 
