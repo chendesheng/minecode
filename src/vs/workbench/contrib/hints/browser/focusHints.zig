@@ -21,11 +21,6 @@ pub const Action = union(enum) {
 pub const HintNode = ui.hint_overlay.HintNode(Action);
 pub const Overlay = ui.hint_overlay.Overlay(Action);
 
-pub const HintClick = struct {
-    context: *anyopaque,
-    dispatch: *const fn (context: *anyopaque, x: usize, y: usize) anyerror!void,
-};
-
 fn isTreeRow(node: *const ui.Node) bool {
     return node.hasClass(tree_css.Class.monaco_tl_row);
 }

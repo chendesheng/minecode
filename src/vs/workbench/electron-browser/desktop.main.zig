@@ -1012,6 +1012,8 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     // veto and will-shutdown joiner is done, exactly like Electron closes the
     // window after the renderer acknowledges `onWillUnload`.
     const shutdown_exit = &native.shutdown;
+    workbench.input_failure = &terminal_host.failure;
+    defer workbench.input_failure = null;
     var delivery = InputDelivery{
         .workbench = workbench,
         .shutdown = shutdown_exit,
@@ -1069,14 +1071,6 @@ const InputDelivery = struct {
         self.needs_render.* = true;
     }
 
-    fn dispatchHintClick(context: *anyopaque, x: usize, y: usize) anyerror!void {
-        const workbench: *terminal_workbench.Workbench = @ptrCast(@alignCast(context));
-        inline for (.{ .down, .up }) |kind| {
-            var event = ui.MouseEvent{ .kind = kind, .x = x, .y = y, .button = .left };
-            _ = try terminal_workbench.dispatchPointerInput(workbench, &event);
-        }
-    }
-
     fn route(self: *InputDelivery, item: *input.Item, now_ms: i64) !void {
         const workbench = self.workbench;
         switch (item.*) {
@@ -1094,11 +1088,7 @@ const InputDelivery = struct {
                     return workbench.ui_window.document().dispatchEvent(event);
                 if (try terminal_workbench.dispatchPriorityKeybinding(workbench, event)) return;
                 workbench.statusbar.main_part.clearHover();
-                if (workbench.dispatchFocusedDomKey(event)) {
-                    if (workbench.takeHintAction()) |action| try workbench.applyHintAction(action, .{ .context = workbench, .dispatch = dispatchHintClick });
-                    self.needs_render.* = true;
-                    return;
-                }
+                if (workbench.dispatchFocusedDomKey(event)) return;
                 if (try workbench.handleFocusHintsShortcut(event)) {
                     self.needs_render.* = true;
                     return;

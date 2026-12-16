@@ -501,6 +501,7 @@ pub const TerminalWorkbench = struct {
     marker_decorations: ?*MarkerDecorationsService = null,
     snippets: SnippetsService,
     focus: Focus = .editor,
+    input_failure: ?*?anyerror,
     focus_hints: ?focus_hints_controller.Controller = null,
     native_listeners: NativeListeners = .{},
     list_focus_subscription: ?@import("../../base/common/event.zig").SignalSubscription = null,
@@ -576,6 +577,7 @@ pub const TerminalWorkbench = struct {
         errdefer self.text_file_service.deinit();
         self.ui_window = surface;
         self.cols = surface.document().cols;
+        self.input_failure = null;
         self.focus_hints = .{ .allocator = allocator, .host = focusHintsHost(self) };
         self.editor_service = null;
         self.editor_keybinding_target = null;
@@ -4839,12 +4841,6 @@ pub const TerminalWorkbench = struct {
         return .{ .context = self, .render = renderWatermarkShortcuts };
     }
 
-    pub const HintClick = hint_overlay.HintClick;
-
-    pub fn applyHintAction(self: *TerminalWorkbench, action: hint_overlay.Action, click: ?HintClick) !void {
-        if (self.focus_hints) |*controller| return controller.applyAction(action, click);
-    }
-
     pub fn handleFocusHintsShortcut(self: *TerminalWorkbench, event: *const ui.KeyEvent) !bool {
         if (self.focus_hints) |*controller| return controller.handleFocusHintsShortcut(event);
         return false;
@@ -4900,11 +4896,6 @@ pub const TerminalWorkbench = struct {
         // global resolver or editor would deliver the same sample twice.
         if (event.key == .tab or event.key == .backtab) _ = self.handleTabFocus(event);
         return true;
-    }
-
-    pub fn takeHintAction(self: *TerminalWorkbench) ?hint_overlay.Action {
-        if (self.focus_hints) |*controller| return controller.takeAction();
-        return null;
     }
 
     pub fn focusHintArea(self: *TerminalWorkbench, area: hint_overlay.Area) void {
@@ -5861,6 +5852,21 @@ fn focusHintsRequestFrame(context: *anyopaque) void {
     self.requestFrame();
 }
 
+fn focusHintsClick(context: *anyopaque, x: usize, y: usize) anyerror!void {
+    const workbench: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    inline for (.{ .down, .up }) |kind| {
+        var event = ui.MouseEvent{ .kind = kind, .x = x, .y = y, .button = .left };
+        _ = try @import("./terminalHost.zig").dispatchPointerInput(workbench, &event);
+    }
+}
+
+fn reportInputFailure(context: *anyopaque, err: anyerror) void {
+    const workbench: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    if (workbench.input_failure) |failure| {
+        failure.* = err;
+    } else workbench.setStatusHint("Input failed: {s}", .{@errorName(err)});
+}
+
 fn focusHintsHost(workbench: *TerminalWorkbench) focus_hints_controller.Host {
     return .{
         .context = workbench,
@@ -5873,6 +5879,8 @@ fn focusHintsHost(workbench: *TerminalWorkbench) focus_hints_controller.Host {
         .append_chrome_targets = focusHintsAppendChromeTargets,
         .restore_focus = focusHintsRestoreFocus,
         .focus_area = focusHintsFocusArea,
+        .click = focusHintsClick,
+        .report_error = reportInputFailure,
         .request_frame = focusHintsRequestFrame,
     };
 }

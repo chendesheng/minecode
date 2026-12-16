@@ -24,6 +24,8 @@ pub const Host = struct {
     select_word: *const fn (*anyopaque, Range) anyerror!void,
     append_chrome_targets: *const fn (*anyopaque, *std.ArrayList(*hints.HintNode), std.mem.Allocator) anyerror!void,
     restore_focus: *const fn (*anyopaque) void,
+    click: *const fn (*anyopaque, usize, usize) anyerror!void,
+    report_error: *const fn (*anyopaque, anyerror) void,
     focus_area: *const fn (*anyopaque, hints.Area) void,
     request_frame: *const fn (*anyopaque) void,
 };
@@ -43,28 +45,25 @@ pub const Controller = struct {
         return overlay.active;
     }
 
-    pub fn applyAction(self: *Controller, action: hints.Action, click: ?hints.HintClick) !void {
+    fn applyAction(self: *Controller, action: hints.Action) !void {
         switch (action) {
             .none => {},
             .area => |area| self.host.focus_area(self.host.context, area),
             .word => |word| try self.host.select_word(self.host.context, word),
-            .click => |rect| {
-                if (click) |callback| {
-                    const x: usize = @intFromFloat(@max(rect.floatX() + rect.floatW() / 2, 0));
-                    const y: usize = @intFromFloat(@max(rect.floatY() + rect.floatH() / 2, 0));
-                    try callback.dispatch(callback.context, x, y);
-                }
-            },
-            .dom => |target| {
-                const x: usize = @intFromFloat(@max(target.rect.floatX() + target.rect.floatW() / 2, 0));
-                const y: usize = @intFromFloat(@max(target.rect.floatY() + target.rect.floatH() / 2, 0));
-                const doc = self.host.window.document();
-                if (doc.elementFromPoint(x, y)) |node| {
-                    if (node.isFocusable() and node.focus()) return;
-                }
-                if (click) |callback| try callback.dispatch(callback.context, x, y);
-            },
+            .click => |rect| try self.activate(rect, false),
+            .dom => |target| try self.activate(target.rect, true),
         }
+    }
+
+    fn activate(self: *Controller, rect: ui.Rect, focus: bool) !void {
+        const x: usize = @intFromFloat(@max(rect.floatX() + rect.floatW() / 2, 0));
+        const y: usize = @intFromFloat(@max(rect.floatY() + rect.floatH() / 2, 0));
+        if (focus) {
+            if (self.host.window.document().elementFromPoint(x, y)) |node| {
+                if (node.isFocusable() and node.focus()) return;
+            }
+        }
+        try self.host.click(self.host.context, x, y);
     }
 
     pub fn handleFocusHintsShortcut(self: *Controller, event: *const ui.KeyEvent) !bool {
@@ -129,7 +128,11 @@ pub const Controller = struct {
     /// Returns the overlay to the part that owned focus before hints opened.
     fn restoreHintFocus(context: *anyopaque) void {
         const self: *Controller = @ptrCast(@alignCast(context));
+        // The overlay commits before it closes. Detach the action before
+        // restoring focus, which can itself cause nested input or disposal.
+        const action = self.overlay.?.takeAction();
         self.host.restore_focus(self.host.context);
+        if (action) |selected| self.applyAction(selected) catch |err| self.host.report_error(self.host.context, err);
         self.host.request_frame(self.host.context);
     }
 
@@ -147,10 +150,5 @@ pub const Controller = struct {
                 self.host.request_frame(self.host.context);
             }
         }
-    }
-
-    pub fn takeAction(self: *Controller) ?hints.Action {
-        const overlay = &(self.overlay orelse return null);
-        return overlay.takeAction();
     }
 };

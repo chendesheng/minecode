@@ -24684,9 +24684,7 @@ test "Workbench: gw word hints select an editor word" {
     var second_key = ui.KeyEvent{ .key = .{ .text = second_label_buffer[0..] } };
     doc.dispatchEvent(&second_key);
     try std.testing.expect(!overlay.active);
-    const action = workbench.takeHintAction() orelse return error.TestUnexpectedResult;
-    try std.testing.expect(action == .word);
-    try workbench.selectHintWord(action.word);
+    try std.testing.expect(overlay.pending_action == null);
     const pane = workbench.activePane().?;
     const tab = pane.activeTab().?;
     const selection = tab.editor.getSelection();
@@ -24723,8 +24721,7 @@ test "Workbench: F4 labels all visible focusable targets at once" {
         doc.dispatchEvent(&key);
     }
     try std.testing.expect(!overlay.active);
-    const action = workbench.takeHintAction() orelse return error.TestUnexpectedResult;
-    try std.testing.expect(std.meta.activeTag(action) != .none);
+    try std.testing.expect(overlay.pending_action == null);
     workbench.focusHintArea(.editor);
     try std.testing.expectEqual(Focus.editor, workbench.focus);
 }

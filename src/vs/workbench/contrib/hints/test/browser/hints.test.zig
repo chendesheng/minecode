@@ -100,9 +100,7 @@ pub fn Tests(comptime terminal: type, comptime createView: anytype) type {
             var second_label_buffer = [1]u8{word.label[1]};
             var second_key = ui.KeyEvent{ .key = .{ .text = second_label_buffer[0..] } };
             try std.testing.expect(workbench.dispatchFocusedDomKey(&second_key));
-            const action = workbench.takeHintAction() orelse return error.TestUnexpectedResult;
-            try std.testing.expect(std.meta.activeTag(action) == .word);
-            try workbench.applyHintAction(action, null);
+            try std.testing.expect(!overlay.active);
             const selection = workbench.activeTab().?.editor.getSelection();
             try std.testing.expectEqual(target_line, selection.startLineNumber);
             try std.testing.expect(workbench.activeTab().?.editor.topViewLine() != before_top);
@@ -168,15 +166,7 @@ pub fn Tests(comptime terminal: type, comptime createView: anytype) type {
                     var key = ui.KeyEvent{ .key = .{ .char = ch } };
                     try std.testing.expect(wb.dispatchFocusedDomKey(&key));
                 }
-                try wb.applyHintAction(wb.takeHintAction() orelse return error.ExpectedHintClick, .{ .context = wb, .dispatch = struct {
-                    fn click(context: *anyopaque, x: usize, y: usize) !void {
-                        const workbench: *terminal.TerminalWorkbench = @ptrCast(@alignCast(context));
-                        inline for (.{ .down, .up }) |kind| {
-                            var event = ui.MouseEvent{ .kind = kind, .button = .left, .x = x, .y = y };
-                            _ = try workbench.ui_window.dispatchMouseAt(&event);
-                        }
-                    }
-                }.click });
+                try std.testing.expect(!overlay.active);
                 try std.testing.expect(control.view_model.unchangedRegions()[0].getHiddenModifiedRange().length() > 0);
             }
         }
