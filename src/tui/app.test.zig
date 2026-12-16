@@ -37,7 +37,6 @@ const terminal_markdown_preview = @import("../extensions/markdown-language-featu
 
 const reload_status = desktop_main.reload_status;
 const ReloadState = desktop_main.ReloadState;
-const ShutdownExit = desktop_main.ShutdownExit;
 const SessionOnShutdown = desktop_main.SessionOnShutdown(std.meta.Child(@FieldType(Workbench, "part")));
 const appendDefaultPath = desktop_main.appendDefaultPath;
 const classifyPaths = desktop_main.classifyPaths;
@@ -556,8 +555,7 @@ test "app: shutdown completion exits the host after Save All" {
     try workbench.activeTab().?.ensureControllers();
     try workbench.activeTab().?.editor.insertText("x");
 
-    var exit = ShutdownExit{};
-    _ = try workbench.core.on_did_shutdown.listen(&exit, ShutdownExit.onDidShutdown);
+    const exit = &workbench.native_window.?.shutdown;
 
     // The lifecycle veto accepts Save All; the dialog closes before the save
     // completes on the worker, so the host only sees the shutdown after the
@@ -754,9 +752,7 @@ test "app: external editor flags preserve literal filenames and reject incompati
 }
 
 fn expectExternalEditorShutdown(wb: *Workbench) !void {
-    var exit = ShutdownExit{};
-    const listener = try wb.core.on_did_shutdown.listenDisposable(&exit, ShutdownExit.onDidShutdown);
-    defer listener.dispose();
+    const exit = &wb.native_window.?.shutdown;
     const deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
     while (!exit.requested) {
         const now = time_compat.milliTimestamp(std.testing.io);
@@ -783,9 +779,10 @@ test "app: external editor waits for all requested files and remembers discard a
     const wb = window.workbench;
     var invocation = try native_window.EditorInvocation.init(a, paths);
     defer invocation.deinit(a);
-    var wait: native_window.WaitWindow = undefined;
-    try wait.trackClosedWaitFiles(&invocation, a, io, &wb.window_events, &wb.editor_api, &wb.working_copy_service, wb.dialog_api, wb.host_api);
-    defer wait.deinit();
+    const native = wb.native_window.?;
+    try native.trackClosedWaitFiles(&invocation, io, &wb.window_events, &wb.working_copy_service);
+    defer native.stopTracking();
+    try std.testing.expectError(error.AlreadyTrackingWaitFiles, native.trackClosedWaitFiles(&invocation, io, &wb.window_events, &wb.working_copy_service));
     try wb.activeTab().?.editor.insertText("extra");
     try wb.commands.execute("workbench.action.closeActiveEditor");
     try std.testing.expect(wb.isDialogOpen());
@@ -801,7 +798,7 @@ test "app: external editor waits for all requested files and remembers discard a
     try std.testing.expect(invocation.discarded and !wb.lifecycle.will_shutdown);
     try std.testing.expectEqual(@as(usize, 1), wb.tabCount());
     try wb.commands.execute("workbench.action.closeActiveEditor");
-    try std.testing.expect(wait.shutdown.at != null);
+    try std.testing.expect(native.wait_window.?.shutdown.at != null);
     try expectExternalEditorShutdown(wb);
     try std.testing.expectEqual(@as(u8, 1), invocation.exitStatus());
 }
@@ -823,12 +820,12 @@ test "app: external editor waits for a dirty working copy after its tab closes" 
     defer invocation.deinit(a);
     // Model the interval after the last close but before auto-save completes.
     invocation.resources[0].closed = true;
-    var wait: native_window.WaitWindow = undefined;
-    try wait.trackClosedWaitFiles(&invocation, a, io, &wb.window_events, &wb.editor_api, &wb.working_copy_service, wb.dialog_api, wb.host_api);
-    defer wait.deinit();
-    try std.testing.expect(wait.shutdown.at == null);
+    const native = wb.native_window.?;
+    try native.trackClosedWaitFiles(&invocation, io, &wb.window_events, &wb.working_copy_service);
+    defer native.stopTracking();
+    try std.testing.expect(native.wait_window.?.shutdown.at == null);
     try editor.save();
-    try std.testing.expect(wait.shutdown.at != null);
+    try std.testing.expect(native.wait_window.?.shutdown.at != null);
     try expectExternalEditorShutdown(wb);
     try std.testing.expect(!wb.isDialogOpen());
     try std.testing.expectEqual(@as(u8, 0), invocation.exitStatus());
@@ -870,9 +867,9 @@ test "app: pager opens a focused read-only workbench editor with modal cursor mo
         defer runtime.deinit();
         try runtime.enable();
         try wb.layout_api.toggleZenMode();
-        var wait: native_window.WaitWindow = undefined;
-        try wait.trackClosedWaitFiles(&page.invocation, a, io, &wb.window_events, &wb.editor_api, &wb.working_copy_service, wb.dialog_api, wb.host_api);
-        defer wait.deinit();
+        const native = wb.native_window.?;
+        try native.trackClosedWaitFiles(&page.invocation, io, &wb.window_events, &wb.working_copy_service);
+        defer native.stopTracking();
         const tab = wb.activeTab().?;
         try std.testing.expect(tab.input.isReadonly() and tab.editor.isReadOnly());
         try std.testing.expectEqualStrings("minecode-pager", tab.editor.languageId());
@@ -927,9 +924,9 @@ test "app: pager opens streamed git diff and git show in the native read-only co
         var page = try pager.Page.open(a, io, &source, wb.text_model_api, wb.editor_api);
         defer page.deinit();
         try wb.layout_api.toggleZenMode();
-        var wait: native_window.WaitWindow = undefined;
-        try wait.trackClosedWaitFiles(&page.invocation, a, io, &wb.window_events, &wb.editor_api, &wb.working_copy_service, wb.dialog_api, wb.host_api);
-        defer wait.deinit();
+        const native = wb.native_window.?;
+        try native.trackClosedWaitFiles(&page.invocation, io, &wb.window_events, &wb.working_copy_service);
+        defer native.stopTracking();
         var failure: ?anyerror = null;
         try page.start(stream, &wb.window_events, &failure);
         defer page.stop();

@@ -1,10 +1,9 @@
 // Desktop window lifecycle, session persistence, backup recovery, and reload
 // state helpers (counterpart of `src/vs/workbench/electron-browser/desktop.main.ts`).
 //
-// Portable across workbench host shells: operates purely on VS Code services
-// (`EditorPart`, `EditorFactoryRegistry`, `WorkspaceContextService`,
-// `WorkingCopyBackupService`, `WorkingCopyService`, `IEditorService`,
-// `Layout`, `LifecycleService`, `ILogger`).
+// The terminal document is ready synchronously. The native host drives the
+// readiness loop and NativeWindow observes shutdown and editor wait files.
+// Launch setup and the remaining input adapters are still assembled here.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -73,31 +72,41 @@ pub fn createWorkbenchWithFactory(
     previous: ?Window.PreviousState,
     options: anytype,
 ) !*Window {
-    var services = try @import("../workbench.desktop.main.zig").createServices(allocator);
-    defer services.deinit();
-    const workbench = try Window.init(
-        allocator,
-        io,
-        factory,
-        surface,
-        &services,
-        options,
-        previous,
-    );
-    errdefer workbench.deinit();
-    _ = try workbench.startup();
-    for (paths) |path| try workbench.openPath(path);
-    return workbench;
+    return DesktopMain.open(Window, factory, allocator, io, surface, paths, previous, options);
 }
 
-/// The native host leaves the input loop when the lifecycle reports that the
-/// shutdown sequence finished. Closing is asynchronous: the save confirmation
-/// resolves its last save on the worker after the dialog is gone.
-pub const ShutdownExit = struct {
-    requested: bool = false,
+/// The terminal document is ready synchronously. Launch, session restore,
+/// reload and injected editor factories all enter through this sequence.
+pub const DesktopMain = struct {
+    pub fn open(comptime Window: type, comptime factory: @import("../browser/parts/editor/editorPane.zig").EditorViewFactory, allocator: Allocator, io: Io, surface: *ui.Window, paths: []const []const u8, previous: ?Window.PreviousState, options: IWorkbenchOptions) !*Window {
+        var services = try @import("../workbench.desktop.main.zig").createServices(allocator);
+        defer services.deinit();
+        const workbench = try Window.init(allocator, io, factory, surface, &services, options, previous);
+        errdefer workbench.deinit();
+        _ = try startup(workbench);
+        for (paths) |path| try workbench.openPath(path);
+        return workbench;
+    }
 
-    pub fn onDidShutdown(_: void, self: *ShutdownExit) !void {
-        self.requested = true;
+    fn initServices(window: *Workbench) !void {
+        try window.registerNativeServices();
+        const factories = if (window.previous_state) |previous| previous.registry else &window.core.editor_factory_registry;
+        _ = try window.services.set(portable_workbench.editor_factories_id, factories);
+        _ = try window.services.set(portable_workbench.contributions_id, &window.contributions);
+        _ = try window.services.set(portable_workbench.commands_id, &window.commands);
+        try window.registerActions();
+        try @import("../workbench.common.main.zig").registerMenus(&window.commands.menus);
+    }
+
+    pub fn startup(window: *Workbench) !*@import("../../platform/instantiation/common/instantiationService.zig").InstantiationService {
+        if (window.core.startup_window == null) return error.WorkbenchAlreadyStarted;
+        try initServices(window);
+        window.previous_state = null;
+        window.layout.terminal_geometry = window.geometry();
+        const instantiation = try window.core.startup(&window.services);
+        window.native_window = try instantiation.createInstance(native_window.NativeWindow, native_window.NativeWindow.descriptor);
+        window.syncTerminalSize();
+        return instantiation;
     }
 };
 
@@ -344,7 +353,6 @@ const FileEditorSerializer = @import("../contrib/files/browser/editors/fileEdito
 const ImagePreviewEditorInput = @import("../contrib/mediaPreview/browser/imagePreviewEditorInput.zig").ImagePreviewEditorInput;
 const ImagePreviewEditorInputSerializer = @import("../contrib/mediaPreview/browser/imagePreviewEditorInput.zig").ImagePreviewEditorInputSerializer;
 const factory_registry = @import("../common/editor/editorFactory.zig");
-const time_compat = @import("../../base/common/timeCompat.zig");
 const native_window = @import("./window.zig");
 const MergeEditorSession = @import("../contrib/mergeEditor/browser/mergeEditorSession.zig").MergeEditorSession;
 
@@ -1042,8 +1050,8 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
 
     var needs_render = false;
     var terminal_host = try TerminalHostLoop.init(workbench, out, probe_result.leftover, null);
-    try terminal_host.attachReadiness();
     defer terminal_host.deinit();
+    try terminal_host.attachReadiness();
     terminal_host.setKeyboard(keyboard);
     terminal_host.scheduleFrames(&needs_render);
 
@@ -1061,10 +1069,10 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     workbench.core.provideRestoreState(&restore_timer, saved_layout) catch |err| report(log_service, "workbench restore failed: {s}", .{@errorName(err)});
     // Apply the launch request once, after restoration and before first paint.
     if ((args.zen or args.pager) and !reloading and !workbench.layout.isZenModeActive()) try workbench.layout_api.toggleZenMode();
-    var wait_window: native_window.WaitWindow = undefined;
+    const native = workbench.native_window.?;
     const wait_invocation = if (page) |*value| &value.invocation else invocation;
-    if (wait_invocation) |value| try wait_window.trackClosedWaitFiles(value, allocator, io, &workbench.window_events, &workbench.editor_api, &workbench.working_copy_service, workbench.dialog_api, workbench.host_api);
-    defer if (wait_invocation != null) wait_window.deinit();
+    if (wait_invocation) |value| try native.trackClosedWaitFiles(value, io, &workbench.window_events, &workbench.working_copy_service);
+    defer native.stopTracking();
     if (workbench.activeTab() == null) workbench.focusSidebar();
     infoLog(log_service, "workbench ready: {d} tab(s)", .{workbench.tabCount()});
     try terminal_host.renderFirst();
@@ -1079,15 +1087,15 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     // The native host closes only after the lifecycle reports that every
     // veto and will-shutdown joiner is done, exactly like Electron closes the
     // window after the renderer acknowledges `onWillUnload`.
-    var shutdown_exit = ShutdownExit{};
-    _ = try workbench.core.on_did_shutdown.listen(&shutdown_exit, ShutdownExit.onDidShutdown);
+    const shutdown_exit = &native.shutdown;
     var delivery = InputDelivery{
         .workbench = workbench,
         .merge_session = merge_session,
         .extension_host = &extension_host,
         .vim_runtime = vim_runtime,
         .helix_runtime = helix_runtime,
-        .shutdown = &shutdown_exit,
+        .shutdown = shutdown_exit,
+        .refresh_editor = &terminal_host.refresh_editor,
         .needs_render = &needs_render,
         .failure = &terminal_host.failure,
     };
@@ -1101,44 +1109,8 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     defer workbench.setSuspendHandler(null);
     if (page) |*value| try value.start(.stdin(), &workbench.window_events, &terminal_host.failure);
     defer if (page) |*value| value.stop();
-    defer workbench.window_events.joinHandlers();
-    while (true) {
-        const now_ms = time_compat.milliTimestamp(workbench.async_io);
-        if (try workbench.window_events.dispatchChecked(now_ms)) needs_render = true;
-        if (terminal_host.failure) |err| return err;
-        if (shutdown_exit.requested) return finishWindow(workbench.lifecycle.shutdown_reason, workbench.workspace, workbench.working_copy_backups, workbench.layout, workbench.part, &session_boot.registry.?, next_reload_state, allocator);
-        var timeout = workbench.window_events.nextTimeout(now_ms, 250);
-        timeout = restore_timer.nextTimeout(timeout);
-        const polled = try terminal_host.wait(if (needs_render) 0 else timeout);
-        if (terminal_host.failure) |err| return err;
-        if (shutdown_exit.requested) return finishWindow(workbench.lifecycle.shutdown_reason, workbench.workspace, workbench.working_copy_backups, workbench.layout, workbench.part, &session_boot.registry.?, next_reload_state, allocator);
-        if (polled.redraw) needs_render = true;
-        const ready = polled.input or terminal_host.hasBufferedInput();
-        if (restore_timer.callback != null) try workbench.window_events.dispatchEvent(InputDelivery.restore, .{ &delivery, &restore_timer, !ready and !needs_render });
-        if (try tui.resizedSize()) |new_size| try workbench.window_events.dispatchEvent(TerminalHostLoop.resize, .{ &terminal_host, new_size });
-
-        if (ready) {
-            const batch = try terminal_host.readEvents(polled.input);
-            var events = batch.items;
-            defer events.deinit(allocator);
-            for (events.items) |item| {
-                try delivery.dispatch(item, now_ms);
-                if (terminal_host.failure != null or shutdown_exit.requested) break;
-            }
-            terminal_host.consume(batch.consumed);
-            needs_render = true;
-        }
-        if (terminal_host.failure) |err| return err;
-        if (shutdown_exit.requested) return finishWindow(workbench.lifecycle.shutdown_reason, workbench.workspace, workbench.working_copy_backups, workbench.layout, workbench.part, &session_boot.registry.?, next_reload_state, allocator);
-        if (needs_render) {
-            if (!ready or delivery.refresh_editor) {
-                if (workbench.activeTab()) |current| try current.refresh();
-            }
-            delivery.refresh_editor = false;
-            needs_render = false;
-            try terminal_host.render();
-        }
-    }
+    try terminal_host.run(&restore_timer, &shutdown_exit.requested, &needs_render, &delivery);
+    return finishWindow(workbench.lifecycle.shutdown_reason, workbench.workspace, workbench.working_copy_backups, workbench.layout, workbench.part, &session_boot.registry.?, next_reload_state, allocator);
 }
 
 const InputDelivery = struct {
@@ -1147,23 +1119,17 @@ const InputDelivery = struct {
     extension_host: *?*extensions.Extensions,
     vim_runtime: *VimRuntime,
     helix_runtime: *HelixRuntime,
-    shutdown: *ShutdownExit,
+    shutdown: *native_window.ShutdownExit,
     needs_render: *bool,
-    refresh_editor: bool = false,
+    refresh_editor: *bool,
     failure: *?anyerror,
     click_tracker: ui.ClickTracker = .{},
-
-    fn restore(self: *InputDelivery, timer: *@import("../../base/common/async.zig").WindowTimer, idle: bool) void {
-        timer.dispatch(idle) catch |err| {
-            self.failure.* = err;
-        };
-    }
 
     fn quit(self: *InputDelivery) void {
         self.shutdown.requested = true;
     }
 
-    fn dispatch(self: *InputDelivery, decoded: input.Item, now_ms: i64) !void {
+    pub fn dispatch(self: *InputDelivery, decoded: input.Item, now_ms: i64) !void {
         var item = decoded;
         if (item == .key and item.key.key == .text)
             item.key.key.text = try self.workbench.allocator.dupe(u8, item.key.key.text);
@@ -1215,7 +1181,7 @@ const InputDelivery = struct {
         const workbench = self.workbench;
         var refresh_editor = true;
         defer if (refresh_editor) {
-            self.refresh_editor = true;
+            self.refresh_editor.* = true;
         };
         switch (item.*) {
             .focus => |focused| {

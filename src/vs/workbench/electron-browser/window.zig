@@ -69,3 +69,75 @@ pub const WaitWindow = struct {
         return true;
     }
 };
+
+const instantiation = @import("../../platform/instantiation/common/instantiation.zig");
+const descriptors = @import("../../platform/instantiation/common/descriptors.zig");
+const lifecycle = @import("../services/lifecycle/common/lifecycle.zig");
+const editors_mod = @import("../services/editor/common/editorService.zig");
+const host_mod = @import("../services/host/browser/host.zig");
+
+/// Port of NativeWindow's shutdown and wait-file lifetime. A terminal
+/// acknowledges shutdown by returning from its loop after all joiners finish.
+pub const NativeWindow = struct {
+    allocator: std.mem.Allocator,
+    editors: *const IEditorService,
+    dialogs: dialogs.IDialogService,
+    host: IHostService,
+    shutdown: ShutdownExit = .{},
+    shutdown_listener: Subscription,
+    wait_window: ?WaitWindow = null,
+
+    pub const descriptor = descriptors.SyncDescriptor(NativeWindow){
+        .create = create,
+        .dispose = dispose,
+        .dependencies = &.{
+            descriptors.dependency(editors_mod.editor_service_id),
+            descriptors.dependency(dialogs.dialog_service_id),
+            descriptors.dependency(host_mod.host_service_id),
+            descriptors.dependency(lifecycle.lifecycle_service_id),
+        },
+    };
+
+    fn create(allocator: std.mem.Allocator, accessor: instantiation.ServicesAccessor) !*NativeWindow {
+        const self = try allocator.create(NativeWindow);
+        errdefer allocator.destroy(self);
+        self.* = .{
+            .allocator = allocator,
+            .editors = try accessor.get(editors_mod.editor_service_id),
+            .dialogs = (try accessor.get(dialogs.dialog_service_id)).*,
+            .host = (try accessor.get(host_mod.host_service_id)).*,
+            .shutdown_listener = try (try accessor.get(lifecycle.lifecycle_service_id)).on_did_shutdown.listenDisposable(&self.shutdown, ShutdownExit.onDidShutdown),
+        };
+        return self;
+    }
+
+    pub fn trackClosedWaitFiles(self: *NativeWindow, invocation: *EditorInvocation, io: std.Io, queue: *dispatch.Queue, copies: *WorkingCopyService) !void {
+        if (self.wait_window != null) return error.AlreadyTrackingWaitFiles;
+        self.wait_window = @as(WaitWindow, undefined);
+        errdefer self.wait_window = null;
+        try self.wait_window.?.trackClosedWaitFiles(invocation, self.allocator, io, queue, self.editors, copies, self.dialogs, self.host);
+    }
+
+    pub fn stopTracking(self: *NativeWindow) void {
+        if (self.wait_window) |*wait| wait.deinit();
+        self.wait_window = null;
+    }
+
+    fn dispose(_: std.mem.Allocator, self: *NativeWindow) void {
+        self.deinit();
+    }
+
+    pub fn deinit(self: *NativeWindow) void {
+        self.stopTracking();
+        self.shutdown_listener.dispose();
+        self.allocator.destroy(self);
+    }
+};
+
+pub const ShutdownExit = struct {
+    requested: bool = false,
+
+    pub fn onDidShutdown(_: void, self: *ShutdownExit) !void {
+        self.requested = true;
+    }
+};

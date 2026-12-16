@@ -83,3 +83,24 @@ pub const RestoredEditorPanes = struct {
         } else try self.history.add(tab.editor.path);
     }
 };
+
+pub const restoration_id = @import("../../../../platform/instantiation/common/instantiation.zig").ServiceIdentifier(Restoration, "editorRestoration");
+
+/// The session owns serialized data until startup returns. Consume it once,
+/// after the editor factory registry has started and the parts are mounted.
+pub const Restoration = struct {
+    data: ?groups.SerializedEditorPart,
+    panes: RestoredEditorPanes,
+    configuration: @import("../../../../platform/configuration/common/configuration.zig").IConfigurationService,
+
+    pub fn restore(self: *Restoration, part: anytype, factories: *@import("../../../common/editor/editorFactory.zig").EditorFactoryRegistry) !void {
+        const data = self.data orelse return error.MissingEditorState;
+        self.data = null;
+        try part.service.restoreSerializedEditors(data, factories);
+        var panes = self.panes;
+        panes.editor_view_states = data.editor_view_states;
+        panes.diff_options = @import("textDiffEditor.zig").computeConfiguration(self.configuration);
+        panes.share_view_state = self.configuration.getBool("workbench.editor.sharedViewState", false);
+        try part.restoreEditors(panes);
+    }
+};

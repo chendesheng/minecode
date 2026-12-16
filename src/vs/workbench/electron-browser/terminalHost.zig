@@ -39,6 +39,7 @@ pub const TerminalHostLoop = struct {
     workbench: *Workbench,
     output: *std.Io.Writer,
     failure: ?anyerror = null,
+    refresh_editor: bool = false,
     pub fn init(workbench: *Workbench, output: *std.Io.Writer, border_probe_bytes: ?[]const u8, image_probe_bytes: ?[]const u8) !TerminalHostLoop {
         var loop = try ui.HostLoop.init(workbench.allocator, border_probe_bytes);
         errdefer loop.deinit();
@@ -75,6 +76,59 @@ pub const TerminalHostLoop = struct {
         self.workbench.window_events.setWake(null);
         self.workbench.ui_window.setPresentationScheduler(null);
         self.loop.deinit();
+    }
+
+    const WindowTimer = @import("../../base/common/async.zig").WindowTimer;
+
+    fn restore(self: *TerminalHostLoop, timer: *WindowTimer, idle: bool) void {
+        timer.dispatch(idle) catch |err| {
+            self.failure = err;
+        };
+    }
+
+    /// Wait on the native handles until the lifecycle has finished shutdown.
+    /// The receiver only needs dispatch(item, now_ms). Drain its handlers
+    /// before returning so no task can outlive the desktop launch state.
+    pub fn run(self: *TerminalHostLoop, restore_timer: *WindowTimer, shutdown: *const bool, needs_render: *bool, receiver: anytype) !void {
+        const workbench = self.workbench;
+        defer workbench.window_events.joinHandlers();
+        while (true) {
+            const now_ms = time_compat.milliTimestamp(workbench.async_io);
+            if (try workbench.window_events.dispatchChecked(now_ms)) needs_render.* = true;
+            if (self.failure) |err| return err;
+            if (shutdown.*) return;
+            var timeout = workbench.window_events.nextTimeout(now_ms, 250);
+            timeout = restore_timer.nextTimeout(timeout);
+            const polled = try self.wait(if (needs_render.*) 0 else timeout);
+            if (self.failure) |err| return err;
+            if (shutdown.*) return;
+            if (polled.redraw) needs_render.* = true;
+            const ready = polled.input or self.hasBufferedInput();
+            if (restore_timer.callback != null) try workbench.window_events.dispatchEvent(restore, .{ self, restore_timer, !ready and !needs_render.* });
+            if (try tui.resizedSize()) |new_size| try workbench.window_events.dispatchEvent(TerminalHostLoop.resize, .{ self, new_size });
+
+            if (ready) {
+                const batch = try self.readEvents(polled.input);
+                var events = batch.items;
+                defer events.deinit(workbench.allocator);
+                for (events.items) |item| {
+                    try receiver.dispatch(item, now_ms);
+                    if (self.failure != null or shutdown.*) break;
+                }
+                self.consume(batch.consumed);
+                needs_render.* = true;
+            }
+            if (self.failure) |err| return err;
+            if (shutdown.*) return;
+            if (needs_render.*) {
+                if (!ready or self.refresh_editor) {
+                    if (workbench.activeTab()) |current| try current.refresh();
+                }
+                self.refresh_editor = false;
+                needs_render.* = false;
+                try self.render();
+            }
+        }
     }
 
     pub fn hasBufferedInput(self: *const TerminalHostLoop) bool {

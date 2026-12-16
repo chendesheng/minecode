@@ -21,6 +21,25 @@ const configuration_mod = @import("../../../services/configuration/browser/confi
 const keys = @import("../../../../base/common/keyCodes.zig");
 const bindings = @import("../../../../platform/keybinding/common/keybindingsRegistry.zig");
 
+pub const factory_id = instantiation.ServiceIdentifier(Factory, "notificationsControllerFactory");
+
+/// Terminal presentation dependencies live for the lifetime of the window.
+/// Read the active configuration at controller creation, after service startup.
+pub const Factory = struct {
+    service: *Service,
+    statusbar: *Statusbar,
+    window: *Queue,
+    configuration: *const ?*configuration_mod.ConfigurationService,
+    host: NotificationsController.Host,
+
+    pub fn create(self: Factory, allocator: std.mem.Allocator, context_keys: contextkey.IContextKeyService) !*NotificationsController {
+        const controller = try NotificationsController.create(allocator, self.service, self.statusbar, self.window, context_keys, self.host);
+        errdefer controller.deinit();
+        try controller.attachConfiguration(self.configuration.*);
+        return controller;
+    }
+};
+
 pub const controller_id = instantiation.ServiceIdentifier(NotificationsController, "notificationsController");
 const center_context: contextkey.Expr = .{ .Defined = "notificationCenterVisible" };
 const toast_context: contextkey.Expr = .{ .Defined = "notificationToastsVisible" };

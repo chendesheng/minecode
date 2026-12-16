@@ -28,7 +28,15 @@ const host_service = @import("../services/host/browser/host.zig");
 const storage_service = @import("../../platform/storage/common/storage.zig");
 const dialogs = @import("../../platform/dialogs/common/dialogs.zig");
 const SignalSubscription = @import("../../base/common/event.zig").SignalSubscription;
-const Host = @import("workbenchHost.zig").IWorkbenchHost;
+const ServiceIdentifier = @import("../../platform/instantiation/common/instantiation.zig").ServiceIdentifier;
+const EditorFactoryRegistry = @import("../common/editor/editorFactory.zig").EditorFactoryRegistry;
+const restoration = @import("parts/editor/editorRestoration.zig");
+
+// The upstream registries are process globals. Each terminal window gets
+// independent registries so reload and test windows can coexist.
+pub const contributions_id = ServiceIdentifier(@import("../common/contributions.zig").WorkbenchContributions, "workbenchContributions");
+pub const editor_factories_id = ServiceIdentifier(EditorFactoryRegistry, "editorFactoryRegistry");
+pub const commands_id = ServiceIdentifier(@import("commands.zig").CommandRegistry, "workbenchCommands");
 
 pub const IWorkbenchOptions = struct {
     /// Class IDs in the terminal document stylesheet.
@@ -56,7 +64,7 @@ pub const Workbench = struct {
     instantiation: InstantiationService = undefined,
     instantiation_ready: bool = false,
     disposed: bool = false,
-    host: Host = undefined,
+    factories: ?*EditorFactoryRegistry = null,
     layout_api: layout_service.IWorkbenchLayoutService = undefined,
     lifecycle_api: lifecycle_mod.ILifecycleService = undefined,
     context_keys: IContextKeyService = undefined,
@@ -83,41 +91,32 @@ pub const Workbench = struct {
         };
     }
 
-    pub fn startup(self: *Workbench, services: *ServiceCollection, host: Host) !*InstantiationService {
+    pub fn startup(self: *Workbench, services: *ServiceCollection) !*InstantiationService {
         const window = self.startup_window orelse return error.WorkbenchAlreadyStarted;
         self.startup_window = null;
-        self.host = host;
         try self.initServices(services);
         try self.instantiation.invokeFunction(startWorkbench, .{ self, window.parent, window.options, window.has_previous_state });
         return &self.instantiation;
     }
 
     fn startWorkbench(accessor: ServicesAccessor, self: *Workbench, parent: *ui.Node, options: IWorkbenchOptions, has_previous_state: bool) !void {
-        const host = self.host;
-        // Layout
-        try self.layout.initLayout(host.part, try accessor.get(@import("../services/workspaces/common/workspaceContextService.zig").workspace_context_service_id));
-        // Registries
-        try host.register_commands(host.context);
-        try host.register_menus(host.context, &host.commands.menus);
-        try host.contributions.start(accessor);
-        try (host.editor_factory_registry orelse &self.editor_factory_registry).start(accessor);
-        // Context Keys
-        self.context_keys = try host.context_keys(host.context);
-        // Listeners, Parts and Notifications
+        const geometry = self.layout.terminal_geometry orelse return error.MissingWorkbenchGeometry;
+        try self.layout.initLayout(geometry.part, try accessor.get(@import("../services/workspaces/common/workspaceContextService.zig").workspace_context_service_id));
+        try (try accessor.get(contributions_id)).start(accessor);
+        self.factories = try accessor.get(editor_factories_id);
+        try self.factories.?.start(accessor);
+        self.context_keys = (try accessor.get(@import("../../platform/contextkey/common/contextkey.zig").context_key_service_id)).*;
         try self.registerListeners(accessor);
-        try self.renderWorkbench(parent, options);
-        // Workbench Layout
+        try self.renderWorkbench(accessor, parent, options);
         try self.layout.createWorkbenchLayout();
-        host.layout(host.context);
-        // Restore
-        try self.restore(has_previous_state);
+        self.layout.layoutTerminal(geometry);
+        try self.restore(accessor, has_previous_state);
     }
 
     fn initServices(self: *Workbench, services: *ServiceCollection) !void {
         self.layout_api = self.layout.interface();
         _ = try services.set(layout_service.layout_service_id, &self.layout_api);
-        try self.host.register_services(self.host.context);
-        try self.instantiation.init(self.allocator, services);
+        try self.instantiation.initWithOptions(self.allocator, services, .{ .strict = true });
         self.instantiation_ready = true;
         self.lifecycle_api = try self.instantiation.invokeFunction(setServicesReady, .{});
     }
@@ -137,7 +136,6 @@ pub const Workbench = struct {
         const dialog = try accessor.get(dialogs.dialog_service_id);
         self.listeners[3] = try dialog.on_will_show_dialog.listenDisposable(self, onWillShowDialog);
         self.listeners[4] = try dialog.on_did_show_dialog.listenDisposable(self, onDidShowDialog);
-        try self.host.register_listeners(self.host.context);
     }
 
     fn onWillShutdown(event: lifecycle_mod.WillShutdownEvent, self: *Workbench) !void {
@@ -166,7 +164,7 @@ pub const Workbench = struct {
         if (self.layout.main_container) |main| main.removeClass(workbench_css.workbench.Class.modal_dialog_visible);
     }
 
-    fn renderWorkbench(self: *Workbench, parent: *ui.Node, options: IWorkbenchOptions) !void {
+    fn renderWorkbench(self: *Workbench, accessor: ServicesAccessor, parent: *ui.Node, options: IWorkbenchOptions) !void {
         const doc = parent.ownerDocument();
         try editor_css.register(doc);
         try workbench_css.register(doc);
@@ -194,7 +192,7 @@ pub const Workbench = struct {
             const part = try self.layout.getPart(description[0]);
             try part.create(container);
         }
-        try self.createNotificationsHandlers();
+        try self.createNotificationsHandlers(accessor);
         _ = try parent.appendChild(main);
     }
 
@@ -209,31 +207,31 @@ pub const Workbench = struct {
         return element;
     }
 
-    fn createNotificationsHandlers(self: *Workbench) !void {
-        const host = self.host;
-        const controller = try Notifications.NotificationsController.create(self.allocator, host.notification_service, host.statusbar, host.window, self.context_keys, host.notification_host);
+    fn createNotificationsHandlers(self: *Workbench, accessor: ServicesAccessor) !void {
+        const controller = try (try accessor.get(Notifications.factory_id)).create(self.allocator, self.context_keys);
         errdefer controller.deinit();
         if (self.layout.main_container) |main| controller.attachWindow(ui.Window.windowOf(main.ownerDocument()), main);
-        try controller.attachConfiguration(host.configuration.*);
         try controller.attachHostService(self.host_service_api);
         _ = try self.instantiation.services.set(Notifications.controller_id, controller);
-        try Notifications.registerNotificationCommands(host.commands, &self.instantiation);
+        try Notifications.registerNotificationCommands(try accessor.get(commands_id), &self.instantiation);
         self.notification_controller = controller;
     }
 
-    fn restore(self: *Workbench, has_previous_state: bool) !void {
+    fn restore(self: *Workbench, accessor: ServicesAccessor, has_previous_state: bool) !void {
         self.listeners[5] = try self.lifecycle_api.on_will_shutdown.listenDisposable(self, stopRestoration);
+        const geometry = self.layout.terminal_geometry.?;
         if (has_previous_state) {
-            try self.host.restore_editors(self.host.context);
-            self.host.layout(self.host.context);
-        } else try self.host.part.when_restored.open(self.allocator);
+            const state = try accessor.get(restoration.restoration_id);
+            try state.restore(geometry.part, self.factories.?);
+            self.layout.layoutTerminal(geometry);
+        } else try geometry.part.when_restored.open(self.allocator);
         // Native storage/profile initialization completes asynchronously
         // after startup. Await that input before restoring layout parts.
         try self.restore_state_ready.wait(self.allocator, .{ .context = self, .run = onRestoreStateReady });
     }
 
     pub fn provideRestoreState(self: *Workbench, timer: *WindowTimer, saved: ?Layout.WorkspaceState) !void {
-        if (self.startup_window != null or self.restore_state_ready.is_open or self.host.lifecycle.will_shutdown) return error.WorkbenchAlreadyRestoring;
+        if (self.startup_window != null or self.restore_state_ready.is_open or !self.instantiation_ready or self.lifecycle_api.willShutdown()) return error.WorkbenchAlreadyRestoring;
         self.restore_timer = timer;
         self.saved_layout = saved;
         try self.restore_state_ready.open(self.allocator);
@@ -241,7 +239,7 @@ pub const Workbench = struct {
 
     fn onRestoreStateReady(context: *anyopaque) !void {
         const self: *Workbench = @ptrCast(@alignCast(context));
-        const restoring = self.layout.restoreParts(self.saved_layout, &self.host.part.when_restored);
+        const restoring = self.layout.restoreParts(self.saved_layout, self.layout.editor_listeners.?.restored);
         try self.layout.when_ready.wait(self.allocator, .{ .context = self, .run = onLayoutReady });
         restoring catch |err| std.log.scoped(.workbench).err("restore failed: {s}", .{@errorName(err)});
     }
@@ -302,7 +300,7 @@ pub const Workbench = struct {
     pub fn disposeInstantiation(self: *Workbench) void {
         if (!self.instantiation_ready) return;
         self.instantiation_ready = false;
-        (self.host.editor_factory_registry orelse &self.editor_factory_registry).stop(&self.instantiation);
+        if (self.factories) |factories| factories.stop(&self.instantiation);
         self.instantiation.deinit();
     }
 

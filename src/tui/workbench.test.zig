@@ -14859,8 +14859,11 @@ test "workbench mounts and disposes only its subtree in the terminal window" {
         defer wb.deinit();
         try std.testing.expect(wb.layout.main_container == null);
         try std.testing.expect(sibling.nextSibling() == null);
+        try std.testing.expect(wb.native_window == null);
         const instantiation = try wb.startup();
         try std.testing.expectEqual(wb.instantiation, instantiation);
+        try std.testing.expect(wb.native_window != null);
+        try std.testing.expect(instantiation.strict);
         try std.testing.expectError(error.WorkbenchAlreadyStarted, wb.startup());
         try std.testing.expectEqual(&supplied_models, try wb.instantiation.invokeFunction(models.getOutlineModelService, .{}));
         const main = wb.layout.main_container.?;
@@ -14904,6 +14907,7 @@ test "workbench starts contribution and editor factory registries before context
             const layout = try accessor.get(@import("../vs/workbench/services/layout/browser/layoutService.zig").layout_service_id);
             try std.testing.expect(layout.getContainer(.editor) == null);
             try std.testing.expect(self.window.context_keys == null);
+            try std.testing.expect(self.window.native_window == null);
             self.stage = 2;
             return self.serializer.interface();
         }

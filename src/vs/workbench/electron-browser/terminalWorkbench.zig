@@ -2,7 +2,7 @@
 //! Workbench in src/vs/workbench/browser/workbench.zig owns layout, startup,
 //! notifications and lifecycle. This window owns native service instances
 //! and host wiring; remaining feature commands are audited in
-//! docs/workbench-audit.md. Terminal input/rendering live in workbench.zig.
+//! docs/workbench-audit.md. Terminal readiness lives in terminalHost.zig.
 //!
 //! Every group gets a tab row and an editor pane, groups are arranged in an
 //! oriented split tree under the window document. The UI library owns
@@ -269,6 +269,10 @@ const ViewRegistration = @import("../services/views/browser/viewsService.zig").V
 pub const TerminalWorkbench = struct {
     core: desktop_main.PortableWorkbench,
     previous_state: ?PreviousState,
+    native_window: ?*@import("window.zig").NativeWindow,
+    notification_factory: @import("../browser/parts/notifications/notificationsCommands.zig").Factory,
+    restoration: @import("../browser/parts/editor/editorRestoration.zig").Restoration,
+    context_binding: ContextBinding,
     lists: @import("../../platform/list/browser/listService.zig").ListService,
     list_api: @import("../../platform/list/browser/listService.zig").IListService,
     list_search_api: list_service.IListSearchService,
@@ -576,6 +580,7 @@ pub const TerminalWorkbench = struct {
             .keybindings_paths = undefined,
         };
         self.previous_state = state;
+        self.native_window = null;
         self.working_copy_backups = options.working_copy_backups;
         const previous_editor_state = if (state) |previous| previous.data else null;
         self.references_view_registered = false;
@@ -1443,66 +1448,50 @@ pub const TerminalWorkbench = struct {
     }
 
     pub fn startup(self: *TerminalWorkbench) !*InstantiationService {
-        return self.core.startup(&self.services, .{
-            .context = self,
-            .part = self.part,
-            .commands = &self.commands,
-            .contributions = &self.contributions,
-            .editor_factory_registry = if (self.previous_state) |previous| previous.registry else null,
-            .lifecycle = &self.lifecycle,
-            .notification_service = self.notification_service,
+        return desktop_main.DesktopMain.startup(self);
+    }
+
+    /// Creating the scoped context also binds its consumers. The backing
+    /// storage belongs to the window, including on partial startup failure.
+    const ContextBinding = struct {
+        window: *TerminalWorkbench,
+        const id = @import("../../platform/instantiation/common/instantiation.zig").ServiceIdentifier(ContextBinding, "desktopContextBinding");
+
+        fn create(_: Allocator, accessor: @import("../../platform/instantiation/common/instantiation.zig").ServicesAccessor) !*context_key_mod.IContextKeyService {
+            const self = (try accessor.get(id)).window;
+            if (self.user_settings_paths.len > 0) try self.ensureConfiguration();
+            self.core.context_keys = (try self.ensureContextKeys()).interface();
+            try self.registerNativeListeners();
+            self.part.handleChangedPartOptions(self.configuration, null);
+            return &self.core.context_keys;
+        }
+
+        fn release(_: Allocator, _: *context_key_mod.IContextKeyService) void {}
+    };
+
+    pub fn registerNativeServices(self: *TerminalWorkbench) !void {
+        const notifications = @import("../browser/parts/notifications/notificationsCommands.zig");
+        self.notification_factory = .{
+            .service = self.notification_service,
             .statusbar = &self.statusbar,
             .window = &self.window_events,
             .configuration = &self.configuration,
-            .notification_host = .{
+            .host = .{
                 .context = self,
                 .request_frame = notificationFrame,
                 .open_link = notificationOpenLink,
                 .focus_editor = notificationFocusEditor,
             },
-            .register_services = struct {
-                fn run(context: *anyopaque) !void {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    try host.registerNativeServices();
-                }
-            }.run,
-            .register_commands = struct {
-                fn run(context: *anyopaque) !void {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    try host.registerActions();
-                }
-            }.run,
-            .register_menus = struct {
-                fn run(_: *anyopaque, menus: *@import("../../platform/actions/common/actions.zig").MenuRegistry) !void {
-                    try @import("../workbench.common.main.zig").registerMenus(menus);
-                }
-            }.run,
-            .context_keys = struct {
-                fn run(context: *anyopaque) !@import("../../platform/contextkey/common/contextkey.zig").IContextKeyService {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    if (host.user_settings_paths.len > 0) try host.ensureConfiguration();
-                    return (try host.ensureContextKeys()).interface();
-                }
-            }.run,
-            .register_listeners = struct {
-                fn run(context: *anyopaque) !void {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    try host.registerNativeListeners();
-                }
-            }.run,
-            .restore_editors = struct {
-                fn run(context: *anyopaque) !void {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    try host.restoreEditors();
-                }
-            }.run,
-            .layout = struct {
-                fn run(context: *anyopaque) void {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    host.layoutAll();
-                }
-            }.run,
-        });
+        };
+        _ = try self.services.set(notifications.factory_id, &self.notification_factory);
+        self.context_binding = .{ .window = self };
+        _ = try self.services.set(ContextBinding.id, &self.context_binding);
+        _ = try self.services.setFactory(context_key_mod.context_key_service_id, ContextBinding.create, ContextBinding.release);
+        try self.registerPartServices();
+        if (self.previous_state) |previous| if (previous.data) |data| {
+            self.restoration = .{ .data = data, .configuration = self.configuration_api, .panes = self.restorationPanes() };
+            _ = try self.services.set(@import("../browser/parts/editor/editorRestoration.zig").restoration_id, &self.restoration);
+        };
     }
 
     fn notificationFrame(context: *anyopaque) void {
@@ -1579,7 +1568,7 @@ pub const TerminalWorkbench = struct {
         if (self.editor_status) |status| try status.bindActiveEditor(editor_service);
     }
 
-    fn registerNativeServices(self: *TerminalWorkbench) !void {
+    fn registerPartServices(self: *TerminalWorkbench) !void {
         self.editor_pane_api = self.editor_panes.pane_service.interface();
         _ = try self.services.set(@import("../services/editor/common/editorPaneService.zig").editor_pane_service_id, &self.editor_pane_api);
         _ = try self.services.set(workspace_context.workspace_context_service_id, self.workspace);
@@ -1696,7 +1685,6 @@ pub const TerminalWorkbench = struct {
         self.inlay_menu = .{ .context = self, .show = inlayHintMenu };
         _ = try self.services.set(@import("../../platform/opener/common/opener.zig").opener_service_id, &self.opener_api);
         _ = try self.services.set(@import("../../platform/actions/common/menuService.zig").menu_service_id, &self.menu_service);
-        _ = try self.services.set(context_key_mod.context_key_service_id, &self.core.context_keys);
         _ = try self.services.set(@import("../../platform/keybinding/common/keybinding.zig").command_labels_id, &self.keybinding_labels);
         _ = try self.services.set(@import("../../editor/contrib/inlayHints/browser/inlayHintsController.zig").label_menu_id, &self.inlay_menu);
         self.provider_command_api = self.commands.commandHost();
@@ -1773,13 +1761,8 @@ pub const TerminalWorkbench = struct {
         _ = try self.services.set(@import("../../platform/notification/common/notification.zig").notification_service_id, &self.notification_api);
     }
 
-    fn restoreEditors(self: *TerminalWorkbench) !void {
-        const states: []const editor_groups.SerializedEditorViewState = if (self.previous_state) |previous| if (previous.data) |data| blk: {
-            try self.service.restoreSerializedEditors(data, previous.registry);
-            break :blk data.editor_view_states;
-        } else &.{} else &.{};
-        self.previous_state = null;
-        const panes = @import("../browser/parts/editor/editorRestoration.zig").RestoredEditorPanes{
+    fn restorationPanes(self: *TerminalWorkbench) @import("../browser/parts/editor/editorRestoration.zig").RestoredEditorPanes {
+        return .{
             .window = &self.window_events,
             .view_factory = self.view_factory,
             .io = self.io,
@@ -1788,9 +1771,6 @@ pub const TerminalWorkbench = struct {
             .images = &self.images,
             .history = self.history.interface(),
             .working_copies = &self.working_copy_service,
-            .diff_options = @import("../browser/parts/editor/textDiffEditor.zig").computeConfiguration(self.configuration_api),
-            .editor_view_states = states,
-            .share_view_state = self.configuration_api.getBool("workbench.editor.sharedViewState", false),
             .registry = &self.editor_panes,
             .on_restore = .{ .context = &self.editor_opening, .run = struct {
                 fn configure(context: *anyopaque, tab: *Tab) !void {
@@ -1799,7 +1779,6 @@ pub const TerminalWorkbench = struct {
                 }
             }.configure },
         };
-        try self.part.restoreEditors(panes);
     }
 
     pub fn createFileSerializer(self: *TerminalWorkbench) FileEditorSerializer {
@@ -2321,7 +2300,7 @@ pub const TerminalWorkbench = struct {
         };
     }
 
-    fn registerActions(self: *TerminalWorkbench) !void {
+    pub fn registerActions(self: *TerminalWorkbench) !void {
         const main = @import("../workbench.common.main.zig");
         self.themes_actions.setup(
             self.allocator,
@@ -2365,6 +2344,7 @@ pub const TerminalWorkbench = struct {
         try main.registerPortActions(&self.commands, self.instantiation, &self.tunnel_view.?);
         try self.references_view.init(&self.builtin_host.context, self.quick_access.inputService());
         self.references_view_registered = true;
+        _ = try self.services.set(@TypeOf(self.symbol_navigation).service_id, &self.symbol_navigation);
         try main.registerEditorNavigationActions(&self.commands, self.instantiation, &self.symbol_navigation, &self.symbol_quick_access, &self.link_opener);
         // The portable clipboard contribution owns the palette entries. Keep
         // those registrations, but route their command handlers through the
@@ -2496,6 +2476,8 @@ pub const TerminalWorkbench = struct {
         if (self.focus_hints) |*controller| controller.deinit();
         self.focus_hints = null;
         self.window_events.joinHandlers();
+        if (self.native_window) |native| native.deinit();
+        self.native_window = null;
         // Closing a tab menu restores group focus, including breadcrumbs.
         // Dismiss it and open pickers before disposing their focus targets.
         self.context_menu_service.hideContextMenu();
