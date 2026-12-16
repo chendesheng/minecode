@@ -1136,13 +1136,9 @@ const InputDelivery = struct {
                         return;
                     }
                 }
-                // An empty editor group has no text control. Use the
-                // document's default Tab action and bubbling shortcuts.
-                if (workbench.focus == .editor and workbench.activeTab() == null) {
-                    if (event.document == null) workbench.ui_window.document().dispatchEvent(event);
-                    return;
-                }
-                if (try terminal_workbench.handleGlobalKey(workbench, event)) return;
+                // A key that bubbled through the document has already run
+                // the window resolver, including in empty groups.
+                if (event.document == null and try terminal_workbench.handleGlobalKey(workbench, event)) return;
 
                 const current = workbench.activeTab() orelse return;
                 if (try current.dispatchPaneKey(event)) return;

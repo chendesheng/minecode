@@ -4922,8 +4922,7 @@ pub const TerminalWorkbench = struct {
             if (self.sidebar_part.pane.activeContainer()) |body| if (body.contains(target)) return false;
             if (self.activeTab()) |tab| if (tab.hasNativeKeyFocus(target)) return false;
         }
-        doc.dispatchEvent(event);
-        if (event.default_prevented or event.propagation_stopped or in_overlay) return true;
+        if (ui.event.dispatchEventInFocusScope(doc, event, null) or in_overlay) return true;
         if (!status_focused and !bar_focused) return false;
         // Leave unbound text in this focus scope. Replaying it through the
         // global resolver or editor would deliver the same sample twice.

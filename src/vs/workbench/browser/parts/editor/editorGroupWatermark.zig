@@ -232,7 +232,13 @@ fn Handlers(comptime execute: fn (*anyopaque, []const u8) void) type {
             switch (event.key) {
                 .up => _ = row.prev.?.focus(),
                 .down => _ = (row.next orelse row.parent.?.firstChild().?).focus(),
-                .escape => row.blur(),
+                .escape => {
+                    // Exit the terminal shortcut toolbar into the empty group.
+                    var parent = row.parent;
+                    while (parent) |node| : (parent = node.parent) {
+                        if (node.isFocusable() and node.focus()) break;
+                    } else row.blur();
+                },
                 .enter => execute(context.?, row.getAttribute("data-command").?),
                 .char => |ch| {
                     if (ch != ' ') return;

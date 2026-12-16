@@ -296,7 +296,11 @@ test "Workbench: empty editor renders the watermark and runs its shortcuts" {
     try std.testing.expect(commands < terminal and terminal < search);
     try std.testing.expect(std.mem.indexOf(u8, initial, "Ctrl+Shift+P") != null);
 
-    const watermark = &workbench.activePane().?.watermark.?;
+    const pane = workbench.activePane().?;
+    const group = pane.dom.?.group;
+    try std.testing.expect(group.isFocusableFlag());
+    try std.testing.expectEqualStrings("Editor Group 1 (empty)", group.getAttribute("aria-label").?);
+    const watermark = &pane.watermark.?;
     const commands_row = watermark.shortcuts.?.firstChild().?;
     const terminal_row = commands_row.next.?;
     const search_row = terminal_row.next.?;
@@ -305,8 +309,15 @@ test "Workbench: empty editor renders the watermark and runs its shortcuts" {
     try std.testing.expectEqual(label_x, search_row.firstChild().?.next.?.boundingRect().floatX());
     const doc = workbench.ui_window.document();
     var tab_key = ui.KeyEvent{ .key = .tab };
-    doc.dispatchEvent(&tab_key);
+    try std.testing.expectEqual(group, doc.focusedElement() orelse return error.ExpectedEmptyGroupFocus);
+    try std.testing.expect(workbench.dispatchFocusedDomKey(&tab_key));
+    try std.testing.expectEqual(group, tab_key.target.?);
     try std.testing.expectEqual(commands_row, watermark.root.ownerDocument().focusedElement().?);
+    var leave = ui.KeyEvent{ .key = .escape };
+    try std.testing.expect(workbench.dispatchFocusedDomKey(&leave));
+    try std.testing.expectEqual(group, doc.focusedElement().?);
+    tab_key = .{ .key = .tab };
+    try std.testing.expect(workbench.dispatchFocusedDomKey(&tab_key));
     var down_key = ui.KeyEvent{ .key = .down };
     doc.dispatchEvent(&down_key);
     try std.testing.expect(down_key.default_prevented);
@@ -334,6 +345,8 @@ test "Workbench: empty editor renders the watermark and runs its shortcuts" {
 
     try workbench.openPath(path);
     try renderFrame(workbench, &out.writer);
+    try std.testing.expect(!group.isFocusableFlag());
+    try std.testing.expect(group.getAttribute("aria-label") == null);
     try std.testing.expectEqual(ui.style.Display.none, watermark.root.declaredDisplay());
     try std.testing.expect(workbench.activeTab() != null);
     _ = try workbench.closeActive();
@@ -1732,10 +1745,12 @@ test "Workbench: editor group indices follow grid order and notify only on chang
     const subscription = try first.group.model.on_did_model_change.listen(&count, Observer.changed);
     defer first.group.model.on_did_model_change.unlisten(subscription);
     const second = try wb.part.addGroupInactive(first, .LEFT);
+    try std.testing.expectEqualStrings("Editor Group 2 (empty)", first.dom.?.group.getAttribute("aria-label").?);
     try std.testing.expectEqual(0, second.group_index);
     try std.testing.expectEqual(1, first.group_index);
     try std.testing.expectEqual(1, count);
     try wb.part.moveGroupView(second, first, .horizontal, false);
+    try std.testing.expectEqualStrings("Editor Group 1 (empty)", first.dom.?.group.getAttribute("aria-label").?);
     try std.testing.expectEqual(1, second.group_index);
     try std.testing.expectEqual(0, first.group_index);
     try std.testing.expectEqual(2, count);

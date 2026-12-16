@@ -16,10 +16,9 @@
 //   layoutCells(self: *Tab, width: usize, height: usize) void
 //   focusEditor(self: *Tab) void
 //
-// Upstream forwards `EditorPane.onDidFocus` through `EditorPanes` into
-// `EditorGroupView.onDidFocus`; the terminal view has no DOM focus tracker, so
-// `focus()` emits the group focus event directly after focusing the active
-// pane. The part consumes that event the same way upstream does.
+// The mounted group tracks focus entering an empty container. Native
+// panes still report focus through the explicit EditorGroupView.focus call.
+// Window keydown and Tab traversal use the focused DOM element.
 //
 // Tab rendering and input handling live in `editorPane.zig`, and the
 // tab-strip layout/paint in `multiEditorTabsControl.zig`; this file only
@@ -191,7 +190,7 @@ pub fn EditorGroupView(comptime View: type) type {
 
         fn onDidModelChange(event: @import("../../../common/editor/editorGroupModel.zig").GroupModelChangeEvent, self: *Self) !void {
             switch (event) {
-                .EDITOR_OPEN, .EDITOR_CLOSE => try self.updateContainer(),
+                .EDITOR_OPEN, .EDITOR_CLOSE, .GROUP_INDEX => try self.updateContainer(),
                 .EDITOR_DIRTY => |change| try self.onDidChangeEditorDirty(change.editor),
                 else => {},
             }
@@ -226,7 +225,7 @@ pub fn EditorGroupView(comptime View: type) type {
         pub fn createContainer(self: *Self, grid: *ui.Node) !void {
             if (self.dom != null) return;
             self.dom = try GroupDom.create(grid);
-            try self.dom.?.group.addEventListener(.{ .context = self, .capture = true, .mouse_down = onContainerMouseDown });
+            try self.dom.?.group.addEventListener(.{ .context = self, .capture = true, .mouse_down = onContainerMouseDown, .focus_in = onContainerFocus });
             if (comptime @hasDecl(@typeInfo(View).pointer.child, "hideEditorHovers")) {
                 try self.dom.?.editor_container.addEventListener(.{ .context = self, .mouse_leave = onPaneLeave });
             }
@@ -239,11 +238,29 @@ pub fn EditorGroupView(comptime View: type) type {
             if (tab.isMultiDiff()) tab.hideEditorHovers();
         }
 
-        // Empty groups and mounted editor controls receive their press in
-        // the window document. Title actions and crumbs manage their own focus.
+        // Track entry into the empty group, including by Tab. Moving between
+        // watermark rows is internal and does not reactivate the group.
+        fn onContainerFocus(context: ?*anyopaque, event: *ui.event.FocusEvent) void {
+            const self: *Self = @ptrCast(@alignCast(context.?));
+            if (self.group.model.count() != 0 or self.dom.?.group.contains(event.related_target)) return;
+            self.on_did_focus.fire(self) catch {};
+        }
+
+        pub fn setEmptyGroupFocus(self: *Self, focused: bool) void {
+            const dom = self.dom orelse return;
+            const doc = dom.group.ownerDocument();
+            if (!focused) {
+                if (doc.focusedElement() == dom.group) dom.group.blur();
+            } else if (self.group.model.count() == 0 and doc.focusedElement() == null) {
+                _ = dom.group.focus();
+            }
+        }
+
+        // Title actions and crumbs manage their own focus. Empty containers
+        // take focus through the document's mouse default action.
         fn onContainerMouseDown(context: ?*anyopaque, event: *ui.MouseEvent) void {
             const self: *Self = @ptrCast(@alignCast(context.?));
-            const tab = self.activeTab() orelse return self.focus();
+            const tab = self.activeTab() orelse return;
             if (comptime @hasDecl(@typeInfo(View).pointer.child, "pointerElement")) {
                 const element = tab.pointerElement(.down) orelse return;
                 // A press inside the already focused editor is not a new
@@ -264,8 +281,16 @@ pub fn EditorGroupView(comptime View: type) type {
             const dom = self.dom orelse return;
             if (self.group.model.count() == 0) {
                 try dom.editor_container.addClass(css.editor_group.Class.empty_editor_container);
+                dom.group.setFocusable(true);
+                try dom.group.setTabIndex(0);
+                var buffer: [64]u8 = undefined;
+                const label = try std.fmt.bufPrint(&buffer, "Editor Group {d} (empty)", .{self.group_index + 1});
+                try dom.group.setAttribute("aria-label", label);
             } else {
                 dom.editor_container.removeClass(css.editor_group.Class.empty_editor_container);
+                dom.group.setFocusable(false);
+                dom.group.removeAttribute("aria-label");
+                dom.group.blur();
             }
         }
 
@@ -1029,12 +1054,15 @@ pub fn EditorGroupView(comptime View: type) type {
             };
         }
 
-        /// Upstream `EditorGroupView.focus()`: pass focus to the active editor
-        /// pane, then fire `onDidFocus`. An empty group focuses its container
-        /// upstream; the terminal group has no focusable container, so only the
-        /// event remains.
+        /// Focus the pane or empty group before notifying the part. A DOM
+        /// transition into the group already fires through onContainerFocus.
         pub fn focus(self: *Self) void {
-            if (self.activeTab()) |tab| tab.focusEditor();
+            if (self.activeTab()) |tab| {
+                tab.focusEditor();
+            } else if (self.dom) |dom| {
+                const entering = !dom.group.contains(dom.group.ownerDocument().focusedElement());
+                if (dom.group.focus() and entering) return;
+            }
             self.on_did_focus.fire(self) catch {};
         }
 

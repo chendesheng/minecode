@@ -247,7 +247,20 @@ pub fn EditorPart(comptime GroupView: type) type {
             _ = try container.appendChild(grid_element);
             self.grid_element = grid_element;
             if (@hasDecl(GroupView, "createContainer")) for (self.group_views.items) |view| try self.mountGroup(view, grid_element);
+            if (@hasDecl(GroupView, "setEmptyGroupFocus"))
+                try self.when_restored.wait(self.allocator, .{ .context = self, .run = restoreGroupFocus });
             return container;
+        }
+
+        // The terminal has no browser focus transfer on showing a window.
+        // Once editors settle, give an empty active group its initial focus
+        // only if no other part or control has taken it during startup.
+        fn restoreGroupFocus(context: *anyopaque) !void {
+            const self: *Self = @ptrCast(@alignCast(context));
+            if (!self.visible) return;
+            const host = self.cursor_host orelse return;
+            if (!host.has_editor_focus(host.context)) return;
+            if (self.activeView()) |view| view.setEmptyGroupFocus(true);
         }
 
         pub fn setVisible(self: *Self, visible: bool) !void {
@@ -340,6 +353,7 @@ pub fn EditorPart(comptime GroupView: type) type {
             const active = self.activeView();
             for (self.group_views.items) |pane| {
                 const group_focused = focused and active == pane;
+                if (@hasDecl(GroupView, "setEmptyGroupFocus")) pane.setEmptyGroupFocus(group_focused);
                 if (!group_focused) {
                     if (pane.watermark) |*watermark| watermark.blur();
                 }
