@@ -1184,7 +1184,7 @@ pub const TerminalWorkbench = struct {
                         // document is registered.
                         editor.document.label_service = host.label_api;
                         editor.attachCodeEditorService(host.code_editor_api, host.instantiation) catch {};
-                        editor.attachKeybindingDispatch(.{ .context = host, .dispatch = dispatchEditorKeybinding, .lookup = lookupEditorKeybinding });
+                        editor.attachKeybindingDispatch(.{ .context = host, .dispatch = dispatchEditorKeybinding, .soft_dispatch = softDispatchEditorKeybinding, .lookup = lookupEditorKeybinding });
                         host.configured_languages.applyToEditor(editor);
                         if (host.language_catalog_api) |catalog| editor.applyLanguageCatalog(catalog) catch {};
                     }
@@ -4065,9 +4065,7 @@ pub const TerminalWorkbench = struct {
         const controllers = tab.controllers orelse return false;
         controllers.editor.onBeforeInteractionEvent();
         if (controllers.editor.getInstantiatedContribution(@import("../../editor/contrib/hover/browser/contentHoverController.zig").ContentHoverController)) |hover| {
-            _ = self.ensureContextKeys() catch return false;
-            const service = self.ensureGlobalService() catch return false;
-            _ = hover.onKeyDownWithResolution(event, service.softDispatch(event.*));
+            _ = hover.onKeyDown(event);
         }
         return !tab.view.hasEditorFocus();
     }
@@ -5805,10 +5803,14 @@ fn listSearchStartService(context: *anyopaque, widget: list_service.WorkbenchLis
     try self.list_search_api.start(widget);
 }
 
-fn resolveWindowKey(context: *anyopaque, event: ui.KeyEvent) ?keybinding_resolver.ResultKind {
+fn softDispatchEditorKeybinding(context: *anyopaque, event: ui.KeyEvent) ?keybinding_resolver.ResolutionResult {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     const service = self.ensureGlobalService() catch return null;
-    return service.softDispatch(event).kind;
+    return service.softDispatch(event);
+}
+
+fn resolveWindowKey(context: *anyopaque, event: ui.KeyEvent) ?keybinding_resolver.ResultKind {
+    return (softDispatchEditorKeybinding(context, event) orelse return null).kind;
 }
 
 fn listSearchHost(workbench: *TerminalWorkbench) list_search_mod.Host {

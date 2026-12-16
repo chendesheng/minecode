@@ -526,12 +526,6 @@ pub const ContentHoverController = struct {
 
     /// Returns true when the key was consumed by the hover.
     pub fn onKeyDown(self: *ContentHoverController, event: *ui.KeyEvent) bool {
-        return self.onKeyDownWithResolution(event, null);
-    }
-
-    /// Upstream softDispatch keeps a chord prefix and resolved hover actions
-    /// from hiding the hover before the normal keybinding dispatcher runs.
-    pub fn onKeyDownWithResolution(self: *ContentHoverController, event: *ui.KeyEvent, resolution: ?@import("../../../../platform/keybinding/common/keybindingResolver.zig").ResolutionResult) bool {
         if (!self.isAttached() or self.ignore_mouse_events) return false;
 
         if (self.settings.enabled == .on_keyboard_modifier and
@@ -542,20 +536,27 @@ pub const ContentHoverController = struct {
             return false;
         }
 
-        if (resolution) |resolved| {
-            if (resolved.kind == .MoreChordsNeeded) return false;
-            if (resolved.kind == .KbFound and self.wrapper.?.isVisible()) {
-                const id = resolved.commandId orelse "";
-                const ids = @import("hoverActionIds.zig");
-                if (std.mem.eql(u8, id, ids.SHOW_OR_FOCUS_HOVER_ACTION_ID) or std.mem.eql(u8, id, ids.INCREASE_HOVER_VERBOSITY_ACTION_ID) or std.mem.eql(u8, id, ids.DECREASE_HOVER_VERBOSITY_ACTION_ID)) return false;
-            }
-        }
+        if (self.isPotentialKeyboardShortcut(event)) return false;
 
         // A focused hover owns the keyboard through the widget listener.
         if (self.wrapper.?.isFocused()) return false;
         const had_hover = self.isColorPickerVisible() or self.wrapper.?.isVisible() or !self.wrapper.?.operation.isIdle() or self.react_timer.isScheduled();
         self.hideContentHover();
         return had_hover and event.key == .escape;
+    }
+
+    fn isPotentialKeyboardShortcut(self: *ContentHoverController, event: *const ui.KeyEvent) bool {
+        const editor = self.editor orelse return false;
+        const dispatch = editor.keybinding_dispatch orelse return false;
+        const resolve = dispatch.soft_dispatch orelse return false;
+        const resolved = resolve(dispatch.context, event.*) orelse return false;
+        if (resolved.kind == .MoreChordsNeeded) return true;
+        if (resolved.kind != .KbFound or !self.wrapper.?.isVisible()) return false;
+        const id = resolved.commandId orelse return false;
+        const ids = @import("hoverActionIds.zig");
+        return std.mem.eql(u8, id, ids.SHOW_OR_FOCUS_HOVER_ACTION_ID) or
+            std.mem.eql(u8, id, ids.INCREASE_HOVER_VERBOSITY_ACTION_ID) or
+            std.mem.eql(u8, id, ids.DECREASE_HOVER_VERBOSITY_ACTION_ID);
     }
 
     pub fn onEditorScrollChanged(self: *ContentHoverController, scroll_top_changed: bool) void {

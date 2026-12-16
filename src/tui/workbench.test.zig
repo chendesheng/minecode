@@ -10669,11 +10669,14 @@ test "Workbench: content widgets show diagnostics in a rounded hover" {
     defer allocator.free(native_text);
     try std.testing.expect(std.mem.indexOf(u8, native_text, "boom") != null);
     var prefix: ui.KeyEvent = .{ .key = .{ .char = 'k' }, .mods = .{ .ctrl = true } };
-    _ = workbench.notifyEditorKeyDown(&prefix);
+    const hover = controllers.editor.getInstantiatedContribution(@import("../vs/editor/contrib/hover/browser/contentHoverController.zig").ContentHoverController).?;
+    try std.testing.expect(!hover.onKeyDown(&prefix));
+    try std.testing.expect(!(try workbench.ensureGlobalService()).inChordMode());
     try std.testing.expect(keys.getContextKeyValue("hoverVisible").boolean);
     try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &prefix));
     var show: ui.KeyEvent = .{ .key = .{ .char = 'i' }, .mods = .{ .ctrl = true } };
-    _ = workbench.notifyEditorKeyDown(&show);
+    try std.testing.expect(!hover.onKeyDown(&show));
+    try std.testing.expect((try workbench.ensureGlobalService()).inChordMode());
     try std.testing.expect(keys.getContextKeyValue("hoverVisible").boolean);
     try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &show));
     try std.testing.expect(keys.getContextKeyValue("hoverFocused").boolean);

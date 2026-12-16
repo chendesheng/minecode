@@ -17,6 +17,9 @@ pub const KeybindingDispatch = struct {
     /// command table owns the resolved command; the host routes execution
     /// there instead of assuming the active editor.
     dispatch: *const fn (context: *anyopaque, target: *anyopaque, event: input.KeyEvent) anyerror!bool,
+    /// Query the window resolver without executing the command or entering
+    /// chord mode. Standalone editors may have no workbench resolver.
+    soft_dispatch: ?*const fn (context: *anyopaque, event: input.KeyEvent) ?@import("../../../platform/keybinding/common/keybindingResolver.zig").ResolutionResult = null,
     /// Resolves a command's first keybinding for labels and menus.
     lookup: *const fn (context: *anyopaque, allocator: Allocator, command_id: []const u8) anyerror!?ResolvedKeybinding,
 };
