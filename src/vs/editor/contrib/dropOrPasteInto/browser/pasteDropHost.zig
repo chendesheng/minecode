@@ -56,6 +56,9 @@ const controller_mod = @import("./copyPasteController.zig");
 const drop_mod = @import("./dropIntoEditorController.zig");
 const post_edit = @import("./postEditWidget.zig");
 const quick_input_mod = @import("../../../../platform/quickinput/common/quickInput.zig");
+const platform_commands = @import("../../../../platform/commands/common/commands.zig");
+const ServicesAccessor = @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
+const Action2 = @import("../../../../platform/actions/common/actions.zig").Action2;
 
 /// Workbench services the host binds to. `bulk_edit` applies provider
 /// workspace edits; `configuration` supplies the `editor.pasteAs.*`,
@@ -739,5 +742,135 @@ pub const Binding = struct {
             watch.cursor_id = try self.editor.on_did_change_cursor_position.listen(watch, Watch.cursorChanged);
         }
         return IDisposable.from(Watch, watch, Watch.dispose);
+    }
+};
+
+/// Owns the optional window PasteDropHost together with clipboard command
+/// fallbacks and editor command dispatch so the workbench window does not
+/// hardcode copy/cut/paste/drop action routing.
+pub const CommandController = struct {
+    host: ?*PasteDropHost = null,
+    copy_fallback: ?platform_commands.Command = null,
+    cut_fallback: ?platform_commands.Command = null,
+    paste_fallback: ?platform_commands.Command = null,
+    editor_context: *anyopaque = undefined,
+    active_editor: ?*const fn (*anyopaque) ?*Editor = null,
+
+    pub fn deinit(self: *CommandController, allocator: Allocator) void {
+        if (self.host) |paste_drop| {
+            paste_drop.deinit();
+            allocator.destroy(paste_drop);
+            self.host = null;
+        }
+    }
+
+    pub fn attach(self: *const CommandController, editor: *Editor) void {
+        if (self.host) |paste_drop| paste_drop.attach(editor) catch {};
+    }
+
+    pub fn tryExecuteEditorCommand(self: *const CommandController, editor: *Editor, command_id: []const u8) !bool {
+        const paste_drop = self.host orelse return false;
+        if (std.mem.eql(u8, command_id, "editor.action.clipboardCopyAction")) {
+            try paste_drop.copy(editor, false);
+            return true;
+        }
+        if (std.mem.eql(u8, command_id, "editor.action.clipboardCutAction")) {
+            try paste_drop.copy(editor, true);
+            return true;
+        }
+        if (std.mem.eql(u8, command_id, "editor.action.clipboardPasteAction")) {
+            _ = try paste_drop.pasteFromClipboard(editor);
+            return true;
+        }
+        if (std.mem.eql(u8, command_id, controller_mod.changePasteTypeCommandId)) {
+            paste_drop.changePasteType(editor);
+            return true;
+        }
+        if (std.mem.eql(u8, command_id, drop_mod.changeDropTypeCommandId)) {
+            paste_drop.changeDropType(editor);
+            return true;
+        }
+        return false;
+    }
+
+    pub fn overrideClipboardCommands(self: *CommandController, registry: *platform_commands.CommandRegistry) !void {
+        try overrideOne(registry, "editor.action.clipboardCopyAction", self, runCopyAction, &self.copy_fallback);
+        try overrideOne(registry, "editor.action.clipboardCutAction", self, runCutAction, &self.cut_fallback);
+        try overrideOne(registry, "editor.action.clipboardPasteAction", self, runPasteAction, &self.paste_fallback);
+    }
+
+    pub fn actionDescriptors(self: *CommandController) [2]Action2 {
+        return .{
+            .{
+                .command = .{ .id = controller_mod.changePasteTypeCommandId, .title = "Show Paste Options..." },
+                .f1 = true,
+                .context = self,
+                .run_fn = runChangePasteTypeAction,
+            },
+            .{
+                .command = .{ .id = drop_mod.changeDropTypeCommandId, .title = "Show Drop Options..." },
+                .f1 = true,
+                .context = self,
+                .run_fn = runChangeDropTypeAction,
+            },
+        };
+    }
+
+    fn overrideOne(
+        registry: *platform_commands.CommandRegistry,
+        id: []const u8,
+        self: *CommandController,
+        run: *const fn (*anyopaque) anyerror!void,
+        fallback: *?platform_commands.Command,
+    ) !void {
+        if (fallback.* == null) fallback.* = registry.get(id);
+        try registry.register(.{ .id = id, .context = self, .run = run });
+    }
+
+    fn targetEditor(self: *const CommandController) ?*Editor {
+        const get = self.active_editor orelse return null;
+        return get(self.editor_context);
+    }
+
+    fn runCopyAction(context: *anyopaque) anyerror!void {
+        const self: *CommandController = @ptrCast(@alignCast(context));
+        if (self.host) |paste_drop| {
+            const editor = self.targetEditor() orelse return;
+            return paste_drop.copy(editor, false);
+        }
+        if (self.copy_fallback) |command| try command.execute();
+    }
+
+    fn runCutAction(context: *anyopaque) anyerror!void {
+        const self: *CommandController = @ptrCast(@alignCast(context));
+        if (self.host) |paste_drop| {
+            const editor = self.targetEditor() orelse return;
+            return paste_drop.copy(editor, true);
+        }
+        if (self.cut_fallback) |command| try command.execute();
+    }
+
+    fn runPasteAction(context: *anyopaque) anyerror!void {
+        const self: *CommandController = @ptrCast(@alignCast(context));
+        if (self.host) |paste_drop| {
+            const editor = self.targetEditor() orelse return;
+            _ = try paste_drop.pasteFromClipboard(editor);
+            return;
+        }
+        if (self.paste_fallback) |command| try command.execute();
+    }
+
+    fn runChangePasteTypeAction(context: *anyopaque, _: ServicesAccessor) anyerror!void {
+        const self: *CommandController = @ptrCast(@alignCast(context));
+        const paste_drop = self.host orelse return;
+        const editor = self.targetEditor() orelse return;
+        paste_drop.changePasteType(editor);
+    }
+
+    fn runChangeDropTypeAction(context: *anyopaque, _: ServicesAccessor) anyerror!void {
+        const self: *CommandController = @ptrCast(@alignCast(context));
+        const paste_drop = self.host orelse return;
+        const editor = self.targetEditor() orelse return;
+        paste_drop.changeDropType(editor);
     }
 };

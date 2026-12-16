@@ -54,8 +54,6 @@ const grid_mod = @import("../../base/browser/ui/grid/grid.zig");
 const sash_css = @import("../../base/browser/ui/sash/sash_css.zig");
 const editor_drop_target = @import("../browser/parts/editor/editorDropTarget.zig");
 const paste_drop_host_mod = @import("../../editor/contrib/dropOrPasteInto/browser/pasteDropHost.zig");
-const copy_paste_controller_mod = @import("../../editor/contrib/dropOrPasteInto/browser/copyPasteController.zig");
-const drop_into_editor_controller_mod = @import("../../editor/contrib/dropOrPasteInto/browser/dropIntoEditorController.zig");
 const markdown_extension = @import("../../../extensions/markdown-language-features/src/extension.shared.zig");
 const markdown_workbench_adapter_mod = @import("../../../extensions/markdown-language-features/src/client/markdownWorkbenchAdapter.zig");
 const json_language_runtime_mod = @import("./jsonLanguageRuntime.zig");
@@ -431,13 +429,8 @@ pub const TerminalWorkbench = struct {
     /// Workbench-created service for the editor action table. The widget no
     /// longer creates one; it dispatches through the editor-owned contract.
     editor_service: ?*keybinding_service.KeybindingService = null,
-    /// Window-owned copy/paste/drop controllers; one binding per editor view.
-    paste_drop: ?*paste_drop_host_mod.PasteDropHost = null,
-    /// Portable clipboard contribution handlers captured before the terminal
-    /// paste/drop host overrides them; used when no paste host is attached.
-    clipboard_copy_fallback: ?platform_commands.Command = null,
-    clipboard_cut_fallback: ?platform_commands.Command = null,
-    clipboard_paste_fallback: ?platform_commands.Command = null,
+    /// Window-owned copy/paste/drop command controller and per-editor bindings.
+    paste_drop_controller: paste_drop_host_mod.CommandController = .{},
     /// Editor that owns the key event currently being dispatched through the
     /// editor keybinding service.
     editor_keybinding_target: ?*Editor = null,
@@ -747,10 +740,7 @@ pub const TerminalWorkbench = struct {
         self.markdown_adapter = null;
         self.markdown_registration = null;
         self.link_opener = .{ .context = self, .open_url = openLinkUrlCallback };
-        self.paste_drop = null;
-        self.clipboard_copy_fallback = null;
-        self.clipboard_cut_fallback = null;
-        self.clipboard_paste_fallback = null;
+        self.paste_drop_controller = .{ .editor_context = self, .active_editor = paletteEditorErased };
         self.language_features = null;
         self.document_semantic_tokens = null;
         self.marker_service = null;
@@ -1168,7 +1158,7 @@ pub const TerminalWorkbench = struct {
                         editor.document.label_service = host.label_api;
                         editor.attachCodeEditorService(host.code_editor_api, host.instantiation) catch {};
                         editor.attachKeybindingDispatch(.{ .context = host, .dispatch = dispatchEditorKeybinding, .lookup = lookupEditorKeybinding });
-                        if (host.paste_drop) |paste_drop| paste_drop.attach(editor) catch {};
+                        host.paste_drop_controller.attach(editor);
                         host.configured_languages.applyToEditor(editor);
                         if (host.language_catalog_api) |catalog| editor.applyLanguageCatalog(catalog) catch {};
                         if (host.language_features) |features| editor.attachLanguageServices(features, host.marker_service, host.marker_decorations);
@@ -2219,20 +2209,6 @@ pub const TerminalWorkbench = struct {
         };
     }
 
-    fn overrideCommand(
-        self: *TerminalWorkbench,
-        id: []const u8,
-        run: *const fn (*anyopaque) anyerror!void,
-        fallback: *?platform_commands.Command,
-    ) !void {
-        fallback.* = self.commands.platform.get(id);
-        try self.commands.platform.register(.{
-            .id = id,
-            .context = self,
-            .run = run,
-        });
-    }
-
     fn registerActions(self: *TerminalWorkbench) !void {
         const main = @import("../workbench.common.main.zig");
         self.themes_actions.setup(
@@ -2282,23 +2258,10 @@ pub const TerminalWorkbench = struct {
         // those registrations, but route their command handlers through the
         // terminal paste/drop host so copy metadata and paste providers stay
         // active for palette and keybinding execution alike.
-        try self.overrideCommand("editor.action.clipboardCopyAction", runCopyAction, &self.clipboard_copy_fallback);
-        try self.overrideCommand("editor.action.clipboardCutAction", runCutAction, &self.clipboard_cut_fallback);
-        try self.overrideCommand("editor.action.clipboardPasteAction", runPasteAction, &self.clipboard_paste_fallback);
-        // Upstream `editor.changePasteType`/`editor.changeDropType` open the
-        // post-edit variant picker for the pending edit.
-        try self.commands.registerEditorAction(self.instantiation, .{
-            .command = .{ .id = copy_paste_controller_mod.changePasteTypeCommandId, .title = "Show Paste Options..." },
-            .f1 = true,
-            .context = self,
-            .run_fn = runChangePasteTypeAction,
-        });
-        try self.commands.registerEditorAction(self.instantiation, .{
-            .command = .{ .id = drop_into_editor_controller_mod.changeDropTypeCommandId, .title = "Show Drop Options..." },
-            .f1 = true,
-            .context = self,
-            .run_fn = runChangeDropTypeAction,
-        });
+        try self.paste_drop_controller.overrideClipboardCommands(&self.commands.platform);
+        for (self.paste_drop_controller.actionDescriptors()) |descriptor| {
+            try self.commands.registerEditorAction(self.instantiation, descriptor);
+        }
         try self.commands.platform.register(.{
             .id = @import("../browser/parts/editor/editorCommands.zig").REOPEN_ACTIVE_EDITOR_WITH_COMMAND_ID,
             .context = self,
@@ -2539,11 +2502,7 @@ pub const TerminalWorkbench = struct {
         self.core.deinit();
         self.services.deinit();
         self.notification_storage.deinit();
-        if (self.paste_drop) |paste_drop| {
-            paste_drop.deinit();
-            self.allocator.destroy(paste_drop);
-            self.paste_drop = null;
-        }
+        self.paste_drop_controller.deinit(self.allocator);
         // The cached Settings editor input/model reference the configuration
         // registry; release them with the window, after the panes.
         self.configuration_binding.deinit();
@@ -3652,8 +3611,8 @@ pub const TerminalWorkbench = struct {
         self.markdown_features = markdown_features;
         self.syncMarkdownWorkspaceFolders();
         self.syncMarkdownConfiguration();
-        self.paste_drop = paste_drop;
-        errdefer self.paste_drop = null;
+        self.paste_drop_controller.host = paste_drop;
+        errdefer self.paste_drop_controller.host = null;
         self.marker_navigation = .{ .allocator = self.allocator, .markers = marker_service, .configuration = self.configuration_api };
         self.marker_navigation_api = self.marker_navigation.?.interface();
         _ = try self.services.set(@import("../../editor/contrib/gotoError/browser/markerNavigationService.zig").marker_navigation_service_id, &self.marker_navigation_api.?);
@@ -4722,12 +4681,10 @@ pub const TerminalWorkbench = struct {
         // Copied panes are fresh editor views, not fresh inputs: they bypass
         // `configure_editor`, so attach the per-editor paste/drop binding here
         // as well. It is idempotent.
-        if (self.paste_drop) |paste_drop| {
-            paste_drop.attach(tab.editor) catch {};
-            if (tab.diff) |diff| {
-                paste_drop.attach(diff.widget.original_editor) catch {};
-                paste_drop.attach(diff.widget.modified_editor) catch {};
-            }
+        self.paste_drop_controller.attach(tab.editor);
+        if (tab.diff) |diff| {
+            self.paste_drop_controller.attach(diff.widget.original_editor);
+            self.paste_drop_controller.attach(diff.widget.modified_editor);
         }
         self.instantiation.invokeFunction(@import("../workbench.common.main.zig").attachDiffEditorContributions, .{tab}) catch {};
         if (!tab.isImage()) self.registerWorkingCopy(tab);
@@ -6159,36 +6116,13 @@ fn stopListSearch(self: *TerminalWorkbench, restore: bool) void {
 fn executeEditorCommand(context: *anyopaque, command_id: []const u8) anyerror!void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     const editor = self.editor_keybinding_target orelse Editor.fromInterface(self.code_editor_api.getFocusedCodeEditor()) orelse return;
-    const paste_drop = self.paste_drop orelse {
-        if (try editor.executeShortcutCommand(command_id)) return;
-        try self.commands.execute(command_id);
-        return;
-    };
-    if (std.mem.eql(u8, command_id, "editor.action.clipboardCopyAction")) {
-        try paste_drop.copy(editor, false);
-        return;
-    }
-    if (std.mem.eql(u8, command_id, "editor.action.clipboardCutAction")) {
-        try paste_drop.copy(editor, true);
-        return;
-    }
-    if (std.mem.eql(u8, command_id, "editor.action.clipboardPasteAction")) {
-        _ = try paste_drop.pasteFromClipboard(editor);
-        return;
-    }
-    if (std.mem.eql(u8, command_id, copy_paste_controller_mod.changePasteTypeCommandId)) {
-        paste_drop.changePasteType(editor);
-        return;
-    }
-    if (std.mem.eql(u8, command_id, drop_into_editor_controller_mod.changeDropTypeCommandId)) {
-        paste_drop.changeDropType(editor);
-        return;
-    }
+    if (try self.paste_drop_controller.tryExecuteEditorCommand(editor, command_id)) return;
     if (try editor.executeShortcutCommand(command_id)) return;
     try self.commands.execute(command_id);
 }
 
-fn paletteEditor(host: *TerminalWorkbench) ?*Editor {
+fn paletteEditorErased(context: *anyopaque) ?*Editor {
+    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
     if (host.activeTab()) |tab| {
         if (!tab.isDiff() and !tab.isMultiDiff() and !tab.isImage() and
             tab.registered_pane == null and
@@ -6198,48 +6132,6 @@ fn paletteEditor(host: *TerminalWorkbench) ?*Editor {
         }
     }
     return Editor.fromInterface(host.code_editor_api.getFocusedCodeEditor());
-}
-
-fn runCopyAction(context: *anyopaque) anyerror!void {
-    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    if (host.paste_drop) |paste_drop| {
-        const editor = paletteEditor(host) orelse return;
-        return paste_drop.copy(editor, false);
-    }
-    if (host.clipboard_copy_fallback) |command| try command.execute();
-}
-
-fn runCutAction(context: *anyopaque) anyerror!void {
-    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    if (host.paste_drop) |paste_drop| {
-        const editor = paletteEditor(host) orelse return;
-        return paste_drop.copy(editor, true);
-    }
-    if (host.clipboard_cut_fallback) |command| try command.execute();
-}
-
-fn runPasteAction(context: *anyopaque) anyerror!void {
-    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    if (host.paste_drop) |paste_drop| {
-        const editor = paletteEditor(host) orelse return;
-        _ = try paste_drop.pasteFromClipboard(editor);
-        return;
-    }
-    if (host.clipboard_paste_fallback) |command| try command.execute();
-}
-
-fn runChangePasteTypeAction(context: *anyopaque, _: @import("../../platform/instantiation/common/instantiation.zig").ServicesAccessor) anyerror!void {
-    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    const paste_drop = host.paste_drop orelse return;
-    const editor = paletteEditor(host) orelse return;
-    paste_drop.changePasteType(editor);
-}
-
-fn runChangeDropTypeAction(context: *anyopaque, _: @import("../../platform/instantiation/common/instantiation.zig").ServicesAccessor) anyerror!void {
-    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    const paste_drop = host.paste_drop orelse return;
-    const editor = paletteEditor(host) orelse return;
-    paste_drop.changeDropType(editor);
 }
 
 fn notifyPasteDropError(context: *anyopaque, message: []const u8) void {
