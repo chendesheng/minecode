@@ -7768,7 +7768,11 @@ test "Workbench: editor keydown can cancel the original key and Tab before defau
     const listener = try tab.editor.on_did_key_down.listen(&count, observer.cancel);
     defer tab.editor.on_did_key_down.unlisten(listener);
     var key = ui.KeyEvent{ .key = .{ .char = 'p' }, .mods = .{ .ctrl = true } };
-    try std.testing.expect(tab.view.dispatchKey(&key));
+    const document = window.workbench.ui_window.document();
+    _ = try window.workbench.ensureGlobalService();
+    document.dispatchEvent(&key);
+    try std.testing.expectEqual(document, key.document.?);
+    try std.testing.expectEqual(document.focusedElement(), key.target);
     try std.testing.expect(key.default_prevented);
     try std.testing.expect(!window.workbench.quick_access.isOpen());
     try std.testing.expectEqual(1, count);

@@ -9,7 +9,9 @@
 //! until the view model is ported.
 //!
 //! The visible editor root receives keyboard focus. Terminal key decoding and
-//! hardware cursor output replace the browser edit context.
+//! hardware cursor output replace the browser edit context. As in
+//! textAreaEditContext.ts, a keydown listener relays the original event to
+//! ViewController. The terminal has no keypress phase to suppress on Escape.
 //! Mounted text panes listen on the view root as in controller/mouseHandler.ts.
 //! Composite controls still translate cells for each embedded editor.
 //!
@@ -569,6 +571,7 @@ pub const View = struct {
         self.terminal_view_host.deinit();
         if (self.mount != null) {
             if (self.root_node) |root| {
+                _ = root.removeEventListener(self.captureListener());
                 root.remove();
                 root.release();
             }
@@ -658,6 +661,7 @@ pub const View = struct {
         self.terminal_view_host.viewRef().contentWidgets().prepareNodeReset();
         self.terminal_view_host.viewRef().overlayWidgets().prepareNodeReset(true);
         if (self.root_node) |root| {
+            _ = root.removeEventListener(self.captureListener());
             root.remove();
             root.release();
         }
@@ -977,13 +981,19 @@ pub const View = struct {
     pub fn dispatchKey(self: *View, event: *ui.KeyEvent) bool {
         if (self.dispatchSelectionCopy(event)) return true;
         self.ensureRendered() catch return false;
-        if (self.emitKeyDown(event)) return true;
-        const target = self.focusedElement() orelse return false;
+        const target = self.focusedElement() orelse {
+            // A standalone control may receive input before gaining DOM focus.
+            event.prepareForDispatch(null, null);
+            self.emitKeyDown(event);
+            return event.default_prevented or event.propagation_stopped;
+        };
         // In editing mode the editor keybinding handles Tab. Sequential focus
         // traversal goes through dispatchTabFocus when Tab Moves Focus is on.
-        if (target == self.root_node and (event.key == .tab or event.key == .backtab)) return false;
-        const doc = self.renderSurface().document();
-        doc.dispatchEvent(event);
+        if (target == self.root_node and (event.key == .tab or event.key == .backtab)) {
+            _ = ui.event.dispatchSyntheticKey(target, event);
+        } else {
+            self.renderSurface().document().dispatchEvent(event);
+        }
         return event.default_prevented or event.propagation_stopped;
     }
 
@@ -995,7 +1005,6 @@ pub const View = struct {
         const root = self.root_node orelse return false;
         const doc = self.renderSurface().document();
         if (self.focusedElement() != null) {
-            if (self.emitKeyDown(event)) return true;
             return doc.dispatchEventInFocusScope(event, root);
         }
         return direction == .forward and doc.focusScopeEdge(root, .forward);
@@ -1885,7 +1894,7 @@ pub const View = struct {
         try root.setAttribute("aria-multiline", "true");
         try root.setAttribute("aria-label", self.aria_label orelse "Editor content");
         root.setFocusable(true);
-        try root.addEventListener(.{ .context = self, .capture = true, .mouse_down = onWidgetPress });
+        try root.addEventListener(self.captureListener());
         try root.addEventListener(.{
             .context = self,
             .mouse_down = onMouse,
@@ -1950,12 +1959,19 @@ pub const View = struct {
 
     // The terminal has no TextAreaEditContext. Relay its decoded keydown
     // through the same view and widget events before running DOM defaults.
-    fn emitKeyDown(self: *View, event: *ui.KeyEvent) bool {
-        event.prepareForDispatch(null, null);
+    fn captureListener(self: *View) ui.Listener {
+        return .{ .context = self, .capture = true, .mouse_down = onWidgetPress, .key_down = onKeyDown };
+    }
+
+    fn onKeyDown(context: ?*anyopaque, event: *ui.KeyEvent) void {
+        const self: *View = @ptrCast(@alignCast(context.?));
+        if (!event.default_prevented) self.emitKeyDown(event);
+    }
+
+    fn emitKeyDown(self: *View, event: *ui.KeyEvent) void {
         var commands: InputCommands = undefined;
         var controller = self.inputController(&commands);
         controller.emitKeyDown(event);
-        return event.default_prevented or event.propagation_stopped;
     }
 
     fn onMouseLeave(context: ?*anyopaque, event: *ui.MouseEvent) void {
