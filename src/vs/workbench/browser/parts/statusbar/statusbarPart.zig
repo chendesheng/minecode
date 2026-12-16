@@ -152,6 +152,8 @@ pub const StatusbarPart = struct {
         box: *ui.InputBox,
         previous_focus: ?*ui.Node,
     } = null,
+    ui_window: ?*ui.Window = null,
+    cursor_provider: ?ui.Window.CursorRegistration = null,
 
     pub fn setVisible(self: *StatusbarPart, visible: bool) !void {
         if (self.visible == visible) return;
@@ -229,7 +231,29 @@ pub const StatusbarPart = struct {
         };
     }
 
+    pub fn attachWindow(self: *StatusbarPart, window: ?*ui.Window) void {
+        if (self.ui_window == window) return;
+        if (self.cursor_provider) |reg| {
+            self.cursor_provider = null;
+            if (self.ui_window) |prev| prev.removeCursorProvider(reg);
+        }
+        self.ui_window = window;
+        if (window) |win| {
+            self.cursor_provider = win.addCursorProvider(.{
+                .context = self,
+                .resolve = resolveCursor,
+                .priority = -50,
+            }) catch null;
+        }
+    }
+
+    fn resolveCursor(context: *anyopaque) ui.Window.CursorResult {
+        const self: *StatusbarPart = @ptrCast(@alignCast(context));
+        return if (self.activeInput() != null) .suppress else .pass;
+    }
+
     pub fn deinit(self: *StatusbarPart) void {
+        self.attachWindow(null);
         if (self.input) |input| self.setInput(input.handle, null);
         self.removeTooltip();
         if (self.element) |node| {

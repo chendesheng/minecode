@@ -78,8 +78,65 @@ pub fn EditorPart(comptime GroupView: type) type {
         /// Last viewport assigned by `layout`; sash resizes reuse it.
         viewport: ui.Rect = .{},
         window: ?*@import("../../../../base/common/windowDispatch.zig").Queue = null,
+        ui_window: ?*ui.Window = null,
+        cursor_provider: ?ui.Window.CursorRegistration = null,
+        cursor_host: ?CursorHost = null,
         pane_registry: ?*@import("editorPaneRegistry.zig").Registry = null,
         title_host: ?@import("editorTitleControl.zig").Host = null,
+
+        pub const CursorHost = struct {
+            context: *anyopaque,
+            has_editor_focus: *const fn (*anyopaque) bool,
+            editor_visible: *const fn (*anyopaque) bool,
+            editor_rect: *const fn (*anyopaque) ui.Rect,
+            viewport_cols: *const fn (*anyopaque) usize,
+        };
+
+        pub fn attachUiWindow(self: *Self, window: ?*ui.Window, cursor_host: ?CursorHost) void {
+            if (self.cursor_provider) |reg| {
+                self.cursor_provider = null;
+                if (self.ui_window) |prev| prev.removeCursorProvider(reg);
+            }
+            self.ui_window = window;
+            self.cursor_host = cursor_host;
+            if (comptime @hasDecl(GroupView, "activeTab")) {
+                if (window) |win| {
+                    if (cursor_host != null) {
+                        self.cursor_provider = win.addCursorProvider(.{
+                            .context = self,
+                            .resolve = resolveCursor,
+                            .priority = -100,
+                        }) catch null;
+                    }
+                }
+            }
+        }
+
+        fn resolveCursor(context: *anyopaque) ui.Window.CursorResult {
+            if (comptime !@hasDecl(GroupView, "activeTab")) return .pass;
+            const self: *Self = @ptrCast(@alignCast(context));
+            const host = self.cursor_host orelse return .pass;
+            if (!host.has_editor_focus(host.context) or !host.editor_visible(host.context)) return .pass;
+            const pane = self.activeView() orelse return .suppress;
+            const active = pane.activeTab() orelse return .suppress;
+            const cell = active.cursorCell() orelse return .suppress;
+            const row = pane.rect.y.snap() + pane.chromeHeight() + cell.row;
+            const col = pane.rect.x.snap() + cell.col;
+            const rect = host.editor_rect(host.context);
+            if (self.modal.view == pane) {
+                if (row >= pane.rect.bottom().snap() or col >= pane.rect.right().snap()) return .suppress;
+            } else if (row < rect.y.snap() or row >= rect.bottom().snap() or col >= host.viewport_cols(host.context)) return .suppress;
+            // Read the style from the same pane that owns the caret. Multi-diff
+            // tabs keep an unmounted placeholder view.
+            const view = if (active.activeDiffWidget()) |diff| diff.focusedView() else active.view;
+            const style = view.cursorStyle() orelse return .suppress;
+            return .{ .caret = .{
+                .row = row,
+                .col = col,
+                .shape = style.shape,
+                .blinking = style.blinking,
+            } };
+        }
 
         /// Creates the part and the group view for the service's first group.
         pub fn init(
@@ -188,6 +245,7 @@ pub fn EditorPart(comptime GroupView: type) type {
         }
 
         pub fn deinit(self: *Self) void {
+            self.attachUiWindow(null, null);
             self.sashes.deinit(self.allocator);
             self.when_restored.deinit(self.allocator);
             self.on_did_change_group_maximized.deinit();

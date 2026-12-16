@@ -229,62 +229,12 @@ pub fn renderFrame(workbench: *Workbench, writer: *std.Io.Writer) !void {
     try renderPartDecorations(workbench);
     try workbench.titlebar_part.render(workbench.theme_controller.theme_palette);
     try renderOverlaysAndStatus(workbench);
-    try ui_window.render(writer, .{
-        .cursor = .{ .context = workbench, .resolve = resolveCursor },
-    });
+    try ui_window.render(writer, .{});
 }
 
 pub fn cursorCell(workbench: *Workbench) ?@import("../../editor/standalone/browser/terminalEditorView.zig").Cell {
-    if (workbench.list_search_controller.cursorCell(sidebar_part_mod.layout(&workbench.sidebar_part, workbench.geometry().sidebarRect()).title)) |caret| {
-        return .{ .row = caret.row, .col = caret.col };
-    }
-    if (workbench.markers_controller.view) |*view| {
-        if (view.filterCursor(panel_part_mod.contentRect(workbench.geometry().panelRect()))) |caret| {
-            return .{ .row = caret.row, .col = caret.col };
-        }
-    }
-    if (workbench.core.notification_controller) |controller| if (controller.focusedItem() != null or (controller.center.is_visible and controller.center_focus)) return null;
-    if (workbench.isDialogOpen() or workbench.context_menu_service.current != null) return null;
-    if (workbench.breadcrumbs.pickerVisible()) return null;
-    if (workbench.accessible_view.visible() and !workbench.quick_access.isOpen()) return workbench.accessible_view.cursorCell();
-    if (workbench.ui_window.textCursor()) |caret| return .{ .row = caret.row, .col = caret.col };
-    if (workbench.statusbar.main_part.activeInput() != null) return null;
-    if (workbench.quick_access.isOpen()) return null;
-    if (workbench.focus == .terminal) {
-        const cursor = workbench.terminal_controller.cursorCell() orelse return null;
-        return .{ .row = cursor.row, .col = cursor.col };
-    }
-    if (workbench.focus != .editor or !workbench.layout.isVisible(.editor)) return null;
-    const pane = workbench.activePane() orelse return null;
-    const active = pane.activeTab() orelse return null;
-    const cell = active.cursorCell() orelse return null;
-    const row = pane.rect.y.snap() + pane.chromeHeight() + cell.row;
-    const col = pane.rect.x.snap() + cell.col;
-    const rect = workbench.geometry().workbenchGridLayout().editor;
-    if (workbench.part.modal.view == pane) {
-        if (row >= pane.rect.bottom().snap() or col >= pane.rect.right().snap()) return null;
-    } else if (row < rect.y.snap() or row >= rect.bottom().snap() or col >= workbench.cols) return null;
-    return .{ .row = row, .col = col };
-}
-
-fn resolveCursor(context: *anyopaque) ?ui.screen.TextCursor {
-    const workbench: *Workbench = @ptrCast(@alignCast(context));
-    const cell = cursorCell(workbench) orelse return null;
-    var caret = ui.screen.TextCursor{ .row = cell.row, .col = cell.col };
-    if (workbench.list_search_controller.list_search.active or workbench.list_search_controller.tree_find.active or workbench.ui_window.textCursor() != null) return caret;
-    if (workbench.markers_controller.view) |*view| if (view.filter_editing) return caret;
-    caret.shape = .block;
-    if (workbench.focus == .editor) {
-        // Read the style from the same pane that owns the caret. Multi-diff
-        // tabs keep an unmounted placeholder view.
-        const pane = workbench.activePane() orelse return null;
-        const tab = pane.activeTab() orelse return null;
-        const view = if (tab.activeDiffWidget()) |diff| diff.focusedView() else tab.view;
-        const style = view.cursorStyle() orelse return null;
-        caret.shape = style.shape;
-        caret.blinking = style.blinking;
-    }
-    return caret;
+    const caret = workbench.ui_window.resolveCursor() orelse return null;
+    return .{ .row = caret.row, .col = caret.col };
 }
 
 fn renderSidebarContents(self: *Workbench) !void {

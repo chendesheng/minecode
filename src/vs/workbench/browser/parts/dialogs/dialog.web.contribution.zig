@@ -18,6 +18,7 @@ pub const DialogHandlerContribution = struct {
     current_id: ?usize = null,
     window: ?*ui.Window = null,
     overlay: ?ui.Window.OverlayRegistration = null,
+    cursor_provider: ?ui.Window.CursorRegistration = null,
     will_show: usize,
     did_show: usize,
 
@@ -51,19 +52,37 @@ pub const DialogHandlerContribution = struct {
     }
 
     fn mountOverlay(self: *DialogHandlerContribution) void {
-        if (self.overlay != null) return;
         const window = self.window orelse return;
-        self.overlay = window.addOverlay(.{
-            .context = self,
-            .paint = paintOverlay,
-            .z_index = overlay_z_index,
-        }) catch null;
+        if (self.overlay == null) {
+            self.overlay = window.addOverlay(.{
+                .context = self,
+                .paint = paintOverlay,
+                .z_index = overlay_z_index,
+            }) catch null;
+        }
+        if (self.cursor_provider == null) {
+            self.cursor_provider = window.addCursorProvider(.{
+                .context = self,
+                .resolve = resolveCursor,
+                .priority = 210,
+            }) catch null;
+        }
     }
 
     fn detachOverlay(self: *DialogHandlerContribution) void {
-        const reg = self.overlay orelse return;
-        self.overlay = null;
-        if (self.window) |window| window.removeOverlay(reg);
+        if (self.overlay) |reg| {
+            self.overlay = null;
+            if (self.window) |window| window.removeOverlay(reg);
+        }
+        if (self.cursor_provider) |reg| {
+            self.cursor_provider = null;
+            if (self.window) |window| window.removeCursorProvider(reg);
+        }
+    }
+
+    fn resolveCursor(context: *anyopaque) ui.Window.CursorResult {
+        const self: *DialogHandlerContribution = @ptrCast(@alignCast(context));
+        return if (self.current != null) .suppress else .pass;
     }
 
     fn paintOverlay(context: *anyopaque, target: ui.Window.OverlayTarget) anyerror!void {

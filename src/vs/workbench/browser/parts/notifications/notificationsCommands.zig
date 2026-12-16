@@ -41,6 +41,8 @@ pub const NotificationsController = struct {
     configuration: ?*configuration_mod.ConfigurationService = null,
     configuration_listener: ?usize = null,
     host_focus_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
+    ui_window: ?*ui.Window = null,
+    cursor_provider: ?ui.Window.CursorRegistration = null,
     center_visibility: usize,
     toasts_visibility: usize,
     center_listener: usize,
@@ -91,7 +93,30 @@ pub const NotificationsController = struct {
         self.toasts.onWindowFocus(focused);
     }
 
+    pub fn attachWindow(self: *NotificationsController, window: ?*ui.Window) void {
+        if (self.ui_window == window) return;
+        if (self.cursor_provider) |reg| {
+            self.cursor_provider = null;
+            if (self.ui_window) |prev| prev.removeCursorProvider(reg);
+        }
+        self.ui_window = window;
+        if (window) |win| {
+            self.cursor_provider = win.addCursorProvider(.{
+                .context = self,
+                .resolve = resolveCursor,
+                .priority = 220,
+            }) catch null;
+        }
+    }
+
+    fn resolveCursor(context: *anyopaque) ui.Window.CursorResult {
+        const self: *NotificationsController = @ptrCast(@alignCast(context));
+        if (self.focusedItem() != null or (self.center.is_visible and self.center_focus)) return .suppress;
+        return .pass;
+    }
+
     pub fn deinit(self: *NotificationsController) void {
+        self.attachWindow(null);
         if (self.host_focus_listener) |listener| listener.dispose();
         self.attachConfiguration(null) catch {};
         self.center.on_did_change_visibility.unlisten(self.center_visibility);

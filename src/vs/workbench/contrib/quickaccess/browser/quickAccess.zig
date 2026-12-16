@@ -192,6 +192,8 @@ pub const QuickAccessService = struct {
     input: *QuickInputService,
     on_show: @import("../../../../base/common/event.zig").Emitter(void),
     on_hide: @import("../../../../base/common/event.zig").Emitter(void),
+    ui_window: ?*ui.Window = null,
+    cursor_provider: ?ui.Window.CursorRegistration = null,
 
     pub fn init(
         allocator: Allocator,
@@ -223,6 +225,8 @@ pub const QuickAccessService = struct {
         self.commands = commands;
         self.host = host;
         self.file_session_active = false;
+        self.ui_window = null;
+        self.cursor_provider = null;
         self.on_show = .init(allocator);
         errdefer self.on_show.deinit();
         self.on_hide = .init(allocator);
@@ -291,7 +295,33 @@ pub const QuickAccessService = struct {
         return self;
     }
 
+    pub fn attachWindow(self: *QuickAccessService, window: ?*ui.Window) void {
+        if (self.ui_window == window) return;
+        if (self.cursor_provider) |reg| {
+            self.cursor_provider = null;
+            if (self.ui_window) |prev| prev.removeCursorProvider(reg);
+        }
+        self.ui_window = window;
+        if (window) |win| {
+            self.cursor_provider = win.addCursorProvider(.{
+                .context = self,
+                .resolve = resolveCursor,
+                .priority = 120,
+            }) catch null;
+        }
+    }
+
+    fn resolveCursor(context: *anyopaque) ui.Window.CursorResult {
+        const self: *QuickAccessService = @ptrCast(@alignCast(context));
+        if (!self.isOpen()) return .pass;
+        if (self.ui_window) |win| {
+            if (win.textCursor()) |caret| return .{ .caret = caret };
+        }
+        return .suppress;
+    }
+
     pub fn deinit(self: *QuickAccessService) void {
+        self.attachWindow(null);
         self.input.deinit();
         self.controller.deinit();
         self.workspace_symbols.deinit();

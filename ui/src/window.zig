@@ -45,13 +45,6 @@ pub const Options = struct {
 };
 
 pub const RenderOptions = struct {
-    /// Native views can supply a caret after layout and paint, or suppress
-    /// the focused text input's caret while an overlay owns focus.
-    cursor: ?struct {
-        context: *anyopaque,
-        resolve: *const fn (*anyopaque) ?screen.TextCursor,
-    } = null,
-    images: ?*image_mod.Runtime = null,
     synchronized: bool = true,
 };
 
@@ -116,6 +109,35 @@ pub const Window = struct {
         layer: OverlayLayer,
     };
 
+    /// Outcome of a registered window cursor provider.
+    pub const CursorResult = union(enum) {
+        /// Defer to lower-priority providers or the focused DOM text input.
+        pass,
+        /// Hide the hardware caret (for example while a modal overlay owns focus).
+        suppress,
+        /// Show the hardware caret at this viewport position and style.
+        caret: screen.TextCursor,
+    };
+
+    /// An owner-registered caret provider queried after layout and paint.
+    /// Built-in DOM `textCursor()` resolves at priority 0: providers with
+    /// `priority > 0` can override or suppress the DOM caret, while providers
+    /// with `priority <= 0` supply fallbacks when no DOM text input owns focus.
+    pub const CursorProvider = struct {
+        context: *anyopaque,
+        resolve: *const fn (context: *anyopaque) CursorResult,
+        priority: i32 = 0,
+    };
+
+    pub const CursorRegistration = struct {
+        id: u64,
+    };
+
+    const RegisteredCursorProvider = struct {
+        id: u64,
+        provider: CursorProvider,
+    };
+
     allocator: std.mem.Allocator,
     doc: dom.Document,
     box_tree: *box.BoxTree,
@@ -145,6 +167,8 @@ pub const Window = struct {
     presentation_pending: bool = false,
     overlays: std.ArrayList(RegisteredOverlay) = .empty,
     next_overlay_id: u64 = 1,
+    cursor_providers: std.ArrayList(RegisteredCursorProvider) = .empty,
+    next_cursor_provider_id: u64 = 1,
 
     pub const PresentationScheduler = struct {
         context: *anyopaque,
@@ -190,6 +214,7 @@ pub const Window = struct {
         self.presentation_scheduler = null;
         self.presentation_pending = false;
         self.overlays.deinit(self.allocator);
+        self.cursor_providers.deinit(self.allocator);
         self.setPressedControl(null);
         self.backing.ansi_buf.deinit(self.allocator);
         self.doc.images.setLayoutInvalidator(null);
@@ -380,6 +405,52 @@ pub const Window = struct {
         }
     }
 
+    pub fn addCursorProvider(self: *Window, provider: CursorProvider) !CursorRegistration {
+        const id = self.next_cursor_provider_id;
+        self.next_cursor_provider_id +%= 1;
+        var index: usize = 0;
+        while (index < self.cursor_providers.items.len and
+            self.cursor_providers.items[index].provider.priority > provider.priority)
+        {
+            index += 1;
+        }
+        try self.cursor_providers.insert(self.allocator, index, .{ .id = id, .provider = provider });
+        return .{ .id = id };
+    }
+
+    pub fn removeCursorProvider(self: *Window, registration: CursorRegistration) void {
+        for (self.cursor_providers.items, 0..) |entry, index| {
+            if (entry.id == registration.id) {
+                _ = self.cursor_providers.orderedRemove(index);
+                return;
+            }
+        }
+    }
+
+    /// Resolves the hardware caret from registered providers and the focused DOM
+    /// text input. Providers with `priority > 0` run before `textCursor()`;
+    /// providers with `priority <= 0` run after it.
+    pub fn resolveCursor(self: *Window) ?screen.TextCursor {
+        for (self.cursor_providers.items) |entry| {
+            if (entry.provider.priority <= 0) break;
+            switch (entry.provider.resolve(entry.provider.context)) {
+                .pass => {},
+                .suppress => return null,
+                .caret => |caret| return caret,
+            }
+        }
+        if (self.textCursor()) |caret| return caret;
+        for (self.cursor_providers.items) |entry| {
+            if (entry.provider.priority > 0) continue;
+            switch (entry.provider.resolve(entry.provider.context)) {
+                .pass => {},
+                .suppress => return null,
+                .caret => |caret| return caret,
+            }
+        }
+        return null;
+    }
+
     /// Lays out the current tree and paints it into the next frame without
     /// encoding ANSI. The resulting cells are available through `grid()`.
     pub fn paintFrame(self: *Window) !void {
@@ -472,13 +543,13 @@ pub const Window = struct {
 
         // Painting a loaded img can queue a placement for its new geometry.
         // Send it before this frame's placeholder cells, even on a resize.
-        const images = options.images orelse self.doc.images.runtime;
+        const images = self.doc.images.runtime;
         const pending = if (images) |runtime| runtime.hasPending() and options.synchronized else false;
         if (pending) try writer.writeAll("\x1b[?2026h");
         if (images) |runtime| try runtime.flush(writer);
         try self.present(writer, .{ .synchronized = options.synchronized and !pending });
         if (pending) try writer.writeAll("\x1b[?2026l");
-        const cursor = if (options.cursor) |provider| provider.resolve(provider.context) else self.textCursor();
+        const cursor = self.resolveCursor();
         if (cursor) |position| {
             // Painting a changed row also moves the terminal's hardware cursor.
             if (self.backing.ansi_buf.items.len != 0 or !std.meta.eql(cursor, self.backing.presented_text_cursor))

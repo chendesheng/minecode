@@ -106,6 +106,8 @@ pub const Controller = struct {
     focus_subscription: ?SignalSubscription = null,
     output_subscription: ?SignalSubscription = null,
     readiness_loop: ?*ui.HostLoop = null,
+    ui_window: ?*ui.Window = null,
+    cursor_provider: ?ui.Window.CursorRegistration = null,
 
     pub fn initInPlace(self: *Controller, host: Host, pty_host_enabled: bool) void {
         self.* = .{
@@ -165,7 +167,31 @@ pub const Controller = struct {
         }
     }
 
+    pub fn attachWindow(self: *Controller, window: ?*ui.Window) void {
+        if (self.ui_window == window) return;
+        if (self.cursor_provider) |reg| {
+            self.cursor_provider = null;
+            if (self.ui_window) |prev| prev.removeCursorProvider(reg);
+        }
+        self.ui_window = window;
+        if (window) |win| {
+            self.cursor_provider = win.addCursorProvider(.{
+                .context = self,
+                .resolve = resolveCursor,
+                .priority = -100,
+            }) catch null;
+        }
+    }
+
+    fn resolveCursor(context: *anyopaque) ui.Window.CursorResult {
+        const self: *Controller = @ptrCast(@alignCast(context));
+        if (!self.host.panel_focused(self.host.context)) return .pass;
+        const cursor = self.cursorCell() orelse return .suppress;
+        return .{ .caret = .{ .row = cursor.row, .col = cursor.col, .shape = .block } };
+    }
+
     pub fn deinit(self: *Controller) void {
+        self.attachWindow(null);
         self.detachReadiness();
         self.tabbed_view.deinit(self.host.allocator);
         if (self.service) |service| {

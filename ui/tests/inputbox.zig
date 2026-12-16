@@ -286,7 +286,7 @@ test "InputBox: the caret is a bar at the insertion point" {
     try std.testing.expectEqual(style_mod.Pointer.text, (try surface.pointerAt(0, 0)).?);
 }
 
-test "Window: a native caret overrides a focused input once per change" {
+test "Window: registered cursor providers override, suppress and fall back around DOM inputs" {
     const allocator = std.testing.allocator;
     var window = try Surface.init(allocator, .{ .cols = 10, .rows = 1 });
     defer window.deinit();
@@ -297,27 +297,52 @@ test "Window: a native caret overrides a focused input once per change" {
     try expectRow(&window, &input, allocator, 10, "hi");
 
     const NativeView = struct {
-        caret: ?ui.screen.TextCursor = .{ .row = 0, .col = 2, .shape = .block, .blinking = false },
-        fn resolve(context: *anyopaque) ?ui.screen.TextCursor {
+        result: Surface.CursorResult = .{ .caret = .{ .row = 0, .col = 2, .shape = .block, .blinking = false } },
+        fn resolve(context: *anyopaque) Surface.CursorResult {
             const self: *@This() = @ptrCast(@alignCast(context));
-            return self.caret;
+            return self.result;
         }
     };
-    var view = NativeView{};
+    var override_view = NativeView{};
+    var fallback_view = NativeView{ .result = .{ .caret = .{ .row = 0, .col = 5, .shape = .underline, .blinking = false } } };
+    const override_reg = try window.addCursorProvider(.{
+        .context = &override_view,
+        .resolve = NativeView.resolve,
+        .priority = 100,
+    });
+    const fallback_reg = try window.addCursorProvider(.{
+        .context = &fallback_view,
+        .resolve = NativeView.resolve,
+        .priority = -100,
+    });
+    defer window.removeCursorProvider(fallback_reg);
+
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
-    try window.render(&out.writer, .{ .cursor = .{ .context = &view, .resolve = NativeView.resolve } });
+    // High-priority provider overrides the focused DOM input once per change.
+    try window.render(&out.writer, .{});
     try std.testing.expectEqualStrings("\x1b[1;3H\x1b[2 q\x1b[?25h", out.written());
     try std.testing.expectEqual(ui.screen.CursorShape.bar, window.textCursor().?.shape);
     out.clearRetainingCapacity();
-    try window.render(&out.writer, .{ .cursor = .{ .context = &view, .resolve = NativeView.resolve } });
+    try window.render(&out.writer, .{});
     try std.testing.expectEqual(@as(usize, 0), out.written().len);
-    view.caret = null;
-    try window.render(&out.writer, .{ .cursor = .{ .context = &view, .resolve = NativeView.resolve } });
+
+    // High-priority suppression hides the hardware caret even while DOM input is focused.
+    override_view.result = .suppress;
+    try window.render(&out.writer, .{});
     try std.testing.expectEqualStrings("\x1b[?25l", out.written());
+
+    // Passing lets the focused DOM input win over lower-priority fallbacks.
     out.clearRetainingCapacity();
+    override_view.result = .pass;
     try window.render(&out.writer, .{});
     try std.testing.expectEqualStrings("\x1b[1;3H\x1b[5 q\x1b[?25h", out.written());
+
+    // Removing the override and blurring the DOM input lets the fallback provider win.
+    window.removeCursorProvider(override_reg);
+    input.focused = false;
+    try expectRow(&window, &input, allocator, 10, "hi");
+    try std.testing.expectEqual(ui.screen.TextCursor{ .row = 0, .col = 5, .shape = .underline, .blinking = false }, window.resolveCursor().?);
 }
 
 test "InputBox: the native bar shares the first cell of a wide character" {

@@ -243,6 +243,8 @@ pub const AccessibleViewService = struct {
     provider_id: ?contextkey.IContextKey = null,
     config_listener: ?usize = null,
     editor_listener: ?usize = null,
+    ui_window: ?*ui.Window = null,
+    cursor_provider: ?ui.Window.CursorRegistration = null,
 
     pub const Host = struct {
         context: *anyopaque,
@@ -279,7 +281,31 @@ pub const AccessibleViewService = struct {
         self.provider_id = provider;
     }
 
+    pub fn attachWindow(self: *AccessibleViewService, window: ?*ui.Window) void {
+        if (self.ui_window == window) return;
+        if (self.cursor_provider) |reg| {
+            self.cursor_provider = null;
+            if (self.ui_window) |prev| prev.removeCursorProvider(reg);
+        }
+        self.ui_window = window;
+        if (window) |win| {
+            self.cursor_provider = win.addCursorProvider(.{
+                .context = self,
+                .resolve = resolveCursor,
+                .priority = 100,
+            }) catch null;
+        }
+    }
+
+    fn resolveCursor(context: *anyopaque) ui.Window.CursorResult {
+        const self: *AccessibleViewService = @ptrCast(@alignCast(context));
+        if (!self.visible()) return .pass;
+        const cell = self.cursorCell() orelse return .suppress;
+        return .{ .caret = .{ .row = cell.row, .col = cell.col, .shape = .block } };
+    }
+
     pub fn deinit(self: *AccessibleViewService) void {
+        self.attachWindow(null);
         self.close(false);
         if (self.config_listener) |id| self.configuration.?.on_did_change_configuration.?.unlisten(id);
         if (self.editor_listener) |id| self.editors.?.on_did_active_editor_change.unlisten(id);

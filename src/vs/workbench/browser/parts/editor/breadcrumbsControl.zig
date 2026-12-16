@@ -733,6 +733,8 @@ pub const BreadcrumbsControlCollection = struct {
     remove_listener: ?usize = null,
     editor_reg_listener: ?usize = null,
     suspended: bool = false,
+    ui_window: ?*ui.Window = null,
+    cursor_provider: ?ui.Window.CursorRegistration = null,
     host: CollectionHost,
 
     pub const CollectionHost = struct {
@@ -769,7 +771,29 @@ pub const BreadcrumbsControlCollection = struct {
         for (part.group_views.items) |pane| try self.addGroup(pane);
     }
 
+    pub fn attachWindow(self: *BreadcrumbsControlCollection, window: ?*ui.Window) void {
+        if (self.ui_window == window) return;
+        if (self.cursor_provider) |reg| {
+            self.cursor_provider = null;
+            if (self.ui_window) |prev| prev.removeCursorProvider(reg);
+        }
+        self.ui_window = window;
+        if (window) |win| {
+            self.cursor_provider = win.addCursorProvider(.{
+                .context = self,
+                .resolve = resolveCursor,
+                .priority = 150,
+            }) catch null;
+        }
+    }
+
+    fn resolveCursor(context: *anyopaque) ui.Window.CursorResult {
+        const self: *BreadcrumbsControlCollection = @ptrCast(@alignCast(context));
+        return if (self.pickerVisible()) .suppress else .pass;
+    }
+
     pub fn deinit(self: *BreadcrumbsControlCollection) void {
+        self.attachWindow(null);
         if (self.editor_reg_listener) |id| {
             if (self.host.editor_resolver) |resolver| resolver.on_did_change_editor_registrations.unlisten(id);
             self.editor_reg_listener = null;

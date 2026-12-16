@@ -583,6 +583,8 @@ pub const TerminalWorkbench = struct {
         self.focus_hints = null;
         self.definitions_peek = .{ .allocator = allocator, .navigate_context = self, .navigate_fn = definitionsPeekNavigate };
         self.markers_controller = markers_window_controller.Controller.init(allocator);
+        self.markers_controller.attachWindow(surface, self, markersContentRect);
+        errdefer self.markers_controller.attachWindow(null, null, null);
         self.allocator = allocator;
         self.view_factory = view_factory;
         self.io = io;
@@ -625,6 +627,8 @@ pub const TerminalWorkbench = struct {
         self.rows = surface.document().rows;
         self.is_pasting = false;
         self.terminal_controller.initInPlace(terminalWindowHost(self), options.pty_host);
+        self.terminal_controller.attachWindow(surface);
+        errdefer self.terminal_controller.attachWindow(null);
         errdefer self.terminal_controller.suggest.service.deinit();
         self.focus_subscriptions = .{ null, null, null, null, null, null };
         self.list_focus_subscription = null;
@@ -711,6 +715,7 @@ pub const TerminalWorkbench = struct {
         self.action_widget_api = self.action_widget_service.interface();
         errdefer self.action_widget_service.deinit();
         self.accessible_view = .init(allocator, io, view_factory, .{ .context = self, .request_frame = requestWorkbenchFrame, .lookup_keybinding = accessibilityKeybindingLabel, .visibility_changed = accessibilityVisibilityChanged, .window = &self.window_events });
+        self.accessible_view.attachWindow(surface);
         errdefer self.accessible_view.deinit();
         try @import("../workbench.common.main.zig").registerAccessibleViews(&self.accessible_view.registry);
         self.accessible_view_api = self.accessible_view.interface();
@@ -913,6 +918,7 @@ pub const TerminalWorkbench = struct {
         };
         self.markers_controller.range_highlights = try RangeHighlightDecorations.create(allocator, @import("../browser/codeeditor.zig").Host.forEditorPart(self.part));
         self.part.attachWindow(&self.window_events);
+        self.part.attachUiWindow(surface, editorCursorHost(self));
         try self.part.base.register(self.layout.interface());
         self.editor_resolver = editor_resolver_impl.EditorResolverService.init(allocator, self.configuration_api, .{
             .context = self,
@@ -976,6 +982,7 @@ pub const TerminalWorkbench = struct {
                 }
             }.run,
         });
+        self.breadcrumbs.attachWindow(surface);
         errdefer self.breadcrumbs.deinit();
         self.editor_drop_target.init(allocator, self.part, &self.window_events, &self.configuration, &self.theme_controller.theme_palette, &self.pointer, .{
             .context = self,
@@ -1797,6 +1804,8 @@ pub const TerminalWorkbench = struct {
         self.list_scroll_subscription = try self.lists.on_did_change_scroll.listenSignal(self, onListScrollChanged);
         try self.terminal_controller.attachList();
         self.list_search_controller = .{ .host = listSearchHost(self) };
+        self.list_search_controller.attachWindow(self.ui_window, self, sidebarTitleRect);
+        errdefer self.list_search_controller.deinit();
         self.host_service = .init(self.allocator, .{ .context = self, .run = requestQuit });
         errdefer self.host_service.deinit();
         self.dialog_service = .init(self.allocator);
@@ -1873,6 +1882,7 @@ pub const TerminalWorkbench = struct {
         self.text_file_service.notifications = self.notification_api;
         self.layout.notification_service = self.notification_api;
         self.statusbar = try StatusbarService.init(self.allocator);
+        self.statusbar.main_part.attachWindow(self.ui_window);
         errdefer self.statusbar.deinit();
         self.progress_service = .{ .allocator = self.allocator, .notifications = self.notification_api, .statusbar = &self.statusbar, .window = &self.window_events, .changed = .{ .context = self, .run = progressChanged } };
         errdefer self.progress_service.deinit();
@@ -2155,6 +2165,7 @@ pub const TerminalWorkbench = struct {
             },
         );
         errdefer self.quick_access.deinit();
+        self.quick_access.attachWindow(self.ui_window);
         try self.quick_access.widget.attachList(&self.lists);
         try self.terminal_controller.attachQuickAccess(self.quick_access, &self.commands, self.instantiation);
         self.quick_access.widget.input.copy_support = &self.copy_support;
@@ -6451,6 +6462,43 @@ fn extensionsWindowHost(workbench: *TerminalWorkbench) extensions_viewlet.Window
         .notifications = Adapter.notificationsApi,
         .active_tab = Adapter.activeTab,
         .status = Adapter.showStatus,
+    };
+}
+
+fn sidebarTitleRect(context: *anyopaque) ui.Rect {
+    const self: *const TerminalWorkbench = @ptrCast(@alignCast(context));
+    return @import("../browser/parts/sidebar/sidebarPart.zig").layout(&self.sidebar_part, self.geometry().sidebarRect()).title;
+}
+
+fn markersContentRect(context: *anyopaque) ui.Rect {
+    const self: *const TerminalWorkbench = @ptrCast(@alignCast(context));
+    return @import("../browser/parts/panel/panelPart.zig").contentRect(self.geometry().panelRect());
+}
+
+fn editorCursorHost(workbench: *TerminalWorkbench) editor_part.EditorPart(GroupPane).CursorHost {
+    const Host = struct {
+        fn get(context: *anyopaque) *TerminalWorkbench {
+            return @ptrCast(@alignCast(context));
+        }
+        fn hasEditorFocus(context: *anyopaque) bool {
+            return get(context).focus == .editor;
+        }
+        fn editorVisible(context: *anyopaque) bool {
+            return get(context).layout.isVisible(.editor);
+        }
+        fn editorRect(context: *anyopaque) ui.Rect {
+            return get(context).geometry().workbenchGridLayout().editor;
+        }
+        fn viewportCols(context: *anyopaque) usize {
+            return get(context).cols;
+        }
+    };
+    return .{
+        .context = workbench,
+        .has_editor_focus = Host.hasEditorFocus,
+        .editor_visible = Host.editorVisible,
+        .editor_rect = Host.editorRect,
+        .viewport_cols = Host.viewportCols,
     };
 }
 

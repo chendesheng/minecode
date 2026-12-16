@@ -265,8 +265,44 @@ pub const Controller = struct {
     list_search: ListSearch = .{},
     tree_find: TreeFindInput = .{},
     label: dom_text.RetainedOverlayLabel = .{},
+    ui_window: ?*ui.Window = null,
+    cursor_provider: ?ui.Window.CursorRegistration = null,
+    title_rect_ctx: ?*anyopaque = null,
+    title_rect_fn: ?*const fn (*anyopaque) ui.Rect = null,
+
+    pub fn attachWindow(
+        self: *Controller,
+        window: ?*ui.Window,
+        title_rect_ctx: ?*anyopaque,
+        title_rect_fn: ?*const fn (*anyopaque) ui.Rect,
+    ) void {
+        if (self.cursor_provider) |reg| {
+            self.cursor_provider = null;
+            if (self.ui_window) |prev| prev.removeCursorProvider(reg);
+        }
+        self.ui_window = window;
+        self.title_rect_ctx = title_rect_ctx;
+        self.title_rect_fn = title_rect_fn;
+        if (window) |win| {
+            self.cursor_provider = win.addCursorProvider(.{
+                .context = self,
+                .resolve = resolveCursor,
+                .priority = 300,
+            }) catch null;
+        }
+    }
+
+    fn resolveCursor(context: *anyopaque) ui.Window.CursorResult {
+        const self: *Controller = @ptrCast(@alignCast(context));
+        if (!self.tree_find.active and !self.list_search.active) return .pass;
+        const get_rect = self.title_rect_fn orelse return .pass;
+        const rect = get_rect(self.title_rect_ctx orelse return .pass);
+        const caret = self.cursorCell(rect) orelse return .pass;
+        return .{ .caret = .{ .row = caret.row, .col = caret.col } };
+    }
 
     pub fn deinit(self: *Controller) void {
+        self.attachWindow(null, null, null);
         self.label.deinit();
     }
 

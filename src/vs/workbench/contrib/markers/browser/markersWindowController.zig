@@ -4,6 +4,7 @@
 // MarkersView host on first reveal.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const ui = @import("ui");
 const markers_view = @import("markersView.zig");
 const MarkersView = markers_view.MarkersView;
 const MarkersViewHost = markers_view.Host;
@@ -31,6 +32,10 @@ pub const Controller = struct {
     range_highlights: ?*RangeHighlightDecorations = null,
     marker_listener: ?Emitter(MarkerChangeEvent).ListenerId = null,
     listened_service: ?*MarkerService = null,
+    ui_window: ?*ui.Window = null,
+    cursor_provider: ?ui.Window.CursorRegistration = null,
+    content_rect_ctx: ?*anyopaque = null,
+    content_rect_fn: ?*const fn (*anyopaque) ui.Rect = null,
 
     pub fn init(allocator: Allocator) Controller {
         return .{
@@ -40,7 +45,40 @@ pub const Controller = struct {
         };
     }
 
+    pub fn attachWindow(
+        self: *Controller,
+        window: ?*ui.Window,
+        content_rect_ctx: ?*anyopaque,
+        content_rect_fn: ?*const fn (*anyopaque) ui.Rect,
+    ) void {
+        if (self.cursor_provider) |reg| {
+            self.cursor_provider = null;
+            if (self.ui_window) |prev| prev.removeCursorProvider(reg);
+        }
+        self.ui_window = window;
+        self.content_rect_ctx = content_rect_ctx;
+        self.content_rect_fn = content_rect_fn;
+        if (window) |win| {
+            self.cursor_provider = win.addCursorProvider(.{
+                .context = self,
+                .resolve = resolveCursor,
+                .priority = 250,
+            }) catch null;
+        }
+    }
+
+    fn resolveCursor(context: *anyopaque) ui.Window.CursorResult {
+        const self: *Controller = @ptrCast(@alignCast(context));
+        const view = if (self.view) |*v| v else return .pass;
+        if (!view.filter_editing) return .pass;
+        const get_rect = self.content_rect_fn orelse return .pass;
+        const rect = get_rect(self.content_rect_ctx orelse return .pass);
+        const caret = view.filterCursor(rect) orelse return .pass;
+        return .{ .caret = .{ .row = caret.row, .col = caret.col } };
+    }
+
     pub fn deinit(self: *Controller) void {
+        self.attachWindow(null, null, null);
         self.detachMarkerListener();
         self.quickfix.deinit();
         self.state.deinit();

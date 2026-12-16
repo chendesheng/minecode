@@ -31,11 +31,13 @@ pub const context_menu_service_id = @import("../../instantiation/common/instanti
 
 pub const ContextMenuService = struct {
     pub const overlay_z_index: i32 = 100;
+    pub const cursor_priority: i32 = 200;
 
     disposed: bool = false,
     current: ?*Menu = null,
     window: ?*ui.Window = null,
     overlay: ?ui.Window.OverlayRegistration = null,
+    cursor_provider: ?ui.Window.CursorRegistration = null,
     theme: ui.ContextMenuTheme = .{},
     on_did_show_context_menu: Emitter(void),
     on_did_hide_context_menu: Emitter(void),
@@ -53,19 +55,37 @@ pub const ContextMenuService = struct {
     }
 
     fn mountOverlay(self: *ContextMenuService) void {
-        if (self.overlay != null) return;
         const window = self.window orelse return;
-        self.overlay = window.addOverlay(.{
-            .context = self,
-            .paint = paintOverlay,
-            .z_index = overlay_z_index,
-        }) catch null;
+        if (self.overlay == null) {
+            self.overlay = window.addOverlay(.{
+                .context = self,
+                .paint = paintOverlay,
+                .z_index = overlay_z_index,
+            }) catch null;
+        }
+        if (self.cursor_provider == null) {
+            self.cursor_provider = window.addCursorProvider(.{
+                .context = self,
+                .resolve = resolveCursor,
+                .priority = cursor_priority,
+            }) catch null;
+        }
     }
 
     fn detachOverlay(self: *ContextMenuService) void {
-        const reg = self.overlay orelse return;
-        self.overlay = null;
-        if (self.window) |window| window.removeOverlay(reg);
+        if (self.overlay) |reg| {
+            self.overlay = null;
+            if (self.window) |window| window.removeOverlay(reg);
+        }
+        if (self.cursor_provider) |reg| {
+            self.cursor_provider = null;
+            if (self.window) |window| window.removeCursorProvider(reg);
+        }
+    }
+
+    fn resolveCursor(context: *anyopaque) ui.Window.CursorResult {
+        const self: *ContextMenuService = @ptrCast(@alignCast(context));
+        return if (self.current != null) .suppress else .pass;
     }
 
     fn paintOverlay(context: *anyopaque, target: ui.Window.OverlayTarget) anyerror!void {
