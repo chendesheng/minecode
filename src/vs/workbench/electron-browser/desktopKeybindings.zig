@@ -33,15 +33,20 @@ const markdown_toggle_when = Expr{ .Or = @constCast(&[_]*const Expr{ &markdown_s
 const status_focused = Expr{ .Defined = "statusBarFocused" };
 const compare_active = Expr{ .Defined = "textCompareEditorActive" };
 
-const sidebar_escape = Expr{ .And = @constCast(&[_]*const Expr{
+const composite_focus = Expr{ .Or = @constCast(&[_]*const Expr{
     &.{ .Defined = "sideBarFocus" },
+    &.{ .Defined = "panelFocus" },
+}) };
+const composite_escape = Expr{ .And = @constCast(&[_]*const Expr{
+    &composite_focus,
+    &.{ .Not = "terminalFocus" },
     &.{ .Not = "inZenMode" },
 }) };
 
 const base_global_keybinding_rules = [_]keybinding_registry.IKeybindingRule{
-    // Terminal Escape returns from the sidebar after the active view, list
+    // Terminal Escape returns from the sidebar or panel after the active view, list
     // search and user bindings have had an opportunity to consume the key.
-    .{ .id = "workbench.action.focusActiveEditorGroup", .weight = 0, .when = &sidebar_escape, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.Escape) } },
+    .{ .id = "workbench.action.focusActiveEditorGroup", .weight = 0, .when = &composite_escape, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.Escape) } },
     // Terminal alternatives for split and change navigation. Resolve them
     // through the same commands and user overrides as the browser bindings.
     .{ .id = "workbench.action.splitEditorRight", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.Backslash) } },

@@ -55,9 +55,6 @@ pub const CompositeBody = struct {
     layout: ?*const fn (*anyopaque, *ui.Node, CompositeLayout) anyerror!bool = null,
     focus: ?*const fn (*anyopaque) void = null,
     toolbar_width: ?*const fn (*anyopaque, ui.Rect) usize = null,
-    /// Inline input (e.g. a filter) handles Escape before part-level shortcuts.
-    input_focused: ?*const fn (*anyopaque) bool = null,
-    consume_unhandled_keys: bool = false,
     /// Native controls can have separate focus targets for tabs, panes and
     /// toolbar buttons. They choose which presses transfer keyboard focus.
     handles_pointer_focus: bool = false,
@@ -275,14 +272,6 @@ pub const PaneCompositePart = struct {
         _ = try parent.appendChild(node);
         errdefer node.remove();
         if (self.bodies.get(id)) |body| if (body.mount) |mount| try mount(body.context, node);
-    }
-
-    /// The mounted composite owns keydown. Before its first focus event,
-    /// target its body. A focused child (e.g. a search field) takes priority.
-    pub fn dispatchKey(self: *const PaneCompositePart, event: *const ui.KeyEvent) bool {
-        const parent = self.activeContainer() orelse return false;
-        const target = if (parent.contains(parent.ownerDocument().focusedElement())) parent else parent.firstChild() orelse parent;
-        return @import("../../../base/browser/ui/viewBody.zig").ViewBody.dispatchKeyTo(target, event);
     }
 
     pub fn activeContainer(self: *const PaneCompositePart) ?*ui.Node {

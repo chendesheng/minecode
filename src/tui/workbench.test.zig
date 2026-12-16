@@ -186,6 +186,7 @@ fn eventuallyContributions(wb: *Workbench) !void {
 }
 
 fn dispatchWindowKey(workbench: *Workbench, key: *const ui.KeyEvent) bool {
+    _ = workbench.ensureGlobalService() catch return false;
     var event = key.*;
     return ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &event, null);
 }
@@ -3064,13 +3065,13 @@ test "Workbench: Problems panel, status count and range highlight" {
     try std.testing.expect(workbench.markers_controller.range_highlights.?.highlighted);
 
     const down = ui.KeyEvent{ .key = .down };
-    try std.testing.expect(workbench.panel_part.dispatchKey(&down));
+    try std.testing.expect(dispatchWindowKey(workbench, &down));
     try std.testing.expectEqual(Focus.problems, workbench.focus);
     try std.testing.expectEqual(@as(usize, 3), workbench.activeTab().?.editor.modelCursorPosition().lineNumber);
     try std.testing.expect(workbench.markers_controller.range_highlights.?.highlighted);
-    try std.testing.expect(workbench.panel_part.dispatchKey(&.{ .key = .up }));
+    try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .up }));
     const enter = ui.KeyEvent{ .key = .enter };
-    try std.testing.expect(workbench.panel_part.dispatchKey(&enter));
+    try std.testing.expect(dispatchWindowKey(workbench, &enter));
     try std.testing.expectEqual(@as(usize, 2), workbench.activeTab().?.editor.modelCursorPosition().lineNumber);
     try std.testing.expect(!workbench.markers_controller.range_highlights.?.highlighted);
 
@@ -3198,9 +3199,9 @@ test "Workbench: Problems table mode renders rows and follows filter and tree sw
     try renderFrame(workbench, &out.writer);
     try std.testing.expect(try workbenchFrameHasText(workbench, allocator, "💡"));
     marker_view.quick_fix_action.setQuickFixes(&.{});
-    try std.testing.expect(workbench.panel_part.dispatchKey(&.{ .key = .down }));
+    try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .down }));
     try std.testing.expectEqualStrings("second", view.selectedMarker().?.message);
-    try std.testing.expect(workbench.panel_part.dispatchKey(&.{ .key = .up }));
+    try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .up }));
     try std.testing.expectEqualStrings("boom", view.selectedMarker().?.message);
 
     try view.setFilter("boom");
@@ -3240,18 +3241,18 @@ test "Workbench: Problems table mode renders rows and follows filter and tree sw
     try std.testing.expect(view.filter_editing);
     try std.testing.expectEqualStrings("boom", view.filter_text);
     try std.testing.expect(keys.getContextKeyValue("problemsFilterFocus").boolean);
-    try std.testing.expect(workbench.panel_part.dispatchKey(&.{ .key = .escape }));
+    try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .escape }));
     try std.testing.expect(!view.filter_editing);
     try std.testing.expectEqualStrings("", view.filter_text);
     try std.testing.expectEqual(@as(usize, 2), view.table.?.length());
     try std.testing.expect(!keys.getContextKeyValue("problemsFilterFocus").boolean);
 
     try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_FOCUS_FILTER);
-    try std.testing.expect(workbench.panel_part.dispatchKey(&.{ .key = .{ .text = "sec" } }));
+    try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .{ .text = "sec" } }));
     try std.testing.expectEqualStrings("sec", view.filter_text);
     try std.testing.expectEqual(@as(usize, 1), view.table.?.length());
     try std.testing.expectEqualStrings("second", view.table.?.items[0].marker.message);
-    try std.testing.expect(workbench.panel_part.dispatchKey(&.{ .key = .backspace }));
+    try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .backspace }));
     try std.testing.expectEqualStrings("se", view.filter_text);
     out.clearRetainingCapacity();
     try renderFrame(workbench, &out.writer);
@@ -3264,14 +3265,14 @@ test "Workbench: Problems table mode renders rows and follows filter and tree sw
     try std.testing.expect(problems.parent == null);
     try std.testing.expect(!try workbenchFrameHasText(workbench, allocator, "Filter: se"));
     // The inactive Problems filter must not consume Debug Console input.
-    try std.testing.expect(workbench.panel_part.dispatchKey(&.{ .key = .{ .text = "x" } }));
+    try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .{ .text = "x" } }));
     try std.testing.expectEqualStrings("se", view.filter_text);
     try workbench.showProblems();
     try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_FOCUS_FILTER);
     try renderFrame(workbench, &out.writer);
     try std.testing.expectEqual(filter, view.filter_label.node.?);
     try std.testing.expect(try workbenchFrameHasText(workbench, allocator, "Filter: se"));
-    try std.testing.expect(workbench.panel_part.dispatchKey(&.{ .key = .enter }));
+    try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .enter }));
     try std.testing.expect(!view.filter_editing);
     try std.testing.expectEqualStrings("se", view.filter_text);
 
@@ -3341,8 +3342,8 @@ test "Workbench: Problems table mode renders rows and follows filter and tree sw
     try std.testing.expectEqual(@as(usize, 3), view.markerCount());
 
     try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_FOCUS_FILTER);
-    try std.testing.expect(workbench.panel_part.dispatchKey(&.{ .key = .{ .text = "boom" } }));
-    try std.testing.expect(workbench.panel_part.dispatchKey(&.{ .key = .enter }));
+    try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .{ .text = "boom" } }));
+    try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .enter }));
     try std.testing.expectEqual(@as(usize, 2), view.filter_history.items.len);
     try std.testing.expectEqualStrings("se", view.filter_history.items[0]);
     try std.testing.expectEqualStrings("boom", view.filter_history.items[1]);
@@ -3350,13 +3351,13 @@ test "Workbench: Problems table mode renders rows and follows filter and tree sw
     try std.testing.expectEqualStrings("", view.filter_text);
     try std.testing.expectEqual(@as(usize, 2), view.filter_history.items.len);
     try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_FOCUS_FILTER);
-    try std.testing.expect(workbench.panel_part.dispatchKey(&.{ .key = .up }));
+    try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .up }));
     try std.testing.expectEqualStrings("boom", view.filter_text);
-    try std.testing.expect(workbench.panel_part.dispatchKey(&.{ .key = .up }));
+    try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .up }));
     try std.testing.expectEqualStrings("se", view.filter_text);
-    try std.testing.expect(workbench.panel_part.dispatchKey(&.{ .key = .down }));
+    try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .down }));
     try std.testing.expectEqualStrings("boom", view.filter_text);
-    try std.testing.expect(workbench.panel_part.dispatchKey(&.{ .key = .down }));
+    try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .down }));
     try std.testing.expectEqualStrings("", view.filter_text);
     try std.testing.expectEqual(@as(usize, 2), view.filter_history.items.len);
 }
@@ -3752,7 +3753,7 @@ test "Workbench: panel title hosts the four upstream panel tabs" {
 
     // Escape hands focus back to the editor, then the toggle command hides and
     // re-reveals the Debug Console container.
-    try std.testing.expect(workbench.panel_part.dispatchKey(&.{ .key = .escape }));
+    try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .escape }));
     try std.testing.expectEqual(Focus.editor, workbench.focus);
     try workbench.commands.execute("workbench.debug.action.toggleRepl");
     try std.testing.expect(!workbench.geometry().panelShown());
@@ -16790,7 +16791,7 @@ test "Diff editor commands: refactor preview shows real multi-diff models and ap
     try expectLine(original, 1, "old");
     try std.testing.expectEqual(@as(usize, 1), session.operations.checked.checked_count);
     // The pane's tree opens the registered transient multi-diff input.
-    try std.testing.expect(wb.panel_part.dispatchKey(&.{ .key = .enter }));
+    try std.testing.expect(dispatchWindowKey(wb, &.{ .key = .enter }));
     for (0..32) |_| _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io) + 1000);
     const tab = wb.activeTab().?;
     try std.testing.expect(multi_diff_editor_mod.fromTab(tab) != null);

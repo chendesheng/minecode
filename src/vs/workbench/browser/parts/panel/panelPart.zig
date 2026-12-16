@@ -475,29 +475,13 @@ pub const PanelPart = struct {
         );
     }
 
-    /// Deliver keydown to the mounted body. The terminal's Escape-to-editor
-    /// default runs only if neither the target nor a keybinding consumed it.
-    pub fn dispatchKey(self: *PanelPart, event: *const ui.KeyEvent) bool {
-        if (!self.visible or !self.focused) return false;
-        const active = self.pane.active_id orelse return false;
-        if (self.focused_composite) |id| if (!std.mem.eql(u8, active, id)) return false;
-        const body = self.pane.activeBody() orelse return false;
-        const manager = self.layout_service orelse return false;
-        if (event.key == .escape and manager.isZenModeActive()) {
-            const input_focused = body.input_focused orelse return false;
-            if (!input_focused(body.context)) return false;
-        }
-        if (self.pane.dispatchKey(event)) return true;
-        if (event.key == .escape) {
-            manager.interface().focusPart(.editor);
-            return true;
-        }
-        return body.consume_unhandled_keys;
-    }
-
     pub fn setFocused(self: *PanelPart, focused: bool) void {
         self.focused = focused;
         if (self.activeViewPaneContainer()) |container| container.setFocused(focused and self.visible);
+        if (focused and self.visible) {
+            const panel = self.base.getContainer() orelse return;
+            if (!panel.contains(panel.ownerDocument().focusedElement())) self.pane.focusBody();
+        }
     }
 
     pub fn setVisible(self: *PanelPart, visible: bool) !void {

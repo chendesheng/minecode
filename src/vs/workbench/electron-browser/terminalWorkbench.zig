@@ -4844,7 +4844,9 @@ pub const TerminalWorkbench = struct {
             // Only mounted bodies with a native input adapter defer dispatch.
             // The rest of the document follows focus, including nested fields.
             const target = focused orelse return false;
-            if (self.panel_part.pane.activeContainer()) |body| if (body.contains(target)) return false;
+            if (self.focus == .terminal) {
+                if (self.panel_part.pane.activeContainer()) |body| if (body.contains(target)) return false;
+            }
             if (self.activeTab()) |tab| if (tab.hasNativeKeyFocus(target)) return false;
         }
         if (ui.event.dispatchEventInFocusScope(doc, event, null) or in_overlay) return true;

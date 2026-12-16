@@ -976,7 +976,9 @@ pub const MarkersView = struct {
     fn onKeyDown(ctx: ?*anyopaque, event: *ui.KeyEvent) void {
         const self: *MarkersView = @ptrCast(@alignCast(ctx.?));
         if (event.default_prevented) return;
-        if ((self.filterInputKey(event) catch false) or (self.handleKey(event) catch false)) {
+        // Escape edits the filter first. Otherwise it bubbles to the
+        // workbench bindings, including the Zen Mode chord.
+        if ((self.filterInputKey(event) catch false) or (event.key != .escape and (self.handleKey(event) catch false))) {
             event.preventDefault();
             event.stopPropagation();
         }
