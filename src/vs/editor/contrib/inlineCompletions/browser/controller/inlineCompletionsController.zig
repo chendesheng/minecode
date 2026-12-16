@@ -19,6 +19,7 @@ pub const InlineCompletionsController = struct {
     pub const Transport = struct {
         context: *anyopaque,
         window: *dispatch.Queue,
+        keys: ?*@import("inlineCompletionContextKeys.zig").InlineCompletionContextKeys = null,
         enabled: *const fn (*anyopaque) bool,
         request: *const fn (*anyopaque, i64) anyerror!void,
         cancel: *const fn (*anyopaque, bool) void,
@@ -163,6 +164,11 @@ pub const InlineCompletionsController = struct {
             if (!(visibility.inlineCompletionIsVisible(self.editor.allocator, replacement, null, self.editor.model, self.position) catch false)) return false;
             if (!(ghost.show(range, text) catch false)) return false;
         }
+        if (self.transport.?.keys) |keys| {
+            keys.suggestion.set(.{ .boolean = !is_edit });
+            keys.edit.set(.{ .boolean = is_edit });
+            keys.at_edit.set(.{ .boolean = is_edit and inline_view.tabAction(range, self.position) != .jump });
+        }
         surface.invalidate();
         return true;
     }
@@ -172,6 +178,7 @@ pub const InlineCompletionsController = struct {
         self.edit_task.schedule(null);
         self.request_task.schedule(null);
         host.cancel(host.context, self.accepting);
+        if (host.keys) |keys| keys.clear();
         if (view.ViewBinding.currentView(self.editor)) |surface| {
             if (surface.ghost_text.text() != null) {
                 surface.ghost_text.clear();
@@ -191,6 +198,7 @@ pub const InlineCompletionsController = struct {
         defer self.jumping = false;
         if (!try ghost.jump()) return false;
         if (ghost.jumpPosition()) |target| self.position = target;
+        if (host.keys) |keys| keys.at_edit.set(.{ .boolean = inline_view.tabAction(range, self.position) != .jump });
         self.version = self.editor.model.getVersionId();
         host.refresh(host.context);
         return true;

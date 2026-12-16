@@ -75,7 +75,7 @@ pub fn installContributions(editor: *Editor) !void {
     try editor.registerEditorContribution(@import("contrib/indentation/browser/indentation.zig").AutoIndentOnPaste, .before_first_interaction);
     try editor.registerEditorContribution(@import("contrib/multicursor/browser/multicursor.zig").SelectionHighlighter, .after_first_render);
     try editor.registerEditorContribution(@import("contrib/contextmenu/browser/contextmenu.zig").ContextMenuController, .before_first_interaction);
-    try editor.registerEditorContribution(@import("contrib/inlineCompletions/browser/controller/inlineCompletionsController.zig").InlineCompletionsController, .eventually);
+    try editor.registerEditorContribution(@import("contrib/inlineCompletions/browser/inlineCompletions.contribution.zig").InlineCompletionsController, .eventually);
     try editor.registerEditorContribution(@import("contrib/gotoSymbol/browser/link/goToDefinitionAtPosition.zig").GotoDefinitionAtPositionEditorContribution, .before_first_interaction);
     try editor.registerEditorContribution(@import("contrib/unusualLineTerminators/browser/unusualLineTerminators.zig").UnusualLineTerminatorsDetector, .after_first_render);
     try editor.registerEditorContribution(@import("contrib/longLinesHelper/browser/longLinesHelper.zig").LongLinesHelper, .before_first_interaction);
@@ -244,6 +244,7 @@ pub fn registerActions(registrar: ActionRegistrar) !void {
     for (@import("contrib/find/browser/findController.zig").editor_actions) |action| try registrar.registerEditorAction(action);
     try @import("contrib/suggest/browser/suggestController.zig").registerMenus(registrar.menus);
     for (@import("contrib/suggest/browser/suggestController.zig").editor_actions) |action| try registrar.registerEditorAction(action);
+    for (@import("contrib/inlineCompletions/browser/inlineCompletions.contribution.zig").editor_actions) |action| try registrar.registerEditorAction(action);
     for (@import("contrib/comment/browser/comment.zig").editor_actions) |action| try registrar.registerEditorAction(action);
     for (@import("contrib/linesOperations/browser/linesOperations.zig").editor_actions) |action| try registrar.registerEditorAction(action);
     for (@import("contrib/linesOperations/browser/linesOperations.zig").indent_actions) |action| try registrar.registerEditorAction(action);
