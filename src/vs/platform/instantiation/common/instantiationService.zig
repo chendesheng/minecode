@@ -13,6 +13,7 @@ const dispatch = @import("../../../base/common/windowDispatch.zig");
 const collection = @import("serviceCollection.zig");
 const descriptors = @import("descriptors.zig");
 const ServicesAccessor = api.ServicesAccessor;
+const Subscription = @import("../../../base/common/event.zig").SignalSubscription;
 pub const instantiation_service_id = api.ServiceIdentifier(InstantiationService, "instantiationService");
 
 pub const Options = struct {
@@ -22,6 +23,36 @@ pub const Options = struct {
     strict: bool = false,
     idle_queue: ?*dispatch.Queue = null,
 };
+
+/// Zig has no property proxy. A consumer takes a typed service reference
+/// during injection, chooses the onDid/onWill subscription explicitly, and
+/// calls get for an operation that needs the real instance.
+pub fn DelayedService(comptime Id: type) type {
+    return struct {
+        owner: *InstantiationService,
+
+        pub fn get(self: @This()) !*Id.Value {
+            if (self.owner.disposed) return error.ServiceDisposed;
+            return @ptrCast(@alignCast(try self.owner.getOrCreate(Id.id, @typeName(Id.Value))));
+        }
+
+        pub fn listen(self: @This(), context: anytype, comptime subscribe: fn (*Id.Value, @TypeOf(context)) anyerror!Subscription) !Subscription {
+            if (self.owner.disposed) return error.ServiceDisposed;
+            const pending = self.owner.delayed.get(Id.id) orelse return subscribe(try self.get(), context);
+            if (pending.failure) |err| return err;
+            const entry = self.owner.services.entries.get(Id.id) orelse return error.UnknownService;
+            if (entry.value == .instance) return subscribe(try self.get(), context);
+            const Adapter = struct {
+                fn attach(instance: *anyopaque, raw: *anyopaque) !Subscription {
+                    return subscribe(@ptrCast(@alignCast(instance)), @ptrCast(@alignCast(raw)));
+                }
+            };
+            const index = pending.listeners.items.len;
+            try pending.listeners.append(self.owner.allocator, .{ .context = context, .attach = Adapter.attach });
+            return .{ .emitter = pending, .listener_id = index, .remove = InstantiationService.Delayed.remove };
+        }
+    };
+}
 
 pub const InstantiationService = struct {
     allocator: std.mem.Allocator,
@@ -44,6 +75,34 @@ pub const InstantiationService = struct {
         id: []const u8,
         task: dispatch.Task,
         failure: ?anyerror = null,
+        listeners: std.ArrayList(?EarlyListener) = .empty,
+
+        const EarlyListener = struct {
+            context: *anyopaque,
+            attach: *const fn (*anyopaque, *anyopaque) anyerror!Subscription,
+            subscription: ?Subscription = null,
+        };
+
+        fn remove(context: *anyopaque, index: usize) void {
+            const self: *Delayed = @ptrCast(@alignCast(context));
+            const listener = self.listeners.items[index] orelse return;
+            self.listeners.items[index] = null;
+            if (listener.subscription) |subscription| subscription.dispose();
+        }
+
+        fn detachListeners(self: *Delayed) void {
+            for (0..self.listeners.items.len) |i| remove(self, i);
+        }
+
+        fn attachListeners(self: *Delayed, instance: *anyopaque) !void {
+            for (0..self.listeners.items.len) |i| {
+                const listener = self.listeners.items[i] orelse continue;
+                const subscription = try listener.attach(instance, listener.context);
+                if (self.listeners.items[i]) |*current| {
+                    current.subscription = subscription;
+                } else subscription.dispose();
+            }
+        }
 
         fn run(context: *anyopaque, _: i64, _: bool) bool {
             const self: *Delayed = @ptrCast(@alignCast(context));
@@ -69,6 +128,23 @@ pub const InstantiationService = struct {
             }
         }
     };
+
+    pub fn getDelayed(self: *InstantiationService, comptime Id: type) !DelayedService(Id) {
+        if (self.disposed) return error.ServiceDisposed;
+        const found = self.findEntry(Id.id) orelse return error.UnknownService;
+        if (!std.mem.eql(u8, found.entry.value_type, @typeName(Id.Value))) return error.ServiceTypeMismatch;
+        switch (found.entry.value) {
+            .instance => {},
+            .descriptor => |descriptor| {
+                if (descriptor.supports_delayed_instantiation) {
+                    _ = try found.service.delay(Id.id);
+                } else {
+                    _ = try found.service.instantiate(Id.id, descriptor);
+                }
+            },
+        }
+        return .{ .owner = found.service };
+    }
 
     fn delay(self: *InstantiationService, id: []const u8) !*Delayed {
         if (self.delayed.get(id)) |pending| return pending;
@@ -122,7 +198,10 @@ pub const InstantiationService = struct {
         if (self.disposed) return;
         self.disposed = true;
         var pending = self.delayed.valueIterator();
-        while (pending.next()) |entry| entry.*.task.cancel();
+        while (pending.next()) |entry| {
+            entry.*.task.cancel();
+            entry.*.detachListeners();
+        }
         while (self.children.pop()) |child| {
             child.deinit();
             self.allocator.destroy(child);
@@ -132,7 +211,10 @@ pub const InstantiationService = struct {
         self.owned.deinit(self.allocator);
         self.creating.deinit(self.allocator);
         pending = self.delayed.valueIterator();
-        while (pending.next()) |entry| self.allocator.destroy(entry.*);
+        while (pending.next()) |entry| {
+            entry.*.listeners.deinit(self.allocator);
+            self.allocator.destroy(entry.*);
+        }
         self.delayed.deinit(self.allocator);
     }
 
@@ -207,6 +289,9 @@ pub const InstantiationService = struct {
 
         const instance = try self.invokeFunction(makeInstance, .{ self.allocator, descriptor });
         errdefer descriptor.dispose(self.allocator, instance);
+        const delayed = self.delayed.get(id);
+        errdefer if (delayed) |pending| pending.detachListeners();
+        if (delayed) |pending| try pending.attachListeners(instance);
         try self.owned.append(self.allocator, .{
             .instance = instance,
             .dispose = descriptor.dispose_fn,

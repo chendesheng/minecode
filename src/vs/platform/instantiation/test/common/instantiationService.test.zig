@@ -240,6 +240,91 @@ test "first use or disposal cancels pending idle construction" {
     }
 }
 
+const event = @import("../../../../base/common/event.zig");
+const EventService = struct {
+    on_did_do_it: event.Emitter(void),
+    counter: *Counter,
+
+    fn create(allocator: std.mem.Allocator, accessor: ServicesAccessor) !*EventService {
+        const counter = try accessor.get(counter_id);
+        const self = try allocator.create(EventService);
+        self.* = .{ .on_did_do_it = .init(allocator), .counter = counter };
+        counter.created += 1;
+        return self;
+    }
+
+    fn dispose(allocator: std.mem.Allocator, self: *EventService) void {
+        self.on_did_do_it.deinit();
+        self.counter.disposed += 1;
+        allocator.destroy(self);
+    }
+
+    fn listen(self: *EventService, count: *usize) !event.SignalSubscription {
+        return self.on_did_do_it.listenDisposable(count, struct {
+            fn fired(_: void, value: *usize) !void {
+                value.* += 1;
+            }
+        }.fired);
+    }
+
+    fn doIt(self: *EventService) !void {
+        try self.on_did_do_it.fire({});
+    }
+};
+const event_id = instantiation.ServiceIdentifier(EventService, "eventService");
+const EventRef = @import("../../common/instantiationService.zig").DelayedService(event_id);
+
+fn captureEvent(accessor: ServicesAccessor) !EventRef {
+    return accessor.getDelayed(event_id);
+}
+
+test "Delayed and events, capture before init and dispose an early listener" {
+    const allocator = std.testing.allocator;
+    for ([_]bool{ false, true }) |idle| {
+        var queue = @import("../../../../base/common/windowDispatch.zig").Queue{ .io = std.testing.io };
+        var collection = ServiceCollection.init(allocator);
+        defer collection.deinit();
+        var counter: Counter = .{};
+        var count: usize = 0;
+        var service: InstantiationService = undefined;
+        try service.initWithOptions(allocator, &collection, .{ .idle_queue = &queue });
+        defer service.deinit();
+        _ = try collection.set(counter_id, &counter);
+        _ = try collection.setDescriptor(event_id, .{
+            .create = EventService.create,
+            .dispose = EventService.dispose,
+            .supports_delayed_instantiation = true,
+        });
+
+        const captured = try service.invokeFunction(captureEvent, .{});
+        const first = try captured.listen(&count, EventService.listen);
+        const second = try captured.listen(&count, EventService.listen);
+        try std.testing.expectEqual(0, counter.created);
+        try std.testing.expectEqual(0, count);
+        second.dispose();
+        if (idle) {
+            _ = try queue.dispatchChecked(0);
+            try std.testing.expectEqual(1, counter.created);
+        }
+        try (try captured.get()).doIt();
+        try std.testing.expectEqual(1, counter.created);
+        try std.testing.expectEqual(1, count);
+        const third = try captured.listen(&count, EventService.listen);
+        try (try captured.get()).doIt();
+        try std.testing.expectEqual(3, count);
+        first.dispose();
+        try (try captured.get()).doIt();
+        try std.testing.expectEqual(4, count);
+        third.dispose();
+        try (try captured.get()).doIt();
+        try std.testing.expectEqual(4, count);
+        service.deinit();
+        try std.testing.expectEqual(1, counter.disposed);
+        try std.testing.expectError(error.ServiceDisposed, captured.get());
+        try std.testing.expectError(error.ServiceDisposed, captured.listen(&count, EventService.listen));
+    }
+}
+
 const CycleA = struct {};
 const CycleB = struct {};
 const cycle_a_id = instantiation.ServiceIdentifier(CycleA, "cycleA");
