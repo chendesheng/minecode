@@ -17,6 +17,7 @@ pub const DialogHandlerContribution = struct {
     current: ?*ui.Dialog = null,
     current_id: ?usize = null,
     window: ?*ui.Window = null,
+    pointer: ?*ui.Pointer = null,
     overlay: ?ui.Window.OverlayRegistration = null,
     cursor_provider: ?ui.Window.CursorRegistration = null,
     will_show: usize,
@@ -44,11 +45,41 @@ pub const DialogHandlerContribution = struct {
         self.processDialogs() catch self.model.close(null);
     }
 
-    pub fn attachWindow(self: *DialogHandlerContribution, window: ?*ui.Window) void {
+    fn listeners(self: *DialogHandlerContribution) ui.Listener {
+        return .{ .context = self, .capture = true, .key_down = onKeyDown, .mouse_down = onMouse, .mouse_move = onMouse, .mouse_up = onMouse, .click = onMouse, .dblclick = onMouse, .wheel = onMouse };
+    }
+
+    pub fn attachWindow(self: *DialogHandlerContribution, window: *ui.Window, pointer: *ui.Pointer) !void {
         if (self.window == window) return;
-        self.detachOverlay();
+        try window.addEventListener(self.listeners());
+        self.detachWindow();
         self.window = window;
+        self.pointer = pointer;
         if (self.current != null) self.mountOverlay();
+    }
+
+    fn detachWindow(self: *DialogHandlerContribution) void {
+        if (self.window) |window| _ = window.removeEventListener(self.listeners());
+        self.detachOverlay();
+        self.window = null;
+        self.pointer = null;
+    }
+
+    fn onKeyDown(context: ?*anyopaque, event: *ui.KeyEvent) void {
+        const self: *DialogHandlerContribution = @ptrCast(@alignCast(context.?));
+        if (self.current == null) return;
+        event.stopImmediatePropagation();
+        event.preventDefault();
+        _ = self.handleKey(event);
+    }
+
+    fn onMouse(context: ?*anyopaque, event: *ui.MouseEvent) void {
+        const self: *DialogHandlerContribution = @ptrCast(@alignCast(context.?));
+        if (self.current == null) return;
+        event.stopImmediatePropagation();
+        event.preventDefault();
+        if (self.pointer) |pointer| pointer.* = self.pointerAt(event.x, event.y);
+        _ = self.handleMouse(event);
     }
 
     fn mountOverlay(self: *DialogHandlerContribution) void {
@@ -136,8 +167,7 @@ pub const DialogHandlerContribution = struct {
     }
 
     pub fn destroy(self: *DialogHandlerContribution) void {
-        self.detachOverlay();
-        self.window = null;
+        self.detachWindow();
         self.model.on_will_show_dialog.unlisten(self.will_show);
         self.model.on_did_show_dialog.unlisten(self.did_show);
         if (self.current) |dialog| dialog.deinit();

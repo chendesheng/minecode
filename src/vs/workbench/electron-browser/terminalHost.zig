@@ -478,7 +478,7 @@ pub fn handleQuitKeybinding(self: *Workbench, event: *const ui.KeyEvent) !bool {
     const service = try self.ensureGlobalService();
     const command = service.softDispatch(event.*).commandId orelse return false;
     if (!std.mem.eql(u8, command, @import("./desktop.contribution.zig").quit_id)) return false;
-    return service.dispatchWindow(event.*);
+    return service.dispatch(event.*);
 }
 
 /// Workbench-global shortcuts through the abstract keybinding service.
@@ -489,7 +489,7 @@ pub fn handleGlobalKey(self: *Workbench, event: *const ui.KeyEvent) !bool {
     if (self.quick_access.isOpen()) return false;
     self.suppress_global_command = false;
     const service = try self.ensureGlobalService();
-    const handled = service.dispatchWindow(event.*);
+    const handled = service.dispatch(event.*);
     if (self.suppress_global_command) {
         self.suppress_global_command = false;
         return false;
@@ -681,16 +681,6 @@ pub fn handleBreadcrumbsKey(self: *Workbench, event: *const ui.KeyEvent) !bool {
         return false;
     };
     return control.dispatchKey(event);
-}
-
-pub fn handleDialogKey(self: *Workbench, event: *ui.KeyEvent) bool {
-    return self.dialog_handler.handleKey(event);
-}
-
-pub fn handleDialogMouse(self: *Workbench, event: *ui.MouseEvent) bool {
-    if (!self.isDialogOpen()) return false;
-    self.pointer = self.dialog_handler.pointerAt(event.x, event.y);
-    return self.dialog_handler.handleMouse(event);
 }
 
 /// Routes one key to the visible breadcrumb picker. The tree owns its own

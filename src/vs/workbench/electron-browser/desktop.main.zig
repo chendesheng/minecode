@@ -1189,6 +1189,7 @@ const InputDelivery = struct {
                 try workbench.host_service.setFocus(focused);
             },
             .key => |*event| {
+                if (workbench.isDialogOpen()) return workbench.ui_window.document().dispatchEvent(event);
                 if (event.key == .escape and workbench.editor_drop_target.cancelEditorDrag()) {
                     self.needs_render.* = true;
                     return;
@@ -1209,9 +1210,6 @@ const InputDelivery = struct {
                         return;
                     }
                 }
-                // The save confirmation is modal: it owns every key,
-                // including the global quit shortcut.
-                if (terminal_workbench.handleDialogKey(workbench, event)) return;
                 if (workbench.context_menu_service.handleKey(event)) return;
                 if (try terminal_workbench.handleBreadcrumbPopupKey(workbench, event)) return;
                 if (workbench.accessible_view.visible() and !workbench.quick_access.isOpen()) {
@@ -1337,7 +1335,10 @@ const InputDelivery = struct {
                 };
                 if (event.kind == .move) terminal_workbench.beginMousePointer(workbench);
                 if (terminal_workbench.handleCapturedMouse(workbench, event)) return;
-                if (terminal_workbench.handleDialogMouse(workbench, event)) return;
+                if (workbench.isDialogOpen()) {
+                    const doc = workbench.ui_window.document();
+                    return doc.dispatchMouse(doc.root.?, event);
+                }
                 if (workbench.context_menu_service.handleMouse(event, &workbench.pointer)) return;
                 if (terminal_workbench.handleBreadcrumbPopupMouse(workbench, event)) return;
                 if (!workbench.quick_access.isOpen() and try workbench.accessible_view.handleMouse(event, &workbench.pointer)) return;

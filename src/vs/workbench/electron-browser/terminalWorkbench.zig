@@ -1829,8 +1829,8 @@ pub const TerminalWorkbench = struct {
         self.dialog_service = .init(self.allocator);
         errdefer self.dialog_service.deinit();
         self.dialog_handler = try @import("../browser/parts/dialogs/dialog.web.contribution.zig").DialogHandlerContribution.create(self.allocator, &self.dialog_service.model);
-        self.dialog_handler.attachWindow(self.ui_window);
         errdefer self.dialog_handler.destroy();
+        try self.dialog_handler.attachWindow(self.ui_window, &self.pointer);
         self.bulk_edit_preview = null;
         try @import("../workbench.common.main.zig").registerEditorStylesheets(parent.ownerDocument());
         self.core = desktop_main.initPortableWorkbench(self.allocator, parent, options, has_previous_state);
@@ -4990,7 +4990,7 @@ pub const TerminalWorkbench = struct {
             .overrides = overrides,
         });
         errdefer service.deinit();
-        if (self.ui_window.document().root) |root| try service.registerKeyListeners(root);
+        try service.registerKeyListeners(self.ui_window);
         self.global_service = service;
         return service;
     }

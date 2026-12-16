@@ -562,8 +562,10 @@ test "app: shutdown completion exits the host after Save All" {
     // completion is dispatched.
     try workbench.commands.execute(desktop.quit_id);
     try std.testing.expect(workbench.isDialogOpen());
+    try std.testing.expect(!exit.requested);
     var enter = ui.KeyEvent{ .key = .enter };
-    try std.testing.expect(terminal_workbench.handleDialogKey(workbench, &enter));
+    workbench.ui_window.document().dispatchEvent(&enter);
+    try std.testing.expect(enter.default_prevented);
 
     const deadline = time_compat.milliTimestamp(io) + 5000;
     while (!exit.requested) {
@@ -661,7 +663,8 @@ test "app: reload with Hot Exit disabled can be cancelled" {
     try wb.commands.execute("workbench.action.reloadWindow");
     try std.testing.expect(wb.isDialogOpen());
     var escape = ui.KeyEvent{ .key = .escape };
-    try std.testing.expect(terminal_workbench.handleDialogKey(wb, &escape));
+    wb.ui_window.document().dispatchEvent(&escape);
+    try std.testing.expect(escape.default_prevented);
     try std.testing.expect(!wb.lifecycle.will_shutdown);
     try std.testing.expect(wb.activeTab().?.editor.isDirty());
     // Let the scheduled background backup complete before explicitly discarding.
@@ -673,8 +676,10 @@ test "app: reload with Hot Exit disabled can be cancelled" {
     try wb.commands.execute("workbench.action.reloadWindow");
     var down = ui.KeyEvent{ .key = .down };
     var enter = ui.KeyEvent{ .key = .enter };
-    try std.testing.expect(terminal_workbench.handleDialogKey(wb, &down));
-    try std.testing.expect(terminal_workbench.handleDialogKey(wb, &enter));
+    wb.ui_window.document().dispatchEvent(&down);
+    try std.testing.expect(down.default_prevented);
+    wb.ui_window.document().dispatchEvent(&enter);
+    try std.testing.expect(enter.default_prevented);
     try std.testing.expect(wb.lifecycle.will_shutdown);
     try std.testing.expectEqual(@as(usize, 0), backups.backupCount());
 }
@@ -787,13 +792,16 @@ test "app: external editor waits for all requested files and remembers discard a
     try wb.commands.execute("workbench.action.closeActiveEditor");
     try std.testing.expect(wb.isDialogOpen());
     var escape = ui.KeyEvent{ .key = .escape };
-    try std.testing.expect(terminal_workbench.handleDialogKey(wb, &escape));
+    wb.ui_window.document().dispatchEvent(&escape);
+    try std.testing.expect(escape.default_prevented);
     try std.testing.expect(!invocation.discarded and wb.tabCount() == 2);
     try wb.commands.execute("workbench.action.closeActiveEditor");
     var down = ui.KeyEvent{ .key = .down };
     var enter = ui.KeyEvent{ .key = .enter };
-    try std.testing.expect(terminal_workbench.handleDialogKey(wb, &down));
-    try std.testing.expect(terminal_workbench.handleDialogKey(wb, &enter));
+    wb.ui_window.document().dispatchEvent(&down);
+    try std.testing.expect(down.default_prevented);
+    wb.ui_window.document().dispatchEvent(&enter);
+    try std.testing.expect(enter.default_prevented);
     _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
     try std.testing.expect(invocation.discarded and !wb.lifecycle.will_shutdown);
     try std.testing.expectEqual(@as(usize, 1), wb.tabCount());

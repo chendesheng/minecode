@@ -2647,11 +2647,13 @@ test "Workbench: search chevron and replace all confirmation update an open edit
     try std.testing.expect(view.replace_confirmation != null);
     try std.testing.expectEqual(@as(usize, 3), view.matchCount());
     var escape = ui.KeyEvent{ .key = .escape };
-    try std.testing.expect(terminal_workbench.handleDialogKey(workbench, &escape));
+    workbench.ui_window.document().dispatchEvent(&escape);
+    try std.testing.expect(escape.default_prevented);
     try std.testing.expect(view.replace_confirmation == null);
     try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &click));
     var enter = ui.KeyEvent{ .key = .enter };
-    try std.testing.expect(terminal_workbench.handleDialogKey(workbench, &enter));
+    workbench.ui_window.document().dispatchEvent(&enter);
+    try std.testing.expect(enter.default_prevented);
     try std.testing.expect(view.controller.pending_replace != null);
     const deadline = @import("../vs/base/common/timeCompat.zig").milliTimestamp(std.testing.io) + 5000;
     while (view.controller.pending_replace != null and @import("../vs/base/common/timeCompat.zig").milliTimestamp(std.testing.io) < deadline) {
@@ -8393,7 +8395,8 @@ test "Workbench: closing a dirty tab asks, cancel keeps it and save closes it" {
 
     // Escape cancels the close and leaves the buffer dirty.
     var escape = ui.KeyEvent{ .key = .escape };
-    try std.testing.expect(terminal_workbench.handleDialogKey(workbench, &escape));
+    workbench.ui_window.document().dispatchEvent(&escape);
+    try std.testing.expect(escape.default_prevented);
     try std.testing.expect(!workbench.isDialogOpen());
     try std.testing.expectEqual(@as(usize, 1), workbench.tabCount());
     try std.testing.expect(workbench.activeTab().?.editor.isDirty());
@@ -8410,7 +8413,8 @@ test "Workbench: closing a dirty tab asks, cancel keeps it and save closes it" {
     try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &click3));
     try std.testing.expect(workbench.isDialogOpen());
     var enter = ui.KeyEvent{ .key = .enter };
-    try std.testing.expect(terminal_workbench.handleDialogKey(workbench, &enter));
+    workbench.ui_window.document().dispatchEvent(&enter);
+    try std.testing.expect(enter.default_prevented);
     try waitForSaveCompletion(workbench, .closed);
     try std.testing.expect(!workbench.isDialogOpen());
     try std.testing.expectEqual(@as(usize, 0), workbench.tabCount());
@@ -8449,9 +8453,11 @@ test "Workbench: don't save closes a dirty tab without writing" {
     try std.testing.expect(workbench.isDialogOpen());
 
     var down = ui.KeyEvent{ .key = .down };
-    try std.testing.expect(terminal_workbench.handleDialogKey(workbench, &down));
+    workbench.ui_window.document().dispatchEvent(&down);
+    try std.testing.expect(down.default_prevented);
     var enter = ui.KeyEvent{ .key = .enter };
-    try std.testing.expect(terminal_workbench.handleDialogKey(workbench, &enter));
+    workbench.ui_window.document().dispatchEvent(&enter);
+    try std.testing.expect(enter.default_prevented);
     try std.testing.expect(!workbench.isDialogOpen());
     try std.testing.expectEqual(@as(usize, 0), workbench.tabCount());
 
@@ -8481,7 +8487,8 @@ test "Workbench: Ctrl-W on a dirty tab opens the save confirmation" {
     try std.testing.expectEqual(@as(usize, 1), workbench.tabCount());
 
     var escape = ui.KeyEvent{ .key = .escape };
-    try std.testing.expect(terminal_workbench.handleDialogKey(workbench, &escape));
+    workbench.ui_window.document().dispatchEvent(&escape);
+    try std.testing.expect(escape.default_prevented);
     try std.testing.expect(!workbench.isDialogOpen());
     try std.testing.expectEqual(@as(usize, 1), workbench.tabCount());
 }
@@ -8578,7 +8585,8 @@ fn verifyQuitWithPendingSave(edit_after_write: bool) !void {
         try std.testing.expect(!wb.lifecycle.will_shutdown);
         try std.testing.expect(editor.isDirty());
         var escape = ui.KeyEvent{ .key = .escape };
-        try std.testing.expect(terminal_workbench.handleDialogKey(wb, &escape));
+        wb.ui_window.document().dispatchEvent(&escape);
+        try std.testing.expect(escape.default_prevented);
     } else {
         try waitForSaveCompletion(wb, .quit);
     }
@@ -8615,7 +8623,8 @@ test "Workbench: Quit Minecode confirms one dirty tab and saves on shutdown" {
 
     // Cancel vetoes the shutdown and keeps the dirty tab.
     var escape = ui.KeyEvent{ .key = .escape };
-    try std.testing.expect(terminal_workbench.handleDialogKey(workbench, &escape));
+    workbench.ui_window.document().dispatchEvent(&escape);
+    try std.testing.expect(escape.default_prevented);
     try std.testing.expect(!workbench.lifecycle.will_shutdown);
     try std.testing.expectEqual(@as(usize, 1), workbench.tabCount());
     try std.testing.expect(workbench.activeTab().?.editor.isDirty());
@@ -8624,7 +8633,8 @@ test "Workbench: Quit Minecode confirms one dirty tab and saves on shutdown" {
     try workbench.commands.execute("workbench.action.quit");
     try std.testing.expect(workbench.isDialogOpen());
     var enter = ui.KeyEvent{ .key = .enter };
-    try std.testing.expect(terminal_workbench.handleDialogKey(workbench, &enter));
+    workbench.ui_window.document().dispatchEvent(&enter);
+    try std.testing.expect(enter.default_prevented);
     try waitForSaveCompletion(workbench, .quit);
     try std.testing.expect(!workbench.isDialogOpen());
     try std.testing.expect(workbench.lifecycle.will_shutdown);
@@ -8671,9 +8681,11 @@ test "Workbench: Quit Minecode lists every dirty tab and Don't Save reverts on s
     // Down moves focus to Don't Save; Enter reverts both copies and allows the
     // shutdown. Upstream does not close the editors as part of the window close.
     var down = ui.KeyEvent{ .key = .down };
-    try std.testing.expect(terminal_workbench.handleDialogKey(workbench, &down));
+    workbench.ui_window.document().dispatchEvent(&down);
+    try std.testing.expect(down.default_prevented);
     var enter = ui.KeyEvent{ .key = .enter };
-    try std.testing.expect(terminal_workbench.handleDialogKey(workbench, &enter));
+    workbench.ui_window.document().dispatchEvent(&enter);
+    try std.testing.expect(enter.default_prevented);
     try std.testing.expect(workbench.lifecycle.will_shutdown);
     try std.testing.expectEqual(@as(usize, 2), workbench.tabCount());
     try std.testing.expectEqual(@as(usize, 0), workbench.workingCopyService().modifiedCount());
@@ -14312,7 +14324,8 @@ test "Workbench: git scm integration, shared working files and read-only revisio
         const smart_prompt = workbench.dialog_handler.current orelse return error.TestExpectedDialog;
         try std.testing.expect(std.mem.indexOf(u8, smart_prompt.message, "There are no staged changes to commit.") != null);
         var accept_smart = ui.KeyEvent{ .key = .enter };
-        try std.testing.expect(terminal_workbench.handleDialogKey(workbench, &accept_smart));
+        workbench.ui_window.document().dispatchEvent(&accept_smart);
+        try std.testing.expect(accept_smart.default_prevented);
         try pumpGitOperations(workbench);
         const after_smart = provider.repository.stateRef();
         try std.testing.expectEqual(@as(usize, 0), after_smart.index_changes.len);
@@ -15192,15 +15205,18 @@ test "Git resource actions stage unstage and resolve discard confirmation agains
     try host.resource_action.?(host.context, .discard, &provider.groups[2].resources.items[0].iface);
     try std.testing.expect(workbench.isDialogOpen());
     var escape: ui.KeyEvent = .{ .key = .escape };
-    try std.testing.expect(terminal_workbench.handleDialogKey(workbench, &escape));
+    workbench.ui_window.document().dispatchEvent(&escape);
+    try std.testing.expect(escape.default_prevented);
     const unchanged = try tmp.dir.readFileAlloc(io, "resource.txt", allocator, .limited(1024));
     defer allocator.free(unchanged);
     try std.testing.expectEqualStrings("changed\n", unchanged);
     try host.resource_action.?(host.context, .discard, &provider.groups[2].resources.items[0].iface);
     var left: ui.KeyEvent = .{ .key = .left };
-    try std.testing.expect(terminal_workbench.handleDialogKey(workbench, &left));
+    workbench.ui_window.document().dispatchEvent(&left);
+    try std.testing.expect(left.default_prevented);
     var enter: ui.KeyEvent = .{ .key = .enter };
-    try std.testing.expect(terminal_workbench.handleDialogKey(workbench, &enter));
+    workbench.ui_window.document().dispatchEvent(&enter);
+    try std.testing.expect(enter.default_prevented);
     const restored = try tmp.dir.readFileAlloc(io, "resource.txt", allocator, .limited(1024));
     defer allocator.free(restored);
     try std.testing.expectEqualStrings("base\n", restored);
@@ -15393,6 +15409,12 @@ test "Workbench listens to window focus and dialog visibility through services" 
     try std.testing.expect(!main.hasClass(class));
     const handle = try wb.dialog_api.confirm(.{ .message = "Confirm" }, .{ .context = &listener, .complete = Listener.confirmed });
     try std.testing.expect(main.hasClass(class));
+    _ = try wb.ensureGlobalService();
+    var shortcut = ui.KeyEvent{ .key = .{ .char = 'p' }, .mods = .{ .ctrl = true } };
+    wb.ui_window.document().dispatchEvent(&shortcut);
+    try std.testing.expect(shortcut.default_prevented and shortcut.propagation_stopped);
+    try std.testing.expect(!wb.isQuickAccessOpen());
+    try std.testing.expect(wb.isDialogOpen());
     handle.cancel();
     try std.testing.expect(!main.hasClass(class));
 }
@@ -16930,18 +16952,21 @@ test "Workbench: group close confirmation veto keeps the entire editor set" {
     try std.testing.expect(wb.isDialogOpen());
     try std.testing.expectEqual(@as(usize, 3), wb.tabCount());
     var save = ui.KeyEvent{ .key = .enter };
-    try std.testing.expect(terminal_workbench.handleDialogKey(wb, &save));
+    wb.ui_window.document().dispatchEvent(&save);
+    try std.testing.expect(save.default_prevented);
     try waitForSaveCompletion(wb, .next_dialog);
     try std.testing.expect(wb.isDialogOpen());
     try std.testing.expectEqual(@as(usize, 3), wb.tabCount());
     var cancel = ui.KeyEvent{ .key = .escape };
-    try std.testing.expect(terminal_workbench.handleDialogKey(wb, &cancel));
+    wb.ui_window.document().dispatchEvent(&cancel);
+    try std.testing.expect(cancel.default_prevented);
     try std.testing.expect(!wb.isDialogOpen());
     try std.testing.expectEqual(@as(usize, 3), wb.tabCount());
     try wb.editor_tab_menus.onTabContextMenu(pane, wb.activeTab().?, anchor);
     try chooseContextMenuItem(wb, "Close All");
     try std.testing.expect(wb.isDialogOpen());
-    try std.testing.expect(terminal_workbench.handleDialogKey(wb, &save));
+    wb.ui_window.document().dispatchEvent(&save);
+    try std.testing.expect(save.default_prevented);
     try waitForSaveCompletion(wb, .closed);
     try std.testing.expect(!wb.isDialogOpen());
     try std.testing.expectEqual(@as(usize, 0), wb.tabCount());
@@ -20844,7 +20869,8 @@ test "Workbench: git status bar checkout switches branches and honors sync enabl
     try std.testing.expectEqualStrings("Migrate Changes", recovery_dialog.buttons[1]);
     try std.testing.expectEqualStrings("Force Checkout", recovery_dialog.buttons[2]);
     var stash_enter = ui.KeyEvent{ .key = .enter };
-    try std.testing.expect(terminal_workbench.handleDialogKey(workbench, &stash_enter));
+    workbench.ui_window.document().dispatchEvent(&stash_enter);
+    try std.testing.expect(stash_enter.default_prevented);
     try pumpGitOperations(workbench);
     try std.testing.expect(!workbench.isDialogOpen());
     try std.testing.expectEqualStrings("main", provider.repository.stateRef().head.?.ref.name.?);
@@ -21261,10 +21287,13 @@ test "Workbench: git sync warns when the branch might have been rebased" {
 
     // Don't Pull aborts without moving HEAD.
     var move_right = ui.KeyEvent{ .key = .right };
-    try std.testing.expect(terminal_workbench.handleDialogKey(workbench, &move_right));
-    try std.testing.expect(terminal_workbench.handleDialogKey(workbench, &move_right));
+    workbench.ui_window.document().dispatchEvent(&move_right);
+    try std.testing.expect(move_right.default_prevented);
+    workbench.ui_window.document().dispatchEvent(&move_right);
+    try std.testing.expect(move_right.default_prevented);
     var enter = ui.KeyEvent{ .key = .enter };
-    try std.testing.expect(terminal_workbench.handleDialogKey(workbench, &enter));
+    workbench.ui_window.document().dispatchEvent(&enter);
+    try std.testing.expect(enter.default_prevented);
     try std.testing.expect(!workbench.isDialogOpen());
     const head_after = try captureGitTest(allocator, local_root, &.{ "rev-parse", "HEAD" });
     defer if (head_after) |value| allocator.free(value);
@@ -21322,7 +21351,8 @@ test "Workbench: git commit dialogs cover smart commit, empty commit and signoff
     try std.testing.expectEqualStrings("Always", smart_dialog.buttons[1]);
     try std.testing.expectEqualStrings("Never", smart_dialog.buttons[2]);
     var enter = ui.KeyEvent{ .key = .enter };
-    try std.testing.expect(terminal_workbench.handleDialogKey(workbench, &enter));
+    workbench.ui_window.document().dispatchEvent(&enter);
+    try std.testing.expect(enter.default_prevented);
     try pumpGitOperations(workbench);
     try std.testing.expect(!workbench.isDialogOpen());
     const smart_subject = try captureGitTest(allocator, root, &.{ "log", "-1", "--format=%s" });
@@ -21340,7 +21370,8 @@ test "Workbench: git commit dialogs cover smart commit, empty commit and signoff
     const empty_dialog = workbench.dialog_handler.current orelse return error.TestExpectedDialog;
     try std.testing.expectEqualStrings("There are no changes to commit.", empty_dialog.message);
     try std.testing.expectEqualStrings("Create Empty Commit", empty_dialog.buttons[0]);
-    try std.testing.expect(terminal_workbench.handleDialogKey(workbench, &enter));
+    workbench.ui_window.document().dispatchEvent(&enter);
+    try std.testing.expect(enter.default_prevented);
     try pumpGitOperations(workbench);
     try std.testing.expect(!workbench.isDialogOpen());
     const empty_subject = try captureGitTest(allocator, root, &.{ "log", "-1", "--format=%s" });
