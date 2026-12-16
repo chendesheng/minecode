@@ -6,7 +6,9 @@
 // The transport and RPC bytes are independent (docs/extensions.md §5).
 //
 // The reader thread only copies complete frames into a queue. `pump()` runs on
-// the TUI thread and is the only place that dispatches RPC messages.
+// the window thread after attachment. The terminal adaptation of the
+// LocalProcessExtensionHost handshake waits for complete frames, EOF or
+// cancellation before transferring RPC dispatch to that window.
 const std = @import("std");
 const processes = @import("../../../../base/node/processes.zig");
 const builtin = @import("builtin");
@@ -14,7 +16,6 @@ pub const ProposalPolicy = @import("extensionsProposedApi.zig").Policy;
 const log = @import("../../../../platform/log/common/log.zig");
 const ipc = @import("../../../../base/parts/ipc/node/ipc.net.zig");
 const std_uri = @import("../../../../base/common/stdUri.zig");
-const time_compat = @import("../../../../base/common/timeCompat.zig");
 const Allocator = std.mem.Allocator;
 const rpcProtocol = @import("rpcProtocol.zig");
 const proxyIdentifier = @import("proxyIdentifier.zig");
@@ -187,6 +188,39 @@ fn spawnHost(allocator: Allocator, io: std.Io, options: Options, endpoint: []con
     });
 }
 
+/// The startup worker owns the transport until Ready. Cancellation from
+/// the window must wake an active wait before joining the worker. Keep the
+/// host borrowed only for that interval, including on timeout and error.
+pub const Startup = struct {
+    io: std.Io,
+    canceled: std.atomic.Value(bool) = .init(false),
+    mutex: std.Io.Mutex = .init,
+    waiting: ?*HostManager = null,
+
+    pub fn cancel(self: *Startup) void {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        self.canceled.store(true, .release);
+        if (self.waiting) |host| {
+            host.queue_mutex.lockUncancelable(host.io);
+            defer host.queue_mutex.unlock(host.io);
+            host.frame_ready.signal(host.io);
+        }
+    }
+
+    pub fn expectControl(self: *Startup, host: *HostManager, value: u8, timeout_ms: u32) !void {
+        self.mutex.lockUncancelable(self.io);
+        self.waiting = host;
+        self.mutex.unlock(self.io);
+        defer {
+            self.mutex.lockUncancelable(self.io);
+            self.waiting = null;
+            self.mutex.unlock(self.io);
+        }
+        try host.expectControlCancelable(value, timeout_ms, &self.canceled);
+    }
+};
+
 pub const HostManager = struct {
     allocator: Allocator,
     child: processes.ChildProcess,
@@ -198,6 +232,7 @@ pub const HostManager = struct {
     rpc: rpcProtocol.RpcProtocol,
     queue: std.ArrayList([]u8),
     queue_mutex: std.Io.Mutex = .init,
+    frame_ready: std.Io.Condition = .init,
     reader: ?std.Thread = null,
     ready_task: ?*@import("../../../../base/common/windowDispatch.zig").Task = null,
     awaiting: ?*AwaitSlot = null,
@@ -340,7 +375,7 @@ pub const HostManager = struct {
                 const payload = self.allocator.dupe(u8, buffer.items[4 .. 4 + length]) catch break;
                 self.queue_mutex.lockUncancelable(self.io);
                 self.queue.append(self.allocator, payload) catch self.allocator.free(payload);
-                if (self.ready_task) |task| task.post();
+                self.notifyReady();
                 self.queue_mutex.unlock(self.io);
                 const consumed = 4 + length;
                 std.mem.copyForwards(u8, buffer.items[0 .. buffer.items.len - consumed], buffer.items[consumed..]);
@@ -353,8 +388,15 @@ pub const HostManager = struct {
     fn setEof(self: *HostManager) void {
         self.queue_mutex.lockUncancelable(self.io);
         self.eof = true;
-        if (self.ready_task) |task| task.post();
+        self.notifyReady();
         self.queue_mutex.unlock(self.io);
+    }
+
+    // Called under queue_mutex. The reader only wakes a consumer. It
+    // never dispatches RPC or invokes application code on its own thread.
+    fn notifyReady(self: *HostManager) void {
+        self.frame_ready.signal(self.io);
+        if (self.ready_task) |task| task.post();
     }
 
     /// The reader owns only transport bytes; the window owns RPC dispatch.
@@ -369,8 +411,11 @@ pub const HostManager = struct {
     }
 
     pub fn disconnectWindow(self: *HostManager) void {
-        self.attachReadyTask(null);
+        self.queue_mutex.lockUncancelable(self.io);
+        self.ready_task = null;
         self.window_disconnected = true;
+        self.frame_ready.signal(self.io);
+        self.queue_mutex.unlock(self.io);
         self.failAwaiters();
     }
 
@@ -419,25 +464,41 @@ pub const HostManager = struct {
         }
     }
 
-    /// Pumps until `done` is set or the deadline expires. Used during boot;
-    /// the TUI loop uses `pump()` instead.
+    fn deadlineAfter(self: *HostManager, timeout_ms: u32) std.Io.Clock.Timestamp {
+        return .fromNow(self.io, .{ .clock = .awake, .raw = .fromMilliseconds(timeout_ms) });
+    }
+
+    /// The bootstrap worker and synchronous tests consume the queue before
+    /// a window task owns it. Recheck under the reader lock to cover a frame
+    /// arriving between popFrame and wait. A wake never resets the deadline.
+    fn waitForInput(self: *HostManager, deadline: std.Io.Clock.Timestamp, canceled: ?*const std.atomic.Value(bool)) !void {
+        self.queue_mutex.lockUncancelable(self.io);
+        defer self.queue_mutex.unlock(self.io);
+        if (std.Io.Timestamp.now(self.io, .awake).nanoseconds >= deadline.raw.nanoseconds) return ExtensionHostError.HostTimeout;
+        while (self.queue.items.len == 0) {
+            if (canceled) |flag| if (flag.load(.acquire)) return error.Canceled;
+            if (self.window_disconnected or self.eof) return ExtensionHostError.HostExited;
+            self.frame_ready.waitTimeout(self.io, &self.queue_mutex, .{ .deadline = deadline }) catch |err| switch (err) {
+                error.Timeout => return ExtensionHostError.HostTimeout,
+                error.Canceled => return err,
+            };
+        }
+    }
+
     pub fn waitUntil(self: *HostManager, context: *anyopaque, done: *const fn (*anyopaque) bool, timeout_ms: u32) !void {
-        const deadline = time_compat.milliTimestamp(self.io) + timeout_ms;
+        const deadline = self.deadlineAfter(timeout_ms);
         while (!done(context)) {
             _ = self.pump();
             if (self.window_disconnected or self.hasEof()) return ExtensionHostError.HostExited;
-            if (time_compat.milliTimestamp(self.io) > deadline) return ExtensionHostError.HostTimeout;
-            self.io.sleep(.fromMilliseconds(1), .awake) catch {};
+            if (!done(context)) try self.waitForInput(deadline, null);
         }
     }
 
     pub fn waitForRawFrame(self: *HostManager, timeout_ms: u32) ![]u8 {
-        const deadline = time_compat.milliTimestamp(self.io) + timeout_ms;
+        const deadline = self.deadlineAfter(timeout_ms);
         while (true) {
             if (self.popFrame()) |frame| return frame;
-            if (self.window_disconnected or self.hasEof()) return ExtensionHostError.HostExited;
-            if (time_compat.milliTimestamp(self.io) > deadline) return ExtensionHostError.HostTimeout;
-            self.io.sleep(.fromMilliseconds(1), .awake) catch {};
+            try self.waitForInput(deadline, null);
         }
     }
 
@@ -450,8 +511,8 @@ pub const HostManager = struct {
         return self.expectControlCancelable(value, timeout_ms, &never_canceled);
     }
 
-    pub fn expectControlCancelable(self: *HostManager, value: u8, timeout_ms: u32, canceled: *const std.atomic.Value(bool)) !void {
-        const deadline = time_compat.milliTimestamp(self.io) + timeout_ms;
+    fn expectControlCancelable(self: *HostManager, value: u8, timeout_ms: u32, canceled: *const std.atomic.Value(bool)) !void {
+        const deadline = self.deadlineAfter(timeout_ms);
         while (true) {
             if (canceled.load(.acquire)) return error.Canceled;
             if (self.popFrame()) |frame| {
@@ -466,9 +527,7 @@ pub const HostManager = struct {
                 self.allocator.free(frame);
                 continue;
             }
-            if (self.window_disconnected or self.hasEof()) return ExtensionHostError.HostExited;
-            if (time_compat.milliTimestamp(self.io) > deadline) return ExtensionHostError.HostTimeout;
-            self.io.sleep(.fromMilliseconds(1), .awake) catch {};
+            try self.waitForInput(deadline, canceled);
         }
     }
 
@@ -609,18 +668,18 @@ pub const HostManager = struct {
             allocator.destroy(slot);
         }
         const id = try self.rpc.call(identifier, method, args, token, .{ .context = slot, .callback = SyncSlot.callback });
-        const deadline = time_compat.milliTimestamp(self.io) + timeout_ms;
+        const deadline = self.deadlineAfter(timeout_ms);
         while (!slot.done) {
             _ = self.pump();
             if (self.hasEof()) {
                 self.rpc.cancel(id);
                 return ExtensionHostError.HostExited;
             }
-            if (time_compat.milliTimestamp(self.io) > deadline) {
+            if (slot.done) break;
+            self.waitForInput(deadline, null) catch |err| {
                 self.rpc.cancel(id);
-                return ExtensionHostError.HostTimeout;
-            }
-            self.io.sleep(.fromMilliseconds(1), .awake) catch {};
+                return err;
+            };
         }
         if (slot.failed) return error.RequestFailed;
         const value = slot.value orelse std.json.Value.null;

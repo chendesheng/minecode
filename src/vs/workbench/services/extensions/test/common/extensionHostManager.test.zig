@@ -247,6 +247,22 @@ test "Host integration: transport connects a legacy socket-argument launcher" {
     });
     defer host.deinit();
     try host.expectControl(2, 1_000);
+
+    // The legacy peer stays connected and silent after Ready. Verify a
+    // bounded wait and cancellation of a subsequent control wait on it.
+    try std.testing.expectError(error.HostTimeout, host.waitForRawFrame(10));
+    var startup = manager.Startup{ .io = io };
+    const Cancel = struct {
+        fn run(signal: *manager.Startup) void {
+            signal.io.sleep(.fromMilliseconds(20), .awake) catch {};
+            signal.cancel();
+        }
+    };
+    const thread = try std.Thread.spawn(.{}, Cancel.run, .{&startup});
+    defer thread.join();
+    try std.testing.expectError(error.Canceled, startup.expectControl(host, 1, 2_000));
+    try std.testing.expect(startup.waiting == null);
+    try std.testing.expectError(error.Canceled, startup.expectControl(host, 1, 2_000));
 }
 
 test "Host integration: transport connects the pinned Node host and initializes" {

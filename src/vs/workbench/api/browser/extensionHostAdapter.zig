@@ -291,7 +291,7 @@ pub const Extensions = struct {
         policy: manager.ProposalPolicy,
         context: *anyopaque,
         callback: Callback,
-        canceled: std.atomic.Value(bool) = .init(false),
+        startup: manager.Startup,
 
         // Worker-prepared outputs transferred to the window thread.
         descriptions: ?[]manager.ExtensionDescription = null,
@@ -377,6 +377,7 @@ pub const Extensions = struct {
                 .policy = effective_policy,
                 .context = context,
                 .callback = callback,
+                .startup = .{ .io = services.window.workerIo() },
                 .worker_completion = .{ .queue = services.window, .context = self, .run = onWorkerComplete, .progress = true },
                 .boot_completion = .{ .queue = services.window, .context = self, .run = onBootComplete, .progress = true },
             };
@@ -394,14 +395,14 @@ pub const Extensions = struct {
 
         fn prepareWorker(self: *AsyncStart) !void {
             const worker_io = self.services.window.workerIo();
-            if (self.canceled.load(.acquire)) return error.Canceled;
+            if (self.startup.canceled.load(.acquire)) return error.Canceled;
 
             const owned_descriptions = try extension_service.readExtensions(self.allocator, worker_io, self.paths);
             errdefer {
                 for (owned_descriptions) |*description| description.deinit(self.allocator);
                 self.allocator.free(owned_descriptions);
             }
-            if (self.canceled.load(.acquire)) return error.Canceled;
+            if (self.startup.canceled.load(.acquire)) return error.Canceled;
 
             const extension_ptrs = try self.allocator.alloc(*const manager.ExtensionDescription, owned_descriptions.len);
             errdefer self.allocator.free(extension_ptrs);
@@ -425,7 +426,7 @@ pub const Extensions = struct {
                 product_config = try std.json.parseFromSlice(std.json.Value, self.allocator, bytes, .{ .allocate = .alloc_always });
             }
 
-            if (self.canceled.load(.acquire)) return error.Canceled;
+            if (self.startup.canceled.load(.acquire)) return error.Canceled;
             const host_script = try std.fs.path.join(self.allocator, &.{ self.runtime_dir, "extensionHost.mjs" });
             defer self.allocator.free(host_script);
             const host = try manager.HostManager.startCancelable(self.allocator, .{
@@ -438,10 +439,10 @@ pub const Extensions = struct {
                 .ext_host_commands = ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands),
                 .ext_host_extension_service = ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService),
                 .unsupported_reply = ext_host_proxy.unsupportedActorReply,
-            }, &self.canceled);
+            }, &self.startup.canceled);
             errdefer host.deinit();
 
-            try host.expectControlCancelable(2, manager.startup_timeout_ms, &self.canceled);
+            try self.startup.expectControl(host, 2, manager.startup_timeout_ms);
 
             self.descriptions = owned_descriptions;
             self.extension_ptrs = extension_ptrs;
@@ -453,7 +454,7 @@ pub const Extensions = struct {
         fn onWorkerComplete(context: *anyopaque, _: i64, _: bool) bool {
             const self: *AsyncStart = @ptrCast(@alignCast(context));
             self.worker_future.await(self.services.window.io);
-            if (self.canceled.load(.acquire)) {
+            if (self.startup.canceled.load(.acquire)) {
                 self.freePrepared();
                 self.destroy();
                 return false;
@@ -530,7 +531,7 @@ pub const Extensions = struct {
             const err = self.boot_err;
             const cb = self.callback;
             const ctx = self.context;
-            const canceled = self.canceled.load(.acquire);
+            const canceled = self.startup.canceled.load(.acquire);
             self.destroy();
             if (canceled) {
                 if (ext) |value| value.deinit();
@@ -546,7 +547,7 @@ pub const Extensions = struct {
         }
 
         pub fn cancel(self: *AsyncStart) void {
-            self.canceled.store(true, .release);
+            self.startup.cancel();
             self.worker_completion.detach();
             self.boot_completion.detach();
             switch (self.phase) {
