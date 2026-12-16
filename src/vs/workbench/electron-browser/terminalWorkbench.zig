@@ -104,8 +104,6 @@ const working_copy_service_mod = @import("../services/workingCopy/common/working
 const WorkingCopyService = working_copy_service_mod.WorkingCopyService;
 const WorkingCopyBackupTracker = @import("../services/workingCopy/electron-browser/workingCopyBackupTracker.zig").WorkingCopyBackupTracker;
 const keybinding_service = @import("../services/keybinding/browser/keybindingService.zig");
-const resolved_keybinding_item = @import("../../platform/keybinding/common/resolvedKeybindingItem.zig");
-const keybinding_io = @import("../services/keybinding/common/keybindingIO.zig");
 const context_key_mod = @import("../../platform/contextkey/common/contextkey.zig");
 const user_keybindings_mod = @import("../services/keybinding/browser/userKeybindings.zig");
 const theme_service_mod = @import("../services/themes/browser/workbenchThemeService.zig");
@@ -621,7 +619,7 @@ pub const TerminalWorkbench = struct {
         self.window_keybindings = .{
             .window = surface,
             .context = self,
-            .create = createGlobalService,
+            .defaults = &workbench_desktop_main.global_keybinding_rules,
             .report_failure = reportInputFailure,
             .allocator = allocator,
             .users = self.user_keybindings,
@@ -1650,7 +1648,7 @@ pub const TerminalWorkbench = struct {
         };
         self.diff_commands_api = self.diff_commands.interface();
         _ = try self.services.set(@import("../browser/parts/editor/diffEditorCommandsService.zig").diff_editor_commands_service_id, &self.diff_commands_api);
-        self.preferences = .{ .allocator = self.allocator, .editor_service = &self.editor_api, .text_file_service = &self.text_file_service, .settings_paths = &self.user_settings_paths, .keybindings_paths = &self.user_keybindings.paths, .configuration = if (self.configuration) |service| service.interface() else null, .registry = if (self.configuration) |service| service.registry else null, .workspace = self.workspace, .clipboard = self.clipboard_api, .context_menu = self.context_menu_api, .default_keybindings_content = .{ .context = self, .get = defaultKeybindingsContent }, .io = self.io };
+        self.preferences = .{ .allocator = self.allocator, .editor_service = &self.editor_api, .text_file_service = &self.text_file_service, .settings_paths = &self.user_settings_paths, .keybindings_paths = &self.user_keybindings.paths, .configuration = if (self.configuration) |service| service.interface() else null, .registry = if (self.configuration) |service| service.registry else null, .workspace = self.workspace, .clipboard = self.clipboard_api, .context_menu = self.context_menu_api, .default_keybindings_content = .{ .context = &self.window_keybindings, .get = keybinding_service.WindowKeybindings.defaultKeybindingsContent }, .io = self.io };
         self.preferences_api = self.preferences.interface();
         _ = try self.services.set(@import("../services/preferences/common/preferences.zig").preferences_service_id, &self.preferences_api);
         self.dialog_api = self.dialog_service.interface();
@@ -4275,23 +4273,6 @@ pub const TerminalWorkbench = struct {
         return palette.color(id, fallback);
     }
 
-    fn userRemovalOverrides(self: *TerminalWorkbench) []const *const resolved_keybinding_item.ResolvedKeybindingItem {
-        return self.user_keybindings.removals();
-    }
-
-    fn isKnownCommand(self: *const TerminalWorkbench, command: []const u8) bool {
-        if (self.commands.get(command) != null) return true;
-        for (global_keybinding_rules) |rule| {
-            if (std.mem.eql(u8, rule.id, command)) return true;
-        }
-        return false;
-    }
-
-    fn isKnownKeybindingCommand(context: *anyopaque, command: []const u8) bool {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        return self.isKnownCommand(command);
-    }
-
     fn onUserKeybindingsChanged(_: void, self: *TerminalWorkbench) !void {
         self.window_keybindings.updateResolver();
         self.applyKeybindingConsumers();
@@ -4299,7 +4280,7 @@ pub const TerminalWorkbench = struct {
     }
 
     fn applyKeybindingConsumers(self: *TerminalWorkbench) void {
-        const removals = self.userRemovalOverrides();
+        const removals = self.user_keybindings.removals();
         for (self.part.group_views.items) |pane| {
             if (pane.watermark) |*watermark| watermark.invalidateShortcuts();
         }
@@ -4389,21 +4370,6 @@ pub const TerminalWorkbench = struct {
 
     pub fn ensureGlobalService(self: *TerminalWorkbench) !*keybinding_service.KeybindingService {
         return self.window_keybindings.get();
-    }
-
-    fn createGlobalService(ctx: *anyopaque) anyerror!*keybinding_service.KeybindingService {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(ctx));
-        const context = try self.ensureContextKeys();
-        const overrides = try self.user_keybindings.filteredOverrides(self, isKnownKeybindingCommand);
-        defer self.allocator.free(overrides);
-        const service = try keybinding_service.KeybindingService.initWithOptions(self.allocator, .{
-            .rules = &global_keybinding_rules,
-            .contributions = &self.commands.bindings,
-            .executor = .{ .context = self, .execute = executeGlobalCommand },
-            .context = context,
-            .overrides = overrides,
-        });
-        return service;
     }
 
     fn keybindingContext(ctx: *anyopaque) anyerror!*context_key_mod.ContextKeyService {
@@ -4907,19 +4873,6 @@ fn hasActiveEditor(context: *anyopaque) bool {
     return self.activeTab() != null;
 }
 
-/// Serializes the defaults of both keybinding hosts for
-/// `workbench.action.openDefaultKeybindingsFile`.
-fn defaultKeybindingsContent(context: *anyopaque, allocator: std.mem.Allocator) ![]u8 {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    const global = try self.ensureGlobalService();
-    const editor = try self.window_keybindings.getEditorResolver();
-    var items: std.ArrayList(*resolved_keybinding_item.ResolvedKeybindingItem) = .empty;
-    defer items.deinit(allocator);
-    try items.appendSlice(allocator, global.items.items);
-    try items.appendSlice(allocator, editor.items.items);
-    return keybinding_io.writeDefaultKeybindings(allocator, items.items);
-}
-
 fn lookupCommandBinding(self: *TerminalWorkbench, arena: Allocator, id: []const u8) !?@import("../../base/common/keybindings.zig").ResolvedKeybinding {
     const global = try self.ensureGlobalService();
     return try global.service.lookupKeybinding(arena, id, false) orelse blk: {
@@ -5158,8 +5111,6 @@ fn runStatusbarCommand(self: *TerminalWorkbench, command: statusbar_types.Status
     _ = try self.commands.platform.execute(command.id);
 }
 
-const global_keybinding_rules = workbench_desktop_main.global_keybinding_rules;
-
 fn startListSearch(context: *anyopaque, widget: list_service.WorkbenchListWidget) anyerror!void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     _ = self.list_search_controller.start(widget);
@@ -5184,11 +5135,6 @@ pub fn treeFindInputActive(self: *const TerminalWorkbench) bool {
 
 fn stopListSearch(self: *TerminalWorkbench, restore: bool) void {
     self.list_search_controller.stopListSearch(restore);
-}
-
-fn executeGlobalCommand(context: *anyopaque, command_id: []const u8) anyerror!void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    try self.commands.execute(command_id);
 }
 
 fn themePrepareService(context: *anyopaque, service: *theme_service_mod.ThemeService) anyerror!void {

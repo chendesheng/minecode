@@ -1,3 +1,4 @@
+//! Port of `src/vs/workbench/services/keybinding/browser/keybindingService.ts`.
 //! Terminal keybinding service on top of the ported
 //! `AbstractKeybindingService` (P3 wiring).
 //!
@@ -69,7 +70,7 @@ pub const Options = struct {
 pub const WindowKeybindings = struct {
     window: *ui.Window,
     context: *anyopaque,
-    create: *const fn (*anyopaque) anyerror!*KeybindingService,
+    defaults: []const registry_module.IKeybindingRule,
     report_failure: *const fn (*anyopaque, anyerror) void,
     current: ?*KeybindingService = null,
     allocator: Allocator,
@@ -146,9 +147,44 @@ pub const WindowKeybindings = struct {
 
     pub fn get(self: *WindowKeybindings) !*KeybindingService {
         if (self.current) |service| return service;
-        const service = try self.create(self.context);
+        const keys = try self.context_keys(self.context);
+        const overrides = try self.users.filteredOverrides(self, isKnownCommand);
+        defer self.users.allocator.free(overrides);
+        const service = try KeybindingService.initWithOptions(self.allocator, .{
+            .rules = self.defaults,
+            .contributions = &self.commands.bindings,
+            .executor = .{ .context = self, .execute = executeCommand },
+            .context = keys,
+            .overrides = overrides,
+        });
         self.current = service;
         return service;
+    }
+
+    fn isKnownCommand(ctx: *anyopaque, id: []const u8) bool {
+        const self: *WindowKeybindings = @ptrCast(@alignCast(ctx));
+        if (self.commands.get(id) != null) return true;
+        for (self.defaults) |rule| {
+            if (std.mem.eql(u8, rule.id, id)) return true;
+        }
+        return false;
+    }
+
+    fn executeCommand(ctx: *anyopaque, id: []const u8) !void {
+        const self: *WindowKeybindings = @ptrCast(@alignCast(ctx));
+        try self.commands.execute(id);
+    }
+
+    /// The read-only defaults document includes both terminal dispatch scopes.
+    pub fn defaultKeybindingsContent(ctx: *anyopaque, allocator: Allocator) ![]u8 {
+        const self: *WindowKeybindings = @ptrCast(@alignCast(ctx));
+        const global = try self.get();
+        const editor = try self.getEditorResolver();
+        var items: std.ArrayList(*ResolvedKeybindingItem) = .empty;
+        defer items.deinit(allocator);
+        try items.appendSlice(allocator, global.items.items);
+        try items.appendSlice(allocator, editor.items.items);
+        return keybinding_io.writeDefaultKeybindings(allocator, items.items);
     }
 
     fn onKeyDown(ctx: ?*anyopaque, event: *ui.KeyEvent) void {
