@@ -40,7 +40,7 @@ const ReloadState = desktop_main.ReloadState;
 const SessionOnShutdown = desktop_main.SessionOnShutdown(std.meta.Child(@FieldType(Workbench, "part")));
 const appendDefaultPath = desktop_main.appendDefaultPath;
 const classifyPaths = desktop_main.classifyPaths;
-const handleQuickInputOrInlineCompletionKey = app.handleQuickInputOrInlineCompletionKey;
+const handleInlineCompletionKey = app.handleInlineCompletionKey;
 const dispatchExtensionKey = app.dispatchExtensionKey;
 
 test "app: a path-less command line opens the current directory" {
@@ -152,29 +152,41 @@ test "app: quick input owns keyboard focus with an empty editor and extension ho
     const host: ?*InlineCompletions = &completions;
     var needs_render = false;
 
+    _ = try workbench.ensureGlobalService();
+    const doc = workbench.ui_window.document();
+    const listeners = doc.document_listeners.items.len;
+
     // A file picker is opened from the watermark/empty editor group. Merely
     // having a live extension host must not swallow typed characters.
     var open = ui.KeyEvent{ .key = .{ .char = 'p' }, .mods = .{ .ctrl = true } };
-    try std.testing.expect(try handleQuickInputOrInlineCompletionKey(workbench, host, &open, &needs_render));
+    doc.dispatchEvent(&open);
+    try std.testing.expect(open.default_prevented);
     try std.testing.expect(workbench.isQuickAccessOpen());
+    try std.testing.expectEqual(listeners, doc.document_listeners.items.len);
     for ("tests") |ch| {
         var typed = ui.KeyEvent{ .key = .{ .char = ch } };
-        try std.testing.expect(try handleQuickInputOrInlineCompletionKey(workbench, host, &typed, &needs_render));
+        doc.dispatchEvent(&typed);
+        try std.testing.expect(typed.default_prevented);
     }
     try std.testing.expectEqualStrings("tests", workbench.quick_access.controller.pickerRef().value.items);
 
     var tab = ui.KeyEvent{ .key = .tab };
-    try std.testing.expect(try handleQuickInputOrInlineCompletionKey(workbench, host, &tab, &needs_render));
+    doc.dispatchEvent(&tab);
+    try std.testing.expect(tab.default_prevented);
     var escape = ui.KeyEvent{ .key = .escape };
-    try std.testing.expect(try handleQuickInputOrInlineCompletionKey(workbench, host, &escape, &needs_render));
+    doc.dispatchEvent(&escape);
+    try std.testing.expect(escape.default_prevented);
     try std.testing.expect(!workbench.isQuickAccessOpen());
 
+    try std.testing.expectEqual(listeners, doc.document_listeners.items.len);
     // Without an editor, neither ordinary keys nor editor-only keys are
     // consumed by the inline suggestion handler.
     var typed = ui.KeyEvent{ .key = .{ .char = 'x' } };
-    try std.testing.expect(!try handleQuickInputOrInlineCompletionKey(workbench, host, &typed, &needs_render));
-    try std.testing.expect(!try handleQuickInputOrInlineCompletionKey(workbench, host, &tab, &needs_render));
-    try std.testing.expect(!try handleQuickInputOrInlineCompletionKey(workbench, host, &escape, &needs_render));
+    doc.dispatchEvent(&typed);
+    try std.testing.expect(!typed.default_prevented);
+    try std.testing.expect(!try handleInlineCompletionKey(workbench, host, &typed, &needs_render));
+    try std.testing.expect(!try handleInlineCompletionKey(workbench, host, &tab, &needs_render));
+    try std.testing.expect(!try handleInlineCompletionKey(workbench, host, &escape, &needs_render));
     try std.testing.expectEqual(@as(usize, 0), completions.accepts);
     try std.testing.expectEqual(@as(usize, 0), completions.dismissals);
 
@@ -189,16 +201,19 @@ test "app: quick input owns keyboard focus with an empty editor and extension ho
     workbench.focusEditor();
     const editor_tab = workbench.activeTab().?;
     try std.testing.expect(editor_tab.view.isFocused());
-    try std.testing.expect(try handleQuickInputOrInlineCompletionKey(workbench, host, &open, &needs_render));
+    doc.dispatchEvent(&open);
+    try std.testing.expect(open.default_prevented);
     try std.testing.expect(!editor_tab.view.isFocused());
-    try std.testing.expect(try handleQuickInputOrInlineCompletionKey(workbench, host, &escape, &needs_render));
+    doc.dispatchEvent(&escape);
+    try std.testing.expect(escape.default_prevented);
     try std.testing.expect(!workbench.isQuickAccessOpen());
     try std.testing.expectEqual(@as(usize, 0), completions.dismissals);
     try std.testing.expect(editor_tab.view.isFocused());
 
+    try std.testing.expectEqual(listeners, doc.document_listeners.items.len);
     // With the editor focused and no overlay, the existing Escape behavior
     // still rejects the session's pending inline suggestion.
-    try std.testing.expect(try handleQuickInputOrInlineCompletionKey(workbench, host, &escape, &needs_render));
+    try std.testing.expect(try handleInlineCompletionKey(workbench, host, &escape, &needs_render));
     try std.testing.expectEqual(@as(usize, 1), completions.dismissals);
 }
 

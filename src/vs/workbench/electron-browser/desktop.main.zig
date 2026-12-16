@@ -1223,10 +1223,11 @@ const InputDelivery = struct {
                         return;
                     }
                 }
-                if (try terminal_workbench.handleQuitKeybinding(workbench, event)) return;
+                if (try terminal_workbench.dispatchPriorityKeybinding(workbench, event)) return;
                 workbench.statusbar.main_part.clearHover();
+                if (workbench.quick_access.isOpen()) return workbench.ui_window.document().dispatchEvent(event);
                 const inline_completions = if (self.extension_host.*) |ext| &ext.inline_completions else null;
-                if (try handleQuickInputOrInlineCompletionKey(workbench, inline_completions, event, self.needs_render)) return;
+                if (try handleInlineCompletionKey(workbench, inline_completions, event, self.needs_render)) return;
                 if (workbench.dispatchFocusedDomKey(event)) {
                     if (workbench.takeHintAction()) |action| try self.applyHintAction(action, now_ms);
                     self.needs_render.* = true;
@@ -1303,7 +1304,10 @@ const InputDelivery = struct {
                 if (event.kind == .down and statusbar.activeInput() != null and statusbar.inputAt(event.x, event.y) == null) {
                     if (self.helix_runtime.host orelse self.vim_runtime.host) |host| host.resetKeyInput();
                 }
-                if (terminal_workbench.handleQuickAccessMouse(workbench, event)) return;
+                if (workbench.quick_access.isOpen()) {
+                    const doc = workbench.ui_window.document();
+                    return doc.dispatchMouse(doc.root.?, event);
+                }
                 if (try terminal_workbench.handleOverlayMouse(workbench, event)) return;
                 if (workbench.core.notification_controller) |controller| if (controller.handleMouse(event)) return;
                 if (workbench.part.modal.view != null) {
@@ -1360,13 +1364,8 @@ const InputDelivery = struct {
     }
 };
 
-/// Quick Input owns keyboard focus while its overlay is visible. The
-/// remembered workbench part is only restored when it closes; in particular
-/// an empty editor group is not a focused code editor. Inline suggestions
-/// handle only editor-scoped Tab/Escape (as in the upstream keybindings).
-pub fn handleQuickInputOrInlineCompletionKey(workbench: *Workbench, inline_completions: anytype, event: *ui.KeyEvent, needs_render: *bool) !bool {
-    if (try terminal_workbench.handleQuickAccessKey(workbench, event)) return true;
-
+/// Inline suggestions handle editor-scoped Tab and Escape.
+pub fn handleInlineCompletionKey(workbench: *Workbench, inline_completions: anytype, event: *ui.KeyEvent, needs_render: *bool) !bool {
     const completions = inline_completions orelse return false;
     if (workbench.is_pasting or event.mods.ctrl or event.mods.alt) return false;
     if (event.key != .tab and event.key != .escape) return false;

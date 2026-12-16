@@ -254,21 +254,6 @@ pub fn cursorCell(workbench: *Workbench) ?@import("../../editor/standalone/brows
 }
 
 // Native input and terminal-capability adapters.
-pub fn handleQuickAccessKey(self: *Workbench, event: *ui.KeyEvent) !bool {
-    const was_open = self.quick_access.isOpen();
-    const handled = try self.quick_access.handleKey(event);
-    // A keyboard-opened picker covers whatever the pointer was over; reset
-    // until the next mouse move resolves the new target.
-    if (handled and !was_open and self.quick_access.isOpen()) beginMousePointer(self);
-    return handled;
-}
-
-pub fn handleQuickAccessMouse(self: *Workbench, event: *ui.MouseEvent) bool {
-    const handled = self.quick_access.handleMouse(event);
-    if (handled) self.ui_window.pointer = self.quick_access.pointerAt(event.x, event.y);
-    return handled;
-}
-
 /// Deliver window-level listeners before hit testing an unrelated part.
 /// Mouse reporting can continue outside the terminal viewport.
 pub fn handleCapturedMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
@@ -466,13 +451,19 @@ fn invalidateImageParts(self: *Workbench) void {
     }
 }
 
-/// Resolve the window quit binding before a picker, shell, or modal editing
-/// extension consumes the event. The save dialog receives input first.
-pub fn handleQuitKeybinding(self: *Workbench, event: *const ui.KeyEvent) !bool {
+/// Resolve shortcuts that precede modal editor input. While the picker
+/// is open Ctrl+P navigates its list. Quit remains available above it.
+pub fn dispatchPriorityKeybinding(self: *Workbench, event: *const ui.KeyEvent) !bool {
     const service = try self.ensureGlobalService();
     const command = service.softDispatch(event.*).commandId orelse return false;
-    if (!std.mem.eql(u8, command, @import("./desktop.contribution.zig").quit_id)) return false;
-    return service.dispatch(event.*);
+    if (std.mem.eql(u8, command, @import("./desktop.contribution.zig").quit_id)) return service.dispatch(event.*);
+    if (self.quick_access.isOpen()) return false;
+    if (!std.mem.eql(u8, command, "workbench.action.quickOpen") and
+        !std.mem.eql(u8, command, "workbench.action.showCommands")) return false;
+    self.statusbar.main_part.clearHover();
+    const handled = service.dispatch(event.*);
+    if (handled and self.quick_access.isOpen()) beginMousePointer(self);
+    return handled;
 }
 
 /// Workbench-global shortcuts through the abstract keybinding service.

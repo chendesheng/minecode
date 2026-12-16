@@ -28,7 +28,11 @@ pub const ShowAllCommandsAction = struct {
             .weight = @backingInt(bindings.KeybindingWeight.WorkbenchContrib),
             .bindings = .{
                 .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.KeyP),
-                .secondary = &.{@backingInt(key_codes.KeyCode.F1)},
+                .secondary = &.{
+                    @backingInt(key_codes.KeyCode.F1),
+                    // Terminal alias for keyboards without a distinct Ctrl+Shift+P.
+                    key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.KeyP),
+                },
             },
         }},
         .context = @constCast(&{}),

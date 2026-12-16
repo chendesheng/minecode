@@ -4,7 +4,7 @@
 // The terminal host supplies window bindings for the provider descriptors.
 // The controller instantiates providers on demand and owns their lifetimes.
 // The host owns the symbol registry, file-search worker and terminal
-// widget, and routes keys/mouse/render from the workbench. `Ctrl-P` opens
+// widget. Document listeners handle visible picker input. `Ctrl-P` opens
 // Go to File; typing `>` switches to the command palette; `Alt-P` opens the
 // command palette directly. While a picker is open, `Ctrl-N`/`Ctrl-P` select
 // the next/previous item (the terminal form of the macOS quick-pick bindings;
@@ -306,7 +306,42 @@ pub const QuickAccessService = struct {
         return self;
     }
 
-    pub fn attachWindow(self: *QuickAccessService, window: ?*ui.Window, render_host: ?RenderHost) void {
+    // QuickInputController owns the focused input and list while visible.
+    // Document capture also receives outside clicks, after window dialogs
+    // and context menus have had an opportunity to cancel the event.
+    fn listeners(self: *QuickAccessService) ui.Listener {
+        return .{
+            .context = self,
+            .capture = true,
+            .key_down = onKeyDown,
+            .mouse_down = onMouse,
+            .mouse_up = onMouse,
+            .mouse_move = onMouse,
+            .click = onMouse,
+            .dblclick = onMouse,
+            .wheel = onMouse,
+        };
+    }
+
+    fn onKeyDown(context: ?*anyopaque, event: *ui.KeyEvent) void {
+        const self: *QuickAccessService = @ptrCast(@alignCast(context.?));
+        if (event.default_prevented or !self.isOpen()) return;
+        event.stopImmediatePropagation();
+        event.preventDefault();
+        _ = self.handleKey(event);
+    }
+
+    fn onMouse(context: ?*anyopaque, event: *ui.MouseEvent) void {
+        const self: *QuickAccessService = @ptrCast(@alignCast(context.?));
+        if (event.default_prevented or !self.isOpen()) return;
+        event.stopImmediatePropagation();
+        event.preventDefault();
+        _ = self.handleMouse(event);
+        if (self.ui_window) |window| window.pointer = self.pointerAt(event.x, event.y);
+    }
+
+    fn detachWindow(self: *QuickAccessService) void {
+        if (self.ui_window) |window| _ = window.document().removeEventListener(self.listeners());
         if (self.cursor_provider) |reg| {
             self.cursor_provider = null;
             if (self.ui_window) |prev| prev.removeCursorProvider(reg);
@@ -315,21 +350,27 @@ pub const QuickAccessService = struct {
             self.before_paint = null;
             if (self.ui_window) |prev| prev.removeBeforePaint(reg);
         }
-        self.ui_window = window;
+        self.ui_window = null;
+        self.render_host = null;
+    }
+
+    pub fn attachWindow(self: *QuickAccessService, win: *ui.Window, render_host: ?RenderHost) !void {
+        self.detachWindow();
+        try win.document().addEventListener(self.listeners());
+        self.ui_window = win;
         self.render_host = render_host;
-        if (window) |win| {
-            self.cursor_provider = win.addCursorProvider(.{
+        errdefer self.detachWindow();
+        self.cursor_provider = try win.addCursorProvider(.{
+            .context = self,
+            .resolve = resolveCursor,
+            .priority = 120,
+        });
+        if (render_host != null) {
+            self.before_paint = try win.addBeforePaint(.{
                 .context = self,
-                .resolve = resolveCursor,
-                .priority = 120,
-            }) catch null;
-            if (render_host != null) {
-                self.before_paint = win.addBeforePaint(.{
-                    .context = self,
-                    .run = beforePaint,
-                    .order = 84,
-                }) catch null;
-            }
+                .run = beforePaint,
+                .order = 84,
+            });
         }
     }
 
@@ -353,7 +394,7 @@ pub const QuickAccessService = struct {
     }
 
     pub fn deinit(self: *QuickAccessService) void {
-        self.attachWindow(null, null);
+        self.detachWindow();
         self.input.deinit();
         self.controller.deinit();
         self.workspace_symbols.deinit();
@@ -483,26 +524,12 @@ pub const QuickAccessService = struct {
         try self.interface().quick_access.show(CommandsQuickAccessProvider.PREFIX);
     }
 
-    pub fn handleKey(self: *QuickAccessService, event: *ui.KeyEvent) !bool {
+    pub fn handleKey(self: *QuickAccessService, event: *ui.KeyEvent) bool {
         if (self.input.isVisible()) {
             _ = self.widget.handleKey(self.input.pickerRef(), event);
             return true;
         }
-        if (!self.controller.isVisible()) {
-            if (isCtrlShiftChar(event, 'p')) {
-                try self.showCommandPicker();
-                return true;
-            }
-            if (isCtrlChar(event, 'p')) {
-                try self.showFilePicker();
-                return true;
-            }
-            if (isAltChar(event, 'p')) {
-                try self.showCommandPicker();
-                return true;
-            }
-            return false;
-        }
+        if (!self.controller.isVisible()) return false;
 
         const picker = self.controller.pickerRef();
         // Navigation (Ctrl-N/Ctrl-P, arrows, pages) belongs to the widget so
@@ -869,11 +896,6 @@ fn relativeDirectory(root: []const u8, directory: []const u8) []const u8 {
     return directory;
 }
 
-fn isCtrlChar(event: *const ui.KeyEvent, wanted: u21) bool {
-    if (!event.mods.ctrl or event.mods.alt or event.mods.shift) return false;
-    return keyCharIs(event.key, wanted);
-}
-
 fn isCtrlShiftChar(event: *const ui.KeyEvent, wanted: u21) bool {
     if (!event.mods.ctrl or !event.mods.shift or event.mods.alt) return false;
     return keyCharIs(event.key, wanted);
@@ -922,25 +944,23 @@ test "QuickAccessService: file and command pickers share one controller" {
     });
     defer service.deinit();
 
-    var ctrl_p = ui.KeyEvent{ .key = .{ .char = 'p' }, .mods = .{ .ctrl = true } };
-    try std.testing.expect(try service.handleKey(&ctrl_p));
+    try service.showFilePicker();
     try std.testing.expect(service.isOpen());
     try std.testing.expect(service.isFilePickerActive());
 
     // Typing `>` switches to the command provider.
     const picker = service.controller.pickerRef();
     var greater = ui.KeyEvent{ .key = .{ .char = '>' } };
-    _ = try service.handleKey(&greater);
+    _ = service.handleKey(&greater);
     try std.testing.expectEqualStrings(">", service.controller.active_prefix);
     try std.testing.expectEqualStrings(">", picker.value.items);
     try std.testing.expect(!service.isFilePickerActive());
 
     var escape = ui.KeyEvent{ .key = .escape };
-    _ = try service.handleKey(&escape);
+    _ = service.handleKey(&escape);
     try std.testing.expect(!service.isOpen());
 
-    var alt_p = ui.KeyEvent{ .key = .{ .char = 'p' }, .mods = .{ .alt = true } };
-    try std.testing.expect(try service.handleKey(&alt_p));
+    try service.showCommandPicker();
     try std.testing.expect(service.isOpen());
     try std.testing.expect(!service.isFilePickerActive());
 }
@@ -981,40 +1001,40 @@ test "QuickAccessService: Ctrl-N/Ctrl-P select next/previous in every picker" {
     var ctrl_n = ui.KeyEvent{ .key = .{ .char = 'n' }, .mods = .{ .ctrl = true } };
 
     // Go to File.
-    try std.testing.expect(try service.handleKey(&ctrl_p));
+    try service.showFilePicker();
     const picker = service.controller.pickerRef();
     try picker.setItems(&items);
     try std.testing.expectEqual(@as(?usize, 0), picker.active_index);
 
-    try std.testing.expect(try service.handleKey(&ctrl_n));
+    try std.testing.expect(service.handleKey(&ctrl_n));
     try std.testing.expectEqual(@as(?usize, 1), picker.active_index);
-    try std.testing.expect(try service.handleKey(&ctrl_n));
+    try std.testing.expect(service.handleKey(&ctrl_n));
     try std.testing.expectEqual(@as(?usize, 2), picker.active_index);
     // Focus loops like the upstream quick pick.
-    try std.testing.expect(try service.handleKey(&ctrl_n));
+    try std.testing.expect(service.handleKey(&ctrl_n));
     try std.testing.expectEqual(@as(?usize, 0), picker.active_index);
 
     // Ctrl-P is previous, not the file picker's quick-navigate-next chord.
-    try std.testing.expect(try service.handleKey(&ctrl_p));
+    try std.testing.expect(service.handleKey(&ctrl_p));
     try std.testing.expectEqual(@as(?usize, 2), picker.active_index);
-    try std.testing.expect(try service.handleKey(&ctrl_p));
+    try std.testing.expect(service.handleKey(&ctrl_p));
     try std.testing.expectEqual(@as(?usize, 1), picker.active_index);
     // Navigation chords never reach the filter input.
     try std.testing.expectEqualStrings("", picker.value.items);
 
     // The command palette keeps the same navigation.
     var greater = ui.KeyEvent{ .key = .{ .char = '>' } };
-    _ = try service.handleKey(&greater);
+    _ = service.handleKey(&greater);
     try std.testing.expect(!service.isFilePickerActive());
     try picker.setItems(&items);
-    try std.testing.expect(try service.handleKey(&ctrl_n));
+    try std.testing.expect(service.handleKey(&ctrl_n));
     try std.testing.expectEqual(@as(?usize, 1), picker.active_index);
-    try std.testing.expect(try service.handleKey(&ctrl_p));
+    try std.testing.expect(service.handleKey(&ctrl_p));
     try std.testing.expectEqual(@as(?usize, 0), picker.active_index);
     try std.testing.expectEqualStrings(">", picker.value.items);
 
     var escape = ui.KeyEvent{ .key = .escape };
-    _ = try service.handleKey(&escape);
+    _ = service.handleKey(&escape);
     try std.testing.expect(!service.isOpen());
 
     // One-shot pickers (Go to Symbol, indentation, encoding, ...) share the
@@ -1024,13 +1044,13 @@ test "QuickAccessService: Ctrl-N/Ctrl-P select next/previous in every picker" {
     try std.testing.expect(service.input.isVisible());
     const input_picker = service.input.pickerRef();
     try std.testing.expectEqual(@as(?usize, 0), input_picker.active_index);
-    try std.testing.expect(try service.handleKey(&ctrl_n));
+    try std.testing.expect(service.handleKey(&ctrl_n));
     try std.testing.expectEqual(@as(?usize, 1), input_picker.active_index);
-    try std.testing.expect(try service.handleKey(&ctrl_p));
+    try std.testing.expect(service.handleKey(&ctrl_p));
     try std.testing.expectEqual(@as(?usize, 0), input_picker.active_index);
     // The uppercase form (some terminals report Ctrl-Shift-N/P) navigates too.
     var ctrl_upper_p = ui.KeyEvent{ .key = .{ .char = 'P' }, .mods = .{ .ctrl = true } };
-    try std.testing.expect(try service.handleKey(&ctrl_upper_p));
+    try std.testing.expect(service.handleKey(&ctrl_upper_p));
     try std.testing.expectEqual(@as(?usize, 2), input_picker.active_index);
 }
 
@@ -1103,12 +1123,11 @@ test "QuickAccessService: Ctrl-P stays responsive while rg lists files" {
     );
     defer service.deinit();
 
-    var ctrl_p = ui.KeyEvent{ .key = .{ .char = 'p' }, .mods = .{ .ctrl = true } };
-    try std.testing.expect(try service.handleKey(&ctrl_p));
+    try service.showFilePicker();
     try std.testing.expect(service.isFilePickerActive());
 
     var typed = ui.KeyEvent{ .key = .{ .char = 'a' } };
-    try std.testing.expect(try service.handleKey(&typed));
+    try std.testing.expect(service.handleKey(&typed));
     // The keystroke was handled while ripgrep is still running: the picker is
     // busy and no file result has been published yet.
     try std.testing.expect(service.file_search.isBusy());
@@ -1136,7 +1155,7 @@ test "QuickAccessService: Ctrl-P stays responsive while rg lists files" {
     try std.testing.expect(found_alpha);
 
     var escape = ui.KeyEvent{ .key = .escape };
-    _ = try service.handleKey(&escape);
+    _ = service.handleKey(&escape);
     try std.testing.expect(!service.isOpen());
     try std.testing.expect(!service.file_search.isBusy());
 }
@@ -1188,11 +1207,10 @@ test "QuickAccessService: hiding during a running search joins cleanly" {
     );
     defer service.deinit();
 
-    var ctrl_p = ui.KeyEvent{ .key = .{ .char = 'p' }, .mods = .{ .ctrl = true } };
-    try std.testing.expect(try service.handleKey(&ctrl_p));
+    try service.showFilePicker();
     try std.testing.expect(service.isOpen());
     var typed = ui.KeyEvent{ .key = .{ .char = 'l' } };
-    _ = try service.handleKey(&typed);
+    _ = service.handleKey(&typed);
     try std.testing.expect(service.file_search.isBusy());
 
     // The descendant inherits both pipes and ignores TERM. Wait until it is
@@ -1211,7 +1229,7 @@ test "QuickAccessService: hiding during a running search joins cleanly" {
     }
     const cancel_deadline = Io.Clock.awake.now(io).addDuration(.fromSeconds(2));
     var escape = ui.KeyEvent{ .key = .escape };
-    _ = try service.handleKey(&escape);
+    _ = service.handleKey(&escape);
     try std.testing.expect(Io.Clock.awake.now(io).compare(.lt, cancel_deadline));
     try std.testing.expect(!service.isOpen());
     try std.testing.expect(!service.file_search.isBusy());
@@ -1240,8 +1258,7 @@ test "QuickAccessService: direct controller hide ends the file session" {
     });
     defer service.deinit();
 
-    var ctrl_p = ui.KeyEvent{ .key = .{ .char = 'p' }, .mods = .{ .ctrl = true } };
-    try std.testing.expect(try service.handleKey(&ctrl_p));
+    try service.showFilePicker();
     try std.testing.expect(service.file_session_active);
     service.controller.hide();
     try std.testing.expect(!service.file_session_active);
@@ -1294,10 +1311,9 @@ test "QuickAccessService: missing rg reports a picker error instead of hanging" 
     );
     defer service.deinit();
 
-    var ctrl_p = ui.KeyEvent{ .key = .{ .char = 'p' }, .mods = .{ .ctrl = true } };
-    try std.testing.expect(try service.handleKey(&ctrl_p));
+    try service.showFilePicker();
     var typed = ui.KeyEvent{ .key = .{ .char = 'f' } };
-    _ = try service.handleKey(&typed);
+    _ = service.handleKey(&typed);
 
     // The worker runs on its own thread; give a loaded CI host well past the
     // usual first-result latency instead of failing on a short fixed window.

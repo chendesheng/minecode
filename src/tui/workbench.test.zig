@@ -135,7 +135,7 @@ fn clickStatusEntry(workbench: *Workbench, id: []const u8) !bool {
 
 fn closeQuickAccess(workbench: *Workbench) !void {
     var escape = ui.KeyEvent{ .key = .escape };
-    _ = try terminal_workbench.handleQuickAccessKey(workbench, &escape);
+    workbench.ui_window.document().dispatchEvent(&escape);
     try std.testing.expect(!workbench.isQuickAccessOpen());
 }
 
@@ -311,7 +311,7 @@ test "Workbench: empty editor renders the watermark and runs its shortcuts" {
     try std.testing.expect(terminal_workbench.handleWatermarkKey(workbench, &.{ .key = .enter }));
     try std.testing.expect(workbench.quick_access.isOpen());
     var escape = ui.KeyEvent{ .key = .escape };
-    _ = try terminal_workbench.handleQuickAccessKey(workbench, &escape);
+    workbench.ui_window.document().dispatchEvent(&escape);
 
     const hit = search_row.firstChild().?.prev.?.boundingRect();
     var mouse = ui.MouseEvent{ .kind = .move, .x = hit.x.snap(), .y = hit.y.snap() };
@@ -3844,7 +3844,9 @@ test "Workbench: Ctrl-P opens a file and Alt-P runs a command" {
     try workbench.setWorkspaceFolders(&.{root});
 
     var ctrl_p = ui.KeyEvent{ .key = .{ .char = 'p' }, .mods = .{ .ctrl = true } };
-    try std.testing.expect(try terminal_workbench.handleQuickAccessKey(workbench, &ctrl_p));
+    _ = try workbench.ensureGlobalService();
+    workbench.ui_window.document().dispatchEvent(&ctrl_p);
+    try std.testing.expect(ctrl_p.default_prevented);
     try std.testing.expect(workbench.isQuickAccessOpen());
 
     const picker = workbench.quick_access.controller.pickerRef();
@@ -3857,7 +3859,7 @@ test "Workbench: Ctrl-P opens a file and Alt-P runs a command" {
     try std.testing.expectEqualStrings("alpha.txt", picker.activeItem().?.label);
 
     var enter = ui.KeyEvent{ .key = .enter };
-    _ = try terminal_workbench.handleQuickAccessKey(workbench, &enter);
+    workbench.ui_window.document().dispatchEvent(&enter);
     try std.testing.expect(!workbench.isQuickAccessOpen());
     var open_guard: usize = 0;
     while (workbench.tabCount() == 0 and open_guard < 2000) : (open_guard += 1) {
@@ -3870,10 +3872,12 @@ test "Workbench: Ctrl-P opens a file and Alt-P runs a command" {
 
     // Alt-P opens the command palette directly; "split" runs the split command.
     var alt_p = ui.KeyEvent{ .key = .{ .char = 'p' }, .mods = .{ .alt = true } };
-    try std.testing.expect(try terminal_workbench.handleQuickAccessKey(workbench, &alt_p));
+    _ = try workbench.ensureGlobalService();
+    workbench.ui_window.document().dispatchEvent(&alt_p);
+    try std.testing.expect(alt_p.default_prevented);
     try std.testing.expect(workbench.isQuickAccessOpen());
     try picker.setValue(">split");
-    _ = try terminal_workbench.handleQuickAccessKey(workbench, &enter);
+    workbench.ui_window.document().dispatchEvent(&enter);
     try std.testing.expect(!workbench.isQuickAccessOpen());
     try std.testing.expectEqual(@as(usize, 2), workbench.groupCount());
 }
@@ -4080,14 +4084,16 @@ test "Workbench: quick access row buttons open to the side, configure shortcuts 
     defer out.deinit();
     try quick.showFilePicker();
     var open_click = try clickQuickPart(workbench, &out, quick, "action", 0);
-    try std.testing.expect(terminal_workbench.handleQuickAccessMouse(workbench, &open_click));
+    workbench.ui_window.document().dispatchMouse(workbench.ui_window.document().root.?, &open_click);
+    try std.testing.expect(open_click.default_prevented);
     try std.testing.expect(!quick.isOpen());
     try std.testing.expectEqual(@as(usize, 2), workbench.groupCount());
     try std.testing.expectEqualStrings("CPU.hs", workbench.activeTab().?.input.getName());
 
     try quick.showFilePicker();
     var remove_click = try clickQuickPart(workbench, &out, quick, "action", 1);
-    try std.testing.expect(terminal_workbench.handleQuickAccessMouse(workbench, &remove_click));
+    workbench.ui_window.document().dispatchMouse(workbench.ui_window.document().root.?, &remove_click);
+    try std.testing.expect(remove_click.default_prevented);
     try std.testing.expect(quick.isOpen());
     try std.testing.expectEqual(@as(usize, 0), workbench.history.getHistory().len);
     try std.testing.expectEqual(@as(usize, 0), quick.controller.pickerRef().rows.items.len);
@@ -4104,14 +4110,17 @@ test "Workbench: quick access row buttons open to the side, configure shortcuts 
     try std.testing.expectEqualStrings("Ctrl", keys[0]);
     try std.testing.expectEqualStrings("Alt", keys[1]);
     try std.testing.expectEqualStrings("B", keys[2]);
-    try std.testing.expect(terminal_workbench.handleQuickAccessMouse(workbench, &configure_click));
+    workbench.ui_window.document().dispatchMouse(workbench.ui_window.document().root.?, &configure_click);
+    try std.testing.expect(configure_click.default_prevented);
     try std.testing.expect(quick.isOpen());
     try std.testing.expectEqual(@as(?usize, null), (try quick.commandsProvider()).base.history.rank(command));
     try renderFrame(workbench, &out.writer);
     var tab_key = ui.KeyEvent{ .key = .tab };
     var enter = ui.KeyEvent{ .key = .enter };
-    try std.testing.expect(try terminal_workbench.handleQuickAccessKey(workbench, &tab_key));
-    try std.testing.expect(try terminal_workbench.handleQuickAccessKey(workbench, &enter));
+    workbench.ui_window.document().dispatchEvent(&tab_key);
+    try std.testing.expect(tab_key.default_prevented);
+    workbench.ui_window.document().dispatchEvent(&enter);
+    try std.testing.expect(enter.default_prevented);
     try std.testing.expect(!quick.isOpen());
     try std.testing.expectEqualStrings("keybindings.json", workbench.activeTab().?.input.getName());
     try std.testing.expectEqualStrings(command, workbench.activeTab().?.editor.getContribution(RegisteredFind).?.state.search_string);
@@ -4136,7 +4145,9 @@ test "Workbench: quick open renders and an outside click only closes it" {
     try workbench.setWorkspaceFolders(&.{root});
 
     var ctrl_p = ui.KeyEvent{ .key = .{ .char = 'p' }, .mods = .{ .ctrl = true } };
-    try std.testing.expect(try terminal_workbench.handleQuickAccessKey(workbench, &ctrl_p));
+    _ = try workbench.ensureGlobalService();
+    workbench.ui_window.document().dispatchEvent(&ctrl_p);
+    try std.testing.expect(ctrl_p.default_prevented);
 
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
@@ -4149,7 +4160,8 @@ test "Workbench: quick open renders and an outside click only closes it" {
     try std.testing.expectEqual(@as(u32, 'S'), grid.cluster[grid.index(caret.col, caret.row)]);
 
     var click = ui.MouseEvent{ .kind = .down, .x = 0, .y = 9 };
-    try std.testing.expect(terminal_workbench.handleQuickAccessMouse(workbench, &click));
+    workbench.ui_window.document().dispatchMouse(workbench.ui_window.document().root.?, &click);
+    try std.testing.expect(click.default_prevented);
     try std.testing.expect(!workbench.isQuickAccessOpen());
     try std.testing.expectEqual(@as(usize, 0), workbench.tabCount());
 }
@@ -4960,7 +4972,7 @@ test "Workbench: color theme picker previews, restores and persists" {
     try std.testing.expect(pickerItemIndex(picker, "Test HC") != null);
 
     var down = ui.KeyEvent{ .key = .down };
-    _ = try terminal_workbench.handleQuickAccessKey(workbench, &down);
+    workbench.ui_window.document().dispatchEvent(&down);
     try std.testing.expectEqualStrings("Test HC", picker.activeItem().?.id);
     runThemePreviewDeadline(workbench, io);
     try std.testing.expectEqual(@as(u8, 0x00), workbench.theme_controller.theme_palette.?.background.r);
@@ -4972,14 +4984,14 @@ test "Workbench: color theme picker previews, restores and persists" {
     }
 
     var escape = ui.KeyEvent{ .key = .escape };
-    _ = try terminal_workbench.handleQuickAccessKey(workbench, &escape);
+    workbench.ui_window.document().dispatchEvent(&escape);
     try std.testing.expect(!workbench.quick_access.isOpen());
     try std.testing.expectEqual(@as(u8, 0x11), workbench.theme_controller.theme_palette.?.background.r);
 
     try workbench.commands.execute("workbench.action.selectTheme");
-    _ = try terminal_workbench.handleQuickAccessKey(workbench, &down);
+    workbench.ui_window.document().dispatchEvent(&down);
     var enter = ui.KeyEvent{ .key = .enter };
-    _ = try terminal_workbench.handleQuickAccessKey(workbench, &enter);
+    workbench.ui_window.document().dispatchEvent(&enter);
     try std.testing.expect(!workbench.quick_access.isOpen());
     try std.testing.expectEqual(@as(u8, 0x00), workbench.theme_controller.theme_palette.?.background.r);
     const accepted = try readSettingsFile(allocator, io, fixture.settings_path);
@@ -5012,10 +5024,10 @@ test "Workbench: color theme picker writes the preferred setting when detection 
     try std.testing.expectEqualStrings("Test Dark", picker.activeItem().?.id);
 
     var down = ui.KeyEvent{ .key = .down };
-    _ = try terminal_workbench.handleQuickAccessKey(workbench, &down);
+    workbench.ui_window.document().dispatchEvent(&down);
     try std.testing.expectEqualStrings("Test Light", picker.activeItem().?.id);
     var enter = ui.KeyEvent{ .key = .enter };
-    _ = try terminal_workbench.handleQuickAccessKey(workbench, &enter);
+    workbench.ui_window.document().dispatchEvent(&enter);
     try std.testing.expect(!workbench.quick_access.isOpen());
     try std.testing.expectEqualStrings("Test Light", workbench.theme_controller.theme_service.?.getActiveThemeId());
     const settings = try readSettingsFile(allocator, io, fixture.settings_path);
@@ -5086,7 +5098,7 @@ test "Workbench: file icon theme picker previews, persists and None writes null"
     try std.testing.expect(pickerItemIndex(picker, "__none") != null);
 
     var down = ui.KeyEvent{ .key = .down };
-    _ = try terminal_workbench.handleQuickAccessKey(workbench, &down);
+    workbench.ui_window.document().dispatchEvent(&down);
     try std.testing.expectEqualStrings("beta-icons", picker.activeItem().?.id);
     runThemePreviewDeadline(workbench, io);
     try std.testing.expectEqualStrings("beta-icons", service.getFileIconTheme().settings_id.?);
@@ -5098,7 +5110,7 @@ test "Workbench: file icon theme picker previews, persists and None writes null"
     }
 
     var enter = ui.KeyEvent{ .key = .enter };
-    _ = try terminal_workbench.handleQuickAccessKey(workbench, &enter);
+    workbench.ui_window.document().dispatchEvent(&enter);
     try std.testing.expect(!workbench.quick_access.isOpen());
     {
         const settings = try readSettingsFile(allocator, io, settings_path);
@@ -5113,7 +5125,7 @@ test "Workbench: file icon theme picker previews, persists and None writes null"
     reopened.setActiveIndex(none_index);
     runThemePreviewDeadline(workbench, io);
     try std.testing.expect(service.getFileIconTheme().disabled);
-    _ = try terminal_workbench.handleQuickAccessKey(workbench, &enter);
+    workbench.ui_window.document().dispatchEvent(&enter);
     try std.testing.expect(service.getFileIconTheme().disabled);
     const settings = try readSettingsFile(allocator, io, settings_path);
     defer allocator.free(settings);
@@ -5141,7 +5153,7 @@ test "Workbench: product icon theme picker offers and persists Default" {
     try std.testing.expectEqualStrings("__default", picker.activeItem().?.id);
     try std.testing.expect(pickerItemIndex(picker, "__install") != null);
     var enter = ui.KeyEvent{ .key = .enter };
-    _ = try terminal_workbench.handleQuickAccessKey(workbench, &enter);
+    workbench.ui_window.document().dispatchEvent(&enter);
     try std.testing.expect(!workbench.quick_access.isOpen());
     const settings = try readSettingsFile(allocator, io, settings_path);
     defer allocator.free(settings);
@@ -5215,9 +5227,9 @@ test "Workbench: try new default themes previews and persists defaults" {
     try std.testing.expectEqualStrings("Dark 2026", picker.activeItem().?.id);
 
     var down = ui.KeyEvent{ .key = .down };
-    _ = try terminal_workbench.handleQuickAccessKey(workbench, &down);
+    workbench.ui_window.document().dispatchEvent(&down);
     var enter = ui.KeyEvent{ .key = .enter };
-    _ = try terminal_workbench.handleQuickAccessKey(workbench, &enter);
+    workbench.ui_window.document().dispatchEvent(&enter);
     try std.testing.expect(!workbench.quick_access.isOpen());
     try std.testing.expectEqualStrings("Light 2026", workbench.theme_controller.theme_service.?.getActiveThemeId());
     const settings = try readSettingsFile(allocator, io, fixture.settings_path);
@@ -7466,26 +7478,26 @@ test "Workbench: status values open the matching pickers" {
     try std.testing.expect(workbench.quick_access.isPickOpen());
     try std.testing.expectEqualStrings("Indent Using Spaces", workbench.quick_access.inputService().pickerRef().activeItem().?.label);
     var escape = ui.KeyEvent{ .key = .escape };
-    _ = try terminal_workbench.handleQuickAccessKey(workbench, &escape);
+    workbench.ui_window.document().dispatchEvent(&escape);
 
     try std.testing.expect(try clickStatusEntry(workbench, "status.editor.encoding"));
     try std.testing.expect(workbench.quick_access.isPickOpen());
     try std.testing.expectEqualStrings("UTF-8", workbench.quick_access.inputService().pickerRef().activeItem().?.label);
-    _ = try terminal_workbench.handleQuickAccessKey(workbench, &escape);
+    workbench.ui_window.document().dispatchEvent(&escape);
 
     try std.testing.expect(try clickStatusEntry(workbench, "status.editor.eol"));
     try std.testing.expect(workbench.quick_access.isPickOpen());
     try std.testing.expectEqualStrings("LF", workbench.quick_access.inputService().pickerRef().activeItem().?.label);
-    _ = try terminal_workbench.handleQuickAccessKey(workbench, &escape);
+    workbench.ui_window.document().dispatchEvent(&escape);
 
     try std.testing.expect(try clickStatusEntry(workbench, "status.editor.mode"));
     try std.testing.expect(workbench.quick_access.isPickOpen());
-    _ = try terminal_workbench.handleQuickAccessKey(workbench, &escape);
+    workbench.ui_window.document().dispatchEvent(&escape);
 
     try std.testing.expect(try clickStatusEntry(workbench, "status.editor.selection"));
     try std.testing.expect(workbench.quick_access.isPickOpen());
     try std.testing.expectEqual(@as(usize, 0), workbench.quick_access.inputService().pickerRef().items.items.len);
-    _ = try terminal_workbench.handleQuickAccessKey(workbench, &escape);
+    workbench.ui_window.document().dispatchEvent(&escape);
     try std.testing.expect(!workbench.quick_access.isOpen());
 }
 
@@ -7506,9 +7518,9 @@ test "Workbench: EOL and language pickers update the editor" {
 
     try std.testing.expect(try clickStatusEntry(workbench, "status.editor.encoding"));
     var down = ui.KeyEvent{ .key = .down };
-    _ = try terminal_workbench.handleQuickAccessKey(workbench, &down);
+    workbench.ui_window.document().dispatchEvent(&down);
     var enter = ui.KeyEvent{ .key = .enter };
-    _ = try terminal_workbench.handleQuickAccessKey(workbench, &enter);
+    workbench.ui_window.document().dispatchEvent(&enter);
     try std.testing.expectEqualStrings(
         "utf8_with_bom",
         workbench.activeTab().?.editor.getEncoding(),
@@ -7519,8 +7531,8 @@ test "Workbench: EOL and language pickers update the editor" {
     );
 
     try std.testing.expect(try clickStatusEntry(workbench, "status.editor.eol"));
-    _ = try terminal_workbench.handleQuickAccessKey(workbench, &down);
-    _ = try terminal_workbench.handleQuickAccessKey(workbench, &enter);
+    workbench.ui_window.document().dispatchEvent(&down);
+    workbench.ui_window.document().dispatchEvent(&enter);
     try std.testing.expect(!workbench.quick_access.isOpen());
     try std.testing.expectEqual(EOL.CRLF, workbench.activeTab().?.editor.model.getEOL());
     try std.testing.expectEqualStrings(
@@ -7531,10 +7543,10 @@ test "Workbench: EOL and language pickers update the editor" {
     try std.testing.expect(try clickStatusEntry(workbench, "status.editor.mode"));
     for ("zig") |ch| {
         var typed = ui.KeyEvent{ .key = .{ .char = ch } };
-        _ = try terminal_workbench.handleQuickAccessKey(workbench, &typed);
+        workbench.ui_window.document().dispatchEvent(&typed);
     }
     try std.testing.expectEqualStrings("zig", workbench.quick_access.inputService().pickerRef().activeItem().?.id);
-    _ = try terminal_workbench.handleQuickAccessKey(workbench, &enter);
+    workbench.ui_window.document().dispatchEvent(&enter);
     try std.testing.expectEqualStrings("zig", workbench.activeTab().?.editor.languageId());
     try std.testing.expectEqualStrings(
         "Zig",
@@ -7544,17 +7556,17 @@ test "Workbench: EOL and language pickers update the editor" {
     try std.testing.expect(try clickStatusEntry(workbench, "status.editor.selection"));
     for ("2:3") |ch| {
         var typed = ui.KeyEvent{ .key = .{ .char = ch } };
-        _ = try terminal_workbench.handleQuickAccessKey(workbench, &typed);
+        workbench.ui_window.document().dispatchEvent(&typed);
     }
-    _ = try terminal_workbench.handleQuickAccessKey(workbench, &enter);
+    workbench.ui_window.document().dispatchEvent(&enter);
     const selections = try workbench.activeTab().?.editor.getSelections();
     defer allocator.free(selections);
     try std.testing.expectEqual(@as(usize, 2), selections[0].startLineNumber);
     try std.testing.expectEqual(@as(usize, 3), selections[0].startColumn);
 
     try std.testing.expect(try clickStatusEntry(workbench, "status.editor.indentation"));
-    _ = try terminal_workbench.handleQuickAccessKey(workbench, &down);
-    _ = try terminal_workbench.handleQuickAccessKey(workbench, &enter);
+    workbench.ui_window.document().dispatchEvent(&down);
+    workbench.ui_window.document().dispatchEvent(&enter);
     try std.testing.expect(!workbench.activeTab().?.editor.model.getOptions().insertSpaces);
     try std.testing.expectEqualStrings(
         "Tab Size: 4",
@@ -7888,7 +7900,11 @@ test "Workbench: decoded divider drag resizes the split" {
             .key, .focus => return error.TestUnexpectedResult,
             .mouse => |*mouse| {
                 if (dispatchCapturedPointer(workbench, mouse)) continue;
-                if (terminal_workbench.handleQuickAccessMouse(workbench, mouse)) continue;
+                if (workbench.quick_access.isOpen()) {
+                    const doc = workbench.ui_window.document();
+                    doc.dispatchMouse(doc.root.?, mouse);
+                    continue;
+                }
                 if (terminal_workbench.handleStatusbarMouse(workbench, mouse)) continue;
                 if (terminal_workbench.handleSashMouse(workbench, mouse)) continue;
             },
@@ -7973,7 +7989,11 @@ test "Workbench: decoded divider drag resizes a vertical split" {
             .key, .focus => return error.TestUnexpectedResult,
             .mouse => |*mouse| {
                 if (dispatchCapturedPointer(workbench, mouse)) continue;
-                if (terminal_workbench.handleQuickAccessMouse(workbench, mouse)) continue;
+                if (workbench.quick_access.isOpen()) {
+                    const doc = workbench.ui_window.document();
+                    doc.dispatchMouse(doc.root.?, mouse);
+                    continue;
+                }
                 if (terminal_workbench.handleStatusbarMouse(workbench, mouse)) continue;
                 if (terminal_workbench.handleSashMouse(workbench, mouse)) continue;
             },
@@ -8583,10 +8603,10 @@ test "Workbench: Alt-Q quits clean through the lifecycle" {
     _ = try workbench.core.on_did_shutdown.listen(&did_shutdown, Listener.onDidShutdown);
 
     const ctrl_q = ui.KeyEvent{ .key = .{ .char = 'q' }, .mods = .{ .ctrl = true } };
-    try std.testing.expect(!(try terminal_workbench.handleQuitKeybinding(workbench, &ctrl_q)));
+    try std.testing.expect(!(try terminal_workbench.dispatchPriorityKeybinding(workbench, &ctrl_q)));
     try std.testing.expect(!did_shutdown);
     const alt_q = ui.KeyEvent{ .key = .{ .char = 'q' }, .mods = .{ .alt = true } };
-    try std.testing.expect(try terminal_workbench.handleQuitKeybinding(workbench, &alt_q));
+    try std.testing.expect(try terminal_workbench.dispatchPriorityKeybinding(workbench, &alt_q));
     try std.testing.expect(!workbench.isDialogOpen());
     try std.testing.expect(workbench.lifecycle.will_shutdown);
     try std.testing.expect(did_shutdown);
@@ -8613,9 +8633,9 @@ test "Workbench: quit binding respects user overrides while quick access is open
     try workbench.commands.execute("workbench.action.showCommands");
     try std.testing.expect(workbench.isQuickAccessOpen());
     const alt_q = ui.KeyEvent{ .key = .{ .char = 'q' }, .mods = .{ .alt = true } };
-    try std.testing.expect(!(try terminal_workbench.handleQuitKeybinding(workbench, &alt_q)));
+    try std.testing.expect(!(try terminal_workbench.dispatchPriorityKeybinding(workbench, &alt_q)));
     const alt_x = ui.KeyEvent{ .key = .{ .char = 'x' }, .mods = .{ .alt = true } };
-    try std.testing.expect(try terminal_workbench.handleQuitKeybinding(workbench, &alt_x));
+    try std.testing.expect(try terminal_workbench.dispatchPriorityKeybinding(workbench, &alt_x));
     try std.testing.expect(workbench.lifecycle.will_shutdown);
 }
 
@@ -22618,20 +22638,20 @@ test "Remaining commands: indentation pick changes model settings" {
     try std.testing.expectEqualStrings("4", picker.activeItem().?.id);
     picker.setActiveIndex(1);
     var enter = ui.KeyEvent{ .key = .enter };
-    _ = try terminal_workbench.handleQuickAccessKey(wb, &enter);
+    wb.ui_window.document().dispatchEvent(&enter);
     try std.testing.expect(!editor.model.getOptions().insertSpaces);
     try std.testing.expectEqual(@as(usize, 2), editor.model.getOptions().indentSize);
     try wb.commands.execute("editor.action.changeTabDisplaySize");
     try waitForPicker(wb);
     picker.setActiveIndex(5);
-    _ = try terminal_workbench.handleQuickAccessKey(wb, &enter);
+    wb.ui_window.document().dispatchEvent(&enter);
     try std.testing.expectEqual(@as(usize, 6), editor.model.getOptions().tabSize);
     try std.testing.expectEqual(@as(usize, 2), editor.model.getOptions().indentSize);
     try std.testing.expect(!editor.model.getOptions().insertSpaces);
     try wb.commands.execute("editor.action.indentUsingSpaces");
     try waitForPicker(wb);
     picker.setActiveIndex(2);
-    _ = try terminal_workbench.handleQuickAccessKey(wb, &enter);
+    wb.ui_window.document().dispatchEvent(&enter);
     try std.testing.expect(editor.model.getOptions().insertSpaces);
     try std.testing.expectEqual(@as(usize, 3), editor.model.getOptions().tabSize);
 }
@@ -22668,7 +22688,7 @@ test "Remaining commands: find with arguments and match picker navigate live" {
     try std.testing.expectEqual(@as(usize, 2), editor.getSelection().positionLineNumber);
     try std.testing.expectEqualStrings("", picker.validation_message);
     var enter = ui.KeyEvent{ .key = .enter };
-    _ = try terminal_workbench.handleQuickAccessKey(wb, &enter);
+    wb.ui_window.document().dispatchEvent(&enter);
     try std.testing.expect(!wb.quick_access.isOpen());
     try wb.commands.execute("closeFindWidget");
     try std.testing.expect(!keys.getValue("findWidgetVisible").boolean);
@@ -22760,7 +22780,7 @@ test "Remaining commands: terminal scroll extremes and persisted default profile
     const expected_name = try allocator.dupe(u8, picker.activeItem().?.id);
     defer allocator.free(expected_name);
     var enter = ui.KeyEvent{ .key = .enter };
-    _ = try terminal_workbench.handleQuickAccessKey(wb, &enter);
+    wb.ui_window.document().dispatchEvent(&enter);
     try finishConfigurationUpdates(wb);
     try std.testing.expectEqualStrings(expected_name, service.defaultProfile().?.profile_name);
     try std.testing.expectEqual(@as(usize, 0), service.count());
@@ -24045,7 +24065,9 @@ test "Workbench: quick pick input is painted with the side bar hidden" {
     try std.testing.expect(!workbench.geometry().sidebarShown());
 
     var ctrl_p = ui.KeyEvent{ .key = .{ .char = 'p' }, .mods = .{ .ctrl = true } };
-    try std.testing.expect(try terminal_workbench.handleQuickAccessKey(workbench, &ctrl_p));
+    _ = try workbench.ensureGlobalService();
+    workbench.ui_window.document().dispatchEvent(&ctrl_p);
+    try std.testing.expect(ctrl_p.default_prevented);
     try std.testing.expect(workbench.isQuickAccessOpen());
     const picker = workbench.quick_access.controller.pickerRef();
     try picker.setValue("second.txt");

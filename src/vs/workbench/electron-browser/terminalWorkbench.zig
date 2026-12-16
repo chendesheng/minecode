@@ -2082,7 +2082,7 @@ pub const TerminalWorkbench = struct {
             },
         );
         errdefer self.quick_access.deinit();
-        self.quick_access.attachWindow(self.ui_window, quickAccessRenderHost(self));
+        try self.quick_access.attachWindow(self.ui_window, quickAccessRenderHost(self));
         try self.quick_access.widget.attachList(&self.lists);
         try self.terminal_controller.attachQuickAccess(self.quick_access, &self.commands, self.instantiation);
         self.quick_access.widget.input.copy_support = &self.copy_support;
