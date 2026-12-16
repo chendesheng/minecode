@@ -16,10 +16,15 @@ const desktop_contribution = @import("electron-browser/desktop.contribution.zig"
 const FocusHintsController = @import("contrib/hints/browser/focusHintsController.zig").Controller;
 const desktop_keybindings = @import("electron-browser/desktopKeybindings.zig");
 
-/// The shared service collection is the base of the desktop collection. Keep
-/// this entry point even before desktop-only factories are split out.
+/// Shared descriptors are installed first, followed by the desktop imports.
 pub fn createServices(allocator: std.mem.Allocator) !ServiceCollection {
-    return common.createServices(allocator);
+    var services = try common.createServices(allocator);
+    errdefer services.deinit();
+    var singletons = @import("../platform/instantiation/common/extensions.zig").SingletonRegistry.init(allocator);
+    defer singletons.deinit();
+    try @import("../platform/extensionResourceLoader/common/extensionResourceLoaderService.zig").registerSingleton(&singletons);
+    try singletons.apply(&services);
+    return services;
 }
 
 /// Registers the desktop-only actions after the shared workbench actions.
