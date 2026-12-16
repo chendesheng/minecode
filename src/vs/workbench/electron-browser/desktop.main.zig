@@ -65,7 +65,24 @@ pub const DesktopMain = struct {
     /// workbench. Callers can supply instances before the transfer, and
     /// register listeners and factories before startup.
     pub fn createWorkbench(self: *DesktopMain, factory: EditorViewFactory, previous: ?Workbench.PreviousState, options: IWorkbenchOptions) !*Workbench {
-        return Workbench.init(self.services.allocator, self.io, factory, self.surface, &self.services, options, previous);
+        const storage = try self.createStorageService(options);
+        errdefer storage.deinit();
+        _ = try self.services.set(storage_mod.storage_service_id, &storage.api);
+        errdefer _ = self.services.entries.remove(storage_mod.storage_service_id.id);
+        return Workbench.init(self.services.allocator, self.io, factory, self.surface, &self.services, storage, options, previous);
+    }
+
+    /// DesktopMain.createStorageService initializes storage before Workbench
+    /// construction. The terminal opens each SQLite scope directly. A failed
+    /// scope retains its in-memory store and reports the initialization error.
+    fn createStorageService(self: *DesktopMain, options: IWorkbenchOptions) !*storage_mod.StorageService {
+        const storage = try storage_mod.StorageService.init(self.services.allocator);
+        if (options.application_storage_path) |path| storage.attachApplicationStorage(self.io, path) catch |err| std.log.scoped(.storage).warn("Application storage unavailable: {s}", .{@errorName(err)});
+        if (options.shared_storage_path) |path| storage.attachApplicationSharedStorage(self.io, path) catch |err| std.log.scoped(.storage).warn("Shared storage unavailable: {s}", .{@errorName(err)});
+        if (options.profile_storage_path) |path| storage.attachProfileStorage(self.io, path) catch |err| std.log.scoped(.storage).warn("Profile storage unavailable: {s}", .{@errorName(err)});
+        if (options.workspace_storage_path) |path| storage.attachWorkspaceStorage(self.io, path) catch |err| std.log.scoped(.storage).warn("Workspace storage unavailable: {s}", .{@errorName(err)});
+        storage.initialize();
+        return storage;
     }
 
     pub fn open(factory: EditorViewFactory, allocator: Allocator, io: Io, surface: *ui.Window, paths: []const []const u8, previous: ?Workbench.PreviousState, options: IWorkbenchOptions) !*Workbench {
@@ -843,7 +860,7 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     if (!args.pager) {
         if (ext_bootstrap.service) |service| {
             workbench.setExtensionsService(service);
-            try service.attachUpdateChecks(workbench.configuration_api, workbench.lifecycle_api, workbench.storage_api);
+            try service.attachUpdateChecks(workbench.configuration_api, workbench.lifecycle_api, workbench.core.storage_api);
         }
         workbench.enableAsyncTokenization();
         workbench.enableLanguageFeatures() catch |err| report(log_service, "language features unavailable: {s}", .{@errorName(err)});
@@ -860,7 +877,7 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
         if (storage.load(workbench.layout.reset_layout)) |saved| {
             saved_layout = saved;
             _ = try workbench.core.on_will_shutdown.listen(storage, LayoutStorage.save);
-            _ = try workbench.storage_api.on_will_save_state.listen(storage, LayoutStorage.onWillSaveState);
+            _ = try workbench.core.storage_api.on_will_save_state.listen(storage, LayoutStorage.onWillSaveState);
         } else |err| report(log_service, "layout restore failed: {s}", .{@errorName(err)});
     }
     if (reloading) {
@@ -898,7 +915,7 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     if (session_boot.session_path) |path| {
         session_writer = .{ .allocator = workbench.allocator, .io = workbench.io, .part = workbench.part, .registry = &session_boot.registry.?, .path = path, .log = log_service, .report_err = reportText };
         _ = try workbench.core.on_will_shutdown.listen(&session_writer, WindowSessionOnShutdown.save);
-        _ = try workbench.storage_api.on_will_save_state.listen(&session_writer, WindowSessionOnShutdown.onWillSaveState);
+        _ = try workbench.core.storage_api.on_will_save_state.listen(&session_writer, WindowSessionOnShutdown.onWillSaveState);
     }
 
     // Git contributes `operationInProgress` and other command preconditions.

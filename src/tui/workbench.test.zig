@@ -3171,7 +3171,7 @@ test "Workbench: Problems view mode setting, context and title actions persist" 
     try wb.commands.execute(markers_common.Markers.MARKERS_VIEW_AS_TABLE_ACTION_ID);
     try std.testing.expectEqual(markers_common.MarkersViewMode.table, view.view_mode);
     try std.testing.expectEqualStrings("table", keys.getContextKeyValue("problemsViewMode").string);
-    const stored = wb.storage_api.get("memento/workbench.panel.markers", .workspace, null) orelse return error.TestUnexpectedResult;
+    const stored = wb.core.storage_api.get("memento/workbench.panel.markers", .workspace, null) orelse return error.TestUnexpectedResult;
     try std.testing.expect(std.mem.indexOf(u8, stored, "\"viewMode\":\"table\"") != null);
 }
 
@@ -3850,8 +3850,8 @@ test "Workbench: panel tabs reorder by drag and persist" {
         try std.testing.expectEqualStrings(DEBUG_CONTAINER_ID, wb.panel_part.pane.bar.items.items[1].id);
         try std.testing.expectEqualStrings(PROBLEMS_CONTAINER_ID, wb.panel_part.pane.bar.items.items[2].id);
         try std.testing.expectEqualStrings(TERMINAL_CONTAINER_ID, wb.panel_part.pane.bar.items.items[3].id);
-        try std.testing.expect(wb.storage_api.get(panel_part_mod.pinned_containers_key, .profile, null) != null);
-        try wb.storage_api.flush(.shutdown);
+        try std.testing.expect(wb.core.storage_api.get(panel_part_mod.pinned_containers_key, .profile, null) != null);
+        try wb.core.storage_api.flush(.shutdown);
     }
 
     // A fresh window restores the pinned order from profile storage.
@@ -15433,6 +15433,17 @@ test "workbench releases the service collection once if registration fails" {
     try std.testing.checkAllAllocationFailures(std.testing.allocator, Probe.run, .{});
 }
 
+test "desktop releases storage if construction fails before adopting services" {
+    const allocator = std.testing.allocator;
+    var surface = try ui.Window.init(allocator, .{ .cols = 48, .rows = 16 });
+    defer surface.deinit();
+    var desktop = try DesktopMain.init(allocator, std.testing.io, &surface);
+    defer desktop.deinit();
+    try std.testing.expectError(error.MissingWorkbenchParent, desktop.createWorkbench(createEditorHandle, null, .{}));
+    const storage = @import("../vs/platform/storage/common/storage.zig");
+    try std.testing.expect(!desktop.services.has(storage.storage_service_id));
+}
+
 test "disposing a constructed workbench before startup leaves the window empty" {
     const allocator = std.testing.allocator;
     var surface: ui.Window = undefined;
@@ -15442,6 +15453,10 @@ test "disposing a constructed workbench before startup leaves the window empty" 
     defer desktop.deinit();
     const wb = try desktop.createWorkbench(createEditorHandle, null, .{});
     try std.testing.expectEqual(.Starting, wb.lifecycle.phase);
+    const storage = @import("../vs/platform/storage/common/storage.zig");
+    const registered = wb.services.get(storage.storage_service_id).?;
+    try std.testing.expectEqual(@as(*anyopaque, &wb.storage_service.api), registered.value.instance);
+    try std.testing.expect(wb.storage_service.initialized);
     wb.deinit();
     try std.testing.expect(surface.document().root.?.firstChild() == null);
 }
@@ -16060,8 +16075,8 @@ test "Workbench listens to window focus and dialog visibility through services" 
         fn confirmed(_: *anyopaque, _: dialogs.IConfirmationResult) void {}
     };
     var listener: Listener = .{};
-    const id = try wb.storage_api.on_will_save_state.listen(&listener, Listener.saved);
-    defer wb.storage_api.on_will_save_state.unlisten(id);
+    const id = try wb.core.storage_api.on_will_save_state.listen(&listener, Listener.saved);
+    defer wb.core.storage_api.on_will_save_state.unlisten(id);
     const toasts = wb.core.notification_controller.?.toasts;
     try wb.host_service.setFocus(false);
     try std.testing.expect(!toasts.window_focused);
@@ -19044,8 +19059,8 @@ test "Workbench: serialize and restore multiple diff file list preferences befor
         try wb.commands.execute("multiDiffEditor.viewFileListAsTree");
         try wb.commands.execute("multiDiffEditor.positionFileListLeft");
         try wb.commands.execute("multiDiffEditor.toggleFileList");
-        try wb.storage_api.store(common.FILE_LIST_WIDTH_STORAGE_KEY, .{ .number = 425 }, .profile, .user);
-        try wb.storage_api.flush(.shutdown);
+        try wb.core.storage_api.store(common.FILE_LIST_WIDTH_STORAGE_KEY, .{ .number = 425 }, .profile, .user);
+        try wb.core.storage_api.flush(.shutdown);
         var state = try wb.part.createState(allocator, &registry);
         defer state.deinit(allocator);
         try session.savePart(allocator, io, session_path, &state);
@@ -20841,7 +20856,7 @@ test "Workbench: extensions panel lists, filters, opens and disables; markdown s
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
     workbench.setExtensionsService(service);
-    try service.attachUpdateChecks(workbench.configuration_api, workbench.lifecycle_api, workbench.storage_api);
+    try service.attachUpdateChecks(workbench.configuration_api, workbench.lifecycle_api, workbench.core.storage_api);
     try workbench.initSidebar(root);
     pumpSidebarForTests(workbench);
 
@@ -20995,7 +21010,7 @@ test "Workbench: extensions panel lists, filters, opens and disables; markdown s
     try std.testing.expect(checked);
     try chooseContextMenuItem(workbench, "Auto Update");
     try std.testing.expect(!service.isAutoUpdateEnabledFor(service.findLocal("pub.user-ext").?.*));
-    try std.testing.expectEqualStrings("[\"pub.user-ext\"]", workbench.storage_api.get("extensions.donotAutoUpdate", .application, null).?);
+    try std.testing.expectEqualStrings("[\"pub.user-ext\"]", workbench.core.storage_api.get("extensions.donotAutoUpdate", .application, null).?);
     try detail.selectTab(.dependencies);
     out.clearRetainingCapacity();
     try renderFrame(workbench, &out.writer);

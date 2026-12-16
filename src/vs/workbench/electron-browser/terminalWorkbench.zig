@@ -251,7 +251,6 @@ pub const TerminalWorkbench = struct {
     list_search_controller: list_search_mod.Controller,
     host_service: @import("../services/host/browser/browserHostService.zig").BrowserHostService,
     host_api: @import("../services/host/browser/host.zig").IHostService,
-    storage_api: storage_mod.IStorageService,
     code_editors: CodeEditorService,
     word_highlight_session: @import("../../editor/contrib/wordHighlighter/browser/wordHighlighter.zig").WordHighlighterSession,
     window_views: ViewsService,
@@ -345,7 +344,7 @@ pub const TerminalWorkbench = struct {
     language_status: @import("../services/languageStatus/common/languageStatusService.zig").LanguageStatusService,
     language_status_api: @import("../services/languageStatus/common/languageStatusService.zig").ILanguageStatusService,
     statusbar_api: statusbar_types.IStatusbarService,
-    notification_storage: *storage_mod.StorageService,
+    storage_service: *storage_mod.StorageService,
     secrets_service: *secrets_mod.SecretStorageService,
     secret_backend: ?secret_backend_mod.FileSecretBackend = null,
     history_initialized: bool = false,
@@ -502,7 +501,7 @@ pub const TerminalWorkbench = struct {
 
     /// Constructs the window. The host owns the surface and the option slices
     /// through startup. Service instances supplied by the host remain borrowed.
-    pub fn init(allocator: Allocator, io: Io, view_factory: @import("../browser/parts/editor/editorPane.zig").EditorViewFactory, surface: *ui.Window, services: *ServiceCollection, options: IWorkbenchOptions, state: ?PreviousState) !*TerminalWorkbench {
+    pub fn init(allocator: Allocator, io: Io, view_factory: @import("../browser/parts/editor/editorPane.zig").EditorViewFactory, surface: *ui.Window, services: *ServiceCollection, storage: *storage_mod.StorageService, options: IWorkbenchOptions, state: ?PreviousState) !*TerminalWorkbench {
         const parent = surface.document().root orelse return error.MissingWorkbenchParent;
         const self = try allocator.create(TerminalWorkbench);
         errdefer allocator.destroy(self);
@@ -523,6 +522,7 @@ pub const TerminalWorkbench = struct {
             .settings_paths = undefined,
             .keybindings_paths = undefined,
         };
+        self.storage_service = storage;
         self.previous_state = state;
         self.native_window = null;
         self.working_copy_backups = options.working_copy_backups;
@@ -652,7 +652,6 @@ pub const TerminalWorkbench = struct {
         self.search_window.view = null;
         self.search_window.service = null;
         try self.initShellModels(parent, options, previous_editor_state != null);
-        errdefer self.notification_storage.deinit();
         errdefer self.core.deinit();
         errdefer self.deinitShellModels();
         errdefer self.list_search_controller.deinit();
@@ -706,8 +705,7 @@ pub const TerminalWorkbench = struct {
         else
             try WorkspaceContextService.initEmpty(allocator, "workspace");
         errdefer self.workspace.deinit();
-        self.storage_api = self.notification_storage.interface();
-        self.trust_requests = .{ .allocator = self.allocator, .management = .{ .io = self.io, .workspace = self.workspace, .storage = self.storage_api }, .notifications = self.notification_api, .on_did_initiate_resources_trust_request = .init(self.allocator) };
+        self.trust_requests = .{ .allocator = self.allocator, .management = .{ .io = self.io, .workspace = self.workspace, .storage = self.storage_service.api }, .notifications = self.notification_api, .on_did_initiate_resources_trust_request = .init(self.allocator) };
         errdefer self.trust_requests.deinit();
         self.trust_request_api = self.trust_requests.interface();
         for (options.initial_workspace_names, 0..) |name, index| {
@@ -1260,7 +1258,7 @@ pub const TerminalWorkbench = struct {
             .services = .{
                 .configuration = &self.configuration_api,
                 .resolver = self.multi_diff_sources_api,
-                .storage = &self.storage_api,
+                .storage = &self.storage_service.api,
                 .workspace = self.workspace,
                 .lists = &self.lists,
                 .menus = &self.menu_service,
@@ -1739,15 +1737,14 @@ pub const TerminalWorkbench = struct {
         _ = try self.services.set(@import("../../platform/workspace/common/workspaceTrust.zig").workspace_trust_request_service_id, &self.trust_request_api);
         if (self.task_host) |*tasks| tasks.loadRecentTasks();
         self.panel_part.attachWindow(&self.window_events, &self.ui_window.pointer);
-        self.panel_part.attachStorage(self.storage_api);
+        self.panel_part.attachStorage(self.storage_service.api);
         try self.panel_part.restoreCompositeBarOrder();
         self.syncPanelContainerVisibility() catch {};
-        self.history.setStorageService(self.storage_api);
-        for (self.workspace.getWorkspace().folders.items) |folder| try @import("../../platform/workspaces/common/workspaces.zig").record(self.allocator, self.storage_api, .{ .kind = .folder, .path = folder.resource });
+        self.history.setStorageService(self.storage_service.api);
+        for (self.workspace.getWorkspace().folders.items) |folder| try @import("../../platform/workspaces/common/workspaces.zig").record(self.allocator, self.storage_service.api, .{ .kind = .folder, .path = folder.resource });
         _ = try self.services.set(@import("../services/host/browser/host.zig").host_service_id, &self.host_api);
-        _ = try self.services.set(storage_mod.storage_service_id, &self.storage_api);
         _ = try self.services.set(@import("../../platform/label/common/label.zig").label_service_id, &self.label_api);
-        self.bulk_edit_preview = BulkEditPane.init(self.allocator, .{ .files = self.file_service_api, .models = self.model_service_api, .text = self.text_model_api, .editors = self.editor_api, .window = &self.window_events, .dialogs = self.dialog_api, .storage = self.storage_api, .menus = &self.menu_service, .context_menu = self.context_menu_api }, .{ .context = self, .changed = requestWorkbenchFrame, .finished = struct {
+        self.bulk_edit_preview = BulkEditPane.init(self.allocator, .{ .files = self.file_service_api, .models = self.model_service_api, .text = self.text_model_api, .editors = self.editor_api, .window = &self.window_events, .dialogs = self.dialog_api, .storage = self.storage_service.api, .menus = &self.menu_service, .context_menu = self.context_menu_api }, .{ .context = self, .changed = requestWorkbenchFrame, .finished = struct {
             fn finish(context: *anyopaque) void {
                 const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
                 if (host.contributions.getIfCreated(BulkEditPreviewContribution)) |contribution| contribution.onPaneFinished();
@@ -1878,8 +1875,6 @@ pub const TerminalWorkbench = struct {
         errdefer self.debug_service.deinit();
         self.testing_service = .init(self.allocator, self.io);
         errdefer self.testing_service.deinit();
-        self.notification_storage = try storage_mod.StorageService.init(self.allocator);
-        errdefer self.notification_storage.deinit();
         self.secret_backend = null;
         if (options.application_storage_path) |path| if (std.fs.path.dirname(path)) |directory| {
             const secret_path = try std.fs.path.join(self.allocator, &.{ directory, "secrets.json" });
@@ -1889,12 +1884,7 @@ pub const TerminalWorkbench = struct {
         errdefer if (self.secret_backend) |*backend| backend.deinit();
         self.secrets_service = try secrets_mod.SecretStorageService.init(self.allocator, if (self.secret_backend) |*backend| backend.backend() else null);
         errdefer self.secrets_service.deinit();
-        if (options.application_storage_path) |path| self.notification_storage.attachApplicationStorage(self.io, path) catch |err| std.log.scoped(.storage).warn("Application storage unavailable: {s}", .{@errorName(err)});
-        if (options.shared_storage_path) |path| self.notification_storage.attachApplicationSharedStorage(self.io, path) catch |err| std.log.scoped(.storage).warn("Shared storage unavailable: {s}", .{@errorName(err)});
-        if (options.profile_storage_path) |path| self.notification_storage.attachProfileStorage(self.io, path) catch |err| std.log.scoped(.storage).warn("Profile storage unavailable: {s}", .{@errorName(err)});
-        if (options.workspace_storage_path) |path| self.notification_storage.attachWorkspaceStorage(self.io, path) catch |err| std.log.scoped(.storage).warn("Workspace storage unavailable: {s}", .{@errorName(err)});
-        self.notification_storage.initialize();
-        self.notification_service = try @import("../services/notification/common/notificationService.zig").NotificationService.create(self.allocator, self.notification_storage);
+        self.notification_service = try @import("../services/notification/common/notificationService.zig").NotificationService.create(self.allocator, self.storage_service);
         errdefer self.notification_service.deinit();
         self.notification_api = self.notification_service.interface();
         self.text_file_service.notifications = self.notification_api;
@@ -1911,7 +1901,7 @@ pub const TerminalWorkbench = struct {
         errdefer self.activity_service.deinit();
         _ = try self.scm.ensureService();
         errdefer self.scm.deinit();
-        _ = try self.scm.ensureQuickDiffServices(&self.window_events, self.text_model_api, self.notification_storage);
+        _ = try self.scm.ensureQuickDiffServices(&self.window_events, self.text_model_api, self.storage_service);
         const sources = @import("../contrib/multiDiffEditor/browser/multiDiffSourceResolverService.zig");
         self.multi_diff_sources = sources.MultiDiffSourceResolverService.init(self.allocator);
         errdefer self.multi_diff_sources.deinit();
@@ -2208,7 +2198,7 @@ pub const TerminalWorkbench = struct {
             .goto_symbol = Adapter.gotoSymbol,
             .run_lsp_action = Adapter.runLspAction,
             .secrets = self.secrets_service,
-            .storage = self.storage_api,
+            .storage = self.storage_service.api,
         };
     }
 
@@ -2512,7 +2502,7 @@ pub const TerminalWorkbench = struct {
         // turn, removes its storage subscription when that root is released.
         self.core.deinit();
         self.services.deinit();
-        self.notification_storage.deinit();
+        self.storage_service.deinit();
         self.paste_drop_controller.deinit(self.allocator);
         // The cached Settings editor input/model reference the configuration
         // registry; release them with the window, after the panes.
@@ -2719,8 +2709,8 @@ pub const TerminalWorkbench = struct {
         try self.workspace.notifyWorkspaceFoldersChanged(replacement.getWorkspace());
         const recent = @import("../../platform/workspaces/common/workspaces.zig");
         if (configuration_path) |path| {
-            try recent.record(self.allocator, self.storage_api, .{ .kind = .workspace, .path = path });
-        } else for (folders) |path| try recent.record(self.allocator, self.storage_api, .{ .kind = .folder, .path = path });
+            try recent.record(self.allocator, self.storage_service.api, .{ .kind = .workspace, .path = path });
+        } else for (folders) |path| try recent.record(self.allocator, self.storage_service.api, .{ .kind = .folder, .path = path });
         self.updateContextKeys();
     }
 
@@ -3019,7 +3009,7 @@ pub const TerminalWorkbench = struct {
     }
 
     fn ensureProblemsView(self: *TerminalWorkbench) !void {
-        try self.markers_controller.ensureView(&self.marker_service, &self.lists, self.configuration_api, self.notification_storage, .{
+        try self.markers_controller.ensureView(&self.marker_service, &self.lists, self.configuration_api, self.storage_service, .{
             .context = self,
             .open_editor = problemsOpenEditor,
             .selection_changed = problemsSelectionChanged,
@@ -3218,7 +3208,7 @@ pub const TerminalWorkbench = struct {
             .marker_service = &self.marker_service,
             .file_service = self.file_service_api,
             .output = &self.output_service,
-            .storage = self.storage_api,
+            .storage = self.storage_service.api,
             .configuration = self.configuration_api,
             .text_files = &self.text_file_service,
             .editors = &self.editors,

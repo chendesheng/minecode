@@ -167,6 +167,9 @@ pub const StorageService = struct {
     const Self = @This();
 
     allocator: Allocator,
+    /// A stable borrowed handle for service collections. Scope replacement
+    /// does not change the emitter or the identity of the service.
+    api: IStorageService = undefined,
     scopes: [4]ScopeStorage,
     key_targets: [4]?std.StringHashMap(StorageTarget) = .{ null, null, null, null },
     onDidChangeValue: Emitter(IStorageValueChangeEvent),
@@ -246,6 +249,7 @@ pub const StorageService = struct {
             .filter_ids = std.AutoHashMap(usize, FilterHandle).init(allocator),
             .pending_events = std.array_list.Managed(PendingEvent).init(allocator),
         };
+        self.api = self.interface();
         var created: usize = 0;
         errdefer {
             for (self.scopes[0..created]) |*scope| scope.deinit(allocator);
