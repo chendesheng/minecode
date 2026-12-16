@@ -44,6 +44,15 @@ launcher supplied by the desktop workbench layer, and
 Tests and benchmarks were migrated to the new owners. This is a staging
 ownership move: the adapters still contain the feature state and central
 routing that the phases below must split into their VS Code owners.
+Ownership already moved out of the terminal-window adapters in this pass:
+task terminal hosting, inlay-hint label menus, focus hints, list
+type-navigation/tree find, theme lifecycle, Problems view/status/highlight/
+quick-fix state, breadcrumb picker routing, retained host-label nodes,
+terminal descriptor/pty-host readiness, and the test window bootstrap.
+Remaining shell-owned areas include centralized input dispatch, frame
+preparation, the terminal/editor/workspace feature seams still listed in
+Phase 4, the runWindow lifetime split and the extension transport readiness
+registration.
 
 The source inventory uses Minecode `77bfe5bd2` and the pinned
 [VS Code 1.147.0](https://github.com/microsoft/vscode/tree/e31c2e52f563620846caab877103f630ea361b9c).
