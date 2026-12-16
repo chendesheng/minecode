@@ -15,15 +15,7 @@ pub fn registerEditorStylesheets(document: *@import("ui").Document) !void {
     try editor_all.registerStylesheets(document);
 }
 
-pub fn registerEditorShortcutKeybindings(registry: anytype) !void {
-    for (editor_all.shortcut_commands) |action| {
-        for (action.keybindings) |rule| {
-            var keybinding = rule;
-            keybinding.id = action.id;
-            _ = try registry.registerKeybindingRule(keybinding);
-        }
-    }
-}
+pub const registerEditorShortcutKeybindings = editor_all.registerShortcutKeybindings;
 
 pub fn createServices(allocator: std.mem.Allocator) !ServiceCollection {
     var services = ServiceCollection.init(allocator);

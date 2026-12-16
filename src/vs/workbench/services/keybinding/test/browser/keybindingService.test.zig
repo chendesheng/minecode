@@ -40,16 +40,7 @@ fn editorContext(allocator: std.mem.Allocator) !*contextkey.ContextKeyService {
 fn editorDefaultRules(allocator: std.mem.Allocator) !keybindings_registry.KeybindingsRegistry {
     var registry = keybindings_registry.KeybindingsRegistry.init(allocator);
     errdefer registry.deinit();
-    for (editor_all.shortcut_commands) |action| {
-        for (action.keybindings) |rule| {
-            var keybinding = rule;
-            keybinding.id = action.id;
-            _ = try registry.registerKeybindingRule(keybinding);
-        }
-    }
-    for (@import("../../../../../editor/contrib/clipboard/browser/clipboard.zig").editor_keybindings) |rule| {
-        _ = try registry.registerKeybindingRule(rule);
-    }
+    try editor_all.registerShortcutKeybindings(&registry);
     return registry;
 }
 

@@ -18,7 +18,6 @@ const us_layout = @import("../../../platform/keybinding/common/usLayoutResolvedK
 const contextkey = @import("../../../platform/contextkey/common/contextkey.zig");
 const keybinding_registry = @import("../../../platform/keybinding/common/keybindingsRegistry.zig");
 const editor_all = @import("../../editor.all.zig");
-const clipboard = @import("../../contrib/clipboard/browser/clipboard.zig");
 
 const manifest_path = "src/vs/editor/test/browser/defaultKeybindings.jsonl";
 
@@ -146,17 +145,12 @@ fn collectEditorRules(allocator: Allocator) !Collected {
     var collected = Collected{};
     collected.chords = std.StringHashMap([]const u8).init(allocator);
     errdefer collected.deinit(allocator);
-    for (editor_all.shortcut_commands) |action| {
-        for (action.keybindings) |rule| {
-            try collected.rules.append(allocator, .{
-                .id = action.id,
-                .weight = rule.weight,
-                .when = rule.when,
-                .bindings = rule.bindings,
-            });
-        }
-    }
-    for (clipboard.editor_keybindings) |rule| {
+    var registry = keybinding_registry.KeybindingsRegistry.init(allocator);
+    defer registry.deinit();
+    try editor_all.registerShortcutKeybindings(&registry);
+    var rules = registry.rulesIterator();
+    while (rules.next()) |entry| {
+        const rule = entry.rule;
         try collected.rules.append(allocator, .{
             .id = rule.id,
             .weight = rule.weight,

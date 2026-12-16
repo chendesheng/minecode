@@ -24,7 +24,7 @@ const Io = std.Io;
 /// Built-in editor commands and their upstream `kbOpts`. The window registers
 /// these defaults once in its `KeybindingsRegistry`; each editor only keeps
 /// the command executor table.
-pub const shortcut_commands = widget.shortcut_actions ++
+const shortcut_commands = widget.shortcut_actions ++
     folding.shortcuts ++
     comment.shortcuts ++
     lines_operations.shortcuts ++
@@ -33,6 +33,19 @@ pub const shortcut_commands = widget.shortcut_actions ++
     multicursor.shortcuts ++
     smart_select.shortcuts ++
     in_place_replace.shortcuts;
+
+pub fn registerShortcutKeybindings(registry: *@import("../platform/keybinding/common/keybindingsRegistry.zig").KeybindingsRegistry) !void {
+    for (shortcut_commands) |action| {
+        for (action.keybindings) |rule| {
+            var keybinding = rule;
+            keybinding.id = action.id;
+            _ = try registry.registerKeybindingRule(keybinding);
+        }
+    }
+    for (@import("contrib/clipboard/browser/clipboard.zig").editor_keybindings) |rule| {
+        _ = try registry.registerKeybindingRule(rule);
+    }
+}
 
 pub fn installContributions(editor: *Editor) !void {
     const view_binding = try ViewBinding.ensure(editor);

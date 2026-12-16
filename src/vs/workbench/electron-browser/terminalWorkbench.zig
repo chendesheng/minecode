@@ -1968,9 +1968,6 @@ pub const TerminalWorkbench = struct {
         // static, so register their declarations here, before any keybinding
         // service or menu label lookup can capture a snapshot.
         try @import("../workbench.common.main.zig").registerEditorShortcutKeybindings(&self.editor_bindings);
-        for (@import("../../editor/contrib/clipboard/browser/clipboard.zig").editor_keybindings) |rule| {
-            _ = try self.editor_bindings.registerKeybindingRule(rule);
-        }
         self.working_copy_service = WorkingCopyService.init(self.allocator);
         errdefer self.working_copy_service.deinit();
         self.menu_service = .initWithKeybindings(self.allocator, &self.commands.menus, &self.commands.platform, .{ .context = self, .lookup = menuKeybindingLabel });

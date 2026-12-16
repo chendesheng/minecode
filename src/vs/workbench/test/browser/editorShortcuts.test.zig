@@ -115,16 +115,7 @@ const TestShortcutHost = struct {
         editor_focus.set(.{ .boolean = true });
         var rules = keybindings.KeybindingsRegistry.init(allocator);
         defer rules.deinit();
-        for (@import("../../../editor/editor.all.zig").shortcut_commands) |action| {
-            for (action.keybindings) |rule| {
-                var keybinding = rule;
-                keybinding.id = action.id;
-                _ = try rules.registerKeybindingRule(keybinding);
-            }
-        }
-        for (@import("../../../editor/contrib/clipboard/browser/clipboard.zig").editor_keybindings) |rule| {
-            _ = try rules.registerKeybindingRule(rule);
-        }
+        try @import("../../../editor/editor.all.zig").registerShortcutKeybindings(&rules);
         self.service = try Service.initWithOptions(allocator, .{
             .rules = &.{},
             .contributions = &rules,
