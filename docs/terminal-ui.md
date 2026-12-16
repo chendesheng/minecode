@@ -2028,7 +2028,7 @@ The terminal view currently has no minimap surface that can display it.
 - Model fixes the port needed: `TextModel.findNextMatch` no longer runs a
   second discarded search (which leaked its capture array), and the
   word-separator cache owns its keys instead of borrowing editor slices.
-- `src/vs/workbench/electron-browser/desktopBootstrap.zig` dispatches keys and mouse events to the editor, refreshes
+- `src/vs/workbench/electron-browser/desktop.main.zig` dispatches keys and mouse events to the editor, refreshes
   the view and syncs the hardware cursor after each frame; a viewport change
   resizes the `ui.Window` in place and discards only the line window, while
   the retained chrome roots survive. The terminal runs in mouse mode 1003 with SGR coordinates (1006), so

@@ -1899,7 +1899,7 @@ remains separate from the service's optional delegate.
   `Ctrl-Z` with `!terminalFocus`, so a focused integrated terminal keeps the
   chord for the process running in it. Only POSIX builds register the action.
   It routes through `IHostService.request_suspend`; the native window installs
-  that continuation from `src/vs/workbench/electron-browser/desktopBootstrap.zig`, writes the interactive-screen
+  that continuation from `src/vs/workbench/electron-browser/desktop.main.zig`, writes the interactive-screen
   reset, restores the shell's termios and stops the process group with
   `SIGTSTP`. After `SIGCONT` the window re-enters raw mode and the alternate
   screen, applies a pending resize and calls `ui.Frame.invalidate()` so the

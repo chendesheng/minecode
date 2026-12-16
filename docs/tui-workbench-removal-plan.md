@@ -35,8 +35,7 @@ gone from the production import graph: the terminal window/native adapter now
 lives in `src/vs/workbench/electron-browser/terminalWorkbench.zig`, the terminal
 readiness/render/input adapter in `.../terminalHost.zig`, the concrete service
 bindings in `.../terminalServices.zig`, and `DesktopMain.open`'s current
-renderer bootstrap in `.../desktopBootstrap.zig` (callable through the
-`desktop.main.zig` facade). `src/main.zig` now passes the electron-main owner a
+renderer bootstrap directly in `.../desktop.main.zig`. `src/main.zig` now passes the electron-main owner a
 launcher supplied by the desktop workbench layer, and
 `scripts/check-workbench.zig` has an empty `production_tui_exceptions` list.
 Tests and benchmarks were migrated to the new owners. This is a staging
@@ -472,10 +471,10 @@ installs the `std.log` hook from `src/vs/platform/log/common/processLog.zig`.
 It calls the `src/vs/code/electron-main/main.zig` entry with the launcher
 supplied by `src/vs/workbench/electron-browser/desktop.main.zig`; no
 production code reaches `src/tui/` any more. The old `runWindow`/renderer
-bootstrap is staged in `src/vs/workbench/electron-browser/desktopBootstrap.zig`
+bootstrap is merged into `src/vs/workbench/electron-browser/desktop.main.zig`
 and still owns terminal startup, extension-host launch and the input loop; its
-lifetime extraction into `DesktopMain.open` and service-owned phases remains
-open.
+lifetime extraction into `DesktopMain.open` methods and service-owned phases
+remains open.
 
 Migrate test constructors and build references before deleting their targets.
 Remove `workbench.zig` after its last runtime, render and input consumer.

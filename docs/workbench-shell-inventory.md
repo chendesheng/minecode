@@ -6,10 +6,10 @@ completion criteria. No production source imports `src/tui/`.
 
 | File | Lines | Role |
 | --- | ---: | --- |
-| `src/vs/workbench/electron-browser/terminalWorkbench.zig` | 6795 | Concrete native TerminalWorkbench window, service storage, remaining feature state and callbacks |
-| `src/vs/workbench/electron-browser/terminalHost.zig` | 1564 | Terminal readiness loop, frame preparation, caret resolution and input routing |
+| `src/vs/workbench/electron-browser/terminalWorkbench.zig` | 6794 | Concrete native TerminalWorkbench window, service storage, remaining feature state and callbacks |
+| `src/vs/workbench/electron-browser/terminalHost.zig` | 1516 | Terminal readiness loop, frame preparation, caret resolution and input routing |
 | `src/vs/workbench/electron-browser/terminalServices.zig` | 400 | Terminal/theme/extension runtime adapters over the concrete window |
-| `src/vs/workbench/electron-browser/desktopBootstrap.zig` | 1136 | Renderer bootstrap (`DesktopMain.open` work-in-progress): window startup, extension launch, session lifetime and input delivery |
+| `src/vs/workbench/electron-browser/desktop.main.zig` | 1422 | Desktop window lifecycle plus the merged renderer bootstrap (`DesktopMain.open` work-in-progress): window startup, extension launch, session lifetime and input delivery |
 
 ## Direct importers (production and tests)
 
@@ -17,7 +17,7 @@ completion criteria. No production source imports `src/tui/`.
 
 - `src/vs/workbench/electron-browser/terminalHost.zig`
 - `src/vs/workbench/electron-browser/terminalServices.zig`
-- `src/vs/workbench/electron-browser/desktopBootstrap.zig`
+- `src/vs/workbench/electron-browser/desktop.main.zig`
 - `src/vs/workbench/electron-browser/desktopKeybindings.zig` (comment)
 - `src/tui/workbench.test.zig`
 - `src/tui/gitTestFixture.zig`
@@ -25,6 +25,7 @@ completion criteria. No production source imports `src/tui/`.
 ### `terminalHost.zig`
 
 - `src/vs/workbench/electron-browser/terminalWorkbench.zig`
+- `src/vs/workbench/electron-browser/desktop.main.zig`
 - `src/tui/app.test.zig`
 - `src/tui/benchmark.zig`
 - `src/tui/test/goldenFrame.zig`
@@ -36,9 +37,11 @@ completion criteria. No production source imports `src/tui/`.
 
 - `src/vs/workbench/electron-browser/terminalWorkbench.zig`
 
-### `desktopBootstrap.zig`
+### `desktop.main.zig`
 
-- `src/vs/workbench/electron-browser/desktop.main.zig` (public facade)
+- `src/vs/code/electron-main/app.zig`
+- `src/main.zig` (launcher)
+- `src/tui/app.test.zig`
 
 ## Current production dependency exceptions
 
