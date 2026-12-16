@@ -5,9 +5,10 @@
 // drag-and-drop. The terminal model keeps the ordered item list, visibility,
 // pinning and the active item; the activity bar and panel title paint it.
 //
-// `activityAction`/`pinnedAction`/`toggleBadgeAction` are replaced by the
-// part's own pinned/active flags; badges are passed to the view separately.
+// Each item owns the activity action for its mounted lifetime. Pinned
+// and toggle-badge actions are still represented by local UI state.
 
+const ActivityAction = @import("paneCompositeBar.zig").ViewContainerActivityAction;
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
@@ -17,12 +18,19 @@ pub const CompositeBarItem = struct {
     order: ?usize = null,
     pinned: bool = true,
     visible: bool = true,
+    activity_action: ?*ActivityAction = null,
+
+    pub fn badge(self: CompositeBarItem) []const u8 {
+        const action = self.activity_action orelse return "";
+        return action.description.items;
+    }
 };
 
 pub const CompositeBarModel = struct {
     allocator: Allocator,
     items: std.ArrayList(CompositeBarItem),
     active_id: ?[]const u8 = null,
+    activity_source: ?ActivityAction.Source = null,
 
     pub fn init(allocator: Allocator) CompositeBarModel {
         return .{
@@ -31,7 +39,26 @@ pub const CompositeBarModel = struct {
         };
     }
 
+    pub fn bindActivities(self: *CompositeBarModel, source: ActivityAction.Source) !void {
+        self.unbindActivities();
+        errdefer self.unbindActivities();
+        self.activity_source = source;
+        for (self.items.items) |*item| {
+            item.activity_action = try ActivityAction.create(self.allocator, item.id, source);
+        }
+        source.changed(source.context);
+    }
+
+    fn unbindActivities(self: *CompositeBarModel) void {
+        for (self.items.items) |*item| {
+            if (item.activity_action) |action| action.deinit();
+            item.activity_action = null;
+        }
+        self.activity_source = null;
+    }
+
     pub fn deinit(self: *CompositeBarModel) void {
+        self.unbindActivities();
         self.items.deinit(self.allocator);
     }
 
@@ -59,7 +86,9 @@ pub const CompositeBarModel = struct {
             .order = order,
             .pinned = true,
             .visible = true,
+            .activity_action = if (self.activity_source) |source| try ActivityAction.create(self.allocator, id, source) else null,
         };
+        errdefer if (item.activity_action) |action| action.deinit();
         if (requested_index) |wanted| {
             var index: usize = 0;
             var remaining = wanted;
@@ -84,6 +113,7 @@ pub const CompositeBarModel = struct {
     pub fn remove(self: *CompositeBarModel, id: []const u8) bool {
         for (self.items.items, 0..) |item, index| {
             if (!std.mem.eql(u8, item.id, id)) continue;
+            if (item.activity_action) |action| action.deinit();
             _ = self.items.orderedRemove(index);
             if (self.active_id != null and std.mem.eql(u8, self.active_id.?, id)) self.active_id = null;
             return true;

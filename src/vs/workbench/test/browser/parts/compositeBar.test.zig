@@ -117,3 +117,47 @@ test "compositeBar: add updates an existing item in place" {
     try std.testing.expectEqualStrings("Terminal (renamed)", model.items.items[1].name);
     try std.testing.expect(!try model.add("terminal", "Terminal (renamed)", 4, null));
 }
+
+test "compositeBar: activity follows the matching action across moves and removal" {
+    const ActivityService = @import("../../../services/activity/browser/activityService.zig").ActivityService;
+    const Listener = struct {
+        count: usize = 0,
+
+        fn changed(context: *anyopaque) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.count += 1;
+        }
+    };
+    const allocator = std.testing.allocator;
+    var service = ActivityService.init(allocator);
+    defer service.deinit();
+    var listener: Listener = .{};
+    try service.showViewContainerActivity("search", .{ .id = "results", .badge = .{ .description = "10" } });
+    {
+        var model = CompositeBarModel.init(allocator);
+        defer model.deinit();
+        _ = try model.add("search", "Search", 1, null);
+        try model.bindActivities(.{ .service = &service, .context = &listener, .changed = Listener.changed });
+        try std.testing.expectEqualStrings("10", model.findItem("search").?.badge());
+        _ = try model.add("scm", "Source Control", 2, null);
+        try std.testing.expectEqual(2, service.on_did_change_activity.listenerCount());
+        const initial = listener.count;
+        try service.showGlobalActivity(.{ .id = "global", .badge = .{ .description = "!" } });
+        try service.showViewContainerActivity("other", .{ .id = "other", .badge = .{ .description = "ignored" } });
+        try std.testing.expectEqual(initial, listener.count);
+        try std.testing.expect(try model.reorderByIds(&.{"scm"}));
+        try service.setViewContainerActivity("search", .{ .id = "results", .badge = .{ .description = "21" } });
+        try std.testing.expectEqual(initial + 1, listener.count);
+        try std.testing.expectEqualStrings("21", model.items.items[1].badge());
+        try std.testing.expectEqualStrings("", model.items.items[0].badge());
+        service.removeActivity("search", "results");
+        try std.testing.expectEqualStrings("", model.items.items[1].badge());
+        try std.testing.expect(model.remove("search"));
+        try std.testing.expectEqual(1, service.on_did_change_activity.listenerCount());
+        try service.showViewContainerActivity("search", .{ .id = "results", .badge = .{ .description = "30" } });
+        try std.testing.expectEqual(initial + 2, listener.count);
+        _ = try model.add("search", "Search", 1, null);
+        try std.testing.expectEqualStrings("30", model.findItem("search").?.badge());
+    }
+    try std.testing.expectEqual(0, service.on_did_change_activity.listenerCount());
+}
