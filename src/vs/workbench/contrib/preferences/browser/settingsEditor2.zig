@@ -217,8 +217,23 @@ pub const SettingsEditor2 = struct {
 
     fn blurSearch(self: *SettingsEditor2) void {
         self.request_search_focus = false;
-        if (self.search_box.currentNode()) |input| input.blur();
+        if (self.search_box.currentNode()) |input| {
+            const focused = input == input.ownerDocument().focusedElement();
+            input.blur();
+            if (focused) if (self.body) |body| {
+                _ = @import("../../../../base/browser/ui/viewBody.zig").ViewBody.focusElement(body);
+            };
+        }
         self.search_box.focused = false;
+    }
+
+    fn onKeyDown(context: ?*anyopaque, event: *ui.KeyEvent) void {
+        if (event.default_prevented) return;
+        const self: *SettingsEditor2 = @ptrCast(@alignCast(context.?));
+        if (self.handleKey(event) catch false) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
     }
 
     pub fn mount(self: *SettingsEditor2, parent: *ui.Node) !void {
@@ -232,6 +247,9 @@ pub const SettingsEditor2 = struct {
         const body = try parent.ownerDocument().createElement(.div);
         _ = try parent.appendChild(body);
         errdefer body.remove();
+        // The Settings search and edit controls own their editing commands
+        // before the underlying input applies its ordinary text defaults.
+        try body.addEventListener(.{ .context = self, .capture = true, .key_down = onKeyDown });
         try body.addEventListener(.{ .context = self, .mouse_down = onMouse, .mouse_up = onMouse, .mouse_move = onMouse, .wheel = onMouse });
         self.body = body.retain();
     }

@@ -5470,8 +5470,14 @@ test "Workbench: Settings modal routes clicks and Escape over an empty group" {
     var keys = try ui.input.decodeKeys(a, "\x1b[44;5u");
     defer keys.deinit(a);
     try std.testing.expectEqual(1, keys.items.len);
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(wb, &keys.items[0]));
+    try std.testing.expect(dispatchWindowKey(wb, &keys.items[0]));
     const view = wb.part.modal.view orelse return error.MissingModal;
+    // A queued key belongs to the new search field before its first paint.
+    const settings = @import("../vs/workbench/contrib/preferences/browser/settingsEditor2.zig").fromTab(wb.activeTab().?).?;
+    try std.testing.expect(dispatchWindowKey(wb, &.{ .key = .{ .char = 'z' } }));
+    try std.testing.expectEqualStrings("z", settings.search_box.getValue());
+    try std.testing.expect(dispatchWindowKey(wb, &.{ .key = .backspace }));
+    try std.testing.expectEqualStrings("", settings.search_box.getValue());
     var out: std.Io.Writer.Allocating = .init(a);
     defer out.deinit();
     try renderFrame(wb, &out.writer);
@@ -5519,7 +5525,7 @@ test "Workbench: Settings modal routes clicks and Escape over an empty group" {
     try std.testing.expect(wb.part.modal.drag == null);
     try std.testing.expect(wb.window_events.pointer_capture == null);
     try wb.host_service.setFocus(true);
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(wb, &.{ .key = .escape }));
+    try std.testing.expect(dispatchWindowKey(wb, &.{ .key = .escape }));
     try std.testing.expect(wb.part.modal.view == null);
     try std.testing.expectEqual(main, wb.activePane().?);
     try wb.commands.execute("workbench.action.openSettings2");
@@ -9702,13 +9708,15 @@ test "Workbench: image files open in an image preview tab without touching the f
     // The message button acts on the pane's input even when another group
     // becomes active before the action finishes.
     const source = workbench.activePane().?;
-    const registered = tab.registered_pane.?;
+    const message = tab.registered_pane.?.body.* orelse return error.ExpectedImageMessage;
+    try std.testing.expectEqual(message, workbench.ui_window.document().focusedElement());
     _ = try workbench.group_actions.newEmptyGroup(.RIGHT);
     const other_path = try seedBinary(allocator, io, &tmp, "other.png", &test_png_1x1);
     defer allocator.free(other_path);
     try workbench.openPath(other_path);
     const other = workbench.activePane().?;
-    try std.testing.expect(try registered.key(registered.context, &.{ .key = .enter }));
+    var enter: ui.KeyEvent = .{ .key = .enter };
+    try std.testing.expect(!ui.event.dispatchSyntheticKey(message, &enter));
     try std.testing.expect(!source.activeTab().?.isImage());
     try std.testing.expectEqualStrings("logo.png", source.activeTab().?.input.getName());
     try std.testing.expect(other.activeTab().?.isImage());
@@ -20879,9 +20887,11 @@ test "Workbench: extensions panel lists, filters, opens and disables; markdown s
         if (std.mem.indexOf(u8, value, "Hello from README.")) |column| {
             const start_x = 1 + row.indent + column + 6;
             const y = 7 + index - detail.scroll;
-            try std.testing.expect(try detail.handleMouse(&.{ .kind = .down, .button = .left, .x = start_x, .y = y }));
-            try std.testing.expect(try detail.handleMouse(&.{ .kind = .up, .button = .left, .x = start_x + 4, .y = y }));
-            try std.testing.expect(try detail.handleKey(&.{ .key = .{ .char = 'c' }, .mods = .{ .ctrl = true } }));
+            const origin = detail.body.?.boundingRect();
+            try dispatchWindowPointer(workbench, .{ .kind = .down, .button = .left, .x = origin.x.snap() + start_x, .y = origin.y.snap() + y });
+            try dispatchWindowPointer(workbench, .{ .kind = .up, .button = .left, .x = origin.x.snap() + start_x + 4, .y = origin.y.snap() + y });
+            try std.testing.expectEqual(detail.body, workbench.ui_window.document().focusedElement());
+            try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .{ .char = 'c' }, .mods = .{ .ctrl = true } }));
             try std.testing.expectEqualStrings("from", workbench.clipboard_service.text.?);
             break;
         }
@@ -20900,7 +20910,7 @@ test "Workbench: extensions panel lists, filters, opens and disables; markdown s
     try renderFrame(workbench, &out.writer);
     // The action bar's management dropdown uses the same actions as the list.
     detail.focus_area = .body;
-    try std.testing.expect(try detail.handleKey(&.{ .key = .tab }));
+    try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .tab }));
     try std.testing.expect(detail.focus_area == .actions);
     // The focused action uses the focus background; cell text must not be
     // underlined (an underline there reads as link decoration).
@@ -20916,9 +20926,9 @@ test "Workbench: extensions panel lists, filters, opens and disables; markdown s
     for (0..action_grid.cols) |column| {
         try std.testing.expectEqual(@as(u16, 0), action_grid.attrs[action_grid.index(column, focused_action_row)] & ui.cell.Attr.underline);
     }
-    try std.testing.expect(try detail.handleKey(&.{ .key = .right }));
-    try std.testing.expect(try detail.handleKey(&.{ .key = .right }));
-    try std.testing.expect(try detail.handleKey(&.{ .key = .enter }));
+    try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .right }));
+    try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .right }));
+    try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .enter }));
     const menu = workbench.context_menu_service.current orelse return error.ExpectedExtensionManagementMenu;
     var checked = false;
     for (menu.popup.?.items) |item| {

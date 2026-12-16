@@ -884,12 +884,22 @@ pub const ExtensionEditor = struct {
         return true;
     }
 
+    fn onKeyDown(context: ?*anyopaque, event: *ui.KeyEvent) void {
+        if (event.default_prevented) return;
+        const self: *ExtensionEditor = @ptrCast(@alignCast(context.?));
+        if (self.handleKey(event) catch false) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+    }
+
     pub fn mount(self: *ExtensionEditor, parent: *ui.Node) !void {
         if (self.body) |body| {
             if (body.parent != parent) _ = try parent.appendChild(body);
             return;
         }
         const body = try parent.ownerDocument().createElement(.div);
+        try body.addEventListener(.{ .context = self, .key_down = onKeyDown });
         _ = try parent.appendChild(body);
         self.body = body.retain();
     }

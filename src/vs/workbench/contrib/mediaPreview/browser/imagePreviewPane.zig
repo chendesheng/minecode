@@ -808,7 +808,7 @@ fn createPaneAt(context: *anyopaque, base: *BaseInput, placement: pane_registry.
         .cancel_images = cancelControl,
         .destroy = destroyControl,
         .release_input = releaseInput,
-        .key = keyControl,
+        .body = &pane.body.element,
         .mouse = mouseControl,
     });
     tab.image_input = imageHandle(input);
@@ -820,9 +820,13 @@ fn releaseInput(base: *BaseInput) void {
     disposeInput(base.impl.?);
 }
 
-fn keyControl(context: *anyopaque, event: *const ui.KeyEvent) !bool {
-    const pane = control(context);
-    return applyAction(pane, pane.handleKey(event));
+fn onKeyDown(context: ?*anyopaque, event: *ui.KeyEvent) void {
+    if (event.default_prevented) return;
+    const pane = control(context.?);
+    if (applyAction(pane, pane.handleKey(event)) catch false) {
+        event.preventDefault();
+        event.stopPropagation();
+    }
 }
 
 fn mouseControl(context: *anyopaque, event: *const ui.MouseEvent, focus_gained: bool) !bool {
@@ -848,7 +852,7 @@ fn paintControl(context: *anyopaque, x: usize, y: usize, w: usize, h: usize) !vo
     try control(context).paint(x, y, w, h);
 }
 fn mountControl(context: *anyopaque, parent: *ui.Node) !void {
-    try control(context).body.mount(parent);
+    try control(context).body.mountWithListener(parent, .{ .context = context, .key_down = onKeyDown });
 }
 
 fn layoutControl(context: *anyopaque, w: usize, h: usize) !void {

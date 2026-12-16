@@ -191,7 +191,8 @@ pub const RegisteredPane = struct {
     release_input: ?*const fn (*EditorInput) void = null,
     focus: ?*const fn (*anyopaque) void = null,
     set_input_options: ?*const fn (*anyopaque, *EditorInput) void = null,
-    key: *const fn (*anyopaque, *const ui.KeyEvent) anyerror!bool,
+    /// Borrowed from the pane. The body takes focus before its first paint.
+    body: *const ?*ui.Node,
     /// Whether the press had to activate the editor before delivery.
     mouse: ?*const fn (*anyopaque, *const ui.MouseEvent, bool) anyerror!bool = null,
     layout: ?*const fn (*anyopaque, usize, usize) anyerror!void = null,
@@ -222,9 +223,6 @@ pub const RegisteredPane = struct {
             fn destroy(context: *anyopaque) void {
                 get(context).deinit();
             }
-            fn key(context: *anyopaque, event: *const ui.KeyEvent) !bool {
-                return get(context).handleKey(event);
-            }
             fn mount(context: *anyopaque, parent: *ui.Node) !void {
                 try get(context).mount(parent);
             }
@@ -235,7 +233,7 @@ pub const RegisteredPane = struct {
                 get(context).invalidateImages();
             }
         };
-        return .{ .context = pane, .paint = Adapter.paint, .pointer = Adapter.pointer, .theme = Adapter.theme, .destroy = Adapter.destroy, .key = Adapter.key, .mouse = if (@hasDecl(@typeInfo(T).pointer.child, "handleMouse")) Adapter.mouse else null, .mount = if (@hasDecl(@typeInfo(T).pointer.child, "mount")) Adapter.mount else null, .invalidate_images = if (@hasDecl(@typeInfo(T).pointer.child, "invalidateImages")) Adapter.invalidateImages else null };
+        return .{ .context = pane, .paint = Adapter.paint, .pointer = Adapter.pointer, .theme = Adapter.theme, .destroy = Adapter.destroy, .body = &pane.body, .mouse = if (@hasDecl(@typeInfo(T).pointer.child, "handleMouse")) Adapter.mouse else null, .mount = if (@hasDecl(@typeInfo(T).pointer.child, "mount")) Adapter.mount else null, .invalidate_images = if (@hasDecl(@typeInfo(T).pointer.child, "invalidateImages")) Adapter.invalidateImages else null };
     }
 };
 
@@ -583,9 +581,7 @@ pub const Tab = struct {
     /// Route to the mounted control. Only a text pane falls through to
     /// editor input. An unbound key in another pane must not edit its model.
     pub fn dispatchPaneKey(self: *Tab, event: *ui.KeyEvent) !bool {
-        if (self.registered_pane) |pane| {
-            _ = try pane.key(pane.context, event);
-        } else if (self.isDiff() or self.isMultiDiff()) {
+        if (self.isDiff() or self.isMultiDiff()) {
             _ = self.handleDiffKey(event);
         } else return false;
         return true;
@@ -835,7 +831,7 @@ pub const Tab = struct {
     /// Mounted query controls use ordinary DOM dispatch. The editor body
     /// still runs through its native input adapter before DOM defaults.
     pub fn hasNativeKeyFocus(self: *const Tab, target: *ui.Node) bool {
-        if (self.terminal_control != null or self.markdown_preview != null) return false;
+        if (self.terminal_control != null or self.markdown_preview != null or self.registered_pane != null) return false;
         const element = self.element orelse return false;
         if (!element.contains(target)) return false;
         if (self.headerElement()) |header| if (header.contains(target)) return false;
@@ -893,7 +889,7 @@ pub const Tab = struct {
     pub fn focusEditor(self: *Tab) void {
         if (self.registered_pane) |pane| {
             if (pane.focus) |focus| focus(pane.context);
-            return;
+            return self.setEditorFocused(true);
         }
         if (self.markdown_preview != null or self.terminal_control != null) return self.setEditorFocused(true);
         if (self.multi_diff) |multi| {
@@ -1001,14 +997,18 @@ pub const Tab = struct {
     }
 
     pub fn setEditorFocused(self: *Tab, focused: bool) void {
-        if (self.terminal_control != null or self.markdown_preview != null) {
-            const element = (if (self.markdown_preview) |preview| preview.body.element else self.element) orelse return;
+        if (self.terminal_control != null or self.markdown_preview != null or self.registered_pane != null) {
+            const element = (if (self.registered_pane) |pane|
+                pane.body.*
+            else if (self.markdown_preview) |preview|
+                preview.body.element
+            else
+                self.element) orelse return;
             if (focused) {
                 _ = @import("../../../../base/browser/ui/viewBody.zig").ViewBody.focusElement(element);
-            } else element.blur();
+            } else if (element.contains(element.ownerDocument().focusedElement())) element.ownerDocument().blur();
             return;
         }
-        if (self.hasCustomControl()) return;
         if (self.multi_diff) |multi| {
             multi.vtable.set_focused(multi.context, focused) catch {};
         } else if (self.diff) |diff| {
@@ -1498,9 +1498,6 @@ test "Tab: options, visibility and boundary sashes clear on dispose" {
         }
         fn theme(_: *anyopaque, _: ?*const @import("../../themeColors.zig").ThemeColors) void {}
         fn destroy(_: *anyopaque) void {}
-        fn key(_: *anyopaque, _: *const ui.KeyEvent) anyerror!bool {
-            return false;
-        }
         fn mouse(_: *anyopaque, _: *const ui.MouseEvent, _: bool) anyerror!bool {
             return false;
         }
@@ -1511,7 +1508,7 @@ test "Tab: options, visibility and boundary sashes clear on dispose" {
         .pointer = Pane.pointer,
         .theme = Pane.theme,
         .destroy = Pane.destroy,
-        .key = Pane.key,
+        .body = &@as(?*ui.Node, null),
         .mouse = Pane.mouse,
     });
     try std.testing.expect(!tab.visible);
