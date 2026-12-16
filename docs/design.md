@@ -1467,6 +1467,13 @@ defaults once after bubbling. Tab uses the editor container's focus mode
 and hands off at the last stop in the part. Multi Diff header controls
 activate on keydown because the terminal does not report keyup.
 
+FindController selects the Find or Replace input after seeding the query,
+as in `FindController._start` and `FindWidget.focusFindInput`. The terminal
+mounts overlays on demand. If the field is not connected yet, the controller
+flushes the mounted view at reveal so a second key in the same read reaches
+the input. Navigation commands that open Find without requesting focus
+continue to leave it with the editor.
+
 The first frame and later frames use the same window presentation path.
 Editor view events drive repaint. EditorPart resolves the mounted group
 under the pointer. EditorGroupView converts terminal cells into the

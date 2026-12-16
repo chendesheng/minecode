@@ -1,6 +1,6 @@
 # Remove the production TUI workbench shell
 
-**Status on 2026-12-16** — The seven baseline production files have been
+**Status on 2026-12-17** — The seven baseline production files have been
 retired. The executable has no production import of `src/tui/`. The
 [ownership ledger](workbench-shell-inventory.md) lists the remaining desktop
 adapters, their direct importers and the tests covering each extraction.
@@ -11,7 +11,7 @@ adapters, their direct importers and the tests covering each extraction.
 | Desktop startup | DesktopMain.open, typed Workbench.startup, editor restoration and NativeWindow creation. IWorkbenchHost and workbenchHost.zig have been removed. | Split context consumers, remaining service construction and launch setup |
 | Feature owners | Editor and model subscriptions, Explorer and Outline construction, composite mounting, Git activation, merge actions | Client startup, native service bindings and other Phase 4 rows |
 | Rendering | Part-owned presentation hooks, registered overlays and cursor providers. The terminal frame entry delegates to ui.Window. | Finish event-driven updates to retained elements, editor hit testing and caret ownership |
-| Input | Dialog, menu and Quick Input capture, window keybindings, tab drag cancellation, pane input and terminal reports | Finish modal pointer targeting and remove remaining pane coordinate adapters |
+| Input | Dialog, menu and Quick Input capture, window keybindings, tab drag cancellation, pane input and terminal reports | Remove remaining pane coordinate adapters |
 | Launch and pager | CLI, reload loop, TerminalHostLoop.run, native wait-file lifetime, separate streaming and Git patch owners | Cross-platform verification and repeat performance checks |
 
 The source inventory uses Minecode `77bfe5bd2` and the pinned
@@ -48,8 +48,8 @@ point. Completion depends on ownership, observable behavior and tests.
 The [framebuffer migration](cell-grid-migration-plan.md) already established
 one retained document per workbench window. Preserve that work. The remaining
 problem is **who decides what updates, what receives an event and how long it
-lives**. The terminal host still selects some pointer targets before DOM
-dispatch, and some part callbacks still rebuild children
+lives**. Composite editors still convert some pointer coordinates and
+some part callbacks still rebuild children
 when a retained view could update in response to an event. Continue the [migration ledger](workbench-shell-inventory.md)
 as each field, callback and caller changes owner.
 
@@ -272,8 +272,9 @@ replace their former host callbacks. The returned instantiation service
 creates `NativeWindow`. The portable Workbench no longer takes a host.
 DesktopMain applies configuration and editor options before Ready and
 attaches native listeners before the registries start. Workbench owns
-WorkbenchContextKeysHandler through a typed descriptor. Task bindings,
-history and title menus still depend on the delayed context factory.
+WorkbenchContextKeysHandler through a typed descriptor. Panel and editor title
+menus follow title mounting and pane activation. Task bindings and
+history still depend on the delayed context factory.
 The concrete window still constructs many services before startup.
 
 **Exit check** — Tests verify startup order, contribution phases, restore
@@ -421,9 +422,11 @@ configuration and some feature consumers.
 - [ ] Replace the feature checks in `cursorCell` and `resolveCursor` with
   focused DOM caret geometry. Support the emulator caret, modal suppression
   and extension inputs through their focused elements.
-- [ ] Mount menus, dialogs and drag previews through their owners. Remove
-  workbench-supplied frame options that select a menu, dialog, drag image or
-  cursor callback. Preserve clipping, stacking and pointer transparency.
+- [x] Menus, dialogs and drag previews own their window overlay
+  registrations. The host calls `ui.Window.render` without frame-specific
+  selectors. The UI window handles clipping, stacking, modal pointer
+  targeting and the CSS cursor fallback. Drag previews remain transparent
+  to pointer input.
 
 **Exit check** — The window can present a frame without calling
 `renderFrame(workbench, ...)` or visiting a list of features. Test node
@@ -527,8 +530,9 @@ viewport root. WindowKeybindings keeps its listener across resolver changes.
 EditorPart handles Tab at the mounted container. Text and diff panes apply
 native defaults after bubbling, while Markdown and registered panes listen
 on their bodies. Multi Diff header controls activate the bound item directly.
-Pointer capture, modal targeting and some composite pane coordinate
-conversions still have native adapters.
+The UI window targets pointer capture, the modal backdrop or the hit box
+in that order. The host normalizes terminal release reports and passes
+window gestures to the queue. Composite pane coordinate conversion remains.
 
 ### Phase 7 — Finish process launch and retire the shell
 
@@ -1355,6 +1359,45 @@ The narrower TUI and boundary run at `d6cda19e3` passed 114 of 114 steps,
 revision passed 85 of 86 offline cases. In `basic-editing.e2e` the Find
 field retained its seed when Ctrl+A and typing immediately followed
 Ctrl+F. The standalone dispatch checks had missed the focus transition.
+
+### Find focus, pointer targeting and title menus (17 December 2026)
+
+The new same-read Ctrl+F, Ctrl+A and typing test reproduced the retained
+seed. At `f044f20fb` the Find controller focuses the requested input
+after seeding it. The editor, workbench and TUI checks passed 141 of
+141 steps with 7,382 passes and 114 skips. All 86 installed offline
+cases then passed. The modal pointer change at `8e026dfb1` exposed a
+stale divider test that bypassed CSS cursor resolution. Leaving the
+divider over editor text now expects the text cursor. The rerun passed
+218 of 218 steps, including cached steps.
+
+At `d7a9a93fc` and `c8e5004e6` the workbench and TUI checks each passed
+138 of 138 steps with 5,138 passes and 104 skips. At the latter revision
+all 178 scripts validated and a fresh Debug install passed 86 of 86
+offline cases. Separate PTY checks covered interactive output before EOF,
+later chunks, split UTF-8, cancellation during a pending read, empty input,
+byte-exact non-TTY output and both merge choices saved with Ctrl+S.
+The merge input files were unchanged. The full local release suite at
+`c8e5004e6` passed 218 of 218 steps including cached steps, with 5,184
+passes and 106 skips reported. Online and cross-platform runs remain
+unverified.
+
+On macOS arm64, six interleaved Debug startup samples each at `77bfe5bd2`
+and `c8e5004e6` used the same baseline `app.zig` and seed `0x42`.
+Median time to first frame went from 116.26 ms (114.71–215.11) to
+95.31 ms (94.72–97.81). Allocations through that frame went from 28,767
+to 17,105 and requested bytes from 25,429,916 to 23,091,664. Live bytes
+**rose** from 15,221,337 to 15,452,115, returning to zero after disposal
+in both builds. The frame alone took 30.38 and 29.15 ms at the median
+with 2,275 and 1,460 allocations respectively.
+
+Eight interleaved installed PTY runs per revision used identical assets.
+Median launch to the filename was 434.62 and 398.90 ms. For 512 paced
+arrow keys per build, time to cursor show was 16.15 and 15.36 ms at
+the median, 20.28 and 19.58 ms at p95, 36.63 and 27.46 ms at maximum.
+Median CPU in the first four-second sample was 0.32 and 0.29 seconds.
+Both builds used 0–0.01 CPU seconds and wrote zero bytes during each
+subsequent four-second idle sample. These are local Debug observations.
 
 **Done** means all seven baseline production files are retired, the pager and
 Git patch parser remain separately testable, and the executable uses
