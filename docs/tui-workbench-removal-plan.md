@@ -11,7 +11,7 @@ adapters, their direct importers and the tests covering each extraction.
 | Desktop startup | DesktopMain.open, typed Workbench.startup, editor restoration and NativeWindow creation. IWorkbenchHost and workbenchHost.zig have been removed. | Split context consumers, remaining service construction and launch setup |
 | Feature owners | Editor and model subscriptions, Explorer and Outline construction, composite mounting, Git activation, merge actions | Client startup, native service bindings and other Phase 4 rows |
 | Rendering | Part-owned presentation hooks, registered overlays and cursor providers. The terminal frame entry delegates to ui.Window. | Finish event-driven updates to retained elements, editor hit testing and caret ownership |
-| Input | Dialog, menu and Quick Input capture, window keybindings, tab drag cancellation, pane input and terminal reports | Remove the remaining keyboard decisions from `InputDelivery.route` and the pane adapters |
+| Input | Dialog, menu and Quick Input capture, window keybindings, tab drag cancellation, pane input and terminal reports | Finish modal pointer targeting and remove remaining pane coordinate adapters |
 | Launch and pager | CLI, reload loop, TerminalHostLoop.run, native wait-file lifetime, separate streaming and Git patch owners | Cross-platform verification and repeat performance checks |
 
 The source inventory uses Minecode `77bfe5bd2` and the pinned
@@ -48,7 +48,7 @@ point. Completion depends on ownership, observable behavior and tests.
 The [framebuffer migration](cell-grid-migration-plan.md) already established
 one retained document per workbench window. Preserve that work. The remaining
 problem is **who decides what updates, what receives an event and how long it
-lives**. The terminal loop still chooses among some targets before DOM
+lives**. The terminal host still selects some pointer targets before DOM
 dispatch, and some part callbacks still rebuild children
 when a retained view could update in response to an event. Continue the [migration ledger](workbench-shell-inventory.md)
 as each field, callback and caller changes owner.
@@ -521,9 +521,14 @@ The desktop no longer tests picker or prompt visibility. The built-in
 extension host yields reserved shortcuts to the resolver. InputBox and
 SCM Graph let unused shortcuts bubble. A decoded paste goes to its
 receiving editor in one edit. Shutdown follows the native window request.
-Desktop dispatch still selects native editor targets.
-Some shortcuts bypass the global listener. The remaining pane-local input
-adapters include diff, Multi Diff and Markdown preview.
+`InputDelivery.route`, `dispatchFocusedDomKey` and the global shortcut
+prepass have been removed. The document targets the active element or
+viewport root. WindowKeybindings keeps its listener across resolver changes.
+EditorPart handles Tab at the mounted container. Text and diff panes apply
+native defaults after bubbling, while Markdown and registered panes listen
+on their bodies. Multi Diff header controls activate the bound item directly.
+Pointer capture, modal targeting and some composite pane coordinate
+conversions still have native adapters.
 
 ### Phase 7 — Finish process launch and retire the shell
 
@@ -1330,6 +1335,26 @@ and validated all 178 E2E scripts. With cached steps reused, 2,431 tests
 passed and 98 were skipped in that invocation.
 
 These runs exclude online E2E and other operating systems.
+
+### Document key delivery on 2026-12-17
+
+The first installed run after retiring the global shortcut prepass
+passed 83 of 86 offline cases. Replacing the Settings dropdown had lost
+focus and a window without a focused child skipped its bindings. Restoring
+dropdown focus and targeting the viewport root fixed those cases.
+At `dd1389cad` and again at `0e849a586` all 86 installed cases passed.
+The first of those builds also passed isolated PTY checks for output
+before EOF, split UTF-8, cancellation during a pending read, empty and
+non-TTY output, and both merge choices with unchanged inputs.
+
+At `0ac0be770` the UI and boundary checks passed 74 of 74 steps, 605
+tests passed and one skipped. The editor, workbench and TUI checks at
+`32a12371d` passed 141 of 141 steps, 7,381 tests passed and 114 skipped.
+The narrower TUI and boundary run at `d6cda19e3` passed 114 of 114 steps,
+2,386 tests passed and 96 skipped. A fresh Debug installation at that
+revision passed 85 of 86 offline cases. In `basic-editing.e2e` the Find
+field retained its seed when Ctrl+A and typing immediately followed
+Ctrl+F. The standalone dispatch checks had missed the focus transition.
 
 **Done** means all seven baseline production files are retired, the pager and
 Git patch parser remain separately testable, and the executable uses

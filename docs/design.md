@@ -1457,6 +1457,16 @@ instantiation service. NativeWindow observes completed shutdown and tracks
 wait files for external editing and paging. The terminal document is ready
 synchronously. Its host loop joins input handlers before desktop teardown.
 
+The desktop sends each decoded key to the document. The focused
+element receives keydown before the window binding listener. Reloading
+keybindings invalidates the resolved rules and preserves the subscription.
+The editor view forwards the event through ViewController. A modal
+extension can cancel it there. A native control default substitutes for
+the browser's separate input event. Text and diff panes run their editing
+defaults once after bubbling. Tab uses the editor container's focus mode
+and hands off at the last stop in the part. Multi Diff header controls
+activate on keydown because the terminal does not report keyup.
+
 The first frame and later frames use the same window presentation path.
 Editor view events drive repaint. EditorPart resolves the mounted group
 under the pointer. EditorGroupView converts terminal cells into the
@@ -1482,7 +1492,7 @@ Paste belongs to the receiving editor. It uses the decoded event payload
 and forms a single undoable edit even if focus changed after paste start.
 Editor and panel tab drags use window pointer capture in place of browser
 drag events. The [shell inventory](workbench-shell-inventory.md) identifies
-the remaining central routing and view callbacks. The window queue
+the remaining native pointer and view callbacks. The window queue
 delivers Escape cancellation to the captured drag owner and releases
 pointer capture on blur. An open context menu installs its own window
 capture and blur listeners and releases them before running its action.

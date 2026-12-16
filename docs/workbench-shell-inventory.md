@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-16 working tree based on `8b01e3761`.
+This snapshot covers the 2026-12-17 working tree based on `d6cda19e3`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -11,10 +11,10 @@ Paths are relative to `src/vs/workbench/`.
 | File | Lines | Responsibility | Remaining work |
 | --- | ---: | --- | --- |
 | `browser/workbench.zig` | 335 | Strict instantiation, registry startup, context-key handler, lifecycle listeners, part construction, notifications, layout and restore | Separate the cell geometry and editor listener dependencies still reached through Layout |
-| `electron-browser/desktop.main.zig` | 1070 | DesktopMain.open, launch setup, restore and reload, launch options, input delivery | Transfer launch-only service setup and the remaining InputDelivery.route branches |
+| `electron-browser/desktop.main.zig` | 1051 | DesktopMain.open, launch setup, restore and reload, launch options, input delivery | Finish separating launch-only service setup from the renderer |
 | `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
-| `electron-browser/terminalHost.zig` | 315 | Readiness, decoding, resize, presentation, pointer capture and hit testing | Replace direct keybinding dispatch with window listeners |
-| `electron-browser/terminalWorkbench.zig` | 6098 | Concrete storage, service and context bindings, part wiring and feature adapters | Split configuration and context initialization, provider setup and remaining feature callbacks |
+| `electron-browser/terminalHost.zig` | 305 | Readiness, decoding, resize, presentation, pointer capture and hit testing | Move modal pointer targeting into the UI window |
+| `electron-browser/terminalWorkbench.zig` | 6057 | Concrete storage, service and context bindings, part wiring and feature adapters | Split configuration and context initialization, provider setup and remaining feature callbacks |
 
 The production import graph has no `src/tui/` exceptions. The earlier
 `terminalServices.zig` adapter and `browser/workbenchHost.zig` have been
@@ -50,7 +50,7 @@ entry and the generic workbench test fixture.
 | Local extension host | ModalExtensions owns Vim and Helix startup and teardown. WindowExtensionHost owns the initial process request and cancellation. ExtensionHostRuntime handles description changes, vetoes, replay and restart. The built-in catalog can start without the management service. | Empty inventory, cancellation before dispatch, async start, veto and restart tests |
 | SCM views and repository actions | SCMContribution mounts Changes and Graph before provider activation. Group subscriptions own the inline menus. Git owns the accept command, the observable button and repository refresh after operations. Graph opens provider revisions through IEditorService. Changes resolves resource menus in group scope. Git supplies default commands and editor commands open provider URIs. | Repeated attach and detach, disabled group action, commit retry, local sync and installed Graph add/delete/rename |
 | Git activation dependencies | `extensions/git/src/main.zig` owns the model, commands and filesystem provider. Model tracks SCMViewService selection while enabled. Desktop supplies native options. | Git activation, SCM and Git pager scenarios |
-| Dialog and global keys | The window identifies modal layers. Dialog capture precedes focused controls and the window keybinding listener. Other native key paths still call the resolver directly. | Modal interception, bubbling and shortcut tests |
+| Dialog and global keys | The window identifies modal layers. Dialog capture precedes focused controls and the window keybinding listener. WindowKeybindings keeps the subscription when the user file changes and rebuilds its resolver on demand. | Modal interception, bubbling and shortcut tests |
 | Context menus | ContextMenuService attaches capture and blur listeners for the popup lifetime. Context and floating menus request labels at display time. | Open, Escape, pointer, blur and reopen. Shortcut display before first key and zero hidden menu lookups |
 | Quick Input | QuickAccessService observes document input for the controller lifetime. The query or list receives focus on show. The picker resolves Quit in capture. Ctrl+P navigates its list while visible. The input box receives the original hit-tested event. | Open, switch, close and reopen, inline suggestion precedence, double and triple click |
 | Accessible View | ContextView hosts the view. Its listeners forward body clicks once to the embedded editor and let matching shortcuts bubble. | Caret position, close, outside dismissal and diff focus |
@@ -75,9 +75,9 @@ entry and the generic workbench test fixture.
 | Image keyboard and mouse | RegisteredPane binds the selected image input at creation. ImagePreviewPane disposes it after the view and reopens the bound input through IEditorService. | Zoom after activation, fallback with another group active, reload and session restore |
 | Settings pointer input | SettingsEditor2 listens on the mounted body. The window owns click activation and default focus. Clear Search returns focus to the query. | Checkbox press and release across repaint, description click, category focus, hover and enum popup |
 | Group changes | EditorPart reports grid order changes to EditorGroupView. The mounted empty container receives focus before keyboard input. | Split, move, remove, restore and watermark shortcuts |
-| Extension input | BuiltinExtensionHost shares a window registry with its children. EditorPane selects the focused text control. The view relays keydown through ViewController and the original event can cancel defaults. | Registration removal during delivery, Vim, Helix, canceled keydown and Tab |
+| Extension input | BuiltinExtensionHost shares a window registry with its children. EditorPane selects the focused text control. The view relays keydown through ViewController. BuiltinExtensionHost listens on the active editor and detaches with its mouse subscription. | Registration removal during delivery, Vim, Helix, canceled keydown and Tab |
 | Focus hints | A desktop action binds F4. Closing the overlay restores focus and applies the chosen action. The host delivers simulated press and release through the native pointer path. | Remapping, wheel dismissal, word selection and both Multi Diff fold glyphs |
-| Pane input | EditorPane delegates to the registered, Markdown, diff or text control. The receiving editor inserts each decoded paste as one edit. The editor selection listener sends the delta directly to the extension host. The preview delegate owns clipboard and link actions. Search Editor uses its focused header and mounted query form. | Preview links, selection copy, side-by-side navigation and inactive query rejection |
+| Pane input | Registered panes and Markdown listen on their mounted bodies. Text and diff panes apply uncanceled keydown as a native default. EditorPart owns Tab traversal at the editor boundary. The receiving editor inserts each decoded paste as one edit. The editor selection listener sends the delta directly to the extension host. The preview delegate owns clipboard and link actions. Search Editor uses its focused header and mounted query form. | Preview links, selection copy, side-by-side navigation and inactive query rejection |
 | Terminal reports | TerminalEditor binds its instance element. TerminalTabbedView receives panel input. TerminalInstance resolves shortcuts before encoding keys, ordered paste and local mouse reports. TerminalConfigurationService detaches its settings listener before replacement. | Repaint, scroll without focus, resize, move between hosts and detached node |
 | Native wait and input loop | NativeWindow observes shutdown and owns WaitWindow. TerminalHostLoop drives readiness and joins handlers before returning. | Dirty close, external editor, streamed pager and installed PTY cases |
 
