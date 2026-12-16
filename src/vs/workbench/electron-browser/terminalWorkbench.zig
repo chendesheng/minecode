@@ -2902,13 +2902,12 @@ pub const TerminalWorkbench = struct {
     }
 
     fn ensureProblemsView(self: *TerminalWorkbench) !void {
-        try self.markers_controller.ensureView(&self.marker_service, &self.lists, (try self.ensureContextKeys()).interface(), self.workspace, self.configuration_api, self.storage_service, .{
+        try self.markers_controller.ensureView(&self.marker_service, &self.lists, self.workspace, self.configuration_api, self.storage_service, .{
             .context = self,
             .open_editor = problemsOpenEditor,
             .selection_changed = problemsSelectionChanged,
             .workspace_root = problemsWorkspaceRoot,
             .focus_editor = problemsFocusEditor,
-            .view_mode_changed = problemsViewModeChanged,
             .active_resource = problemsActiveResource,
             .has_sibling = problemsHasSibling,
             .show_quick_fixes = problemsShowQuickFixes,
@@ -4107,6 +4106,7 @@ pub const TerminalWorkbench = struct {
         errdefer self.testing_service.disposeContextKeys();
         try self.testing_service.results.bindContextKeys(service.interface());
         try self.breadcrumbs.bindContextKeys(service.interface());
+        try self.markers_controller.bindContextKeys(service.interface());
         self.context_keys = service;
         self.commands.context_keys = service.interface();
         self.updateContextKeys();
@@ -4174,7 +4174,6 @@ pub const TerminalWorkbench = struct {
             .bulk_edit_preview_focused = self.focus == .bulk_edit,
             .repl_view_focused = self.focus == .repl,
             .active_panel = if (geometry_value.panelShown()) geometry_value.activePanelId() else "",
-            .problems_view_mode = if (self.markers_controller.view) |*view| @tagName(view.view_mode) else "tree",
             .problems_visible = self.problemsVisible(),
             .problems_filter_focus = if (self.markers_controller.view) |*view| view.filter_editing else false,
             .quick_access_open = self.quick_access.isOpen(),
@@ -4933,11 +4932,6 @@ fn problemsSelectionChanged(context: *anyopaque) void {
     self.updateProblemsHighlight();
     self.updateContextKeys();
     self.requestProblemsQuickFixes();
-}
-
-fn problemsViewModeChanged(context: *anyopaque, mode: markers_common.MarkersViewMode) void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    self.markers_controller.saveViewMode(mode);
 }
 
 fn problemsFocusEditor(context: *anyopaque) void {

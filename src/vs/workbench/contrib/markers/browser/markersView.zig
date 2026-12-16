@@ -26,6 +26,7 @@ const Emitter = @import("../../../../base/common/event.zig").Emitter;
 const model_mod = @import("./markersModel.zig");
 const MarkersModel = model_mod.MarkersModel;
 const ResourceMarkers = model_mod.ResourceMarkers;
+const contextkey = @import("../../../../platform/contextkey/common/contextkey.zig");
 const MarkersFilters = @import("markersViewActions.zig").MarkersFilters;
 const filter_mod = @import("./markersFilterOptions.zig");
 const table_mod = @import("./markersTable.zig");
@@ -71,7 +72,6 @@ pub const Host = struct {
     selection_changed: *const fn (context: *anyopaque) void,
     workspace_root: *const fn (context: *anyopaque) ?[]const u8,
     focus_editor: *const fn (context: *anyopaque) void,
-    view_mode_changed: ?*const fn (context: *anyopaque, mode: MarkersViewMode) void = null,
     active_resource: ?*const fn (context: *anyopaque) ?[]const u8 = null,
     has_sibling: ?*const fn (context: *anyopaque, path: []const u8, name: []const u8) bool = null,
     show_quick_fixes: ?*const fn (context: *anyopaque, marker: *const markers.Marker) void = null,
@@ -124,7 +124,7 @@ pub const MarkersView = struct {
     /// Terminal icon resolver supplied by the workbench theme palette.
     icons: ?icon_presentation.IIconPresenter = null,
     list_focus: ?list_service.ListFocus = null,
-    view_mode: MarkersViewMode = .tree,
+    widget_mode: MarkersViewMode = .tree,
     table: ?*table_mod.MarkersTable = null,
     table_dirty: bool = true,
     filter_text: []u8 = &.{},
@@ -139,9 +139,13 @@ pub const MarkersView = struct {
     }
 
     pub fn setViewMode(self: *MarkersView, mode: MarkersViewMode) void {
-        if (self.view_mode == mode) return;
+        _ = self.view_model.setViewMode(mode);
+    }
+
+    fn onDidChangeViewMode(mode: MarkersViewMode, self: *MarkersView) !void {
+        // The outgoing widget still owns selection until the new projection mounts.
         const selected = self.selectedMarker();
-        self.view_mode = mode;
+        self.widget_mode = mode;
         self.releaseDomState();
         if (mode == .table) self.resetTable() catch {};
         if (selected) |marker| {
@@ -159,23 +163,22 @@ pub const MarkersView = struct {
         self.focus_index = if (self.selection_active and self.activeMarkerCount() > 0) self.selection else null;
         self.scroll = 0;
         self.syncTableSelection();
-        if (self.host) |host| if (host.view_mode_changed) |changed| changed(host.context, mode);
         self.notifyChanged();
     }
 
     pub fn viewMode(self: *const MarkersView) MarkersViewMode {
-        return self.view_mode;
+        return self.view_model.view_mode;
     }
 
     fn activeMarkerCount(self: *const MarkersView) usize {
-        if (self.view_mode == .table) {
+        if (self.widget_mode == .table) {
             return if (self.table) |table| table.items.len else 0;
         }
         return self.marker_rows.items.len;
     }
 
     fn activeMarkerAt(self: *const MarkersView, index: usize) ?*markers.Marker {
-        if (self.view_mode == .table) {
+        if (self.widget_mode == .table) {
             const table = self.table orelse return null;
             if (index >= table.items.len) return null;
             return table.items[index].marker;
@@ -194,7 +197,7 @@ pub const MarkersView = struct {
     }
 
     fn activeIndexForMarker(self: *const MarkersView, marker: *const markers.Marker) ?usize {
-        if (self.view_mode == .table) {
+        if (self.widget_mode == .table) {
             const table = self.table orelse return null;
             for (table.items, 0..) |item, index| {
                 if (item.marker == marker) return index;
@@ -208,7 +211,7 @@ pub const MarkersView = struct {
     }
 
     fn displayRowCount(self: *const MarkersView) usize {
-        return if (self.view_mode == .table) self.activeMarkerCount() else self.rows.items.len;
+        return if (self.widget_mode == .table) self.activeMarkerCount() else self.rows.items.len;
     }
 
     pub fn bindConfiguration(self: *MarkersView, workspace: *WorkspaceContextService, service: configuration.IConfigurationService) !void {
@@ -315,7 +318,7 @@ pub const MarkersView = struct {
         var fingerprint = self.captureSelection();
         defer if (fingerprint) |*value| value.deinit(self.allocator);
         try self.rebuildRows();
-        if (self.view_mode == .table) try self.resetTable();
+        if (self.widget_mode == .table) try self.resetTable();
         self.restoreSelection(fingerprint);
         self.clampSelection();
         self.focus_index = if (self.selection_active and self.activeMarkerCount() > 0) self.selection else null;
@@ -535,12 +538,12 @@ pub const MarkersView = struct {
         }
     }
 
-    pub fn init(self: *MarkersView, allocator: Allocator, keys: @import("../../../../platform/contextkey/common/contextkey.zig").IContextKeyService) !void {
+    pub fn init(self: *MarkersView, allocator: Allocator, keys: contextkey.IContextKeyService, mode_key: contextkey.IContextKey) !void {
         self.* = .{
             .filters = try MarkersFilters.init(allocator, keys),
             .allocator = allocator,
             .model = MarkersModel.init(allocator),
-            .view_model = @import("./markersTreeViewer.zig").MarkersViewModel.init(allocator),
+            .view_model = @import("./markersTreeViewer.zig").MarkersViewModel.init(allocator, mode_key),
             .rows = std.array_list.Managed(Row).init(allocator),
             .marker_rows = std.array_list.Managed(MarkerRow).init(allocator),
             .dom_placements = std.array_list.Managed(ui.RowPlacement).init(allocator),
@@ -548,6 +551,7 @@ pub const MarkersView = struct {
             .on_did_change = Emitter(void).init(allocator),
         };
         errdefer self.deinit();
+        _ = try self.view_model.on_did_change_view_mode.listen(self, onDidChangeViewMode);
         _ = try self.filters.on_did_change.listen(self, onFiltersChanged);
     }
 
@@ -727,7 +731,7 @@ pub const MarkersView = struct {
         for (self.model.resourceMarkers()) |group| {
             for (group.markers.items) |marker| _ = try self.view_model.add(marker);
         }
-        if (self.view_mode == .table) try self.resetTable();
+        if (self.widget_mode == .table) try self.resetTable();
         self.restoreSelection(fingerprint);
         self.clampSelection();
         self.focus_index = if (self.activeMarkerCount() == 0 or !self.selection_active) null else self.selection;
@@ -793,7 +797,7 @@ pub const MarkersView = struct {
     }
 
     fn notifyChanged(self: *MarkersView) void {
-        if (self.view_mode == .table) self.syncTableSelection();
+        if (self.widget_mode == .table) self.syncTableSelection();
         self.on_did_change.fire({}) catch {};
         if (self.list_focus) |*focus| focus.notifySelectionChanged();
     }
@@ -923,7 +927,7 @@ pub const MarkersView = struct {
     /// Row index of the selected marker in the flattened list, or null.
     pub fn selectedRowIndex(self: *const MarkersView) ?usize {
         if (!self.selection_active) return null;
-        if (self.view_mode == .table) {
+        if (self.widget_mode == .table) {
             if (self.selection >= self.activeMarkerCount()) return null;
             return self.selection;
         }
@@ -1094,7 +1098,7 @@ pub const MarkersView = struct {
     /// selects its first marker, matching the tree's resource-row behavior.
     pub fn handleMouse(self: *MarkersView, event: *const ui.MouseEvent, rect: ui.Rect, options: RenderOptions) !bool {
         if (event.kind == .wheel) {
-            const table_header = if (self.view_mode == .table) table_mod.header_row_height else 0;
+            const table_header = if (self.widget_mode == .table) table_mod.header_row_height else 0;
             const height = rect.h.snap() -| options.headerRows() -| table_header;
             const delta: isize = if (event.delta_y > 0) 3 else if (event.delta_y < 0) -3 else 0;
             self.scrollBy(delta, height);
@@ -1107,14 +1111,14 @@ pub const MarkersView = struct {
         const height = rect.h.snap();
         if (event.x < x or event.x >= x + width) return false;
         if (event.y < y or event.y >= y + height) return false;
-        const table_header = if (self.view_mode == .table) table_mod.header_row_height else 0;
+        const table_header = if (self.widget_mode == .table) table_mod.header_row_height else 0;
         const list_top = y + options.headerRows() + table_header;
         const list_height = height -| options.headerRows() -| table_header;
         if (event.y < list_top) return false;
         const visible_index = event.y - list_top;
         if (visible_index >= list_height) return false;
         self.updateScroll(list_height);
-        if (self.view_mode == .table) {
+        if (self.widget_mode == .table) {
             const table_index = self.scroll + visible_index;
             if (table_index >= self.activeMarkerCount()) return false;
             if (!self.selectMarkerRow(table_index)) return false;
@@ -1182,7 +1186,7 @@ pub const MarkersView = struct {
         const width = rect.w.snap();
         const height = rect.h.snap();
         if (width == 0 or height == 0) return;
-        if (self.view_mode == .table) {
+        if (self.widget_mode == .table) {
             try self.renderTableBody(x, y, width, height, focused, options);
         } else {
             try self.renderDomBody(x, y, width, height, focused, options);

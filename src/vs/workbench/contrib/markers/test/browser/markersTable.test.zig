@@ -37,7 +37,10 @@ test "markersTable: columns, delegate and rendered marker rows" {
     try model.refresh(&service);
     const marker = model.resourceMarkers()[0].markers.items[0];
 
-    var vm = @import("../../browser/markersTreeViewer.zig").MarkersViewModel.init(allocator);
+    var keys = @import("../../../../../platform/contextkey/common/contextkey.zig").ContextKeyService.init(allocator);
+    defer keys.deinit();
+    const MarkersViewModel = @import("../../browser/markersTreeViewer.zig").MarkersViewModel;
+    var vm = MarkersViewModel.init(allocator, try MarkersViewModel.bindViewMode(keys.interface()));
     defer vm.deinit();
     const marker_view = try vm.add(marker);
     marker_view.quick_fix_action.setQuickFixes(&.{"Fix"});

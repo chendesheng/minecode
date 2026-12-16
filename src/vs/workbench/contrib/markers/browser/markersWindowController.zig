@@ -13,9 +13,9 @@ const markers_view_state = @import("markersViewState.zig");
 const MarkerService = @import("../../../../platform/markers/common/markerService.zig").MarkerService;
 const Marker = @import("../../../../platform/markers/common/markers.zig").Marker;
 const ListService = @import("../../../../platform/list/browser/listService.zig").ListService;
+const contextkey = @import("../../../../platform/contextkey/common/contextkey.zig");
 const configuration = @import("../../../../platform/configuration/common/configuration.zig");
 const storage_mod = @import("../../../../platform/storage/common/storage.zig");
-const common = @import("../common/markers.zig");
 const MarkersStatusBar = @import("markersStatusBar.zig").MarkersStatusBar;
 const RangeHighlightDecorations = @import("../../../browser/codeeditor.zig").RangeHighlightDecorations;
 const Editor = @import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
@@ -23,6 +23,8 @@ const Editor = @import("../../../../editor/browser/widget/codeEditor/codeEditorW
 pub const Controller = struct {
     allocator: Allocator,
     view: ?MarkersView = null,
+    mode_key: ?contextkey.IContextKey = null,
+    keys: ?contextkey.IContextKeyService = null,
     state: markers_view_state.State,
     quickfix: markers_quickfix.Controller,
     markers_status: ?*MarkersStatusBar = null,
@@ -89,6 +91,7 @@ pub const Controller = struct {
             view.deinit();
             self.view = null;
         }
+        if (self.mode_key) |key| key.dispose();
         if (self.range_highlights) |highlights| {
             highlights.destroy();
             self.range_highlights = null;
@@ -107,19 +110,25 @@ pub const Controller = struct {
         view.updateRangeHighlights(focused, editor, highlights, io);
     }
 
+    // Panel title actions query the default mode before the first reveal.
+    pub fn bindContextKeys(self: *Controller, service: contextkey.IContextKeyService) !void {
+        self.mode_key = try @import("markersTreeViewer.zig").MarkersViewModel.bindViewMode(service);
+        self.keys = service;
+    }
+
     pub fn ensureView(
         self: *Controller,
         marker_service: ?*MarkerService,
         lists: *ListService,
-        keys: @import("../../../../platform/contextkey/common/contextkey.zig").IContextKeyService,
         workspace: *@import("../../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService,
         configuration_api: configuration.IConfigurationService,
         storage: *storage_mod.StorageService,
         view_host: MarkersViewHost,
     ) !void {
         if (self.view != null) return;
+        const keys = self.keys orelse return error.MissingContextKeyService;
         self.view = @as(MarkersView, undefined);
-        self.view.?.init(self.allocator, keys) catch |err| {
+        self.view.?.init(self.allocator, keys, self.mode_key.?) catch |err| {
             self.view = null;
             return err;
         };
@@ -138,6 +147,7 @@ pub const Controller = struct {
         errdefer self.state.view = null;
         try self.state.ensureMemento();
         self.state.restoreFilterState();
+        _ = try self.view.?.view_model.on_did_change_view_mode.listen(&self.state, markers_view_state.State.saveViewMode);
         self.view.?.setViewMode(self.state.savedViewMode() orelse self.state.viewModeFromConfiguration());
     }
 
@@ -149,9 +159,5 @@ pub const Controller = struct {
     pub fn showQuickFixes(self: *Controller, services: markers_quickfix.Services, marker: *const Marker) void {
         self.quickfix.services = services;
         self.quickfix.showQuickFixes(marker) catch {};
-    }
-
-    pub fn saveViewMode(self: *Controller, mode: common.MarkersViewMode) void {
-        self.state.saveViewMode(mode);
     }
 };

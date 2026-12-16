@@ -7,6 +7,7 @@ const std = @import("std");
 const markers = @import("../../../../../platform/markers/common/markers.zig");
 const MarkerService = @import("../../../../../platform/markers/common/markerService.zig").MarkerService;
 const view_mod = @import("../../browser/markersView.zig");
+const MarkersViewModel = @import("../../browser/markersTreeViewer.zig").MarkersViewModel;
 const ContextKeyService = @import("../../../../../platform/contextkey/common/contextkey.zig").ContextKeyService;
 const list_service = @import("../../../../../platform/list/browser/listService.zig");
 
@@ -20,7 +21,7 @@ test "markersView: filter changes publish the context before the projected rows"
         .{ .message = "failure", .severity = markers.MarkerSeverity.Error, .start_line_number = 1 },
     }, null);
     var view: view_mod.MarkersView = undefined;
-    try view.init(allocator, keys.interface());
+    try view.init(allocator, keys.interface(), try MarkersViewModel.bindViewMode(keys.interface()));
     defer view.deinit();
     view.setService(&service);
 
@@ -59,7 +60,7 @@ test "markersView: live refresh preserves selection by marker identity" {
     var keys = ContextKeyService.init(allocator);
     defer keys.deinit();
     var view: view_mod.MarkersView = undefined;
-    try view.init(allocator, keys.interface());
+    try view.init(allocator, keys.interface(), try MarkersViewModel.bindViewMode(keys.interface()));
     defer view.deinit();
     view.setService(&service);
     try std.testing.expect(view.moveSelection(1));
@@ -86,7 +87,7 @@ test "markersView: clearing the selected resource during a marker event is safe"
     var keys = ContextKeyService.init(allocator);
     defer keys.deinit();
     var view: view_mod.MarkersView = undefined;
-    try view.init(allocator, keys.interface());
+    try view.init(allocator, keys.interface(), try MarkersViewModel.bindViewMode(keys.interface()));
     defer view.deinit();
     view.setService(&service);
     try std.testing.expect(view.moveSelection(1));
@@ -122,7 +123,7 @@ test "markersView: rows, counts and selection" {
     var keys = ContextKeyService.init(allocator);
     defer keys.deinit();
     var view: view_mod.MarkersView = undefined;
-    try view.init(allocator, keys.interface());
+    try view.init(allocator, keys.interface(), try MarkersViewModel.bindViewMode(keys.interface()));
     defer view.deinit();
     view.setService(&service);
 
@@ -177,7 +178,7 @@ test "problemsView: empty state and list rendering" {
     var keys = ContextKeyService.init(allocator);
     defer keys.deinit();
     var view: view_mod.MarkersView = undefined;
-    try view.init(allocator, keys.interface());
+    try view.init(allocator, keys.interface(), try MarkersViewModel.bindViewMode(keys.interface()));
     defer view.deinit();
     try view.attach(&service, .{
         .context = &host,
@@ -247,7 +248,7 @@ test "problemsView: selection previews, enter opens and escape focuses editor" {
     var keys = ContextKeyService.init(allocator);
     defer keys.deinit();
     var view: view_mod.MarkersView = undefined;
-    try view.init(allocator, keys.interface());
+    try view.init(allocator, keys.interface(), try MarkersViewModel.bindViewMode(keys.interface()));
     defer view.deinit();
     try view.attach(&service, .{
         .context = &host,
@@ -288,7 +289,7 @@ test "embedded Problems list clicks the displayed marker without a standalone he
     var keys = ContextKeyService.init(allocator);
     defer keys.deinit();
     var view: view_mod.MarkersView = undefined;
-    try view.init(allocator, keys.interface());
+    try view.init(allocator, keys.interface(), try MarkersViewModel.bindViewMode(keys.interface()));
     defer view.deinit();
     try view.attach(&service, .{
         .context = &host,
@@ -325,7 +326,7 @@ test "problemsView: DOM body structure, focused header and pointer shape" {
     var keys = ContextKeyService.init(allocator);
     defer keys.deinit();
     var view: view_mod.MarkersView = undefined;
-    try view.init(allocator, keys.interface());
+    try view.init(allocator, keys.interface(), try MarkersViewModel.bindViewMode(keys.interface()));
     defer view.deinit();
     try view.attach(&service, .{
         .context = &host,
@@ -378,7 +379,7 @@ test "problemsView: row host reuses templates and resolves nested DOM targets" {
     var keys = ContextKeyService.init(allocator);
     defer keys.deinit();
     var view: view_mod.MarkersView = undefined;
-    try view.init(allocator, keys.interface());
+    try view.init(allocator, keys.interface(), try MarkersViewModel.bindViewMode(keys.interface()));
     defer view.deinit();
     try view.attach(&service, .{
         .context = &host,
@@ -474,7 +475,7 @@ test "problemsView: host detach and remount rebuilds the retained row host" {
     var keys = ContextKeyService.init(allocator);
     defer keys.deinit();
     var view: view_mod.MarkersView = undefined;
-    try view.init(allocator, keys.interface());
+    try view.init(allocator, keys.interface(), try MarkersViewModel.bindViewMode(keys.interface()));
     defer view.deinit();
     try view.attach(&service, .{
         .context = &host,
@@ -538,7 +539,7 @@ test "markersView: registers its list focus with IListService" {
     var keys = ContextKeyService.init(allocator);
     defer keys.deinit();
     var view: view_mod.MarkersView = undefined;
-    try view.init(allocator, keys.interface());
+    try view.init(allocator, keys.interface(), try MarkersViewModel.bindViewMode(keys.interface()));
     defer view.deinit();
     try view.attachList(&lists);
     view.setListFocused(true);
@@ -565,7 +566,7 @@ test "markersView: independent focus follows selection navigation" {
     var keys = ContextKeyService.init(allocator);
     defer keys.deinit();
     var view: view_mod.MarkersView = undefined;
-    try view.init(allocator, keys.interface());
+    try view.init(allocator, keys.interface(), try MarkersViewModel.bindViewMode(keys.interface()));
     defer view.deinit();
     var host = TestHost{};
     try view.attach(&markers_service, .{

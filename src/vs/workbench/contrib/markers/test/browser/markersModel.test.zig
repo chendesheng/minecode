@@ -87,7 +87,10 @@ test "markersModel: table item metadata and MarkersViewModel state" {
     item.message_matches = try @import("../../../../../base/common/filters.zig").matchesFuzzy(allocator, "brok", marker.message) orelse &.{};
     try std.testing.expect(item.message_matches.len > 0);
 
-    var view_model = @import("../../browser/markersTreeViewer.zig").MarkersViewModel.init(allocator);
+    var keys = @import("../../../../../platform/contextkey/common/contextkey.zig").ContextKeyService.init(allocator);
+    defer keys.deinit();
+    const MarkersViewModel = @import("../../browser/markersTreeViewer.zig").MarkersViewModel;
+    var view_model = MarkersViewModel.init(allocator, try MarkersViewModel.bindViewMode(keys.interface()));
     defer view_model.deinit();
     const first = try view_model.add(marker);
     try std.testing.expect(try view_model.add(marker) == first);
@@ -101,8 +104,22 @@ test "markersModel: table item metadata and MarkersViewModel state" {
 
     view_model.setMultiline(false);
     try std.testing.expect(!first.multiline);
+    const Observer = struct {
+        key: @import("../../../../../platform/contextkey/common/contextkey.zig").IContextKey,
+        calls: usize = 0,
+        previous_tree: bool = false,
+        fn changed(mode: @import("../../common/markers.zig").MarkersViewMode, self: *@This()) !void {
+            self.calls += 1;
+            self.previous_tree = mode == .table and std.mem.eql(u8, "tree", self.key.get().string);
+        }
+    };
+    var observer = Observer{ .key = view_model.view_mode_key };
+    _ = try view_model.on_did_change_view_mode.listen(&observer, Observer.changed);
     try std.testing.expect(view_model.setViewMode(.table));
+    try std.testing.expect(observer.previous_tree);
+    try std.testing.expectEqualStrings("table", view_model.view_mode_key.get().string);
     try std.testing.expect(!view_model.setViewMode(.table));
+    try std.testing.expectEqual(1, observer.calls);
     try std.testing.expectEqual(@import("../../common/markers.zig").MarkersViewMode.table, view_model.view_mode);
     view_model.remove(marker);
     try std.testing.expect(view_model.get(marker) == null);

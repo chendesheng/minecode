@@ -3255,7 +3255,7 @@ test "Workbench: Problems view mode setting, context and title actions persist" 
     try wb.setUserConfigurationValue(markers_common.MARKERS_VIEW_MODE_SETTING, .{ .string = "table" });
     try wb.showProblems();
     const view = &wb.markers_controller.view.?;
-    try std.testing.expectEqual(markers_common.MarkersViewMode.table, view.view_mode);
+    try std.testing.expectEqual(markers_common.MarkersViewMode.table, view.viewMode());
     try std.testing.expectEqualStrings("table", keys.getContextKeyValue("problemsViewMode").string);
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
@@ -3264,7 +3264,7 @@ test "Workbench: Problems view mode setting, context and title actions persist" 
     try std.testing.expect(findPanelTitleActionCell(wb, "workbench.action.toggleMaximizedPanel") != null);
 
     try wb.commands.execute(markers_common.Markers.MARKERS_VIEW_AS_TREE_ACTION_ID);
-    try std.testing.expectEqual(markers_common.MarkersViewMode.tree, view.view_mode);
+    try std.testing.expectEqual(markers_common.MarkersViewMode.tree, view.viewMode());
     try std.testing.expectEqualStrings("tree", keys.getContextKeyValue("problemsViewMode").string);
     out.clearRetainingCapacity();
     try renderFrame(wb, &out.writer);
@@ -3272,7 +3272,7 @@ test "Workbench: Problems view mode setting, context and title actions persist" 
     try std.testing.expect(findPanelTitleActionCell(wb, "workbench.action.toggleMaximizedPanel") != null);
 
     try wb.commands.execute(markers_common.Markers.MARKERS_VIEW_AS_TABLE_ACTION_ID);
-    try std.testing.expectEqual(markers_common.MarkersViewMode.table, view.view_mode);
+    try std.testing.expectEqual(markers_common.MarkersViewMode.table, view.viewMode());
     try std.testing.expectEqualStrings("table", keys.getContextKeyValue("problemsViewMode").string);
     const stored = wb.core.storage_api.get("memento/workbench.panel.markers", .workspace, null) orelse return error.TestUnexpectedResult;
     try std.testing.expect(std.mem.indexOf(u8, stored, "\"viewMode\":\"table\"") != null);
@@ -3321,7 +3321,7 @@ test "Workbench: Problems table mode renders rows and follows filter and tree sw
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "boom") != null);
 
     try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_AS_TABLE_ACTION_ID);
-    try std.testing.expectEqual(markers_common.MarkersViewMode.table, view.view_mode);
+    try std.testing.expectEqual(markers_common.MarkersViewMode.table, view.viewMode());
     try std.testing.expect(view.table != null);
     try std.testing.expectEqual(@as(usize, 2), view.table.?.length());
     try std.testing.expectEqual(@as(usize, 2), view.markerCount());
@@ -3352,7 +3352,7 @@ test "Workbench: Problems table mode renders rows and follows filter and tree sw
     try std.testing.expect(!try workbenchFrameHasText(workbench, allocator, "second"));
 
     try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_AS_TREE_ACTION_ID);
-    try std.testing.expectEqual(markers_common.MarkersViewMode.tree, view.view_mode);
+    try std.testing.expectEqual(markers_common.MarkersViewMode.tree, view.viewMode());
     try std.testing.expectEqual(@as(usize, 1), view.markerCount());
     try std.testing.expectEqualStrings("boom", view.selectedMarker().?.message);
     out.clearRetainingCapacity();
@@ -3613,13 +3613,16 @@ test "Workbench: Problems view mode persists across a fresh window reload" {
         defer window.deinit();
         const wb = window.workbench;
         try wb.showProblems();
-        try std.testing.expectEqual(markers_common.MarkersViewMode.tree, wb.markers_controller.view.?.view_mode);
+        try std.testing.expectEqual(markers_common.MarkersViewMode.tree, wb.markers_controller.view.?.viewMode());
         try wb.commands.execute(markers_common.Markers.MARKERS_VIEW_AS_TABLE_ACTION_ID);
-        try std.testing.expectEqual(markers_common.MarkersViewMode.table, wb.markers_controller.view.?.view_mode);
+        try std.testing.expectEqual(markers_common.MarkersViewMode.table, wb.markers_controller.view.?.viewMode());
         try wb.markers_controller.view.?.setFilter("boom");
-        try wb.markers_controller.view.?.setSeverityFilters(false, true, false);
-        try wb.markers_controller.view.?.setActiveFileFilter(true);
-        try wb.markers_controller.view.?.setExcludedFilesFilter(true);
+        const filters = &wb.markers_controller.view.?.filters;
+        try filters.set(.show_errors, false);
+        try filters.set(.show_warnings, true);
+        try filters.set(.show_infos, false);
+        try filters.set(.active_file, true);
+        try filters.set(.excluded_files, true);
         try wb.markers_controller.view.?.addFilterHistory("boom");
         try wb.markers_controller.view.?.addFilterHistory("second");
     }
@@ -3628,7 +3631,7 @@ test "Workbench: Problems view mode persists across a fresh window reload" {
         defer window.deinit();
         const wb = window.workbench;
         try wb.showProblems();
-        try std.testing.expectEqual(markers_common.MarkersViewMode.table, wb.markers_controller.view.?.view_mode);
+        try std.testing.expectEqual(markers_common.MarkersViewMode.table, wb.markers_controller.view.?.viewMode());
         try std.testing.expectEqualStrings("boom", wb.markers_controller.view.?.filter_text);
         try std.testing.expect(!wb.markers_controller.view.?.filters.get(.show_errors));
         try std.testing.expect(wb.markers_controller.view.?.filters.get(.show_warnings));

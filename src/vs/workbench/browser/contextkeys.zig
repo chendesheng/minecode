@@ -63,7 +63,6 @@ pub const WindowContextState = struct {
     terminal_focused: bool,
     panel_focused: bool,
     active_panel: []const u8,
-    problems_view_mode: []const u8 = "tree",
     problems_visible: bool = false,
     problems_filter_focus: bool = false,
     quick_access_open: bool,
@@ -144,7 +143,6 @@ const WindowContextKeys = struct {
     terminal_focus: contextkeys.IContextKey,
     panel_focus: contextkeys.IContextKey,
     active_panel: contextkeys.IContextKey,
-    problems_view_mode: contextkeys.IContextKey,
     problems_visible: contextkeys.IContextKey,
     problems_filter_focus: contextkeys.IContextKey,
     in_quick_open: contextkeys.IContextKey,
@@ -234,7 +232,6 @@ const WindowContextKeys = struct {
             .terminal_focus = try service.createKey("terminalFocus", .{ .boolean = false }),
             .panel_focus = try service.createKey("panelFocus", .{ .boolean = false }),
             .active_panel = try service.createKey("activePanel", .{ .string = "" }),
-            .problems_view_mode = try service.createKey("problemsViewMode", .{ .string = "tree" }),
             .problems_visible = try service.createKey("problemsVisibility", .{ .boolean = false }),
             .problems_filter_focus = try service.createKey("problemsFilterFocus", .{ .boolean = false }),
             .in_quick_open = try service.createKey("inQuickOpen", .{ .boolean = false }),
@@ -440,7 +437,6 @@ pub const WorkbenchContextKeysHandler = struct {
         keys.terminal_focus.set(.{ .boolean = state.terminal_focused });
         keys.panel_focus.set(.{ .boolean = state.panel_focused });
         keys.active_panel.set(.{ .string = state.active_panel });
-        keys.problems_view_mode.set(.{ .string = state.problems_view_mode });
         keys.problems_visible.set(.{ .boolean = state.problems_visible });
         keys.problems_filter_focus.set(.{ .boolean = state.problems_filter_focus });
         keys.in_quick_open.set(.{ .boolean = state.quick_access_open });

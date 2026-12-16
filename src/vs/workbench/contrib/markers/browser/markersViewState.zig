@@ -61,8 +61,7 @@ pub const State = struct {
         };
     }
 
-    pub fn saveViewMode(self: *State, mode: markers_common.MarkersViewMode) void {
-        _ = mode;
+    pub fn saveViewMode(_: markers_common.MarkersViewMode, self: *State) !void {
         self.saveViewState();
     }
 
@@ -109,7 +108,7 @@ pub const State = struct {
         const memento = &(self.memento orelse return);
         const scoped = memento.getMemento(.workspace, .machine) catch return;
         const view = self.view orelse return;
-        scoped.put("viewMode", .{ .string = @tagName(view.view_mode) }) catch return;
+        scoped.put("viewMode", .{ .string = @tagName(view.viewMode()) }) catch return;
         scoped.put("filter", .{ .string = view.filter_text }) catch return;
         scoped.put("showErrors", .{ .bool = view.filters.get(.show_errors) }) catch return;
         scoped.put("showWarnings", .{ .bool = view.filters.get(.show_warnings) }) catch return;

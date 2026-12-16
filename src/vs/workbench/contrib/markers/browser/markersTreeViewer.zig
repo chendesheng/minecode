@@ -4,6 +4,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const markers = @import("../../../../platform/markers/common/markers.zig");
 const MarkersViewMode = @import("../common/markers.zig").MarkersViewMode;
+const contextkey = @import("../../../../platform/contextkey/common/contextkey.zig");
 const QuickFixAction = @import("markersViewActions.zig").QuickFixAction;
 
 pub const MarkerViewModel = struct {
@@ -19,16 +20,26 @@ pub const MarkersViewModel = struct {
     allocator: Allocator,
     multiline: bool = true,
     view_mode: MarkersViewMode = .tree,
+    view_mode_key: contextkey.IContextKey,
+    on_did_change_view_mode: @import("../../../../base/common/event.zig").Emitter(MarkersViewMode),
     states: std.AutoHashMap(*const markers.Marker, *MarkerViewModel),
 
-    pub fn init(allocator: Allocator) MarkersViewModel {
+    pub fn bindViewMode(service: contextkey.IContextKeyService) !contextkey.IContextKey {
+        return service.createKey(@import("../common/markers.zig").MARKERS_VIEW_MODE_CONTEXT_KEY, .{ .string = "tree" });
+    }
+
+    pub fn init(allocator: Allocator, key: contextkey.IContextKey) MarkersViewModel {
         return .{
+            .view_mode_key = key,
+            .on_did_change_view_mode = .init(allocator),
             .allocator = allocator,
             .states = std.AutoHashMap(*const markers.Marker, *MarkerViewModel).init(allocator),
         };
     }
 
     pub fn deinit(self: *MarkersViewModel) void {
+        self.on_did_change_view_mode.deinit();
+        self.view_mode_key.reset();
         var iterator = self.states.valueIterator();
         while (iterator.next()) |view_model| self.allocator.destroy(view_model.*);
         self.states.deinit();
@@ -67,6 +78,8 @@ pub const MarkersViewModel = struct {
     pub fn setViewMode(self: *MarkersViewModel, mode: MarkersViewMode) bool {
         if (self.view_mode == mode) return false;
         self.view_mode = mode;
+        self.on_did_change_view_mode.fire(mode) catch {};
+        self.view_mode_key.set(.{ .string = @tagName(mode) });
         return true;
     }
 };
