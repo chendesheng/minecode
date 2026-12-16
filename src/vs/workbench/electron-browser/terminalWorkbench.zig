@@ -294,7 +294,6 @@ pub const TerminalWorkbench = struct {
     ui_window: *ui.Window,
 
     editor_drop_target: editor_drop_target.EditorDropTarget,
-    sidebar: ?*Sidebar = null,
     /// Port of the Explorer viewlet's view-pane container: the Explorer tree
     /// and the Outline view are stacked sections in the same SidebarPart.
     explorer: @import("../contrib/files/browser/explorerViewlet.zig").ExplorerViewPaneContainer,
@@ -546,7 +545,7 @@ pub const TerminalWorkbench = struct {
         self.focus = .editor;
         self.list_search_controller = .{ .host = listSearchHost(self) };
         self.explorer.container = null;
-        self.sidebar = null;
+        self.explorer.view = null;
         self.extensions_controller = .{ .host = extensionsWindowHost(self) };
         self.window_events = @import("../../base/common/windowDispatch.zig").Queue.initWithWorkerIoAndEvents(allocator, &self.async_io_state);
         self.external_opener = .{ .allocator = allocator, .window = &self.window_events, .io = self.worker_io };
@@ -739,7 +738,7 @@ pub const TerminalWorkbench = struct {
                 .focus_editor = focusActiveEditorFromView,
             },
         };
-        self.explorer = .{ .view = &self.sidebar, .menus = &self.sidebar_menus, .cell_borders = &self.part.cell_borders, .sidebar = &self.sidebar_part, .descriptors = &self.view_descriptor_service };
+        self.explorer = .{ .menus = &self.sidebar_menus, .cell_borders = &self.part.cell_borders, .sidebar = &self.sidebar_part, .descriptors = &self.view_descriptor_service };
         self.scm.title_action_host = .{ .context = self, .run = runPaneTitleAction };
         try self.explorer.create(.{ self.outline_pane.pane(), self.scm.changesPane(), self.scm.historyPane() });
         self.configured_languages = .{ .allocator = allocator, .part = self.part, .configuration = &self.configuration_binding };
@@ -1528,7 +1527,7 @@ pub const TerminalWorkbench = struct {
         self.window_views.panel = &self.panel_part;
         try self.window_views.attach(self.pane_composite_api, self.layout_api, self.core.context_keys);
         for ([_]ViewRegistration{
-            ViewRegistration.pointerSlot(Sidebar, &self.sidebar, .{ .descriptor = "explorer" }),
+            ViewRegistration.pointerSlot(Sidebar, &self.explorer.view, .{ .descriptor = "explorer" }),
             ViewRegistration.pointerSlot(OutlinePane, &self.outline_pane.view, .{ .descriptor = "outline" }),
             ViewRegistration.pointerSlot(scm_view_mod.SCMViewPane, &self.scm.changes, .{ .descriptor = "changes" }),
             ViewRegistration.pointerSlot(scm_history_view_mod.SCMHistoryViewPane, &self.scm.history, .{ .descriptor = "graph" }),
@@ -1848,6 +1847,7 @@ pub const TerminalWorkbench = struct {
     }
 
     fn deinitShellModels(self: *TerminalWorkbench) void {
+        self.explorer.deinit();
         self.extensions_controller.detach();
         self.testing_contribution.deinit();
         if (self.list_focus_subscription) |subscription| subscription.dispose();
@@ -1859,7 +1859,6 @@ pub const TerminalWorkbench = struct {
         self.dialog_handler.destroy();
         self.dialog_service.deinit();
         self.markers_controller.deinit();
-        self.explorer.deinit();
         self.multi_diff_sources.deinit();
         self.scm.deinit();
         self.core.disposeNotifications();
@@ -2340,8 +2339,6 @@ pub const TerminalWorkbench = struct {
         self.scm.detachProvider();
         self.git_extension.deinit();
         self.search_window.destroy();
-        if (self.sidebar) |sidebar| sidebar.deinit();
-        self.sidebar = null;
         self.deinitShellModels();
         self.icon_registry.deinit();
         if (self.editor_features) |features| features.shutdown();
@@ -2440,7 +2437,7 @@ pub const TerminalWorkbench = struct {
             optimal = @import("../services/layout/browser/layoutService.zig").widthInCells(400);
         } else if (self.activeSidebarViewContainer()) |container| {
             if (container.bodyRect("explorer")) |body| {
-                optimal = self.sidebar.?.getOptimalWidth(ui.cell.snap(body.h)) + @import("../services/layout/browser/layoutService.zig").widthInCells(16);
+                optimal = self.explorer.view.?.getOptimalWidth(ui.cell.snap(body.h)) + @import("../services/layout/browser/layoutService.zig").widthInCells(16);
             }
         }
         return optimal;
@@ -2449,7 +2446,7 @@ pub const TerminalWorkbench = struct {
     /// The terminal supplies only its cell dimensions and a view of the
     /// registered parts. Layout owns the grid and size constraints.
     pub fn geometry(self: *const TerminalWorkbench) workbench_layout.TerminalGeometry {
-        return .{ .layout = self.layout, .io = self.async_io, .optimal_width = .{ .context = self, .get = optimalSidebarWidth }, .cols = self.cols, .rows = self.rows, .part = self.part, .sidebar_part = &self.sidebar_part, .activity_bar_part = &self.activity_bar_part, .panel_part = &self.panel_part, .sidebar_available = self.sidebar != null };
+        return .{ .layout = self.layout, .io = self.async_io, .optimal_width = .{ .context = self, .get = optimalSidebarWidth }, .cols = self.cols, .rows = self.rows, .part = self.part, .sidebar_part = &self.sidebar_part, .activity_bar_part = &self.activity_bar_part, .panel_part = &self.panel_part, .sidebar_available = self.explorer.view != null };
     }
 
     /// The Terminal container is active and has at least one instance.
@@ -2538,10 +2535,7 @@ pub const TerminalWorkbench = struct {
         }
         try replacement.setConfiguration(configuration_path);
         self.sidebar_part.setFocused(false);
-        if (self.sidebar) |sidebar| {
-            sidebar.deinit();
-            self.sidebar = null;
-        }
+        self.explorer.disposeView();
         self.search_window.destroy();
         if (self.settings_watcher) |watcher| {
             watcher.deinit();
@@ -2785,9 +2779,9 @@ pub const TerminalWorkbench = struct {
             .editors = &self.editor_api,
             .settings = self.configuration_api,
             .palette = self.theme_controller.theme_palette,
+            .theme_service = self.theme_controller.theme_service,
         });
-        self.sidebar.?.theme_service = self.theme_controller.theme_service;
-        self.sidebar.?.setOpenEditorQuery(.{ .context = self, .is_open = isPathOpen });
+        self.explorer.view.?.setOpenEditorQuery(.{ .context = self, .is_open = isPathOpen });
         try self.extensions_controller.attach();
         self.layoutAll();
     }
@@ -2798,7 +2792,7 @@ pub const TerminalWorkbench = struct {
     }
 
     fn openActivity(self: *TerminalWorkbench, id: []const u8, focus: bool) !void {
-        if (self.sidebar == null) try self.prepareSidebarFromWorkspace();
+        if (self.explorer.view == null) try self.prepareSidebarFromWorkspace();
         // Switching the visible view container invalidates the hover state
         // painted by the previous one.
         self.clearSidebarViewHover();
@@ -2817,7 +2811,7 @@ pub const TerminalWorkbench = struct {
     }
 
     pub fn toggleSidebar(self: *TerminalWorkbench) !void {
-        if (self.sidebar == null) try self.prepareSidebarFromWorkspace();
+        if (self.explorer.view == null) try self.prepareSidebarFromWorkspace();
         const visible = !self.layout.isVisible(.sidebar);
         try self.setSidebarVisible(visible);
         self.setFocus(if (visible) .sidebar else .editor);
@@ -3460,7 +3454,7 @@ pub const TerminalWorkbench = struct {
         if (self.theme_controller.theme_service) |service| service.cancelColorThemeLoad();
         self.user_keybindings.cancelReload();
         if (self.settings_watcher) |watcher| watcher.cancelReload();
-        if (self.sidebar) |sidebar| sidebar.cancelLoad();
+        if (self.explorer.view) |sidebar| sidebar.cancelLoad();
         for (self.part.group_views.items) |pane| {
             for (pane.tabs.items) |tab| {
                 tab.cancelImageLoads();
@@ -4071,7 +4065,7 @@ pub const TerminalWorkbench = struct {
         self.copy_support.feedback = theme_colors_mod.ThemeColors.flashFeedback(palette, &self.window_events);
         editor_contrib_css.registerTheme(self.ui_window.document(), if (palette) |colors| colors.interface() else null) catch {};
         self.applyContextMenuTheme(palette);
-        if (self.sidebar) |sidebar| sidebar.setThemeColors(palette);
+        if (self.explorer.view) |sidebar| sidebar.setThemeColors(palette);
         self.search_window.setThemeColors(palette);
         self.scm.setThemeColors(palette);
         if (self.outline_pane.view) |view| view.setThemeColors(palette);

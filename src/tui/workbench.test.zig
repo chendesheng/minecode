@@ -4300,24 +4300,24 @@ test "Workbench: Explorer click keeps list focus and j/k navigation" {
 
     var j = ui.KeyEvent{ .key = .{ .char = 'j' } };
     try std.testing.expect(dispatchWindowKey(wb, &j));
-    try std.testing.expectEqualStrings("b.txt", wb.sidebar.?.selectedNode().?.name);
+    try std.testing.expectEqualStrings("b.txt", wb.explorer.view.?.selectedNode().?.name);
     var k = ui.KeyEvent{ .key = .{ .char = 'k' } };
     try std.testing.expect(dispatchWindowKey(wb, &k));
-    try std.testing.expectEqualStrings("a.txt", wb.sidebar.?.selectedNode().?.name);
+    try std.testing.expectEqualStrings("a.txt", wb.explorer.view.?.selectedNode().?.name);
 
     // The terminal decoder emits ordinary printable input as a text run, so
     // the list bindings must see a one-character run as a key press.
     var text_j = ui.KeyEvent{ .key = .{ .text = "j" } };
     try std.testing.expect(dispatchWindowKey(wb, &text_j));
-    try std.testing.expectEqualStrings("b.txt", wb.sidebar.?.selectedNode().?.name);
+    try std.testing.expectEqualStrings("b.txt", wb.explorer.view.?.selectedNode().?.name);
     var text_k = ui.KeyEvent{ .key = .{ .text = "k" } };
     try std.testing.expect(dispatchWindowKey(wb, &text_k));
-    try std.testing.expectEqualStrings("a.txt", wb.sidebar.?.selectedNode().?.name);
+    try std.testing.expectEqualStrings("a.txt", wb.explorer.view.?.selectedNode().?.name);
 
     // A pasted "j" is text input, not a list key press.
     var pasted_j = ui.KeyEvent{ .key = .{ .text = "j" }, .from_paste = true };
     try std.testing.expect(!dispatchWindowKey(wb, &pasted_j));
-    try std.testing.expectEqualStrings("a.txt", wb.sidebar.?.selectedNode().?.name);
+    try std.testing.expectEqualStrings("a.txt", wb.explorer.view.?.selectedNode().?.name);
 
     // Clicking the already-open preview again takes the existing-input path,
     // which focuses the editor unless the preview open preserves focus.
@@ -4409,9 +4409,9 @@ test "Workbench: opening a file reveals it in the Explorer" {
     try workbench.openPath(path);
     pumpSidebarForTests(workbench);
 
-    const selected = workbench.sidebar.?.selectedNode().?;
+    const selected = workbench.explorer.view.?.selectedNode().?;
     try std.testing.expectEqualStrings("revealed.txt", selected.name);
-    try std.testing.expect(workbench.sidebar.?.isExpanded(selected.parent.?));
+    try std.testing.expect(workbench.explorer.view.?.isExpanded(selected.parent.?));
 }
 
 test "Workbench: explorer.autoReveal false disables selection" {
@@ -4442,7 +4442,7 @@ test "Workbench: explorer.autoReveal false disables selection" {
     try workbench.openPath(path);
     pumpSidebarForTests(workbench);
 
-    const selected = workbench.sidebar.?.selectedNode().?;
+    const selected = workbench.explorer.view.?.selectedNode().?;
     try std.testing.expect(!std.mem.eql(u8, selected.name, "no_reveal.txt"));
 }
 
@@ -4473,19 +4473,19 @@ test "Workbench: switching tabs reveals the active file" {
     pumpSidebarForTests(workbench);
     try workbench.openPath(path_a);
     try workbench.openPath(path_b);
-    try std.testing.expectEqualStrings("b.txt", workbench.sidebar.?.selectedNode().?.name);
+    try std.testing.expectEqualStrings("b.txt", workbench.explorer.view.?.selectedNode().?.name);
 
     try workbench.switchTab(-1);
     try std.testing.expectEqualStrings("a.txt", workbench.activeTab().?.input.getName());
-    try std.testing.expectEqualStrings("a.txt", workbench.sidebar.?.selectedNode().?.name);
+    try std.testing.expectEqualStrings("a.txt", workbench.explorer.view.?.selectedNode().?.name);
 
     // Editor service events reveal resources even when another sidebar
     // composite is open; no native tab-switch or render hook is required.
     _ = try workbench.showActivityById("search");
     try workbench.editor_api.openEditor(path_b, .{});
-    try std.testing.expectEqualStrings("b.txt", workbench.sidebar.?.selectedNode().?.name);
+    try std.testing.expectEqualStrings("b.txt", workbench.explorer.view.?.selectedNode().?.name);
     _ = try workbench.showActivityById("explorer");
-    try std.testing.expectEqualStrings("b.txt", workbench.sidebar.?.selectedNode().?.name);
+    try std.testing.expectEqualStrings("b.txt", workbench.explorer.view.?.selectedNode().?.name);
 }
 
 test "Workbench: moveActiveEditor honors counts, center and selected tabs across groups" {
@@ -4698,7 +4698,7 @@ test "Workbench: select all, focus parent, collapse all and preserve-focus comma
     defer window.deinit();
     try wb.initSidebar(root);
     pumpSidebarForTests(wb);
-    const sidebar = wb.sidebar.?;
+    const sidebar = wb.explorer.view.?;
     try sidebar.revealPath(path_a);
     pumpSidebarForTests(wb);
     wb.focusSidebar();
@@ -4773,7 +4773,7 @@ test "Workbench: list scroll, expand selection and toggle selection commands" {
     defer window.deinit();
     try wb.initSidebar(root);
     pumpSidebarForTests(wb);
-    const sidebar = wb.sidebar.?;
+    const sidebar = wb.explorer.view.?;
     try sidebar.revealPath(first_path_owned.?);
     pumpSidebarForTests(wb);
     wb.focusSidebar();
@@ -4842,7 +4842,7 @@ test "Workbench: list keybindings route to the focused sidebar" {
     try workbench.openPath(path_a);
     pumpSidebarForTests(workbench);
     workbench.focusSidebar();
-    try std.testing.expectEqualStrings("a.txt", workbench.sidebar.?.selectedNode().?.name);
+    try std.testing.expectEqualStrings("a.txt", workbench.explorer.view.?.selectedNode().?.name);
 
     var y = ui.KeyEvent{ .key = .{ .char = 'y' } };
     // The binding is gated by `listFocus`; the editor does not match it.
@@ -4854,7 +4854,7 @@ test "Workbench: list keybindings route to the focused sidebar" {
     workbench.focusSidebar();
     // Unhandled side bar keys reach the keybinding resolver, like DOM bubbling.
     try std.testing.expect(dispatchWindowKey(workbench, &y));
-    try std.testing.expectEqualStrings("b.txt", workbench.sidebar.?.selectedNode().?.name);
+    try std.testing.expectEqualStrings("b.txt", workbench.explorer.view.?.selectedNode().?.name);
 
     const Observer = struct {
         bindings: *@import("../vs/workbench/services/keybinding/browser/keybindingService.zig").WindowKeybindings,
@@ -4898,10 +4898,10 @@ test "Workbench: list keybindings route to the focused sidebar" {
     workbench.focusSidebar();
     // The removed user binding no longer moves the selection; the reloaded one does.
     try std.testing.expect(!dispatchWindowKey(workbench, &y));
-    try std.testing.expectEqualStrings("b.txt", workbench.sidebar.?.selectedNode().?.name);
+    try std.testing.expectEqualStrings("b.txt", workbench.explorer.view.?.selectedNode().?.name);
     var z = ui.KeyEvent{ .key = .{ .char = 'z' } };
     try std.testing.expect(dispatchWindowKey(workbench, &z));
-    try std.testing.expectEqualStrings("c.txt", workbench.sidebar.?.selectedNode().?.name);
+    try std.testing.expectEqualStrings("c.txt", workbench.explorer.view.?.selectedNode().?.name);
 }
 
 test "Workbench: Vim list keys navigate the focused Explorer" {
@@ -4932,31 +4932,31 @@ test "Workbench: Vim list keys navigate the focused Explorer" {
     try wb.openPath(first_path);
     pumpSidebarForTests(wb);
     wb.focusSidebar();
-    try std.testing.expectEqualStrings("f00.txt", wb.sidebar.?.selectedNode().?.name);
+    try std.testing.expectEqualStrings("f00.txt", wb.explorer.view.?.selectedNode().?.name);
 
     var j = ui.KeyEvent{ .key = .{ .char = 'j' } };
     try std.testing.expect(dispatchWindowKey(wb, &j));
-    try std.testing.expectEqualStrings("f01.txt", wb.sidebar.?.selectedNode().?.name);
+    try std.testing.expectEqualStrings("f01.txt", wb.explorer.view.?.selectedNode().?.name);
     var k = ui.KeyEvent{ .key = .{ .char = 'k' } };
     try std.testing.expect(dispatchWindowKey(wb, &k));
-    try std.testing.expectEqualStrings("f00.txt", wb.sidebar.?.selectedNode().?.name);
+    try std.testing.expectEqualStrings("f00.txt", wb.explorer.view.?.selectedNode().?.name);
 
     var shift_g = ui.KeyEvent{ .key = .{ .char = 'G' } };
     try std.testing.expect(dispatchWindowKey(wb, &shift_g));
-    try std.testing.expectEqualStrings("f11.txt", wb.sidebar.?.selectedNode().?.name);
+    try std.testing.expectEqualStrings("f11.txt", wb.explorer.view.?.selectedNode().?.name);
     var g = ui.KeyEvent{ .key = .{ .char = 'g' } };
     try std.testing.expect(dispatchWindowKey(wb, &g));
-    try std.testing.expectEqualStrings("f11.txt", wb.sidebar.?.selectedNode().?.name);
+    try std.testing.expectEqualStrings("f11.txt", wb.explorer.view.?.selectedNode().?.name);
     try std.testing.expect(dispatchWindowKey(wb, &g));
-    try std.testing.expectEqualStrings("f00.txt", wb.sidebar.?.selectedNode().?.name);
+    try std.testing.expectEqualStrings("f00.txt", wb.explorer.view.?.selectedNode().?.name);
 
     var ctrl_d = ui.KeyEvent{ .key = .{ .char = 'd' }, .mods = .{ .ctrl = true } };
     try std.testing.expect(dispatchWindowKey(wb, &ctrl_d));
-    const after_page_down = wb.sidebar.?.selectedNode().?.name;
+    const after_page_down = wb.explorer.view.?.selectedNode().?.name;
     try std.testing.expect(std.mem.order(u8, "f00.txt", after_page_down) == .lt);
     var ctrl_u = ui.KeyEvent{ .key = .{ .char = 'u' }, .mods = .{ .ctrl = true } };
     try std.testing.expect(dispatchWindowKey(wb, &ctrl_u));
-    const after_page_up = wb.sidebar.?.selectedNode().?.name;
+    const after_page_up = wb.explorer.view.?.selectedNode().?.name;
     try std.testing.expect(std.mem.order(u8, after_page_up, after_page_down) == .lt);
 
     // l is list.select: on a file it opens the editor.
@@ -5001,30 +5001,30 @@ test "Workbench: Vim list keys collapse and expand Explorer folders" {
     // Directories sort first, so `k` from a.txt selects the folder.
     var k = ui.KeyEvent{ .key = .{ .char = 'k' } };
     try std.testing.expect(dispatchWindowKey(wb, &k));
-    try std.testing.expectEqualStrings("dir", wb.sidebar.?.selectedNode().?.name);
+    try std.testing.expectEqualStrings("dir", wb.explorer.view.?.selectedNode().?.name);
     var l = ui.KeyEvent{ .key = .{ .char = 'l' } };
     try std.testing.expect(dispatchWindowKey(wb, &l));
-    try std.testing.expect(wb.sidebar.?.isExpanded(wb.sidebar.?.selectedNode().?));
+    try std.testing.expect(wb.explorer.view.?.isExpanded(wb.explorer.view.?.selectedNode().?));
     pumpSidebarForTests(wb);
 
     var j = ui.KeyEvent{ .key = .{ .char = 'j' } };
     try std.testing.expect(dispatchWindowKey(wb, &j));
-    try std.testing.expectEqualStrings("inside.txt", wb.sidebar.?.selectedNode().?.name);
+    try std.testing.expectEqualStrings("inside.txt", wb.explorer.view.?.selectedNode().?.name);
     var h = ui.KeyEvent{ .key = .{ .char = 'h' } };
     try std.testing.expect(dispatchWindowKey(wb, &h));
-    try std.testing.expectEqualStrings("dir", wb.sidebar.?.selectedNode().?.name);
+    try std.testing.expectEqualStrings("dir", wb.explorer.view.?.selectedNode().?.name);
     try std.testing.expect(dispatchWindowKey(wb, &h));
-    try std.testing.expect(!wb.sidebar.?.isExpanded(wb.sidebar.?.selectedNode().?));
+    try std.testing.expect(!wb.explorer.view.?.isExpanded(wb.explorer.view.?.selectedNode().?));
 
     var o = ui.KeyEvent{ .key = .{ .char = 'o' } };
     try std.testing.expect(dispatchWindowKey(wb, &o));
-    try std.testing.expect(wb.sidebar.?.isExpanded(wb.sidebar.?.selectedNode().?));
+    try std.testing.expect(wb.explorer.view.?.isExpanded(wb.explorer.view.?.selectedNode().?));
     try std.testing.expect(dispatchWindowKey(wb, &o));
-    try std.testing.expect(!wb.sidebar.?.isExpanded(wb.sidebar.?.selectedNode().?));
+    try std.testing.expect(!wb.explorer.view.?.isExpanded(wb.explorer.view.?.selectedNode().?));
 
     // `o` on a file only selects; it does not open an editor.
     try std.testing.expect(dispatchWindowKey(wb, &j));
-    try std.testing.expectEqualStrings("a.txt", wb.sidebar.?.selectedNode().?.name);
+    try std.testing.expectEqualStrings("a.txt", wb.explorer.view.?.selectedNode().?.name);
     const tabs = wb.tabCount();
     try std.testing.expect(dispatchWindowKey(wb, &o));
     try std.testing.expectEqual(tabs, wb.tabCount());
@@ -5055,7 +5055,7 @@ test "Workbench: Vim list keys ignore text inputs and unregistered lists" {
     try wb.openPath(path_a);
     pumpSidebarForTests(wb);
     wb.focusSidebar();
-    try std.testing.expectEqualStrings("a.txt", wb.sidebar.?.selectedNode().?.name);
+    try std.testing.expectEqualStrings("a.txt", wb.explorer.view.?.selectedNode().?.name);
 
     const keys = &wb.context_keys;
     var j = ui.KeyEvent{ .key = .{ .char = 'j' } };
@@ -5065,7 +5065,7 @@ test "Workbench: Vim list keys ignore text inputs and unregistered lists" {
     wb.focusSidebar();
     try std.testing.expect(keys.getValue("inputFocus").boolean);
     try std.testing.expect(dispatchWindowKey(wb, &j));
-    try std.testing.expectEqualStrings("a.txt", wb.sidebar.?.selectedNode().?.name);
+    try std.testing.expectEqualStrings("a.txt", wb.explorer.view.?.selectedNode().?.name);
 
     // The Extensions view is registered, but its search input owns focus and
     // the list bindings leave the previously focused Explorer selection alone.
@@ -5074,7 +5074,7 @@ test "Workbench: Vim list keys ignore text inputs and unregistered lists" {
     try std.testing.expect(!keys.getValue("explorerViewletFocus").boolean);
     try std.testing.expect(!keys.getValue("searchViewFocus").boolean);
     try std.testing.expect(dispatchWindowKey(wb, &j));
-    try std.testing.expectEqualStrings("a.txt", wb.sidebar.?.selectedNode().?.name);
+    try std.testing.expectEqualStrings("a.txt", wb.explorer.view.?.selectedNode().?.name);
 }
 
 test "Workbench: slash search jumps through the focused Explorer" {
@@ -5101,7 +5101,7 @@ test "Workbench: slash search jumps through the focused Explorer" {
     try wb.openPath(first_path);
     pumpSidebarForTests(wb);
     wb.focusSidebar();
-    try std.testing.expectEqualStrings("alpha.txt", wb.sidebar.?.selectedNode().?.name);
+    try std.testing.expectEqualStrings("alpha.txt", wb.explorer.view.?.selectedNode().?.name);
 
     // The terminal decoder emits printable input as text runs: `/` opens the
     // input and the typed run filters the list.
@@ -5111,22 +5111,22 @@ test "Workbench: slash search jumps through the focused Explorer" {
 
     var ga = ui.KeyEvent{ .key = .{ .text = "ga" } };
     try std.testing.expect(dispatchWindowKey(wb, &ga));
-    try std.testing.expectEqualStrings("gamma.txt", wb.sidebar.?.selectedNode().?.name);
+    try std.testing.expectEqualStrings("gamma.txt", wb.explorer.view.?.selectedNode().?.name);
 
     var enter = ui.KeyEvent{ .key = .enter };
     try std.testing.expect(dispatchWindowKey(wb, &enter));
     try std.testing.expect(!shell.listSearchActive(wb));
-    try std.testing.expectEqualStrings("gamma.txt", wb.sidebar.?.selectedNode().?.name);
+    try std.testing.expectEqualStrings("gamma.txt", wb.explorer.view.?.selectedNode().?.name);
 
     // Escape restores the selection from before the search.
     try std.testing.expect(dispatchWindowKey(wb, &slash));
     var d = ui.KeyEvent{ .key = .{ .text = "d" } };
     try std.testing.expect(dispatchWindowKey(wb, &d));
-    try std.testing.expectEqualStrings("delta.txt", wb.sidebar.?.selectedNode().?.name);
+    try std.testing.expectEqualStrings("delta.txt", wb.explorer.view.?.selectedNode().?.name);
     var escape = ui.KeyEvent{ .key = .escape };
     try std.testing.expect(dispatchWindowKey(wb, &escape));
     try std.testing.expect(!shell.listSearchActive(wb));
-    try std.testing.expectEqualStrings("gamma.txt", wb.sidebar.?.selectedNode().?.name);
+    try std.testing.expectEqualStrings("gamma.txt", wb.explorer.view.?.selectedNode().?.name);
 
     // The input replaces the side bar title row while it is open.
     try std.testing.expect(dispatchWindowKey(wb, &slash));
@@ -5141,7 +5141,7 @@ test "Workbench: slash search jumps through the focused Explorer" {
     try std.testing.expect(std.mem.indexOf(u8, title_text, "/zz") != null);
     try std.testing.expect(dispatchWindowKey(wb, &escape));
     try std.testing.expect(!shell.listSearchActive(wb));
-    try std.testing.expectEqualStrings("gamma.txt", wb.sidebar.?.selectedNode().?.name);
+    try std.testing.expectEqualStrings("gamma.txt", wb.explorer.view.?.selectedNode().?.name);
 }
 
 test "Workbench: automatic type navigation starts on printable sidebar input" {
@@ -5169,7 +5169,7 @@ test "Workbench: automatic type navigation starts on printable sidebar input" {
     try wb.openPath(first_path);
     pumpSidebarForTests(wb);
     wb.focusSidebar();
-    try std.testing.expectEqualStrings("alpha.txt", wb.sidebar.?.selectedNode().?.name);
+    try std.testing.expectEqualStrings("alpha.txt", wb.explorer.view.?.selectedNode().?.name);
 
     // Default Automatic mode starts the same visible type-navigation input as
     // the slash trigger, seeded with the first printable text run.
@@ -5177,19 +5177,19 @@ test "Workbench: automatic type navigation starts on printable sidebar input" {
     const body = wb.sidebar_part.pane.activeContainer() orelse return error.MissingSidebar;
     try std.testing.expect(@import("../vs/base/browser/ui/viewBody.zig").ViewBody.dispatchKeyTo(body.firstChild() orelse body, &gamma_text));
     try std.testing.expect(shell.listSearchActive(wb));
-    try std.testing.expectEqualStrings("gamma.txt", wb.sidebar.?.selectedNode().?.name);
+    try std.testing.expectEqualStrings("gamma.txt", wb.explorer.view.?.selectedNode().?.name);
 
     var escape = ui.KeyEvent{ .key = .escape };
     try std.testing.expect(dispatchWindowKey(wb, &escape));
     try std.testing.expect(!shell.listSearchActive(wb));
-    try std.testing.expectEqualStrings("alpha.txt", wb.sidebar.?.selectedNode().?.name);
+    try std.testing.expectEqualStrings("alpha.txt", wb.explorer.view.?.selectedNode().?.name);
 
     var delta_char = ui.KeyEvent{ .key = .{ .char = 'd' } };
     try std.testing.expect(dispatchWindowKey(wb, &delta_char));
     try std.testing.expect(shell.listSearchActive(wb));
-    try std.testing.expectEqualStrings("delta.txt", wb.sidebar.?.selectedNode().?.name);
+    try std.testing.expectEqualStrings("delta.txt", wb.explorer.view.?.selectedNode().?.name);
     try std.testing.expect(dispatchWindowKey(wb, &escape));
-    try std.testing.expectEqualStrings("alpha.txt", wb.sidebar.?.selectedNode().?.name);
+    try std.testing.expectEqualStrings("alpha.txt", wb.explorer.view.?.selectedNode().?.name);
 
     // Modified input never starts automatic type navigation.
     var ctrl_text = ui.KeyEvent{ .key = .{ .text = "qqq" }, .mods = .{ .ctrl = true } };
@@ -5198,7 +5198,7 @@ test "Workbench: automatic type navigation starts on printable sidebar input" {
     var alt_text = ui.KeyEvent{ .key = .{ .text = "qqq" }, .mods = .{ .alt = true } };
     _ = dispatchWindowKey(wb, &alt_text);
     try std.testing.expect(!shell.listSearchActive(wb));
-    try std.testing.expectEqualStrings("alpha.txt", wb.sidebar.?.selectedNode().?.name);
+    try std.testing.expectEqualStrings("alpha.txt", wb.explorer.view.?.selectedNode().?.name);
 
     // A focused search input owns the keyboard instead of the focused list.
     _ = try wb.showActivityById("search");
@@ -10671,7 +10671,7 @@ test "Workbench: Explorer expands a directory symlink and opens a file inside" {
     pumpSidebarForTests(workbench);
     workbench.focusSidebar();
 
-    const sidebar = workbench.sidebar.?;
+    const sidebar = workbench.explorer.view.?;
     const link = sidebar.model.roots.items[0].getChild("link").?;
     try std.testing.expect(link.is_directory);
     try std.testing.expect(link.is_symbolic_link);
@@ -10765,7 +10765,7 @@ test "Workbench: explorer sticky headers pin the folder ancestors" {
     defer first_frame.deinit();
     try renderFrame(workbench, &first_frame.writer);
 
-    const sidebar = workbench.sidebar.?;
+    const sidebar = workbench.explorer.view.?;
     const deep = try std.fmt.allocPrint(allocator, "{s}/aaa/bbb/ccc/f11.txt", .{root});
     defer allocator.free(deep);
     try sidebar.revealPath(deep);
@@ -10868,7 +10868,7 @@ test "Workbench: Explorer window hit dispatch toggles folders, opens previews an
     defer out.deinit();
     try renderFrame(workbench, &out.writer);
 
-    const sidebar = workbench.sidebar orelse return error.ExpectedExplorerSidebar;
+    const sidebar = workbench.explorer.view orelse return error.ExpectedExplorerSidebar;
     const ExplorerItem = @import("../vs/workbench/contrib/files/common/explorerModel.zig").ExplorerItem;
     const Row = struct {
         fn locate(sidebar_: *Sidebar, item: *ExplorerItem) ?usize {
@@ -10970,7 +10970,7 @@ test "Workbench: Explorer resource navigator centralizes keyboard and pointer op
     try wb.initSidebar(root);
     pumpSidebarForTests(wb);
     wb.focusSidebar();
-    const sidebar = wb.sidebar orelse return error.ExpectedExplorerSidebar;
+    const sidebar = wb.explorer.view orelse return error.ExpectedExplorerSidebar;
     const root_item = sidebar.model.roots.items[0];
     const file_a = root_item.getChild("navigator-a.txt") orelse return error.ExpectedFile;
     const file_b = root_item.getChild("navigator-b.txt") orelse return error.ExpectedFile;
@@ -11074,7 +11074,7 @@ test "Workbench: Ctrl-click toggles Explorer selection without opening a resourc
     try wb.initSidebar(root);
     pumpSidebarForTests(wb);
     wb.focusSidebar();
-    const sidebar = wb.sidebar orelse return error.ExpectedExplorerSidebar;
+    const sidebar = wb.explorer.view orelse return error.ExpectedExplorerSidebar;
     try sidebar.revealPath(path_a);
     pumpSidebarForTests(wb);
     const root_item = sidebar.model.roots.items[0];
@@ -12675,7 +12675,7 @@ test "Workbench: list commands follow last focused list without a render or acti
     try wb.initSidebar(root);
     pumpSidebarForTests(wb);
     wb.focusSidebar();
-    const explorer = wb.sidebar.?;
+    const explorer = wb.explorer.view.?;
     try std.testing.expect(wb.lists.lastFocusedList().?.focus == &explorer.list_focus);
     try wb.showActivity(1); // the search input, not the results list
     try std.testing.expect(wb.lists.lastFocusedList().?.focus == &explorer.list_focus);
@@ -12706,7 +12706,7 @@ test "Workbench: listHasSelectionOrFocus follows list selection and focus events
     pumpSidebarForTests(wb);
     const keys = wb.context_keys.interface();
     wb.focusSidebar();
-    const explorer = wb.sidebar.?;
+    const explorer = wb.explorer.view.?;
 
     // DOM list focus (`listFocus`) is not a focused row: clearing the tree
     // selection and focus trait leaves `listHasSelectionOrFocus` false.
@@ -12751,7 +12751,7 @@ test "Workbench: list selection and capability context keys follow the focused l
     pumpSidebarForTests(wb);
     const keys = wb.context_keys.interface();
     wb.focusSidebar();
-    const explorer = wb.sidebar.?;
+    const explorer = wb.explorer.view.?;
     const explorer_list = &explorer.tree.tree.view.widget;
     try std.testing.expect(explorer.tree.count() >= 3);
     try std.testing.expect(keys.getContextKeyValue("listSupportsMultiselect").boolean);
@@ -12805,7 +12805,7 @@ test "Workbench: multiSelectModifier configuration updates registered list mouse
     try wb.initSidebar(root);
     pumpSidebarForTests(wb);
     wb.focusSidebar();
-    const explorer = wb.sidebar.?;
+    const explorer = wb.explorer.view.?;
     const list = &explorer.tree.tree.view.widget;
     try std.testing.expect(list.count() >= 3);
     try std.testing.expect(list.multiple_selection_controller != null);
@@ -12854,7 +12854,7 @@ test "Workbench: horizontalScrolling configuration updates registered list views
     try wb.initSidebar(root);
     pumpSidebarForTests(wb);
     wb.focusSidebar();
-    const explorer = wb.sidebar.?;
+    const explorer = wb.explorer.view.?;
     const list = &explorer.tree.tree.view.widget;
     try std.testing.expect(!list.view.horizontal_scrolling);
 
@@ -12890,7 +12890,7 @@ test "Workbench: wheel scroll sensitivity configuration updates registered list 
     try wb.initSidebar(root);
     pumpSidebarForTests(wb);
     wb.focusSidebar();
-    const explorer = wb.sidebar.?;
+    const explorer = wb.explorer.view.?;
     const list = &explorer.tree.tree.view.widget;
     try std.testing.expectEqual(@as(f64, 1), list.view.mouse_wheel_scroll_sensitivity);
     try std.testing.expectEqual(@as(f64, 5), list.view.fast_scroll_sensitivity);
@@ -12925,7 +12925,7 @@ test "Workbench: shared workbench.tree settings update AbstractTree owners" {
     try wb.initSidebar(root);
     pumpSidebarForTests(wb);
     wb.focusSidebar();
-    const explorer = wb.sidebar.?;
+    const explorer = wb.explorer.view.?;
     try std.testing.expect(!explorer.tree.tree.view.options.expand_only_on_twistie_click);
 
     try wb.setUserConfigurationValue("workbench.tree.expandMode", .{ .string = "doubleClick" });
@@ -12982,7 +12982,7 @@ test "Workbench: listScrollAtBoundary follows the focused list scroll position" 
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     try renderFrame(wb, &out.writer);
-    const explorer = wb.sidebar.?;
+    const explorer = wb.explorer.view.?;
     const view = &explorer.tree.tree.view.widget.view;
     try std.testing.expect(view.maxScroll() > 2);
     try std.testing.expect(keys.getContextKeyValue("listSupportsFind").boolean);
@@ -13027,7 +13027,7 @@ test "Workbench: tree find state, filter, commands and default settings" {
     try wb.initSidebar(root);
     pumpSidebarForTests(wb);
     wb.focusSidebar();
-    const explorer = wb.sidebar.?;
+    const explorer = wb.explorer.view.?;
     const tree = explorer.tree.tree.view;
     const initial_count = tree.count();
     try std.testing.expect(initial_count >= 3);
@@ -13098,7 +13098,7 @@ test "Workbench: list.clear clears the focused list selection and anchor" {
     try wb.initSidebar(root);
     pumpSidebarForTests(wb);
     wb.focusSidebar();
-    const explorer = wb.sidebar.?;
+    const explorer = wb.explorer.view.?;
     const list = &explorer.tree.tree.view.widget;
     try std.testing.expect(list.count() >= 2);
 
@@ -15515,7 +15515,7 @@ fn seedFile(allocator: Allocator, io: Io, tmp: *std.testing.TmpDir, name: []cons
 }
 
 fn pumpSidebarForTests(workbench: *Workbench) void {
-    const sidebar = workbench.sidebar orelse return;
+    const sidebar = workbench.explorer.view orelse return;
     var guard: usize = 0;
     while (sidebar.hasPendingLoad() and guard < 1000) : (guard += 1) {
         _ = sidebar.pollLoad();
@@ -24084,7 +24084,7 @@ test "Remaining commands: paths use active file, selected tabs and Explorer focu
     try wb.commands.execute("workbench.files.action.showActiveFileInExplorer");
     pumpSidebarForTests(wb);
     try std.testing.expectEqual(Focus.sidebar, wb.focus);
-    try std.testing.expectEqualStrings("b.txt", wb.sidebar.?.selectedNode().?.name);
+    try std.testing.expectEqualStrings("b.txt", wb.explorer.view.?.selectedNode().?.name);
     try wb.commands.execute("copyRelativeFilePath");
     try std.testing.expectEqualStrings("b.txt", wb.clipboard_service.text.?);
 }
@@ -25855,7 +25855,7 @@ test "Workbench: interactive tree find input drives pattern, navigation and high
     try wb.initSidebar(root);
     pumpSidebarForTests(wb);
     wb.focusSidebar();
-    const explorer = wb.sidebar.?;
+    const explorer = wb.explorer.view.?;
     const tree = explorer.tree.tree.view;
     const initial_count = tree.count();
 

@@ -614,7 +614,7 @@ test "benchmark: explorer sidebar scroll" {
     const workbench = try @import("../vs/workbench/electron-browser/desktop.main.zig").startWorkbench(allocator, io, &surface, &.{}, null);
     defer workbench.deinit();
     try workbench.initSidebar(".");
-    const sidebar = workbench.sidebar orelse return error.SkipZigTest;
+    const sidebar = workbench.explorer.view orelse return error.SkipZigTest;
 
     var load_guard: usize = 0;
     while (sidebar.hasPendingLoad() and load_guard < 5000) : (load_guard += 1) {
@@ -939,9 +939,9 @@ fn benchmarkGitDiffAllocationProfile(code: bool) !void {
         defer a.free(settings);
         try wb.setUserSettingsPaths(&.{settings});
         try wb.initSidebar(root);
-        while (wb.sidebar.?.hasPendingLoad()) {
+        while (wb.explorer.view.?.hasPendingLoad()) {
             _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
-            if (wb.sidebar.?.hasPendingLoad()) std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
+            if (wb.explorer.view.?.hasPendingLoad()) std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
         }
         try git_fixture.init(wb);
         try wb.setUserConfigurationValue("diffEditor.renderSideBySide", .{ .bool = true });
@@ -1013,9 +1013,9 @@ test "benchmark: native Git diff editor open, scroll, input and refresh" {
     const settings = try std.fs.path.join(names, &.{ root, ".git", "bench-settings.json" });
     try wb.setUserSettingsPaths(&.{settings});
     try wb.initSidebar(root);
-    while (wb.sidebar.?.hasPendingLoad()) {
+    while (wb.explorer.view.?.hasPendingLoad()) {
         _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
-        if (wb.sidebar.?.hasPendingLoad()) std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
+        if (wb.explorer.view.?.hasPendingLoad()) std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
     }
     try git_fixture.init(wb);
     try wb.setUserConfigurationValue("diffEditor.renderSideBySide", .{ .bool = true });

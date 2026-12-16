@@ -48,7 +48,7 @@ const Descriptors = @import("../../../services/views/browser/viewDescriptorServi
 /// Shared pane descriptors allow Outline and SCM views to move between
 /// containers. Their contributions retain ownership when the location changes.
 pub const ExplorerViewPaneContainer = struct {
-    view: *?*Sidebar,
+    view: ?*Sidebar = null,
     menus: *part.SidebarViewMenus,
     cell_borders: *const bool,
     sidebar: *part.SidebarPart,
@@ -64,7 +64,14 @@ pub const ExplorerViewPaneContainer = struct {
         self.container = try self.sidebar.createViewPaneContainer(self.descriptors, &self.model, &self.panes);
     }
 
+    pub fn disposeView(self: *@This()) void {
+        const view = self.view orelse return;
+        self.view = null;
+        view.deinit();
+    }
+
     pub fn deinit(self: *@This()) void {
+        self.disposeView();
         if (self.container) |container| {
             self.sidebar.disposeViewPaneContainer(self.descriptors, container);
             self.model.deinit();
@@ -82,21 +89,23 @@ pub const ExplorerViewPaneContainer = struct {
         editors: *const @import("../../../services/editor/common/editorService.zig").IEditorService,
         settings: @import("../../../../platform/configuration/common/configuration.zig").IConfigurationService,
         palette: ?*const @import("../../../browser/themeColors.zig").ThemeColors,
+        theme_service: ?*@import("../../../services/themes/browser/workbenchThemeService.zig").ThemeService,
     };
 
     pub fn createView(self: *@This(), services: ViewServices) !void {
-        if (self.view.* != null) return;
+        if (self.view != null) return;
         const view = try Sidebar.initWithAsyncIo(self.sidebar.allocator, services.io, services.async_io, services.workspace, services.configuration, services.window);
         errdefer view.deinit();
         try view.registerList(services.lists, services.editors);
         try view.attachEditorService(services.editors, services.settings);
+        view.theme_service = services.theme_service;
         view.setThemeColors(services.palette);
-        self.view.* = view;
+        self.view = view;
     }
 
     const Input = Pane.Input(Sidebar, get);
     fn get(context: *anyopaque) ?*Sidebar {
-        return fromContext(context).view.*;
+        return fromContext(context).view;
     }
 
     fn fromContext(context: *anyopaque) *@This() {
@@ -119,7 +128,7 @@ pub const ExplorerViewPaneContainer = struct {
             .set_focused = struct {
                 fn run(context: *anyopaque, focused: bool) void {
                     const host = fromContext(context);
-                    if (host.view.*) |mounted| mounted.setPaneFocused(focused);
+                    if (host.view) |mounted| mounted.setPaneFocused(focused);
                 }
             }.run,
             .handle_mouse = Input.mouse,
@@ -131,12 +140,12 @@ pub const ExplorerViewPaneContainer = struct {
     }
     fn explorerPaneMount(context: *anyopaque, parent: *ui.Node) !void {
         const self = fromContext(context);
-        if (self.view.*) |sidebar| try sidebar.mount(parent);
+        if (self.view) |sidebar| try sidebar.mount(parent);
     }
 
     fn explorerPaneRenderBody(context: *anyopaque, rect: ui.Rect, focused: bool) !void {
         const self = fromContext(context);
-        const sidebar = self.view.* orelse return;
+        const sidebar = self.view orelse return;
         try sidebar.render(rect, focused, .{
             .show_header = false,
             .cell_borders = self.cell_borders.*,
@@ -146,7 +155,7 @@ pub const ExplorerViewPaneContainer = struct {
     fn explorerPaneBodyVisible(context: *anyopaque, visible: bool) void {
         if (!visible) return;
         const self = fromContext(context);
-        if (self.view.*) |sidebar| sidebar.selectActiveFile() catch {};
+        if (self.view) |sidebar| sidebar.selectActiveFile() catch {};
     }
 
     fn explorerPaneTitleActions(_: *anyopaque) []const views.TitleAction {
