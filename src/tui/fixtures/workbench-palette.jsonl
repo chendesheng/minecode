@@ -341,6 +341,7 @@
 ["git.cancelOperation","Cancel Git Operation","Git","",true,false,true,false,false]
 ["workbench.scm.action.showChangesMenu","Changes More Actions","","",false,false,false,false,false]
 ["workbench.scm.action.graph.showMenu","Graph More Actions","","",false,false,false,false,false]
+["workbench.scm.action.graph.viewChanges","Open Changes","","",false,false,false,false,false]
 ["workbench.scm.action.showMenu","Source Control More Actions","","",false,false,false,false,false]
 ["scm.setActiveProvider","Select Active Repository","Source Control","",false,false,false,false,false]
 ["git.fetchAll","Fetch From All Remotes","Source Control","",true,false,true,false,false]

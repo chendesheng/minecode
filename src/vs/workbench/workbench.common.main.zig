@@ -297,6 +297,7 @@ pub fn registerActions(commands: *CommandRegistry, instantiation: *Instantiation
     try commands.registerAction(instantiation, contributions.git_cancel_operation);
     try commands.registerAction(instantiation, scm_view_mod.changes_menu_action);
     try commands.registerAction(instantiation, scm_history_view_mod.graph_menu_action);
+    try commands.registerAction(instantiation, scm_history_view_mod.view_changes_action);
     try commands.registerAction(instantiation, scm_contribution.show_menu_action);
     try commands.registerAction(instantiation, contributions.scm_set_active_provider);
     for (contributions.git_remote) |action| try commands.registerAction(instantiation, action);

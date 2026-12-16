@@ -8,7 +8,10 @@
 // result is composited through `ui.Window`. Terminal adaptations:
 // - hover is plain text (no markdown/avatars/commands);
 // - one click selects and a second click on the selected commit toggles
-//   expansion. Open Changes uses the host's single-file diff and picker;
+//   expansion. Open Changes passes a typed source to IEditorService in
+//   place of the browser's internal _workbench.openMultiDiffEditor command.
+//   Incoming and outgoing comparisons use the graph's resolved merge base.
+//   Hosts without a command registry can show a picker instead;
 // - initial history loading, pagination and the reference picker await reads on
 //   the window executor. The published graph and change rows stand in for
 //   AsyncDataTree's children until the replacement page arrives. Ref
@@ -30,6 +33,10 @@ const Menu = @import("../../../../platform/contextview/browser/contextMenuServic
 const IConfigurationService = @import("../../../../platform/configuration/common/configuration.zig").IConfigurationService;
 const ui = @import("ui");
 const dom_list = @import("../../../../base/browser/ui/list/listView.zig");
+const scm = @import("../common/scm.zig");
+const command_api = @import("../../../../platform/commands/common/commands.zig");
+const ServicesAccessor = @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
+const history_source = @import("../../multiDiffEditor/browser/scmMultiDiffSourceResolver.zig").ScmHistoryItemResolver;
 const history = @import("../common/history.zig");
 const dispatch = @import("../../../../base/common/windowDispatch.zig");
 const runOnChangeModule = @import("../../../../base/common/observableInternal/utils/runOnChange.zig");
@@ -109,11 +116,6 @@ pub const Host = struct {
         history_item: *const history.ISCMHistoryItem,
         change: *const history.ISCMHistoryItemChange,
     ) anyerror!void,
-    open_changes: ?*const fn (
-        context: *anyopaque,
-        item: *const history.ISCMHistoryItem,
-        changes: []const history.ISCMHistoryItemChange,
-    ) anyerror!void = null,
     focus_editor: *const fn (context: *anyopaque) void,
     status: ?*const fn (*anyopaque, []const u8) void = null,
     window: ?*dispatch.Queue = null,
@@ -150,6 +152,8 @@ pub const SCMHistoryViewPane = struct {
 
     allocator: Allocator,
     provider: ?*history.ISCMHistoryProvider = null,
+    scm_view_service: ?scm.ISCMViewService = null,
+    commands: ?*command_api.CommandRegistry = null,
     refs_reaction: ?*runOnChangeModule.RunOnChange(history.ISCMHistoryItemRefsChangeEvent, void) = null,
     host: Host,
     config: Config = .{},
@@ -1421,11 +1425,11 @@ pub const SCMHistoryViewPane = struct {
         if (row_index >= self.rows.items.len or event.button != .left) return false;
         if (over_action) {
             const vm = self.rows.items[row_index].history_item;
-            const changes = self.ensureChanges(vm);
             const item = &self.view_models[vm].history_item;
-            if (self.host.open_changes) |run| {
-                try run(self.host.context, item, changes);
-            } else self.showHistoryChanges(item, changes) catch |err| {
+            if (self.commands) |registry| {
+                const argument = ViewChanges{ .view = self, .item = item };
+                _ = try registry.executeWithArgument(VIEW_CHANGES_ID, .from(ViewChanges, &argument));
+            } else self.showHistoryChanges(item, self.ensureChanges(vm)) catch |err| {
                 var buffer: [256]u8 = undefined;
                 if (self.host.status) |status| status(self.host.context, std.fmt.bufPrint(&buffer, "Open Changes failed: {s}", .{@errorName(err)}) catch "Open Changes failed");
             };
@@ -1506,7 +1510,7 @@ pub const SCMHistoryViewPane = struct {
     }
 
     fn actionSlot(self: *const SCMHistoryViewPane, row_index: usize, width: usize) ?usize {
-        if ((self.host.open_changes == null and self.quick_input == null) or row_index >= self.rows.items.len) return null;
+        if ((self.commands == null and self.quick_input == null) or row_index >= self.rows.items.len) return null;
         const row = self.rows.items[row_index];
         if (row != .history_item) return null;
         const graph_width = scm_history.graphWidth(&self.view_models[row.history_item]) + 1;
@@ -2289,6 +2293,74 @@ pub const view_actions = [_]@import("../../../../platform/actions/common/actions
     viewAction(SCMHistoryViewPane, .registered, .{ .id = REVEAL_CURRENT_HISTORY_ITEM_ACTION_ID, .title = "Source Control Graph: Go to Current History Item", .category = "Source Control" }, true, SCMHistoryViewPane.revealCurrentHistoryItem, .{}),
     viewAction(SCMHistoryViewPane, .registered, .{ .id = SET_LIST_VIEW_MODE_ACTION_ID, .title = "Source Control Graph: View as List", .category = "Source Control" }, true, SCMHistoryViewPane.setViewMode, .{@as(ViewMode, .list)}),
     viewAction(SCMHistoryViewPane, .registered, .{ .id = SET_TREE_VIEW_MODE_ACTION_ID, .title = "Source Control Graph: View as Tree", .category = "Source Control" }, true, SCMHistoryViewPane.setViewMode, .{@as(ViewMode, .tree)}),
+};
+
+pub const VIEW_CHANGES_ID = "workbench.scm.action.graph.viewChanges";
+
+pub const ViewChanges = struct {
+    view: *const SCMHistoryViewPane,
+    item: *const history.ISCMHistoryItem,
+
+    fn run(_: *anyopaque, accessor: ServicesAccessor, argument: command_api.CommandArgument) !void {
+        const request = argument.as(ViewChanges) orelse return error.InvalidArgument;
+        const view = request.view;
+        const scm_views = view.scm_view_service orelse return;
+        const active = (scm_views.active_repository orelse return).get() orelse return;
+        const provider = active.repository.provider;
+        const graph = provider.historyProvider() orelse return;
+        if (graph != view.provider) return;
+        const current = graph.currentRef() orelse return;
+        var arena = std.heap.ArenaAllocator.init(view.allocator);
+        defer arena.deinit();
+        const allocator = arena.allocator();
+        const comparison = (try resolve(allocator, request.item, current, graph.remoteRef(), view.merge_base)) orelse return;
+        const source = try history_source.getMultiDiffSourceUri(allocator, provider.root_path orelse "", .{
+            .repositoryId = provider.id,
+            .historyItemId = comparison.id,
+            .historyItemParentId = comparison.parent,
+            .historyItemDisplayId = "",
+        });
+        const editors = try accessor.get(@import("../../../services/editor/common/editorService.zig").editor_service_id);
+        try editors.openMultiDiffSource(source, comparison.title);
+    }
+
+    const Comparison = struct { id: []const u8, parent: []const u8, title: []const u8 };
+
+    pub fn resolve(allocator: Allocator, item: *const history.ISCMHistoryItem, current: history.ISCMHistoryItemRef, remote: ?history.ISCMHistoryItemRef, merge_base: ?[]const u8) !?Comparison {
+        const incoming = std.mem.eql(u8, item.id, history.SCMIncomingHistoryItemId);
+        if (remote) |ref| {
+            if (incoming or std.mem.eql(u8, item.id, history.SCMOutgoingHistoryItemId)) {
+                const parent = merge_base orelse return null;
+                const left = if (incoming) current else ref;
+                const right = if (incoming) ref else current;
+                return .{
+                    .id = right.id,
+                    .parent = parent,
+                    .title = try std.fmt.allocPrint(allocator, "{s} - {s} ↔ {s}", .{ item.subject, left.name, right.name }),
+                };
+            }
+        }
+        if (item.parent_ids.len == 0) return null;
+        const parent = item.parent_ids[0];
+        return .{
+            .id = item.id,
+            .parent = if (remote != null and std.mem.eql(u8, parent, history.SCMIncomingHistoryItemId)) merge_base orelse return null else parent,
+            .title = try std.fmt.allocPrint(allocator, "{s} - {s}", .{ item.display_id orelse item.id, item.subject }),
+        };
+    }
+
+    fn withoutSelection(_: *anyopaque, _: ServicesAccessor) !void {}
+};
+
+pub const view_changes_action = actions.Action2{
+    .command = .{ .id = VIEW_CHANGES_ID, .title = "Open Changes", .icon = "diff-multiple" },
+    .menus = &.{
+        .{ .id = actions.menu_ids.SCMHistoryItemContext, .group = "inline", .order = 1 },
+        .{ .id = actions.menu_ids.SCMHistoryItemContext, .group = "0_view", .order = 1 },
+    },
+    .context = @constCast(&{}),
+    .run_fn = ViewChanges.withoutSelection,
+    .run_with_argument_fn = ViewChanges.run,
 };
 
 pub const graph_menu_action = @import("../../../browser/parts/sidebar/sidebarPart.zig").viewMenuAction(GRAPH_MENU_ACTION_ID, "Graph More Actions", "graph");

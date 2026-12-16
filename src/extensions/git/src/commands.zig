@@ -14,7 +14,6 @@ const Allocator = std.mem.Allocator;
 const repository_mod = @import("repository.zig");
 const git_mod = @import("git.zig");
 const SnapshotSource = @import("../../../vs/editor/browser/widget/diffEditor/diffProviderFactoryService.zig").SnapshotSource;
-const history_source = @import("../../../vs/workbench/contrib/multiDiffEditor/browser/scmMultiDiffSourceResolver.zig").ScmHistoryItemResolver;
 const IConfigurationService = @import("../../../vs/platform/configuration/common/configuration.zig").IConfigurationService;
 const ConfigurationTarget = @import("../../../vs/platform/configuration/common/configuration.zig").ConfigurationTarget;
 const IEditorService = @import("../../../vs/workbench/services/editor/common/editorService.zig").IEditorService;
@@ -1710,22 +1709,6 @@ pub const CommandContribution = struct {
 
     /// Open the Graph history source by its upstream source URI. The registered
     /// resolver owns the ordered resource set and its readiness lifecycle.
-    pub fn openHistoryChanges(self: *CommandContribution, item: *const history.ISCMHistoryItem, _: []const history.ISCMHistoryItemChange, revision: []const u8) !void {
-        const repository = self.model.repository orelse return error.NoRepository;
-        const parent = if (item.parent_ids.len != 0) item.parent_ids[0] else null;
-        const display = if (std.mem.eql(u8, revision, item.id)) item.display_id orelse item.id else revision[0..@min(revision.len, 7)];
-        const source_uri = try history_source.getMultiDiffSourceUri(self.allocator, repository.root, .{
-            .repositoryId = repository.id,
-            .historyItemId = revision,
-            .historyItemParentId = parent,
-            .historyItemDisplayId = display,
-        });
-        defer self.allocator.free(source_uri);
-        const label = try std.fmt.allocPrint(self.allocator, "{s} - {s}", .{ display, item.subject });
-        defer self.allocator.free(label);
-        try self.editors.openMultiDiffSource(source_uri, label);
-    }
-
     pub fn openRefDiff(self: *CommandContribution, path: []const u8, original_path: ?[]const u8, left: ?[]const u8, right: []const u8, left_label: []const u8, right_label: []const u8) !void {
         const source = try self.model.revisionSnapshotSource(self.snapshot_io, path, original_path, left, right);
         try self.host.open_snapshot(self.host.context, path, source, left_label, right_label);

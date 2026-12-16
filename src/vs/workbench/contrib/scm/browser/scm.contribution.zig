@@ -212,7 +212,8 @@ pub const SCMContribution = struct {
         self.context_keys = keys;
         try self.service.?.setContextKeys(keys);
         var changes_host = options.changes_host;
-        changes_host.group_menus = .{ .service = try accessor.get(@import("../../../../platform/actions/common/menuService.zig").menu_service_id), .keys = keys };
+        const menus = try accessor.get(@import("../../../../platform/actions/common/menuService.zig").menu_service_id);
+        changes_host.group_menus = .{ .service = menus, .keys = keys };
         changes_host.editor_service = (try accessor.get(@import("../../../services/editor/common/editorService.zig").editor_service_id)).*;
         changes_host.views_service = (try accessor.get(@import("../../../services/views/common/viewsService.zig").views_service_id)).*;
         changes_host.context_menu = (try accessor.get(@import("../../../../platform/contextview/browser/contextMenuService.zig").context_menu_service_id)).*;
@@ -232,6 +233,8 @@ pub const SCMContribution = struct {
 
         const history = try scm_history.SCMHistoryViewPane.init(allocator, options.history_host, self.storage);
         self.history = history;
+        history.scm_view_service = scm_views.*;
+        history.commands = menus.command_registry;
         history.quick_input = options.quick_input;
         self.active_autorun = try autorunModule.autorun(allocator, self, activeRun, null);
         try self.setViewConfiguration(options.configuration);

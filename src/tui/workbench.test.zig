@@ -18079,7 +18079,9 @@ test "Workbench: git scm integration opens Graph Open Changes as a real virtuali
     } else return error.TestExpectedGraphOpenChangesAction;
     graph.body.element.?.remove();
     var event: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = action % graph_grid.cols, .y = action / graph_grid.cols };
+    const cached = graph.changes.count();
     try std.testing.expect(try graph.handleMouse(&event, rect));
+    try std.testing.expectEqual(cached, graph.changes.count());
     for (0..6000) |_| {
         if (wb.activeTab()) |tab| if (multi_diff_editor_mod.fromTab(tab)) |multi| {
             if (!multi.widget.getViewModel().?.isLoading()) break;

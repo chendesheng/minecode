@@ -18,6 +18,8 @@ const list_service = @import("../../../../../platform/list/browser/listService.z
 
 const Emitter = @import("../../../../../base/common/event.zig").Emitter;
 
+const command_api = @import("../../../../../platform/commands/common/commands.zig");
+
 const TestHost = struct {
     opened: usize = 0,
     focused: usize = 0,
@@ -30,7 +32,9 @@ const TestHost = struct {
         self.opened += 1;
     }
 
-    fn openChanges(context: *anyopaque, _: *const history.ISCMHistoryItem, _: []const history.ISCMHistoryItemChange) anyerror!void {
+    fn openChanges(context: *anyopaque, argument: command_api.CommandArgument) anyerror!void {
+        const request = argument.as(scm_history.ViewChanges) orelse return error.ExpectedHistoryItem;
+        try testing.expectEqualStrings("commit-0", request.item.id);
         const self: *TestHost = @ptrCast(@alignCast(context));
         self.opened_history += 1;
     }
@@ -193,6 +197,33 @@ fn createView(allocator: Allocator, host: *TestHost, provider: *TestHistoryProvi
     return view;
 }
 
+test "SCM history view pane: Open Changes resolves graph comparisons and synthetic parents" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+    const resolve = scm_history.ViewChanges.resolve;
+    const local = history.ISCMHistoryItemRef{ .id = "refs/heads/main", .name = "main" };
+    const remote = history.ISCMHistoryItemRef{ .id = "refs/remotes/origin/main", .name = "origin/main" };
+    var item = history.ISCMHistoryItem{ .id = "commit", .display_id = "com", .subject = "Subject", .message = "", .parent_ids = &.{} };
+    try testing.expect(try resolve(allocator, &item, local, remote, null) == null);
+    item.parent_ids = &.{ "first", "second" };
+    const normal = (try resolve(allocator, &item, local, null, null)).?;
+    try testing.expectEqualStrings("first", normal.parent);
+    try testing.expectEqualStrings("com - Subject", normal.title);
+    item.parent_ids = &.{history.SCMIncomingHistoryItemId};
+    const above = (try resolve(allocator, &item, local, remote, "base")).?;
+    try testing.expectEqualStrings("base", above.parent);
+    item.id = history.SCMIncomingHistoryItemId;
+    try testing.expect(try resolve(allocator, &item, local, remote, null) == null);
+    const incoming = (try resolve(allocator, &item, local, remote, "base")).?;
+    try testing.expectEqualStrings(remote.id, incoming.id);
+    try testing.expectEqualStrings("Subject - main ↔ origin/main", incoming.title);
+    item.id = history.SCMOutgoingHistoryItemId;
+    const outgoing = (try resolve(allocator, &item, local, remote, "base")).?;
+    try testing.expectEqualStrings(local.id, outgoing.id);
+    try testing.expectEqualStrings("Subject - origin/main ↔ main", outgoing.title);
+}
+
 test "SCM history view pane: hover exposes Open Changes without expanding the row" {
     var ui_window = try ui.Window.init(std.testing.allocator, .{ .cols = 120, .rows = 40 });
     defer ui_window.deinit();
@@ -208,7 +239,19 @@ test "SCM history view pane: hover exposes Open Changes without expanding the ro
         view.deinit();
         allocator.destroy(view);
     }
-    view.host.open_changes = TestHost.openChanges;
+    var commands = command_api.CommandRegistry.init(allocator);
+    defer commands.deinit();
+    try commands.register(.{
+        .id = scm_history.VIEW_CHANGES_ID,
+        .context = &host,
+        .run = struct {
+            fn run(_: *anyopaque) !void {
+                return error.ExpectedHistoryItem;
+            }
+        }.run,
+        .run_with_argument = TestHost.openChanges,
+    });
+    view.commands = &commands;
     const rect = testRect();
     try view.body.mount(parent);
     try view.render(rect, false);
@@ -233,6 +276,7 @@ test "SCM history view pane: hover exposes Open Changes without expanding the ro
     const rows_before = view.rows.items.len;
     try testing.expect(try view.handleMouse(&.{ .kind = .down, .button = .left, .x = 37, .y = 0 }, rect));
     try testing.expectEqual(@as(usize, 1), host.opened_history);
+    try testing.expectEqual(@as(usize, 0), view.changes.count());
     try testing.expectEqual(rows_before, view.rows.items.len);
     view.clearHover();
     try testing.expect(view.hover.element == null);

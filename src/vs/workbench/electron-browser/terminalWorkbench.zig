@@ -3714,7 +3714,6 @@ pub const TerminalWorkbench = struct {
                 .context = self,
                 .window = &self.window_events,
                 .open_change = historyOpenChange,
-                .open_changes = historyOpenChanges,
                 .status = scmViewStatus,
                 .focus_editor = scmFocusEditor,
             },
@@ -3774,12 +3773,6 @@ pub const TerminalWorkbench = struct {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         const revision = if (self.scm.history) |view| view.itemRevision(item.*) else item.id;
         try (try self.git_extension.commands.commands()).openHistoryChange(item, change, revision);
-    }
-
-    fn historyOpenChanges(context: *anyopaque, item: *const scm_common_history.ISCMHistoryItem, changes: []const scm_common_history.ISCMHistoryItemChange) !void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        const revision = if (self.scm.history) |view| view.itemRevision(item.*) else item.id;
-        try self.git_extension.commands.openHistoryChanges(item, changes, revision);
     }
 
     const ShowTabs = layout_service_mod.EditorTabsMode;
