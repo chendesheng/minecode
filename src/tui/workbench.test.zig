@@ -21820,6 +21820,8 @@ test "Workbench: git commit dialogs cover smart commit, empty commit and signoff
 
     const scm_repository = workbench.scm.service_api.?.repositories()[0];
 
+    try std.testing.expectEqualStrings("git.commit", scm_repository.provider.accept_input_command.?.id);
+    try std.testing.expect(scm_repository.provider.execute_command != null);
     // An unstaged change with no staged changes asks for smart commit.
     try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = "changed\n" });
     workbench.refreshGitStatus();

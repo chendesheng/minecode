@@ -96,7 +96,6 @@ pub fn appendSecondary(menu: *Menu, service: *MenuService, parent: keys.IContext
     try menu.appendMenuActions(service, menus.menu_ids.SCMTitle, context.interface(), true);
 }
 
-pub const CommitAction = @import("../common/scm.zig").CommitAction;
 pub const ResourceAction = scm.ResourceAction;
 fn resourceActionGlyph(action: ResourceAction) u21 {
     return switch (action) {
@@ -176,10 +175,6 @@ pub const Host = struct {
     resource_action: ?*const fn (context: *anyopaque, action: ResourceAction, resource: *ISCMResource) anyerror!void = null,
     refresh: *const fn (context: *anyopaque) void,
     focus_editor: *const fn (context: *anyopaque) void,
-    /// Commits the typed message. The host owns staging policy (the terminal
-    /// substitutes Git's smart-commit prompt by staging changed files when the
-    /// index is empty) and reports failures through `status`.
-    commit: *const fn (context: *anyopaque, message: []const u8, action: CommitAction) anyerror!void,
     context_menu: ?@import("../../../../platform/contextview/browser/contextMenuService.zig").IContextMenuService = null,
     views_service: ?@import("../../../services/views/common/viewsService.zig").IViewsService = null,
     branch_action: ?*const fn (context: *anyopaque, action: BranchAction) void = null,
@@ -710,9 +705,7 @@ pub const SCMViewPane = struct {
     }
 
     fn showCommitDropdown(self: *const SCMViewPane, width: usize) bool {
-        const repo = self.activeRepository() orelse return false;
-        const has_commands = if (self.providerButton()) |button| button.secondary.len != 0 else repo.provider.action_button_secondary_commands.len != 0;
-        return has_commands and self.activeBranchAction() == null and
+        return self.secondaryCommands().len != 0 and self.activeBranchAction() == null and
             self.host.context_menu != null and self.host.views_service != null and width >= css.dropdown_width + 4;
     }
 
@@ -746,20 +739,21 @@ pub const SCMViewPane = struct {
         if (!input.visible() or !input.enabled()) self.setInputFocused(false);
     }
 
-    /// Commits the current message through the host. The terminal has no
-    /// modal smart-commit prompt, so the host stages changed files when the
-    /// index is empty; successful commits clear the input and refresh the
-    /// repository state.
+    /// Accept the active provider's input. The provider reads and clears its
+    /// own input, and can complete asynchronously after the focus changes.
     pub fn commitInput(self: *SCMViewPane) bool {
-        if (self.activeRepository()) |repository| {
-            const provider = repository.provider;
-            if (provider.accept_input_command) |cmd| {
-                const run = provider.execute_command orelse return false;
-                run(provider.context, cmd) catch return false;
-                return true;
-            }
-        }
-        return self.commitInputWithAction(.commit);
+        const repository = self.activeRepository() orelse return false;
+        const provider = repository.provider;
+        const cmd = provider.accept_input_command orelse return false;
+        const run = provider.execute_command orelse return false;
+        run(provider.context, cmd) catch return false;
+        return true;
+    }
+
+    fn secondaryCommands(self: *const SCMViewPane) []const []const scm.Command {
+        if (self.providerButton()) |button| return button.secondary;
+        const repository = self.activeRepository() orelse return &.{};
+        return repository.provider.action_button_secondary_commands;
     }
 
     /// SCMActionButton.setButton: group the provider's secondary commands and
@@ -775,58 +769,27 @@ pub const SCMViewPane = struct {
         errdefer menu.deinit();
         const arena = menu.arena.allocator();
         const repository_id = try arena.dupe(u8, repository.id);
-        const Action = struct {
-            views: @import("../../../services/views/common/viewsService.zig").IViewsService,
+        const ProviderAction = struct {
+            views: @TypeOf(views_service),
             repository_id: []const u8,
-            action: CommitAction,
+            group: usize,
+            index: usize,
             pub fn run(action: *@This()) !void {
                 const view = action.views.getViewWithId(SCMViewPane) orelse return;
                 const active = view.activeRepository() orelse return;
                 if (!std.mem.eql(u8, active.id, action.repository_id)) return;
-                _ = view.commitInputWithAction(action.action);
+                const current = view.secondaryCommands();
+                if (action.group >= current.len or action.index >= current[action.group].len) return;
+                const execute = active.provider.execute_command orelse return;
+                try execute(active.provider.context, current[action.group][action.index]);
             }
         };
-        if (self.providerButton()) |button| {
-            const ProviderAction = struct {
-                views: @TypeOf(views_service),
-                repository_id: []const u8,
-                group: usize,
-                index: usize,
-                pub fn run(action: *@This()) !void {
-                    const view = action.views.getViewWithId(SCMViewPane) orelse return;
-                    const active = view.activeRepository() orelse return;
-                    if (!std.mem.eql(u8, active.id, action.repository_id)) return;
-                    const current = view.providerButton() orelse return;
-                    if (action.group >= current.secondary.len or action.index >= current.secondary[action.group].len) return;
-                    const execute = active.provider.execute_command orelse return;
-                    try execute(active.provider.context, current.secondary[action.group][action.index]);
-                }
-            };
-            for (button.secondary, 0..) |group, i| {
-                if (menu.items.items.len != 0) try menu.separator();
-                for (group, 0..) |cmd, j| try menu.addAction(try arena.dupe(u8, cmd.id), try arena.dupe(u8, cmd.title), null, ProviderAction{ .views = views_service, .repository_id = repository_id, .group = i, .index = j });
-            }
-        }
-        for (repository.provider.action_button_secondary_commands) |commands| {
-            if (commands.len == 0) continue;
+        for (self.secondaryCommands(), 0..) |group, i| {
+            if (group.len == 0) continue;
             if (menu.items.items.len != 0) try menu.separator();
-            for (commands) |command| try menu.addAction(command.id, command.title, null, Action{ .views = views_service, .repository_id = repository_id, .action = command.action });
+            for (group, 0..) |cmd, j| try menu.addAction(try arena.dupe(u8, cmd.id), try arena.dupe(u8, cmd.title), null, ProviderAction{ .views = views_service, .repository_id = repository_id, .group = i, .index = j });
         }
         try service.showContextMenu(menu, anchor);
-    }
-
-    pub fn commitInputWithAction(self: *SCMViewPane, action: CommitAction) bool {
-        self.ensureInputConfigured();
-        const repository = self.activeRepository() orelse return false;
-        const input = repository.input;
-        if (!input.enabled()) return false;
-        // Upstream executes the provider's accept command; the Git command owns
-        // the no-changes/empty-commit prompt instead of the view.
-        const message = std.mem.trim(u8, input.value(), " \t\r\n");
-        self.host.commit(self.host.context, message, action) catch return false;
-        // The provider updates its input after the asynchronous commit succeeds.
-        self.host.refresh(self.host.context);
-        return true;
     }
 
     fn onInputChange(context: ?*anyopaque, value: []const u8) void {
@@ -2926,8 +2889,7 @@ const TestHost = struct {
         self.focused += 1;
     }
 
-    fn commit(context: *anyopaque, message: []const u8, _: CommitAction) anyerror!void {
-        const self: *TestHost = @ptrCast(@alignCast(context));
+    fn commit(self: *TestHost, message: []const u8) anyerror!void {
         const length = @min(message.len, self.commit_buf.len);
         @memcpy(self.commit_buf[0..length], message[0..length]);
         self.last_commit = self.commit_buf[0..length];
@@ -3016,6 +2978,9 @@ const TestProvider = struct {
     groups: [4]TestGroup = undefined,
     group_slice: [4]*scm.ISCMResourceGroup = undefined,
     group_count: usize = 0,
+    host: ?*TestHost = null,
+    input: ?ISCMInput = null,
+
     groups_changed: Emitter(void) = undefined,
     resources_changed: Emitter(void) = undefined,
 
@@ -3055,6 +3020,12 @@ const TestProvider = struct {
         self.resources_changed.deinit();
     }
 
+    fn execute(context: *anyopaque, command: scm.Command) !void {
+        const self: *TestProvider = @ptrCast(@alignCast(context));
+        try testing.expectEqualStrings("test.accept", command.id);
+        try self.host.?.commit(self.input.?.value());
+    }
+
     fn groupsThunk(context: *anyopaque) []const *scm.ISCMResourceGroup {
         const self: *TestProvider = @ptrCast(@alignCast(context));
         return self.group_slice[0..self.group_count];
@@ -3080,7 +3051,11 @@ const Fixture = struct {
         errdefer self.service.deinit();
         try self.provider.init(allocator, specs);
         errdefer self.provider.deinit();
+        self.provider.host = &self.host;
+        self.provider.base.accept_input_command = .{ .id = "test.accept" };
+        self.provider.base.execute_command = TestProvider.execute;
         _ = try self.service.registerSCMProvider(&self.provider.base);
+        self.provider.input = self.service.interfaces.items[0].input;
         const repositories = self.service.interfaces.items;
         if (repositories.len > 0) {
             var input = repositories[0].input;
@@ -3092,7 +3067,6 @@ const Fixture = struct {
             .open_change = TestHost.openChange,
             .refresh = TestHost.refresh,
             .focus_editor = TestHost.focusEditor,
-            .commit = TestHost.commit,
             .status = TestHost.status,
         });
         try self.view.attachRepositories();
@@ -3184,7 +3158,6 @@ test "scmView: welcome text without providers" {
         .open_change = TestHost.openChange,
         .refresh = TestHost.refresh,
         .focus_editor = TestHost.focusEditor,
-        .commit = TestHost.commit,
         .status = TestHost.status,
     });
     defer view.deinit();
@@ -3888,7 +3861,8 @@ test "scmView: commit message input and commit button" {
     try testing.expectEqualStrings("hello!", input.value());
     input.setValue("", false);
     view.refresh();
-    try testing.expectEqual(@as(usize, 1), fixture.host.refreshed);
+    // Accept does not force an unrelated refresh before completion.
+    try testing.expectEqual(@as(usize, 0), fixture.host.refreshed);
     try testing.expect(try clickAt(view, rect, 6, 3));
     try testing.expect(!view.input_focused);
 
@@ -3997,7 +3971,7 @@ test "scmView: cell border capabilities outline the input and commit button" {
     try std.testing.expect(!fixture.window.grid().borderSetAt(2, 2).isEmpty());
 }
 
-test "scmView: commit without changes asks the host" {
+test "scmView: commit without changes asks the provider" {
     const allocator = testing.allocator;
     var fixture: Fixture = undefined;
     try fixture.init(allocator, &.{

@@ -24,12 +24,7 @@ pub const ActionButton = struct {
     enabled: bool,
     secondary: []const []const Command,
 };
-/// Terminal projection of the Git commit dropdown / post-commit command.
-pub const CommitAction = enum { commit, amend, push, sync };
-/// Terminal action-button command projection; repository and post-commit
-/// command arguments are represented by the explicit CommitAction value.
 pub const CommitButton = struct { title: []const u8, enabled: bool };
-pub const CommitActionDescriptor = struct { id: []const u8, title: []const u8, action: CommitAction };
 pub const BranchAction = union(enum) { publish, sync: struct { ahead: usize, behind: usize } };
 pub const Selector = language_selector.Selector;
 
@@ -128,7 +123,7 @@ pub const ISCMProvider = struct {
     refresh_fn: ?*const fn (*anyopaque) void = null,
     branch_action: ?BranchAction = null,
     commit_button: ?CommitButton = null,
-    action_button_secondary_commands: []const []const CommitActionDescriptor = &.{},
+    action_button_secondary_commands: []const []const Command = &.{},
     fresh_repository: bool = false,
     on_did_change: ?*Emitter(void) = null,
     /// Upstream `historyProvider` observable. Null when the provider does not

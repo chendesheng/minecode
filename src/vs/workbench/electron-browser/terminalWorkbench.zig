@@ -1145,12 +1145,6 @@ pub const TerminalWorkbench = struct {
                             }
                         }
                     }.refresh,
-                    .commit_input = struct {
-                        fn commit(context: *anyopaque) void {
-                            const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                            if (host.scm.changes) |view| _ = view.commitInput();
-                        }
-                    }.commit,
                     .selected_resource = struct {
                         fn selected(context: *anyopaque) ?*scm_common.ISCMResource {
                             const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
@@ -3858,7 +3852,6 @@ pub const TerminalWorkbench = struct {
                 .resource_action = scmViewResourceAction,
                 .refresh = scmRefresh,
                 .focus_editor = scmFocusEditor,
-                .commit = scmViewCommit,
                 .branch_action = scmBranchAction,
                 .status = scmViewStatus,
             },
@@ -3921,11 +3914,6 @@ pub const TerminalWorkbench = struct {
     fn scmFocusEditor(context: *anyopaque) void {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         self.focusEditor();
-    }
-
-    fn scmViewCommit(context: *anyopaque, message: []const u8, action: scm_view_mod.CommitAction) anyerror!void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        try self.git_extension.commands.commitMessage(message, action);
     }
 
     fn scmViewStatus(context: *anyopaque, message: []const u8) void {

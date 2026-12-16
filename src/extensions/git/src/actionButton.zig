@@ -24,7 +24,7 @@ pub fn getCommitActionButton(state: *const GitRepositoryState, running: bool) @i
     };
 }
 
-pub fn getCommitActionButtonSecondaryCommands(state: *const GitRepositoryState) []const []const @import("../../../vs/workbench/contrib/scm/common/scm.zig").CommitActionDescriptor {
+pub fn getCommitActionButtonSecondaryCommands(state: *const GitRepositoryState) []const []const @import("../../../vs/workbench/contrib/scm/common/scm.zig").Command {
     if (state.merge_in_progress or state.rebase_in_progress) return &.{};
     const head = state.head orelse return &.{};
     if (head.ref.ref_type == .tag or head.ref.name == null) return &.{};

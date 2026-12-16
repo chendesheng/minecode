@@ -282,12 +282,22 @@ pub const GitExtension = struct {
         try self.provider.attachRepository(provider, self.options.window, self.options.host_service.?);
         errdefer self.provider.detachSingleRepository(provider);
         provider.base.refresh_fn = refresh;
+        provider.base.accept_input_command = .{ .id = "git.commit", .title = "Commit" };
+        provider.base.execute_command = executeCommand;
         provider.base.is_hidden = !self.workspace.hasWorkspaceData();
         const quick = provider.quickDiffProviders();
         try self.scm.registerProvider(provider.interface(), if (provider.base.is_hidden) &.{} else &quick);
         errdefer self.scm.unregisterProvider(provider.interface());
         if (self.scm.service_api.?.getRepository(provider.id)) |registered| try provider.attachInput(registered.input);
         provider.watch(self.file_service) catch |err| std.log.warn("Git repository watch failed: {s}", .{@errorName(err)});
+    }
+
+    // The native provider carries the SourceControl argument that VS Code
+    // passes to the Git command. The active repository can change independently.
+    fn executeCommand(context: *anyopaque, command: scm_common.Command) !void {
+        const provider: *Repository = @ptrCast(@alignCast(context));
+        const self: *GitExtension = @ptrCast(@alignCast(provider.host.context));
+        try self.commands.executeInputCommand(provider, command);
     }
 
     fn refresh(context: *anyopaque) void {

@@ -22,7 +22,7 @@ const IEditorService = @import("../../../vs/workbench/services/editor/common/edi
 const statusbar_mod = @import("statusbar.zig");
 const operation_mod = @import("operation.zig");
 const scm = @import("../../../vs/workbench/contrib/scm/common/scm.zig");
-const CommitAction = scm.CommitAction;
+const CommitAction = enum { commit, amend, push, sync };
 const dialogs = @import("../../../vs/platform/dialogs/common/dialogs.zig");
 const FileChange = @import("../../../vs/platform/files/common/files.zig").FileChange;
 const history = @import("../../../vs/workbench/contrib/scm/common/history.zig");
@@ -326,7 +326,6 @@ pub const CommandContribution = struct {
         // Consumes the virtual source even when opening fails.
         open_snapshot: *const fn (*anyopaque, []const u8, SnapshotSource, []const u8, []const u8) anyerror!void,
         refresh: *const fn (*anyopaque) void,
-        commit_input: *const fn (*anyopaque) void,
         selected_resource: *const fn (*anyopaque) ?*scm.ISCMResource,
         open_active_diff: *const fn (*anyopaque) anyerror!void,
     };
@@ -735,12 +734,22 @@ pub const CommandContribution = struct {
     /// Entry point for the SCM input box (upstream `CommandCenter.commit` and
     /// `smartCommit`). Dialogs continue asynchronously; the commit itself runs
     /// from the prompt result.
-    pub fn commitMessage(self: *CommandContribution, message: []const u8, action: CommitAction) !void {
-        try self.commitWithInput(message, .{ .action = action });
+    pub fn executeInputCommand(self: *CommandContribution, repository: *repository_mod.Repository, command: scm.Command) !void {
+        const action: CommitAction = if (std.mem.eql(u8, command.id, "git.commitAmend"))
+            .amend
+        else if (std.mem.eql(u8, command.id, "git.commit")) blk: {
+            const post = command.arguments orelse break :blk .commit;
+            if (post == .string and std.mem.eql(u8, post.string, "git.push")) break :blk .push;
+            if (post == .string and std.mem.eql(u8, post.string, "git.sync")) break :blk .sync;
+            return error.InvalidArgument;
+        } else return error.CommandNotFound;
+        try self.commitWithInput(repository, .{ .action = action });
     }
 
-    fn commitWithInput(self: *CommandContribution, message: []const u8, initial: Commands.CommitRequest) !void {
-        const repository = self.model.repository orelse return error.NoRepository;
+    fn commitWithInput(self: *CommandContribution, repository: *repository_mod.Repository, initial: Commands.CommitRequest) !void {
+        const input = repository.input orelse return error.NoRepository;
+        if (!input.enabled()) return;
+        const message = std.mem.trim(u8, input.value(), " \t\r\n");
         const state = repository.repository.stateRef();
         const total = state.index_changes.len + state.working_tree_changes.len + state.untracked_changes.len;
         const no_staged = state.index_changes.len == 0;
@@ -2159,13 +2168,12 @@ pub const CommandContribution = struct {
     }
 
     fn commit(self: *CommandContribution) !void {
-        self.host.commit_input(self.host.context);
+        try self.commitVariant(.{});
     }
 
     fn commitVariant(self: *CommandContribution, comptime request: Commands.CommitRequest) !void {
         const provider = self.model.repository orelse return;
-        const input = provider.input orelse return;
-        try self.commitWithInput(std.mem.trim(u8, input.value(), " \t\r\n"), request);
+        try self.commitWithInput(provider, request);
     }
 
     fn gitAction(self: *CommandContribution, id: []const u8, title: []const u8, comptime run: anytype, comptime args: anytype) platform_actions.Action2 {
