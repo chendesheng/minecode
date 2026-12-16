@@ -711,7 +711,9 @@ pub const Window = struct {
         return changed;
     }
 
-    fn activationControl(target: *dom.Node) ?*dom.Node {
+    /// A composite that synthesizes clicks for its own content can leave
+    /// native controls to dispatchMouseAt's press and release tracking.
+    pub fn activationControl(target: *dom.Node) ?*dom.Node {
         var current: ?*dom.Node = target;
         while (current) |node| : (current = node.parent) {
             if (node.isElement() and (node.tag() == .button or node.isCheckbox() or (node.isSummary() and node.isFocusableFlag()))) return node;

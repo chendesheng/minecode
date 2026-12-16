@@ -119,7 +119,9 @@ pub const TerminalMouseHandler = struct {
                     return false;
                 }
                 host.end_scrollbar_drag(host.context);
-                if (event.button == .left and !event.default_prevented and try host.toggle_fold(host.context, event.x, event.y)) {
+                if (event.button == .left and !event.default_prevented and target.type != .content_widget and
+                    target.type != .overlay_widget and try host.toggle_fold(host.context, event.x, event.y))
+                {
                     self.reset();
                     return true;
                 }

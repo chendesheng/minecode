@@ -16,6 +16,26 @@ const MouseTargetType = editorBrowser.MouseTargetType;
 const Position = @import("../../common/core/position.zig").Position;
 const Range = @import("../../common/core/range.zig").Range;
 
+/// MouseTargetFactory checks the event path for content and overlay
+/// widgets before testing cells. The retained containers stand in for
+/// PartFingerprint and widgetId. Do not render a replacement for a live
+/// event target while its default selection action is still pending.
+pub fn widgetFromEvent(view: anytype, event: *const ui.MouseEvent) ?MouseTarget {
+    if (event.current_target == null) return null;
+    const target = event.target orelse return null;
+    const parts = view.terminal_view_host.viewRef();
+    const column = (event.x +| view.editor.scrollLeft()) -| view.editor.gutterWidth() +| 1;
+    for (parts.contentWidgets().entries.items) |entry| {
+        if (entry.visible and entry.container.contains(target))
+            return .{ .element = target, .type = .content_widget, .mouse_column = column };
+    }
+    for (parts.overlayWidgets().entries.items) |entry| {
+        if (entry.node.contains(target))
+            return .{ .element = target, .type = .overlay_widget, .mouse_column = column };
+    }
+    return null;
+}
+
 /// Cell geometry of the terminal editor area.
 pub const Geometry = struct {
     cols: usize,

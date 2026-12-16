@@ -111,6 +111,9 @@ pub const IEditorView = struct {
     terminal_view_host: *TerminalViewHost,
     ghost_text: IGhostText,
     vtable: *const VTable,
+    /// A mounted text pane receives mouse input on its own editor root.
+    /// Composite controls still delegate to the selected child view.
+    dom_mouse: bool = false,
 
     const VTable = struct {
         deinit: *const fn (*anyopaque) void,

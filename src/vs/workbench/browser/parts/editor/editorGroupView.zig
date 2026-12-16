@@ -236,6 +236,10 @@ pub fn EditorGroupView(comptime View: type) type {
             const tab = self.activeTab() orelse return self.focus();
             if (comptime @hasDecl(@typeInfo(View).pointer.child, "pointerElement")) {
                 const element = tab.pointerElement(.down) orelse return;
+                // A press inside the already focused editor is not a new
+                // group activation. Re-focusing here would blur its widget
+                // and lay out the pane before the target sees the press.
+                if (tab.view.dom_mouse and (tab.view.hasWidgetFocus() or tab.view.isFocused())) return;
                 if (event.button == .left and element.contains(event.target)) self.focus();
             }
         }

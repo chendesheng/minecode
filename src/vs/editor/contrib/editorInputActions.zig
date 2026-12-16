@@ -73,7 +73,8 @@ pub fn handleMouseEvent(
         editor.clearMessage();
     }
 
-    const target = try view.mouseTargetAt(event.x, event.y);
+    const target = @import("../browser/controller/mouseTarget.zig").widgetFromEvent(view, event) orelse
+        try view.mouseTargetAt(event.x, event.y);
     const hover_event = hoverTypes.EditorMouseEvent{
         .target = target,
         .x = event.x,

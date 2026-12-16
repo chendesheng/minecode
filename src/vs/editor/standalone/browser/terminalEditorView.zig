@@ -10,6 +10,8 @@
 //!
 //! The visible editor root receives keyboard focus. Terminal key decoding and
 //! hardware cursor output replace the browser edit context.
+//! Mounted text panes listen on the view root as in controller/mouseHandler.ts.
+//! Composite controls still translate cells for each embedded editor.
 //!
 //! Editor view events schedule a render through the ported `View`. The
 //! terminal flushes it on paint, including for unfocused views of a shared
@@ -410,6 +412,9 @@ pub const View = struct {
     /// widget paints over these rows; text and hit testing start below them.
     top_inset_rows: usize = 0,
     mouse_handler: TerminalMouseHandler = .{},
+    // A local control can also send its sample into the document. Do not
+    // feed that event back to the same mouse handler as it bubbles.
+    local_mouse: ?*ui.MouseEvent = null,
     /// Workbench status-bar text supplied through the ported
     /// `StatusbarModel`. Empty slices fall back to the editor's own status
     /// string so standalone editor view tests keep their old contract.
@@ -753,6 +758,9 @@ pub const View = struct {
             event.x += mount.x;
             event.y += mount.y;
         }
+        const previous = self.local_mouse;
+        self.local_mouse = event;
+        defer self.local_mouse = previous;
         self.renderSurface().document().dispatchMouse(target, event);
         event.x = x;
         event.y = y;
@@ -1011,20 +1019,27 @@ pub const View = struct {
     /// default actions: a press places the caret, a drag selects, and the wheel
     /// scrolls the viewport. Returns true when the caret or selection changed.
     pub fn dispatchMouse(self: *View, event: *ui.MouseEvent) !bool {
-        try self.ensureRendered();
+        const widget = mouse_target.widgetFromEvent(self, event);
+        if (widget == null) try self.ensureRendered();
         if (event.kind != .wheel) {
             const horizontal_hovered = self.isHorizontalScrollbarHit(event.x, event.y);
             const scrollbar = self.terminal_view_host.viewRef().scrollbarPart();
             if (scrollbar.setHorizontalHovered(horizontal_hovered)) self.invalidate();
             if (scrollbar.setHovered(!horizontal_hovered and mouseIsScrollbarHit(self, event.x, event.y))) self.invalidate();
         }
-        const mouse_target_data = try self.mouseTargetAt(event.x, event.y);
+        const mouse_target_data = widget orelse try self.mouseTargetAt(event.x, event.y);
         if (self.editor.on_did_mouse_event.hasListeners()) {
             try self.editor.on_did_mouse_event.fire(.{ .target = mouse_target_data, .event = event });
             if (event.default_prevented or event.propagation_stopped) return true;
         }
-        const glyph_line = if (event.y >= self.top_inset_rows and event.x < self.editor.gutterGlyphWidth()) self.editor.viewLineAtViewportRow(event.y - self.top_inset_rows) else null;
-        if (try self.terminal_view_host.dispatchGlyphMarginMouse(glyph_line, event.x, event)) return true;
+        if (event.kind == .down and event.current_target != null) {
+            if (event.target) |target| if (ui.Window.activationControl(target) != null) {
+                self.mouse_handler.reset();
+                return false;
+            };
+        }
+        const glyph_line = if (widget == null and event.y >= self.top_inset_rows and event.x < self.editor.gutterGlyphWidth()) self.editor.viewLineAtViewportRow(event.y - self.top_inset_rows) else null;
+        if (widget == null and try self.terminal_view_host.dispatchGlyphMarginMouse(glyph_line, event.x, event)) return true;
         const surface = self.renderSurface();
         const hit = if (event.kind == .move) hit: {
             const mount_x = if (self.mount) |mount| mount.x else 0;
@@ -1870,13 +1885,41 @@ pub const View = struct {
         try root.setAttribute("aria-multiline", "true");
         try root.setAttribute("aria-label", self.aria_label orelse "Editor content");
         root.setFocusable(true);
-        try root.addEventListener(.{ .context = self, .wheel = onWheel, .mouse_leave = onMouseLeave, .focus = onEditorFocus, .blur = onEditorBlur });
+        try root.addEventListener(.{
+            .context = self,
+            .mouse_down = onMouse,
+            .mouse_up = onMouse,
+            .mouse_move = onMouse,
+            .wheel = onWheel,
+            .mouse_leave = onMouseLeave,
+            .focus = onEditorFocus,
+            .blur = onEditorBlur,
+        });
         if (self.mount) |mount| {
             _ = try mount.parent.appendChild(root);
             _ = root.retain();
         } else doc.setRoot(root);
         self.root_node = root;
         return root;
+    }
+
+    // MouseHandler listens on the editor view node. Terminal cells are
+    // relative to the mount, while DOM listeners retain window coordinates.
+    fn onMouse(context: ?*anyopaque, event: *ui.MouseEvent) void {
+        const self: *View = @ptrCast(@alignCast(context.?));
+        const mount = self.mount orelse return;
+        if (event == self.local_mouse or event.default_prevented) return;
+        const view = ViewBinding.currentView(self.editor) orelse return;
+        if (!view.dom_mouse or view.context != @as(*anyopaque, @ptrCast(self))) return;
+        var local = event.*;
+        local.x -|= mount.x;
+        local.y -|= mount.y;
+        _ = @import("../../browser/widget/codeEditor/codeEditorWidgetTerminalInput.zig").handleViewMouse(self.editor, view, &local) catch |err| {
+            self.editor.setMessage("mouse failed: {s}", .{@errorName(err)});
+            return;
+        };
+        if (local.default_prevented) event.preventDefault();
+        if (local.immediate_stopped) event.stopImmediatePropagation() else if (local.propagation_stopped) event.stopPropagation();
     }
 
     fn onMouseLeave(context: ?*anyopaque, event: *ui.MouseEvent) void {

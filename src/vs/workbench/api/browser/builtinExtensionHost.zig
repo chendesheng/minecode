@@ -105,9 +105,14 @@ pub const Services = struct {
 };
 
 pub const BuiltinExtensionHost = struct {
+    const Subscription = @import("../../../base/common/event.zig").SignalSubscription;
+
     allocator: Allocator,
     services: Services,
     key_registry: key_input.KeyInputRegistry,
+    key_editor_change: ?extension_api.IDisposable = null,
+    key_mouse: ?Subscription = null,
+    key_editor_dispose: ?Subscription = null,
     extensions: builtin_extension.BuiltinExtensionRegistry,
     context: IExtensionContext,
     tunnel_service: tunnel.TunnelService = .{},
@@ -185,6 +190,8 @@ pub const BuiltinExtensionHost = struct {
         self.tunnel_provider.deinit();
         self.extensions.deinit();
         self.clearCursorStyle();
+        if (self.key_editor_change) |listener| listener.dispose();
+        self.clearKeyEditor();
         self.key_registry.deinit();
         self.allocator.destroy(self);
     }
@@ -199,6 +206,36 @@ pub const BuiltinExtensionHost = struct {
 
     pub fn dispatchKey(self: *BuiltinExtensionHost, event: *const key_input.KeyInputEvent) bool {
         return self.key_registry.dispatch(event);
+    }
+
+    fn clearKeyEditor(self: *BuiltinExtensionHost) void {
+        if (self.key_mouse) |listener| listener.dispose();
+        if (self.key_editor_dispose) |listener| listener.dispose();
+        self.key_mouse = null;
+        self.key_editor_dispose = null;
+    }
+
+    fn onKeyEditorDisposed(self: *BuiltinExtensionHost) !void {
+        self.clearKeyEditor();
+    }
+
+    fn onKeyEditorChanged(context: *anyopaque, active: ?ITextEditor) void {
+        const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
+        self.bindKeyEditor(active) catch |err| self.setActiveMessage("mouse listener failed: {s}", .{@errorName(err)});
+    }
+
+    fn bindKeyEditor(self: *BuiltinExtensionHost, active: ?ITextEditor) !void {
+        self.clearKeyEditor();
+        const editor = editorFrom((active orelse return).context);
+        self.key_editor_dispose = try editor.on_will_dispose.listenSignal(self, onKeyEditorDisposed);
+        errdefer self.clearKeyEditor();
+        self.key_mouse = try editor.on_did_mouse_event.listenDisposable(self, onEditorMouse);
+    }
+
+    fn onEditorMouse(event: @import("../../../editor/browser/editorBrowser.zig").EditorMouseEvent, self: *BuiltinExtensionHost) !void {
+        if (event.event.kind != .down) return;
+        const pane = self.services.editors.activeEditorPane() orelse return;
+        if (pane.view.dom_mouse) self.resetKeyInput();
     }
 
     pub fn resetKeyInput(self: *BuiltinExtensionHost) void {
@@ -315,6 +352,12 @@ fn onDidChangeActiveEditor(context: *anyopaque, listener: extension_api.EditorCh
 
 fn registerKeyHandler(context: *anyopaque, handler: extension_api.KeyInputHandler) anyerror!extension_api.IDisposable {
     const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
+    if (self.key_editor_change == null) {
+        const listener = try onDidChangeActiveEditor(self, .{ .context = self, .callback = BuiltinExtensionHost.onKeyEditorChanged });
+        errdefer listener.dispose();
+        try self.bindKeyEditor(self.activeEditorInterface());
+        self.key_editor_change = listener;
+    }
     return self.key_registry.register(handler);
 }
 

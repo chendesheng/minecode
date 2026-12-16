@@ -1277,15 +1277,7 @@ test "Workbench: editor group focus stays put when wheeling over another pane" {
     const x = left.rect.x.snap() + left_tab.editor.gutterWidth();
     const y = left.rect.y.snap() + left.chromeHeight();
     var wheel = ui.MouseEvent{ .kind = .wheel, .x = x, .y = y, .delta_y = 3 };
-    try std.testing.expect(!dispatchDomPointer(workbench, &wheel));
-    const target = workbench.part.editorMouseEvent(wheel) orelse return error.TestExpectedWheelTarget;
-    try std.testing.expectEqual(left_tab, target.tab);
-    try std.testing.expectEqual(@as(usize, 0), target.event.y);
-    try std.testing.expectEqual(left_tab.editor.gutterWidth(), target.event.x);
-    try std.testing.expect(workbench.part.editorMouseEvent(.{ .kind = .move, .x = x, .y = y }) == null);
-    try std.testing.expect(workbench.part.editorMouseEvent(.{ .kind = .wheel, .x = x, .y = workbench.rows - 1 }) == null);
-    const hit = (try surface.elementFromPoint(x, y)) orelse return error.TestExpectedWheelTarget;
-    surface.document().dispatchMouse(hit, &wheel);
+    try std.testing.expect(dispatchDomPointer(workbench, &wheel));
     try renderFrame(workbench, &out.writer);
 
     try std.testing.expectEqual(@as(usize, 4), left_tab.editor.topViewLine());
@@ -1684,8 +1676,8 @@ test "Workbench: tabs and editor content resolve pointer shapes" {
         .x = pane.rect.x.snap() + tab.editor.gutterWidth() + 1,
         .y = title_y + pane.chromeHeight(),
     };
-    const hit = workbench.part.editorMouseEvent(content) orelse return error.MissingEditor;
-    try std.testing.expectEqual(ui.Pointer.text, try hit.tab.pointerAt(hit.event.x, hit.event.y));
+    try std.testing.expect(dispatchDomPointer(workbench, &content));
+    try std.testing.expectEqual(ui.Pointer.text, workbench.pointerShape());
 }
 
 test "Workbench: render emits OSC 22 only when the pointer changes" {
@@ -11280,37 +11272,36 @@ test "Workbench: clicking a pane body focuses its group" {
     // the group and is translated for the group's active editor.
     var click = ui.MouseEvent{
         .kind = .down,
-        .x = first.rect.x.snap() + 2,
+        .x = first.rect.x.snap() + first.activeTab().?.editor.gutterWidth() + 1,
         .y = first.rect.y.snap() + first.chromeHeight() + 1,
         .button = .left,
     };
-    try std.testing.expect(!dispatchDomPointer(workbench, &click));
+    try std.testing.expect(dispatchDomPointer(workbench, &click));
     try std.testing.expect(workbench.activePane().? == first);
     try std.testing.expect(workbench.activeTab() == first.activeTab());
-    var target = workbench.part.editorMouseEvent(click) orelse return error.TestUnexpectedResult;
-    try std.testing.expectEqual(first.activeTab().?, target.tab);
-    try std.testing.expectEqual(@as(usize, 2), target.event.x);
-    try std.testing.expectEqual(@as(usize, 1), target.event.y);
+    const first_cursor = first.activeTab().?.editor.modelCursorPosition();
+    try std.testing.expectEqual(@as(usize, 2), first_cursor.lineNumber);
+    try std.testing.expectEqual(@as(usize, 2), first_cursor.column);
 
     // `workbench.editor.showTabs: single` hides a one-tab strip; the body press
     // must still focus the group (the regression this guards).
     workbench.ensureConfigurationReady();
     try workbench.setUserConfigurationValue("workbench.editor.showTabs", .{ .string = "single" });
     try std.testing.expect(!first.tabs_visible and !second.tabs_visible);
+    try renderFrame(workbench, &out.writer);
 
     click = .{
         .kind = .down,
-        .x = second.rect.x.snap() + 2,
+        .x = second.rect.x.snap() + second.activeTab().?.editor.gutterWidth() + 1,
         .y = second.rect.y.snap() + second.chromeHeight() + 1,
         .button = .left,
     };
-    try std.testing.expect(!dispatchDomPointer(workbench, &click));
+    try std.testing.expect(dispatchDomPointer(workbench, &click));
     try std.testing.expect(workbench.activePane().? == second);
     try std.testing.expect(workbench.activeTab() == second.activeTab());
-    target = workbench.part.editorMouseEvent(click) orelse return error.TestUnexpectedResult;
-    try std.testing.expectEqual(second.activeTab().?, target.tab);
-    try std.testing.expectEqual(@as(usize, 2), target.event.x);
-    try std.testing.expectEqual(@as(usize, 1), target.event.y);
+    const second_cursor = second.activeTab().?.editor.modelCursorPosition();
+    try std.testing.expectEqual(@as(usize, 2), second_cursor.lineNumber);
+    try std.testing.expectEqual(@as(usize, 2), second_cursor.column);
 }
 
 test "Workbench: cell borders remove the split gutter" {
@@ -24413,8 +24404,23 @@ test "Workbench: markdown selection in hover excludes controls and copies partia
     const row = Find.row(widget.root.?) orelse return error.MissingSelectableMarkdownRow;
     const x = row.boundingRect().x.snap();
     const y = row.boundingRect().y.snap();
+    const Clicks = struct {
+        count: usize = 0,
+        fn record(context: ?*anyopaque, _: *ui.MouseEvent) void {
+            const self: *@This() = @ptrCast(@alignCast(context.?));
+            self.count += 1;
+        }
+    };
+    var clicks = Clicks{};
+    try widget.root.?.addEventListener(.{ .context = &clicks, .capture = true, .click = Clicks.record });
+    inline for (.{ .down, .up }) |kind| {
+        try dispatchWindowPointer(wb, .{ .kind = kind, .button = .left, .x = x + 6, .y = y });
+    }
+    try std.testing.expectEqual(@as(usize, 1), clicks.count);
     var down: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = x + 6, .y = y };
     row.ownerDocument().dispatchMouse(row, &down);
+    // The default selection action must still see the original text row.
+    try std.testing.expect(down.target == row);
     var move: ui.MouseEvent = .{ .kind = .move, .button = .left, .x = x + 11, .y = y };
     row.ownerDocument().dispatchMouse(row, &move);
     var up: ui.MouseEvent = .{ .kind = .up, .button = .left, .x = x + 11, .y = y };
