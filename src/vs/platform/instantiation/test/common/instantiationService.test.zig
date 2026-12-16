@@ -518,9 +518,19 @@ test "service collection clone duplicates descriptor storage" {
     defer collection.deinit();
     var counter: Counter = .{};
     _ = try collection.set(counter_id, &counter);
-    _ = try collection.setDescriptor(example_id, .{ .create = Example.create, .dispose = Example.dispose });
+    var dependencies = [_]descriptors.Dependency{descriptors.dependency(counter_id)};
+    _ = try collection.setDescriptor(example_id, .{
+        .create = Example.create,
+        .dispose = Example.dispose,
+        .dependencies = &dependencies,
+    });
+    // The caller may reuse its registration stack before the first lookup.
+    dependencies[0] = descriptors.dependency(example_id);
+    const original = collection.get(example_id).?.value.descriptor;
+    try std.testing.expectEqualStrings(counter_id.id, original.dependencies[0].id);
     var cloned = try collection.clone();
     defer cloned.deinit();
+    try std.testing.expect(original.dependencies.ptr != cloned.get(example_id).?.value.descriptor.dependencies.ptr);
     collection.deinit();
     collection = ServiceCollection.init(allocator);
     var service: InstantiationService = undefined;

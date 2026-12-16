@@ -82,7 +82,11 @@ pub const Descriptor = struct {
 pub fn createOwned(comptime T: type, descriptor: SyncDescriptor(T), allocator: std.mem.Allocator) !Descriptor {
     const holder = try allocator.create(SyncDescriptor(T));
     errdefer allocator.destroy(holder);
+    errdefer allocator.destroy(holder);
     holder.* = descriptor;
+    // Registration can supply a temporary array. Only the identifiers and
+    // type names inside it have static storage from dependency(Id).
+    holder.dependencies = try allocator.dupe(Dependency, descriptor.dependencies);
     return erase(T, holder);
 }
 
@@ -106,6 +110,7 @@ fn erase(comptime T: type, descriptor: *const SyncDescriptor(T)) Descriptor {
 
         fn destroy(allocator: std.mem.Allocator, context: *const anyopaque) void {
             const self: *const SyncDescriptor(T) = @ptrCast(@alignCast(context));
+            allocator.free(self.dependencies);
             allocator.destroy(self);
         }
     };
