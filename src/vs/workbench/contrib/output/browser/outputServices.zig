@@ -3,6 +3,7 @@
 // The native view is a separate contribution. File-backed descriptors are
 // owned here and file/log registration events update the active model.
 const std = @import("std");
+const views_mod = @import("../../../services/views/common/viewsService.zig");
 const output = @import("../../../services/output/common/output.zig");
 const files = @import("../../../../platform/files/common/files.zig");
 const FileLoggerService = @import("../../../../platform/log/common/fileLog.zig").FileLoggerService;
@@ -33,7 +34,8 @@ pub const OutputService = struct {
     loggers: *FileLoggerService,
     channels: std.ArrayList(*OutputChannel) = .empty,
     active: ?*OutputChannel = null,
-    views: ?@import("../../../services/views/common/viewsService.zig").IViewsService = null,
+    views: ?views_mod.IViewsService = null,
+    visibility_listener: ?usize = null,
     visible: bool = false,
     filter_text: ?[]u8 = null,
     filter_trace: bool = true,
@@ -108,7 +110,28 @@ pub const OutputService = struct {
         try self.syncLoggers();
     }
 
+    pub fn attachViews(self: *OutputService, views: views_mod.IViewsService) !void {
+        self.detachViews();
+        if (views.on_did_change_view_visibility) |event| {
+            self.visibility_listener = try event.listen(self, onViewVisibilityChanged);
+        }
+        self.views = views;
+        self.setVisible(views.isViewVisible(output.OUTPUT_VIEW_ID));
+    }
+
+    pub fn detachViews(self: *OutputService) void {
+        if (self.visibility_listener) |listener| self.views.?.on_did_change_view_visibility.?.unlisten(listener);
+        self.visibility_listener = null;
+        self.views = null;
+        self.setVisible(false);
+    }
+
+    fn onViewVisibilityChanged(event: views_mod.ViewVisibilityChange, self: *OutputService) !void {
+        if (std.mem.eql(u8, event.id, output.OUTPUT_VIEW_ID)) self.setVisible(event.visible);
+    }
+
     pub fn deinit(self: *OutputService) void {
+        self.detachViews();
         if (self.file_listener) |id| self.files_service.on_did_files_change.unlisten(id);
         if (self.logger_listener) |id| self.loggers.on_did_change_loggers.unlisten(id);
         for (self.channels.items) |channel| self.destroy(channel);

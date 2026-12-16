@@ -199,10 +199,12 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
             try std.testing.expect(!wb.views_api.isViewVisible(id));
             try std.testing.expect(try wb.output_service.showChannel("tasks", true));
             const original = wb.views_api.getActiveViewWithId(View).?;
+            try std.testing.expect(wb.output_service.visible);
             try wb.views_api.closeView(id);
             try std.testing.expect(!wb.output_service.visible);
             try std.testing.expect(try wb.output_service.showChannel("tasks", true));
             try std.testing.expectEqual(original, wb.views_api.getActiveViewWithId(View).?);
+            try std.testing.expect(wb.output_service.visible);
             try std.testing.expect(wb.views_api.isViewVisible(id));
             try std.testing.expect(!wb.panel_part.hasCompositeFocus(id));
             try std.testing.expect(try wb.output_service.showChannel("tasks", false));

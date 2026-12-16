@@ -12,18 +12,12 @@ const dom_list = @import("../../../../base/browser/ui/list/listView.zig");
 const output = @import("../../../services/output/common/output.zig");
 const OutputService = @import("outputServices.zig").OutputService;
 const IQuickInputService = @import("../../../../platform/quickinput/common/quickInput.zig").IQuickInputService;
-const views_mod = @import("../../../services/views/common/viewsService.zig");
-const Layout = @import("../../../services/layout/browser/layoutService.zig");
-const PaneCompositePart = @import("../../../browser/parts/paneCompositePart.zig");
 const ThemeColors = @import("../../../browser/themeColors.zig").ThemeColors;
 const ViewBody = @import("../../../../base/browser/ui/viewBody.zig").ViewBody;
 
 pub const OutputViewPane = struct {
     pub const ID = output.OUTPUT_VIEW_ID;
     service: *OutputService,
-    views: views_mod.IViewsService,
-    pane: *PaneCompositePart.PaneCompositePart,
-    layout: Layout.IWorkbenchLayoutService,
     host: Host,
     quick_input: ?IQuickInputService = null,
     /// When enabled new output keeps the bottom row visible; scrolling up
@@ -34,9 +28,6 @@ pub const OutputViewPane = struct {
     body: ViewBody = .{},
     model_listener: ?usize = null,
     active_listener: ?usize = null,
-    open_listener: ?usize = null,
-    close_listener: ?usize = null,
-    visibility_listener: ?usize = null,
 
     pub const Host = struct {
         context: *anyopaque,
@@ -45,17 +36,13 @@ pub const OutputViewPane = struct {
     };
     pub const Options = struct {
         service: *OutputService,
-        pane: *PaneCompositePart.PaneCompositePart,
         host: Host,
     };
 
     pub fn createView(accessor: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor, self: *OutputViewPane, options: Options) !void {
         self.* = .{
             .service = options.service,
-            .pane = options.pane,
             .host = options.host,
-            .views = (try accessor.get(views_mod.views_service_id)).*,
-            .layout = (try accessor.get(Layout.layout_service_id)).*,
             .quick_input = (try accessor.get(@import("../../../../platform/quickinput/common/quickInput.zig").quick_input_service_id)).*,
         };
         errdefer self.deinit();
@@ -65,20 +52,12 @@ pub const OutputViewPane = struct {
     fn attach(self: *OutputViewPane) !void {
         self.model_listener = try self.service.on_did_change.listen(self, onChanged);
         self.active_listener = try self.service.on_active_output_channel.listen(self, onActiveChanged);
-        self.open_listener = try self.pane.on_did_pane_composite_open.listen(self, onPanelOpened);
-        self.close_listener = try self.pane.on_did_pane_composite_close.listen(self, onPanelClosed);
-        self.visibility_listener = try self.layout.on_did_change_part_visibility.listen(self, onPartVisibilityChanged);
-        self.updateVisibility();
     }
 
     pub fn deinit(self: *OutputViewPane) void {
         if (self.model_listener) |id| self.service.on_did_change.unlisten(id);
         if (self.active_listener) |id| self.service.on_active_output_channel.unlisten(id);
-        if (self.open_listener) |id| self.pane.on_did_pane_composite_open.unlisten(id);
-        if (self.close_listener) |id| self.pane.on_did_pane_composite_close.unlisten(id);
-        if (self.visibility_listener) |id| self.layout.on_did_change_part_visibility.unlisten(id);
         self.body.deinit();
-        self.service.setVisible(false);
     }
 
     fn onChanged(_: void, self: *OutputViewPane) !void {
@@ -88,18 +67,6 @@ pub const OutputViewPane = struct {
         self.scroll = 0;
         self.auto_scroll = true;
         self.host.changed(self.host.context);
-    }
-    fn onPanelOpened(_: PaneCompositePart.OpenEvent, self: *OutputViewPane) !void {
-        self.updateVisibility();
-    }
-    fn onPanelClosed(_: []const u8, self: *OutputViewPane) !void {
-        self.updateVisibility();
-    }
-    fn onPartVisibilityChanged(event: Layout.IPartVisibilityChangeEvent, self: *OutputViewPane) !void {
-        if (event.part_id == .panel) self.updateVisibility();
-    }
-    fn updateVisibility(self: *OutputViewPane) void {
-        self.service.setVisible(self.views.isViewVisible(ID));
     }
 
     fn onKeyDown(ctx: ?*anyopaque, event: *ui.KeyEvent) void {
@@ -556,9 +523,6 @@ test "View: mounted output link and wheel dispatch use the mounted row nodes" {
     var host = Host{};
     var view = OutputViewPane{
         .service = &output_service,
-        .views = undefined,
-        .pane = undefined,
-        .layout = undefined,
         .host = .{ .context = &host, .changed = Host.changed, .open_path = Host.open },
     };
     defer view.deinit();

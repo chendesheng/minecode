@@ -1540,7 +1540,7 @@ pub const TerminalWorkbench = struct {
             ViewRegistration.pointerSlot(extensions_views.ExtensionsListView, &self.extensions_controller.list, .{ .container = extensions_views.ExtensionsListView.ID }),
         }) |registration| try self.window_views.registerView(registration);
         self.views_api = self.window_views.interface();
-        self.output_service.views = self.views_api;
+        try self.output_service.attachViews(self.views_api);
         self.output_api = self.output_service.interface();
         _ = try self.services.set(@import("../services/output/common/output.zig").output_service_id, &self.output_api);
         _ = try self.services.set(views_service.views_service_id, &self.views_api);
@@ -1659,7 +1659,6 @@ pub const TerminalWorkbench = struct {
         try self.sidebar_part.pane.registerBody("search", self.search_window.compositeBody());
         try self.panel_part.pane.registerSingleView(OUTPUT_VIEW_ID, @import("../contrib/output/browser/outputView.zig").OutputViewPane, self.instantiation, .{
             .service = &self.output_service,
-            .pane = &self.panel_part.pane,
             .host = .{ .context = self, .changed = requestWorkbenchFrame, .open_path = openOutputPathHost },
         });
         try self.panel_part.pane.registerSingleView(DEBUG_PANEL_ID, Repl, self.instantiation, .{});
@@ -1882,6 +1881,7 @@ pub const TerminalWorkbench = struct {
         if (self.secret_backend) |*backend| backend.deinit();
         self.testing_service.deinit();
         self.debug_service.deinit();
+        self.output_service.detachViews();
         self.window_views.deinit();
         self.panel_part.deinit();
         self.sidebar_part.deinit();
