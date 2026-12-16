@@ -22,6 +22,7 @@ pub const Part = struct {
     create_title_area: ?*const fn (*Part, *ui.Node) anyerror!*ui.Node = null,
     content_area: ?*ui.Node = null,
     create_content_area: ?*const fn (*Part, *ui.Node) anyerror!*ui.Node = null,
+    layout_contents: ?*const fn (*Part) void = null,
     registration: IDisposable = .none,
     resize_primary: ?*const fn (*Part, usize) anyerror!usize = null,
     apply_position: ?*const fn (*Part, service.Position) anyerror!void = null,
@@ -69,6 +70,7 @@ pub const Part = struct {
                 .height = .{ .cells = @floatCast(height) },
             };
             if (!std.meta.eql(container.style(), style)) container.setStyle(style) catch {};
+            if (self.layout_contents) |layout_contents| layout_contents(self);
         }
     }
 

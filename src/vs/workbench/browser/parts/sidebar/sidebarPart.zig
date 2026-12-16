@@ -83,6 +83,8 @@ pub const SidebarPart = struct {
     view_menus: ?*SidebarViewMenus = null,
     layout_service_api: ?layout_service.IWorkbenchLayoutService = null,
     list_search: ?*ListSearchController = null,
+    geometry: ?*const ?@import("../../layout.zig").TerminalGeometry = null,
+    palette: ?*const ?*theme_colors_mod.ThemeColors = null,
     on_did_change: Emitter(void),
     /// Inputs used to build the retained title and composite-bar elements.
     title_signature: ?u64 = null,
@@ -110,6 +112,7 @@ pub const SidebarPart = struct {
         var base = Part.init(allocator, .sidebar, SidebarPart);
         base.create_title_area = createTitleArea;
         base.create_content_area = createContentArea;
+        base.layout_contents = layoutContents;
         return .{
             .base = base,
             .io = io,
@@ -296,6 +299,7 @@ pub const SidebarPart = struct {
     }
 
     pub fn deinit(self: *SidebarPart) void {
+        if (self.list_search) |controller| controller.detachTitle();
         self.base.deinit();
         var registrations = self.view_pane_containers.valueIterator();
         while (registrations.next()) |registration| registration.title_listener.dispose();
@@ -329,7 +333,28 @@ pub const SidebarPart = struct {
     pub fn attachPresentation(self: *SidebarPart, window: *ui.Window, activity_service: *ActivityService, services: anytype) !void {
         try self.bindActivities(activity_service);
         self.list_search = services.list_search;
+        self.geometry = &services.layout_service.terminal_geometry;
+        self.palette = services.palette;
         try self.base.bindPresentation(window, self, services, 30, beforePaint);
+    }
+
+    fn layoutContents(base: *Part) void {
+        const self: *SidebarPart = @fieldParentPtr("base", base);
+        self.layoutSearchTitle();
+    }
+
+    pub fn layoutSearchTitle(self: *SidebarPart) void {
+        const controller = self.list_search orelse return;
+        const geom = (self.geometry orelse return).* orelse return;
+        if (!geom.sidebarShown()) return controller.detachTitle();
+        const options = self.compositeLayout(geom, (self.palette orelse return).*);
+        controller.layoutTitle(.{
+            .parent = self.base.parent orelse return,
+            .bounds = self.base.bounds orelse return,
+            .title = layout(self, geom.sidebarRect()).title,
+            .foreground = options.color("input.foreground", .{ 204, 204, 204 }),
+            .background = options.color("input.background", .{ 60, 60, 60 }),
+        });
     }
 
     fn beforePaint(self: *SidebarPart, services: anytype) !void {
@@ -342,15 +367,6 @@ pub const SidebarPart = struct {
             const rect = geom.sidebarRect();
             try render(self, rect, palette);
             const options = self.compositeLayout(geom, palette);
-            if (self.base.parent) |parent| if (self.base.bounds) |bounds| {
-                try services.list_search.renderTitleOverlay(
-                    parent,
-                    bounds,
-                    layout(self, rect).title,
-                    options.color("input.foreground", .{ 204, 204, 204 }),
-                    options.color("input.background", .{ 60, 60, 60 }),
-                );
-            };
             if (try self.pane.layoutActiveComposite(options)) {
                 self.base.hidePlaceholder();
             } else {
@@ -362,7 +378,6 @@ pub const SidebarPart = struct {
                 );
             }
         } else {
-            services.list_search.hideOverlay();
             self.base.hidePlaceholder();
         }
         const sash_css = @import("../../../../base/browser/ui/sash/sash_css.zig");
@@ -479,7 +494,7 @@ pub const SidebarPart = struct {
     /// Port of `SidebarPart.updateCompositeBar` (also called after the view
     /// containers register, like the upstream extension-registration listener).
     pub fn updateCompositeBar(self: *SidebarPart) !void {
-        _ = try self.pane.setCompositeBar(self.shouldShowCompositeBar(), self.getCompositeBarPosition());
+        if (try self.pane.setCompositeBar(self.shouldShowCompositeBar(), self.getCompositeBarPosition())) self.layoutSearchTitle();
     }
 
     /// Port of `SidebarPart.shouldShowCompositeBar`.

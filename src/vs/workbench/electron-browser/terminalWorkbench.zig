@@ -4486,6 +4486,7 @@ pub const TerminalWorkbench = struct {
         editor_contrib_css.light_bulb.registerTheme(self.ui_window.document(), editor_contrib_css.light_bulb.resolveTheme(if (palette) |colors| colors.interface() else null)) catch {};
         editor_contrib_css.message.registerTheme(self.ui_window.document(), editor_contrib_css.message.resolveTheme(if (palette) |colors| colors.interface() else null)) catch {};
         self.applyContextMenuTheme(palette);
+        self.sidebar_part.layoutSearchTitle();
         if (self.sidebar) |sidebar| sidebar.setThemeColors(palette);
         self.search_window.setThemeColors(palette);
         self.scm.setThemeColors(palette);

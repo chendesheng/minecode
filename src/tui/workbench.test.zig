@@ -22740,9 +22740,17 @@ test "Workbench: list-search and empty-view host overlays render through DOM" {
     const wb = window.workbench;
     if (!wb.geometry().sidebarShown()) try wb.commands.execute("workbench.action.toggleSidebarVisibility");
     try std.testing.expect(wb.geometry().sidebarShown());
-    wb.list_search_controller.list_search.active = true;
-    @memcpy(wb.list_search_controller.list_search.query[0..3], "abc");
-    wb.list_search_controller.list_search.query_len = 3;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, io, &tmp, "abc.txt", "hello");
+    defer allocator.free(path);
+    try wb.initSidebar(std.fs.path.dirname(path).?);
+    pumpSidebarForTests(wb);
+    wb.focusSidebar();
+    var slash = ui.KeyEvent{ .key = .{ .text = "/" } };
+    try std.testing.expect(dispatchWindowKey(wb, &slash));
+    var type_abc = ui.KeyEvent{ .key = .{ .text = "abc" } };
+    try std.testing.expect(dispatchWindowKey(wb, &type_abc));
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     try renderFrame(wb, &out.writer);
@@ -22756,7 +22764,11 @@ test "Workbench: list-search and empty-view host overlays render through DOM" {
     const cursor = terminal_workbench.cursorCell(wb) orelse return error.MissingSearchCursor;
     try std.testing.expectEqual(query_bounds.y.snap(), cursor.row);
     try std.testing.expectEqual(query_bounds.x.snap() + 3, cursor.col);
-    @memcpy(wb.list_search_controller.list_search.query[0..3], "abd");
+    var backspace = ui.KeyEvent{ .key = .backspace };
+    try std.testing.expect(dispatchWindowKey(wb, &backspace));
+    var type_d = ui.KeyEvent{ .key = .{ .text = "d" } };
+    try std.testing.expect(dispatchWindowKey(wb, &type_d));
+    try std.testing.expectEqualStrings("abd", search_segment.nextSibling().?.firstChild().?.textData());
     out.clearRetainingCapacity();
     try renderFrame(wb, &out.writer);
     try std.testing.expect(wb.list_search_controller.label.node.? == search_label);
@@ -22764,7 +22776,8 @@ test "Workbench: list-search and empty-view host overlays render through DOM" {
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "/abd") != null);
 
     // A registered composite without a body shows the sidebar placeholder.
-    wb.list_search_controller.list_search.active = false;
+    var escape = ui.KeyEvent{ .key = .escape };
+    try std.testing.expect(dispatchWindowKey(wb, &escape));
     const previous = wb.sidebar_part.pane.activeContainer().?;
     try wb.sidebar_part.pane.addPaneComposite(.{ .id = "phase6-placeholder", .name = "Empty" });
     try std.testing.expect(try wb.sidebar_part.openPaneComposite("phase6-placeholder"));
@@ -25256,14 +25269,19 @@ test "Workbench: interactive tree find input drives pattern, navigation and high
     const initial_count = tree.count();
 
     // The tree can open independently of a command or a window key event.
+    const listeners = tree.on_did_render_find.listenerCount();
     tree.openFind();
     try std.testing.expect(shell.treeFindInputActive(wb));
     try std.testing.expect(wb.context_keys.?.interface().getContextKeyValue("treeFindOpen").boolean);
+    try std.testing.expectEqual(listeners + 1, tree.on_did_render_find.listenerCount());
     wb.focusEditor();
     try std.testing.expect(!shell.treeFindInputActive(wb));
+    try std.testing.expectEqual(listeners, tree.on_did_render_find.listenerCount());
     wb.focusSidebar();
     try std.testing.expect(shell.treeFindInputActive(wb));
+    try std.testing.expectEqual(listeners + 1, tree.on_did_render_find.listenerCount());
     tree.closeFind();
+    try std.testing.expectEqual(listeners, tree.on_did_render_find.listenerCount());
     try std.testing.expect(!shell.treeFindInputActive(wb));
     try std.testing.expect(!wb.context_keys.?.interface().getContextKeyValue("treeFindOpen").boolean);
 
@@ -25293,6 +25311,8 @@ test "Workbench: interactive tree find input drives pattern, navigation and high
     try std.testing.expect(tree.isFindOpen());
     try std.testing.expectEqual(@as(usize, 2), tree.currentFindMatch());
     try std.testing.expectEqual(tree.widget.view.find_current.?, tree.focus_index.?);
+    const status = query.nextSibling().?.firstChild().?;
+    try std.testing.expectEqualStrings("  2/2", status.textData());
 
     try std.testing.expect(dispatchWindowKey(wb, &enter));
     try std.testing.expectEqual(@as(usize, 1), tree.currentFindMatch());
@@ -25308,6 +25328,7 @@ test "Workbench: interactive tree find input drives pattern, navigation and high
     try wb.commands.execute("list.toggleFindMode");
     try std.testing.expect(tree.find_mode == .filter);
     try std.testing.expect(tree.count() < initial_count);
+    try std.testing.expect(std.mem.endsWith(u8, status.textData(), " filter"));
     try std.testing.expectEqual(@as(usize, 0), tree.widget.view.find_matches.len);
     try std.testing.expect(shell.treeFindInputActive(wb));
     try wb.commands.execute("list.toggleFindMode");
@@ -25332,6 +25353,7 @@ test "Workbench: interactive tree find input drives pattern, navigation and high
     try wb.setWorkspaceFolders(&.{});
     try std.testing.expect(!shell.treeFindInputActive(wb));
     try std.testing.expect(wb.list_search_controller.tree_find.widget == null);
+    try std.testing.expect(wb.list_search_controller.find_render_listener == null);
 }
 
 test "Workbench: host blur hides context menu and cancels active drags via focus listener" {

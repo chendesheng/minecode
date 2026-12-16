@@ -270,6 +270,8 @@ pub const Controller = struct {
     tree_find: TreeFindInput = .{},
     find_input_listener: ?@import("../../../base/common/event.zig").SignalSubscription = null,
     label: dom_text.RetainedOverlayLabel = .{},
+    title_layout: ?TitleLayout = null,
+    find_render_listener: ?@import("../../../base/common/event.zig").SignalSubscription = null,
     ui_window: ?*ui.Window = null,
     cursor_provider: ?ui.Window.CursorRegistration = null,
 
@@ -288,10 +290,13 @@ pub const Controller = struct {
                 self.host.request_frame(self.host.context);
                 return;
             }
-            self.tree_find.stop();
-            self.label.hide();
+            self.stopTreeFind();
         } else if (!open) return;
-        if (open) _ = self.tree_find.start(widget.?);
+        if (open and self.tree_find.start(widget.?)) {
+            errdefer self.stopTreeFind();
+            self.find_render_listener = try widget.?.tree_find.?.on_did_render_find.listenSignal(self, renderTitle);
+        }
+        try self.renderTitle();
         self.host.update_context_keys(self.host.context);
         self.host.request_frame(self.host.context);
     }
@@ -336,25 +341,42 @@ pub const Controller = struct {
     pub fn deinit(self: *Controller) void {
         if (self.find_input_listener) |listener| listener.dispose();
         self.find_input_listener = null;
-        self.tree_find.stop();
+        self.stopTreeFind();
         self.attachWindow(null);
         self.label.deinit();
     }
 
-    pub fn hideOverlay(self: *Controller) void {
-        self.label.hide();
+    fn stopTreeFind(self: *Controller) void {
+        if (self.find_render_listener) |listener| listener.dispose();
+        self.find_render_listener = null;
+        self.tree_find.stop();
     }
 
-    /// Paints the active tree-find or `/` type-navigation input over the
-    /// container title row, or hides its retained label when inactive.
-    pub fn renderTitleOverlay(
-        self: *Controller,
+    pub const TitleLayout = struct {
         parent: *ui.Node,
         bounds: ui.Rect,
         title: ui.Rect,
         foreground: ui.Color,
         background: ui.Color,
-    ) !void {
+    };
+
+    pub fn layoutTitle(self: *Controller, placement: TitleLayout) void {
+        self.title_layout = placement;
+        self.renderTitle() catch {};
+    }
+
+    pub fn detachTitle(self: *Controller) void {
+        self.title_layout = null;
+        self.label.hide();
+    }
+
+    fn renderTitle(self: *Controller) !void {
+        const placement = self.title_layout orelse return;
+        const parent = placement.parent;
+        const bounds = placement.bounds;
+        const title = placement.title;
+        const foreground = placement.foreground;
+        const background = placement.background;
         if (title.floatH() == 0 or title.w.snap() == 0) {
             self.label.hide();
             return;
@@ -409,6 +431,7 @@ pub const Controller = struct {
 
     pub fn start(self: *Controller, widget: list_service.WorkbenchListWidget) bool {
         if (!self.list_search.start(widget, self.host.sidebar_shown(self.host.context))) return false;
+        self.renderTitle() catch {};
         self.host.update_context_keys(self.host.context);
         self.host.request_frame(self.host.context);
         return true;
@@ -507,9 +530,13 @@ pub const Controller = struct {
     pub fn handleListSearchKey(self: *Controller, event: *const ui.KeyEvent) bool {
         switch (self.list_search.handleKey(event)) {
             .unhandled => return false,
-            .updated => return true,
+            .updated => {
+                self.renderTitle() catch {};
+                self.host.request_frame(self.host.context);
+                return true;
+            },
             .closed => {
-                self.label.hide();
+                self.renderTitle() catch {};
                 self.host.update_context_keys(self.host.context);
                 self.host.request_frame(self.host.context);
                 return true;
@@ -519,7 +546,7 @@ pub const Controller = struct {
 
     pub fn stopListSearch(self: *Controller, restore: bool) void {
         if (!self.list_search.stop(restore)) return;
-        self.label.hide();
+        self.renderTitle() catch {};
         self.host.update_context_keys(self.host.context);
         self.host.request_frame(self.host.context);
     }
