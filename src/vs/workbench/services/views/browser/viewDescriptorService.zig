@@ -94,18 +94,18 @@ pub const ViewDescriptorService = struct {
         try self.on_did_change_view_containers.fire(.{ .removed = &removed });
     }
 
-    fn descriptorInContainer(model: *ViewContainerModel, descriptor: views.ViewDescriptor, owner: []const u8) views.ViewDescriptor {
+    fn addDescriptor(model: *ViewContainerModel, descriptor: views.ViewDescriptor, owner: []const u8) !void {
         var result = descriptor;
         // The terminal model retains templates for movable views so a move
         // between native containers can preserve its state without DOM reparenting.
         result.in_container = std.mem.eql(u8, model.container.id, owner);
-        return result;
+        if (result.in_container or descriptor.can_move) try model.addView(result);
     }
 
     fn onViewsRegistered(registration: views.ViewRegistration, self: *ViewDescriptorService) !void {
         var models = self.models.valueIterator();
         while (models.next()) |model| {
-            for (registration.views) |descriptor| try model.*.addView(descriptorInContainer(model.*, descriptor, registration.container_id));
+            for (registration.views) |descriptor| try addDescriptor(model.*, descriptor, registration.container_id);
         }
     }
 
@@ -116,7 +116,7 @@ pub const ViewDescriptorService = struct {
 
     fn populateModel(self: *ViewDescriptorService, model: *ViewContainerModel) !void {
         const registry = self.views_registry orelse return;
-        for (registry.entries.items) |entry| try model.addView(descriptorInContainer(model, entry.descriptor, entry.container_id));
+        for (registry.entries.items) |entry| try addDescriptor(model, entry.descriptor, entry.container_id);
     }
 
     /// Workspace storage loads view state on top of these default registrations.

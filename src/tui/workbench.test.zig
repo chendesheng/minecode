@@ -4053,6 +4053,16 @@ test "Workbench: panel title hosts the four upstream panel tabs" {
     try std.testing.expectEqual(Focus.panel, workbench.focus);
     try std.testing.expect(workbench.panel_part.hasCompositeFocus(DEBUG_CONTAINER_ID));
 
+    for ([_][]const u8{ PROBLEMS_CONTAINER_ID, OUTPUT_CONTAINER_ID, DEBUG_CONTAINER_ID, TERMINAL_CONTAINER_ID, "refactorPreview" }) |id| {
+        const descriptors = try workbench.views_registry.getViews(id, allocator);
+        defer allocator.free(descriptors);
+        try std.testing.expectEqual(1, descriptors.len);
+        const conditional = std.mem.eql(u8, id, "refactorPreview");
+        try std.testing.expectEqual(conditional, descriptors[0].when != null);
+        try std.testing.expectEqual(!conditional, descriptors[0].can_move);
+        try std.testing.expectEqual(!conditional, descriptors[0].can_toggle_visibility);
+    }
+
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     try renderFrame(workbench, &out.writer);

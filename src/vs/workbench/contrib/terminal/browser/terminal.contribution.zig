@@ -7,6 +7,10 @@ const terminal_icon = @import("../../../../platform/theme/common/iconPresentatio
 
 pub const container_id = "terminal";
 
+pub fn registerViews(registry: *views.ViewsRegistry) !void {
+    try registry.registerViews(&.{.{ .id = container_id, .name = "Terminal" }}, container_id);
+}
+
 pub fn registerViewContainer(registry: *views.ViewContainersRegistry) !void {
     _ = try registry.register(.{
         .id = container_id,

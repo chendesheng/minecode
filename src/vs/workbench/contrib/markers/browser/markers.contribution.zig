@@ -90,6 +90,10 @@ pub const properties = [_]@import("../../../../platform/configuration/common/con
     },
 };
 
+pub fn registerViews(registry: *views.ViewsRegistry) !void {
+    try registry.registerViews(&.{.{ .id = markers.Markers.MARKERS_VIEW_ID, .name = "Problems" }}, markers.Markers.MARKERS_CONTAINER_ID);
+}
+
 pub fn registerViewContainer(registry: *views.ViewContainersRegistry) !void {
     _ = try registry.register(.{
         .id = markers.Markers.MARKERS_CONTAINER_ID,

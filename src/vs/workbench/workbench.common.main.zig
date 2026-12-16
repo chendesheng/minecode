@@ -192,6 +192,11 @@ pub fn registerViews(registry: *@import("common/views.zig").ViewsRegistry) !void
     try @import("contrib/files/browser/explorerViewlet.zig").registerViews(registry);
     try @import("contrib/outline/browser/outline.contribution.zig").registerViews(registry);
     try @import("contrib/scm/browser/scm.contribution.zig").registerViews(registry);
+    try @import("contrib/markers/browser/markers.contribution.zig").registerViews(registry);
+    try @import("contrib/output/browser/output.contribution.zig").registerViews(registry);
+    try @import("contrib/debug/browser/debug.contribution.zig").registerViews(registry);
+    try @import("contrib/terminal/browser/terminal.contribution.zig").registerViews(registry);
+    try @import("contrib/bulkEdit/browser/preview/bulkEdit.contribution.zig").registerViews(registry);
     try @import("contrib/extensions/browser/extensions.contribution.zig").registerViews(registry);
     try @import("contrib/testing/browser/testing.contribution.zig").registerViews(registry);
 }

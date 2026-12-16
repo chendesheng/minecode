@@ -20,6 +20,10 @@ const weights = @import("../../../../../platform/keybinding/common/keybindingsRe
 const view_action = @import("../../../../browser/parts/views/viewPane.zig").viewAction;
 const BulkEditPane = @import("bulkEditPane.zig").BulkEditPane;
 
+pub fn registerViews(registry: *views.ViewsRegistry) !void {
+    try registry.registerViews(&.{.{ .id = BulkEditPane.ID, .name = "Refactor Preview", .when = &enabled, .can_toggle_visibility = false, .can_move = false }}, BulkEditPane.ID);
+}
+
 pub fn registerViewContainer(registry: *views.ViewContainersRegistry, icons: *icon_registry.IconRegistry) !void {
     // Upstream registers a feature-specific ID whose default is the lightbulb
     // codicon. Keeping the ID (instead of the raw codicon) is what lets a
@@ -33,6 +37,7 @@ pub fn registerViewContainer(registry: *views.ViewContainersRegistry, icons: *ic
     _ = try registry.register(.{
         .id = BulkEditPane.ID,
         .title = "Refactor Preview",
+        .storage_id = BulkEditPane.ID,
         .icon = terminal_icon.codicon(refactor_preview_view_icon, "≋"),
         .hide_if_empty = true,
         .order = 100,

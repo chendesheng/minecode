@@ -14,6 +14,10 @@ const OutputView = @import("outputView.zig").OutputViewPane;
 const std_uri = @import("../../../../base/common/stdUri.zig");
 const opener_mod = @import("../../../../platform/opener/common/opener.zig");
 
+pub fn registerViews(registry: *views.ViewsRegistry) !void {
+    try registry.registerViews(&.{.{ .id = output.OUTPUT_VIEW_ID, .name = "Output" }}, output.OUTPUT_VIEW_ID);
+}
+
 pub fn registerViewContainer(registry: *views.ViewContainersRegistry) !void {
     _ = try registry.register(.{ .id = output.OUTPUT_VIEW_ID, .title = "Output", .icon = terminal_icon.codicon(codicons.Codicon.output, "≡"), .hide_if_empty = true, .order = 1, .storage_id = output.OUTPUT_VIEW_ID }, .panel, .{ .do_not_register_open_command = true });
 }

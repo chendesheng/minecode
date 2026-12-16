@@ -19,6 +19,10 @@ const Repl = @import("repl.zig").Repl;
 /// Upstream `DEBUG_PANEL_ID` (`debug/common/debug.ts`).
 pub const DEBUG_PANEL_ID = "workbench.panel.repl";
 
+pub fn registerViews(registry: *views.ViewsRegistry) !void {
+    try registry.registerViews(&.{.{ .id = Repl.ID, .name = "Debug Console" }}, DEBUG_PANEL_ID);
+}
+
 pub fn registerViewContainer(registry: *views.ViewContainersRegistry) !void {
     _ = try registry.register(.{
         .id = DEBUG_PANEL_ID,
