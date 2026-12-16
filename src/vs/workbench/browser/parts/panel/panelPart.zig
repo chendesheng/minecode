@@ -104,6 +104,7 @@ pub const PanelPart = struct {
     title_nodes: std.array_list.Managed(TitleNode),
     title_action_nodes: std.array_list.Managed(TitleNode),
     menu_service: ?*menus.MenuService = null,
+    context_keys: ?*const @import("../../../../platform/contextkey/common/contextkey.zig").IContextKeyService = null,
     title_menu: ?*menus.Menu = null,
     view_title_menus: std.StringHashMapUnmanaged(*menus.Menu) = .empty,
     on_did_change: Emitter(void),
@@ -173,8 +174,8 @@ pub const PanelPart = struct {
         // AbstractPaneCompositePart.createTitleArea creates the global
         // toolbar. A composite contributes its own actions when opened.
         if (self.menu_service) |service| {
-            const context = service.context_service orelse return error.MissingContextKeyService;
-            try self.attachTitleMenu(service, context.interface().getContext());
+            const keys = self.context_keys orelse return error.MissingContextKeyService;
+            try self.attachTitleMenu(service, keys.getContext());
             if (self.pane.active_id) |id| try self.createViewTitleMenu(id);
         }
         return node.retain();
@@ -337,8 +338,8 @@ pub const PanelPart = struct {
         const body = self.pane.bodies.get(view_id) orelse return;
         const menu_id = body.title_menu_id orelse return;
         const service = self.menu_service orelse return;
-        const keys = service.context_service orelse return error.MissingContextKeyService;
-        const context = keys.interface().getContext();
+        const keys = self.context_keys orelse return error.MissingContextKeyService;
+        const context = keys.getContext();
         const menu = try service.createMenu(self.allocator, menu_id, context);
         errdefer {
             menu.deinit();
@@ -453,6 +454,7 @@ pub const PanelPart = struct {
         self.layout_service = services.layout_service;
         self.palette = services.palette;
         self.menu_service = services.menu_service;
+        self.context_keys = services.context_keys;
     }
 
     fn layoutContents(base: *Part) void {

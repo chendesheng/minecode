@@ -36,6 +36,7 @@ pub const MultiDiffView = struct {
 
 pub const Host = struct {
     menus: *menus.MenuService,
+    context_keys: *const contextkey.IContextKeyService,
     window: *@import("ui").Window,
 };
 
@@ -130,7 +131,7 @@ pub const EditorTitleControl = struct {
     }
 
     fn context(self: *EditorTitleControl) contextkey.IContext {
-        return .{ .context = self, .get_value = getValue };
+        return self.host.?.context_keys.getContext().overlay(self, getValue);
     }
 
     fn getValue(ptr: *anyopaque, key: []const u8) contextkey.ContextKeyValue {
@@ -172,8 +173,7 @@ pub const EditorTitleControl = struct {
         }
         if (multi_view) |view| if (view.get_context_key(view.context, key)) |value| return value;
         const host = self.host orelse return .undefined_value;
-        const parent = host.menus.context_service orelse return .undefined_value;
-        return parent.getValue(key);
+        return host.context_keys.getContextKeyValue(key);
     }
 
     pub fn primaryActions(self: *const EditorTitleControl) []const action_mod.IAction {

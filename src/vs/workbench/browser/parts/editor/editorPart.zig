@@ -103,7 +103,7 @@ pub fn EditorPart(comptime GroupView: type) type {
         pub fn attachPresentation(self: *Self, win: *ui.Window, services: anytype) !void {
             try self.base.bindPresentation(win, self, services, 40, beforePaint);
             self.watermark_shortcuts = services.shortcuts;
-            self.title_host = .{ .menus = services.menu_service, .window = win };
+            self.title_host = .{ .menus = services.menu_service, .context_keys = services.context_keys, .window = win };
             self.modal.registry = services.commands;
             self.tab_navigation = .{
                 .layout = services.layout_service.interface(),

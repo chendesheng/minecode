@@ -900,6 +900,7 @@ pub const TerminalWorkbench = struct {
         self.part.attachWindow(&self.window_events);
         self.part.attachUiWindow(surface, editorCursorHost(self));
         try self.part.attachPresentation(surface, .{
+            .context_keys = &self.core.context_keys,
             .menu_service = &self.menu_service,
             .code_editor_service = self.code_editor_api,
             .tab_focus = &self.tab_focus,
@@ -1570,7 +1571,6 @@ pub const TerminalWorkbench = struct {
                 }
             }.run,
         });
-        self.menu_service.useContextService(self.context_keys.?);
     }
 
     fn registerPartServices(self: *TerminalWorkbench) !void {
@@ -1852,6 +1852,7 @@ pub const TerminalWorkbench = struct {
         self.panel_part = PanelPart.init(self.allocator);
         errdefer self.panel_part.deinit();
         try self.panel_part.attachPresentation(self.ui_window, &self.activity_service, .{
+            .context_keys = &self.core.context_keys,
             .menu_service = &self.menu_service,
             .layout_service = self.layout,
             .palette = &self.theme_controller.theme_palette,

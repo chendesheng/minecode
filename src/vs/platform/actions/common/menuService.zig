@@ -4,7 +4,8 @@
 // Terminal adaptations and current scope:
 // - `MenuService` is bound to explicit `MenuRegistry`/`CommandRegistry`
 //   instances. `when`/`precondition`/`toggled` evaluation takes an `IContext`
-//   instead of an `IContextKeyService`.
+//   with the originating service's change event. Each live menu subscribes
+//   for its lifetime. The upstream listener is lazy and debounced.
 // - The terminal action exposes a borrowed shortcut label to the context
 //   menu and floating menu views. Only those views request a lookup.
 // - Actions own their backing structs in the returned `Menu` arena.
@@ -493,12 +494,7 @@ pub const MenuService = struct {
     command_registry: ?*commands.CommandRegistry,
     hide_state: MenuHideState,
     keybindings: ?CommandKeybindingLabels = null,
-    context_service: ?*contextkey.ContextKeyService = null,
     invoker: ?CommandInvoker = null,
-
-    pub fn useContextService(self: *MenuService, service: *contextkey.ContextKeyService) void {
-        self.context_service = service;
-    }
 
     pub fn initWithKeybindings(
         allocator: Allocator,
@@ -609,8 +605,7 @@ pub const MenuService = struct {
             .registry_listener = try self.registry.on_did_change.listen(menu, Menu.onRegistryChange),
         };
         errdefer self.registry.on_did_change.unlisten(menu.registry_listener);
-        const changes = context.on_did_change_context orelse if (self.context_service) |root| &root.onDidChangeContext else null;
-        if (changes) |event| menu.context_listener = try event.listenDisposable(menu, Menu.onContextChange);
+        if (context.on_did_change_context) |event| menu.context_listener = try event.listenDisposable(menu, Menu.onContextChange);
         return menu;
     }
 
@@ -1230,7 +1225,6 @@ test "menus refresh when context keys change" {
 
     var service = MenuService.init(allocator, &registry, null);
     defer service.deinit();
-    service.useContextService(&context_keys);
 
     var menu = try service.createMenu(allocator, menu_id, context_keys.interface().getContext());
     defer {
@@ -1267,18 +1261,8 @@ test "live menus unsubscribe from registry and context changes" {
     const menu_id = MenuId{ .id = "test.unsubscribe" };
     var service = MenuService.init(allocator, &registry, null);
     defer service.deinit();
-    service.useContextService(&context_keys);
 
-    const Context = struct {
-        fn context() contextkey.IContext {
-            return .{ .context = @ptrFromInt(1), .get_value = getValue };
-        }
-        fn getValue(_: *anyopaque, _: []const u8) contextkey.ContextKeyValue {
-            return .undefined_value;
-        }
-    };
-
-    var menu = try service.createMenu(allocator, menu_id, Context.context());
+    var menu = try service.createMenu(allocator, menu_id, context_keys.asContext());
     try std.testing.expectEqual(@as(usize, 1), registry.on_did_change.listenerCount());
     try std.testing.expectEqual(@as(usize, 1), context_keys.onDidChangeContext.listenerCount());
 
@@ -1856,7 +1840,6 @@ test "one-shot menus reevaluate enablement, toggled state and alternates" {
     defer context_keys.deinit();
     var service = MenuService.init(allocator, &registry, null);
     defer service.deinit();
-    service.useContextService(&context_keys);
     const menu_id = MenuId{ .id = "test.reevaluate" };
 
     try registry.appendMenuItem(menu_id, .{
