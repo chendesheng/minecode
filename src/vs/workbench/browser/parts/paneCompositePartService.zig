@@ -33,8 +33,8 @@ pub const PaneCompositePartService = struct {
         for (containers) |container| {
             if (container.lazy_mount) continue;
             if (part.location == .sidebar and container.hide_if_empty) {
-                // Contributed containers own their model when mounted. A
-                // merged built-in body uses the descriptor service's model.
+                // Hidden containers may acquire their first pane later.
+                // The descriptor model survives across those mounts.
                 const registry = descriptors.views_registry orelse continue;
                 for (registry.entries.items) |entry| {
                     if (std.mem.eql(u8, entry.container_id, container.id)) break;

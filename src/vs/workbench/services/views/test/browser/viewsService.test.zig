@@ -14,6 +14,31 @@ const TestWindow = @import("../../../../test/browser/workbenchTestServices.zig")
 
 pub fn Tests(comptime Window: type, comptime factory: @import("../../../../browser/parts/editor/editorPane.zig").EditorViewFactory) type {
     return struct {
+        test "ViewsService: contributions reuse the descriptor model across mounts" {
+            const window = try TestWindow(Window, factory).init(std.testing.allocator, std.testing.io, &.{}, 100, 24);
+            defer window.deinit();
+            const wb = window.workbench;
+            const testing = @import("../../../../contrib/testing/browser/testing.contribution.zig");
+            const descriptors = &wb.view_descriptor_service;
+            const service = &wb.window_views;
+            const contribution = wb.testing_contribution;
+            inline for (.{ contribution.view, contribution.results_view }, 0..) |view, index| {
+                const id = if (index == 0) testing.container_id else @TypeOf(view.*).container_id;
+                const descriptor = descriptors.getViewContainerById(id).?;
+                const model = try descriptors.getOrRegisterViewContainerModel(descriptor);
+                const pane = view.pane();
+                descriptors.setViewAvailable(pane.id, true);
+                defer descriptors.setViewAvailable(pane.id, false);
+                for (0..2) |_| {
+                    try service.mountContributedPane(id, pane);
+                    try std.testing.expect(service.getViewPaneContainer(id).?.model == model);
+                    service.unmountContributedPane(id, pane.id);
+                    try std.testing.expect(service.getViewPaneContainer(id) == null);
+                    try std.testing.expect(descriptors.getViewContainerByViewId(pane.id) == model);
+                }
+            }
+        }
+
         test "ViewsService: focusedView follows the mounted panel view and ignores unrelated blur" {
             const window = try TestWindow(Window, factory).init(std.testing.allocator, std.testing.io, &.{}, 100, 24);
             defer window.deinit();

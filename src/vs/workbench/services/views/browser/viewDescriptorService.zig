@@ -91,6 +91,16 @@ pub const ViewDescriptorService = struct {
     }
 
     fn onContainerDeregistered(registration: views.ContainerRegistration, self: *ViewDescriptorService) !void {
+        if (self.models.get(registration.container.id)) |model| {
+            for (self.owned_models.items, 0..) |owned, i| {
+                if (owned != model) continue;
+                _ = self.owned_models.swapRemove(i);
+                self.unregisterViewContainerModel(model);
+                model.deinit();
+                self.allocator.destroy(model);
+                break;
+            }
+        }
         const removed = [_]*const ViewContainer{registration.container};
         try self.on_did_change_view_containers.fire(.{ .removed = &removed });
     }
@@ -139,8 +149,8 @@ pub const ViewDescriptorService = struct {
         while (models.next()) |model| model.*.setAvailable(id, available);
     }
 
-    /// Single-view composites have no separate ViewPaneContainer to own
-    /// their models. Keep these with the descriptor service for the window.
+    /// A container may be queried before any pane is mounted. Keep the
+    /// same model until the descriptor is deregistered or the window closes.
     pub fn getOrRegisterViewContainerModel(self: *ViewDescriptorService, container: *const ViewContainer) !*ViewContainerModel {
         if (self.models.get(container.id)) |model| return model;
         try self.owned_models.ensureUnusedCapacity(self.allocator, 1);
