@@ -1,5 +1,8 @@
 // Port of vscode/extensions/git/src/main.ts. The compiled extension uses
 // window services directly, without a second extension-host SCM provider.
+// The compiled extension allocates its model, commands and filesystem at a
+// stable address before action registration. Activation enables discovery
+// and registers the provider after workspace restoration.
 const std = @import("std");
 const api = @import("../../../vs/workbench/api/common/extensionApi.zig");
 const workspace = @import("../../../vs/workbench/services/workspaces/common/workspaceContextService.zig");
@@ -9,6 +12,8 @@ const dialogs = @import("../../../vs/platform/dialogs/common/dialogs.zig");
 const files = @import("../../../vs/platform/files/common/files.zig");
 const editor = @import("../../../vs/workbench/services/editor/common/editorService.zig");
 const config = @import("../../../vs/platform/configuration/common/configuration.zig");
+const CommandContribution = @import("commands.zig").CommandContribution;
+const SCMContribution = @import("../../../vs/workbench/contrib/scm/browser/scm.contribution.zig").SCMContribution;
 const Model = @import("model.zig").Model;
 const Request = @import("model.zig").RepositoryOpenRequest;
 const repository = @import("repository.zig");
@@ -18,44 +23,32 @@ const FileSystem = @import("fileSystemProvider.zig").GitFileSystemProvider;
 const GitBaseExtension = @import("../../git-base/src/extension.zig").GitBaseExtension;
 const BuiltinHost = @import("../../../vs/workbench/api/browser/builtinExtensionHost.zig").BuiltinExtensionHost;
 pub const Registration = struct {
-    model: *Model,
-    commands: *@import("commands.zig").CommandContribution,
-    provider: *FileSystem,
     trust: trust.WorkspaceTrustManagementService,
-    scm: *@import("../../../vs/workbench/contrib/scm/browser/scm.contribution.zig").SCMContribution,
     features: ?*@import("../../../vs/editor/common/services/languageFeaturesService.zig").LanguageFeaturesService,
     resolver: *@import("../../../vs/workbench/services/textmodelResolver/common/textModelResolverService.zig").TextModelResolverService,
     io: std.Io,
     window: *@import("../../../vs/base/common/windowDispatch.zig").Queue,
     helpers: ?@import("ipc/ipcServer.zig").Host,
-    on_disabled: *const fn (?*anyopaque, []const u8) void,
-    on_disabled_context: *anyopaque,
 };
 
 /// Compiled-in equivalent of activating git-base before vscode.git.
 /// The extension host owns deactivation and provider disposables.
 pub fn register(accessor: @import("../../../vs/platform/instantiation/common/instantiation.zig").ServicesAccessor, extension: *GitExtension, host: *BuiltinHost, services: Registration) !void {
-    extension.* = .{
-        .model = services.model,
-        .commands = services.commands,
-        .provider = services.provider,
-        .trust = services.trust,
-        .scm = services.scm,
-        .workspace = try accessor.get(workspace.workspace_context_service_id),
-        .trust_requests = (try accessor.get(@import("../../../vs/platform/workspace/common/workspaceTrust.zig").workspace_trust_request_service_id)).*,
-        .editors = (try accessor.get(editor.editor_service_id)).*,
-        .file_service = (try accessor.get(files.file_service_id)).*,
-        .open_documents = .forResolver(services.resolver),
-        .options = .{
-            .io = services.io,
-            .window = services.window,
-            .host_service = (try accessor.get(@import("../../../vs/workbench/services/host/browser/host.zig").host_service_id)).*,
-            .context_keys = (try accessor.get(@import("../../../vs/platform/contextkey/common/contextkey.zig").context_key_service_id)).*,
-            .host = .{ .context = extension, .helpers = services.helpers },
-            .notifications = (try accessor.get(@import("../../../vs/platform/notification/common/notification.zig").notification_service_id)).*,
-            .on_disabled = services.on_disabled,
-            .on_disabled_context = services.on_disabled_context,
-        },
+    extension.trust = services.trust;
+    extension.workspace = try accessor.get(workspace.workspace_context_service_id);
+    extension.trust_requests = (try accessor.get(@import("../../../vs/platform/workspace/common/workspaceTrust.zig").workspace_trust_request_service_id)).*;
+    extension.editors = (try accessor.get(editor.editor_service_id)).*;
+    extension.file_service = (try accessor.get(files.file_service_id)).*;
+    extension.open_documents = .forResolver(services.resolver);
+    extension.options = .{
+        .io = services.io,
+        .window = services.window,
+        .host_service = (try accessor.get(@import("../../../vs/workbench/services/host/browser/host.zig").host_service_id)).*,
+        .context_keys = (try accessor.get(@import("../../../vs/platform/contextkey/common/contextkey.zig").context_key_service_id)).*,
+        .host = .{ .context = extension, .helpers = services.helpers },
+        .notifications = (try accessor.get(@import("../../../vs/platform/notification/common/notification.zig").notification_service_id)).*,
+        .on_disabled = GitExtension.onDisabled,
+        .on_disabled_context = extension,
     };
     if (services.features) |features| {
         extension.base = .{ .features = features };
@@ -67,19 +60,46 @@ pub fn register(accessor: @import("../../../vs/platform/instantiation/common/ins
 
 pub const GitExtension = struct {
     base: ?GitBaseExtension = null,
-    model: *Model,
-    commands: *@import("commands.zig").CommandContribution,
-    provider: *FileSystem,
-    workspace: *workspace.WorkspaceContextService,
-    trust: trust.WorkspaceTrustManagementService,
-    trust_requests: @import("../../../vs/platform/workspace/common/workspaceTrust.zig").IWorkspaceTrustRequestService,
-    editors: editor.IEditorService,
-    file_service: files.IFileService,
-    open_documents: FileSystem.OpenDocuments,
-    options: Model.OpenOptions,
-    scm: *@import("../../../vs/workbench/contrib/scm/browser/scm.contribution.zig").SCMContribution,
+    model: Model,
+    commands: CommandContribution,
+    provider: FileSystem,
+    scm: *SCMContribution,
+    // Supplied by the extension host at registration.
+    workspace: *workspace.WorkspaceContextService = undefined,
+    trust: trust.WorkspaceTrustManagementService = undefined,
+    trust_requests: @import("../../../vs/platform/workspace/common/workspaceTrust.zig").IWorkspaceTrustRequestService = undefined,
+    editors: editor.IEditorService = undefined,
+    file_service: files.IFileService = undefined,
+    open_documents: FileSystem.OpenDocuments = undefined,
+    options: Model.OpenOptions = undefined,
     prompts: std.StringHashMapUnmanaged(*Prompt) = .empty,
     enabled: bool = false,
+
+    /// Command registrations and the Git API borrow the model before the
+    /// extension is enabled. Keep these objects stable when git.enabled flips.
+    pub fn init(self: *GitExtension, allocator: std.mem.Allocator, scm: *SCMContribution, services: CommandContribution.Services) void {
+        self.* = .{
+            .model = Model.init(allocator),
+            .commands = CommandContribution.init(allocator, &self.model, services),
+            .provider = FileSystem.init(allocator, &self.model, services.snapshot_io),
+            .scm = scm,
+        };
+    }
+
+    pub fn deinit(self: *GitExtension) void {
+        self.commands.deinit();
+        self.provider.detachRepository();
+        self.model.deinit();
+        self.provider.deinit();
+    }
+
+    fn onDisabled(context: ?*anyopaque, reason: []const u8) void {
+        const self: *GitExtension = @ptrCast(@alignCast(context orelse return));
+        const host = self.commands.host;
+        var buffer: [256]u8 = undefined;
+        const text = std.fmt.bufPrint(&buffer, "Source Control disabled: {s}", .{reason}) catch return;
+        host.report_status(host.context, text);
+    }
 
     pub fn interface(self: *GitExtension) api.IBuiltinExtension {
         return .{ .context = self, .id = "vscode.git", .display_name = "Git", .version = "10.0.0", .activate_fn = activate, .deactivate_fn = deactivate };

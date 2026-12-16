@@ -311,7 +311,9 @@ pub const CommandContribution = struct {
     publish_arena: std.heap.ArenaAllocator,
     publish_root: ?[]const u8 = null,
     picking_fetch: bool = false,
-    host: struct {
+    host: Host,
+
+    pub const Host = struct {
         context: *anyopaque,
         focus_editor: *const fn (*anyopaque) void,
         refresh_resources: *const fn (*anyopaque) void,
@@ -327,7 +329,32 @@ pub const CommandContribution = struct {
         commit_input: *const fn (*anyopaque) void,
         selected_resource: *const fn (*anyopaque) ?*scm.ISCMResource,
         open_active_diff: *const fn (*anyopaque) anyerror!void,
-    },
+    };
+
+    pub const Services = struct {
+        io: std.Io,
+        snapshot_io: std.Io,
+        quick_input: *QuickInputService,
+        configuration: *const IConfigurationService,
+        editors: *const IEditorService,
+        dialogs: *const dialogs.IDialogService,
+        host: Host,
+    };
+
+    pub fn init(allocator: Allocator, model: *Model, services: Services) CommandContribution {
+        return .{
+            .allocator = allocator,
+            .model = model,
+            .io = services.io,
+            .snapshot_io = services.snapshot_io,
+            .quick_input = services.quick_input,
+            .configuration = services.configuration,
+            .editors = services.editors,
+            .dialogs = services.dialogs,
+            .publish_arena = std.heap.ArenaAllocator.init(allocator),
+            .host = services.host,
+        };
+    }
 
     pub fn commands(self: *CommandContribution) !Commands {
         return self.commandsFor(self.model.repository orelse return error.NoRepository);

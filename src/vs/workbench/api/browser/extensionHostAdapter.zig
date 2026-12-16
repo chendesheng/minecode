@@ -5230,8 +5230,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(result.done and result.success);
             try std.testing.expectEqual(@as(usize, 1), host.services.scm_service.repositoryCount());
             try std.testing.expectEqual(0, host.scm_actor.?.providers.count());
-            try std.testing.expectEqual(1, wb.git_model.repositories().len);
-            const native = wb.git_model.repositories()[0].interface();
+            try std.testing.expectEqual(1, wb.git_extension.model.repositories().len);
+            const native = wb.git_extension.model.repositories()[0].interface();
             try std.testing.expect(host.services.scm_service.getRepository(native.id).?.provider == native);
         }
 

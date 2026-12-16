@@ -942,7 +942,7 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
             .environ = init.minimal.environ,
             .map = init.environ_map,
             .editors = workbench.editor_api,
-            .input = workbench.git_commands.quick_input,
+            .input = workbench.git_extension.commands.quick_input,
         });
     }
     if (profile.user_data_dir) |user_data| workbench.setSidebarViewStorage(user_data) catch {};

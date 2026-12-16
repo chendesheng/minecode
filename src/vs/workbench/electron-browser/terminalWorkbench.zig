@@ -214,7 +214,6 @@ const terminal_window_controller = @import("../contrib/terminal/browser/terminal
 const task_terminal_host = @import("../contrib/tasks/browser/taskTerminalHost.zig");
 const inlay_hints_menu = @import("../../editor/contrib/inlayHints/browser/inlayHintsMenu.zig");
 const focus_hints_controller = @import("../contrib/hints/browser/focusHintsController.zig");
-const git_model_mod = @import("../../../extensions/git/src/model.zig");
 const git_mod = @import("../../../extensions/git/src/git.zig");
 const scm_contribution = @import("../contrib/scm/browser/scm.contribution.zig");
 const SCMContribution = scm_contribution.SCMContribution;
@@ -515,13 +514,10 @@ pub const TerminalWorkbench = struct {
     list_scroll_subscription: ?@import("../../base/common/event.zig").SignalSubscription = null,
     is_pasting: bool = false,
     suppress_global_command: bool = false,
-    git_model: git_model_mod.Model,
     trust_requests: @import("../services/workspaces/common/workspaceTrust.zig").WorkspaceTrustRequestService,
     trust_request_api: @import("../../platform/workspace/common/workspaceTrust.zig").IWorkspaceTrustRequestService,
     git_extension: @import("../../../extensions/git/src/main.zig").GitExtension = undefined,
-    git_file_provider: @import("../../../extensions/git/src/fileSystemProvider.zig").GitFileSystemProvider,
     github_publish: @import("../../../extensions/github/src/commands.zig").PublishCommand,
-    git_commands: @import("../../../extensions/git/src/commands.zig").CommandContribution,
     scm: SCMContribution,
     quick_diff: @import("../contrib/scm/browser/quickDiff.contribution.zig").Registration,
     /// The modal save confirmation, if one is open.
@@ -617,7 +613,6 @@ pub const TerminalWorkbench = struct {
         self.list_selection_subscription = null;
         self.list_scroll_subscription = null;
         self.suppress_global_command = false;
-        self.git_model = git_model_mod.Model.init(allocator);
         self.scm = SCMContribution.init(allocator);
         self.shutdown_tracker = null;
         self.images = ui.image.Runtime.init(allocator);
@@ -673,8 +668,6 @@ pub const TerminalWorkbench = struct {
         self.bulk_edit_service = .{ .allocator = allocator, .window = &self.window_events, .resolver_service = self.text_model_api, .working_copy_service = &self.working_copy_service, .undo_redo_service = &self.text_model_resolver.undo_store.?.service, .file_services = .{ .files = self.file_service_api, .working_copies = self.working_copy_file_api, .undo_redo = &self.text_model_resolver.undo_store.?.service } };
         self.bulk_edit_api = self.bulk_edit_service.interface();
         self.model_service_api = self.text_model_resolver.modelService();
-        self.git_file_provider = .init(allocator, &self.git_model, self.worker_io);
-        errdefer self.git_file_provider.deinit();
         self.user_keybindings = try user_keybindings_mod.UserKeybindingsLoader.create(allocator, io, self.async_io, &self.window_events);
         errdefer self.user_keybindings.destroy();
         _ = try self.user_keybindings.on_did_change.listen(self, onUserKeybindingsChanged);
@@ -1083,16 +1076,13 @@ pub const TerminalWorkbench = struct {
         errdefer self.text_model_resolver.bindWorkingCopyService(null) catch {};
         try self.initTaskService();
         try self.text_model_resolver.bindWorkingCopyService(&self.working_copy_service);
-        self.git_commands = .{
-            .allocator = allocator,
-            .model = &self.git_model,
+        self.git_extension.init(allocator, &self.scm, .{
             .io = self.io,
             .snapshot_io = self.worker_io,
             .quick_input = self.quick_access.inputService(),
             .configuration = &self.configuration_api,
             .editors = &self.editor_api,
             .dialogs = &self.dialog_api,
-            .publish_arena = std.heap.ArenaAllocator.init(allocator),
             .host = .{
                 .context = self,
                 .focus_editor = scmFocusEditor,
@@ -1164,7 +1154,8 @@ pub const TerminalWorkbench = struct {
                     }
                 }.open,
             },
-        };
+        });
+        errdefer self.git_extension.deinit();
         self.editor_opening = .{
             .copy_support = &self.copy_support,
             .configuration = &self.configuration_api,
@@ -1746,7 +1737,7 @@ pub const TerminalWorkbench = struct {
         _ = try self.services.set(@import("../contrib/multiDiffEditor/browser/multiDiffSourceResolverService.zig").multi_diff_source_resolver_service_id, &self.multi_diff_sources_api);
         self.diff_commands = .{
             .editor_service = &self.editors,
-            .snapshot_provider = .{ .context = &self.git_commands, .refresh = @import("../../../extensions/git/src/commands.zig").CommandContribution.refreshSnapshot },
+            .snapshot_provider = .{ .context = &self.git_extension.commands, .refresh = @import("../../../extensions/git/src/commands.zig").CommandContribution.refreshSnapshot },
         };
         self.diff_commands_api = self.diff_commands.interface();
         _ = try self.services.set(@import("../browser/parts/editor/diffEditorCommandsService.zig").diff_editor_commands_service_id, &self.diff_commands_api);
@@ -1807,7 +1798,7 @@ pub const TerminalWorkbench = struct {
         self.github_publish = .{
             .allocator = self.allocator,
             .io = self.io,
-            .repository = &self.git_model.repository,
+            .repository = &self.git_extension.model.repository,
             .workspace = &self.workspace,
             .terminal = &self.terminal_controller.action_services,
             .status_context = self,
@@ -2217,7 +2208,7 @@ pub const TerminalWorkbench = struct {
             .testing_service = &self.testing_service,
             .debug_service = &self.debug_service,
             .scm_service = self.scm.service_api.?.*,
-            .git_model = &self.git_model,
+            .git_model = &self.git_extension.model,
             .scm_view_service = self.scm.view_service_api.?.*,
             .language_status = self.language_status_api,
             .text_files = &self.text_file_service,
@@ -2298,13 +2289,13 @@ pub const TerminalWorkbench = struct {
             .github_publish = self.github_publish.descriptor(),
             .scm_set_active_provider = scm_contribution.setActiveProviderAction(&self.scm),
             .simple_browser = &self.simple_browser.actions(),
-            .git_stash = &self.git_commands.stashActions(),
-            .git_refresh = &self.git_commands.refreshActions(),
-            .git_checkout = &self.git_commands.checkoutActions(),
-            .git_cancel_operation = self.git_commands.cancelOperationAction(),
-            .git_remote = &self.git_commands.remoteActions(),
-            .git_open = &self.git_commands.openActions(),
-            .git_diff = &(self.git_commands.diffActions() ++ self.git_commands.multiDiffActions()),
+            .git_stash = &self.git_extension.commands.stashActions(),
+            .git_refresh = &self.git_extension.commands.refreshActions(),
+            .git_checkout = &self.git_extension.commands.checkoutActions(),
+            .git_cancel_operation = self.git_extension.commands.cancelOperationAction(),
+            .git_remote = &self.git_extension.commands.remoteActions(),
+            .git_open = &self.git_extension.commands.openActions(),
+            .git_diff = &(self.git_extension.commands.diffActions() ++ self.git_extension.commands.multiDiffActions()),
             .markdown = &self.markdown_previews.actionDescriptors(),
             .themes = &theme_actions,
         });
@@ -2505,9 +2496,10 @@ pub const TerminalWorkbench = struct {
             status.deinit();
             self.editor_status = null;
         }
-        self.git_commands.deinit();
-        self.deinitGit();
-        self.git_file_provider.deinit();
+        // View bindings borrow repository objects, including those created
+        // outside built-in extension activation.
+        self.scm.detachProvider();
+        self.git_extension.deinit();
         self.search_window.destroy();
         if (self.sidebar) |sidebar| sidebar.deinit();
         self.sidebar = null;
@@ -2733,7 +2725,7 @@ pub const TerminalWorkbench = struct {
             self.terminal_controller.clearConfiguration();
             self.markdown_previews.detachConfiguration();
             if (self.search_window.view) |view| view.detachConfiguration();
-            self.git_model.detachConfiguration();
+            self.git_extension.model.detachConfiguration();
             self.scm.detachConfiguration();
             if (self.theme_controller.theme_service) |service| service.detachConfiguration();
             if (self.core.notification_controller) |controller| try controller.attachConfiguration(null);
@@ -2792,7 +2784,7 @@ pub const TerminalWorkbench = struct {
             self.terminal_controller.clearConfiguration();
             self.markdown_previews.detachConfiguration();
             if (self.search_window.view) |view| view.detachConfiguration();
-            self.git_model.detachConfiguration();
+            self.git_extension.model.detachConfiguration();
             self.scm.detachConfiguration();
             if (self.theme_controller.theme_service) |service| service.detachConfiguration();
             if (self.core.notification_controller) |controller| try controller.attachConfiguration(null);
@@ -2863,7 +2855,7 @@ pub const TerminalWorkbench = struct {
         try self.configuration_binding.bind(self.configuration);
         const themes = try self.ensureThemeService();
         try themes.setConfiguration(self.configuration.?);
-        try self.git_model.setConfiguration(self.configuration);
+        try self.git_extension.model.setConfiguration(self.configuration);
         try self.scm.setConfiguration(self.configuration);
         try self.markdown_previews.attachConfiguration(self.configuration.?);
         if (self.search_window.view) |view| try view.attachConfiguration(self.configuration.?);
@@ -3864,7 +3856,7 @@ pub const TerminalWorkbench = struct {
     // --- begin git / source control
 
     fn onActiveScmRepositoryChanged(active: ?@import("../contrib/scm/common/scm.zig").ActiveRepository, self: *TerminalWorkbench) !void {
-        self.git_model.setActiveRepository(if (active) |entry| entry.repository.id else null);
+        self.git_extension.model.setActiveRepository(if (active) |entry| entry.repository.id else null);
     }
 
     pub fn activateGit(self: *TerminalWorkbench) !void {
@@ -3874,29 +3866,13 @@ pub const TerminalWorkbench = struct {
     pub fn activateGitWithHelpers(self: *TerminalWorkbench, helpers: ?@import("../../../extensions/git/src/ipc/ipcServer.zig").Host) !void {
         const git = @import("../../../extensions/git/src/main.zig");
         try self.instantiation.invokeFunction(git.register, .{ &self.git_extension, self.builtin_host, git.Registration{
-            .model = &self.git_model,
-            .commands = &self.git_commands,
-            .provider = &self.git_file_provider,
             .trust = self.trust_requests.management,
-            .scm = &self.scm,
             .features = self.language_features,
             .resolver = &self.text_model_resolver,
             .io = self.io,
             .window = &self.window_events,
             .helpers = helpers,
-            .on_disabled = gitDisabled,
-            .on_disabled_context = self,
         } });
-    }
-
-    pub fn registerGitFileSystem(self: *TerminalWorkbench) !void {
-        try self.git_file_provider.register(self.file_service_api, .forResolver(&self.text_model_resolver));
-    }
-
-    fn deinitGit(self: *TerminalWorkbench) void {
-        self.git_file_provider.detachRepository();
-        self.scm.detachProvider();
-        self.git_model.deinit();
     }
 
     /// The workbench mounts the SCM views independently of provider availability.
@@ -3965,7 +3941,7 @@ pub const TerminalWorkbench = struct {
     /// (including unsaved edits) when the file is open, otherwise the file on
     /// disk. `empty` produces the untracked/deleted side.
     pub fn openDiff(self: *TerminalWorkbench, path: []const u8, left_ref: DiffRef, right_ref: DiffRef) !void {
-        try self.git_commands.openDiff(path, left_ref, right_ref);
+        try self.git_extension.commands.openDiff(path, left_ref, right_ref);
     }
 
     pub fn openFileDiff(self: *TerminalWorkbench, original_path: []const u8, modified_path: []const u8) !void {
@@ -3982,23 +3958,17 @@ pub const TerminalWorkbench = struct {
         try self.editor_opening.requestOpenSnapshotDiff(if (self.configuration) |config| config.interface() else null, path, source, left_label, right_label);
     }
 
-    fn gitDisabled(context: ?*anyopaque, reason: []const u8) void {
-        const raw_context = context orelse return;
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(raw_context));
-        self.setStatusHint("Source Control disabled: {s}", .{reason});
-    }
-
     fn scmViewOpen(context: *anyopaque, resource: *scm_common.ISCMResource) !void {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         if (resource.execute_command_fn != null and std.mem.eql(u8, resource.resource_group.provider.provider_id, "git")) {
-            return self.git_commands.runResourceAction(.open_change, resource);
+            return self.git_extension.commands.runResourceAction(.open_change, resource);
         }
         try resource.open(false);
     }
 
     fn scmViewResourceAction(context: *anyopaque, action: scm_view_mod.ResourceAction, resource: *scm_common.ISCMResource) anyerror!void {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        self.git_commands.runResourceAction(action, resource);
+        self.git_extension.commands.runResourceAction(action, resource);
     }
 
     fn scmRefresh(context: *anyopaque) void {
@@ -4013,7 +3983,7 @@ pub const TerminalWorkbench = struct {
 
     fn scmViewCommit(context: *anyopaque, message: []const u8, action: scm_view_mod.CommitAction) anyerror!void {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        try self.git_commands.commitMessage(message, action);
+        try self.git_extension.commands.commitMessage(message, action);
     }
 
     fn scmViewStatus(context: *anyopaque, message: []const u8) void {
@@ -4023,19 +3993,19 @@ pub const TerminalWorkbench = struct {
 
     fn scmBranchAction(context: *anyopaque, action: scm_view_mod.BranchAction) void {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        self.git_commands.runBranchAction(action);
+        self.git_extension.commands.runBranchAction(action);
     }
 
     fn historyOpenChange(context: *anyopaque, item: *const scm_common_history.ISCMHistoryItem, change: *const scm_common_history.ISCMHistoryItemChange) !void {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         const revision = if (self.scm.history) |view| view.itemRevision(item.*) else item.id;
-        try (try self.git_commands.commands()).openHistoryChange(item, change, revision);
+        try (try self.git_extension.commands.commands()).openHistoryChange(item, change, revision);
     }
 
     fn historyOpenChanges(context: *anyopaque, item: *const scm_common_history.ISCMHistoryItem, changes: []const scm_common_history.ISCMHistoryItemChange) !void {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         const revision = if (self.scm.history) |view| view.itemRevision(item.*) else item.id;
-        try self.git_commands.openHistoryChanges(item, changes, revision);
+        try self.git_extension.commands.openHistoryChanges(item, changes, revision);
     }
 
     const ShowTabs = layout_service_mod.EditorTabsMode;

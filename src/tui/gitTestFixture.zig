@@ -12,7 +12,7 @@ pub fn init(wb: *TerminalWorkbench) !void {
     const views = wb.scm.view_service orelse return;
     const time = @import("../vs/base/common/timeCompat.zig");
     const deadline = time.milliTimestamp(wb.io) + 5000;
-    while (wb.git_model.workspace_scans.items.len != 0 or wb.git_model.pending_repository_openings.items.len != 0 or views.visibility_task.at != null) {
+    while (wb.git_extension.model.workspace_scans.items.len != 0 or wb.git_extension.model.pending_repository_openings.items.len != 0 or views.visibility_task.at != null) {
         const now = time.milliTimestamp(wb.io);
         if (now >= deadline) return error.TestExpectedRepositoryRegistration;
         _ = try wb.window_events.dispatchChecked(now);
@@ -26,8 +26,8 @@ pub fn initAsync(wb: *TerminalWorkbench) !void {
 }
 
 pub fn enableUriDiscovery(wb: *TerminalWorkbench) !void {
-    try wb.registerGitFileSystem();
-    wb.git_file_provider.setRepositoryDiscovery(.{ .context = wb, .open = discoverGitResourceRepository, .capture = captureGitResourceRepository, .publish = publishGitResourceRepository });
+    try wb.git_extension.provider.register(wb.file_service_api, .forResolver(&wb.text_model_resolver));
+    wb.git_extension.provider.setRepositoryDiscovery(.{ .context = wb, .open = discoverGitResourceRepository, .capture = captureGitResourceRepository, .publish = publishGitResourceRepository });
 }
 
 fn discoverGitResourceRepository(context: *anyopaque, path: []const u8) !void {
@@ -42,17 +42,17 @@ fn discoverGitResourceRepository(context: *anyopaque, path: []const u8) !void {
 fn captureGitResourceRepository(context: *anyopaque, path: []const u8) !?*@import("../extensions/git/src/model.zig").RepositoryOpenRequest {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     if (self.workspaceFolderPath() != null) return null;
-    return self.git_model.captureRepositoryOpen(path, gitOpenOptions(self));
+    return self.git_extension.model.captureRepositoryOpen(path, gitOpenOptions(self));
 }
 
 fn publishGitResourceRepository(context: *anyopaque, request: *@import("../extensions/git/src/model.zig").RepositoryOpenRequest) !void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    if (try self.git_model.publishRepositoryOpen(request, gitOpenOptions(self))) |provider| try registerOpenedGitRepository(self, provider);
+    if (try self.git_extension.model.publishRepositoryOpen(request, gitOpenOptions(self))) |provider| try registerOpenedGitRepository(self, provider);
 }
 
 fn scanGitRepository(context: *anyopaque, root: []const u8) !void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    try self.git_model.requestRepositoryOpen(root, gitOpenOptions(self), .{ .context = self, .publish = publishGitResourceRepository });
+    try self.git_extension.model.requestRepositoryOpen(root, gitOpenOptions(self), .{ .context = self, .publish = publishGitResourceRepository });
 }
 
 fn gitOpenOptions(self: *TerminalWorkbench) @import("../extensions/git/src/model.zig").Model.OpenOptions {
@@ -71,7 +71,7 @@ fn gitOpenOptions(self: *TerminalWorkbench) @import("../extensions/git/src/model
 }
 
 fn openGitRepository(self: *TerminalWorkbench, root: []const u8) !void {
-    const provider = (try self.git_model.openRepository(root, gitOpenOptions(self))) orelse return;
+    const provider = (try self.git_extension.model.openRepository(root, gitOpenOptions(self))) orelse return;
     try registerOpenedGitRepository(self, provider);
 }
 
@@ -81,10 +81,10 @@ fn registerOpenedGitRepository(self: *TerminalWorkbench, provider: *repository_m
     const first = self.scm.changes == null;
     errdefer {
         if (first) self.scm.detachProvider();
-        self.git_file_provider.detachSingleRepository(provider);
-        self.git_model.closeRepository(provider);
+        self.git_extension.provider.detachSingleRepository(provider);
+        self.git_extension.model.closeRepository(provider);
     }
-    try self.git_file_provider.attachRepository(provider, &self.window_events, self.host_api);
+    try self.git_extension.provider.attachRepository(provider, &self.window_events, self.host_api);
     if (first) try self.initSCM();
     provider.base.refresh_fn = refresh;
     const quick = provider.quickDiffProviders();
@@ -107,5 +107,5 @@ fn gitDisabled(context: ?*anyopaque, reason: []const u8) void {
 
 fn providerOpenChange(context: *anyopaque, provider: *repository_mod.Repository, resource: *repository_mod.GitScmResource) anyerror!void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    return self.git_commands.commandsFor(provider).openChange(resource);
+    return self.git_extension.commands.commandsFor(provider).openChange(resource);
 }
