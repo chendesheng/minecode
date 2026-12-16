@@ -62,6 +62,11 @@ pub const Extension = struct {
         });
     }
 
+    pub fn getClient(self: *Extension) !*@import("../../../vs/workbench/services/language/common/markdownLanguageClient.zig").Client {
+        try self.adapter.features.ensureClient();
+        return self.adapter.features.client.?;
+    }
+
     /// Commands and providers go away before the editor and its registries.
     /// Keep the worker alive while pending editor requests are cancelled.
     pub fn deactivate(self: *Extension) void {

@@ -505,7 +505,7 @@ test "Workbench: native markdown outline, sticky sections and folding" {
     defer workbench_window.deinit();
     try eventuallyContributions(workbench);
     try workbench.enableLanguageFeatures();
-    try std.testing.expect(workbench.markdown != null);
+    try std.testing.expect(workbench.language_extensions.markdown_extension != null);
 
     const tab = workbench.activeTab().?;
     try tab.ensureControllers();
@@ -16650,7 +16650,7 @@ test "Markdown client follows workspace and configuration events without an edit
     defer a.free(settings);
     try wb.setUserSettingsPaths(&.{settings});
     try wb.enableLanguageFeatures();
-    const markdown = wb.markdown.?.adapter.features;
+    const markdown = wb.language_extensions.markdown_extension.?.adapter.features;
     try std.testing.expectEqual(0, markdown.workspace_folders.len);
     try wb.workspace.addFolder(root);
     try std.testing.expectEqual(1, markdown.workspace_folders.len);
@@ -16669,8 +16669,8 @@ test "In-process language clients track shared models without an editor" {
     const uri = try std.Uri.parse("test-language:/first.txt");
     var first = try resolver.createResolvedModelReference(uri, "first.txt", "one", true);
     try wb.enableLanguageFeatures();
-    const json = wb.json_runtime.features.?;
-    const markdown = wb.markdown.?.adapter.features;
+    const json = wb.language_extensions.json.features.?;
+    const markdown = wb.language_extensions.markdown_extension.?.adapter.features;
     try std.testing.expectEqual(1, json.documents.items.len);
     try std.testing.expectEqual(1, markdown.documents.items.len);
     var shared = try resolver.acquireModelReference(uri);
@@ -21321,11 +21321,11 @@ test "Workbench: closing a diff cancels its outstanding JSON hover" {
     try wb.enableLanguageFeatures();
     try wb.editors.openSnapshotDiff(wb.view_factory, io, null, path, "{\"word\":1}", "{\"word\":2}", "Original", "Modified");
     const deadline = time_compat.milliTimestamp(io) + 5000;
-    while (wb.json_runtime.client == null and time_compat.milliTimestamp(io) < deadline) {
+    while (wb.language_extensions.json.client == null and time_compat.milliTimestamp(io) < deadline) {
         _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
         time_compat.sleepMillis(io, 1);
     }
-    const client = wb.json_runtime.client orelse return error.JsonClientDidNotStart;
+    const client = wb.language_extensions.json.client orelse return error.JsonClientDidNotStart;
     const editor = wb.activeTab().?.diff.?.widget.modified_editor;
     const HoverController = @import("../vs/editor/contrib/hover/browser/contentHoverController.zig").ContentHoverController;
     const controller = editor.getContribution(HoverController).?;
@@ -21347,23 +21347,23 @@ test "Workbench: JSON activation follows a language change on an unmounted model
     var reference = try wb.text_model_resolver.createResolvedModelReference(try std.Uri.parse("test-language:/activation.txt"), "activation.txt", "{}", true);
     defer reference.dispose();
     try std.testing.expectEqual(0, wb.tabCount());
-    try std.testing.expect(wb.json_runtime.activation == null and wb.json_runtime.client == null);
+    try std.testing.expect(wb.language_extensions.json.activation == null and wb.language_extensions.json.client == null);
     const document = @TypeOf(wb.text_model_resolver).documentOf(reference);
     try document.setLanguage("jsonc");
-    try std.testing.expect(wb.json_runtime.activation != null);
-    const job = wb.json_runtime.activation;
+    try std.testing.expect(wb.language_extensions.json.activation != null);
+    const job = wb.language_extensions.json.activation;
     try document.setLanguage("json");
-    try std.testing.expectEqual(job, wb.json_runtime.activation);
+    try std.testing.expectEqual(job, wb.language_extensions.json.activation);
     const deadline = time_compat.milliTimestamp(io) + 5000;
-    while (wb.json_runtime.client == null and time_compat.milliTimestamp(io) < deadline) {
+    while (wb.language_extensions.json.client == null and time_compat.milliTimestamp(io) < deadline) {
         const redraw = wb.window_events.dispatch(time_compat.milliTimestamp(io));
-        if (wb.json_runtime.client != null) {
+        if (wb.language_extensions.json.client != null) {
             try std.testing.expect(redraw);
             break;
         }
         time_compat.sleepMillis(io, 1);
     }
-    try std.testing.expect(wb.json_runtime.client != null);
+    try std.testing.expect(wb.language_extensions.json.client != null);
     try std.testing.expectEqual(0, wb.tabCount());
 }
 
@@ -21381,11 +21381,11 @@ test "Workbench: JSON lazy activation, completion, and formatting use the window
 
     // Lazy in-process JSON activation completes via the window dispatcher without blocking.
     const start_deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
-    while (wb.json_runtime.client == null and time_compat.milliTimestamp(std.testing.io) < start_deadline) {
+    while (wb.language_extensions.json.client == null and time_compat.milliTimestamp(std.testing.io) < start_deadline) {
         _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
         time_compat.sleepMillis(std.testing.io, 1);
     }
-    try std.testing.expect(wb.json_runtime.client != null);
+    try std.testing.expect(wb.language_extensions.json.client != null);
 
     const editor = wb.activeTab().?.editor;
     try editor.formatDocument();
@@ -21454,14 +21454,14 @@ test "Workbench: JSON settings refresh diagnostics on open tabs without polling"
     try wb.enableLanguageFeatures();
 
     const editor = wb.activeTab().?.editor;
-    const json_features = wb.json_runtime.features orelse return error.MissingJsonFeatures;
+    const json_features = wb.language_extensions.json.features orelse return error.MissingJsonFeatures;
     // Wait for lazy activation + initial diagnostics pull
     const deadline1 = time_compat.milliTimestamp(io) + 5000;
-    while ((wb.json_runtime.client == null or json_features.errorCount(editor.document) == 0) and time_compat.milliTimestamp(io) < deadline1) {
+    while ((wb.language_extensions.json.client == null or json_features.errorCount(editor.document) == 0) and time_compat.milliTimestamp(io) < deadline1) {
         _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
         time_compat.sleepMillis(io, 1);
     }
-    try std.testing.expect(wb.json_runtime.client != null);
+    try std.testing.expect(wb.language_extensions.json.client != null);
     try std.testing.expect(json_features.errorCount(editor.document) > 0);
 
     // Disable validation via configuration update -> triggers onWorkbenchConfigurationChange -> clears diagnostics

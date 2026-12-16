@@ -14,6 +14,8 @@ const HelixRuntime = @import("../../extensions/helix/src/helixRuntime.zig").Heli
 const common = @import("workbench.common.main.zig");
 const desktop_contribution = @import("electron-browser/desktop.contribution.zig");
 const FocusHintsController = @import("contrib/hints/browser/focusHintsController.zig").Controller;
+const markdown = @import("../../extensions/markdown-language-features/src/extension.shared.zig");
+const JsonLanguageRuntime = @import("../../extensions/json-language-features/client/src/jsonClient.zig").JsonLanguageRuntime;
 const desktop_keybindings = @import("electron-browser/desktopKeybindings.zig");
 
 /// Shared descriptors are installed first, followed by the desktop imports.
@@ -31,7 +33,7 @@ pub fn createServices(allocator: std.mem.Allocator) !ServiceCollection {
 /// even before the first Markdown document activates its client.
 pub fn registerConfigurations(registry: *@import("../platform/configuration/common/configurationRegistry.zig").ConfigurationRegistry) !void {
     try common.registerConfigurations(registry);
-    try @import("../../extensions/markdown-language-features/src/extension.shared.zig").registerConfiguration(registry);
+    try markdown.registerConfiguration(registry);
 }
 
 /// Registers the desktop-only actions after the shared workbench actions.
@@ -42,6 +44,59 @@ pub fn registerDesktopActions(commands: *CommandRegistry, instantiation: *Instan
     try commands.registerAction(instantiation, hints.focusHintsAction());
     if (builtin.os.tag != .windows) try commands.registerAction(instantiation, desktop_contribution.suspend_action);
 }
+
+/// Compiled language extensions share the desktop's model resolver and
+/// language feature registry. Each extension starts its own worker on demand.
+/// Registration is transactional because activation can follow restoration.
+pub const LanguageExtensions = struct {
+    json: JsonLanguageRuntime,
+    markdown_extension: ?markdown.Extension = null,
+
+    const Resolver = @import("services/textmodelResolver/common/textModelResolverService.zig").TextModelResolverService;
+    const Symbols = @import("contrib/search/common/search.zig").WorkspaceSymbolProviderRegistry;
+    const Accessor = @import("../platform/instantiation/common/instantiation.zig").ServicesAccessor;
+
+    pub fn activate(accessor: Accessor, self: *LanguageExtensions, io: std.Io, worker_io: std.Io, resolver: *Resolver, symbols: *Symbols) !*common.EditorFeatures {
+        const instantiation = try accessor.get(@import("../platform/instantiation/common/instantiationService.zig").instantiation_service_id);
+        const window = instantiation.idle_queue orelse return error.MissingWindowQueue;
+        const providers = try common.createEditorFeatures(accessor, instantiation.allocator, io);
+        errdefer providers.deinit();
+        try self.json.registerProviders(&providers.features, providers.markers, resolver);
+        errdefer self.json.unregisterProviders();
+        self.markdown_extension = @as(markdown.Extension, undefined);
+        errdefer self.markdown_extension = null;
+        try markdown.Extension.activate(accessor, &self.markdown_extension.?, .{
+            .allocator = providers.allocator,
+            .io = io,
+            .worker_io = worker_io,
+            .window = window,
+            .language = &providers.features,
+            .resolver = resolver,
+            .commands = try accessor.get(@import("browser/commands.zig").commands_id),
+            .symbols = symbols,
+        });
+        errdefer self.markdown_extension.?.deinit();
+        try common.EditorFeatures.registerServices(accessor, providers);
+        return providers;
+    }
+
+    pub fn markdownClient(self: *LanguageExtensions) !*@import("services/language/common/markdownLanguageClient.zig").Client {
+        const extension = if (self.markdown_extension) |*ext| ext else return error.LanguageFeaturesUnavailable;
+        return extension.getClient();
+    }
+
+    pub fn deactivate(self: *LanguageExtensions) void {
+        if (self.markdown_extension) |*extension| extension.deactivate();
+        self.json.unregisterProviders();
+    }
+
+    // Keep workers alive until editor controllers have cancelled requests.
+    pub fn deinit(self: *LanguageExtensions) void {
+        self.json.deinit();
+        if (self.markdown_extension) |*extension| extension.deinit();
+        self.markdown_extension = null;
+    }
+};
 
 /// Minecode compiles both modal extensions into the desktop. Register
 /// their commands even when disabled. Activate after editor restoration

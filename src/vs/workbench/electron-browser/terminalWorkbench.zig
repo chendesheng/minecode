@@ -49,9 +49,7 @@ const list_search_mod = @import("../../platform/list/browser/listSearch.zig");
 const keybinding_resolver = @import("../../platform/keybinding/common/keybindingResolver.zig");
 const grid_mod = @import("../../base/browser/ui/grid/grid.zig");
 const editor_drop_target = @import("../browser/parts/editor/editorDropTarget.zig");
-const markdown_extension = @import("../../../extensions/markdown-language-features/src/extension.shared.zig");
 const markdown_workbench_adapter_mod = @import("../../../extensions/markdown-language-features/src/client/markdownWorkbenchAdapter.zig");
-const JsonLanguageRuntime = @import("../../../extensions/json-language-features/client/src/jsonClient.zig").JsonLanguageRuntime;
 const links_contrib_mod = @import("../../editor/contrib/links/browser/links.zig");
 const editor_group_view = @import("../browser/parts/editor/editorGroupView.zig");
 const editor_group_watermark = @import("../browser/parts/editor/editorGroupWatermark.zig");
@@ -441,8 +439,7 @@ pub const TerminalWorkbench = struct {
     /// editor document.
     language_catalog: ?*@import("../services/language/common/languageCatalog.zig").WorkbenchLanguageCatalog = null,
     language_catalog_api: ?*const @import("../../editor/common/services/languageCatalog.zig").LanguageCatalog = null,
-    json_runtime: JsonLanguageRuntime,
-    markdown: ?markdown_extension.Extension = null,
+    language_extensions: workbench_desktop_main.LanguageExtensions,
     link_opener: links_contrib_mod.OpenUrlHost,
     language_features: ?*LanguageFeaturesService = null,
     editor_features: ?*EditorFeatures,
@@ -663,7 +660,6 @@ pub const TerminalWorkbench = struct {
         if (self.extension_points.catalog) |registry| self.language_catalog.?.setDeclarative(registry) catch {};
         self.language_catalog_api = self.language_catalog.?.interface();
         self.text_model_resolver.language_catalog = self.language_catalog_api;
-        self.markdown = null;
         self.link_opener = .{ .context = self, .open_url = openLinkUrlCallback };
         self.language_features = null;
         // Files configuration and tasks need diagnostics before Ready.
@@ -699,14 +695,14 @@ pub const TerminalWorkbench = struct {
         errdefer self.configuration_binding.deinit();
         self.configuration_api = self.configuration_binding.interface();
         try self.lists.bindConfiguration(self.configuration_api);
-        self.json_runtime = .{
+        self.language_extensions = .{ .json = .{
             .allocator = allocator,
             .trust = self.trust_management_api,
             .worker_io = self.worker_io,
             .window_events = &self.window_events,
             .workspace = self.workspace,
             .configuration_binding = &self.configuration_binding,
-        };
+        } };
         self.settings_watcher = null;
         self.contributions = contributions_mod.WorkbenchContributions.init(allocator);
         self.lifecycle = .init(allocator);
@@ -788,9 +784,7 @@ pub const TerminalWorkbench = struct {
                     fn get(context: *anyopaque) !*@import("../services/language/common/markdownLanguageClient.zig").Client {
                         const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
                         try host.enableLanguageFeatures();
-                        const features = if (host.markdown) |*extension| extension.adapter.features else return error.LanguageFeaturesUnavailable;
-                        try features.ensureClient();
-                        return features.client.?;
+                        return host.language_extensions.markdownClient();
                     }
                 }.get,
                 .open_external = struct {
@@ -1388,7 +1382,7 @@ pub const TerminalWorkbench = struct {
         });
         try self.editors.watchVisibleEditors(self.file_service_api, self.workspace);
         errdefer self.editors.disposeVisibleEditorWatches();
-        try self.json_runtime.attach(self.file_service_api, &self.text_model_resolver);
+        try self.language_extensions.json.attach(self.file_service_api, &self.text_model_resolver);
     }
 
     /// The scoped context belongs to the window, including on partial startup failure.
@@ -2319,7 +2313,7 @@ pub const TerminalWorkbench = struct {
         // Direct teardown (including a failed startup) has no did-shutdown event.
         self.contributions.dispose();
         self.editors.disposeVisibleEditorWatches();
-        self.json_runtime.detach();
+        self.language_extensions.json.detach();
         self.definitions_peek.dismiss();
         self.list_search_controller.deinit();
         // The tracker owns a lifecycle shutdown listener (and, while a save
@@ -2390,7 +2384,7 @@ pub const TerminalWorkbench = struct {
         self.icon_registry.deinit();
         if (self.editor_features) |features| features.shutdown();
         self.theme_controller.deinit();
-        if (self.markdown) |*extension| extension.deactivate();
+        self.language_extensions.deactivate();
         self.quick_access.deinit();
         self.text_model_resolver.bindWorkingCopyService(null) catch {};
         self.working_copy_service.deinit();
@@ -2409,7 +2403,6 @@ pub const TerminalWorkbench = struct {
         self.contributions.deinit();
         self.configuration_migrations.deinit();
         if (self.text_model_resolver.undo_store) |store| store.configuration_service = null;
-        self.json_runtime.unregisterProviders();
         // The part owns the group views; disposing it disposes the tab views.
         self.part.deinit();
         self.window_keybindings.deinit();
@@ -2451,9 +2444,7 @@ pub const TerminalWorkbench = struct {
         self.word_highlight_session.deinit();
         self.code_editors.deinit();
         // Disposing diff editors and their controllers can cancel pending JSON/Markdown requests.
-        self.json_runtime.deinit();
-        if (self.markdown) |*extension| extension.deinit();
-        self.markdown = null;
+        self.language_extensions.deinit();
         self.working_copy_file_service.deinit();
         self.output_service.deinit();
         self.extension_logger_service.deinit();
@@ -3298,38 +3289,16 @@ pub const TerminalWorkbench = struct {
 
     pub const OpenOptions = editor_service_mod.OpenOptions;
 
-    /// Creates the shared language providers. Idempotent;
-    /// app startup calls it before the extension host and JSON client attach.
+    /// Shared by normal startup and the first Markdown preview request.
     pub fn enableLanguageFeatures(self: *TerminalWorkbench) !void {
         if (self.language_features != null) return;
         try self.ensureConfiguration();
-        try self.createLanguageServices();
-    }
-
-    // Keep provider publication last so activation can roll back on error.
-    fn createLanguageServices(self: *TerminalWorkbench) !void {
-        const providers = try self.instantiation.invokeFunction(@import("../workbench.common.main.zig").createEditorFeatures, .{ self.allocator, self.io });
-        errdefer providers.deinit();
-        const features = &providers.features;
         const outlines = try self.instantiation.invokeFunction(outline.getOutlineService, .{});
-        try self.json_runtime.registerProviders(features, providers.markers, &self.text_model_resolver);
-        errdefer self.json_runtime.unregisterProviders();
-        self.markdown = @as(markdown_extension.Extension, undefined);
-        errdefer self.markdown = null;
-        try self.instantiation.invokeFunction(markdown_extension.Extension.activate, .{ &self.markdown.?, markdown_extension.Activation{
-            .allocator = self.allocator,
-            .io = self.io,
-            .worker_io = self.worker_io,
-            .window = &self.window_events,
-            .language = features,
-            .resolver = &self.text_model_resolver,
-            .commands = &self.commands,
-            .symbols = &self.quick_access.workspace_symbols,
-        } });
-        errdefer self.markdown.?.deinit();
-        try self.instantiation.invokeFunction(EditorFeatures.registerServices, .{providers});
+        const providers = try self.instantiation.invokeFunction(workbench_desktop_main.LanguageExtensions.activate, .{
+            &self.language_extensions, self.io, self.worker_io, &self.text_model_resolver, &self.quick_access.workspace_symbols,
+        });
         self.editor_features = providers;
-        self.language_features = features;
+        self.language_features = &providers.features;
         outlines.notifyOutlineChanged();
     }
 
