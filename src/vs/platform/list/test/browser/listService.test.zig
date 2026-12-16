@@ -1658,6 +1658,26 @@ test "ListService scopes context keys per registration and follows focused scope
     try std.testing.expectEqual(@as(usize, 1), service.lists.items.len);
 }
 
+test "ListService releases focused scopes when the context service changes" {
+    const allocator = std.testing.allocator;
+    var first = contextkey.ContextKeyService.init(allocator);
+    defer first.deinit();
+    var second = contextkey.ContextKeyService.init(allocator);
+    defer second.deinit();
+    var service = mod.ListService.init(allocator);
+    defer service.deinit();
+    var item = NoopList.init(allocator, false);
+    defer item.deinit();
+    item.focus.setFocused(true);
+    try service.register(.{ .context = &item, .focus = &item.focus, .run = NoopList.run });
+    try service.bindContextKeyService(&first);
+    try std.testing.expect(first.activeScope().?.parent == &first);
+    try service.bindContextKeyService(&second);
+    try std.testing.expect(first.activeScope() == null);
+    try std.testing.expect(second.activeScope().?.parent == &second);
+    try std.testing.expect(second.getValue("listFocus").boolean);
+}
+
 test "WorkbenchTable exposes row events, focus/selection facade and bound context scope" {
     const allocator = std.testing.allocator;
     var keys = contextkey.ContextKeyService.init(allocator);

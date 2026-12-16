@@ -710,6 +710,13 @@ pub const ListService = struct {
             self.service.on_did_change_scroll.fire({}) catch {};
         }
 
+        fn disposeContextScope(self: *Registration) void {
+            const scope = self.widget.context_scope orelse return;
+            self.widget.context_scope = null;
+            if (self.widget.on_context_scope) |changed| changed(self.widget.context, null);
+            scope.deinit();
+        }
+
         fn onDispose(_: void, self: *Registration) !void {
             self.service.unregister(self);
         }
@@ -743,12 +750,15 @@ pub const ListService = struct {
     /// listService.ts. Scopes are stable for the registration lifetime and the
     /// focused widget's scope is the active lookup target on the root service.
     pub fn bindContextKeyService(self: *ListService, service: *contextkey.ContextKeyService) !void {
+        if (self.context_key_service == service) return;
+        self.unbindContextKeyService();
         // Defaults when no list has an active scope.
         _ = try service.createKey("listSelectionNavigation", .{ .boolean = false });
         _ = try service.createKey("listSupportsMultiselect", .{ .boolean = true });
         _ = try service.createKey("listSupportsFind", .{ .boolean = true });
         _ = try service.createKey("listScrollAtBoundary", .{ .string = "none" });
         self.context_key_service = service;
+        errdefer self.unbindContextKeyService();
         for (self.lists.items) |entry| {
             try self.ensureContextScope(entry);
             self.refreshScopedContext(entry);
@@ -758,6 +768,12 @@ pub const ListService = struct {
                 if (entry.widget.context_scope) |scope| service.setActiveScope(scope);
             }
         }
+    }
+
+    pub fn unbindContextKeyService(self: *ListService) void {
+        if (self.context_key_service == null) return;
+        self.context_key_service = null;
+        for (self.lists.items) |entry| entry.disposeContextScope();
     }
 
     fn ensureContextScope(self: *ListService, entry: *Registration) !void {
@@ -1420,6 +1436,7 @@ pub const ListService = struct {
         try self.applyConfiguredOptions(widget);
         self.applyFindDefaults(widget);
         try self.lists.append(self.allocator, entry);
+        errdefer _ = self.lists.pop();
         if (self.context_key_service != null) {
             try self.ensureContextScope(entry);
             self.refreshScopedContext(entry);
@@ -1445,11 +1462,7 @@ pub const ListService = struct {
         if (entry.sticky_listener) |listener| listener.dispose();
         if (entry.find_listener) |listener| listener.dispose();
         entry.widget.focus.on_did_dispose.unlisten(entry.dispose_listener);
-        if (entry.widget.context_scope) |scope| {
-            scope.deinit();
-            entry.widget.context_scope = null;
-            if (entry.widget.on_context_scope) |changed| changed(entry.widget.context, null);
-        }
+        entry.disposeContextScope();
         self.allocator.destroy(entry);
         if (was_last) self.on_did_change_find_input.fire({}) catch {};
     }

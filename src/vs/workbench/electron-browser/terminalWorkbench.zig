@@ -4309,6 +4309,7 @@ pub const TerminalWorkbench = struct {
         service.* = context_key_mod.ContextKeyService.init(self.allocator);
         errdefer service.deinit();
         try self.lists.bindContextKeyService(service);
+        errdefer self.lists.unbindContextKeyService();
         _ = try service.createKey("isDevelopment", .{ .boolean = @import("builtin").mode == .debug and !@import("builtin").is_test });
         self.configuration_context = .init(self.allocator, service, self.configuration_api);
         errdefer self.configuration_context.deinit();
