@@ -74,6 +74,7 @@ const Fingerprint = struct {
 pub const MarkersView = struct {
     pub const ID = @import("../common/markers.zig").Markers.MARKERS_VIEW_ID;
     layout_service: ?@import("../../../services/layout/browser/layoutService.zig").IWorkbenchLayoutService = null,
+    labels: ?@import("../../../../platform/label/common/label.zig").ILabelService = null,
     file_service: ?@import("../../../../platform/files/common/files.zig").IFileService = null,
     allocator: Allocator,
     service: ?*MarkerService = null,
@@ -1165,8 +1166,13 @@ pub const MarkersView = struct {
                 for (self.marker_rows.items) |marker_row| {
                     if (marker_row.resource == entry.resource) displayed_total += 1;
                 }
+                const relative = if (self.labels) |labels|
+                    try labels.getUriLabel(self.allocator, entry.resource.resource.toUri(), .{ .relative = true })
+                else
+                    null;
+                defer if (relative) |value| self.allocator.free(value);
                 const label = std.fmt.bufPrint(&label_buf, "{s} ({d})", .{
-                    relativeLabel(entry.resource.path, self.workspace),
+                    relative orelse entry.resource.path,
                     displayed_total,
                 }) catch entry.resource.path;
                 try setDomRun(template.label, 1, width -| 2, label, .{ .r = 200, .g = 200, .b = 200 }, true, false, background);
@@ -1440,17 +1446,6 @@ fn severityColor(severity: u32) ui.Color {
         markers.MarkerSeverity.Info => .{ .r = 55, .g = 148, .b = 255 },
         else => .{ .r = 138, .g = 138, .b = 138 },
     };
-}
-
-fn relativeLabel(path: []const u8, workspace: ?*WorkspaceContextService) []const u8 {
-    const folder = (workspace orelse return path).getWorkspaceFolder(path) orelse return path;
-    const base = folder.resource;
-    const trimmed = std.mem.trimEnd(u8, base, "/\\");
-    if (trimmed.len == 0) return path;
-    if (path.len <= trimmed.len + 1) return path;
-    if (!std.mem.startsWith(u8, path, trimmed)) return path;
-    if (path[trimmed.len] != '/' and path[trimmed.len] != '\\') return path;
-    return path[trimmed.len + 1 ..];
 }
 
 fn createDomRun(doc: *ui.Document, parent: *ui.Node) !*ui.Node {

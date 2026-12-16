@@ -127,6 +127,7 @@ pub const Controller = struct {
         const configuration_api = (try accessor.get(configuration.configuration_service_id)).*;
         try self.view.?.bindConfiguration(workspace, configuration_api);
         self.view.?.layout_service = (try accessor.get(@import("../../../services/layout/browser/layoutService.zig").layout_service_id)).*;
+        self.view.?.labels = (try accessor.get(@import("../../../../platform/label/common/label.zig").label_service_id)).*;
         self.view.?.file_service = (try accessor.get(@import("../../../../platform/files/common/files.zig").file_service_id)).*;
         const editors = try accessor.get(@import("../../../services/editor/common/editorService.zig").editor_service_id);
         try self.view.?.bindEditorService(editors.*);

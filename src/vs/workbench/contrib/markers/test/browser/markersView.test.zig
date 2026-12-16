@@ -271,6 +271,8 @@ test "problemsView: empty state and list rendering" {
     try view.bindEditorService(host.interface());
     const workspace = try @import("../../../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService.initWithFolders(allocator, "test", &.{ "/other", "/repo" });
     defer workspace.deinit();
+    var labels = @import("../../../../services/label/common/labelService.zig").LabelService{ .workspace = workspace };
+    view.labels = labels.interface();
     view.workspace = workspace;
     view.setService(&service);
 
@@ -301,7 +303,7 @@ test "problemsView: empty state and list rendering" {
     const file_row = try ui_window.grid().rowText(allocator, 2);
     defer allocator.free(file_row);
     try testing.expect(std.mem.indexOf(u8, file_row, "a.zig") != null);
-    try testing.expect(std.mem.indexOf(u8, file_row, "/repo") == null);
+    try testing.expect(std.mem.indexOf(u8, file_row, "repo • a.zig") != null);
     const marker_row = try ui_window.grid().rowText(allocator, 3);
     defer allocator.free(marker_row);
     try testing.expect(std.mem.indexOf(u8, marker_row, "3:1") != null);

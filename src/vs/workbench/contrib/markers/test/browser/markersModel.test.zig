@@ -124,3 +124,18 @@ test "markersModel: table item metadata and MarkersViewModel state" {
     view_model.remove(marker);
     try std.testing.expect(view_model.get(marker) == null);
 }
+
+test "markersModel: borrowed marker URI preserves the model identity" {
+    const uri_util = @import("../../../../../base/common/stdUri.zig");
+    const a = std.testing.allocator;
+    for ([_][]const u8{ "git://repo/a%20b%23.ts?revision=1#changed", "file:///C:/dir/file%20name.txt", "file://server/share/a.txt" }) |raw| {
+        const uri = try std.Uri.parse(raw);
+        var resource = try markers.Resource.fromUri(a, uri);
+        defer resource.deinit(a);
+        const original = try uri_util.resourceKey(a, uri);
+        defer a.free(original);
+        const borrowed = try uri_util.resourceKey(a, resource.toUri());
+        defer a.free(borrowed);
+        try std.testing.expectEqualStrings(original, borrowed);
+    }
+}

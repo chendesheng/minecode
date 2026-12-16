@@ -93,6 +93,19 @@ pub const Resource = struct {
         });
     }
 
+    /// A borrowed view for the label and model services. fromUri stores a
+    /// native Windows UNC path including its host, so avoid adding it twice.
+    pub fn toUri(self: Resource) std.Uri {
+        const unc = std.mem.eql(u8, self.scheme, "file") and std.mem.startsWith(u8, self.path, "\\\\");
+        return .{
+            .scheme = self.scheme,
+            .host = if (!unc and self.authority.len != 0) .{ .raw = self.authority } else null,
+            .path = .{ .raw = self.path },
+            .query = if (self.query.len != 0) .{ .raw = self.query } else null,
+            .fragment = if (self.fragment.len != 0) .{ .raw = self.fragment } else null,
+        };
+    }
+
     pub fn fromUri(allocator: Allocator, uri: std.Uri) !Resource {
         var arena = std.heap.ArenaAllocator.init(allocator);
         defer arena.deinit();
