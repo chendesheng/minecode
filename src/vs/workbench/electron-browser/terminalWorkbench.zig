@@ -1397,7 +1397,6 @@ pub const TerminalWorkbench = struct {
         };
         try @import("../workbench.common.main.zig").registerWorkbenchContributions(&self.contributions, .{
             .quick_diff = &self.quick_diff,
-            .outline = .{ .window = &self.window_events },
             .watcher = .{ .allocator = allocator, .report = .{ .context = self, .callback = reportWatcherMessage } },
             .language_status = .{ .allocator = allocator, .statusbar = &self.statusbar, .editors = &self.editors, .theme = &self.theme_controller.theme_palette },
             .markers_activity = .{ .instance = &self.markers_controller.activity, .activities = &self.activity_service },
@@ -3390,7 +3389,6 @@ pub const TerminalWorkbench = struct {
         try providers.registerWordSuggestions();
         const outlines = try self.instantiation.invokeFunction(outline.getOutlineService, .{});
         const outline_models = try self.instantiation.invokeFunction(outline_model.getOutlineModelService, .{});
-        outline_models.attachWindow(&self.window_events);
         try self.json_runtime.registerProviders(features, marker_service, &self.text_model_resolver);
         errdefer self.json_runtime.unregisterProviders();
         self.markdown = @as(markdown_extension.Extension, undefined);

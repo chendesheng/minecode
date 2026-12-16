@@ -486,12 +486,8 @@ pub const DocumentSymbolsOutline = struct {
 /// The terminal returns its outline handle immediately. The shared model
 /// service publishes the first result through on_did_change.
 pub const DocumentSymbolsOutlineCreator = struct {
-    pub const Dependencies = struct {
-        window: *@import("../../../../../base/common/windowDispatch.zig").Queue,
-    };
-    pub fn createContribution(accessor: @import("../../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor, args: *Dependencies) !Disposable {
+    pub fn createContribution(accessor: @import("../../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor, _: *Allocator) !Disposable {
         const models = try outline_model_mod.getOutlineModelService(accessor);
-        models.attachWindow(args.window);
         const self = try models.allocator.create(DocumentSymbolsOutlineCreator);
         errdefer models.allocator.destroy(self);
         self.* = .{ .models = models, .configuration = try accessor.get(config.configuration_service_id) };

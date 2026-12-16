@@ -54,7 +54,6 @@ const ScmResolver = @import("contrib/multiDiffEditor/browser/scmMultiDiffSourceR
 pub const WorkbenchRegistration = struct {
     quick_diff: *@import("contrib/scm/browser/quickDiff.contribution.zig").Registration,
     watcher: WorkspaceWatcher.Dependencies,
-    outline: OutlineCreator.Dependencies,
     language_status: LanguageStatus.Dependencies,
     markers: MarkersStatus.Dependencies,
     markers_activity: markers_contribution.ActivityUpdater.Dependencies,
@@ -79,7 +78,7 @@ pub fn registerWorkbenchContributions(registry: *@import("common/contributions.z
     try registry.registerWorkbenchContribution2(ImageContext.ID, ImageContext.createContribution, registry.allocator, .{ .phase = .after_restored });
     try bindings.quick_diff.register(registry);
     try registry.registerWorkbenchContribution2(null, SCMContribution.createActiveRepositoryController, bindings.scm_activity, .{ .phase = .after_restored });
-    try registry.registerWorkbenchContribution2(null, OutlineCreator.createContribution, bindings.outline, .{ .phase = .eventually });
+    try registry.registerWorkbenchContribution2(null, OutlineCreator.createContribution, registry.allocator, .{ .phase = .eventually });
     try registry.registerWorkbenchContribution2(null, RunAutomaticTasks.createContribution, bindings.automatic_tasks, .{ .phase = .eventually });
 }
 

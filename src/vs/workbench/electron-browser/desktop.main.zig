@@ -986,8 +986,6 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     });
 
     if (reloading) infoLog(log_service, "window reloaded", .{});
-    const outline_models = try workbench.instantiation.invokeFunction(@import("../../editor/contrib/documentSymbols/browser/outlineModel.zig").getOutlineModelService, .{});
-    outline_models.attachWindow(&workbench.window_events);
     // The native host closes only after the lifecycle reports that every
     // veto and will-shutdown joiner is done, exactly like Electron closes the
     // window after the renderer acknowledges `onWillUnload`.

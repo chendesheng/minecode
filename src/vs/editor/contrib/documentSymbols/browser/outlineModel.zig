@@ -3,6 +3,8 @@
 // Provider promises complete through callbacks on the terminal event loop.
 // Consumers share versioned models via OutlineModelService; intrusive references
 // keep evicted or replaced models alive while a view still owns them.
+// The desktop singleton uses the owning instantiation service's window
+// queue for browser timers. Standalone models receive their clock directly.
 
 const std = @import("std");
 const support_sort = @import("../../../../../support/sort.zig");
@@ -464,9 +466,12 @@ pub fn registerSingleton(registry: *@import("../../../../platform/instantiation/
     });
 }
 
-fn createService(allocator: Allocator, _: instantiation.ServicesAccessor) !*OutlineModelService {
+fn createService(allocator: Allocator, accessor: instantiation.ServicesAccessor) !*OutlineModelService {
+    const owner = try accessor.get(@import("../../../../platform/instantiation/common/instantiationService.zig").instantiation_service_id);
+    const window = owner.idle_queue orelse return error.MissingWindowQueue;
     const service = try allocator.create(OutlineModelService);
-    service.* = .init(allocator, null);
+    service.* = .init(allocator, window.io);
+    service.attachWindow(window);
     return service;
 }
 

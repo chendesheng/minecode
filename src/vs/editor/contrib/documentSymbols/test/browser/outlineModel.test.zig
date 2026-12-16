@@ -337,3 +337,38 @@ test "OutlineElement - updateMarker/multiple groups" {
     try std.testing.expectEqual(1, x.marker.?.count);
     try std.testing.expectEqual(1, y.marker.?.count);
 }
+
+test "OutlineModelService: the delayed singleton owns its timer through window disposal" {
+    const a = std.testing.allocator;
+    const Queue = @import("../../../../../base/common/windowDispatch.zig").Queue;
+    const InstantiationService = @import("../../../../../platform/instantiation/common/instantiationService.zig").InstantiationService;
+    var window = Queue{ .io = std.testing.io };
+    var services = @import("../../../../../platform/instantiation/common/serviceCollection.zig").ServiceCollection.init(a);
+    defer services.deinit();
+    var registry = @import("../../../../../platform/instantiation/common/extensions.zig").SingletonRegistry.init(a);
+    defer registry.deinit();
+    try outline_model.registerSingleton(&registry);
+    try registry.apply(&services);
+    var fired: usize = 0;
+    const Callback = struct {
+        fn run(context: *anyopaque) void {
+            const count: *usize = @ptrCast(@alignCast(context));
+            count.* += 1;
+        }
+    };
+    {
+        var owner: InstantiationService = undefined;
+        try owner.initWithOptions(a, &services, .{ .strict = true, .idle_queue = &window });
+        defer owner.deinit();
+        const ref = try owner.getDelayed(outline_model.outline_model_service_id);
+        const models = try ref.get();
+        try models.schedule(&fired, 150, Callback.run);
+        const deadline = models.timer_task.at.?;
+        try std.testing.expect(!window.dispatch(deadline - 1));
+        try std.testing.expect(window.dispatch(deadline));
+        try std.testing.expectEqual(1, fired);
+        try models.schedule(&fired, 150, Callback.run);
+    }
+    try std.testing.expect(!window.dispatch(std.math.maxInt(i64)));
+    try std.testing.expectEqual(1, fired);
+}
