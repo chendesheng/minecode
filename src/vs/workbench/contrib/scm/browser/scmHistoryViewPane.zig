@@ -1370,6 +1370,9 @@ pub const SCMHistoryViewPane = struct {
                 return true;
             },
             .char => |ch| {
+                // The history tree owns Space and the terminal refresh key.
+                // Let other shortcuts reach the window without reselecting.
+                if (event.mods.ctrl or event.mods.alt) return false;
                 if (ch == ' ') {
                     self.selection_active = true;
                     self.focus_index = self.selection;
@@ -1382,6 +1385,7 @@ pub const SCMHistoryViewPane = struct {
                     self.outdated = false;
                     return true;
                 }
+                return false;
             },
             else => return false,
         }

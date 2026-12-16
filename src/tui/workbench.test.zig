@@ -14550,6 +14550,14 @@ test "Workbench: git scm integration, shared working files and read-only revisio
     try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .right }));
     try std.testing.expect(history_view.rows.items.len > rows_before_expand);
 
+    // An unused Graph shortcut reaches the window without changing selection.
+    const before_open = history_view.selection;
+    try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .{ .char = 'p' }, .mods = .{ .ctrl = true } }));
+    try std.testing.expect(workbench.quick_access.isOpen());
+    try std.testing.expectEqual(before_open, history_view.selection);
+    try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .escape }));
+    try std.testing.expect(!workbench.quick_access.isOpen());
+
     // The branch/status entry and activity badge follow the repository. The
     // repository has no remotes, so only the checkout entry is published.
     const status_entry = workbench.statusbar.main_part.model.findEntry("status.scm.0") orelse return error.TestExpectedStatusEntry;
