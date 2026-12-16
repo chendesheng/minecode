@@ -1741,6 +1741,45 @@ test-workbench -Dfast-dev -j4 -Dtest-workers=4 --summary all` passed
 `ui-test` run for InputBox passed 609 tests and skipped one. These
 figures exclude cached suites.
 
+### Scoped shortcut release checkpoint on 2026-12-17
+
+At `08c179589` on macOS arm64 with Zig 0.17.1, the combined Debug
+release run completed 218/218 steps. It reported 10,101 passes and 140
+skips across overlapping suites, excluding cached results. The extension
+host reported 43 passes and two skips. The default build completed
+392/392 steps. All 178 scripts validated and all 86 installed offline
+cases passed, including Git pager. Separate PTYs verified byte-exact
+redirection and empty input, early display, later chunks, split UTF-8,
+pending-read cancellation, normal EOF and both merge choices without
+changing the sources.
+
+The startup filter used the previous checkpoint's 1,507-line fixture,
+seed and six interleaved Debug samples per revision. The installed builds
+had identical `share` and `lib` trees. A compile check overlapped the first
+installed comparison, so the table uses a fresh run without concurrent
+builds. Each revision had eight fresh profiles and 512 paced arrows.
+
+| Metric | `77bfe5bd2` | `08c179589` |
+| --- | ---: | ---: |
+| Median through first frame | 114.70 ms | 92.35 ms |
+| Median first frame alone | 30.85 ms | 28.34 ms |
+| First frame allocation calls | 2,275 | 1,460 |
+| First frame bytes requested | 3,112,319 | 2,898,108 |
+| Live bytes after first frame | 15,221,337 | 15,464,483 |
+| Live bytes after disposal | 0 | 0 |
+| Median installed launch to first source | 435.86 ms | 412.39 ms |
+| Median arrow to cursor show | 12.36 ms | 14.03 ms |
+| p95 arrow to cursor show | 18.70 ms | 18.57 ms |
+| Maximum arrow to cursor show | 77.06 ms | 32.39 ms |
+
+Live memory after paint increased by 243,146 bytes. Median arrow latency
+increased by 1.67 ms with overlapping profile medians of 3.00–16.47 ms
+and 11.84–15.74 ms. The p95 difference was 0.13 ms. Both early CPU medians
+were 0.295 seconds over four seconds. Settled four-second intervals used
+0–0.01 CPU seconds and emitted no bytes. These results precede the
+snippet and language client changes. Linux, Windows and online checks
+remain open.
+
 **Done** means all seven baseline production files are retired, the pager and
 Git patch parser remain separately testable, and the executable uses
 the same startup and event paths as integration tests. The final review must
