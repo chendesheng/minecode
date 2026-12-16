@@ -55,22 +55,6 @@ const open_workspace_tasks_command = "workbench.action.tasks.openWorkspaceFileTa
 const show_log_command = "workbench.action.tasks.showLog";
 const workspace_tasks_type = "$workspace";
 const recent_tasks_type = "$recent";
-const command_ids = [_][]const u8{
-    run_command,
-    build_command,
-    test_command,
-    terminate_command,
-    show_tasks_command,
-    restart_command,
-    rerun_command,
-    rerun_all_command,
-    configure_command,
-    configure_default_build_command,
-    open_user_tasks_command,
-    open_workspace_tasks_command,
-    show_log_command,
-};
-
 /// Default launch boundary for tests that only exercise selection. Real
 /// services supply the workbench terminal launcher.
 fn customLaunch(_: *anyopaque, _: Allocator, _: Value) anyerror!?*TerminalInstance {
@@ -691,6 +675,7 @@ pub const AbstractTaskService = struct {
         };
         self.completion = .{ .queue = host.window, .context = self, .run = completed, .progress = true };
         self.choose_task = .{ .queue = host.window, .context = self, .run = runDeferredChooseType, .progress = true };
+        errdefer self.deinit();
         try self.registerCommands();
         if (host.file_service) |file_service| self.files_listener = try file_service.on_did_files_change.listenDisposable(self, filesChanged);
     }
@@ -714,9 +699,9 @@ pub const AbstractTaskService = struct {
         self.execution_context.deinit();
         // input() and pick() wrap the callback context in a one-shot bridge.
         if (self.pending_input != null or self.quick_input.handler_context == @as(*anyopaque, self)) self.quick_input.hide();
-        for (command_ids) |id| {
-            if (self.commands.get(id)) |command| {
-                if (command.context == @as(*anyopaque, @ptrCast(self))) self.commands.unregister(id);
+        for (task_commands) |entry| {
+            if (self.commands.get(entry.id)) |command| {
+                if (command.context == @as(*anyopaque, @ptrCast(self))) self.commands.unregister(entry.id);
             }
         }
         std.debug.assert(self.providers.count() == 0);
@@ -773,34 +758,33 @@ pub const AbstractTaskService = struct {
         return self.getWorkspaceTasks(arena);
     }
 
+    const task_commands = [_]struct { id: []const u8, title: []const u8, run: *const fn (*anyopaque) anyerror!void }{
+        .{ .id = run_command, .title = "Run Task", .run = chooseType },
+        .{ .id = build_command, .title = "Run Build Task", .run = runBuild },
+        .{ .id = test_command, .title = "Run Test Task", .run = runTest },
+        .{ .id = terminate_command, .title = "Terminate Task", .run = terminateCommand },
+        .{ .id = show_tasks_command, .title = "Show Running Tasks", .run = showTasksCommand },
+        .{ .id = restart_command, .title = "Restart Running Task", .run = restartCommand },
+        .{ .id = rerun_command, .title = "Rerun Last Task", .run = rerunCommand },
+        .{ .id = rerun_all_command, .title = "Rerun All Running Tasks", .run = rerunAllCommand },
+        .{ .id = configure_command, .title = "Configure Tasks", .run = configureCommand },
+        .{ .id = configure_default_build_command, .title = "Configure Default Build Task", .run = configureDefaultBuildCommand },
+        .{ .id = configure_default_test_command, .title = "Configure Default Test Task", .run = configureDefaultTestCommand },
+        .{ .id = toggle_problems_command, .title = "Toggle Problems", .run = toggleProblemsCommand },
+        .{ .id = allow_automatic_command, .title = "Allow Automatic Tasks", .run = allowAutomaticTasksCommand },
+        .{ .id = disallow_automatic_command, .title = "Disallow Automatic Tasks", .run = disallowAutomaticTasksCommand },
+        .{ .id = manage_automatic_command, .title = "Manage Automatic Tasks", .run = manageAutomaticTasksCommand },
+        .{ .id = open_user_tasks_command, .title = "Open User Tasks", .run = openUserTasksCommand },
+        .{ .id = open_workspace_tasks_command, .title = "Open Workspace Tasks", .run = openWorkspaceTasksCommand },
+        .{ .id = show_log_command, .title = "Show Task Log", .run = showLogCommand },
+    };
+
     fn registerCommands(self: *@This()) !void {
-        const Self = @This();
-        const commands = [_]struct { id: []const u8, title: []const u8, run: *const fn (*anyopaque) anyerror!void }{
-            .{ .id = run_command, .title = "Run Task", .run = chooseType },
-            .{ .id = build_command, .title = "Run Build Task", .run = runBuild },
-            .{ .id = test_command, .title = "Run Test Task", .run = runTest },
-            .{ .id = terminate_command, .title = "Terminate Task", .run = terminateCommand },
-            .{ .id = show_tasks_command, .title = "Show Running Tasks", .run = showTasksCommand },
-            .{ .id = restart_command, .title = "Restart Running Task", .run = restartCommand },
-            .{ .id = rerun_command, .title = "Rerun Last Task", .run = rerunCommand },
-            .{ .id = rerun_all_command, .title = "Rerun All Running Tasks", .run = rerunAllCommand },
-            .{ .id = configure_command, .title = "Configure Tasks", .run = configureCommand },
-            .{ .id = configure_default_build_command, .title = "Configure Default Build Task", .run = configureDefaultBuildCommand },
-            .{ .id = configure_default_test_command, .title = "Configure Default Test Task", .run = configureDefaultTestCommand },
-            .{ .id = toggle_problems_command, .title = "Toggle Problems", .run = toggleProblemsCommand },
-            .{ .id = allow_automatic_command, .title = "Allow Automatic Tasks", .run = allowAutomaticTasksCommand },
-            .{ .id = disallow_automatic_command, .title = "Disallow Automatic Tasks", .run = disallowAutomaticTasksCommand },
-            .{ .id = manage_automatic_command, .title = "Manage Automatic Tasks", .run = manageAutomaticTasksCommand },
-            .{ .id = open_user_tasks_command, .title = "Open User Tasks", .run = openUserTasksCommand },
-            .{ .id = open_workspace_tasks_command, .title = "Open Workspace Tasks", .run = openWorkspaceTasksCommand },
-            .{ .id = show_log_command, .title = "Show Task Log", .run = showLogCommand },
-        };
-        for (commands) |command| {
+        for (task_commands) |command| {
             var registered = platform_commands.Command{ .id = command.id, .context = self, .run = command.run };
             if (std.mem.eql(u8, command.id, run_command)) registered.run_with_argument = runTaskArgument;
             try self.commands.registerCommand(registered, .{ .id = command.id, .title = command.title, .category = "Tasks" }, .{});
         }
-        _ = Self;
     }
 
     fn runBuild(context: *anyopaque) !void {

@@ -106,6 +106,30 @@ test "Run Task activates its type, requests contributed tasks and runs the selec
     }
 }
 
+test "Disposing tasks removes all owned commands and keeps replacement handlers" {
+    const Host = struct {
+        fn show(_: *anyopaque, _: *QuickPick) !void {}
+        fn hide(_: *anyopaque) void {}
+        fn run(_: *anyopaque) !void {}
+    };
+    var host = Host{};
+    const a = std.testing.allocator;
+    var commands = CommandRegistry.init(a);
+    defer commands.deinit();
+    const input = try QuickInputService.init(a, std.testing.io, .{ .context = &host, .show = Host.show, .hide = Host.hide });
+    defer input.deinit();
+    const id = "workbench.action.tasks.runTask";
+    {
+        var service: AbstractTaskService = undefined;
+        try service.init(a, &commands, input, &.{}, .{ .context = &host });
+        defer service.deinit();
+        try std.testing.expect(commands.get("workbench.action.tasks.configureDefaultTestTask") != null);
+        try commands.registerCommand(.{ .id = id, .context = &host, .run = Host.run }, .{ .id = id, .title = "Replacement" }, .{});
+    }
+    try std.testing.expectEqual(1, commands.registrations.count());
+    try commands.execute(id);
+}
+
 test "Run Build Task selects the default workspace build task" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
