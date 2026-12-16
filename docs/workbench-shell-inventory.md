@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `7b6416922`.
+This snapshot covers the 2026-12-17 working tree based on `cfe89f337`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -11,10 +11,10 @@ Paths are relative to `src/vs/workbench/`.
 | File | Lines | Responsibility | Remaining work |
 | --- | ---: | --- | --- |
 | `browser/workbench.zig` | 332 | Strict instantiation, registry startup, context-key handler, lifecycle listeners, part construction, notifications, layout and restore | Separate the cell geometry and editor listener dependencies still reached through Layout |
-| `electron-browser/desktop.main.zig` | 1061 | DesktopMain.open, launch setup, restore and reload, launch options, input delivery | Finish separating launch-only service setup from the renderer |
+| `electron-browser/desktop.main.zig` | 1059 | DesktopMain.open, launch setup, restore and reload, launch options, input delivery | Finish separating launch-only service setup from the renderer |
 | `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
 | `electron-browser/terminalHost.zig` | 243 | Readiness, decoding, resize, presentation and image reports | Keep terminal report normalization at the boundary |
-| `electron-browser/terminalWorkbench.zig` | 5372 | Concrete storage, service and context bindings, part wiring and feature adapters | Split configuration and context initialization, provider setup and remaining feature callbacks |
+| `electron-browser/terminalWorkbench.zig` | 5263 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
 
 The production import graph has no `src/tui/` exceptions. The earlier
 `terminalServices.zig` adapter and `browser/workbenchHost.zig` have been
@@ -94,9 +94,11 @@ entry and the generic workbench test fixture.
 | --- | --- | --- |
 | Delayed services | InstantiationService queues activation in the descriptor owner and hands off early subscriptions. The CodeLens controller requests its cache after the model and option guards. | Child scope disposal, idle and explicit activation, early cancellation, diff pane enablement |
 | Desktop storage | DesktopMain initializes storage before Workbench construction. The window releases storage after the root service collection. | Failure before adoption, disposal before startup, profile and workspace reload |
-| Host startup callbacks | DesktopMain supplies window-scoped registries. Workbench.startup starts contributions and serializers before context bindings and parts. NativeWindow is created after startup returns. | Startup ordering, duplicate startup, disposal before startup, restore and reload tests |
+| Host startup callbacks | DesktopMain supplies window-scoped registries. Workbench.startup starts contributions and serializers before WorkbenchContextKeysHandler and parts. BlockRestore can use the root context service. NativeWindow is created after startup returns. | Startup ordering, duplicate startup, disposal before startup, restore and reload tests |
 | Settings and listener order | DesktopMain.initServices applies user settings and editor options before Ready. The window retains native subscriptions before Workbench.startup. Workbench creates and releases WorkbenchContextKeysHandler. Menus subscribe to their own scopes. The context factory only supplies context keys. | Startup probe checks settings and listeners before the context service is resolved, plus disposal and partial startup tests |
 | Host notification and restore callbacks | Notifications factory in `browser/parts/notifications/notificationsCommands.zig` and one-shot Restoration in `browser/parts/editor/editorRestoration.zig` | Notification, session and workspace restoration tests |
+| Panel tab visibility | ViewContainerModel evaluates registered conditions. PaneCompositeBar observes active descriptors. Output and terminal changes no longer refresh every tab. | Hidden active views, direct opens, listener disposal, preview activation before input and reset after restore |
+| Panel view lookup | ViewsService resolves the active descriptor and the live single-view body. PaneCompositePart tracks the focused composite. | Problems on first mount, preview lookup before and after activation, Debug Console and Output focus |
 | Title menus | PanelPart creates PanelTitle with the mounted title. The Problems and Refactor Preview bodies declare their menus. EditorGroupView creates actions for a mounted pane and releases them when empty. | Startup before presentation, merged panel actions, close and reopen, Multi Diff toolbar context |
 | Editor history and recents | Navigation and Reopen Closed Editor resolve `IHistoryService` through Action2. `NativeWorkspacesService` owns application recents and publishes changes. The history descriptor resolves storage, workspaces, files and context keys before editor restoration. The window supplies navigation and native callbacks. | Reopen a batch and a moved tab, filtered navigation, cancellation, global before workspace clear, removal of a missing entry |
 | Task lifetime | The delayed `ITaskService` descriptor owns construction. The terminal controller unregisters commands and releases the instance before the context service goes away. `TaskStatusBar` and `RunAutomaticTasks` consume the interface. The extension host still needs concrete attachment and cancellation hooks. | First command before Restored, shared status events, running and finished tasks, build progress, trust change, explicit opt-out, command replacement and shutdown |

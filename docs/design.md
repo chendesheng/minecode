@@ -2381,10 +2381,15 @@ remains separate from the service's optional delegate.
   `ViewContainerLocation.Panel` with orders 0/1/2/3
   (`markers.contribution.ts`, `output.contribution.ts`,
   `debug.contribution.ts`, `terminal.contribution.ts`), so they share the
-  bottom panel title instead of being side-bar views. Their views have no
-  `when`, so upstream `hideIfEmpty` keeps all four tabs visible even when a
-  view body is empty; `hideIfEmpty` still drives Refactor Preview and
-  extension/custom containers through their active view descriptors. `Ctrl-J`
+  bottom panel title. Problems, Output and Terminal have unconditional
+  descriptors. Upstream gates Debug Console on `CONTEXT_DEBUGGERS_AVAILABLE`.
+  Minecode keeps its read-only REPL visible because debugger availability
+  is still unported. `PaneCompositeBar` follows active descriptors for
+  `hideIfEmpty`, including contributed containers. Hiding a view or emptying
+  its contents leaves the descriptor active. Refactor Preview follows
+  `refactorPreview.enabled` through the shared context service. A direct
+  terminal open can also show an empty tab until the composite closes.
+  `Ctrl-J`
   toggles the panel, `Ctrl-Shift-M` opens/focuses Problems, `Ctrl-Shift-U`
   toggles Output, `Ctrl-Shift-Y` toggles Debug Console and `Alt-Shift-T`
   toggles the terminal container. Composite tabs are draggable: a press arms

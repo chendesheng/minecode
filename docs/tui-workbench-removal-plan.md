@@ -277,7 +277,7 @@ the portable Workbench in place and attaches the terminal services.
 `DesktopMain.initServices` supplies window-scoped registries and native
 bindings. `Workbench.startup` resolves them through a strict instantiation
 service and starts the contribution and editor factory registries before
-binding context keys. The notification factory and editor restoration data
+creating WorkbenchContextKeysHandler. The notification factory and editor restoration data
 replace their former host callbacks. The returned instantiation service
 creates `NativeWindow`. The portable Workbench no longer takes a host.
 DesktopMain applies configuration and editor options before Ready and
@@ -286,8 +286,10 @@ WorkbenchContextKeysHandler through a typed descriptor. Panel and editor title
 menus follow title mounting and pane activation. The task service resolves
 context keys on construction. Each menu observes the context used to
 evaluate it. Editor restoration resolves history for fresh and restored
-groups before opening the editor barrier. The context factory now creates
-only the scoped context.
+groups before opening the editor barrier. The window registers the
+configuration-aware root context service before Ready. Contributions can
+resolve keys during BlockRestore without creating the workbench handler
+or the part title menus.
 Editor navigation and reopen commands resolve `IHistoryService` at
 invocation. Open Recent uses `IWorkspacesService`. Clear Recently Opened
 resolves both services before requesting confirmation. The native adapter
@@ -411,6 +413,12 @@ symbol model service at Eventually. The model service binds its timers
 during construction. The sidebar and panel register
 their bodies with PaneCompositePart. Switching composites detaches retained
 content. Reopening Refactor Preview reuses its original button listeners.
+Panel focus is identified by the focused composite. Registered descriptors
+drive the tab bar through ViewContainerModel. The bulk edit contribution
+sets the preview condition before opening and resets it after restoring
+the previous panel. The views service resolves the single-view body
+through its active descriptor. Desktop composition still supplies the
+explicit body slots and creates several views before first reveal.
 SCMContribution mounts and unregisters Changes and Graph independently
 of Git activation. Group menus follow the visible repository lifetime.
 The Git provider supplies the input command and an observable action

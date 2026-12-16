@@ -11,6 +11,22 @@ desktop adapters, importers, tests and ownership gaps.
 
 ## Startup and input ownership on 2026-12-17
 
+The root context service is available during `BlockRestore`. As in
+`workbench.ts`, the workbench handler binds layout and working-copy keys
+after editor factories start. The startup test resolves the service from
+the factory and checks `mainEditorAreaVisible` on both sides of that step.
+
+The five built-in panel registrations follow their contribution files.
+`viewContainerModel.ts` orders visible removals, active changes and visible
+additions. The Zig model rechecks visibility after synchronous listeners.
+The two reentrant visibility cases in `viewContainerModel.test.ts` cover
+showing and hiding during activation. `paneCompositeBar.ts` observes active
+descriptors. The bar releases subscriptions before the models are freed.
+The views service follows `viewsService.ts` by checking descriptor activity
+before opening a single-view composite. The terminal still allows an
+explicit composite open for an empty preview, uses the alias `terminal`,
+and lacks debugger availability gating and cross-location view movement.
+
 The shared entry point follows `snippets.service.contribution.ts` for
 delayed registration. The registry accepts users before creation, and
 `SnippetsService` attaches its handler through the Restored barrier as in
@@ -471,7 +487,7 @@ ExplorerView now handles active-editor reveal through the editor service event a
 
 Shared Action2 and menu registration now lives in `workbench.common.main.zig`, the explicit Zig equivalent of upstream side-effect imports. The native window supplies only bound contribution instances and extension descriptors, preserving palette order. Existing tab rendering/hit tests (including the baseline close-button setting case) now run at `src/vs/workbench/test/browser/parts/editor/multiEditorTabsControl.test.zig` without exposing private implementation constants.
 
-EditorFactoryRegistry now retains deferred serializer factories and starts after the Workbench contributions registry, before context keys and rendering. Session restore prepares group identities/grid first, then materializes editor inputs after the registry has started. Native profile/session serializers are explicit borrowed factories. The integration test restores an image using a deferred serializer and checks that its factory sees LifecyclePhase.Ready. The five lines added to restore the upstream registry phase were matched by five lines removed from the native window.
+EditorFactoryRegistry now retains deferred serializer factories and starts after the Workbench contributions registry, before WorkbenchContextKeysHandler and rendering. Session restore prepares group identities/grid first, then materializes editor inputs after the registry has started. Native profile/session serializers are explicit borrowed factories. The integration test restores an image using a deferred serializer and checks that its factory sees LifecyclePhase.Ready. The five lines added to restore the upstream registry phase were matched by five lines removed from the native window.
 
 The Git extension CommandContribution now constructs its own repository-targeted Commands and resource/confirmation adapters using IEditorService, IConfigurationService and IDialogService. Branch publish/sync decisions and resource-action error reporting have left the native window; only focus, status, file-change and frame callbacks cross the native boundary.
 
