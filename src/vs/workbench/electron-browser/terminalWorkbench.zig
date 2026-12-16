@@ -2981,7 +2981,7 @@ pub const TerminalWorkbench = struct {
         self.clearSidebarViewHover();
         if (self.activeSidebarViewContainer()) |container| container.cancelHeaderDrag();
         _ = try self.activity_bar_part.setActive(id);
-        _ = try self.sidebar_part.openPaneComposite(id);
+        _ = try self.sidebar_part.openPaneCompositeWithFocus(id, focus);
         try self.setSidebarVisible(true);
         try self.syncActivityBarVisibility();
         self.layoutAll();
@@ -2990,7 +2990,6 @@ pub const TerminalWorkbench = struct {
         if (focus) {
             self.setFocus(.sidebar);
             self.statusbar.main_part.clearFocus();
-            self.sidebar_part.pane.focusActiveComposite();
         }
         self.markers_controller.clearHighlight();
     }

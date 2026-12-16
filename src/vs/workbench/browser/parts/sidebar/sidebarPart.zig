@@ -527,10 +527,14 @@ pub const SidebarPart = struct {
     }
 
     pub fn openPaneComposite(self: *SidebarPart, id: []const u8) !bool {
+        return self.openPaneCompositeWithFocus(id, true);
+    }
+
+    pub fn openPaneCompositeWithFocus(self: *SidebarPart, id: []const u8, focus: bool) !bool {
         if (self.pane.getPaneComposite(id) == null) return false;
         if (self.pane.active_id != null and !std.mem.eql(u8, self.pane.active_id.?, id)) self.setActiveContainerVisible(false);
         self.focusActiveContainer(false);
-        const opened = try self.pane.openPaneComposite(id, true);
+        const opened = try self.pane.openPaneComposite(id, focus);
         if (opened == null) return false;
         if (!self.visible) {
             self.visible = true;

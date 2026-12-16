@@ -237,7 +237,17 @@ pub const PaneCompositePart = struct {
 
     pub fn focusActiveComposite(self: *const PaneCompositePart) void {
         const body = self.activeBody() orelse return;
-        if (body.focus) |focus| focus(body.context);
+        if (body.focus) |focus| return focus(body.context);
+        self.focusBody();
+    }
+
+    /// A mounted view with no dedicated focus method receives focus on its
+    /// body, without replacing the focused child of an already open view.
+    pub fn focusBody(self: *const PaneCompositePart) void {
+        const parent = self.activeContainer() orelse return;
+        if (parent.contains(parent.ownerDocument().focusedElement())) return;
+        const target = parent.firstChild() orelse return;
+        _ = @import("../../../base/browser/ui/viewBody.zig").ViewBody.focusElement(target);
     }
 
     pub fn unregisterBody(self: *PaneCompositePart, id: []const u8) void {
@@ -380,8 +390,8 @@ pub const PaneCompositePart = struct {
         _ = try self.bar.add(descriptor.id, descriptor.name, descriptor.order, null);
         if (self.active_id) |current| {
             if (std.mem.eql(u8, current, id)) {
-                // Upstream focuses the already active composite and returns.
                 self.visible = true;
+                if (focus) self.focusActiveComposite();
                 return descriptor;
             }
             _ = try self.hideActiveComposite();
@@ -394,6 +404,7 @@ pub const PaneCompositePart = struct {
         self.last_active_id = descriptor.id;
         self.visible = true;
         _ = self.bar.activate(descriptor.id);
+        if (focus) self.focusActiveComposite();
         try self.on_did_change.fire({});
         try self.on_did_pane_composite_open.fire(.{ .id = descriptor.id, .focus = focus });
         return descriptor;
@@ -641,6 +652,35 @@ test "paneCompositePart: switching detaches hidden content and reuses the same D
     try std.testing.expectEqual(@as(u32, 'A'), window.grid().cluster[0]);
     try part.hideActivePaneComposite();
     try std.testing.expect(parent.firstChild() == null);
+}
+
+test "paneCompositePart: focus on open precedes the event and reopening can restore focus" {
+    const Probe = struct {
+        calls: usize = 0,
+        opened: usize = 0,
+
+        fn focus(context: *anyopaque) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.calls += 1;
+        }
+
+        fn onOpen(event: OpenEvent, self: *@This()) !void {
+            if (event.focus) try std.testing.expectEqual(1, self.calls);
+            self.opened += 1;
+        }
+    };
+    var probe = Probe{};
+    var part = PaneCompositePart.init(std.testing.allocator, "panel", "panel", .panel);
+    defer part.deinit();
+    try part.addPaneComposite(.{ .id = "first", .name = "First" });
+    try part.registerBody("first", .{ .context = &probe, .focus = Probe.focus });
+    _ = try part.on_did_pane_composite_open.listen(&probe, Probe.onOpen);
+    _ = try part.openPaneComposite("first", true);
+    _ = try part.openPaneComposite("first", false);
+    try std.testing.expectEqual(1, probe.calls);
+    _ = try part.openPaneComposite("first", true);
+    try std.testing.expectEqual(2, probe.calls);
+    try std.testing.expectEqual(1, probe.opened);
 }
 
 test "paneCompositePart: open, hide and last active" {

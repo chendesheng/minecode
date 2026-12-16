@@ -30,15 +30,18 @@ pub const ViewBody = struct {
         return dispatchKeyTo(self.element orelse return false, key);
     }
 
-    pub fn dispatchKeyTo(node: *ui.Node, key: *const ui.KeyEvent) bool {
-        const doc = node.ownerDocument();
-        if (!node.contains(doc.focusedElement())) {
-            if (!node.isFocusableFlag()) {
-                node.setFocusable(true);
-                node.setTabIndex(-1) catch return false;
-            }
-            if (!node.focus()) return false;
+    pub fn focusElement(node: *ui.Node) bool {
+        if (node.contains(node.ownerDocument().focusedElement())) return true;
+        if (!node.isFocusableFlag()) {
+            node.setFocusable(true);
+            node.setTabIndex(-1) catch return false;
         }
+        return node.focus();
+    }
+
+    pub fn dispatchKeyTo(node: *ui.Node, key: *const ui.KeyEvent) bool {
+        if (!focusElement(node)) return false;
+        const doc = node.ownerDocument();
         var event = key.*;
         _ = doc.dispatchEventInFocusScope(&event, node);
         return event.default_prevented or event.propagation_stopped;
