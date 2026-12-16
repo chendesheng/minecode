@@ -709,8 +709,6 @@ pub const TerminalWorkbench = struct {
             .window_events = &self.window_events,
             .workspace = self.workspace,
             .configuration_binding = &self.configuration_binding,
-            .request_frame_context = self,
-            .request_frame = requestWorkbenchFrame,
         };
         self.settings_watcher = null;
         self.contributions = contributions_mod.WorkbenchContributions.init(allocator);

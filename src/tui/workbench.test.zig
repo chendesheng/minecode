@@ -21356,7 +21356,11 @@ test "Workbench: JSON activation follows a language change on an unmounted model
     try std.testing.expectEqual(job, wb.json_runtime.activation);
     const deadline = time_compat.milliTimestamp(io) + 5000;
     while (wb.json_runtime.client == null and time_compat.milliTimestamp(io) < deadline) {
-        _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+        const redraw = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+        if (wb.json_runtime.client != null) {
+            try std.testing.expect(redraw);
+            break;
+        }
         time_compat.sleepMillis(io, 1);
     }
     try std.testing.expect(wb.json_runtime.client != null);

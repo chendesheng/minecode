@@ -33,8 +33,6 @@ pub const JsonLanguageRuntime = struct {
     configuration_binding: *ConfigurationServiceBinding,
     client: ?*json_language.Client = null,
     features: ?*json_features_mod.JsonLanguageFeatures = null,
-    request_frame_context: *anyopaque,
-    request_frame: *const fn (context: *anyopaque) void,
     activation: ?*Activation = null,
     file_listener: ?Subscription = null,
     configuration_listener: ?Subscription = null,
@@ -226,7 +224,7 @@ pub const JsonLanguageRuntime = struct {
                 owner.client = started;
                 if (owner.features) |features| features.setClient(started);
                 owner.configure();
-                owner.request_frame(owner.request_frame_context);
+                // Returning true requests presentation through Queue.dispatchChecked.
                 return true;
             }
             return false;
