@@ -86,6 +86,17 @@ pub const GitFileSystemProvider = struct {
     pub const OpenDocuments = struct {
         context: *anyopaque,
         is_open: *const fn (*anyopaque, []const u8) bool,
+
+        const Resolver = @import("../../../vs/workbench/services/textmodelResolver/common/textModelResolverService.zig").TextModelResolverService;
+
+        pub fn forResolver(resolver: *Resolver) OpenDocuments {
+            return .{ .context = resolver, .is_open = isOpen };
+        }
+
+        fn isOpen(context: *anyopaque, path: []const u8) bool {
+            const resolver: *Resolver = @ptrCast(@alignCast(context));
+            return resolver.hasResolvedModel(.{ .scheme = "file", .path = .{ .raw = path } });
+        }
     };
 
     const three_minutes = 3 * 60 * 1000;

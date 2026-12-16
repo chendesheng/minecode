@@ -15,7 +15,58 @@ const repository = @import("repository.zig");
 const Repository = repository.Repository;
 const FileSystem = @import("fileSystemProvider.zig").GitFileSystemProvider;
 
+const GitBaseExtension = @import("../../git-base/src/extension.zig").GitBaseExtension;
+const BuiltinHost = @import("../../../vs/workbench/api/browser/builtinExtensionHost.zig").BuiltinExtensionHost;
+pub const Registration = struct {
+    model: *Model,
+    commands: *@import("commands.zig").CommandContribution,
+    provider: *FileSystem,
+    trust: trust.WorkspaceTrustManagementService,
+    scm: *@import("../../../vs/workbench/contrib/scm/browser/scm.contribution.zig").SCMContribution,
+    features: ?*@import("../../../vs/editor/common/services/languageFeaturesService.zig").LanguageFeaturesService,
+    resolver: *@import("../../../vs/workbench/services/textmodelResolver/common/textModelResolverService.zig").TextModelResolverService,
+    io: std.Io,
+    window: *@import("../../../vs/base/common/windowDispatch.zig").Queue,
+    helpers: ?@import("ipc/ipcServer.zig").Host,
+    on_disabled: *const fn (?*anyopaque, []const u8) void,
+    on_disabled_context: *anyopaque,
+};
+
+/// Compiled-in equivalent of activating git-base before vscode.git.
+/// The extension host owns deactivation and provider disposables.
+pub fn register(accessor: @import("../../../vs/platform/instantiation/common/instantiation.zig").ServicesAccessor, extension: *GitExtension, host: *BuiltinHost, services: Registration) !void {
+    extension.* = .{
+        .model = services.model,
+        .commands = services.commands,
+        .provider = services.provider,
+        .trust = services.trust,
+        .scm = services.scm,
+        .workspace = try accessor.get(workspace.workspace_context_service_id),
+        .trust_requests = (try accessor.get(@import("../../../vs/platform/workspace/common/workspaceTrust.zig").workspace_trust_request_service_id)).*,
+        .editors = (try accessor.get(editor.editor_service_id)).*,
+        .file_service = (try accessor.get(files.file_service_id)).*,
+        .open_documents = .forResolver(services.resolver),
+        .options = .{
+            .io = services.io,
+            .window = services.window,
+            .host_service = (try accessor.get(@import("../../../vs/workbench/services/host/browser/host.zig").host_service_id)).*,
+            .context_keys = (try accessor.get(@import("../../../vs/platform/contextkey/common/contextkey.zig").context_key_service_id)).*,
+            .host = .{ .context = extension, .helpers = services.helpers },
+            .notifications = (try accessor.get(@import("../../../vs/platform/notification/common/notification.zig").notification_service_id)).*,
+            .on_disabled = services.on_disabled,
+            .on_disabled_context = services.on_disabled_context,
+        },
+    };
+    if (services.features) |features| {
+        extension.base = .{ .features = features };
+        try host.registerBuiltin(extension.base.?.interface());
+    }
+    try host.registerBuiltin(extension.interface());
+    host.activate();
+}
+
 pub const GitExtension = struct {
+    base: ?GitBaseExtension = null,
     model: *Model,
     commands: *@import("commands.zig").CommandContribution,
     provider: *FileSystem,

@@ -531,7 +531,6 @@ pub const TerminalWorkbench = struct {
     is_pasting: bool = false,
     suppress_global_command: bool = false,
     git_model: git_model_mod.Model,
-    git_base_extension: @import("../../../extensions/git-base/src/extension.zig").GitBaseExtension = undefined,
     trust_requests: @import("../services/workspaces/common/workspaceTrust.zig").WorkspaceTrustRequestService,
     trust_request_api: @import("../../platform/workspace/common/workspaceTrust.zig").IWorkspaceTrustRequestService,
     git_extension: @import("../../../extensions/git/src/main.zig").GitExtension = undefined,
@@ -3953,50 +3952,25 @@ pub const TerminalWorkbench = struct {
     }
 
     pub fn activateGitWithHelpers(self: *TerminalWorkbench, helpers: ?@import("../../../extensions/git/src/ipc/ipcServer.zig").Host) !void {
-        if (self.language_features) |features| {
-            self.git_base_extension = .{ .features = features };
-            try self.builtin_host.registerBuiltin(self.git_base_extension.interface());
-        }
-        self.git_extension = .{
+        const git = @import("../../../extensions/git/src/main.zig");
+        try self.instantiation.invokeFunction(git.register, .{ &self.git_extension, self.builtin_host, git.Registration{
             .model = &self.git_model,
             .commands = &self.git_commands,
-            .trust = self.trust_requests.management,
-            .trust_requests = self.trust_request_api,
             .provider = &self.git_file_provider,
-            .workspace = self.workspace,
-            .editors = self.editor_api,
+            .trust = self.trust_requests.management,
             .scm = &self.scm,
-            .file_service = self.file_service_api,
-            .options = .{
-                .io = self.io,
-                .window = &self.window_events,
-                .host_service = self.host_api,
-                .context_keys = (try self.ensureContextKeys()).interface(),
-                .host = .{ .context = self, .helpers = helpers },
-                .notifications = self.notification_api,
-                .on_disabled = gitDisabled,
-                .on_disabled_context = self,
-            },
-            .open_documents = self.gitOpenDocuments(),
-        };
-        try self.builtin_host.registerBuiltin(self.git_extension.interface());
-        self.builtin_host.activate();
+            .features = self.language_features,
+            .resolver = &self.text_model_resolver,
+            .io = self.io,
+            .window = &self.window_events,
+            .helpers = helpers,
+            .on_disabled = gitDisabled,
+            .on_disabled_context = self,
+        } });
     }
 
     pub fn registerGitFileSystem(self: *TerminalWorkbench) !void {
-        try self.git_file_provider.register(self.file_service_api, self.gitOpenDocuments());
-    }
-
-    fn gitOpenDocuments(self: *TerminalWorkbench) @import("../../../extensions/git/src/fileSystemProvider.zig").GitFileSystemProvider.OpenDocuments {
-        return .{
-            .context = &self.text_model_resolver,
-            .is_open = struct {
-                fn isOpen(context: *anyopaque, path: []const u8) bool {
-                    const resolver: *@import("../services/textmodelResolver/common/textModelResolverService.zig").TextModelResolverService = @ptrCast(@alignCast(context));
-                    return resolver.hasResolvedModel(.{ .scheme = "file", .path = .{ .raw = path } });
-                }
-            }.isOpen,
-        };
+        try self.git_file_provider.register(self.file_service_api, .forResolver(&self.text_model_resolver));
     }
 
     fn deinitGit(self: *TerminalWorkbench) void {
