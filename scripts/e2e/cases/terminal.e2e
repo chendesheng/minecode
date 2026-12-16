@@ -25,3 +25,36 @@ expect screen() "Resumed>"
 type "printf 'TerminalInterrupt%s\\n' Done"
 type Enter
 expect screen() "TerminalInterruptDone"
+
+# The same shell and its environment survive a move in each direction.
+type Ctrl+P ">Move Terminal into Editor Area"
+expect screen(.picker) "Move Terminal into Editor Area"
+type Enter
+expect screen(.editor) "TerminalInterruptDone"
+type "printf editor > terminal-move"
+type Enter
+expect file("terminal-move") equals "editor"
+type Ctrl+P ">Move Terminal into Panel"
+expect screen(.picker) "Move Terminal into Panel"
+type Enter
+expect screen() "TerminalInterruptDone"
+type "printf panel >> terminal-move"
+type Enter
+expect file("terminal-move") equals "editorpanel"
+type Alt+Q
+expect app() stopped
+
+# Disabling chord prefixes gives Ctrl+K to Bash. Removing Quick Open from
+# the default skip list does the same for Ctrl+P only inside the terminal.
+settings {"terminal.integrated.commandsToSkipShell":["-workbench.action.quickOpen"],"terminal.integrated.allowChords":false}
+launch terminal.txt
+expect screen() "TerminalFixtureText"
+type Ctrl+P ">New Terminal"
+expect screen(.picker) "New Terminal"
+type Enter
+expect screen() "$"
+type "printf '\\113eysReady\\n'; read -rsn2 keys; [ \"$keys\" = \"$(printf '\\020\\013')\" ] && printf received > terminal-keys"
+type Enter
+expect screen() "KeysReady"
+type Ctrl+P Ctrl+K
+expect file("terminal-keys") equals "received"
