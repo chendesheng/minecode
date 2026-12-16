@@ -6779,13 +6779,17 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try rename_controller.widget.input.setValue("previewed");
             try workbench.commands.execute("acceptRenameInputWithPreview");
             const preview_deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
-            while (!workbench.bulk_edit_preview.?.hasInput() and time_compat.milliTimestamp(std.testing.io) < preview_deadline) {
+            const PreviewPane = @import("../../contrib/bulkEdit/browser/preview/bulkEditPane.zig").BulkEditPane;
+            while (time_compat.milliTimestamp(std.testing.io) < preview_deadline) {
+                if (workbench.views_api.getViewWithId(PreviewPane)) |preview| if (preview.hasInput()) break;
                 _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
                 time_compat.sleepMillis(std.testing.io, 10);
             }
-            try std.testing.expect(workbench.bulk_edit_preview.?.hasInput());
+            const preview_pane = workbench.views_api.getViewWithId(PreviewPane) orelse return error.PreviewNotMounted;
+            try std.testing.expect(preview_pane.hasInput());
             try workbench.commands.execute("refactorPreview.discard");
-            try std.testing.expect(!workbench.bulk_edit_preview.?.hasInput());
+            try std.testing.expect(!preview_pane.hasInput());
+            try std.testing.expect(workbench.views_api.getViewWithId(PreviewPane) == null);
             try std.testing.expect(!selection_editor.rename_input_visible);
 
             const SemanticResult = @import("../../../editor/common/languages.zig").SemanticTokensResult;

@@ -93,6 +93,27 @@ pub const BulkEditPane = struct {
         }
     };
 
+    pub const Options = struct {
+        allocator: Allocator,
+        window: *dispatch.Queue,
+    };
+
+    pub fn createView(accessor: @import("../../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor, self: *BulkEditPane, options: Options) !void {
+        self.* = init(options.allocator, .{
+            .files = (try accessor.get(files.file_service_id)).*,
+            .models = (try accessor.get(models.model_service_id)).*,
+            .text = (try accessor.get(resolver.text_model_service_id)).*,
+            .editors = (try accessor.get(editor_service.editor_service_id)).*,
+            .window = options.window,
+            .dialogs = (try accessor.get(dialogs.dialog_service_id)).*,
+            .storage = (try accessor.get(storage.storage_service_id)).*,
+            .menus = try accessor.get(menus.menu_service_id),
+            .context_menu = (try accessor.get(context_menus.context_menu_service_id)).*,
+        });
+        errdefer self.deinit();
+        try self.bindContextKeys((try accessor.get(contextkey.context_key_service_id)).*);
+    }
+
     pub fn init(a: Allocator, services: Services) BulkEditPane {
         const grouping = if (services.storage) |value| if (value.get("refactorPreview.groupByFile", .profile, null)) |stored| !std.mem.eql(u8, stored, "false") else true else true;
         return .{ .allocator = a, .services = services, .on_did_finish = .init(a), .group_by_file = grouping };

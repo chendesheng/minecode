@@ -343,7 +343,6 @@ pub const TerminalWorkbench = struct {
     status_hint_buf: [256]u8 = undefined,
     /// Branch-aware placeholder for the Source Control commit input.
     markers_controller: markers_window_controller.Controller,
-    bulk_edit_preview: ?BulkEditPane = null,
     workspace: *WorkspaceContextService,
     label_service: @import("../services/label/common/labelService.zig").LabelService,
     label_api: @import("../../platform/label/common/label.zig").ILabelService,
@@ -521,7 +520,6 @@ pub const TerminalWorkbench = struct {
         self.editor_status = null;
         self.status_hint_accessor = null;
         self.tunnel_view = null;
-        self.bulk_edit_preview = null;
         self.sidebar_view_state = .{ .allocator = allocator, .io = io };
         self.tab_focus = .init(allocator);
         errdefer self.tab_focus.deinit();
@@ -1657,9 +1655,6 @@ pub const TerminalWorkbench = struct {
         for (self.workspace.getWorkspace().folders.items) |folder| try self.workspaces_api.addRecentlyOpened(.{ .kind = .folder, .path = folder.resource });
         _ = try self.services.set(@import("../services/host/browser/host.zig").host_service_id, &self.host_api);
         _ = try self.services.set(@import("../../platform/label/common/label.zig").label_service_id, &self.label_api);
-        self.bulk_edit_preview = BulkEditPane.init(self.allocator, .{ .files = self.file_service_api, .models = self.model_service_api, .text = self.text_model_api, .editors = self.editor_api, .window = &self.window_events, .dialogs = self.dialog_api, .storage = self.storage_service.api, .menus = &self.menu_service, .context_menu = self.context_menu_api });
-        const Body = @import("../browser/parts/paneCompositePart.zig").CompositeBody;
-        try self.bulk_edit_preview.?.bindContextKeys(self.core.context_keys);
         try self.markers_controller.bindContextKeys(self.core.context_keys);
         try self.sidebar_part.pane.registerBody("search", self.search_window.compositeBody());
         try self.panel_part.pane.registerSingleView(OUTPUT_VIEW_ID, @import("../contrib/output/browser/outputView.zig").OutputViewPane, self.instantiation, .{
@@ -1668,7 +1663,10 @@ pub const TerminalWorkbench = struct {
             .host = .{ .context = self, .changed = requestWorkbenchFrame, .open_path = openOutputPathHost },
         });
         try self.panel_part.pane.registerSingleView(DEBUG_PANEL_ID, Repl, self.instantiation, .{});
-        try self.panel_part.pane.registerBody(BulkEditPane.ID, Body.viewSlot(BulkEditPane, &self.bulk_edit_preview));
+        try self.panel_part.pane.registerSingleView(BulkEditPane.ID, BulkEditPane, self.instantiation, .{
+            .allocator = self.allocator,
+            .window = &self.window_events,
+        });
         try self.markers_controller.register(&self.panel_part.pane, .{
             .instantiation = self.instantiation,
             .window = &self.window_events,
@@ -1737,7 +1735,6 @@ pub const TerminalWorkbench = struct {
         self.dialog_handler = try @import("../browser/parts/dialogs/dialog.web.contribution.zig").DialogHandlerContribution.create(self.allocator, &self.dialog_service.model);
         errdefer self.dialog_handler.destroy();
         try self.dialog_handler.attachWindow(self.ui_window, &self.ui_window.pointer);
-        self.bulk_edit_preview = null;
         try @import("../workbench.common.main.zig").registerEditorStylesheets(self.ui_window.document());
         self.layout.zen_host = .{
             .context = self,
@@ -1856,15 +1853,9 @@ pub const TerminalWorkbench = struct {
         }, "workbench.hint", .right, .{ .number = 0 });
     }
 
-    fn deinitBulkEditPreview(self: *TerminalWorkbench) void {
-        if (self.bulk_edit_preview) |*pane| pane.deinit();
-        self.bulk_edit_preview = null;
-    }
-
     fn deinitShellModels(self: *TerminalWorkbench) void {
         self.extensions_controller.detach();
         self.testing_contribution.deinit();
-        self.deinitBulkEditPreview();
         if (self.list_focus_subscription) |subscription| subscription.dispose();
         self.list_focus_subscription = null;
         if (self.list_selection_subscription) |subscription| subscription.dispose();
@@ -2300,7 +2291,7 @@ pub const TerminalWorkbench = struct {
         }
         if (self.configuration) |configuration| configuration.cancelUpdates();
         self.text_model_resolver.cancelPendingSaves();
-        self.deinitBulkEditPreview();
+        self.panel_part.pane.disposeComposites();
         self.bulk_edit_service.cancelFileJobs();
         self.editor_opening.unbindWorkingCopyFileService();
         self.text_file_model_manager.deinit();

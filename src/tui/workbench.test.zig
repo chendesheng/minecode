@@ -17431,7 +17431,7 @@ test "Diff editor commands: refactor preview shows real multi-diff models and ap
 
         fn opened(event: @import("../vs/workbench/browser/parts/paneCompositePart.zig").OpenEvent, self: *@This()) !void {
             if (std.mem.eql(u8, event.id, Pane.ID)) {
-                self.enabled_before_input = self.window.context_keys.interface().getContextKeyValue("refactorPreview.enabled").boolean and !self.window.bulk_edit_preview.?.hasInput();
+                self.enabled_before_input = self.window.context_keys.interface().getContextKeyValue("refactorPreview.enabled").boolean and !self.window.views_api.getViewWithId(Pane).?.hasInput();
             }
         }
     };
@@ -17445,7 +17445,7 @@ test "Diff editor commands: refactor preview shows real multi-diff models and ap
     var probe: Probe = .{};
     const pending = try wb.bulk_edit_api.apply(.{ .edits = &edits }, .{ .show_preview = true }, .{ .context = &probe, .complete = Probe.complete });
     try std.testing.expect(pending != null);
-    const pane = &wb.bulk_edit_preview.?;
+    const pane = wb.views_api.getViewWithId(Pane).?;
     try std.testing.expect(pane.hasInput());
     try std.testing.expectEqualStrings(Pane.ID, wb.geometry().activePanelId());
     try std.testing.expect(reveal.enabled_before_input);
@@ -17537,7 +17537,7 @@ test "Diff editor commands: refactor preview restores per-grouping tree state an
     const wb = window.workbench;
     var probe: Probe = .{};
     _ = try wb.bulk_edit_api.apply(.{ .edits = &edits }, .{ .show_preview = true }, .{ .context = &probe, .complete = Probe.complete });
-    const pane = &wb.bulk_edit_preview.?;
+    const pane = wb.views_api.getViewWithId(@import("../vs/workbench/contrib/bulkEdit/browser/preview/bulkEditPane.zig").BulkEditPane).?;
     for (0..5000) |_| {
         if (pane.session.?.tree_view != null) break;
         _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));

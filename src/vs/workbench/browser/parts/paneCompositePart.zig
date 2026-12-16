@@ -429,16 +429,26 @@ pub const PaneCompositePart = struct {
         return self.composite_containers.get(self.active_id orelse return null);
     }
 
-    pub fn deinit(self: *PaneCompositePart) void {
-        var bodies = self.bodies.valueIterator();
+    /// CompositePart.dispose runs while services borrowed by views are
+    /// still live. Detach the registrations before disposal can reenter
+    /// the part. Shutdown has no replacement view or placeholder to draw.
+    pub fn disposeComposites(self: *PaneCompositePart) void {
+        self.placement = null;
+        var registrations = self.bodies;
+        self.bodies = .empty;
+        defer registrations.deinit(self.allocator);
+        var bodies = registrations.valueIterator();
         while (bodies.next()) |body| if (body.dispose) |dispose| dispose(body.context);
+    }
+
+    pub fn deinit(self: *PaneCompositePart) void {
+        self.disposeComposites();
         var containers = self.composite_containers.valueIterator();
         while (containers.next()) |node| {
             node.*.remove();
             node.*.release();
         }
         self.composite_containers.deinit(self.allocator);
-        self.bodies.deinit(self.allocator);
         self.on_did_change.deinit();
         self.on_did_pane_composite_open.deinit();
         self.on_did_pane_composite_close.deinit();
