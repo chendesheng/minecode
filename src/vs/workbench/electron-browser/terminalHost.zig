@@ -43,11 +43,6 @@ pub const TerminalHostLoop = struct {
     workbench: *Workbench,
     output: *std.Io.Writer,
     failure: ?anyerror = null,
-    extra_fds: std.ArrayList(ui.host_loop.ExtraFd) = .empty,
-    extra_sources: std.ArrayList(ExtraSource) = .empty,
-
-    const ExtraSource = union(enum) { pty_host };
-
     pub fn init(workbench: *Workbench, output: *std.Io.Writer, border_probe_bytes: ?[]const u8, image_probe_bytes: ?[]const u8) !TerminalHostLoop {
         var loop = try ui.HostLoop.init(workbench.allocator, border_probe_bytes);
         errdefer loop.deinit();
@@ -88,8 +83,6 @@ pub const TerminalHostLoop = struct {
         self.workbench.clipboard_service.attachOutput(null);
         self.workbench.window_events.setWake(null);
         self.workbench.ui_window.setPresentationScheduler(null);
-        self.extra_fds.deinit(self.workbench.allocator);
-        self.extra_sources.deinit(self.workbench.allocator);
         self.loop.deinit();
     }
 
@@ -130,69 +123,21 @@ pub const TerminalHostLoop = struct {
     fn hostPollingRequired(self: *TerminalHostLoop) bool {
         const service = self.workbench.terminal_service orelse return false;
         const host = service.options.pty_host orelse return false;
-        if (!host.isStarted()) return false;
-        return host.processCount() > 0 or service.instanceCount() > 0;
+        return host.isStarted();
     }
 
     fn waitPosix(self: *TerminalHostLoop, timeout: i32, result: *Readiness) !void {
-        const posix = std.posix;
         const workbench = self.workbench;
-        self.extra_fds.clearRetainingCapacity();
-        self.extra_sources.clearRetainingCapacity();
-        if (workbench.terminal_service) |service| {
-            if (service.options.pty_host) |host| if (host.fd()) |host_fd| try self.watchExtra(host_fd, posix.POLL.IN, .pty_host);
-        }
-        const waited = try self.loop.wait(timeout, self.extra_fds.items);
+        const waited = try self.loop.wait(timeout, &.{});
         if (waited.input) result.input = true;
         if (waited.worker) {
             if (try workbench.window_events.dispatchChecked(time_compat.milliTimestamp(workbench.async_io))) result.redraw = true;
-        }
-        for (waited.ready_extra) |ready| {
-            switch (self.extra_sources.items[ready.tag]) {
-                .pty_host => self.pumpPtyHost(),
-            }
         }
     }
 
     fn pumpPtyHost(self: *TerminalHostLoop) void {
         const service = self.workbench.terminal_service orelse return;
-        const host = service.options.pty_host orelse return;
-        if (!host.isStarted()) return;
-        const polled = host.poll() catch |err| {
-            self.failure = err;
-            return;
-        };
-        if (!polled) {
-            self.failure = error.PtyHostClosed;
-            return;
-        }
-        var changed = false;
-        var index: usize = 0;
-        while (index < service.instanceCount()) {
-            const instance = service.instanceAt(index).?;
-            changed = (instance.feedOutput() catch false) or changed;
-            if (instance.hostExitReady()) {
-                instance.onProcessExit();
-                self.workbench.disposeExitedTerminal(instance) catch |err| {
-                    self.failure = err;
-                };
-                // A reusable task terminal stays mounted with its host exit
-                // state intact, so this index must advance or the pump will
-                // re-process the same exited process forever and starve the
-                // window input loop. Disposal of a non-reused instance shifts
-                // the next instance into this index, which must be checked.
-                if (index < service.instanceCount() and service.instanceAt(index).? == instance) index += 1;
-                continue;
-            }
-            index += 1;
-        }
-        if (changed) self.workbench.requestFrame();
-    }
-
-    fn watchExtra(self: *TerminalHostLoop, fd: std.posix.fd_t, events: i16, source: ExtraSource) !void {
-        const tag = self.extra_sources.items.len;
-        try self.extra_sources.append(self.workbench.allocator, source);
-        try self.extra_fds.append(self.workbench.allocator, .{ .fd = fd, .events = events, .tag = tag });
+        service.pollPtyHost();
     }
 
     pub fn resize(self: *TerminalHostLoop, size: tui.Size) void {

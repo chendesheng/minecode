@@ -97,6 +97,8 @@ pub const TerminalService = struct {
     readiness_sources: std.ArrayList(*ReadinessSource) = .empty,
     readiness_group_subscription: ?SignalSubscription = null,
     readiness_editor_subscription: ?SignalSubscription = null,
+    readiness_pty_host_registration: ?ui.host_loop.FdRegistration = null,
+    readiness_pty_host_fd: ?i32 = null,
 
     pub fn init(allocator: Allocator, io: Io, options: Options) !*TerminalService {
         const self = try allocator.create(TerminalService);
@@ -502,6 +504,11 @@ pub const TerminalService = struct {
         if (self.readiness_editor_subscription) |subscription| subscription.dispose();
         self.readiness_editor_subscription = null;
         self.clearReadinessSources();
+        if (self.readiness_pty_host_registration) |registration| {
+            if (self.readiness_loop) |loop| loop.unregisterFd(registration);
+            self.readiness_pty_host_registration = null;
+            self.readiness_pty_host_fd = null;
+        }
         self.readiness_loop = null;
     }
 
@@ -531,6 +538,60 @@ pub const TerminalService = struct {
                 self.failure = err;
             };
         }
+        if (self.options.pty_host) |host| {
+            const current_fd = host.fd();
+            if (current_fd != self.readiness_pty_host_fd) {
+                if (self.readiness_pty_host_registration) |registration| loop.unregisterFd(registration);
+                self.readiness_pty_host_registration = null;
+                self.readiness_pty_host_fd = current_fd;
+                if (current_fd) |fd| {
+                    self.readiness_pty_host_registration = loop.registerFd(@intCast(fd), std.posix.POLL.IN, self, readinessPtyHost) catch |err| blk: {
+                        self.failure = err;
+                        break :blk null;
+                    };
+                }
+            }
+        }
+    }
+
+    fn readinessPtyHost(context: *anyopaque, _: i16) void {
+        const self: *TerminalService = @ptrCast(@alignCast(context));
+        self.pollPtyHost();
+    }
+
+    /// Reads one pty-host transport frame and distributes output/exit state to
+    /// the active terminal instances. Windows keeps using the host loop's
+    /// deadline polling path because its named-pipe handle is not pollable.
+    pub fn pollPtyHost(self: *TerminalService) void {
+        const host = self.options.pty_host orelse return;
+        if (!host.isStarted()) return;
+        const polled = host.poll() catch |err| {
+            self.failure = err;
+            return;
+        };
+        if (!polled) {
+            self.failure = error.PtyHostClosed;
+            return;
+        }
+        var changed = false;
+        var index: usize = 0;
+        while (index < self.instanceCount()) {
+            const instance = self.instanceAt(index).?;
+            changed = (instance.feedOutput() catch false) or changed;
+            if (instance.hostExitReady()) {
+                instance.onProcessExit();
+                if (self.getInstanceFromId(instance.id)) |exited| {
+                    if (self.options.exit_handler) |handler| handler.callback(handler.context, exited.id);
+                }
+                // A reusable task terminal stays mounted with its host exit
+                // state intact; otherwise removal shifts the next instance into
+                // this index and it must be checked.
+                if (index < self.instanceCount() and self.instanceAt(index).? == instance) index += 1;
+                continue;
+            }
+            index += 1;
+        }
+        if (changed) self.on_did_change_output.fire({}) catch {};
     }
 
     fn registerOutputSource(self: *TerminalService, loop: *ui.HostLoop, instance: *TerminalInstance, fd: std.posix.fd_t) !void {

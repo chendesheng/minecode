@@ -228,9 +228,11 @@ dispatch, covered by `ui/tests/terminal_host.zig`) for PTY and extension
 transports to adopt. POSIX terminal instances now register their output and
 exit descriptors from `TerminalService.attachReadiness` (refreshed on group and
 editor instance changes, with input-triggered write-interest updates), and the
-terminal host loop no longer scans instances per wait; the pty-host pipe and
-Windows polling path still need to move onto the same registrations, as does
-the extension transport.
+terminal host loop no longer scans instances per wait. The POSIX pty-host pipe
+is also registered from TerminalService; Windows keeps its short deadline
+poll of that named-pipe transport (the handle is not pollable there) without
+scanning terminal instances. The extension transport still needs to adopt
+the same registrations.
 
 ### Phase 2 — Complete service instantiation
 
