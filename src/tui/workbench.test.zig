@@ -14663,6 +14663,16 @@ test "workbench context keys observe part visibility and dirty working copies be
     try std.testing.expect(keys.getValue("dirtyWorkingCopies").boolean);
     try editor.save();
     try std.testing.expect(!keys.getValue("dirtyWorkingCopies").boolean);
+
+    // The portable owner can detach before its underlying services go away.
+    workbench.core.disposeContextKeys();
+    try std.testing.expect(workbench.core.context_handler == null);
+    try workbench.layout.setPartHidden(false, .panel);
+    try editor.insertText("three");
+    try std.testing.expect(workbench.working_copy_service.hasDirty());
+    try std.testing.expect(!keys.getValue("panelVisible").boolean);
+    try std.testing.expect(!keys.getValue("dirtyWorkingCopies").boolean);
+    try editor.save();
 }
 
 test "Simple Browser command and API apply the same URL restrictions before terminal launch" {
@@ -14990,6 +15000,7 @@ test "workbench starts contribution and editor factory registries before context
             const layout = try accessor.get(@import("../vs/workbench/services/layout/browser/layoutService.zig").layout_service_id);
             try std.testing.expect(layout.getContainer(.editor) == null);
             try std.testing.expect(self.window.context_keys == null);
+            try std.testing.expect(self.window.core.context_handler == null);
             try std.testing.expect(self.window.native_window == null);
             self.stage = 2;
             return self.serializer.interface();
@@ -15002,6 +15013,7 @@ test "workbench starts contribution and editor factory registries before context
     _ = try wb.startup();
     try std.testing.expectEqual(@as(usize, 2), probe.stage);
     try std.testing.expect(wb.context_keys != null);
+    try std.testing.expect(wb.core.context_handler != null);
     try std.testing.expect(wb.layout.main_container != null);
     try std.testing.expect(wb.core.notification_controller != null);
     try std.testing.expect(wb.part.when_restored.is_open);

@@ -21,6 +21,7 @@ const lifecycle_mod = @import("../services/lifecycle/common/lifecycle.zig");
 const Emitter = @import("../../base/common/event.zig").Emitter;
 const async = @import("../../base/common/async.zig");
 const WindowTimer = async.WindowTimer;
+const WorkbenchContextKeysHandler = @import("contextkeys.zig").WorkbenchContextKeysHandler;
 const IContextKeyService = @import("../../platform/contextkey/common/contextkey.zig").IContextKeyService;
 const Notifications = @import("parts/notifications/notificationsCommands.zig");
 
@@ -68,6 +69,7 @@ pub const Workbench = struct {
     layout_api: layout_service.IWorkbenchLayoutService = undefined,
     lifecycle_api: lifecycle_mod.ILifecycleService = undefined,
     context_keys: IContextKeyService = undefined,
+    context_handler: ?*WorkbenchContextKeysHandler = null,
     host_service_api: host_service.IHostService = undefined,
     storage_api: storage_service.IStorageService = undefined,
     on_will_shutdown: Emitter(lifecycle_mod.WillShutdownEvent),
@@ -106,6 +108,7 @@ pub const Workbench = struct {
         self.factories = try accessor.get(editor_factories_id);
         try self.factories.?.start(accessor);
         self.context_keys = (try accessor.get(@import("../../platform/contextkey/common/contextkey.zig").context_key_service_id)).*;
+        self.context_handler = try self.instantiation.createInstance(WorkbenchContextKeysHandler, WorkbenchContextKeysHandler.descriptor);
         try self.registerListeners(accessor);
         try self.renderWorkbench(accessor, parent, options);
         try self.layout.createWorkbenchLayout();
@@ -284,6 +287,13 @@ pub const Workbench = struct {
         try self.lifecycle_api.setPhase(.Eventually);
     }
 
+    pub fn disposeContextKeys(self: *Workbench) void {
+        const handler = self.context_handler orelse return;
+        // Disposing a context key can synchronously dismiss a picker.
+        self.context_handler = null;
+        handler.deinit();
+    }
+
     pub fn disposeListeners(self: *Workbench) void {
         self.cancelRestoreTimer();
         for (&self.listeners) |*subscription| {
@@ -307,6 +317,7 @@ pub const Workbench = struct {
     pub fn dispose(self: *Workbench) void {
         if (self.disposed) return;
         self.disposed = true;
+        self.disposeContextKeys();
         self.disposeListeners();
         self.disposeNotifications();
         self.layout.dispose();

@@ -418,6 +418,7 @@ pub const TerminalWorkbench = struct {
     /// widgets had their chance, preserving the terminal dispatch order.
     editor_bindings: @import("../../platform/keybinding/common/keybindingsRegistry.zig").KeybindingsRegistry,
     working_copy_service: WorkingCopyService,
+    working_copy_api: working_copy_service_mod.IWorkingCopyService,
     /// Port of the native working-copy backup tracker's shutdown veto.
     shutdown_tracker: ?*WorkingCopyBackupTracker = null,
     working_copy_backups: ?*@import("../services/workingCopy/common/workingCopyBackupService.zig").WorkingCopyBackupService = null,
@@ -431,13 +432,8 @@ pub const TerminalWorkbench = struct {
     editor_keybinding_target: ?*Editor = null,
     global_service: ?*keybinding_service.KeybindingService,
     context_keys: ?*context_key_mod.ContextKeyService,
-    /// True while `workbench_context` is bound to the live key service.
-    /// Breadcrumb picker visibility can change during teardown (after the
-    /// handler is disposed), so derived context updates must stop there.
-    workbench_context_bound: bool = false,
     tab_focus: @import("../../editor/browser/config/tabFocus.zig").TabFocus,
     configuration_context: @import("../../platform/contextkey/browser/contextKeyService.zig").ConfigAwareContextValuesContainer,
-    workbench_context: @import("../browser/contextkeys.zig").WorkbenchContextKeysHandler,
     terminal_controller: terminal_window_controller.Controller,
     user_keybindings: *user_keybindings_mod.UserKeybindingsLoader,
     theme_controller: theme_controller_mod.Controller,
@@ -596,7 +592,6 @@ pub const TerminalWorkbench = struct {
         self.editor_keybinding_target = null;
         self.global_service = null;
         self.context_keys = null;
-        self.workbench_context_bound = false;
         self.secret_backend = null;
         self.history_initialized = false;
         self.editor_status = null;
@@ -1239,9 +1234,9 @@ pub const TerminalWorkbench = struct {
                 .dispose_diff_widget = struct {
                     fn dispose(context: *anyopaque, widget: *@import("../browser/parts/editor/editorPane.zig").DiffWidget) void {
                         const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        if (host.context_keys != null) {
-                            host.workbench_context.detachEditor(widget.original_editor);
-                            host.workbench_context.detachEditor(widget.modified_editor);
+                        if (host.core.context_handler) |handler| {
+                            handler.detachEditor(widget.original_editor);
+                            handler.detachEditor(widget.modified_editor);
                         }
                         if (host.editor_status) |status| {
                             status.detachDisposedEditor(widget.original_editor);
@@ -1588,6 +1583,8 @@ pub const TerminalWorkbench = struct {
         self.editor_pane_api = self.editor_panes.pane_service.interface();
         _ = try self.services.set(@import("../services/editor/common/editorPaneService.zig").editor_pane_service_id, &self.editor_pane_api);
         _ = try self.services.set(workspace_context.workspace_context_service_id, self.workspace);
+        self.working_copy_api = self.working_copy_service.interface();
+        _ = try self.services.set(working_copy_service_mod.working_copy_service_id, &self.working_copy_api);
         _ = try self.services.set(@import("../../editor/browser/config/tabFocus.zig").tab_focus_id, &self.tab_focus);
         _ = try self.tab_focus.on_did_change_tab_focus.listen(self, onTabFocusChanged);
         self.context_menu_api = self.context_menu_service.interface();
@@ -2443,12 +2440,7 @@ pub const TerminalWorkbench = struct {
             if (tab.original_controllers) |controls| ViewBinding.setView(controls.editor, null) catch {};
             if (tab.diff) |diff| diff.widget.detachContributions();
         };
-        if (self.context_keys != null) {
-            // Closing the breadcrumb picker during teardown must not touch the
-            // disposed window context handler.
-            self.workbench_context_bound = false;
-            self.workbench_context.deinit();
-        }
+        self.core.disposeContextKeys();
         self.saveSidebarViewStates() catch {};
         self.sidebar_view_state.deinit();
         self.editor_drop_target.deinit();
@@ -4633,9 +4625,9 @@ pub const TerminalWorkbench = struct {
     /// terminal keeps one shared OutlinePane, so it must let go of the editor
     /// while the editor is still alive.
     fn detachTabViewHandlers(self: *TerminalWorkbench, tab: *Tab) void {
-        if (self.context_keys != null) {
-            self.workbench_context.detachEditor(tab.editor);
-            if (tab.diff) |diff| self.workbench_context.detachEditor(diff.widget.original_editor);
+        if (self.core.context_handler) |handler| {
+            handler.detachEditor(tab.editor);
+            if (tab.diff) |diff| handler.detachEditor(diff.widget.original_editor);
         }
         if (self.outline_view) |view| view.detachDisposedEditor(tab.editor);
     }
@@ -4660,8 +4652,6 @@ pub const TerminalWorkbench = struct {
         self.configuration_context = .init(self.allocator, service, self.configuration_api);
         errdefer self.configuration_context.deinit();
         try self.configuration_context.registerListeners();
-        try self.workbench_context.init(service.interface(), self.layout.interface(), &self.working_copy_service);
-        errdefer self.workbench_context.deinit();
         try self.terminal_controller.initContextKeys(service.interface());
         errdefer self.terminal_controller.disposeListeners();
         try self.accessible_view.bindContextKeys(service.interface());
@@ -4671,7 +4661,6 @@ pub const TerminalWorkbench = struct {
         errdefer self.testing_service.disposeContextKeys();
         try self.testing_service.results.bindContextKeys(service.interface());
         self.context_keys = service;
-        self.workbench_context_bound = true;
         self.commands.context_keys = service.interface();
         self.updateContextKeys();
         return service;
@@ -4706,7 +4695,7 @@ pub const TerminalWorkbench = struct {
     }
 
     fn updateContextKeys(self: *TerminalWorkbench) void {
-        if (self.context_keys == null or !self.workbench_context_bound) return;
+        const handler = self.core.context_handler orelse return;
         self.lists.refreshContextKeyScopes();
         self.syncTreeFindInput();
         const active = self.activeTab();
@@ -4726,7 +4715,7 @@ pub const TerminalWorkbench = struct {
         };
         const tree_element = self.lists.treeElementState();
         const sticky_scroll_focused = self.lists.stickyScrollFocused();
-        self.workbench_context.updateWindowContext(.{
+        handler.updateWindowContext(.{
             .active_editor = target,
             .active_diff = if (active) |tab| tab.isDiff() else false,
             .active_multi_diff = multi_diff != null,

@@ -12,6 +12,19 @@ pub const WorkingCopySaveEvent = struct {
     workingCopy: *const IWorkingCopy,
 };
 
+pub const working_copy_service_id = @import("../../../../platform/instantiation/common/instantiation.zig").ServiceIdentifier(IWorkingCopyService, "workingCopyService");
+
+/// The read-only portion used by WorkbenchContextKeysHandler.
+pub const IWorkingCopyService = struct {
+    context: *anyopaque,
+    on_did_change_dirty: *Emitter(*const IWorkingCopy),
+    has_dirty: *const fn (*anyopaque) bool,
+
+    pub fn hasDirty(self: IWorkingCopyService) bool {
+        return self.has_dirty(self.context);
+    }
+};
+
 pub const WorkingCopyService = struct {
     allocator: Allocator,
     registrations: std.ArrayList(*Registration),
@@ -29,6 +42,19 @@ pub const WorkingCopyService = struct {
         content_listener: WorkingCopyListener,
         save_listener: WorkingCopyListener,
     };
+
+    pub fn interface(self: *WorkingCopyService) IWorkingCopyService {
+        return .{
+            .context = self,
+            .on_did_change_dirty = &self.on_did_change_dirty,
+            .has_dirty = struct {
+                fn get(context: *anyopaque) bool {
+                    const service: *WorkingCopyService = @ptrCast(@alignCast(context));
+                    return service.hasDirty();
+                }
+            }.get,
+        };
+    }
 
     pub fn init(allocator: Allocator) WorkingCopyService {
         return .{

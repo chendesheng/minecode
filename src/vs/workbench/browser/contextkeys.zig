@@ -2,7 +2,9 @@
 // `src/vs/workbench/browser/contextkeys.ts`. A terminal has one main window.
 const contextkeys = @import("../../platform/contextkey/common/contextkey.zig");
 const services = @import("../services/layout/browser/layoutService.zig");
-const WorkingCopyService = @import("../services/workingCopy/common/workingCopyService.zig").WorkingCopyService;
+const working_copy = @import("../services/workingCopy/common/workingCopyService.zig");
+const descriptors = @import("../../platform/instantiation/common/descriptors.zig");
+const ServicesAccessor = @import("../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
 const IWorkingCopy = @import("../services/workingCopy/common/workingCopy.zig").IWorkingCopy;
 
 const std = @import("std");
@@ -335,7 +337,8 @@ pub const WorkbenchContextKeysHandler = struct {
     rename_listener: ?usize = null,
     code_action_provider_listener: ?usize = null,
     quick_diff_context_listener: ?usize = null,
-    working_copy_service: *WorkingCopyService,
+    allocator: std.mem.Allocator,
+    working_copy_service: working_copy.IWorkingCopyService,
     dirty_working_copies: contextkeys.IContextKey,
     in_zen_mode: contextkeys.IContextKey,
     main_editor_centered: contextkeys.IContextKey,
@@ -352,8 +355,24 @@ pub const WorkbenchContextKeysHandler = struct {
     centered_listener: usize,
     visibility_listener: usize,
 
-    pub fn init(self: *@This(), keys: contextkeys.IContextKeyService, layout: services.IWorkbenchLayoutService, copies: *WorkingCopyService) !void {
+    pub const descriptor = descriptors.SyncDescriptor(WorkbenchContextKeysHandler){
+        .create = create,
+        .dispose = dispose,
+        .dependencies = &.{
+            descriptors.dependency(contextkeys.context_key_service_id),
+            descriptors.dependency(services.layout_service_id),
+            descriptors.dependency(working_copy.working_copy_service_id),
+        },
+    };
+
+    fn create(allocator: std.mem.Allocator, accessor: ServicesAccessor) !*WorkbenchContextKeysHandler {
+        const self = try allocator.create(WorkbenchContextKeysHandler);
+        errdefer allocator.destroy(self);
+        const keys = (try accessor.get(contextkeys.context_key_service_id)).*;
+        const layout = (try accessor.get(services.layout_service_id)).*;
+        const copies = (try accessor.get(working_copy.working_copy_service_id)).*;
         self.* = .{
+            .allocator = allocator,
             .layout_service = layout,
             .window_keys = try WindowContextKeys.init(keys),
             .working_copy_service = copies,
@@ -390,13 +409,19 @@ pub const WorkbenchContextKeysHandler = struct {
         self.alignment_listener = try layout.on_did_change_panel_alignment.listen(self, onPanelAlignment);
         errdefer layout.on_did_change_panel_alignment.unlisten(self.alignment_listener);
         self.dirty_listener = try copies.on_did_change_dirty.listen(self, onDidChangeDirty);
+        return self;
+    }
+
+    fn dispose(_: std.mem.Allocator, self: *WorkbenchContextKeysHandler) void {
+        self.deinit();
     }
 
     pub fn deinit(self: *@This()) void {
+        defer self.allocator.destroy(self);
         self.window_keys.diff_original_uri.reset();
         self.window_keys.diff_modified_uri.reset();
-        self.working_copy_service.allocator.free(self.diff_original_uri_owned);
-        self.working_copy_service.allocator.free(self.diff_modified_uri_owned);
+        self.allocator.free(self.diff_original_uri_owned);
+        self.allocator.free(self.diff_modified_uri_owned);
         if (self.active_editor) |editor| self.detachEditor(editor);
         self.working_copy_service.on_did_change_dirty.unlisten(self.dirty_listener);
         self.layout_service.on_did_change_panel_position.unlisten(self.position_listener);
@@ -408,7 +433,7 @@ pub const WorkbenchContextKeysHandler = struct {
 
     fn updateUriKey(self: *@This(), key: contextkeys.IContextKey, owned: *[]const u8, value: []const u8) void {
         if (std.mem.eql(u8, owned.*, value)) return;
-        const allocator = self.working_copy_service.allocator;
+        const allocator = self.allocator;
         const copy = allocator.dupe(u8, value) catch return;
         const old = owned.*;
         owned.* = copy;
