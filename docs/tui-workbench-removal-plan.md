@@ -378,8 +378,9 @@ supplies a narrow host for part palette application, view refresh and semantic
 token theme updates. The Problems view, its persisted filter/view-mode state
 and quick-fix controller now live in the markers-owned
 `markersWindowController.Controller`; the controller also owns the Problems
-status-bar instance binding and the editor range-highlight decoration. The
-window passes its live view host when the panel first reveals the view.
+status-bar instance binding, the editor range-highlight decoration and the
+marker-change listener lifetime. The window passes its live view host when the
+panel first reveals the view.
 
 ### Phase 5 — Remove centralized frame preparation
 

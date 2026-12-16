@@ -403,7 +403,6 @@ pub const TerminalWorkbench = struct {
     /// Branch-aware placeholder for the Source Control commit input.
     markers_controller: markers_window_controller.Controller,
     bulk_edit_preview: ?BulkEditPane = null,
-    marker_listener: ?Emitter(MarkerChangeEvent).ListenerId = null,
     workspace: *WorkspaceContextService,
     label_service: @import("../services/label/common/labelService.zig").LabelService,
     label_api: @import("../../platform/label/common/label.zig").ILabelService,
@@ -645,7 +644,6 @@ pub const TerminalWorkbench = struct {
         self.status_hint_accessor = null;
         self.tunnel_view = null;
         self.bulk_edit_preview = null;
-        self.marker_listener = null;
         self.sidebar_view_state = .{ .allocator = allocator, .io = io };
         self.tab_focus = .init(allocator);
         errdefer self.tab_focus.deinit();
@@ -1856,7 +1854,6 @@ pub const TerminalWorkbench = struct {
         self.dialog_handler = try @import("../browser/parts/dialogs/dialog.web.contribution.zig").DialogHandlerContribution.create(self.allocator, &self.dialog_service.model);
         errdefer self.dialog_handler.destroy();
         self.bulk_edit_preview = null;
-        self.marker_listener = null;
         try @import("../workbench.common.main.zig").registerEditorStylesheets(parent.ownerDocument());
         self.core = desktop_main.initPortableWorkbench(self.allocator, parent, options, has_previous_state);
         self.layout = &self.core.layout;
@@ -2108,10 +2105,7 @@ pub const TerminalWorkbench = struct {
         self.core.disposeListeners();
         // Unregister before the panel and Problems views are disposed: later
         // owners (e.g. Markdown features) clear their markers during deinit.
-        if (self.marker_listener) |listener| {
-            if (self.marker_service) |service| service.on_marker_changed.unlisten(listener);
-            self.marker_listener = null;
-        }
+        self.markers_controller.detachMarkerListener();
         self.dialog_handler.destroy();
         self.dialog_service.deinit();
         self.markers_controller.deinit();
@@ -3816,8 +3810,8 @@ pub const TerminalWorkbench = struct {
         errdefer self.snippets.clearSnippetSuggestSupport();
         const words = try features.completion_provider.register(.{ .language = "*" }, word_provider.interface());
         errdefer words.dispose();
-        const listener = try marker_service.on_marker_changed.listen(self, onMarkersChanged);
-        errdefer marker_service.on_marker_changed.unlisten(listener);
+        try self.markers_controller.listenMarkerChanges(marker_service, self, onMarkersChanged);
+        errdefer self.markers_controller.detachMarkerListener();
         const outline_models = try self.instantiation.invokeFunction(outline_model.getOutlineModelService, .{});
         outline_models.attachWindow(&self.window_events);
         const json_features = try @import("../services/language/common/jsonLanguageFeatures.zig").JsonLanguageFeatures.create(self.allocator, features, marker_service);
@@ -3867,7 +3861,6 @@ pub const TerminalWorkbench = struct {
         self.word_completion_registration = words;
         self.textual_highlight_feature = textual_highlights;
         self.default_color_feature = default_colors;
-        self.marker_listener = listener;
         if (self.markers_controller.markers_status) |status| status.attach(marker_service);
         if (self.markers_controller.view) |*view| view.setService(marker_service);
         if (self.outline_view) |view| try view.attachMarkerService(marker_service);
