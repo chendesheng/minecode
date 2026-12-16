@@ -138,6 +138,25 @@ pub const Window = struct {
         provider: CursorProvider,
     };
 
+    /// An owner-registered presentation hook invoked right before layout and
+    /// painting on `render` / `paintFrame`, ordered by ascending `order` (then
+    /// registration order). Lets mounted parts synchronize retained DOM nodes
+    /// without a central host frame traversal.
+    pub const BeforePaintHook = struct {
+        context: *anyopaque,
+        run: *const fn (context: *anyopaque) anyerror!void,
+        order: i32 = 0,
+    };
+
+    pub const BeforePaintRegistration = struct {
+        id: u64,
+    };
+
+    const RegisteredBeforePaint = struct {
+        id: u64,
+        hook: BeforePaintHook,
+    };
+
     allocator: std.mem.Allocator,
     doc: dom.Document,
     box_tree: *box.BoxTree,
@@ -169,6 +188,8 @@ pub const Window = struct {
     next_overlay_id: u64 = 1,
     cursor_providers: std.ArrayList(RegisteredCursorProvider) = .empty,
     next_cursor_provider_id: u64 = 1,
+    before_paint: std.ArrayList(RegisteredBeforePaint) = .empty,
+    next_before_paint_id: u64 = 1,
 
     pub const PresentationScheduler = struct {
         context: *anyopaque,
@@ -215,6 +236,7 @@ pub const Window = struct {
         self.presentation_pending = false;
         self.overlays.deinit(self.allocator);
         self.cursor_providers.deinit(self.allocator);
+        self.before_paint.deinit(self.allocator);
         self.setPressedControl(null);
         self.backing.ansi_buf.deinit(self.allocator);
         self.doc.images.setLayoutInvalidator(null);
@@ -451,10 +473,37 @@ pub const Window = struct {
         return null;
     }
 
+    pub fn addBeforePaint(self: *Window, hook: BeforePaintHook) !BeforePaintRegistration {
+        const id = self.next_before_paint_id;
+        self.next_before_paint_id +%= 1;
+        var index: usize = self.before_paint.items.len;
+        while (index > 0 and self.before_paint.items[index - 1].hook.order > hook.order) {
+            index -= 1;
+        }
+        try self.before_paint.insert(self.allocator, index, .{ .id = id, .hook = hook });
+        return .{ .id = id };
+    }
+
+    pub fn removeBeforePaint(self: *Window, registration: BeforePaintRegistration) void {
+        for (self.before_paint.items, 0..) |entry, index| {
+            if (entry.id == registration.id) {
+                _ = self.before_paint.orderedRemove(index);
+                return;
+            }
+        }
+    }
+
+    fn runBeforePaint(self: *Window) !void {
+        for (self.before_paint.items) |entry| {
+            try entry.hook.run(entry.hook.context);
+        }
+    }
+
     /// Lays out the current tree and paints it into the next frame without
     /// encoding ANSI. The resulting cells are available through `grid()`.
     pub fn paintFrame(self: *Window) !void {
         self.beginPresentation();
+        try self.runBeforePaint();
         self.backing.frame.begin();
         try self.paintInto(&self.backing.frame.next);
         try self.paintOverlays(&self.backing.frame.next);
@@ -526,6 +575,7 @@ pub const Window = struct {
         overlay: ?Overlay,
     ) !void {
         self.beginPresentation();
+        try self.runBeforePaint();
         if (self.first_frame) {
             try writer.writeAll("\x1b[2J\x1b[H");
             self.first_frame = false;

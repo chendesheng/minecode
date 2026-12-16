@@ -43,6 +43,9 @@ pub const NotificationsController = struct {
     host_focus_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     ui_window: ?*ui.Window = null,
     cursor_provider: ?ui.Window.CursorRegistration = null,
+    before_paint: ?ui.Window.BeforePaintRegistration = null,
+    render_container: ?*ui.Node = null,
+    theme: ?*const ThemeColors = null,
     center_visibility: usize,
     toasts_visibility: usize,
     center_listener: usize,
@@ -93,20 +96,42 @@ pub const NotificationsController = struct {
         self.toasts.onWindowFocus(focused);
     }
 
-    pub fn attachWindow(self: *NotificationsController, window: ?*ui.Window) void {
-        if (self.ui_window == window) return;
+    pub fn setThemeColors(self: *NotificationsController, palette: ?*const ThemeColors) void {
+        self.theme = palette;
+        self.status.setIconPresenter(if (palette) |colors| colors.icons else null);
+    }
+
+    pub fn attachWindow(self: *NotificationsController, window: ?*ui.Window, container: ?*ui.Node) void {
         if (self.cursor_provider) |reg| {
             self.cursor_provider = null;
             if (self.ui_window) |prev| prev.removeCursorProvider(reg);
         }
+        if (self.before_paint) |reg| {
+            self.before_paint = null;
+            if (self.ui_window) |prev| prev.removeBeforePaint(reg);
+        }
         self.ui_window = window;
+        self.render_container = container;
         if (window) |win| {
             self.cursor_provider = win.addCursorProvider(.{
                 .context = self,
                 .resolve = resolveCursor,
                 .priority = 220,
             }) catch null;
+            if (container != null) {
+                self.before_paint = win.addBeforePaint(.{
+                    .context = self,
+                    .run = beforePaint,
+                    .order = 80,
+                }) catch null;
+            }
         }
+    }
+
+    fn beforePaint(context: *anyopaque) anyerror!void {
+        const self: *NotificationsController = @ptrCast(@alignCast(context));
+        const container = self.render_container orelse return;
+        try self.render(container, self.theme);
     }
 
     fn resolveCursor(context: *anyopaque) ui.Window.CursorResult {
@@ -116,7 +141,7 @@ pub const NotificationsController = struct {
     }
 
     pub fn deinit(self: *NotificationsController) void {
-        self.attachWindow(null);
+        self.attachWindow(null, null);
         if (self.host_focus_listener) |listener| listener.dispose();
         self.attachConfiguration(null) catch {};
         self.center.on_did_change_visibility.unlisten(self.center_visibility);

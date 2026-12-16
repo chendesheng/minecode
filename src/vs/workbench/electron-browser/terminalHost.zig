@@ -227,7 +227,6 @@ pub fn renderFrame(workbench: *Workbench, writer: *std.Io.Writer) !void {
         if (workbench.markers_controller.view) |*view| view.hideFilterOverlay();
     }
     try renderPartDecorations(workbench);
-    try workbench.titlebar_part.render(workbench.theme_controller.theme_palette);
     try renderOverlaysAndStatus(workbench);
     try ui_window.render(writer, .{});
 }
@@ -327,24 +326,13 @@ fn renderOverlaysAndStatus(self: *Workbench) !void {
         try self.part.modal.render(self.ui_window, self.theme_controller.theme_palette);
         try renderPane(self, view);
     }
-    if (self.core.notification_controller) |controller| try controller.render(self.layout.main_container.?, self.theme_controller.theme_palette);
     if (self.scm.history) |graph| try graph.renderHover(self.layout.main_container.?, self.geometry().workbenchGridLayout().editor_column, self.layout_api.getSideBarPosition());
-    if (self.layout.main_container) |container| try self.accessible_view.render(container);
     if (self.quick_access.isOpen()) {
         const widget = self.quick_access.widget;
         widget.caps = if (self.part.cell_borders) self.part.cell_border_capabilities else .{};
         widget.open_to_bottom = self.preferredSideBySideDirection() == .DOWN;
         try self.quick_access.render(self.layout.main_container.?);
     }
-    if (self.context_view_service.delegate) |delegate| {
-        const view = self.context_view_service.element.?;
-        try delegate.render(delegate.context, view);
-    }
-    self.editor_drop_target.renderDom(
-        self.part.cell_borders,
-        editor_drop_target_mod.animationsEnabled(if (self.configuration) |config| config.interface() else null),
-        time_compat.milliTimestamp(self.async_io),
-    ) catch |err| std.log.scoped(.workbench).err("drag overlay render failed: {s}", .{@errorName(err)});
 }
 
 /// Paints the panel title (composite bar) and the active container's

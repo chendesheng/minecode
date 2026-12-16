@@ -907,3 +907,54 @@ test "Surface: bounding geometry does not survive document reset or provider rem
     doc.setGeometryProvider(null);
     try std.testing.expectEqual(ui.Rect{}, replacement.boundingRect());
 }
+
+test "Surface: before-paint hooks run in order before layout and paint" {
+    const allocator = std.testing.allocator;
+    var surface = try Surface.init(allocator, .{ .cols = 10, .rows = 2 });
+    defer surface.deinit();
+    const doc = surface.document();
+    const root = try doc.createElement(.div);
+    try root.setStyle(.{ .width = .{ .cells = 10 }, .height = .{ .cells = 1 } });
+    doc.setRoot(root);
+    const text = try root.appendText("init");
+
+    const State = struct {
+        log: std.ArrayList(u8) = .empty,
+        allocator: std.mem.Allocator,
+        text_node: *dom.Node,
+        fn first(context: *anyopaque) anyerror!void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            try self.log.append(self.allocator, 'A');
+            try self.text_node.setTextContent("first");
+        }
+        fn second(context: *anyopaque) anyerror!void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            try self.log.append(self.allocator, 'B');
+            try self.text_node.setTextContent("second");
+        }
+    };
+    var state = State{ .allocator = allocator, .text_node = text };
+    defer state.log.deinit(allocator);
+
+    // Register higher order first to verify ascending sort.
+    const reg_b = try surface.addBeforePaint(.{ .context = &state, .run = State.second, .order = 20 });
+    const reg_a = try surface.addBeforePaint(.{ .context = &state, .run = State.first, .order = 10 });
+
+    try surface.paintFrame();
+    try std.testing.expectEqualStrings("AB", state.log.items);
+    const row1 = try surface.grid().rowText(allocator, 0);
+    defer allocator.free(row1);
+    try std.testing.expectEqualStrings("second", row1);
+
+    // Removing the second hook leaves only the first running.
+    surface.removeBeforePaint(reg_b);
+    state.log.clearRetainingCapacity();
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try surface.render(&out.writer, .{});
+    try std.testing.expectEqualStrings("A", state.log.items);
+    const row2 = try surface.grid().rowText(allocator, 0);
+    defer allocator.free(row2);
+    try std.testing.expectEqualStrings("first", row2);
+    surface.removeBeforePaint(reg_a);
+}

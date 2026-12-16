@@ -15,11 +15,44 @@ pub const TitlebarPart = struct {
     visible: bool = false,
     action: ?*ui.Node = null,
     manage: ?*@import("../globalCompositeBar.zig").GlobalActivityActionViewItem = null,
+    theme: ?*const ThemeColors = null,
+    ui_window: ?*ui.Window = null,
+    before_paint: ?ui.Window.BeforePaintRegistration = null,
 
     pub fn init(allocator: std.mem.Allocator) TitlebarPart {
         var base = Part.init(allocator, .titlebar, TitlebarPart);
         base.create_content_area = createContentArea;
         return .{ .base = base };
+    }
+
+    pub fn attachWindow(self: *TitlebarPart, win: ?*ui.Window) void {
+        if (self.ui_window == win) return;
+        if (self.before_paint) |reg| {
+            self.before_paint = null;
+            if (self.ui_window) |prev| prev.removeBeforePaint(reg);
+        }
+        self.ui_window = win;
+        if (win) |target| {
+            self.before_paint = target.addBeforePaint(.{
+                .context = self,
+                .run = beforePaint,
+                .order = 60,
+            }) catch null;
+        }
+    }
+
+    pub fn setThemeColors(self: *TitlebarPart, palette: ?*const ThemeColors) void {
+        self.theme = palette;
+    }
+
+    fn beforePaint(context: *anyopaque) anyerror!void {
+        const self: *TitlebarPart = @ptrCast(@alignCast(context));
+        try self.render(self.theme);
+    }
+
+    pub fn deinit(self: *TitlebarPart) void {
+        self.attachWindow(null);
+        self.base.deinit();
     }
 
     fn createContentArea(base: *Part, parent: *ui.Node) !*ui.Node {

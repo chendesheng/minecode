@@ -5,10 +5,14 @@ const ui = @import("ui");
 const api = @import("contextView.zig");
 
 pub const ContextViewService = struct {
+    pub const before_paint_order: i32 = 86;
+
     host: *anyopaque,
     active_container: *const fn (*anyopaque) ?*ui.Node,
     element: ?*ui.Node = null,
     delegate: ?api.Delegate = null,
+    ui_window: ?*ui.Window = null,
+    before_paint: ?ui.Window.BeforePaintRegistration = null,
 
     pub fn interface(self: *@This()) api.IContextViewService {
         return .{ .context = self, .show = show, .hide = hide };
@@ -37,11 +41,31 @@ pub const ContextViewService = struct {
         view.setPointerEvents(false);
         self.delegate = delegate;
         errdefer hide(self);
+        if (ui.Window.windowOf(parent.ownerDocument())) |win| {
+            self.ui_window = win;
+            self.before_paint = win.addBeforePaint(.{
+                .context = self,
+                .run = beforePaint,
+                .order = before_paint_order,
+            }) catch null;
+        }
+        try delegate.render(delegate.context, view);
+    }
+
+    fn beforePaint(context: *anyopaque) anyerror!void {
+        const self: *@This() = @ptrCast(@alignCast(context));
+        const delegate = self.delegate orelse return;
+        const view = self.element orelse return;
         try delegate.render(delegate.context, view);
     }
 
     fn hide(context: *anyopaque) void {
         const self: *@This() = @ptrCast(@alignCast(context));
+        if (self.before_paint) |reg| {
+            self.before_paint = null;
+            if (self.ui_window) |win| win.removeBeforePaint(reg);
+        }
+        self.ui_window = null;
         const delegate = self.delegate orelse return;
         self.delegate = null;
         // The visible view already owns its inline style allocation.

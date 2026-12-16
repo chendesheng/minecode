@@ -714,7 +714,7 @@ pub const TerminalWorkbench = struct {
         self.action_widget_api = self.action_widget_service.interface();
         errdefer self.action_widget_service.deinit();
         self.accessible_view = .init(allocator, io, view_factory, .{ .context = self, .request_frame = requestWorkbenchFrame, .lookup_keybinding = accessibilityKeybindingLabel, .visibility_changed = accessibilityVisibilityChanged, .window = &self.window_events });
-        self.accessible_view.attachWindow(surface);
+        self.accessible_view.attachWindow(surface, &self.layout.main_container);
         errdefer self.accessible_view.deinit();
         try @import("../workbench.common.main.zig").registerAccessibleViews(&self.accessible_view.registry);
         self.accessible_view_api = self.accessible_view.interface();
@@ -1829,7 +1829,8 @@ pub const TerminalWorkbench = struct {
         errdefer self.core.deinit();
         self.titlebar_part = TitlebarPart.init(self.allocator);
         self.titlebar_part.manage = &self.manage_action;
-        errdefer self.titlebar_part.base.deinit();
+        self.titlebar_part.attachWindow(self.ui_window);
+        errdefer self.titlebar_part.deinit();
         self.activity_bar_part = ActivityBarPart.init(self.allocator);
         errdefer self.activity_bar_part.deinit();
         self.sidebar_part = SidebarPart.init(self.allocator, self.async_io);
@@ -2110,7 +2111,7 @@ pub const TerminalWorkbench = struct {
         self.views_registry.deinit();
         self.view_containers_registry.deinit();
         self.activity_bar_part.deinit();
-        self.titlebar_part.base.deinit();
+        self.titlebar_part.deinit();
         self.core.dispose();
     }
 
@@ -5214,8 +5215,9 @@ pub const TerminalWorkbench = struct {
         self.breadcrumbs.setThemeColors(palette);
         self.dialog_handler.setThemeColors(palette);
         self.accessible_view.setThemeColors(palette);
+        self.titlebar_part.setThemeColors(palette);
         self.statusbar.main_part.setThemeColors(palette);
-        if (self.core.notification_controller) |controller| controller.setIconPresenter(if (palette) |colors| colors.icons else null);
+        if (self.core.notification_controller) |controller| controller.setThemeColors(palette);
         const icon_presenter = if (palette) |colors| colors.icons else null;
         if (self.markers_controller.view) |*view| view.setIconPresenter(icon_presenter);
         if (self.markers_controller.markers_status) |status| status.setIconPresenter(icon_presenter);

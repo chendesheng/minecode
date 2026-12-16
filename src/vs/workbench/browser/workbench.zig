@@ -213,7 +213,7 @@ pub const Workbench = struct {
         const host = self.host;
         const controller = try Notifications.NotificationsController.create(self.allocator, host.notification_service, host.statusbar, host.window, self.context_keys, host.notification_host);
         errdefer controller.deinit();
-        if (self.layout.main_container) |main| controller.attachWindow(ui.Window.windowOf(main.ownerDocument()));
+        if (self.layout.main_container) |main| controller.attachWindow(ui.Window.windowOf(main.ownerDocument()), main);
         try controller.attachConfiguration(host.configuration.*);
         try controller.attachHostService(self.host_service_api);
         _ = try self.instantiation.services.set(Notifications.controller_id, controller);

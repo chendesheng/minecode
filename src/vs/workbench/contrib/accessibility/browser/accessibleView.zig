@@ -245,6 +245,8 @@ pub const AccessibleViewService = struct {
     editor_listener: ?usize = null,
     ui_window: ?*ui.Window = null,
     cursor_provider: ?ui.Window.CursorRegistration = null,
+    before_paint: ?ui.Window.BeforePaintRegistration = null,
+    render_container: ?*const ?*ui.Node = null,
 
     pub const Host = struct {
         context: *anyopaque,
@@ -281,20 +283,38 @@ pub const AccessibleViewService = struct {
         self.provider_id = provider;
     }
 
-    pub fn attachWindow(self: *AccessibleViewService, window: ?*ui.Window) void {
-        if (self.ui_window == window) return;
+    pub fn attachWindow(self: *AccessibleViewService, window: ?*ui.Window, render_container: ?*const ?*ui.Node) void {
         if (self.cursor_provider) |reg| {
             self.cursor_provider = null;
             if (self.ui_window) |prev| prev.removeCursorProvider(reg);
         }
+        if (self.before_paint) |reg| {
+            self.before_paint = null;
+            if (self.ui_window) |prev| prev.removeBeforePaint(reg);
+        }
         self.ui_window = window;
+        self.render_container = render_container;
         if (window) |win| {
             self.cursor_provider = win.addCursorProvider(.{
                 .context = self,
                 .resolve = resolveCursor,
                 .priority = 100,
             }) catch null;
+            if (render_container != null) {
+                self.before_paint = win.addBeforePaint(.{
+                    .context = self,
+                    .run = beforePaint,
+                    .order = 82,
+                }) catch null;
+            }
         }
+    }
+
+    fn beforePaint(context: *anyopaque) anyerror!void {
+        const self: *AccessibleViewService = @ptrCast(@alignCast(context));
+        const slot = self.render_container orelse return;
+        const container = slot.* orelse return;
+        try self.render(container);
     }
 
     fn resolveCursor(context: *anyopaque) ui.Window.CursorResult {
@@ -305,7 +325,7 @@ pub const AccessibleViewService = struct {
     }
 
     pub fn deinit(self: *AccessibleViewService) void {
-        self.attachWindow(null);
+        self.attachWindow(null, null);
         self.close(false);
         if (self.config_listener) |id| self.configuration.?.on_did_change_configuration.?.unlisten(id);
         if (self.editor_listener) |id| self.editors.?.on_did_active_editor_change.unlisten(id);

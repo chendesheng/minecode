@@ -303,6 +303,8 @@ pub const EditorDropTarget = struct {
     drop_preview: ?*ui.Node = null,
     tab_selection_anchor: ?struct { pane: *GroupPane, tab: *Tab } = null,
     last_tab_click: ?tab_bar.TabClick = null,
+    ui_window: ?*ui.Window = null,
+    before_paint: ?ui.Window.BeforePaintRegistration = null,
 
     pub fn tabDrag(self: *EditorDropTarget) tab_bar.TabDrag {
         return .{
@@ -344,9 +346,37 @@ pub const EditorDropTarget = struct {
 
     pub fn init(self: *EditorDropTarget, allocator: std.mem.Allocator, part: *EditorPart, queue: *window.Queue, configuration: *?*ConfigurationService, theme_palette: *?*ThemeColors, pointer: *ui.Pointer, host: Host) void {
         self.* = .{ .allocator = allocator, .part = part, .configuration = configuration, .theme_palette = theme_palette, .pointer = pointer, .host = host, .drag_task = .{ .queue = queue, .context = self, .run = onEditorDragDeadline } };
+        self.attachUiWindow(ui.Window.windowOf(host.overlay_document(host.context)));
+    }
+
+    pub fn attachUiWindow(self: *EditorDropTarget, win: ?*ui.Window) void {
+        if (self.ui_window == win) return;
+        if (self.before_paint) |reg| {
+            self.before_paint = null;
+            if (self.ui_window) |prev| prev.removeBeforePaint(reg);
+        }
+        self.ui_window = win;
+        if (win) |target| {
+            self.before_paint = target.addBeforePaint(.{
+                .context = self,
+                .run = beforePaint,
+                .order = 88,
+            }) catch null;
+        }
+    }
+
+    fn beforePaint(context: *anyopaque) anyerror!void {
+        const self: *EditorDropTarget = @ptrCast(@alignCast(context));
+        const queue = self.drag_task.queue orelse return;
+        self.renderDom(
+            self.part.cell_borders,
+            animationsEnabled(if (self.configuration.*) |config| config.interface() else null),
+            time_compat.milliTimestamp(queue.io),
+        ) catch |err| std.log.scoped(.workbench).err("drag overlay render failed: {s}", .{@errorName(err)});
     }
 
     pub fn deinit(self: *EditorDropTarget) void {
+        self.attachUiWindow(null);
         self.clearTabDrag();
         self.destroyDragNodes();
         self.drag_task.schedule(null);
