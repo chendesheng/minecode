@@ -462,8 +462,9 @@ and model cleanup. Alt-1/2 override tab selection only in that scope. Save
 uses the file action. Quick Access installs document listeners once per
 controller. A query click reaches the input box during the original mouse
 dispatch. The picker takes focus before the next paint. Its container
-receives keys when the query is disabled. Desktop still checks picker
-visibility for prompt precedence and priority shortcuts. BreadcrumbsControl registers focus, navigation, selection,
+receives keys when the query is disabled. The picker keeps Ctrl+P for
+navigation and resolves the configured Quit binding in capture. Status
+entries mount their inputs before paint and capture prompt editing. BreadcrumbsControl registers focus, navigation, selection,
 reveal and Escape using the active group’s visibility and focus keys. The
 picker focuses its mounted node, lets chord continuations bubble and
 releases focus on dismissal. ContextView attaches the picker’s listener
@@ -516,8 +517,11 @@ before it can open an editor or focus a nested input.
 TerminalTabbedView and TerminalEditor receive keys on their mounted
 elements. TerminalInstance uses soft dispatch for skip rules and chords.
 The host no longer extracts paste ahead of the surrounding keys.
-Desktop dispatch still checks Quick Input and prompt visibility and
-selects native editor targets.
+The desktop no longer tests picker or prompt visibility. The built-in
+extension host yields reserved shortcuts to the resolver. InputBox and
+SCM Graph let unused shortcuts bubble. A decoded paste goes to its
+receiving editor in one edit. Shutdown follows the native window request.
+Desktop dispatch still selects native editor targets.
 Some shortcuts bypass the global listener. The remaining pane-local input
 adapters include diff, Multi Diff and Markdown preview.
 
@@ -1295,6 +1299,35 @@ an incomplete read. The installed Debug build passed all 86 offline
 cases. The terminal case moves the shell to an editor and back, checks
 Ctrl+C and verifies the actual Ctrl+P and Ctrl+K bytes in Bash under
 custom settings. Meta is tested with a synthetic keyboard event.
+
+The installed Debug comparison against `77bfe5bd2` used identical share
+and lib trees and eight interleaved runs per revision on macOS arm64.
+At `36732ce83` median time to first source was 450.85 ms (422.97–532.35),
+compared with 459.91 ms (395.47–599.04) at baseline. Across 512 paced
+arrows per revision the median, p95 and maximum were 12.94, 19.36 and
+52.94 ms, compared with 13.24, 18.82 and 27.76 ms. Settled output was
+zero and median settled CPU was zero. The higher maximum and overlapping
+ranges warrant caution about interpreting these as improvements.
+
+### Input ownership checks on 2026-12-16
+
+At `9fa4b1d3e` the focused run including editor, workbench and TUI
+passed 141 of 141 steps with 7,380 tests passed and 114 skipped.
+`editorShortcuts.test.zig` moves focus during decoded paste and checks
+one Undo on the receiver. The installed run caught seven failures in
+86 offline cases after the desktop shortcut prepass was removed.
+A mounted InputBox swallowed Ctrl+P and Alt+Q. The new UI regression
+observed zero Ctrl+P events at the window before the fix.
+At `c1d165ae3` 84 passed. Both remaining failures occurred with Graph
+focused. Its character handler reselected the row even on unused
+shortcuts. At `8b01e3761` those keys bubble without a selection event.
+The fresh installed Debug rerun passed all 86 offline cases.
+
+A workbench runner timed out after one minute during the first combined
+run. The separate workbench run passed 97 of 97 steps, with 2,751 passed
+and 8 skipped. At `8b01e3761` the combined rerun passed 218 of 218 steps
+and validated all 178 E2E scripts. With cached steps reused, 2,431 tests
+passed and 98 were skipped in that invocation.
 
 These runs exclude online E2E and other operating systems.
 

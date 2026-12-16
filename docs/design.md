@@ -1473,6 +1473,13 @@ Sidebar and panel list keys use the focused document path. Escape reaches
 the editor-focus binding after local filters and outside Zen mode and
 terminal focus. Terminal tabs can explicitly unmount their native surface. Dialogs capture
 window events and the window keybinding service receives bubbling keydowns.
+The terminal InputBox handles editing chords and lets unused shortcuts
+bubble from a mounted field. Direct calls without a DOM event still consume
+unrecognized chords. The SCM Graph leaves unhandled characters to the
+window without changing selection. A status prompt receives focus when
+activated and keeps the same input node when the label is painted.
+Paste belongs to the receiving editor. It uses the decoded event payload
+and forms a single undoable edit even if focus changed after paste start.
 Editor and panel tab drags use window pointer capture in place of browser
 drag events. The [shell inventory](workbench-shell-inventory.md) identifies
 the remaining central routing and view callbacks. The window queue
