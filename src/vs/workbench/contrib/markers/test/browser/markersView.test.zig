@@ -11,6 +11,48 @@ const MarkersViewModel = @import("../../browser/markersTreeViewer.zig").MarkersV
 const ContextKeyService = @import("../../../../../platform/contextkey/common/contextkey.zig").ContextKeyService;
 const list_service = @import("../../../../../platform/list/browser/listService.zig");
 
+test "markersView: a replacement projection keeps the applied filter until input settles" {
+    const allocator = std.testing.allocator;
+    var service = MarkerService.init(allocator);
+    defer service.deinit();
+    const resource = markers.Resource{ .scheme = "file", .path = "/a.zig" };
+    try service.changeOne("owner", resource, &.{
+        .{ .message = "one", .severity = markers.MarkerSeverity.Error, .start_line_number = 1 },
+        .{ .message = "second", .severity = markers.MarkerSeverity.Warning, .start_line_number = 2 },
+    }, null);
+    var keys = ContextKeyService.init(allocator);
+    defer keys.deinit();
+    var queue: @import("../../../../../base/common/windowDispatch.zig").Queue = .{ .io = std.testing.io };
+    {
+        var view: view_mod.MarkersView = undefined;
+        try view.init(allocator, keys.interface(), try MarkersViewModel.bindViewMode(keys.interface()), &queue);
+        defer view.deinit();
+        view.setService(&service);
+        const widget = &view.filter_widget;
+        const start = @import("../../../../../base/common/async.zig").nowMs(std.testing.io);
+        try widget.setFilterText("one");
+        try widget.setFilterText("second");
+        const due = widget.delayed_filter_update.at.?;
+        try std.testing.expect(due >= start + 300);
+        try std.testing.expect(!queue.dispatch(due - 1));
+        try std.testing.expectEqualStrings("second", widget.getFilterText());
+        try std.testing.expectEqual(0, widget.history.items.len);
+        try view.refresh();
+        view.setViewMode(.table);
+        try std.testing.expectEqual(2, view.table.?.length());
+        try std.testing.expect(queue.dispatch(due));
+        try std.testing.expectEqual(1, widget.history.items.len);
+        try std.testing.expectEqualStrings("second", widget.history.items[0]);
+        try std.testing.expectEqual(1, view.table.?.length());
+        try std.testing.expectEqualStrings("second", view.table.?.items[0].marker.message);
+        view.setViewMode(.tree);
+        try std.testing.expectEqual(1, view.markerCount());
+        try widget.setFilterText("one");
+        try std.testing.expect(widget.delayed_filter_update.at != null);
+    }
+    try std.testing.expect(!queue.dispatch(std.math.maxInt(i64)));
+}
+
 test "markersView: filter changes publish the context before the projected rows" {
     const allocator = std.testing.allocator;
     var keys = ContextKeyService.init(allocator);
@@ -21,7 +63,8 @@ test "markersView: filter changes publish the context before the projected rows"
         .{ .message = "failure", .severity = markers.MarkerSeverity.Error, .start_line_number = 1 },
     }, null);
     var view: view_mod.MarkersView = undefined;
-    try view.init(allocator, keys.interface(), try MarkersViewModel.bindViewMode(keys.interface()));
+    var window_events: @import("../../../../../base/common/windowDispatch.zig").Queue = .{ .io = std.testing.io };
+    try view.init(allocator, keys.interface(), try MarkersViewModel.bindViewMode(keys.interface()), &window_events);
     defer view.deinit();
     view.setService(&service);
 
@@ -60,7 +103,8 @@ test "markersView: live refresh preserves selection by marker identity" {
     var keys = ContextKeyService.init(allocator);
     defer keys.deinit();
     var view: view_mod.MarkersView = undefined;
-    try view.init(allocator, keys.interface(), try MarkersViewModel.bindViewMode(keys.interface()));
+    var window_events: @import("../../../../../base/common/windowDispatch.zig").Queue = .{ .io = std.testing.io };
+    try view.init(allocator, keys.interface(), try MarkersViewModel.bindViewMode(keys.interface()), &window_events);
     defer view.deinit();
     view.setService(&service);
     try std.testing.expect(view.moveSelection(1));
@@ -87,7 +131,8 @@ test "markersView: clearing the selected resource during a marker event is safe"
     var keys = ContextKeyService.init(allocator);
     defer keys.deinit();
     var view: view_mod.MarkersView = undefined;
-    try view.init(allocator, keys.interface(), try MarkersViewModel.bindViewMode(keys.interface()));
+    var window_events: @import("../../../../../base/common/windowDispatch.zig").Queue = .{ .io = std.testing.io };
+    try view.init(allocator, keys.interface(), try MarkersViewModel.bindViewMode(keys.interface()), &window_events);
     defer view.deinit();
     view.setService(&service);
     try std.testing.expect(view.moveSelection(1));
@@ -123,7 +168,8 @@ test "markersView: rows, counts and selection" {
     var keys = ContextKeyService.init(allocator);
     defer keys.deinit();
     var view: view_mod.MarkersView = undefined;
-    try view.init(allocator, keys.interface(), try MarkersViewModel.bindViewMode(keys.interface()));
+    var window_events: @import("../../../../../base/common/windowDispatch.zig").Queue = .{ .io = std.testing.io };
+    try view.init(allocator, keys.interface(), try MarkersViewModel.bindViewMode(keys.interface()), &window_events);
     defer view.deinit();
     view.setService(&service);
 
@@ -178,7 +224,8 @@ test "problemsView: empty state and list rendering" {
     var keys = ContextKeyService.init(allocator);
     defer keys.deinit();
     var view: view_mod.MarkersView = undefined;
-    try view.init(allocator, keys.interface(), try MarkersViewModel.bindViewMode(keys.interface()));
+    var window_events: @import("../../../../../base/common/windowDispatch.zig").Queue = .{ .io = std.testing.io };
+    try view.init(allocator, keys.interface(), try MarkersViewModel.bindViewMode(keys.interface()), &window_events);
     defer view.deinit();
     try view.attach(&service, .{
         .context = &host,
@@ -248,7 +295,8 @@ test "problemsView: selection previews, enter opens and escape focuses editor" {
     var keys = ContextKeyService.init(allocator);
     defer keys.deinit();
     var view: view_mod.MarkersView = undefined;
-    try view.init(allocator, keys.interface(), try MarkersViewModel.bindViewMode(keys.interface()));
+    var window_events: @import("../../../../../base/common/windowDispatch.zig").Queue = .{ .io = std.testing.io };
+    try view.init(allocator, keys.interface(), try MarkersViewModel.bindViewMode(keys.interface()), &window_events);
     defer view.deinit();
     try view.attach(&service, .{
         .context = &host,
@@ -289,7 +337,8 @@ test "embedded Problems list clicks the displayed marker without a standalone he
     var keys = ContextKeyService.init(allocator);
     defer keys.deinit();
     var view: view_mod.MarkersView = undefined;
-    try view.init(allocator, keys.interface(), try MarkersViewModel.bindViewMode(keys.interface()));
+    var window_events: @import("../../../../../base/common/windowDispatch.zig").Queue = .{ .io = std.testing.io };
+    try view.init(allocator, keys.interface(), try MarkersViewModel.bindViewMode(keys.interface()), &window_events);
     defer view.deinit();
     try view.attach(&service, .{
         .context = &host,
@@ -326,7 +375,8 @@ test "problemsView: DOM body structure, focused header and pointer shape" {
     var keys = ContextKeyService.init(allocator);
     defer keys.deinit();
     var view: view_mod.MarkersView = undefined;
-    try view.init(allocator, keys.interface(), try MarkersViewModel.bindViewMode(keys.interface()));
+    var window_events: @import("../../../../../base/common/windowDispatch.zig").Queue = .{ .io = std.testing.io };
+    try view.init(allocator, keys.interface(), try MarkersViewModel.bindViewMode(keys.interface()), &window_events);
     defer view.deinit();
     try view.attach(&service, .{
         .context = &host,
@@ -379,7 +429,8 @@ test "problemsView: row host reuses templates and resolves nested DOM targets" {
     var keys = ContextKeyService.init(allocator);
     defer keys.deinit();
     var view: view_mod.MarkersView = undefined;
-    try view.init(allocator, keys.interface(), try MarkersViewModel.bindViewMode(keys.interface()));
+    var window_events: @import("../../../../../base/common/windowDispatch.zig").Queue = .{ .io = std.testing.io };
+    try view.init(allocator, keys.interface(), try MarkersViewModel.bindViewMode(keys.interface()), &window_events);
     defer view.deinit();
     try view.attach(&service, .{
         .context = &host,
@@ -475,7 +526,8 @@ test "problemsView: host detach and remount rebuilds the retained row host" {
     var keys = ContextKeyService.init(allocator);
     defer keys.deinit();
     var view: view_mod.MarkersView = undefined;
-    try view.init(allocator, keys.interface(), try MarkersViewModel.bindViewMode(keys.interface()));
+    var window_events: @import("../../../../../base/common/windowDispatch.zig").Queue = .{ .io = std.testing.io };
+    try view.init(allocator, keys.interface(), try MarkersViewModel.bindViewMode(keys.interface()), &window_events);
     defer view.deinit();
     try view.attach(&service, .{
         .context = &host,
@@ -539,7 +591,8 @@ test "markersView: registers its list focus with IListService" {
     var keys = ContextKeyService.init(allocator);
     defer keys.deinit();
     var view: view_mod.MarkersView = undefined;
-    try view.init(allocator, keys.interface(), try MarkersViewModel.bindViewMode(keys.interface()));
+    var window_events: @import("../../../../../base/common/windowDispatch.zig").Queue = .{ .io = std.testing.io };
+    try view.init(allocator, keys.interface(), try MarkersViewModel.bindViewMode(keys.interface()), &window_events);
     defer view.deinit();
     try view.attachList(&lists);
     view.setListFocused(true);
@@ -566,7 +619,8 @@ test "markersView: independent focus follows selection navigation" {
     var keys = ContextKeyService.init(allocator);
     defer keys.deinit();
     var view: view_mod.MarkersView = undefined;
-    try view.init(allocator, keys.interface(), try MarkersViewModel.bindViewMode(keys.interface()));
+    var window_events: @import("../../../../../base/common/windowDispatch.zig").Queue = .{ .io = std.testing.io };
+    try view.init(allocator, keys.interface(), try MarkersViewModel.bindViewMode(keys.interface()), &window_events);
     defer view.deinit();
     var host = TestHost{};
     try view.attach(&markers_service, .{

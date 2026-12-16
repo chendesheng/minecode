@@ -3288,6 +3288,16 @@ fn workbenchFrameHasText(workbench: anytype, allocator: std.mem.Allocator, needl
     return false;
 }
 
+fn applyProblemsInput(workbench: anytype) !void {
+    const task = &workbench.markers_controller.view.?.filter_widget.delayed_filter_update;
+    const due = task.at orelse return error.MissingFilterDeadline;
+    for (0..256) |_| {
+        if (task.at == null) return;
+        _ = try workbench.window_events.dispatchChecked(due);
+    }
+    return error.FilterDeadlineWasNotDelivered;
+}
+
 test "Workbench: Problems table mode renders rows and follows filter and tree switching" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
@@ -3343,7 +3353,8 @@ test "Workbench: Problems table mode renders rows and follows filter and tree sw
     try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .up }));
     try std.testing.expectEqualStrings("boom", view.selectedMarker().?.message);
 
-    try view.setFilter("boom");
+    try view.filter_widget.setFilterText("boom");
+    try applyProblemsInput(workbench);
     try std.testing.expectEqual(@as(usize, 1), view.table.?.length());
     try std.testing.expectEqual(@as(usize, 1), view.markerCount());
     try std.testing.expect(view.selectedMarker() != null);
@@ -3363,11 +3374,13 @@ test "Workbench: Problems table mode renders rows and follows filter and tree sw
     try std.testing.expect(!try workbenchFrameHasText(workbench, allocator, "second"));
     try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_CLEAR_FILTER_TEXT);
     try std.testing.expectEqualStrings("", view.filter_widget.getFilterText());
+    try applyProblemsInput(workbench);
     try std.testing.expectEqual(@as(usize, 2), view.markerCount());
     out.clearRetainingCapacity();
     try renderFrame(workbench, &out.writer);
     try std.testing.expect(try workbenchFrameHasText(workbench, allocator, "second"));
-    try view.setFilter("boom");
+    try view.filter_widget.setFilterText("boom");
+    try applyProblemsInput(workbench);
     try std.testing.expectEqual(@as(usize, 1), view.markerCount());
     try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_AS_TABLE_ACTION_ID);
     try std.testing.expectEqual(@as(usize, 1), view.table.?.length());
@@ -3383,12 +3396,15 @@ test "Workbench: Problems table mode renders rows and follows filter and tree sw
     try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .escape }));
     try std.testing.expect(!view.filter_widget.hasFocus());
     try std.testing.expectEqualStrings("", view.filter_widget.getFilterText());
+    try applyProblemsInput(workbench);
     try std.testing.expectEqual(@as(usize, 2), view.table.?.length());
     try std.testing.expect(!keys.getContextKeyValue("problemsFilterFocus").boolean);
 
     try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_FOCUS_FILTER);
     try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .{ .text = "sec" } }));
     try std.testing.expectEqualStrings("sec", view.filter_widget.getFilterText());
+    try std.testing.expectEqual(@as(usize, 2), view.table.?.length());
+    try applyProblemsInput(workbench);
     try std.testing.expectEqual(@as(usize, 1), view.table.?.length());
     try std.testing.expectEqualStrings("second", view.table.?.items[0].marker.message);
     try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .backspace }));
@@ -3402,6 +3418,8 @@ test "Workbench: Problems table mode renders rows and follows filter and tree sw
     try std.testing.expectEqual(1, doc.text_cursor.?.column);
     try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .end }));
     try std.testing.expectEqual(2, doc.text_cursor.?.column);
+    try std.testing.expect(view.filter_widget.delayed_filter_update.at != null);
+    try std.testing.expectEqual(@as(usize, 1), view.table.?.length());
     out.clearRetainingCapacity();
     try renderFrame(workbench, &out.writer);
     try std.testing.expect(try workbenchFrameHasText(workbench, allocator, "Filter: se"));
@@ -3435,6 +3453,7 @@ test "Workbench: Problems table mode renders rows and follows filter and tree sw
 
     try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_CLEAR_FILTER_TEXT);
     try std.testing.expectEqualStrings("", view.filter_widget.getFilterText());
+    try applyProblemsInput(workbench);
     try std.testing.expectEqual(@as(usize, 2), view.table.?.length());
     try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_TOGGLE_ERRORS_ACTION_ID);
     try std.testing.expect(!view.filters.get(.show_errors));
@@ -3506,12 +3525,13 @@ test "Workbench: Problems table mode renders rows and follows filter and tree sw
     try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_FOCUS_FILTER);
     try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .{ .text = "boom" } }));
     try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .enter }));
-    try std.testing.expectEqual(@as(usize, 2), view.filter_widget.history.items.len);
-    try std.testing.expectEqualStrings("se", view.filter_widget.history.items[0]);
-    try std.testing.expectEqualStrings("boom", view.filter_widget.history.items[1]);
+    try std.testing.expectEqual(@as(usize, 3), view.filter_widget.history.items.len);
+    try std.testing.expectEqualStrings("sec", view.filter_widget.history.items[0]);
+    try std.testing.expectEqualStrings("se", view.filter_widget.history.items[1]);
+    try std.testing.expectEqualStrings("boom", view.filter_widget.history.items[2]);
     try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_CLEAR_FILTER_TEXT);
     try std.testing.expectEqualStrings("", view.filter_widget.getFilterText());
-    try std.testing.expectEqual(@as(usize, 2), view.filter_widget.history.items.len);
+    try std.testing.expectEqual(@as(usize, 3), view.filter_widget.history.items.len);
     try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_FOCUS_FILTER);
     try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .up }));
     try std.testing.expectEqualStrings("boom", view.filter_widget.getFilterText());
@@ -3521,7 +3541,7 @@ test "Workbench: Problems table mode renders rows and follows filter and tree sw
     try std.testing.expectEqualStrings("boom", view.filter_widget.getFilterText());
     try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .down }));
     try std.testing.expectEqualStrings("", view.filter_widget.getFilterText());
-    try std.testing.expectEqual(@as(usize, 2), view.filter_widget.history.items.len);
+    try std.testing.expectEqual(@as(usize, 3), view.filter_widget.history.items.len);
 }
 
 test "Workbench: Problems quick fixes discover, list and apply" {
@@ -3626,7 +3646,7 @@ test "Workbench: Problems view mode persists across a fresh window reload" {
         try std.testing.expectEqual(markers_common.MarkersViewMode.tree, wb.markers_controller.view.?.viewMode());
         try wb.commands.execute(markers_common.Markers.MARKERS_VIEW_AS_TABLE_ACTION_ID);
         try std.testing.expectEqual(markers_common.MarkersViewMode.table, wb.markers_controller.view.?.viewMode());
-        try wb.markers_controller.view.?.setFilter("boom");
+        try wb.markers_controller.view.?.restoreFilter("boom");
         const filters = &wb.markers_controller.view.?.filters;
         try filters.set(.show_errors, false);
         try filters.set(.show_warnings, true);

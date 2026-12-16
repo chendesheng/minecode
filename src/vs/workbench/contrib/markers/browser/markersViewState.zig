@@ -70,7 +70,7 @@ pub const State = struct {
         const scoped = memento.getMemento(.workspace, .machine) catch return;
         const view = self.view orelse return;
         if (scoped.get("filter")) |value| {
-            if (value == .string) view.setFilter(value.string) catch {};
+            if (value == .string) view.restoreFilter(value.string) catch {};
         }
         var show_errors = true;
         var show_warnings = true;

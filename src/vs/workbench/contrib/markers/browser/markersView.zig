@@ -299,11 +299,12 @@ pub const MarkersView = struct {
     }
 
     /// Marker text filter consumed by both tree and table projections.
-    pub fn setFilter(self: *MarkersView, filter_text: []const u8) !void {
-        try self.filter_widget.setFilterText(filter_text);
+    pub fn restoreFilter(self: *MarkersView, filter_text: []const u8) !void {
+        try self.filter_widget.restoreText(filter_text);
+        try self.updateFilter();
     }
 
-    fn onFilterTextChanged(_: void, self: *MarkersView) !void {
+    fn onFilterTextChanged(_: []const u8, self: *MarkersView) !void {
         try self.updateFilter();
     }
 
@@ -373,7 +374,7 @@ pub const MarkersView = struct {
         if (self.body.element) |body| _ = ViewBody.focusElement(body);
     }
 
-    pub fn init(self: *MarkersView, allocator: Allocator, keys: contextkey.IContextKeyService, mode_key: contextkey.IContextKey) !void {
+    pub fn init(self: *MarkersView, allocator: Allocator, keys: contextkey.IContextKeyService, mode_key: contextkey.IContextKey, window: *@import("../../../../base/common/windowDispatch.zig").Queue) !void {
         const focus_key = try keys.createKey(common_markers.MARKERS_VIEW_FILTER_FOCUS_CONTEXT_KEY, .{ .boolean = false });
         var options = try filter_mod.FilterOptions.init(allocator, "", true, true, true);
         const filters = MarkersFilters.init(allocator, keys) catch |err| {
@@ -389,7 +390,7 @@ pub const MarkersView = struct {
             .rows = std.array_list.Managed(Row).init(allocator),
             .marker_rows = std.array_list.Managed(MarkerRow).init(allocator),
             .dom_placements = std.array_list.Managed(ui.RowPlacement).init(allocator),
-            .filter_widget = .init(allocator, focus_key),
+            .filter_widget = .init(allocator, focus_key, window),
             .on_did_change = Emitter(void).init(allocator),
         };
         errdefer self.deinit();

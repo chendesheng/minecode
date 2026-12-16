@@ -119,6 +119,7 @@ pub const Controller = struct {
 
     pub fn ensureView(
         self: *Controller,
+        window: *@import("../../../../base/common/windowDispatch.zig").Queue,
         marker_service: ?*MarkerService,
         lists: *ListService,
         workspace: *@import("../../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService,
@@ -129,7 +130,7 @@ pub const Controller = struct {
         if (self.view != null) return;
         const keys = self.keys orelse return error.MissingContextKeyService;
         self.view = @as(MarkersView, undefined);
-        self.view.?.init(self.allocator, keys, self.mode_key.?) catch |err| {
+        self.view.?.init(self.allocator, keys, self.mode_key.?, window) catch |err| {
             self.view = null;
             return err;
         };

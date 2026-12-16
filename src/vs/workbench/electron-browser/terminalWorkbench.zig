@@ -2902,7 +2902,7 @@ pub const TerminalWorkbench = struct {
     }
 
     fn ensureProblemsView(self: *TerminalWorkbench) !void {
-        try self.markers_controller.ensureView(&self.marker_service, &self.lists, self.workspace, self.configuration_api, self.storage_service, .{
+        try self.markers_controller.ensureView(&self.window_events, &self.marker_service, &self.lists, self.workspace, self.configuration_api, self.storage_service, .{
             .context = self,
             .open_editor = problemsOpenEditor,
             .selection_changed = problemsSelectionChanged,

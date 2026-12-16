@@ -5,16 +5,20 @@ const std = @import("std");
 const ui = @import("ui");
 const css = @import("media/views_css.zig");
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
+const dispatch = @import("../../../../base/common/windowDispatch.zig");
 const contextkey = @import("../../../../platform/contextkey/common/contextkey.zig");
 
 pub const FilterWidget = struct {
+    pub const delay_ms = 300;
     const Placement = struct { parent: *ui.Node, bounds: ui.Rect, content: ui.Rect };
     allocator: std.mem.Allocator,
     input: ui.InputBox,
     history: std.array_list.Managed([]u8),
     history_index: ?usize = null,
     focus_key: contextkey.IContextKey,
-    on_did_change_filter_text: Emitter(void),
+    on_did_change_filter_text: Emitter([]const u8),
+    delayed_filter_update: dispatch.Task,
+
     on_did_accept_filter_text: Emitter(void),
     placement: ?Placement = null,
     element: ?*ui.Node = null,
@@ -22,11 +26,12 @@ pub const FilterWidget = struct {
     controls: *ui.Node = undefined,
     pending_focus: bool = false,
 
-    pub fn init(allocator: std.mem.Allocator, key: contextkey.IContextKey) FilterWidget {
+    pub fn init(allocator: std.mem.Allocator, key: contextkey.IContextKey, window: *dispatch.Queue) FilterWidget {
         return .{
             .allocator = allocator,
             .input = .init(allocator),
             .focus_key = key,
+            .delayed_filter_update = .{ .queue = window, .run = onDidInputChange },
             .history = .init(allocator),
             .on_did_change_filter_text = .init(allocator),
             .on_did_accept_filter_text = .init(allocator),
@@ -34,6 +39,7 @@ pub const FilterWidget = struct {
     }
 
     pub fn deinit(self: *FilterWidget) void {
+        self.delayed_filter_update.schedule(null);
         self.blur();
         if (self.element) |element| {
             element.remove();
@@ -53,6 +59,15 @@ pub const FilterWidget = struct {
 
     pub fn getFilterText(self: *const FilterWidget) []const u8 {
         return self.input.getValue();
+    }
+
+    // FilterWidget.createInput initializes the value before subscribing.
+    pub fn restoreText(self: *FilterWidget, value: []const u8) !void {
+        self.delayed_filter_update.schedule(null);
+        const listener = self.input.on_change;
+        self.input.on_change = null;
+        defer self.input.on_change = listener;
+        try self.input.setValue(value);
     }
 
     pub fn setFilterText(self: *FilterWidget, value: []const u8) !void {
@@ -170,7 +185,17 @@ pub const FilterWidget = struct {
         const self = from(context);
         self.history_index = null;
         self.input.render(self.input.last_width) catch {};
-        self.on_did_change_filter_text.fire({}) catch {};
+        const task = &self.delayed_filter_update;
+        task.context = self;
+        task.schedule(@import("../../../../base/common/async.zig").nowMs(task.queue.?.workerIo()) + delay_ms);
+    }
+
+    fn onDidInputChange(context: *anyopaque, _: i64, _: bool) bool {
+        const self: *FilterWidget = @ptrCast(@alignCast(context));
+        const value = self.getFilterText();
+        if (self.history_index == null) self.addToHistory(value) catch {};
+        self.on_did_change_filter_text.fire(value) catch {};
+        return true;
     }
 
     fn onAccept(context: ?*anyopaque) void {
