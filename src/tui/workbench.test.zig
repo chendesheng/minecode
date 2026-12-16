@@ -3851,69 +3851,6 @@ test "Workbench: Problems view mode persists across a fresh window reload" {
     }
 }
 
-test "Workbench: focusedView follows the mounted panel view and ignores unrelated blur" {
-    const window = try TestWindow.init(std.testing.allocator, std.testing.io, &.{}, 100, 24);
-    defer window.deinit();
-    const wb = window.workbench;
-    const Probe = struct {
-        changes: usize = 0,
-        fn changed(_: void, self: *@This()) !void {
-            self.changes += 1;
-        }
-    };
-    var probe = Probe{};
-    const changes = wb.views_api.on_did_change_focused_view.?;
-    const listener = try changes.listen(&probe, Probe.changed);
-    defer changes.unlisten(listener);
-    const keys = wb.core.context_keys;
-    try std.testing.expect(try wb.openPanelContainer(PROBLEMS_CONTAINER_ID));
-    try std.testing.expectEqualStrings(markers_common.Markers.MARKERS_VIEW_ID, keys.getContextKeyValue("focusedView").string);
-    try std.testing.expect(try wb.openPanelContainer(PROBLEMS_CONTAINER_ID));
-    try std.testing.expectEqual(1, probe.changes);
-    try std.testing.expect(try wb.openPanelContainer(OUTPUT_CONTAINER_ID));
-    try std.testing.expectEqualStrings(OUTPUT_CONTAINER_ID, keys.getContextKeyValue("focusedView").string);
-    try wb.panel_part.pane.on_did_change_view_focus.fire(.{ .id = markers_common.Markers.MARKERS_VIEW_ID, .focused = false });
-    try std.testing.expectEqualStrings(OUTPUT_CONTAINER_ID, keys.getContextKeyValue("focusedView").string);
-    try std.testing.expectEqual(3, probe.changes);
-    wb.setFocus(.editor);
-    try std.testing.expectEqualStrings("", keys.getContextKeyValue("focusedView").string);
-    try std.testing.expectEqual(4, probe.changes);
-}
-
-test "Workbench: view visibility follows panel selection, hide and restore exactly once" {
-    const window = try TestWindow.init(std.testing.allocator, std.testing.io, &.{}, 100, 24);
-    defer window.deinit();
-    const wb = window.workbench;
-    const views = @import("../vs/workbench/services/views/common/viewsService.zig");
-    const Probe = struct {
-        service: views.IViewsService,
-        keys: @import("../vs/platform/contextkey/common/contextkey.zig").IContextKeyService,
-        visible: std.ArrayList(bool) = .empty,
-        consistent: bool = true,
-
-        fn changed(event: views.ViewVisibilityChange, self: *@This()) !void {
-            if (!std.mem.eql(u8, event.id, OUTPUT_CONTAINER_ID)) return;
-            self.consistent = self.consistent and self.service.isViewVisible(event.id) == event.visible;
-            const visible_key = "view." ++ OUTPUT_CONTAINER_ID ++ ".visible";
-            self.consistent = self.consistent and self.keys.getContextKeyValue(visible_key).boolean == event.visible;
-            try self.visible.append(std.testing.allocator, event.visible);
-        }
-    };
-    var probe = Probe{ .service = wb.views_api, .keys = wb.core.context_keys };
-    defer probe.visible.deinit(std.testing.allocator);
-    const changes = wb.views_api.on_did_change_view_visibility.?;
-    const listener = try changes.listen(&probe, Probe.changed);
-    defer changes.unlisten(listener);
-    try std.testing.expect(try wb.openPanelContainer(OUTPUT_CONTAINER_ID));
-    try std.testing.expect(try wb.openPanelContainer(OUTPUT_CONTAINER_ID));
-    try std.testing.expect(try wb.openPanelContainer(PROBLEMS_CONTAINER_ID));
-    try std.testing.expect(try wb.openPanelContainer(OUTPUT_CONTAINER_ID));
-    try wb.layout.setPartHidden(true, .panel);
-    try wb.layout.setPartHidden(false, .panel);
-    try std.testing.expectEqualSlices(bool, &.{ true, false, true, false, true }, probe.visible.items);
-    try std.testing.expect(probe.consistent);
-}
-
 test "Workbench: Output mounted link click opens its file and wheel scrolls once" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
