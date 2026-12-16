@@ -51,6 +51,9 @@ pub fn EditorPart(comptime GroupView: type) type {
         base: Part,
         file_editor_factory: ?editor_mod.IFileEditorFactory = null,
         when_restored: @import("../../../../base/common/async.zig").Barrier = .{},
+        watermark_enabled: bool = true,
+        watermark_colors: @import("editorGroupWatermark.zig").Colors = @import("editorGroupWatermark.zig").Colors.fromTheme(null),
+        watermark_shortcuts: ?@import("editorGroupView.zig").WatermarkShortcuts = null,
         maximized_group: ?*GroupView = null,
         on_did_change_group_maximized: Emitter(bool),
         on_did_focus: Emitter(void),
@@ -94,12 +97,14 @@ pub fn EditorPart(comptime GroupView: type) type {
 
         pub fn attachPresentation(self: *Self, win: *ui.Window, services: anytype) !void {
             try self.base.bindPresentation(win, self, services, 40, beforePaint);
+            self.watermark_shortcuts = services.shortcuts;
         }
 
         fn beforePaint(self: *Self, services: anytype) !void {
             const win = self.base.ui_window orelse return;
             const manager = services.layout_service;
             const geometry = manager.terminal_geometry orelse return;
+            try self.prepareEditorArea();
             const palette = services.group.tabs_options.palette.*;
             const active = self.service.activeGroup();
             if (self.visible) {
@@ -305,6 +310,7 @@ pub fn EditorPart(comptime GroupView: type) type {
         }
 
         pub fn handleChangedPartOptions(self: *Self, config: ?*ConfigurationService, enforced: ?layout_service.EditorTabsMode) void {
+            self.watermark_enabled = if (config) |service| service.getBool(@import("editorGroupWatermark.zig").settings_key, true) else true;
             self.part_options.show_tabs = getTabsMode(config, enforced);
             self.part_options.breadcrumbs_enabled = @import("breadcrumbs.zig").Settings.load(config).enabled;
         }
@@ -925,6 +931,13 @@ pub fn EditorPart(comptime GroupView: type) type {
             }
             host.focus_editor(host.copy.context);
             _ = copied;
+        }
+
+        /// Mount the active panes before paint and before an input target
+        /// needs the updated group geometry between frames.
+        pub fn prepareEditorArea(self: *Self) !void {
+            const shortcuts = self.watermark_shortcuts orelse return;
+            try self.layoutEditorArea(self.watermark_enabled and self.count() == 1, self.watermark_colors, shortcuts);
         }
 
         /// Update mounted editor panes after the native surface is sized.

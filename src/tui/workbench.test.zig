@@ -316,7 +316,7 @@ test "Workbench: empty editor renders the watermark and runs its shortcuts" {
     const hit = search_row.firstChild().?.prev.?.boundingRect();
     var mouse = ui.MouseEvent{ .kind = .move, .x = hit.x.snap(), .y = hit.y.snap() };
     try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &mouse));
-    try std.testing.expectEqual(ui.Pointer.pointer, workbench.pointer);
+    try std.testing.expectEqual(ui.Pointer.pointer, workbench.ui_window.pointer);
     mouse.kind = .down;
     mouse.button = .left;
     try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &mouse));
@@ -1680,6 +1680,7 @@ test "Workbench: render emits OSC 22 only when the pointer changes" {
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
     workbench.setPointerShapes(true);
+    try std.testing.expect(workbench.ui_window.pointerShapes());
 
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
@@ -1690,6 +1691,7 @@ test "Workbench: render emits OSC 22 only when the pointer changes" {
 
     out.clearRetainingCapacity();
     workbench.setPointer(.pointer);
+    try std.testing.expectEqual(ui.Pointer.pointer, workbench.ui_window.pointer);
     try renderFrame(workbench, &out.writer);
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "\x1b]22;pointer\x1b\\") != null);
 
@@ -5838,7 +5840,7 @@ test "Workbench: Settings wraps linked descriptions, reveals the target and comm
     try std.testing.expect(!try terminal_workbench.handleOverlayMouse(wb, &move));
     move = .{ .kind = .move, .x = x, .y = y };
     try std.testing.expect(try terminal_workbench.handleOverlayMouse(wb, &move));
-    try std.testing.expectEqual(ui.Pointer.pointer, wb.pointer);
+    try std.testing.expectEqual(ui.Pointer.pointer, wb.ui_window.pointer);
     try paintSettingsPane(wb, pane, 46, 36);
     try std.testing.expectEqual(@as(?usize, 2), select.active);
     try std.testing.expectEqual(selected, select.selectedIndex());
@@ -10290,7 +10292,7 @@ test "Workbench: right click on a tab neither closes nor activates it" {
     try std.testing.expect(workbench.context_menu_service.current != null);
     var release = down;
     release.kind = .up;
-    try std.testing.expect(workbench.context_menu_service.handleMouse(&release, &workbench.pointer));
+    try std.testing.expect(workbench.context_menu_service.handleMouse(&release, &workbench.ui_window.pointer));
     try std.testing.expect(workbench.context_menu_service.current != null);
     try std.testing.expectEqual(tab_x, workbench.context_menu_service.current.?.popup.?.options.x.?);
     try std.testing.expectEqual(tab_y, workbench.context_menu_service.current.?.popup.?.options.y.?);
@@ -12814,7 +12816,7 @@ test "Workbench: dragging the sash above the bottom panel resizes it" {
             var event = ui.MouseEvent{ .kind = .move, .x = x, .y = y };
             terminal_workbench.beginMousePointer(workbench);
             try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &event));
-            try std.testing.expectEqual(ui.Pointer.ns_resize, workbench.pointer);
+            try std.testing.expectEqual(ui.Pointer.ns_resize, workbench.ui_window.pointer);
             try renderFrame(workbench, &output.writer);
             const grid = workbench.ui_window.grid();
             try std.testing.expectEqual(ui.cell.packColor(sash_css.hoverStyle(if (workbench.theme_controller.theme_palette) |theme| theme.sashHoverBorder() else null).background.?), grid.bg[grid.index(x, panel.y.snap())]);
@@ -13290,7 +13292,7 @@ test "Workbench: search guides, preview ellipses and the Open in editor link" {
     defer allocator.free(status);
     try std.testing.expect(std.mem.indexOf(u8, status, "2 results in 1 file - Open in editor") != null);
     try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &.{ .kind = .move, .x = link_x, .y = link_y }));
-    try std.testing.expectEqual(ui.Pointer.pointer, workbench.pointer);
+    try std.testing.expectEqual(ui.Pointer.pointer, workbench.ui_window.pointer);
     try renderFrame(workbench, &out.writer);
     const after_hover = workbench.ui_window.grid();
     try std.testing.expectEqual(@as(u32, ' '), after_hover.cluster[after_hover.index(x, y)]);

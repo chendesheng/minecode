@@ -1328,9 +1328,9 @@ const InputDelivery = struct {
                     const doc = workbench.ui_window.document();
                     return doc.dispatchMouse(doc.root.?, event);
                 }
-                if (workbench.context_menu_service.handleMouse(event, &workbench.pointer)) return;
+                if (workbench.context_menu_service.handleMouse(event, &workbench.ui_window.pointer)) return;
                 if (terminal_workbench.handleBreadcrumbPopupMouse(workbench, event)) return;
-                if (!workbench.quick_access.isOpen() and try workbench.accessible_view.handleMouse(event, &workbench.pointer)) return;
+                if (!workbench.quick_access.isOpen() and try workbench.accessible_view.handleMouse(event, &workbench.ui_window.pointer)) return;
                 const statusbar = workbench.statusbar.main_part;
                 if (event.kind == .down and statusbar.activeInput() != null and statusbar.inputAt(event.x, event.y) == null) {
                     if (self.helix_runtime.host orelse self.vim_runtime.host) |host| host.resetKeyInput();

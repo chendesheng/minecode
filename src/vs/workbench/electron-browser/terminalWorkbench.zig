@@ -342,7 +342,6 @@ pub const TerminalWorkbench = struct {
     service: *editor_groups.EditorGroupsService,
     part: *editor_part.EditorPart(GroupPane),
     ui_window: *ui.Window,
-    before_paint_sync: ?ui.Window.BeforePaintRegistration = null,
 
     editor_drop_target: editor_drop_target.EditorDropTarget,
     sidebar: ?*Sidebar = null,
@@ -379,11 +378,6 @@ pub const TerminalWorkbench = struct {
     images: ui.image.Runtime,
     markdown_previews: MarkdownPreviewManager,
     group_actions: @import("../browser/parts/editor/editorActions.zig").GroupActions,
-    /// Desired OSC 22 mouse pointer shape for the next frame. Only the
-    /// composited renderer writes it; pane surfaces resolve shapes but never
-    /// emit them.
-    pointer: ui.Pointer = .default,
-    pointer_shapes: bool = false,
     multi_diff_sources: @import("../contrib/multiDiffEditor/browser/multiDiffSourceResolverService.zig").MultiDiffSourceResolverService,
     multi_diff_sources_api: @import("../contrib/multiDiffEditor/browser/multiDiffSourceResolverService.zig").IMultiDiffSourceResolverService,
     activity_service: ActivityService,
@@ -595,7 +589,6 @@ pub const TerminalWorkbench = struct {
         self.text_file_service = .init(allocator, &self.disk_files);
         errdefer self.text_file_service.deinit();
         self.ui_window = surface;
-        self.before_paint_sync = null;
         self.cols = surface.document().cols;
         self.focus_hints = .{ .allocator = allocator, .host = focusHintsHost(self) };
         self.editor_service = null;
@@ -635,8 +628,10 @@ pub const TerminalWorkbench = struct {
         self.images = ui.image.Runtime.init(allocator);
         surface.setImageRuntime(&self.images);
         errdefer surface.setImageRuntime(null);
-        self.pointer = .default;
-        self.pointer_shapes = false;
+        self.ui_window.pointer = .default;
+        surface.setPointerShapes(false);
+        surface.setCellBorders(false);
+        surface.border_capabilities = .{};
         self.focus = .editor;
         self.list_search_controller = .{ .host = listSearchHost(self) };
         self.explorer.container = null;
@@ -935,6 +930,7 @@ pub const TerminalWorkbench = struct {
         self.part.attachWindow(&self.window_events);
         self.part.attachUiWindow(surface, editorCursorHost(self));
         try self.part.attachPresentation(surface, .{
+            .shortcuts = self.watermarkShortcuts(),
             .layout_service = self.layout,
             .group = .{
                 .breadcrumbs = &self.breadcrumbs,
@@ -948,11 +944,6 @@ pub const TerminalWorkbench = struct {
                 },
             },
         });
-        self.before_paint_sync = surface.addBeforePaint(.{ .context = self, .run = renderWindowSyncBeforePaint, .order = 10 }) catch null;
-        errdefer if (self.before_paint_sync) |reg| {
-            self.before_paint_sync = null;
-            surface.removeBeforePaint(reg);
-        };
         try self.part.base.register(self.layout.interface());
         self.editor_resolver = editor_resolver_impl.EditorResolverService.init(allocator, self.configuration_api, .{
             .context = self,
@@ -1018,7 +1009,7 @@ pub const TerminalWorkbench = struct {
         });
         self.breadcrumbs.attachWindow(surface);
         errdefer self.breadcrumbs.deinit();
-        self.editor_drop_target.init(allocator, self.part, &self.window_events, &self.configuration, &self.theme_controller.theme_palette, &self.pointer, .{
+        self.editor_drop_target.init(allocator, self.part, &self.window_events, &self.configuration, &self.theme_controller.theme_palette, &self.ui_window.pointer, .{
             .context = self,
             .overlay_document = struct {
                 fn run(context: *anyopaque) *ui.Document {
@@ -1755,7 +1746,7 @@ pub const TerminalWorkbench = struct {
         _ = try self.services.set(@import("../services/history/browser/historyService.zig").history_service_id, &self.history);
         _ = try self.services.set(@import("../../platform/workspace/common/workspaceTrust.zig").workspace_trust_request_service_id, &self.trust_request_api);
         if (self.task_host) |*tasks| tasks.loadRecentTasks();
-        self.panel_part.attachWindow(&self.window_events, &self.pointer);
+        self.panel_part.attachWindow(&self.window_events, &self.ui_window.pointer);
         self.panel_part.attachStorage(self.storage_api);
         try self.panel_part.restoreCompositeBarOrder();
         self.syncPanelContainerVisibility() catch {};
@@ -1834,7 +1825,7 @@ pub const TerminalWorkbench = struct {
         errdefer self.dialog_service.deinit();
         self.dialog_handler = try @import("../browser/parts/dialogs/dialog.web.contribution.zig").DialogHandlerContribution.create(self.allocator, &self.dialog_service.model);
         errdefer self.dialog_handler.destroy();
-        try self.dialog_handler.attachWindow(self.ui_window, &self.pointer);
+        try self.dialog_handler.attachWindow(self.ui_window, &self.ui_window.pointer);
         self.bulk_edit_preview = null;
         try @import("../workbench.common.main.zig").registerEditorStylesheets(parent.ownerDocument());
         self.core = desktop_main.initPortableWorkbench(self.allocator, parent, options, has_previous_state);
@@ -2399,30 +2390,7 @@ pub const TerminalWorkbench = struct {
         document.copy_support = &.{};
     }
 
-    pub fn synchronizeSurface(self: *TerminalWorkbench) !*ui.Window {
-        const surface = self.ui_window;
-        try surface.resize(self.cols, self.rows);
-        surface.border_capabilities = self.part.cell_border_capabilities;
-        surface.setCellBorders(self.part.cell_borders);
-        surface.setPointerShapes(self.pointer_shapes);
-        _ = surface.setPointer(self.pointer);
-        if (self.layout.main_container) |main| {
-            var style = main.style();
-            style.background = if (self.theme_controller.theme_palette) |palette| palette.background else null;
-            if (!std.meta.eql(style, main.style())) try main.setStyle(style);
-        }
-        const watermark = @import("../browser/parts/editor/editorGroupWatermark.zig");
-        const colors = watermark.Colors.fromTheme(self.theme_controller.theme_palette);
-        const show_tips = self.part.count() == 1 and (if (self.configuration) |config| config.getBool(watermark.settings_key, true) else true);
-        try self.part.layoutEditorArea(show_tips, colors, self.watermarkShortcuts());
-        return surface;
-    }
-
     pub fn deinit(self: *TerminalWorkbench) void {
-        if (self.before_paint_sync) |reg| {
-            self.before_paint_sync = null;
-            self.ui_window.removeBeforePaint(reg);
-        }
         if (self.focus_hints) |*controller| controller.deinit();
         self.focus_hints = null;
         self.window_events.joinHandlers();
@@ -4940,6 +4908,8 @@ pub const TerminalWorkbench = struct {
         self.breadcrumbs.setThemeColors(palette);
         self.dialog_handler.setThemeColors(palette);
         self.accessible_view.setThemeColors(palette);
+        self.layout.setBackground(if (palette) |colors| colors.background else null);
+        self.part.watermark_colors = editor_group_watermark.Colors.fromTheme(palette);
         self.titlebar_part.setThemeColors(palette);
         self.activity_bar_part.setThemeColors(palette);
         self.statusbar.main_part.setThemeColors(palette);
@@ -5030,7 +5000,7 @@ pub const TerminalWorkbench = struct {
         if (!sidebar_drag and self.part.active_sash == null and grid.activeSash() == null and grid.sashes.hovered == null and self.part.sashes.hovered == null) return false;
         self.part.cancelSashDrag();
         grid.onSashEnd();
-        self.pointer = .default;
+        self.ui_window.pointer = .default;
         return true;
     }
 
@@ -5265,7 +5235,7 @@ pub const TerminalWorkbench = struct {
     }
 
     fn onDialogStateChanged(self: *TerminalWorkbench) !void {
-        self.pointer = .default;
+        self.ui_window.pointer = .default;
         self.updatePartFocus() catch {};
         self.requestFrame();
     }
@@ -5499,10 +5469,9 @@ pub const TerminalWorkbench = struct {
         if (new_cols == self.cols and new_rows == self.rows) return;
         self.window_events.fireWindowEvent(.resize);
 
+        try self.ui_window.resize(new_cols, new_rows);
         self.cols = new_cols;
         self.rows = new_rows;
-
-        try self.ui_window.resize(new_cols, new_rows);
 
         self.layoutAll();
     }
@@ -5527,7 +5496,7 @@ pub const TerminalWorkbench = struct {
     /// not probe: a pointer shape is out-of-band terminal state, so terminals
     /// without support ignore the sequence and nothing in the frame changes.
     pub fn setPointerShapes(self: *TerminalWorkbench, enabled: bool) void {
-        self.pointer_shapes = enabled;
+        self.ui_window.setPointerShapes(enabled);
     }
 
     /// Native drag images and context views attach to the window document.
@@ -5538,11 +5507,11 @@ pub const TerminalWorkbench = struct {
     /// The shape the next frame requests; the renderer diffs it against the
     /// shape already written to the terminal.
     pub fn setPointer(self: *TerminalWorkbench, shape: ui.Pointer) void {
-        self.pointer = shape;
+        _ = self.ui_window.setPointer(shape);
     }
 
     pub fn pointerShape(self: *const TerminalWorkbench) ui.Pointer {
-        return self.pointer;
+        return self.ui_window.pointer;
     }
 
     /// Native windows supply the POSIX job-control stop for
@@ -6289,11 +6258,6 @@ fn scmHistoryHoverHost(workbench: *TerminalWorkbench) scm_history_view_mod.SCMHi
     };
 }
 
-fn renderWindowSyncBeforePaint(context: *anyopaque) anyerror!void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    _ = try self.synchronizeSurface();
-}
-
 fn sidebarTitleRect(context: *anyopaque) ui.Rect {
     const self: *const TerminalWorkbench = @ptrCast(@alignCast(context));
     return @import("../browser/parts/sidebar/sidebarPart.zig").layout(&self.sidebar_part, self.geometry().sidebarRect()).title;
@@ -6433,7 +6397,7 @@ fn terminalWindowHost(workbench: *TerminalWorkbench) terminal_window_controller.
         .configuration = &workbench.configuration,
         .panel_part = &workbench.panel_part,
         .lists = &workbench.lists,
-        .pointer = &workbench.pointer,
+        .pointer = &workbench.ui_window.pointer,
         .suppress_global_command = &workbench.suppress_global_command,
         .configuration_api = Adapter.configApi,
         .part = Adapter.part,

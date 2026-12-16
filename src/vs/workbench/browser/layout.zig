@@ -234,6 +234,7 @@ pub const Layout = struct {
     workspace_context_service: ?*const WorkspaceContextService = null,
     reset_layout: bool = false,
     main_container: ?*ui.Node = null,
+    background: ?ui.Color = null,
     on_did_change_part_visibility: Emitter(layout_service.IPartVisibilityChangeEvent),
     allocator: Allocator,
     states: [8]PartState = .{ .{}, .{}, .{}, .{}, .{}, .{}, .{}, .{} },
@@ -491,9 +492,18 @@ pub const Layout = struct {
         return if (self.statusBarVisible(rows)) rows - 1 else rows;
     }
 
+    pub fn setBackground(self: *Layout, background: ?ui.Color) void {
+        self.background = background;
+        const container = self.main_container orelse return;
+        var style = container.style();
+        style.background = background;
+        if (!std.meta.eql(style, container.style())) container.setStyle(style) catch {};
+    }
+
     pub fn layout(self: *Layout, cols: usize, rows: usize, rects: WorkbenchGrid.Rects, statusbar: ui.Rect) void {
         if (self.main_container) |container| {
             var style = container.style();
+            style.background = self.background;
             style.width = .{ .cells = @floatFromInt(cols) };
             style.height = .{ .cells = @floatFromInt(rows) };
             if (!std.meta.eql(container.style(), style)) container.setStyle(style) catch {};

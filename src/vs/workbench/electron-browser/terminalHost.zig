@@ -266,7 +266,7 @@ pub fn handleQuickAccessKey(self: *Workbench, event: *ui.KeyEvent) !bool {
 
 pub fn handleQuickAccessMouse(self: *Workbench, event: *ui.MouseEvent) bool {
     const handled = self.quick_access.handleMouse(event);
-    if (handled) self.pointer = self.quick_access.pointerAt(event.x, event.y);
+    if (handled) self.ui_window.pointer = self.quick_access.pointerAt(event.x, event.y);
     return handled;
 }
 
@@ -280,10 +280,10 @@ pub fn handleCapturedMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
     if (mouse.kind != .move) mouse.kind = .up;
     _ = window.dispatchMouseAt(&mouse) catch return false;
     if (self.activeSidebarViewContainer()) |view| {
-        if (view.dragging_header) self.pointer = .grabbing;
-        if (view.sashPointer()) |pointer| self.pointer = pointer;
+        if (view.dragging_header) self.ui_window.pointer = .grabbing;
+        if (view.sashPointer()) |pointer| self.ui_window.pointer = pointer;
     }
-    self.pointer = self.layout.workbench_grid.sashes.pointer() orelse self.part.sashes.pointer() orelse self.pointer;
+    self.ui_window.pointer = self.layout.workbench_grid.sashes.pointer() orelse self.part.sashes.pointer() orelse self.ui_window.pointer;
     return true;
 }
 
@@ -305,7 +305,7 @@ pub fn handleSashMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
         if (self.layout.workbench_grid.sashes.hovered == .panel) self.panel_part.setHovered(null);
         if (pane) |view| if (view.sash_hovered != null) self.clearSidebarViewHover();
     }
-    self.pointer = self.layout.workbench_grid.sashes.pointer() orelse self.part.sashes.pointer() orelse
+    self.ui_window.pointer = self.layout.workbench_grid.sashes.pointer() orelse self.part.sashes.pointer() orelse
         (self.ui_window.pointerAt(event.x, event.y) catch null) orelse .default;
     return true;
 }
@@ -355,7 +355,7 @@ pub fn handleTabMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
             if (self.search_window.view) |view| view.blur();
         }
         if (!dispatchPartMouse(self, control.dom_row, event)) return false;
-        if (event.kind == .move and control.isHoveredItem(event.x)) self.pointer = .pointer;
+        if (event.kind == .move and control.isHoveredItem(event.x)) self.ui_window.pointer = .pointer;
         if (event.kind == .down) self.requestFrame();
         return true;
     }
@@ -373,11 +373,11 @@ fn handleWatermarkMouse(self: *Workbench, pane: *shell.GroupPane, event: *const 
         else => return false,
     }
     const watermark = if (pane.watermark) |*view| view else return false;
-    const surface = self.synchronizeSurface() catch return false;
+    const surface = self.ui_window;
     const target = (surface.elementFromPoint(event.x, event.y) catch null) orelse return false;
     if (watermark.rowAt(target) == null) return false;
     if (event.kind == .down) self.focusEditor();
-    self.pointer = .pointer;
+    self.ui_window.pointer = .pointer;
     var mouse = event.*;
     surface.document().dispatchMouse(target, &mouse);
     return true;
@@ -388,7 +388,7 @@ fn handleWatermarkMouse(self: *Workbench, pane: *shell.GroupPane, event: *const 
 /// consumes the event without setting one leaves the terminal default.
 /// Presses and releases keep the shape the last move established.
 pub fn beginMousePointer(self: *Workbench) void {
-    self.pointer = .default;
+    self.ui_window.pointer = .default;
     self.layout.workbench_grid.sashes.hovered = null;
     self.part.sashes.hovered = null;
     _ = self.ui_window.clearHover();
@@ -406,7 +406,7 @@ pub fn handleOverlayMouse(self: *Workbench, event: *ui.MouseEvent) !bool {
     while (layer.parent != viewport) layer = layer.parent orelse return false;
     if (layer == self.layout.main_container) return false;
 
-    if (event.kind == .move) self.pointer = target.computedStyle().pointer;
+    if (event.kind == .move) self.ui_window.pointer = target.computedStyle().pointer;
     _ = try surface.dispatchMouseAt(event);
     return true;
 }
@@ -416,20 +416,20 @@ pub fn handleOverlayMouse(self: *Workbench, event: *ui.MouseEvent) !bool {
 /// reached, so only the pane content remains.
 pub fn updateMousePointer(self: *Workbench, event: ui.MouseEvent) void {
     const pane = self.part.viewAt(event.x, event.y) orelse {
-        self.pointer = .default;
+        self.ui_window.pointer = .default;
         return;
     };
     const pane_x = pane.rect.x.snap();
     const pane_y = pane.rect.y.snap();
     if (event.x < pane_x or event.y < pane_y + pane.chromeHeight()) {
-        self.pointer = .default;
+        self.ui_window.pointer = .default;
         return;
     }
     const tab = pane.activeTab() orelse {
-        self.pointer = .default;
+        self.ui_window.pointer = .default;
         return;
     };
-    self.pointer = tab.pointerAt(
+    self.ui_window.pointer = tab.pointerAt(
         event.x - pane_x,
         event.y - (pane_y + pane.chromeHeight()),
     ) catch .default;
@@ -548,7 +548,7 @@ fn dispatchPartMouse(self: *Workbench, root: ?*ui.Node, event: *const ui.MouseEv
     if (!container.contains(window.elementFromPoint(event.x, event.y) catch return false)) return false;
     var mouse = event.*;
     _ = window.dispatchMouseAt(&mouse) catch return false;
-    self.pointer = (window.pointerAt(mouse.x, mouse.y) catch null) orelse .default;
+    self.ui_window.pointer = (window.pointerAt(mouse.x, mouse.y) catch null) orelse .default;
     return true;
 }
 
@@ -590,11 +590,11 @@ pub fn handleSidebarMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
     if (event.kind == .down) self.setFocus(.sidebar);
     if (self.activeSidebarViewContainer()) |container| {
         _ = dispatchPartMouse(self, container.element, event);
-        if (event.kind == .move) self.pointer = container.pointer;
+        if (event.kind == .move) self.ui_window.pointer = container.pointer;
     } else {
         _ = dispatchPartMouse(self, self.sidebar_part.pane.activeContainer(), event);
         if (event.kind == .move) if (self.search_window.view) |view| {
-            self.pointer = view.pointerAt(event.x, event.y);
+            self.ui_window.pointer = view.pointerAt(event.x, event.y);
         };
     }
     return true;
@@ -743,7 +743,8 @@ pub fn editorMouseEvent(self: *Workbench, event: ui.MouseEvent) ?struct { tab: *
     if (!self.layout.isVisible(.editor)) return null;
     const rect = if (self.part.modal.view) |modal| modal.rect else self.geometry().workbenchGridLayout().editor;
     if (event.x >= self.cols or event.y >= self.rows or !WorkbenchGrid.Rects.inColumn(rect, event.x) or event.y < rect.y.snap() or event.y >= rect.bottom().snap()) return null;
-    const surface = self.synchronizeSurface() catch return null;
+    self.part.prepareEditorArea() catch return null;
+    const surface = self.ui_window;
     const target = (surface.elementFromPoint(event.x, event.y) catch null) orelse return null;
     const pane = self.part.viewForNode(target) orelse return null;
     if (event.kind != .wheel and pane.group != self.service.activeGroup()) return null;
