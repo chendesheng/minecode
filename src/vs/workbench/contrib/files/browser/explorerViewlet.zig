@@ -35,3 +35,121 @@ fn showExplorer(_: *anyopaque, accessor: Accessor) !void {
     const service = try accessor.get(pane_composite.pane_composite_part_service_id);
     _ = try service.openPaneComposite("explorer", .sidebar, true);
 }
+
+const std = @import("std");
+const ui = @import("ui");
+const Sidebar = @import("views/explorerView.zig").Sidebar;
+const part = @import("../../../browser/parts/sidebar/sidebarPart.zig");
+const containers = @import("../../../browser/parts/views/viewPaneContainer.zig");
+const Pane = containers.Pane;
+const Model = @import("../../../services/views/common/viewContainerModel.zig").ViewContainerModel;
+const Descriptors = @import("../../../services/views/browser/viewDescriptorService.zig").ViewDescriptorService;
+
+/// Shared pane descriptors allow Outline and SCM views to move between
+/// containers. Their contributions retain ownership when the location changes.
+pub const ExplorerViewPaneContainer = struct {
+    view: *?*Sidebar,
+    menus: *part.SidebarViewMenus,
+    cell_borders: *const bool,
+    sidebar: *part.SidebarPart,
+    descriptors: *Descriptors,
+    model: Model = undefined,
+    panes: [4]Pane = undefined,
+    container: ?*containers.ViewPaneContainer = null,
+
+    pub fn create(self: *@This(), others: [3]Pane) !void {
+        self.model = Model.init(self.sidebar.allocator, .{ .id = "explorer", .title = "Explorer", .icon = "E" });
+        errdefer self.model.deinit();
+        self.panes = .{ self.pane(), others[0], others[1], others[2] };
+        self.container = try self.sidebar.createViewPaneContainer(self.descriptors, &self.model, &self.panes);
+    }
+
+    pub fn deinit(self: *@This()) void {
+        if (self.container) |container| {
+            self.sidebar.disposeViewPaneContainer(self.descriptors, container);
+            self.model.deinit();
+            self.container = null;
+        }
+    }
+
+    pub const ViewServices = struct {
+        io: std.Io,
+        async_io: std.Io,
+        workspace: *@import("../../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService,
+        configuration: *@import("../../../services/configuration/browser/configurationService.zig").ConfigurationService,
+        window: *@import("../../../../base/common/windowDispatch.zig").Queue,
+        lists: *@import("../../../../platform/list/browser/listService.zig").ListService,
+        editors: *const @import("../../../services/editor/common/editorService.zig").IEditorService,
+        settings: @import("../../../../platform/configuration/common/configuration.zig").IConfigurationService,
+        palette: ?*const @import("../../../browser/themeColors.zig").ThemeColors,
+    };
+
+    pub fn createView(self: *@This(), services: ViewServices) !void {
+        if (self.view.* != null) return;
+        const view = try Sidebar.initWithAsyncIo(self.sidebar.allocator, services.io, services.async_io, services.workspace, services.configuration, services.window);
+        errdefer view.deinit();
+        try view.registerList(services.lists, services.editors);
+        try view.attachEditorService(services.editors, services.settings);
+        view.setThemeColors(services.palette);
+        self.view.* = view;
+    }
+
+    const Input = Pane.Input(Sidebar, get);
+    fn get(context: *anyopaque) ?*Sidebar {
+        return fromContext(context).view.*;
+    }
+
+    fn fromContext(context: *anyopaque) *@This() {
+        return @ptrCast(@alignCast(context));
+    }
+
+    fn runTitleAction(context: *anyopaque, id: []const u8) void {
+        fromContext(context).menus.runTitleAction(id, null);
+    }
+
+    pub fn pane(self: *@This()) Pane {
+        return .{
+            .run_title_action = runTitleAction,
+            .id = "explorer",
+            .title = "Explorer",
+            .context = self,
+            .mount = explorerPaneMount,
+            .render_body = explorerPaneRenderBody,
+            .handle_key = Input.key,
+            .set_focused = struct {
+                fn run(context: *anyopaque, focused: bool) void {
+                    const host = fromContext(context);
+                    if (host.view.*) |mounted| mounted.setPaneFocused(focused);
+                }
+            }.run,
+            .handle_mouse = Input.mouse,
+            .pointer_at = Input.pointer,
+            .clear_hover = Input.clear,
+            .title_actions = explorerPaneTitleActions,
+            .set_body_visible = explorerPaneBodyVisible,
+        };
+    }
+    fn explorerPaneMount(context: *anyopaque, parent: *ui.Node) !void {
+        const self = fromContext(context);
+        if (self.view.*) |sidebar| try sidebar.mount(parent);
+    }
+
+    fn explorerPaneRenderBody(context: *anyopaque, rect: ui.Rect, focused: bool) !void {
+        const self = fromContext(context);
+        const sidebar = self.view.* orelse return;
+        try sidebar.render(rect, focused, .{
+            .show_header = false,
+            .cell_borders = self.cell_borders.*,
+        });
+    }
+
+    fn explorerPaneBodyVisible(context: *anyopaque, visible: bool) void {
+        if (!visible) return;
+        const self = fromContext(context);
+        if (self.view.*) |sidebar| sidebar.selectActiveFile() catch {};
+    }
+
+    fn explorerPaneTitleActions(_: *anyopaque) []const views.TitleAction {
+        return &.{};
+    }
+};

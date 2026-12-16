@@ -1434,3 +1434,108 @@ fn fakeSymbolVisible(_: *anyopaque, _: u32) bool {
 fn fakeBreadcrumbs(_: *anyopaque) []const outline_mod.BreadcrumbsOutlineElement {
     return &.{};
 }
+
+/// Own the lazy pane and its visibility subscriptions independently of
+/// whichever container currently presents the Outline descriptor.
+pub const OutlineView = struct {
+    const Pane = @import("../../../browser/parts/views/viewPaneContainer.zig").Pane;
+    const Menu = @import("../../../../platform/contextview/browser/contextMenuHandler.zig").Menu;
+    allocator: Allocator,
+    view: *?*OutlinePane,
+    host: Host,
+    outlines: *OutlineService,
+    editors: *const editor_service.IEditorService,
+    lists: *list_service.ListService,
+    markers: *const ?*MarkerService,
+    palette: *const ?*theme_colors_mod.ThemeColors,
+    cell_borders: *const bool,
+    menus: *@import("../../../browser/parts/sidebar/sidebarPart.zig").SidebarViewMenus,
+
+    fn ensureView(self: *@This()) !*OutlinePane {
+        if (self.view.*) |view| return view;
+        const view = try OutlinePane.init(self.allocator, self.host, self.outlines);
+        errdefer view.deinit();
+        try view.registerList(self.lists);
+        try view.attachMarkerService(self.markers.*);
+        view.setThemeColors(self.palette.*);
+        view.setBorderRendering(self.cell_borders.*);
+        self.view.* = view;
+        return view;
+    }
+
+    pub fn deinit(self: *@This()) void {
+        if (self.view.*) |view| view.deinit();
+        self.view.* = null;
+    }
+
+    const Input = Pane.Input(OutlinePane, get);
+    fn get(context: *anyopaque) ?*OutlinePane {
+        return fromContext(context).view.*;
+    }
+
+    fn fromContext(context: *anyopaque) *@This() {
+        return @ptrCast(@alignCast(context));
+    }
+
+    fn runTitleAction(context: *anyopaque, id: []const u8) void {
+        fromContext(context).menus.runTitleAction(id, null);
+    }
+
+    pub fn pane(self: *@This()) Pane {
+        return .{
+            .run_title_action = runTitleAction,
+            .id = "outline",
+            .title = "Outline",
+            .context = self,
+            .mount = outlinePaneMount,
+            .render_body = outlinePaneRenderBody,
+            .handle_key = Input.key,
+            .set_focused = struct {
+                fn run(context: *anyopaque, focused: bool) void {
+                    const host = fromContext(context);
+                    if (host.view.*) |mounted| mounted.setPaneFocused(focused);
+                }
+            }.run,
+            .handle_mouse = Input.mouse,
+            .pointer_at = Input.pointer,
+            .clear_hover = Input.clear,
+            .title_actions = outlinePaneTitleActions,
+            .overflow_action_id = OutlinePane.more_actions_id,
+            .set_visible = outlinePaneViewVisible,
+            .set_body_visible = outlinePaneBodyVisible,
+            .append_secondary_actions = struct {
+                fn run(context: *anyopaque, menu: *Menu, service: *@import("../../../../platform/actions/common/menuService.zig").MenuService, keys: @import("../../../../platform/contextkey/common/contextkey.zig").IContext) !void {
+                    const host = fromContext(context);
+                    if (host.view.*) |view| try @import("outlineActions.zig").appendSecondary(menu, service, keys, &view.view_state);
+                }
+            }.run,
+        };
+    }
+    fn outlinePaneMount(context: *anyopaque, parent: *ui.Node) !void {
+        const self = fromContext(context);
+        if (self.view.*) |view| try view.body.mount(parent);
+    }
+
+    fn outlinePaneRenderBody(context: *anyopaque, rect: ui.Rect, focused: bool) !void {
+        const self = fromContext(context);
+        if (self.view.*) |view| try view.render(rect, focused);
+    }
+
+    fn outlinePaneTitleActions(context: *anyopaque) []const views.TitleAction {
+        const self = fromContext(context);
+        if (self.view.*) |view| return view.titleActions();
+        return OutlinePane.empty_title_actions;
+    }
+
+    fn outlinePaneViewVisible(context: *anyopaque, visible: bool) void {
+        if (!visible) return;
+        const self = fromContext(context);
+        _ = self.ensureView() catch return;
+    }
+
+    fn outlinePaneBodyVisible(context: *anyopaque, visible: bool) void {
+        const self = fromContext(context);
+        const view = if (visible) self.ensureView() catch return else self.view.* orelse return;
+        view.setBodyVisible(visible, self.editors.*) catch {};
+    }
+};

@@ -2282,7 +2282,7 @@ test "Workbench: sidebar renders and opens a file" {
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "EXPLORER") != null);
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "side_open.txt") != null);
 
-    const explorer_body = workbench.explorer_container.?.bodyRect("explorer").?;
+    const explorer_body = workbench.explorer.container.?.bodyRect("explorer").?;
     const click = ui.MouseEvent{ .kind = .down, .x = 4, .y = explorer_body.y.snap() + 1 };
     try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &click));
     pumpOpenForTests(workbench);
@@ -3716,7 +3716,7 @@ test "Workbench: opens a folder workspace with no initial tabs" {
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "EXPLORER") != null);
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "folder_file.txt") != null);
 
-    const explorer_body = workbench.explorer_container.?.bodyRect("explorer").?;
+    const explorer_body = workbench.explorer.container.?.bodyRect("explorer").?;
     const click = ui.MouseEvent{ .kind = .down, .x = 4, .y = explorer_body.y.snap() };
     try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &click));
     pumpOpenForTests(workbench);
@@ -3751,7 +3751,7 @@ test "Workbench: Explorer click keeps list focus and j/k navigation" {
     defer out.deinit();
     try renderFrame(wb, &out.writer);
 
-    const body = wb.explorer_container.?.bodyRect("explorer").?;
+    const body = wb.explorer.container.?.bodyRect("explorer").?;
     const click = ui.MouseEvent{ .kind = .down, .x = 4, .y = body.y.snap() };
     try std.testing.expect(terminal_workbench.handleSidebarMouse(wb, &click));
     pumpOpenForTests(wb);
@@ -9886,7 +9886,7 @@ test "Workbench: explorer sticky headers pin the folder ancestors" {
     try renderFrame(workbench, &frame.writer);
 
     try std.testing.expectEqual(@as(usize, 3), sidebar.tree.stickyScrollNodes().len);
-    const explorer_body = workbench.explorer_container.?.bodyRect("explorer").?;
+    const explorer_body = workbench.explorer.container.?.bodyRect("explorer").?;
     const sticky_top = explorer_body.y.snap();
     const sticky_a = try workbench.ui_window.grid().rowText(allocator, sticky_top);
     defer allocator.free(sticky_a);
@@ -9988,7 +9988,7 @@ test "Workbench: Explorer window hit dispatch toggles folders, opens previews an
             return null;
         }
     };
-    const body = workbench.explorer_container.?.bodyRect("explorer") orelse return error.ExpectedExplorerBody;
+    const body = workbench.explorer.container.?.bodyRect("explorer") orelse return error.ExpectedExplorerBody;
     const body_x = body.x.snap();
     const body_y = body.y.snap();
 
@@ -10122,7 +10122,7 @@ test "Workbench: Explorer resource navigator centralizes keyboard and pointer op
     var frame: std.Io.Writer.Allocating = .init(allocator);
     defer frame.deinit();
     try renderFrame(wb, &frame.writer);
-    const body = wb.explorer_container.?.bodyRect("explorer") orelse return error.ExpectedExplorerBody;
+    const body = wb.explorer.container.?.bodyRect("explorer") orelse return error.ExpectedExplorerBody;
     const click_x = body.x.snap() + 10;
     const click_y = body.y.snap() + (Row.locate(sidebar, file_a) orelse return error.ExpectedFileRow);
     var single_click = ui.MouseEvent{ .kind = .down, .button = .left, .x = click_x, .y = click_y };
@@ -10200,7 +10200,7 @@ test "Workbench: Ctrl-click toggles Explorer selection without opening a resourc
     var frame: std.Io.Writer.Allocating = .init(allocator);
     defer frame.deinit();
     try renderFrame(wb, &frame.writer);
-    const body = wb.explorer_container.?.bodyRect("explorer") orelse return error.ExpectedExplorerBody;
+    const body = wb.explorer.container.?.bodyRect("explorer") orelse return error.ExpectedExplorerBody;
     const y_b = body.y.snap() + (Row.locate(sidebar, file_b) orelse return error.ExpectedFileRow);
     const selection = &sidebar.tree.tree.view.widget;
 
@@ -13424,9 +13424,9 @@ test "Workbench: outline side panel shows provider symbols" {
     try workbench.openPath(path);
     try workbench.activeTab().?.ensureControllers();
     _ = try workbench.showActivityById("explorer");
-    try std.testing.expect(workbench.explorer_container.?.model.isCollapsed("outline"));
-    workbench.explorer_container.?.model.setCollapsed("outline", false);
-    workbench.explorer_container.?.setActive("outline");
+    try std.testing.expect(workbench.explorer.container.?.model.isCollapsed("outline"));
+    workbench.explorer.container.?.model.setCollapsed("outline", false);
+    workbench.explorer.container.?.setActive("outline");
     try workbench.commands.execute("outline.focus");
 
     const view = workbench.outline_view.?;
@@ -13529,7 +13529,7 @@ test "Workbench: closing the active tab detaches the outline editor handler" {
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
     _ = try workbench.showActivityById("explorer");
-    workbench.explorer_container.?.model.setCollapsed("outline", false);
+    workbench.explorer.container.?.model.setCollapsed("outline", false);
     try workbench.commands.execute("outline.focus");
 
     const view = workbench.outline_view.?;
@@ -13542,12 +13542,12 @@ test "Workbench: closing the active tab detaches the outline editor handler" {
     // synchronously through the editor service, before any render/input.
     try std.testing.expect(view.editor != old_editor);
     try std.testing.expectEqual(workbench.activeTab().?.editor, view.editor.?);
-    workbench.explorer_container.?.model.setCollapsed("outline", true);
+    workbench.explorer.container.?.model.setCollapsed("outline", true);
     try std.testing.expect(!view.body_visible);
     try std.testing.expect(view.editor == null);
     try workbench.openPath(path_a);
     try std.testing.expect(view.editor == null);
-    workbench.explorer_container.?.model.setCollapsed("outline", false);
+    workbench.explorer.container.?.model.setCollapsed("outline", false);
     try std.testing.expect(view.body_visible);
     try std.testing.expectEqual(workbench.activeTab().?.editor, view.editor.?);
     try workbench.layout.setPartHidden(true, .sidebar);

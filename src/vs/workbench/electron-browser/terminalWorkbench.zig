@@ -231,7 +231,6 @@ const scm_common = @import("../contrib/scm/common/scm.zig");
 const scm_view_mod = @import("../contrib/scm/browser/scmViewPane.zig");
 const scm_history_view_mod = @import("../contrib/scm/browser/scmHistoryViewPane.zig");
 const scm_common_history = @import("../contrib/scm/common/history.zig");
-const view_container_model_mod = @import("../services/views/common/viewContainerModel.zig");
 const sidebar_view_state_mod = @import("../browser/parts/views/sidebarViewState.zig");
 const view_pane_container_mod = @import("../browser/parts/views/viewPaneContainer.zig");
 const storage_mod = @import("../../platform/storage/common/storage.zig");
@@ -351,9 +350,8 @@ pub const TerminalWorkbench = struct {
     sidebar: ?*Sidebar = null,
     /// Port of the Explorer viewlet's view-pane container: the Explorer tree
     /// and the Outline view are stacked sections in the same SidebarPart.
-    explorer_container: ?*view_pane_container_mod.ViewPaneContainer = null,
-    explorer_view_model: ?*view_container_model_mod.ViewContainerModel = null,
-    explorer_panes: ?[]view_pane_container_mod.Pane = null,
+    explorer: @import("../contrib/files/browser/explorerViewlet.zig").ExplorerViewPaneContainer,
+    outline_pane: outline_pane_mod.OutlineView,
     /// Port of the Extensions viewlet: its workbench service, mounted
     /// pane-composite container and list view owned by ExtensionsWindowController.
     extensions_controller: extensions_viewlet.WindowController,
@@ -645,10 +643,8 @@ pub const TerminalWorkbench = struct {
         self.pointer_shapes = false;
         self.focus = .editor;
         self.list_search_controller = .{ .host = listSearchHost(self) };
+        self.explorer.container = null;
         self.sidebar = null;
-        self.explorer_container = null;
-        self.explorer_view_model = null;
-        self.explorer_panes = null;
         self.extensions_controller = .{ .host = extensionsWindowHost(self) };
         self.window_events = @import("../../base/common/windowDispatch.zig").Queue.initWithWorkerIoAndEvents(allocator, &self.async_io_state);
         self.external_opener = .{ .allocator = allocator, .window = &self.window_events, .io = self.worker_io };
@@ -824,6 +820,35 @@ pub const TerminalWorkbench = struct {
             self.word_highlight_session.deinit();
             self.code_editors.deinit();
         }
+        self.outline_pane = .{
+            .allocator = self.allocator,
+            .view = &self.outline_view,
+            .outlines = &self.outline_service,
+            .editors = &self.editor_api,
+            .lists = &self.lists,
+            .markers = &self.marker_service,
+            .palette = &self.theme_controller.theme_palette,
+            .cell_borders = &self.part.cell_borders,
+            .menus = &self.sidebar_menus,
+            .host = .{
+                .context = self,
+                .active_editor = outlineActiveEditor,
+                .active_resource = outlineActiveResource,
+                .current_position = outlineViewCurrentPosition,
+                .request_render = requestWorkbenchFrame,
+                .title_actions_changed = struct {
+                    fn changed(context: *anyopaque) void {
+                        const workbench: *TerminalWorkbench = @ptrCast(@alignCast(context));
+                        workbench.sidebar_part.updateTitleArea();
+                    }
+                }.changed,
+                .focus_editor = outlineFocusEditor,
+                .is_symbol_visible = outlineSymbolVisible,
+            },
+        };
+        self.explorer = .{ .view = &self.sidebar, .menus = &self.sidebar_menus, .cell_borders = &self.part.cell_borders, .sidebar = &self.sidebar_part, .descriptors = &self.view_descriptor_service };
+        self.scm.title_action_host = .{ .context = self, .run = runPaneTitleAction };
+        try self.explorer.create(.{ self.outline_pane.pane(), self.scm.changesPane(), self.scm.historyPane() });
         self.configured_languages = .{ .allocator = allocator, .part = self.part, .configuration = &self.configuration_binding };
         try self.configured_languages.attach();
         errdefer self.configured_languages.deinit();
@@ -1896,81 +1921,8 @@ pub const TerminalWorkbench = struct {
         self.testing_contribution = try @import("../contrib/testing/browser/testing.contribution.zig").TestingContribution.create(self.allocator, &self.testing_service, &self.window_views, &self.window_events, .{ .context = self, .changed = requestWorkbenchFrame, .open_test = openTestingLocation });
         errdefer self.testing_contribution.deinit();
         try self.testing_contribution.view.registerList(&self.lists);
-        try self.initExplorerContainer();
         try self.sidebar_part.setWidth(28);
         try self.initStatusHint();
-    }
-
-    /// Port of the Explorer viewlet's two stacked views. Upstream registers
-    /// Explorer and Outline in the Explorer view container; the terminal
-    /// `ViewPaneContainer` renders their section headers and splits the body.
-    fn initExplorerContainer(self: *TerminalWorkbench) !void {
-        const model = try self.allocator.create(view_container_model_mod.ViewContainerModel);
-        errdefer self.allocator.destroy(model);
-        model.* = view_container_model_mod.ViewContainerModel.init(self.allocator, .{
-            .id = "explorer",
-            .title = "Explorer",
-            .icon = "E",
-        });
-        errdefer model.deinit();
-
-        const panes = try self.allocator.alloc(view_pane_container_mod.Pane, 4);
-        errdefer self.allocator.free(panes);
-        panes[0] = .{
-            .id = "explorer",
-            .title = "Explorer",
-            .context = self,
-            .mount = explorerPaneMount,
-            .render_body = explorerPaneRenderBody,
-            .handle_key = ExplorerInput.key,
-            .set_focused = struct {
-                fn run(context: *anyopaque, focused: bool) void {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    if (host.sidebar) |pane| pane.setPaneFocused(focused);
-                }
-            }.run,
-            .handle_mouse = ExplorerInput.mouse,
-            .pointer_at = ExplorerInput.pointer,
-            .clear_hover = ExplorerInput.clear,
-            .title_actions = explorerPaneTitleActions,
-            .set_body_visible = explorerPaneBodyVisible,
-        };
-        panes[1] = .{
-            .id = "outline",
-            .title = "Outline",
-            .context = self,
-            .mount = outlinePaneMount,
-            .render_body = outlinePaneRenderBody,
-            .handle_key = OutlineInput.key,
-            .set_focused = struct {
-                fn run(context: *anyopaque, focused: bool) void {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    if (host.outline_view) |pane| pane.setPaneFocused(focused);
-                }
-            }.run,
-            .handle_mouse = OutlineInput.mouse,
-            .pointer_at = OutlineInput.pointer,
-            .clear_hover = OutlineInput.clear,
-            .title_actions = outlinePaneTitleActions,
-            .overflow_action_id = OutlinePane.more_actions_id,
-            .set_visible = outlinePaneViewVisible,
-            .set_body_visible = outlinePaneBodyVisible,
-            .append_secondary_actions = struct {
-                fn run(context: *anyopaque, menu: *Menu, service: *@import("../../platform/actions/common/menuService.zig").MenuService, keys: @import("../../platform/contextkey/common/contextkey.zig").IContext) !void {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    if (host.outline_view) |view| try @import("../contrib/outline/browser/outlineActions.zig").appendSecondary(menu, service, keys, &view.view_state);
-                }
-            }.run,
-        };
-        panes[0].run_title_action = runPaneTitleAction;
-        panes[1].run_title_action = runPaneTitleAction;
-        self.scm.title_action_host = .{ .context = self, .run = runPaneTitleAction };
-        panes[2] = self.scm.changesPane();
-        panes[3] = self.scm.historyPane();
-        const container = try self.sidebar_part.createViewPaneContainer(&self.view_descriptor_service, model, panes);
-        self.explorer_panes = panes;
-        self.explorer_view_model = model;
-        self.explorer_container = container;
     }
 
     fn initStatusHint(self: *TerminalWorkbench) !void {
@@ -2007,19 +1959,7 @@ pub const TerminalWorkbench = struct {
         self.dialog_handler.destroy();
         self.dialog_service.deinit();
         self.markers_controller.deinit();
-        if (self.explorer_container) |container| {
-            self.sidebar_part.disposeViewPaneContainer(&self.view_descriptor_service, container);
-            self.explorer_container = null;
-        }
-        if (self.explorer_view_model) |model| {
-            model.deinit();
-            self.allocator.destroy(model);
-            self.explorer_view_model = null;
-        }
-        if (self.explorer_panes) |panes| {
-            self.allocator.free(panes);
-            self.explorer_panes = null;
-        }
+        self.explorer.deinit();
         self.multi_diff_sources.deinit();
         self.scm.deinit();
         self.activity_service.deinit();
@@ -2541,10 +2481,7 @@ pub const TerminalWorkbench = struct {
         if (self.references_view_registered) self.references_view.deinit();
         if (self.tunnel_view) |*view| view.deinit();
         self.builtin_host.deinit();
-        if (self.outline_view) |view| {
-            view.deinit();
-            self.outline_view = null;
-        }
+        self.outline_pane.deinit();
         self.outline_service.deinit();
         if (self.editor_status) |status| {
             status.deinit();
@@ -3084,19 +3021,17 @@ pub const TerminalWorkbench = struct {
     /// Layout restores the active pane and visibility after storage is loaded.
     pub fn prepareSidebarFromWorkspace(self: *TerminalWorkbench) !void {
         try self.ensureConfiguration();
-        if (self.sidebar == null) {
-            self.sidebar = try Sidebar.initWithAsyncIo(
-                self.allocator,
-                self.io,
-                self.async_io,
-                self.workspace,
-                self.configuration.?,
-                &self.window_events,
-            );
-            try self.sidebar.?.registerList(&self.lists, &self.editor_api);
-            try self.sidebar.?.attachEditorService(&self.editor_api, self.configuration_api);
-            self.sidebar.?.setThemeColors(self.theme_controller.theme_palette);
-        }
+        try self.explorer.createView(.{
+            .io = self.io,
+            .async_io = self.async_io,
+            .workspace = self.workspace,
+            .configuration = self.configuration.?,
+            .window = &self.window_events,
+            .lists = &self.lists,
+            .editors = &self.editor_api,
+            .settings = self.configuration_api,
+            .palette = self.theme_controller.theme_palette,
+        });
         if (self.search_window.view == null) try self.search_window.initFromWorkspace();
         self.sidebar.?.theme_service = self.theme_controller.theme_service;
         self.sidebar.?.setOpenEditorQuery(.{ .context = self, .is_open = isPathOpen });
@@ -4033,7 +3968,7 @@ pub const TerminalWorkbench = struct {
             view.attachHoverWindow(self.ui_window, scmHistoryHoverHost(self));
         }
 
-        try self.scm.attachContainer(&self.sidebar_part, &self.view_descriptor_service, self.explorer_panes.?, self.scm.history.?.provider != null);
+        try self.scm.attachContainer(&self.sidebar_part, &self.view_descriptor_service, &self.explorer.panes, self.scm.history.?.provider != null);
         self.requestFrame();
     }
 
@@ -4145,21 +4080,21 @@ pub const TerminalWorkbench = struct {
         try self.sidebar_view_state.setUserDataDir(
             user_data_dir,
             self.workspace.getWorkspace().folders.items,
-            &.{ self.explorer_view_model, self.scm.view_model },
+            &.{ &self.explorer.model, self.scm.view_model },
         );
     }
 
     fn restoreSidebarViewStates(self: *TerminalWorkbench) !void {
         try self.sidebar_view_state.restore(
             self.workspace.getWorkspace().folders.items,
-            &.{ self.explorer_view_model, self.scm.view_model },
+            &.{ &self.explorer.model, self.scm.view_model },
         );
     }
 
     fn saveSidebarViewStates(self: *TerminalWorkbench) !void {
         try self.sidebar_view_state.save(
             self.workspace.getWorkspace().folders.items,
-            &.{ self.explorer_view_model, self.scm.view_model },
+            &.{ &self.explorer.model, self.scm.view_model },
         );
     }
 
@@ -5558,32 +5493,6 @@ pub const TerminalWorkbench = struct {
         self.requestFrame();
     }
 
-    fn ensureOutlineView(self: *TerminalWorkbench) !*OutlinePane {
-        if (self.outline_view) |view| return view;
-        const view = try OutlinePane.init(self.allocator, .{
-            .context = self,
-            .active_editor = outlineActiveEditor,
-            .active_resource = outlineActiveResource,
-            .current_position = outlineViewCurrentPosition,
-            .request_render = requestWorkbenchFrame,
-            .title_actions_changed = struct {
-                fn changed(context: *anyopaque) void {
-                    const workbench: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    workbench.sidebar_part.updateTitleArea();
-                }
-            }.changed,
-            .focus_editor = outlineFocusEditor,
-            .is_symbol_visible = outlineSymbolVisible,
-        }, &self.outline_service);
-        errdefer view.deinit();
-        try view.registerList(&self.lists);
-        try view.attachMarkerService(self.marker_service);
-        view.setThemeColors(self.theme_controller.theme_palette);
-        view.setBorderRendering(self.part.cell_borders);
-        self.outline_view = view;
-        return view;
-    }
-
     pub fn requestFrame(self: *TerminalWorkbench) void {
         self.ui_window.requestPresentation();
     }
@@ -5652,61 +5561,9 @@ pub const TerminalWorkbench = struct {
     }
 };
 
-fn explorerPaneMount(context: *anyopaque, parent: *ui.Node) !void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    if (self.sidebar) |sidebar| try sidebar.mount(parent);
-}
-
-fn explorerPaneRenderBody(context: *anyopaque, rect: ui.Rect, focused: bool) !void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    const sidebar = self.sidebar orelse return;
-    try sidebar.render(rect, focused, .{
-        .show_header = false,
-        .cell_borders = self.part.cell_borders,
-    });
-}
-
-fn explorerPaneBodyVisible(context: *anyopaque, visible: bool) void {
-    if (!visible) return;
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    if (self.sidebar) |sidebar| sidebar.selectActiveFile() catch {};
-}
-
 fn runPaneTitleAction(context: *anyopaque, id: []const u8) void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     self.sidebar_menus.runTitleAction(id, null);
-}
-
-fn explorerPaneTitleActions(_: *anyopaque) []const views_mod.TitleAction {
-    return &.{};
-}
-
-fn outlinePaneMount(context: *anyopaque, parent: *ui.Node) !void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    if (self.outline_view) |view| try view.body.mount(parent);
-}
-
-fn outlinePaneRenderBody(context: *anyopaque, rect: ui.Rect, focused: bool) !void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    if (self.outline_view) |view| try view.render(rect, focused);
-}
-
-fn outlinePaneTitleActions(context: *anyopaque) []const views_mod.TitleAction {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    if (self.outline_view) |view| return view.titleActions();
-    return OutlinePane.empty_title_actions;
-}
-
-fn outlinePaneViewVisible(context: *anyopaque, visible: bool) void {
-    if (!visible) return;
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    _ = self.ensureOutlineView() catch return;
-}
-
-fn outlinePaneBodyVisible(context: *anyopaque, visible: bool) void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    const view = if (visible) self.ensureOutlineView() catch return else self.outline_view orelse return;
-    view.setBodyVisible(visible, self.editor_api) catch {};
 }
 
 fn outlineActiveEditor(context: *anyopaque) ?OutlineEditor {
@@ -6496,23 +6353,6 @@ fn renderSidebarBeforePaint(context: *anyopaque) anyerror!void {
         const parent = self.sidebar_part.pane.activeContainer();
         if (parent == null) {
             try self.sidebar_part.base.renderPlaceholder(content, sidebar_part_mod.placeholderTitle(active_id), self.themeColor("sideBar.foreground", .{ 190, 190, 190 }), self.themeColor("sideBar.background", .{ 30, 30, 33 }));
-        } else if (std.mem.eql(u8, active_id, "explorer")) {
-            if (self.explorer_container) |container| {
-                self.sidebar_part.base.hidePlaceholder();
-                container.native_outline = self.part.cell_borders and self.part.cell_border_capabilities.has(.rect);
-                container.always_show_header_actions = if (self.configuration) |config| config.getBool("workbench.view.alwaysShowHeaderActions", false) else false;
-                try container.create(parent.?);
-                try container.render(content, focused, palette);
-            } else if (self.sidebar) |sidebar| {
-                self.sidebar_part.base.hidePlaceholder();
-                try sidebar.mount(parent.?);
-                try sidebar.render(content, focused, .{
-                    .show_header = false,
-                    .cell_borders = self.part.cell_borders,
-                });
-            } else {
-                try self.sidebar_part.base.renderPlaceholder(content, sidebar_part_mod.placeholderTitle(active_id), self.themeColor("sideBar.foreground", .{ 190, 190, 190 }), self.themeColor("sideBar.background", .{ 30, 30, 33 }));
-            }
         } else if (std.mem.eql(u8, active_id, "search")) {
             if (self.search_window.view) |view| {
                 self.sidebar_part.base.hidePlaceholder();
@@ -6932,17 +6772,3 @@ fn asyncEnviron() std.process.Environ {
             .empty,
     };
 }
-
-const ExplorerInput = view_pane_container_mod.Pane.Input(Sidebar, struct {
-    fn get(ctx: *anyopaque) ?*Sidebar {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(ctx));
-        return self.sidebar;
-    }
-}.get);
-
-const OutlineInput = view_pane_container_mod.Pane.Input(OutlinePane, struct {
-    fn get(ctx: *anyopaque) ?*OutlinePane {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(ctx));
-        return self.outline_view;
-    }
-}.get);
