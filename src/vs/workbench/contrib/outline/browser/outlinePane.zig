@@ -75,7 +75,6 @@ const OutlineTree = data_tree_mod.DataTree(*const TreeElement);
 const list_service = @import("../../../../platform/list/browser/listService.zig");
 const SignalSubscription = @import("../../../../base/common/event.zig").SignalSubscription;
 const editor_service = @import("../../../services/editor/common/editorService.zig");
-const MarkerService = @import("../../../../platform/markers/common/markerService.zig").MarkerService;
 
 pub const OutlinePane = struct {
     pub const ID = @import("outline.zig").outline_id;
@@ -95,8 +94,6 @@ pub const OutlinePane = struct {
     active_editor_listener: ?SignalSubscription = null,
     visible_editor_listener: ?SignalSubscription = null,
     outline_service_listener: ?SignalSubscription = null,
-    marker_service: ?*MarkerService = null,
-    marker_listener: ?SignalSubscription = null,
     view_handler: ViewEventHandler = .{},
     handler_attached: bool = false,
     filter_text: std.ArrayList(u8),
@@ -440,29 +437,17 @@ pub const OutlinePane = struct {
         self.active_editor_listener = try editors.on_did_active_editor_change.listenSignal(self, handleEditorChanged);
         self.visible_editor_listener = try editors.on_did_visible_editors_change.listenSignal(self, handleEditorChanged);
         self.outline_service_listener = try self.outline_service.on_did_change.listenSignal(self, handleOutlineServiceChanged);
-        if (self.marker_service) |markers| self.marker_listener = try markers.on_marker_changed.listenSignal(self, handleOutlineServiceChanged);
         try self.handleEditorChanged();
         if (self.editor == null) try self.refresh();
-    }
-
-    pub fn attachMarkerService(self: *OutlinePane, service: ?*MarkerService) !void {
-        if (self.marker_listener) |listener| listener.dispose();
-        self.marker_listener = null;
-        self.marker_service = service;
-        if (self.body_visible) if (service) |markers| {
-            self.marker_listener = try markers.on_marker_changed.listenSignal(self, handleOutlineServiceChanged);
-        };
     }
 
     fn detachBodyListeners(self: *OutlinePane) void {
         if (self.active_editor_listener) |listener| listener.dispose();
         if (self.visible_editor_listener) |listener| listener.dispose();
         if (self.outline_service_listener) |listener| listener.dispose();
-        if (self.marker_listener) |listener| listener.dispose();
         self.active_editor_listener = null;
         self.visible_editor_listener = null;
         self.outline_service_listener = null;
-        self.marker_listener = null;
     }
 
     fn handleEditorChanged(self: *OutlinePane) !void {
@@ -1447,7 +1432,6 @@ pub const OutlineView = struct {
     outlines: *OutlineService,
     editors: *const editor_service.IEditorService,
     lists: *list_service.ListService,
-    markers: *MarkerService,
     palette: *const ?*theme_colors_mod.ThemeColors,
     cell_borders: *const bool,
     menus: *@import("../../../browser/parts/sidebar/sidebarPart.zig").SidebarViewMenus,
@@ -1457,7 +1441,6 @@ pub const OutlineView = struct {
         const view = try OutlinePane.init(self.allocator, self.host, self.outlines);
         errdefer view.deinit();
         try view.registerList(self.lists);
-        try view.attachMarkerService(self.markers);
         view.setThemeColors(self.palette.*);
         view.setBorderRendering(self.cell_borders.*);
         self.view.* = view;

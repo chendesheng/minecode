@@ -773,7 +773,6 @@ pub const TerminalWorkbench = struct {
             .outlines = &self.outline_service,
             .editors = &self.editor_api,
             .lists = &self.lists,
-            .markers = &self.marker_service,
             .palette = &self.theme_controller.theme_palette,
             .cell_borders = &self.part.cell_borders,
             .menus = &self.sidebar_menus,

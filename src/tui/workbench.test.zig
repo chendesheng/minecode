@@ -13902,12 +13902,13 @@ test "Workbench: outline side panel shows provider symbols" {
         var roots: [1]outline_mod.TreeElement = undefined;
         var outline: outline_mod.IOutline = undefined;
         var revealed: usize = 0;
+        var creations: usize = 0;
 
         fn matches(_: *anyopaque, _: OutlineEditor) bool {
             return true;
         }
         fn create(_: *anyopaque, _: OutlineEditor, target: outline_mod.OutlineTarget) !?*outline_mod.IOutline {
-            _ = target;
+            if (target == .OutlinePane) creations += 1;
             return &outline;
         }
         fn rootsFor(_: *anyopaque) []const outline_mod.TreeElement {
@@ -13977,6 +13978,22 @@ test "Workbench: outline side panel shows provider symbols" {
     try std.testing.expectEqualStrings("A", view.rowLabel(0).?);
     try std.testing.expectEqualStrings("b", view.rowLabel(1).?);
     try std.testing.expectEqual(@as(usize, 2), view.rowDepth(1).?);
+
+    // An arbitrary provider owns its own refresh event. A diagnostic
+    // must not dispose and recreate the active outline behind its back.
+    const creations = Fake.creations;
+    const marker_types = @import("../vs/platform/markers/common/markers.zig");
+    var resource = try marker_types.Resource.fromUri(allocator, workbench.activeTab().?.editor.model.uri());
+    defer resource.deinit(allocator);
+    try workbench.marker_service.changeOne("outline-test", resource, &.{.{
+        .message = "warning",
+        .severity = marker_types.MarkerSeverity.Warning,
+        .start_line_number = 1,
+        .start_column = 1,
+        .end_line_number = 1,
+        .end_column = 3,
+    }}, null);
+    try std.testing.expectEqual(creations, Fake.creations);
 
     view.setFocused(true);
     view.selectRow(1);
