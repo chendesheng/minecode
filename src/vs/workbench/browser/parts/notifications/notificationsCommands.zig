@@ -1,6 +1,6 @@
 // Port of `src/vs/workbench/browser/parts/notifications/notificationsCommands.ts`.
-// Terminal adaptation: the center and toast lists receive focus and input
-// from the terminal host. Notification actions resolve the controller through
+// Terminal adaptation: the center and toasts share a focusable DOM list
+// with cell-based navigation. Notification actions resolve the controller through
 // the instantiation service instead of the workbench shell.
 const std = @import("std");
 const ui = @import("ui");
@@ -86,6 +86,7 @@ pub const NotificationsController = struct {
         const status = try Status.create(allocator, service, statusbar, window, host.context, host.request_frame);
         errdefer status.deinit();
         self.* = .{ .allocator = allocator, .service = service, .center = center, .toasts = toasts, .status = status, .list = .init(allocator), .host = host, .center_key = try context_keys.createKey("notificationCenterVisible", .{ .boolean = false }), .toasts_key = undefined, .focus_key = undefined, .center_visibility = undefined, .toasts_visibility = undefined, .center_listener = undefined, .toasts_listener = undefined };
+        self.list.listener = .{ .context = self, .key_down = onKeyDown, .blur = onBlur };
         errdefer self.center_key.dispose();
         self.toasts_key = try context_keys.createKey("notificationToastsVisible", .{ .boolean = false });
         errdefer self.toasts_key.dispose();
@@ -129,6 +130,7 @@ pub const NotificationsController = struct {
             self.before_paint = null;
             if (self.ui_window) |prev| prev.removeBeforePaint(reg);
         }
+        if (self.render_container != container) self.list.unmount();
         self.ui_window = window;
         self.render_container = container;
         if (window) |win| {
@@ -182,14 +184,17 @@ pub const NotificationsController = struct {
         self.center_key.set(.{ .boolean = self.center.is_visible });
         if (!self.center.is_visible and self.center_focus) {
             self.center_focus = false;
-            self.host.focus_editor(self.host.context);
+            self.restoreFocus();
         }
         try changed({}, self);
     }
     fn toastsVisibility(_: void, self: *NotificationsController) !void {
         self.status.update(self.center.is_visible, self.toasts.is_visible);
         self.toasts_key.set(.{ .boolean = self.toasts.is_visible });
-        if (!self.toasts.is_visible) self.toasts.focus_index = null;
+        if (!self.toasts.is_visible) {
+            self.toasts.focus_index = null;
+            if (!self.center.is_visible) self.restoreFocus();
+        }
         try changed({}, self);
     }
     fn changed(_: void, self: *NotificationsController) !void {
@@ -204,6 +209,7 @@ pub const NotificationsController = struct {
         self.toasts.hide();
         self.center_focus = true;
         self.center.show();
+        self.focusList();
         self.requestFrame();
     }
     pub fn hide(self: *NotificationsController) void {
@@ -262,16 +268,14 @@ pub const NotificationsController = struct {
         if (event.kind == .move) self.toasts.hovered = if (hit) |value| value.item else null;
         if (hit == null) {
             if (event.kind == .down and event.button == .left) {
-                self.center_focus = false;
-                self.toasts.focus_index = null;
-                self.requestFrame();
+                if (self.list.dom_root) |root| root.blur();
             }
             return false;
         }
         if (event.kind == .down and event.button == .left) {
+            self.center_focus = self.center.is_visible;
             if (hit.?.item) |item| {
                 if (self.center.is_visible) {
-                    self.center_focus = true;
                     if (std.mem.indexOfScalar(*model.NotificationViewItem, self.service.model.notifications.items, item)) |index| self.center.focus_index = index;
                 } else {
                     for (self.toasts.toasts.items, 0..) |toast, index| {
@@ -282,6 +286,7 @@ pub const NotificationsController = struct {
                     }
                 }
             }
+            self.focusList();
             self.list.keyboard_hit = null;
             self.runHit(hit.?) catch {};
         } else if (event.kind == .wheel and self.center.is_visible) {
@@ -289,7 +294,36 @@ pub const NotificationsController = struct {
         }
         return true;
     }
-    pub fn handleKey(self: *NotificationsController, event: *const ui.KeyEvent) bool {
+    fn focusList(self: *NotificationsController) void {
+        const parent = self.render_container orelse return;
+        const root = self.list.mount(parent) catch return;
+        _ = root.focus();
+    }
+
+    fn restoreFocus(self: *NotificationsController) void {
+        const root = self.list.dom_root orelse return;
+        if (root.ownerDocument().focusedElement() != root) return;
+        root.blur();
+        self.host.focus_editor(self.host.context);
+    }
+
+    fn onBlur(context: ?*anyopaque, _: *ui.FocusEvent) void {
+        const self: *NotificationsController = @ptrCast(@alignCast(context.?));
+        self.center_focus = false;
+        self.toasts.focus_index = null;
+        self.list.keyboard_hit = null;
+        self.requestFrame();
+    }
+
+    fn onKeyDown(context: ?*anyopaque, event: *ui.KeyEvent) void {
+        const self: *NotificationsController = @ptrCast(@alignCast(context.?));
+        if (!event.default_prevented and self.handleKey(event)) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+    }
+
+    fn handleKey(self: *NotificationsController, event: *const ui.KeyEvent) bool {
         if (self.focusedItem() == null and !(self.center_focus and self.center.is_visible)) return false;
         switch (event.key) {
             .escape => if (self.center.is_visible) self.hide() else self.toasts.hide(),
@@ -417,6 +451,10 @@ fn notificationAction(comptime command: Command, comptime id: []const u8, title:
                 },
                 .clear_all => controller.center.clearAll(),
                 .dnd => try controller.toggleDoNotDisturb(),
+            }
+            switch (command) {
+                .focus, .next, .previous, .first, .last => if (controller.toasts.focusedItem() != null) controller.focusList(),
+                else => {},
             }
             controller.requestFrame();
         }

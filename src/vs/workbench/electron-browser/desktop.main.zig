@@ -1140,7 +1140,6 @@ const InputDelivery = struct {
                     self.needs_render.* = true;
                     return;
                 }
-                if (workbench.core.notification_controller) |controller| if (controller.handleKey(event)) return;
                 if (workbench.handleTabFocus(event)) return;
                 if (try workbench.terminal_controller.handleKey(event)) return;
                 if (workbench.panel_part.dispatchKey(event)) return;

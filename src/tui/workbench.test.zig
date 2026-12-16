@@ -15345,6 +15345,30 @@ test "line actions resolve the active code editor when focus leaves it and honor
     try std.testing.expect(!tab.editor.modelSelection().isEmpty());
 }
 
+test "Workbench: notification center takes focus before painting and releases it on blur" {
+    const window = try TestWindow.init(std.testing.allocator, std.testing.io, &.{}, 80, 24);
+    defer window.deinit();
+    const wb = window.workbench;
+    const controller = wb.core.notification_controller.?;
+    const doc = wb.ui_window.document();
+    try wb.commands.execute("notifications.showList");
+    try std.testing.expect(controller.list.dom_root != null);
+    try std.testing.expect(doc.focusedElement() == controller.list.dom_root);
+    var escape: ui.KeyEvent = .{ .key = .escape };
+    try std.testing.expect(wb.dispatchFocusedDomKey(&escape));
+    try std.testing.expect(!controller.center.is_visible);
+    try std.testing.expect(doc.focusedElement() != controller.list.dom_root);
+
+    try wb.commands.execute("notifications.showList");
+    const other = try doc.createElement(.div);
+    _ = try wb.layout.main_container.?.appendChild(other);
+    other.setFocusable(true);
+    try std.testing.expect(other.focus());
+    try std.testing.expect(!controller.center_focus);
+    try wb.commands.execute("notifications.hideList");
+    try std.testing.expect(doc.focusedElement() == other);
+}
+
 test "Workbench: notification center commands render an actionable notification and close it" {
     const allocator = std.testing.allocator;
     const window = try TestWindow.init(allocator, std.testing.io, &.{}, 80, 24);

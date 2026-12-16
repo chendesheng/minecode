@@ -821,6 +821,20 @@ pub const Layout = struct {
         return binding.part.getContainer();
     }
 
+    /// Popups can be mounted beside the main container or inside it beside
+    /// the parts. Only part descendants need the part's native input adapter.
+    pub fn isOverlayTarget(self: *const Layout, target: *ui.Node) bool {
+        const main = self.main_container orelse return false;
+        var node = target;
+        while (node != main) {
+            if (node.hasClass(@import("media/part_css.zig").Class.part)) return false;
+            const parent = node.parent orelse return false;
+            if (parent == main or parent == main.parent) return true;
+            node = parent;
+        }
+        return false;
+    }
+
     pub fn getSize(self: *const Layout, part: Parts) layout_service.IViewSize {
         const binding = self.parts.get(part) orelse return .{};
         const rect = binding.part.bounds orelse return .{};

@@ -4920,8 +4920,8 @@ pub const TerminalWorkbench = struct {
         // it has a label or a container, keydown still reaches the window.
         const focused = doc.focusedElement();
         if (focused == null and !status_focused and !bar_focused) return false;
-        const in_context_view = if (self.context_view_service.element) |element| element.contains(focused) else false;
-        if (!in_context_view and focused != null and self.layout.main_container != null and self.layout.main_container.?.contains(focused)) {
+        const in_overlay = if (focused) |target| self.layout.isOverlayTarget(target) else false;
+        if (!in_overlay and focused != null and self.layout.main_container != null and self.layout.main_container.?.contains(focused)) {
             const activity = self.activity_bar_part.dom_root;
             const horizontal = self.sidebar_part.bar_element;
             const in_activity_bar = (activity != null and activity.?.contains(focused)) or
@@ -4934,7 +4934,7 @@ pub const TerminalWorkbench = struct {
             if (!bar_focused and !in_activity_bar and !in_status_bar and !in_tabs and !in_panel_title and self.titlebar_part.action != focused) return false;
         }
         doc.dispatchEvent(event);
-        if (event.default_prevented or event.propagation_stopped) return true;
+        if (event.default_prevented or event.propagation_stopped or in_overlay) return true;
         if (!status_focused and !bar_focused) return false;
         // Leave unbound text in this focus scope. Replaying it through the
         // global resolver or editor would deliver the same sample twice.

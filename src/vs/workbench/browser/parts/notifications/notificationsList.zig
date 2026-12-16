@@ -20,6 +20,7 @@ const ThemeColors = @import("../../themeColors.zig").ThemeColors;
 pub const NotificationsList = struct {
     allocator: std.mem.Allocator,
     hits: std.ArrayList(Hit) = .empty,
+    listener: ?ui.Listener = null,
     keyboard_hit: ?usize = null,
     focused_before_frame: ?Hit = null,
     frame_origin_x: usize = 0,
@@ -106,23 +107,35 @@ pub const NotificationsList = struct {
 
     pub fn unmount(self: *NotificationsList) void {
         if (self.dom_root) |root| {
+            root.blur();
+            if (self.listener) |listener| _ = root.removeEventListener(listener);
             root.remove();
             root.release();
             self.dom_root = null;
         }
     }
 
-    pub fn beginFrame(self: *NotificationsList, parent: *ui.Node, origin_x: usize, origin_y: usize, width: usize, height: usize) !void {
-        self.frame_origin_x = origin_x;
-        self.frame_origin_y = origin_y;
-        self.links.clearRetainingCapacity();
+    pub fn mount(self: *NotificationsList, parent: *ui.Node) !*ui.Node {
         const root = self.dom_root orelse create: {
             const node = try parent.ownerDocument().createElement(.div);
             node.setPointerEvents(false);
+            if (self.listener) |listener| {
+                node.setFocusable(true);
+                try node.setTabIndex(-1);
+                try node.addEventListener(listener);
+            }
             self.dom_root = node.retain();
             break :create node;
         };
         if (root.parent != parent) _ = try parent.appendChild(root);
+        return root;
+    }
+
+    pub fn beginFrame(self: *NotificationsList, parent: *ui.Node, origin_x: usize, origin_y: usize, width: usize, height: usize) !void {
+        self.frame_origin_x = origin_x;
+        self.frame_origin_y = origin_y;
+        self.links.clearRetainingCapacity();
+        const root = try self.mount(parent);
         root.clearChildren();
         const origin = parent.boundingRect();
         try root.setStyle(.{
