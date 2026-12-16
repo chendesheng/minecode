@@ -5666,14 +5666,6 @@ fn focusHintsRequestFrame(context: *anyopaque) void {
     self.requestFrame();
 }
 
-fn focusHintsClick(context: *anyopaque, x: usize, y: usize) anyerror!void {
-    const workbench: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    inline for (.{ .down, .up }) |kind| {
-        var event = ui.MouseEvent{ .kind = kind, .x = x, .y = y, .button = .left };
-        _ = try @import("./terminalHost.zig").dispatchPointerInput(workbench, &event);
-    }
-}
-
 fn reportInputFailure(context: *anyopaque, err: anyerror) void {
     const workbench: *TerminalWorkbench = @ptrCast(@alignCast(context));
     if (workbench.input_failure) |failure| {
@@ -5693,7 +5685,7 @@ fn focusHintsHost(workbench: *TerminalWorkbench) focus_hints_controller.Host {
         .append_chrome_targets = focusHintsAppendChromeTargets,
         .restore_focus = focusHintsRestoreFocus,
         .focus_area = focusHintsFocusArea,
-        .click = focusHintsClick,
+        .events = &workbench.window_events,
         .report_error = reportInputFailure,
         .request_frame = focusHintsRequestFrame,
     };

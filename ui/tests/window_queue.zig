@@ -148,6 +148,23 @@ test "window queue: input, resize events, timers, worker wake, capture loss and 
     try std.testing.expect(queue.pointer_capture == null);
     try std.testing.expectEqual(@as(usize, 1), capture.cancels);
     try std.testing.expect(!queue.beginPointerInput(.{ .kind = .up, .x = 0, .y = 0 }));
+    // A nested gesture sees capture first, restores the outer sample and
+    // converts a completed click to a release for a captured DOM drag.
+    queue.capturePointer(.{ .context = &capture, .dispatch = Capture.dispatch, .cancel = Capture.cancel });
+    var move = ui.MouseEvent{ .kind = .move, .x = 80, .y = 7 };
+    try std.testing.expect(try queue.dispatchPointerInput(&window, &move));
+    try std.testing.expect(move.document == null);
+    try std.testing.expectEqual(2, capture.moves);
+    try std.testing.expectEqual(0, queue.inputContext().pointer.?.x);
+    queue.releasePointer(&capture);
+    queue.endPointerInput();
+    try button.setPointerCapture();
+    var click = ui.MouseEvent{ .kind = .click, .button = .left, .x = 12, .y = 5 };
+    try std.testing.expect(try queue.dispatchPointerInput(&window, &click));
+    try std.testing.expectEqual(ui.MouseKind.up, click.kind);
+    try std.testing.expectEqual(button, click.target.?);
+    try std.testing.expect(!button.hasPointerCapture());
+    try std.testing.expect(queue.inputContext().pointer == null);
 
     queue.capturePointer(.{ .context = &capture, .dispatch = Capture.dispatch, .cancel = Capture.cancel });
     try doc.addEventListener(queue.dragListener());

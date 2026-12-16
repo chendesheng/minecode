@@ -205,29 +205,6 @@ pub fn cursorCell(workbench: *Workbench) ?@import("../../editor/standalone/brows
     return .{ .row = caret.row, .col = caret.col };
 }
 
-// Native input and terminal-capability adapters.
-/// Window gestures precede document capture, modal routing and hit testing.
-/// Native reports and keyboard-generated clicks use this same boundary.
-pub fn dispatchPointerInput(workbench: *Workbench, event: *ui.MouseEvent) !bool {
-    switch (event.kind) {
-        .down => workbench.window_events.fireWindowEvent(.pointer_down),
-        .up, .click, .dblclick => workbench.window_events.fireWindowEvent(.pointer_up),
-        else => {},
-    }
-    // Deliver captured window gestures before any pane or
-    // overlay performs local hit testing. The owner consumes
-    // window coordinates just like a browser window listener.
-    const pointer_captured = workbench.window_events.beginPointerInput(.fromMouse(event.*));
-    defer workbench.window_events.endPointerInput();
-    if (pointer_captured) return true;
-    const window = workbench.ui_window;
-    // Some terminal protocols encode the release as a completed click.
-    if ((event.kind == .click or event.kind == .dblclick) and window.document().pointer_capture != null)
-        event.kind = .up;
-    _ = try window.dispatchMouseAt(event);
-    return event.document != null;
-}
-
 /// Hosts call this after the kitty graphics probe (and when it changes).
 pub fn setImageProtocol(self: *Workbench, capability: ui.image.Capability) void {
     self.images.setProtocol(capability);

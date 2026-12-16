@@ -28,7 +28,7 @@ pub const Host = struct {
     select_word: *const fn (*anyopaque, Range) anyerror!void,
     append_chrome_targets: *const fn (*anyopaque, *std.ArrayList(*hints.HintNode), std.mem.Allocator) anyerror!void,
     restore_focus: *const fn (*anyopaque) void,
-    click: *const fn (*anyopaque, usize, usize) anyerror!void,
+    events: *ui.WindowQueue,
     report_error: *const fn (*anyopaque, anyerror) void,
     focus_area: *const fn (*anyopaque, hints.Area) void,
     request_frame: *const fn (*anyopaque) void,
@@ -67,7 +67,10 @@ pub const Controller = struct {
                 if (node.isFocusable() and node.focus()) return;
             }
         }
-        try self.host.click(self.host.context, x, y);
+        inline for (.{ .down, .up }) |kind| {
+            var event = ui.MouseEvent{ .kind = kind, .x = x, .y = y, .button = .left };
+            _ = try self.host.events.dispatchPointerInput(self.host.window, &event);
+        }
     }
 
     // Minecode-only shortcut. Keep the command out of the palette.

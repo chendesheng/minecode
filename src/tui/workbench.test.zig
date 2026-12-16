@@ -15082,7 +15082,7 @@ fn dispatchDomPointer(workbench: *Workbench, sample: *const ui.MouseEvent) bool 
 
 fn dispatchTabPointer(workbench: *Workbench, mouse: *const ui.MouseEvent) bool {
     var event = mouse.*;
-    return terminal_workbench.dispatchPointerInput(workbench, &event) catch false;
+    return workbench.window_events.dispatchPointerInput(workbench.ui_window, &event) catch false;
 }
 
 fn dispatchCapturedPointer(workbench: *Workbench, mouse: *const ui.MouseEvent) bool {
@@ -15097,8 +15097,7 @@ fn sendDragMouse(workbench: *Workbench, report: usize, x: usize, y: usize, relea
     defer decoded.deinit(workbench.allocator);
     try std.testing.expectEqual(@as(usize, 1), decoded.items.len);
     const mouse = &decoded.items[0].mouse;
-    if (dispatchCapturedPointer(workbench, mouse)) return;
-    _ = dispatchDomPointer(workbench, mouse);
+    _ = try workbench.window_events.dispatchPointerInput(workbench.ui_window, mouse);
 }
 
 fn sidebarMouseForTest(workbench: *Workbench, kind: ui.MouseKind, x: usize) !void {

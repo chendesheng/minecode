@@ -236,6 +236,26 @@ pub const Queue = struct {
         if (self.window_events) |*emitter| emitter.fire(event) catch {};
     }
 
+    /// Native samples and keyboard-initiated presses share window capture,
+    /// DOM capture, modal targeting and hit testing, in that order. Nested
+    /// dispatch restores the caller's client coordinates on return.
+    pub fn dispatchPointerInput(self: *Queue, window: *@import("../window.zig").Window, event: *events.MouseEvent) !bool {
+        switch (event.kind) {
+            .down => self.fireWindowEvent(.pointer_down),
+            .up, .click, .dblclick, .cancel => self.fireWindowEvent(.pointer_up),
+            else => {},
+        }
+        const context = self.inputContext();
+        const outer = context.pointer;
+        defer context.pointer = outer;
+        if (self.beginPointerInput(.fromMouse(event.*))) return true;
+        // Some terminal protocols encode release as a completed click.
+        if ((event.kind == .click or event.kind == .dblclick) and window.document().pointer_capture != null)
+            event.kind = .up;
+        _ = try window.dispatchMouseAt(event);
+        return event.document != null;
+    }
+
     /// Called once per native input before hit testing. A captured move or
     /// release belongs to the owner even outside its original editor pane.
     pub fn beginPointerInput(self: *Queue, input: PointerInput) bool {

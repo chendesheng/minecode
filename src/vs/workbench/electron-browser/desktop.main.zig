@@ -1041,7 +1041,7 @@ pub const InputDelivery = struct {
             },
             .key => |*event| workbench.ui_window.document().dispatchEvent(event),
             .mouse => |*event| {
-                _ = terminal_workbench.dispatchPointerInput(workbench, event) catch |err| {
+                _ = workbench.window_events.dispatchPointerInput(workbench.ui_window, event) catch |err| {
                     self.failure.* = err;
                     return;
                 };
