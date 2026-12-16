@@ -5,15 +5,38 @@ const Allocator = std.mem.Allocator;
 const markers = @import("../../../../platform/markers/common/markers.zig");
 const MarkersViewMode = @import("../common/markers.zig").MarkersViewMode;
 const contextkey = @import("../../../../platform/contextkey/common/contextkey.zig");
+const quickfix = @import("markersQuickFix.zig");
+const ActionSet = @import("../../../../editor/contrib/codeAction/browser/codeAction.zig").ManagedCodeActionSet;
 const QuickFixAction = @import("markersViewActions.zig").QuickFixAction;
 
 pub const MarkerViewModel = struct {
     marker: *const markers.Marker,
     multiline: bool = true,
     quick_fix_action: QuickFixAction,
+    pending_request: ?*quickfix.Request = null,
+    action_set: ?*ActionSet = null,
+    picker: ?*quickfix.Picker = null,
+
+    pub fn setQuickFixes(self: *MarkerViewModel, actions: *ActionSet) !void {
+        const labels = try actions.arena.allocator().alloc([]const u8, actions.valid_actions.len);
+        for (actions.valid_actions, 0..) |item, index| labels[index] = item.action.title;
+        self.action_set = actions;
+        self.quick_fix_action.setQuickFixes(labels);
+        self.quick_fix_action.autoFixable(actions.hasAutoFix());
+    }
+
+    pub fn showLightBulb(self: *MarkerViewModel, controller: *quickfix.Controller) void {
+        if (self.pending_request != null or self.action_set != null) return;
+        controller.getCodeActions(self);
+    }
 
     fn destroy(self: *MarkerViewModel, allocator: Allocator) void {
+        if (self.pending_request) |pending| pending.cancel();
         self.quick_fix_action.deinit();
+        if (self.picker) |picker| {
+            // The pick still borrows the titles. It owns the set until hide.
+            picker.row = null;
+        } else if (self.action_set) |actions| actions.dispose();
         allocator.destroy(self);
     }
 };
@@ -27,7 +50,7 @@ pub const MarkersViewModel = struct {
     view_mode: MarkersViewMode = .tree,
     view_mode_key: contextkey.IContextKey,
     on_did_change_view_mode: @import("../../../../base/common/event.zig").Emitter(MarkersViewMode),
-    quick_fixes: ?*@import("markersQuickFix.zig").Controller = null,
+    quick_fixes: ?*quickfix.Controller = null,
     states: std.AutoHashMap(*const markers.Marker, *MarkerViewModel),
 
     pub fn bindViewMode(service: contextkey.IContextKeyService) !contextkey.IContextKey {
@@ -58,7 +81,7 @@ pub const MarkersViewModel = struct {
         view_model.* = .{ .marker = marker, .multiline = self.multiline, .quick_fix_action = .init(self.allocator, marker) };
         errdefer view_model.destroy(self.allocator);
         if (self.quick_fixes) |controller| {
-            _ = try view_model.quick_fix_action.on_show_quick_fixes.listen(controller, @import("markersQuickFix.zig").Controller.onShowQuickFixes);
+            _ = try view_model.quick_fix_action.on_show_quick_fixes.listen(controller, quickfix.Controller.onShowQuickFixes);
         }
         try self.states.put(marker, view_model);
         return view_model;

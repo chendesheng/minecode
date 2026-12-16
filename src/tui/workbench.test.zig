@@ -3643,9 +3643,9 @@ test "Workbench: Problems quick fixes cancel on marker removal and disposal" {
     }, null);
     try std.testing.expectEqual(1, provider.cancellations);
     try std.testing.expectEqual(2, provider.calls);
-    wb.markers_controller.quickfix.deinit();
+    const view = &wb.markers_controller.view.?;
+    view.view_model.remove(view.selectedMarker().?);
     try std.testing.expectEqual(2, provider.cancellations);
-    try std.testing.expect(wb.markers_controller.quickfix.pending_request == null);
 }
 
 test "Workbench: Problems quick fixes discover, list and apply" {
@@ -3732,6 +3732,16 @@ test "Workbench: Problems quick fixes discover, list and apply" {
     picker.setActiveIndex(command_index orelse return error.TestExpectedFixCommand);
     picker.accept();
     try std.testing.expectEqual(@as(usize, 1), provider.runs);
+
+    // A picker can remain visible during a diagnostics refresh. Even if
+    // the replacement offers the same commands, the old pick is stale.
+    try wb.commands.execute(markers_common.Markers.MARKER_SHOW_QUICK_FIX);
+    picker.setActiveIndex(command_index.?);
+    try service.changeOne("test", resource, &.{
+        .{ .severity = markers_mod.MarkerSeverity.Error, .message = "changed", .start_line_number = 1, .start_column = 1, .end_line_number = 1, .end_column = 2 },
+    }, null);
+    picker.accept();
+    try std.testing.expectEqual(1, provider.runs);
 }
 
 test "Workbench: Problems view mode persists across a fresh window reload" {

@@ -1,10 +1,10 @@
-// Terminal adaptation of the Problems-view QuickFix action flow from
-// `markersTreeViewer.ts`/`markersViewActions.ts`. The shell previously kept
-// this request state in `TerminalWorkbench`; the controller owns the request,
-// action set, labels and picker items and exposes narrow service inputs.
+// Terminal adaptation of markersTreeViewer.ts and markersViewActions.ts.
+// Each marker owns its provider request and results. The quick input service
+// presents the actions in place of the browser context menu.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const CancellationTokenSource = @import("../../../../base/common/cancellation.zig").CancellationTokenSource;
+const MarkerViewModel = @import("markersTreeViewer.zig").MarkerViewModel;
 const MarkersView = @import("markersView.zig").MarkersView;
 const markers_mod = @import("../../../../platform/markers/common/markers.zig");
 const code_action_mod = @import("../../../../editor/contrib/codeAction/browser/codeAction.zig");
@@ -27,9 +27,8 @@ pub const Services = struct {
 };
 
 pub const Request = struct {
-    controller: ?*Controller,
+    row: ?*MarkerViewModel,
     source: CancellationTokenSource,
-    marker: *const markers_mod.Marker,
     in_call: bool = true,
     completed: bool = false,
     result: ?*code_action_mod.ManagedCodeActionSet = null,
@@ -37,8 +36,8 @@ pub const Request = struct {
     // Cancellation can complete synchronously, including from a provider
     // changing the selection during getCodeActions. Keep the source alive
     // until both the outer call and the completion callback have returned.
-    fn cancel(self: *Request) void {
-        self.controller = null;
+    pub fn cancel(self: *Request) void {
+        self.row = null;
         const starting = self.in_call;
         self.in_call = true;
         self.source.cancel();
@@ -50,14 +49,10 @@ pub const Request = struct {
         const allocator = self.source.getAllocator();
         self.source.deinit();
         defer allocator.destroy(self);
-        if (self.controller) |owner| {
-            owner.pending_request = null;
-            if (self.result) |set| {
-                if (owner.view != null and owner.view.?.selectedMarker() == self.marker and owner.current_marker == self.marker) {
-                    owner.setActions(self.marker, set) catch set.dispose();
-                    return;
-                }
-            }
+        if (self.row) |row| {
+            row.pending_request = null;
+            if (self.result) |set| row.setQuickFixes(set) catch set.dispose();
+            return;
         }
         if (self.result) |set| set.dispose();
     }
@@ -67,12 +62,6 @@ pub const Controller = struct {
     allocator: Allocator,
     view: ?*MarkersView = null,
     services: Services = undefined,
-    pending_request: ?*Request = null,
-    action_set: ?*code_action_mod.ManagedCodeActionSet = null,
-    labels: []const []const u8 = &.{},
-    current_marker: ?*const markers_mod.Marker = null,
-    pick_items: []const quick_input_common.QuickPickItem = &.{},
-
     pub fn attach(self: *Controller, accessor: ServicesAccessor, view: *MarkersView) !void {
         const features = accessor.get(language_features_mod.language_features_service_id) catch |err| switch (err) {
             error.UnknownService => null,
@@ -101,70 +90,25 @@ pub const Controller = struct {
     }
 
     pub fn onShowQuickFixes(marker: *const markers_mod.Marker, self: *Controller) !void {
-        try self.showQuickFixes(marker);
+        const view = self.view orelse return;
+        const row = view.view_model.get(marker) orelse return;
+        try Picker.show(row, self.services);
     }
 
     pub fn deinit(self: *Controller) void {
-        self.clear();
         self.view = null;
     }
 
-    pub fn clear(self: *Controller) void {
-        if (self.view) |view| {
-            var iterator = view.view_model.states.valueIterator();
-            while (iterator.next()) |state| {
-                state.*.quick_fix_action.setQuickFixes(&.{});
-                state.*.quick_fix_action.autoFixable(false);
-            }
-        }
-        if (self.labels.len > 0) self.allocator.free(@constCast(self.labels));
-        self.labels = &.{};
-        const actions = self.action_set;
-        const pending = self.pending_request;
-        self.pending_request = null;
-        self.action_set = null;
-        self.current_marker = null;
-        if (pending) |request| request.cancel();
-        if (actions) |set| set.dispose();
-    }
-
-    fn applyViewState(self: *Controller, marker: *const markers_mod.Marker) void {
-        if (self.view) |view| {
-            if (view.view_model.get(marker)) |state| {
-                state.quick_fix_action.setQuickFixes(self.labels);
-                state.quick_fix_action.autoFixable(if (self.action_set) |set| set.hasAutoFix() else false);
-            }
-        }
-    }
-
-    fn setActions(self: *Controller, marker: *const markers_mod.Marker, set: *code_action_mod.ManagedCodeActionSet) !void {
-        self.clear();
-        const labels = try self.allocator.alloc([]const u8, set.valid_actions.len);
-        for (set.valid_actions, 0..) |item, index| labels[index] = item.action.title;
-        self.labels = labels;
-        self.action_set = set;
-        self.current_marker = marker;
-        self.applyViewState(marker);
-    }
-
-    /// Requests Quick Fix code actions for the selected marker when it
-    /// changes, preserving the in-call completion rule used by the original
-    /// code action callback.
-    pub fn requestSelection(self: *Controller) void {
+    fn requestSelection(self: *Controller) void {
         const view = self.view orelse return;
-        const selected = view.selectedMarker();
-        if (selected == null) {
-            if (self.current_marker != null) self.clear();
-            return;
-        }
-        if (self.current_marker == selected) {
-            self.applyViewState(selected.?);
-            return;
-        }
-        self.clear();
+        const marker = view.selectedMarker() orelse return;
+        const row = view.view_model.get(marker) orelse return;
+        row.showLightBulb(self);
+    }
+
+    pub fn getCodeActions(self: *Controller, row: *MarkerViewModel) void {
         const api = self.services.language_features_api orelse return;
-        self.current_marker = selected;
-        const marker = selected.?;
+        const marker = row.marker;
         const model = self.findTextModel(marker) orelse return;
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
@@ -189,8 +133,8 @@ pub const Controller = struct {
             source.deinit();
             return;
         };
-        request.* = .{ .controller = self, .marker = marker, .source = source };
-        self.pending_request = request;
+        request.* = .{ .row = row, .source = source };
+        row.pending_request = request;
         _ = code_action_mod.getCodeActions(
             self.allocator,
             api.code_action_provider,
@@ -220,45 +164,53 @@ pub const Controller = struct {
         }
         return null;
     }
+};
 
-    pub fn showQuickFixes(self: *Controller, marker: *const markers_mod.Marker) !void {
-        if (self.current_marker != marker) return;
-        const set = self.action_set orelse return;
-        if (self.pick_items.len > 0) return;
-        var count: usize = 0;
-        for (set.valid_actions) |item| if (item.action.disabled == null) {
-            count += 1;
-        };
-        if (count == 0) return;
-        const items = try self.allocator.alloc(quick_input_common.QuickPickItem, count);
-        var index: usize = 0;
-        for (set.valid_actions) |item| {
-            if (item.action.disabled != null) continue;
-            items[index] = .{ .item = .{ .id = item.action.title, .label = item.action.title } };
-            index += 1;
+/// One-shot pick that may outlive a marker refresh. The set's arena holds
+/// the borrowed titles until accept or dismissal.
+pub const Picker = struct {
+    row: ?*MarkerViewModel,
+    actions: *code_action_mod.ManagedCodeActionSet,
+    arena: std.heap.ArenaAllocator,
+    services: Services,
+
+    fn show(row: *MarkerViewModel, services: Services) !void {
+        if (row.picker != null) return;
+        const actions = row.action_set orelse return;
+        if (actions.valid_actions.len == 0) return;
+        const picker = try actions.allocator.create(Picker);
+        picker.* = .{ .row = row, .actions = actions, .services = services, .arena = .init(actions.allocator) };
+        row.picker = picker;
+        errdefer picker.destroy();
+        const a = picker.arena.allocator();
+        const items = try a.alloc(quick_input_common.QuickPickItem, actions.valid_actions.len);
+        for (actions.valid_actions, items, 0..) |item, *target, index| {
+            target.* = .{ .item = .{ .id = try std.fmt.allocPrint(a, "{d}", .{index}), .label = item.action.title } };
         }
-        self.pick_items = items;
-        self.services.quick_input.pick(items, .{ .placeholder = "Select a Quick Fix" }, onPickResult, self) catch |err| {
-            self.allocator.free(items);
-            self.pick_items = &.{};
-            return err;
-        };
+        try services.quick_input.pick(items, .{ .placeholder = "Select a Quick Fix" }, onPickResult, picker);
     }
 
-    pub fn apply(self: *Controller, title: []const u8) !void {
-        const set = self.action_set orelse return;
-        for (set.valid_actions) |*item| {
-            if (!std.mem.eql(u8, item.action.title, title)) continue;
-            if (item.action.disabled != null) return;
-            if (item.action.edit) |edit| {
-                if (edit.edits.len != 0) {
-                    _ = try self.services.bulk_edit.apply(edit, .{ .token = .None, .label = item.action.title, .code = "undoredo.codeAction", .respect_auto_save_config = true }, .{ .context = self, .complete = onApplied });
-                }
+    fn destroy(self: *Picker) void {
+        const allocator = self.actions.allocator;
+        if (self.row) |row| row.picker = null else self.actions.dispose();
+        self.arena.deinit();
+        allocator.destroy(self);
+    }
+
+    fn onPickResult(context: *anyopaque, selected: ?*const quick_input_common.Item) !void {
+        const self: *Picker = @ptrCast(@alignCast(context));
+        defer self.destroy();
+        if (self.row == null) return;
+        const index = try std.fmt.parseInt(usize, (selected orelse return).id, 10);
+        if (index >= self.actions.valid_actions.len) return;
+        const item = &self.actions.valid_actions[index];
+        if (item.action.edit) |edit| {
+            if (edit.edits.len != 0) {
+                _ = try self.services.bulk_edit.apply(edit, .{ .token = .None, .label = item.action.title, .code = "undoredo.codeAction", .respect_auto_save_config = true }, .{ .context = self, .complete = onApplied });
             }
-            if (item.action.command) |command| {
-                self.services.provider_command.execute(self.services.provider_command.context, command) catch {};
-            }
-            return;
+        }
+        if (item.action.command) |command| {
+            self.services.provider_command.execute(self.services.provider_command.context, command) catch {};
         }
     }
 };
@@ -298,12 +250,4 @@ fn onRequestReady(context: *anyopaque, result: anyerror!*code_action_mod.Managed
 
 fn onApplied(_: *anyopaque, result: anyerror!bulk_edit_mod.IBulkEditResult) void {
     _ = result catch {};
-}
-
-fn onPickResult(context: *anyopaque, item: ?*const quick_input_common.Item) !void {
-    const self: *Controller = @ptrCast(@alignCast(context));
-    const items = self.pick_items;
-    self.pick_items = &.{};
-    defer self.allocator.free(items);
-    if (item) |selected| try self.apply(selected.id);
 }
