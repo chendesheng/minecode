@@ -17,8 +17,9 @@ const dispatch = @import("../../../../vs/base/common/windowDispatch.zig");
 const std_uri = @import("../../../../vs/base/common/stdUri.zig");
 const configuration = @import("../../../../vs/platform/configuration/common/configuration.zig");
 const ConfigurationServiceBinding = @import("../../../../vs/workbench/services/configuration/browser/configurationService.zig").ConfigurationServiceBinding;
-const WorkspaceContextService = @import("../../../../vs/workbench/services/workspaces/common/workspaceContextService.zig").WorkspaceContextService;
-const WorkspaceTrust = @import("../../../../vs/platform/workspace/common/workspaceTrust.zig").IWorkspaceTrustManagementService;
+const workspace_context = @import("../../../../vs/workbench/services/workspaces/common/workspaceContextService.zig");
+const instantiation = @import("../../../../vs/platform/instantiation/common/instantiationService.zig");
+const trust_mod = @import("../../../../vs/platform/workspace/common/workspaceTrust.zig");
 const json_language = @import("../../../../vs/workbench/services/language/common/jsonLanguageClient.zig");
 const json_features_mod = @import("../../../../vs/workbench/services/language/common/jsonLanguageFeatures.zig");
 const json_settings = @import("../../../../vs/workbench/services/language/common/jsonLanguageSettings.zig");
@@ -26,10 +27,10 @@ const task_schema = @import("../../../../vs/workbench/contrib/tasks/common/taskS
 
 pub const JsonLanguageRuntime = struct {
     allocator: Allocator,
-    trust: WorkspaceTrust,
+    trust: trust_mod.IWorkspaceTrustManagementService,
     worker_io: Io,
     window_events: *dispatch.Queue,
-    workspace: *WorkspaceContextService,
+    workspace: *workspace_context.WorkspaceContextService,
     configuration_binding: *ConfigurationServiceBinding,
     client: ?*json_language.Client = null,
     features: ?*json_features_mod.JsonLanguageFeatures = null,
@@ -41,7 +42,19 @@ pub const JsonLanguageRuntime = struct {
 
     languages: ?LanguageActivation = null,
 
-    pub fn attach(self: *JsonLanguageRuntime, service: files.IFileService, resolver: *Resolver) !void {
+    // The embedded extension observes shared documents instead of creating
+    // a Node client. observeDocuments also delivers models opened by restore.
+    pub fn startClient(accessor: @import("../../../../vs/platform/instantiation/common/instantiation.zig").ServicesAccessor, self: *JsonLanguageRuntime, worker_io: Io, resolver: *Resolver, binding: *ConfigurationServiceBinding) !void {
+        const owner = try accessor.get(instantiation.instantiation_service_id);
+        const service = try accessor.get(files.file_service_id);
+        self.* = .{
+            .allocator = owner.allocator,
+            .worker_io = worker_io,
+            .window_events = owner.idle_queue orelse return error.MissingWindowQueue,
+            .workspace = try accessor.get(workspace_context.workspace_context_service_id),
+            .trust = (try accessor.get(trust_mod.workspace_trust_management_service_id)).*,
+            .configuration_binding = binding,
+        };
         errdefer self.detach();
         self.file_listener = try service.on_did_files_change.listenDisposable(self, onDidFilesChange);
         self.configuration_listener = try self.configuration_binding.on_did_change_configuration.listenDisposable(self, onConfigurationChanged);

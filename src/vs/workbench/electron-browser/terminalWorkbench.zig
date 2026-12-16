@@ -695,14 +695,7 @@ pub const TerminalWorkbench = struct {
         errdefer self.configuration_binding.deinit();
         self.configuration_api = self.configuration_binding.interface();
         try self.lists.bindConfiguration(self.configuration_api);
-        self.language_extensions = .{ .json = .{
-            .allocator = allocator,
-            .trust = self.trust_management_api,
-            .worker_io = self.worker_io,
-            .window_events = &self.window_events,
-            .workspace = self.workspace,
-            .configuration_binding = &self.configuration_binding,
-        } };
+        self.language_extensions = .{};
         self.settings_watcher = null;
         self.contributions = contributions_mod.WorkbenchContributions.init(allocator);
         self.lifecycle = .init(allocator);
@@ -1381,8 +1374,6 @@ pub const TerminalWorkbench = struct {
             .scm_resolver = .{ .allocator = allocator, .activities = &self.activity_service },
         });
         try self.editors.watchVisibleEditors(self.file_service_api, self.workspace);
-        errdefer self.editors.disposeVisibleEditorWatches();
-        try self.language_extensions.json.attach(self.file_service_api, &self.text_model_resolver);
     }
 
     /// The scoped context belongs to the window, including on partial startup failure.
@@ -2313,7 +2304,7 @@ pub const TerminalWorkbench = struct {
         // Direct teardown (including a failed startup) has no did-shutdown event.
         self.contributions.dispose();
         self.editors.disposeVisibleEditorWatches();
-        self.language_extensions.json.detach();
+        self.language_extensions.stopListening();
         self.definitions_peek.dismiss();
         self.list_search_controller.deinit();
         // The tracker owns a lifecycle shutdown listener (and, while a save

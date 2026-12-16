@@ -15644,6 +15644,32 @@ test "disposing a constructed workbench before startup leaves the window empty" 
     try std.testing.expect(surface.document().root.?.firstChild() == null);
 }
 
+test "desktop JSON activation observes existing models and releases trust on shutdown" {
+    const a = std.testing.allocator;
+    var surface: ui.Window = undefined;
+    try @import("../vs/workbench/electron-browser/terminalHost.zig").initUiWindow(&surface, a, 48, 16);
+    defer surface.deinit();
+    var desktop = try DesktopMain.init(a, std.testing.io, &surface);
+    defer desktop.deinit();
+    var changes = @import("../vs/base/common/event.zig").Emitter(bool).init(a);
+    defer changes.deinit();
+    {
+        const wb = try desktop.createWorkbench(createEditorHandle, null, .{});
+        defer wb.deinit();
+        wb.trust_management_api.on_did_change_trust = &changes;
+        try std.testing.expect(wb.language_extensions.json == null);
+        var reference = try wb.text_model_resolver.createResolvedModelReference(try std.Uri.parse("test-language:/before.json"), "before.json", "{}", true);
+        defer reference.dispose();
+        try @TypeOf(wb.text_model_resolver).documentOf(reference).setLanguage("json");
+        _ = try DesktopMain.startup(wb);
+        const json = &wb.language_extensions.json.?;
+        try std.testing.expect(json.activation != null or json.client != null);
+        try std.testing.expect(json.trust_listener != null);
+        try changes.fire(true);
+    }
+    try std.testing.expect(!changes.hasListeners());
+}
+
 test "workbench mounts and disposes only its subtree in the terminal window" {
     var surface: ui.Window = undefined;
     try @import("../vs/workbench/electron-browser/terminalHost.zig").initUiWindow(&surface, std.testing.allocator, 48, 16);
@@ -16669,7 +16695,7 @@ test "In-process language clients track shared models without an editor" {
     const uri = try std.Uri.parse("test-language:/first.txt");
     var first = try resolver.createResolvedModelReference(uri, "first.txt", "one", true);
     try wb.enableLanguageFeatures();
-    const json = wb.language_extensions.json.features.?;
+    const json = wb.language_extensions.json.?.features.?;
     const markdown = wb.language_extensions.markdown_extension.?.adapter.features;
     try std.testing.expectEqual(1, json.documents.items.len);
     try std.testing.expectEqual(1, markdown.documents.items.len);
@@ -21321,11 +21347,11 @@ test "Workbench: closing a diff cancels its outstanding JSON hover" {
     try wb.enableLanguageFeatures();
     try wb.editors.openSnapshotDiff(wb.view_factory, io, null, path, "{\"word\":1}", "{\"word\":2}", "Original", "Modified");
     const deadline = time_compat.milliTimestamp(io) + 5000;
-    while (wb.language_extensions.json.client == null and time_compat.milliTimestamp(io) < deadline) {
+    while (wb.language_extensions.json.?.client == null and time_compat.milliTimestamp(io) < deadline) {
         _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
         time_compat.sleepMillis(io, 1);
     }
-    const client = wb.language_extensions.json.client orelse return error.JsonClientDidNotStart;
+    const client = wb.language_extensions.json.?.client orelse return error.JsonClientDidNotStart;
     const editor = wb.activeTab().?.diff.?.widget.modified_editor;
     const HoverController = @import("../vs/editor/contrib/hover/browser/contentHoverController.zig").ContentHoverController;
     const controller = editor.getContribution(HoverController).?;
@@ -21347,23 +21373,23 @@ test "Workbench: JSON activation follows a language change on an unmounted model
     var reference = try wb.text_model_resolver.createResolvedModelReference(try std.Uri.parse("test-language:/activation.txt"), "activation.txt", "{}", true);
     defer reference.dispose();
     try std.testing.expectEqual(0, wb.tabCount());
-    try std.testing.expect(wb.language_extensions.json.activation == null and wb.language_extensions.json.client == null);
+    try std.testing.expect(wb.language_extensions.json.?.activation == null and wb.language_extensions.json.?.client == null);
     const document = @TypeOf(wb.text_model_resolver).documentOf(reference);
     try document.setLanguage("jsonc");
-    try std.testing.expect(wb.language_extensions.json.activation != null);
-    const job = wb.language_extensions.json.activation;
+    try std.testing.expect(wb.language_extensions.json.?.activation != null);
+    const job = wb.language_extensions.json.?.activation;
     try document.setLanguage("json");
-    try std.testing.expectEqual(job, wb.language_extensions.json.activation);
+    try std.testing.expectEqual(job, wb.language_extensions.json.?.activation);
     const deadline = time_compat.milliTimestamp(io) + 5000;
-    while (wb.language_extensions.json.client == null and time_compat.milliTimestamp(io) < deadline) {
+    while (wb.language_extensions.json.?.client == null and time_compat.milliTimestamp(io) < deadline) {
         const redraw = wb.window_events.dispatch(time_compat.milliTimestamp(io));
-        if (wb.language_extensions.json.client != null) {
+        if (wb.language_extensions.json.?.client != null) {
             try std.testing.expect(redraw);
             break;
         }
         time_compat.sleepMillis(io, 1);
     }
-    try std.testing.expect(wb.language_extensions.json.client != null);
+    try std.testing.expect(wb.language_extensions.json.?.client != null);
     try std.testing.expectEqual(0, wb.tabCount());
 }
 
@@ -21381,11 +21407,11 @@ test "Workbench: JSON lazy activation, completion, and formatting use the window
 
     // Lazy in-process JSON activation completes via the window dispatcher without blocking.
     const start_deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
-    while (wb.language_extensions.json.client == null and time_compat.milliTimestamp(std.testing.io) < start_deadline) {
+    while (wb.language_extensions.json.?.client == null and time_compat.milliTimestamp(std.testing.io) < start_deadline) {
         _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
         time_compat.sleepMillis(std.testing.io, 1);
     }
-    try std.testing.expect(wb.language_extensions.json.client != null);
+    try std.testing.expect(wb.language_extensions.json.?.client != null);
 
     const editor = wb.activeTab().?.editor;
     try editor.formatDocument();
@@ -21454,14 +21480,14 @@ test "Workbench: JSON settings refresh diagnostics on open tabs without polling"
     try wb.enableLanguageFeatures();
 
     const editor = wb.activeTab().?.editor;
-    const json_features = wb.language_extensions.json.features orelse return error.MissingJsonFeatures;
+    const json_features = wb.language_extensions.json.?.features orelse return error.MissingJsonFeatures;
     // Wait for lazy activation + initial diagnostics pull
     const deadline1 = time_compat.milliTimestamp(io) + 5000;
-    while ((wb.language_extensions.json.client == null or json_features.errorCount(editor.document) == 0) and time_compat.milliTimestamp(io) < deadline1) {
+    while ((wb.language_extensions.json.?.client == null or json_features.errorCount(editor.document) == 0) and time_compat.milliTimestamp(io) < deadline1) {
         _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
         time_compat.sleepMillis(io, 1);
     }
-    try std.testing.expect(wb.language_extensions.json.client != null);
+    try std.testing.expect(wb.language_extensions.json.?.client != null);
     try std.testing.expect(json_features.errorCount(editor.document) > 0);
 
     // Disable validation via configuration update -> triggers onWorkbenchConfigurationChange -> clears diagnostics

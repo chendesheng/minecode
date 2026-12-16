@@ -119,6 +119,9 @@ pub const DesktopMain = struct {
         try window.registerNativeListeners();
         const instantiation = try window.core.startup(&window.services);
         window.native_window = try instantiation.createInstance(native_window.NativeWindow, native_window.NativeWindow.descriptor);
+        try instantiation.invokeFunction(desktop_main.LanguageExtensions.start, .{
+            &window.language_extensions, window.worker_io, &window.text_model_resolver, &window.configuration_binding,
+        });
         window.syncTerminalSize();
         return instantiation;
     }

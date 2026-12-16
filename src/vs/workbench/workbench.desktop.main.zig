@@ -49,20 +49,27 @@ pub fn registerDesktopActions(commands: *CommandRegistry, instantiation: *Instan
 /// language feature registry. Each extension starts its own worker on demand.
 /// Registration is transactional because activation can follow restoration.
 pub const LanguageExtensions = struct {
-    json: JsonLanguageRuntime,
+    json: ?JsonLanguageRuntime = null,
     markdown_extension: ?markdown.Extension = null,
 
     const Resolver = @import("services/textmodelResolver/common/textModelResolverService.zig").TextModelResolverService;
     const Symbols = @import("contrib/search/common/search.zig").WorkspaceSymbolProviderRegistry;
     const Accessor = @import("../platform/instantiation/common/instantiation.zig").ServicesAccessor;
 
+    pub fn start(accessor: Accessor, self: *LanguageExtensions, worker_io: std.Io, resolver: *Resolver, binding: *@import("services/configuration/browser/configurationService.zig").ConfigurationServiceBinding) !void {
+        self.json = @as(JsonLanguageRuntime, undefined);
+        errdefer self.json = null;
+        try JsonLanguageRuntime.startClient(accessor, &self.json.?, worker_io, resolver, binding);
+    }
+
     pub fn activate(accessor: Accessor, self: *LanguageExtensions, io: std.Io, worker_io: std.Io, resolver: *Resolver, symbols: *Symbols) !*common.EditorFeatures {
         const instantiation = try accessor.get(@import("../platform/instantiation/common/instantiationService.zig").instantiation_service_id);
         const window = instantiation.idle_queue orelse return error.MissingWindowQueue;
         const providers = try common.createEditorFeatures(accessor, instantiation.allocator, io);
         errdefer providers.deinit();
-        try self.json.registerProviders(&providers.features, providers.markers, resolver);
-        errdefer self.json.unregisterProviders();
+        const json = if (self.json) |*client| client else return error.LanguageFeaturesUnavailable;
+        try json.registerProviders(&providers.features, providers.markers, resolver);
+        errdefer json.unregisterProviders();
         self.markdown_extension = @as(markdown.Extension, undefined);
         errdefer self.markdown_extension = null;
         try markdown.Extension.activate(accessor, &self.markdown_extension.?, .{
@@ -85,14 +92,19 @@ pub const LanguageExtensions = struct {
         return extension.getClient();
     }
 
+    pub fn stopListening(self: *LanguageExtensions) void {
+        if (self.json) |*client| client.detach();
+    }
+
     pub fn deactivate(self: *LanguageExtensions) void {
         if (self.markdown_extension) |*extension| extension.deactivate();
-        self.json.unregisterProviders();
+        if (self.json) |*client| client.unregisterProviders();
     }
 
     // Keep workers alive until editor controllers have cancelled requests.
     pub fn deinit(self: *LanguageExtensions) void {
-        self.json.deinit();
+        if (self.json) |*client| client.deinit();
+        self.json = null;
         if (self.markdown_extension) |*extension| extension.deinit();
         self.markdown_extension = null;
     }
