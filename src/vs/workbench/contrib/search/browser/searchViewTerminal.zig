@@ -2595,11 +2595,17 @@ pub const SearchWindow = struct {
         return .{
             .context = self,
             .single_view = .{ .id = SearchView.ID, .context = self, .get = getView },
+            .mount = mountBody,
             .layout_controls = layoutControls,
             .layout = layoutBody,
             .focus = focusBody,
             .set_focused = setBodyFocused,
         };
+    }
+
+    fn mountBody(context: *anyopaque, _: *ui.Node) !void {
+        const self: *SearchWindow = @ptrCast(@alignCast(context));
+        if (self.view == null) try self.createView();
     }
 
     fn getView(context: *anyopaque) ?*anyopaque {
@@ -2712,8 +2718,7 @@ pub const SearchWindow = struct {
 
     fn startSearchEditorJob(context: *anyopaque, query: *const search.TextQuery) !search.ISearchJob {
         const self: *SearchWindow = @ptrCast(@alignCast(context));
-        if (self.service == null) try self.initFromWorkspace();
-        return self.service.?.startTextSearch(query);
+        return (try self.ensureSearchService()).startTextSearch(query);
     }
 
     fn searchOpenResults(context: *anyopaque, config: search_editor_view.Config, snapshot: search_editor.Snapshot) !void {
@@ -2721,10 +2726,11 @@ pub const SearchWindow = struct {
         try self.factory.openResults(config, snapshot);
     }
 
-    pub fn initFromWorkspace(self: *SearchWindow) !void {
-        self.destroy();
+    // Search Editor creates its own search model. It may request this
+    // workspace service before the Search view has ever been shown.
+    fn ensureSearchService(self: *SearchWindow) !*NativeSearchService {
+        if (self.service) |service| return service;
         const service = try self.allocator.create(NativeSearchService);
-        errdefer self.allocator.destroy(service);
         service.* = NativeSearchService.init(self.allocator, self.io, self.workspace, .{
             .context = self,
             .read = searchReadFile,
@@ -2732,11 +2738,17 @@ pub const SearchWindow = struct {
             .open_files = searchOpenFiles,
             .free_paths = searchFreePaths,
         });
+        self.service = service;
+        return service;
+    }
+
+    fn createView(self: *SearchWindow) !void {
+        const service = try self.ensureSearchService();
         const view = try SearchView.init(
             self.allocator,
             self.window.io,
             self.workspace,
-            self.configuration.*.?,
+            self.configuration.* orelse return error.MissingConfigurationService,
             service.interface(),
             .{
                 .context = self,
@@ -2767,10 +2779,8 @@ pub const SearchWindow = struct {
         try view.attachTitleActions(self.title_pane);
         view.model.result.model_host = .{ .context = self, .get = searchTextModel, .queue = self.window };
         _ = try view.on_did_change_focus.listenSignal(self, onSearchFocusChanged);
-        self.service = service;
         view.model.delivery.attach(self.window, view, SearchView.dispatchSearch);
         self.view = view;
-        self.title_pane.onBodyChanged("search");
     }
 
     fn onSearchFocusChanged(self: *SearchWindow) !void {

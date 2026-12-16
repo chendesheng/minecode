@@ -2563,6 +2563,8 @@ test "Search palette actions open the named view after the activity bar changes"
         }
     }.get, .{});
     try workbench.initSidebarFromWorkspace();
+    try std.testing.expect(views.getViewWithId(SearchView) == null);
+    try std.testing.expect(try workbench.showActivityById("search"));
     try workbench.activity_bar_part.removeActivity("explorer");
     try std.testing.expectEqualStrings("search", workbench.activity_bar_part.activityAtVisibleIndex(0).?.id);
     try std.testing.expect(workbench.search_window.view != null);
@@ -7498,6 +7500,33 @@ test "Workbench: search shows no-results and honors showLineNumbers" {
     try std.testing.expectEqual(grid.fg[before], grid.fg[after]);
     try std.testing.expectEqual(grid.bg[before], grid.bg[after]);
     try std.testing.expect(grid.bg[before] != grid.bg[match]);
+}
+
+test "Workbench: Search Editor runs before the Search sidebar has ever been opened" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const source = try seedFile(allocator, io, &tmp, "source.txt", "alpha");
+    defer allocator.free(source);
+    const root = std.fs.path.dirname(source).?;
+    const window = try TestWindow.init(allocator, io, &.{source}, 90, 24);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.initSidebar(root);
+    try std.testing.expect(wb.search_window.view == null);
+    try wb.commands.execute("search.action.openNewEditor");
+    const input = SearchEditorInput.fromBase(wb.activeTab().?.input).?;
+    try input.search_editor.form.setValue(.search, "alpha");
+    try wb.commands.execute("rerunSearchEditorSearch");
+    try waitForSearch(wb);
+    const matches = try input.getMatchRanges(allocator);
+    defer allocator.free(matches);
+    try std.testing.expectEqual(1, matches.len);
+    try std.testing.expect(wb.search_window.view == null);
+    const service = wb.search_window.service.?;
+    try wb.findInFiles();
+    try std.testing.expectEqual(service, wb.search_window.service.?);
 }
 
 test "Workbench: search editor shows query controls and reruns with independent context" {
@@ -12907,6 +12936,9 @@ test "Workbench: shared workbench.tree settings update AbstractTree owners" {
 
     try wb.setUserConfigurationValue("workbench.tree.indent", .{ .integer = 4 });
     try std.testing.expectEqual(@as(usize, 4), explorer.tree.tree.view.options.indent);
+    // First reveal picks up existing settings before listening for changes.
+    try std.testing.expect(wb.search_window.view == null);
+    try std.testing.expect(try wb.showActivityById("search"));
     const search_view = wb.search_window.view.?;
     try std.testing.expectEqual(@as(usize, 4), search_view.tree.tree.view.options.indent);
     try std.testing.expectEqual(@as(usize, 4), wb.testing_contribution.view.tree.view.options.indent);

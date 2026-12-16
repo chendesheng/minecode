@@ -97,6 +97,7 @@ pub fn Tests(comptime Window: type, comptime factory: @import("../../../../brows
             try std.testing.expectEqual(view, service.getActiveViewWithId(OutlinePane).?);
             _ = (try service.openView(OutlinePane, false)).?;
             try std.testing.expect(service.isViewVisible(OutlinePane.ID));
+            try std.testing.expect(service.getViewWithId(SearchView) == null);
             const search = (try service.openView(SearchView, true)).?;
             try std.testing.expectEqual(search, service.getActiveViewWithId(SearchView).?);
             try std.testing.expect(search.panel_focused);

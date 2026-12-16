@@ -2788,7 +2788,6 @@ pub const TerminalWorkbench = struct {
             .settings = self.configuration_api,
             .palette = self.theme_controller.theme_palette,
         });
-        if (self.search_window.view == null) try self.search_window.initFromWorkspace();
         self.sidebar.?.theme_service = self.theme_controller.theme_service;
         self.sidebar.?.setOpenEditorQuery(.{ .context = self, .is_open = isPathOpen });
         try self.extensions_controller.attach();
@@ -2801,7 +2800,7 @@ pub const TerminalWorkbench = struct {
     }
 
     fn openActivity(self: *TerminalWorkbench, id: []const u8, focus: bool) !void {
-        if (self.sidebar == null or self.search_window.view == null) try self.prepareSidebarFromWorkspace();
+        if (self.sidebar == null) try self.prepareSidebarFromWorkspace();
         // Switching the visible view container invalidates the hover state
         // painted by the previous one.
         self.clearSidebarViewHover();

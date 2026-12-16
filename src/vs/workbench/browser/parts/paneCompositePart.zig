@@ -627,6 +627,13 @@ pub const PaneCompositePart = struct {
         _ = try self.bar.add(descriptor.id, descriptor.name, descriptor.order, null);
         if (self.active_id) |current| {
             if (std.mem.eql(u8, current, id)) {
+                // Workspace replacement can release the view while keeping
+                // the active composite and its retained container.
+                if (self.activeBody()) |body| {
+                    if (body.single_view != null and !body.hasView()) {
+                        if (body.mount) |mount| if (self.activeContainer()) |parent| try mount(body.context, parent);
+                    }
+                }
                 self.visible = true;
                 self.updateComposite();
                 if (focus) self.focusActiveComposite();
