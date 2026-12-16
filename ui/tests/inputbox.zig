@@ -1025,6 +1025,46 @@ test "InputBox: paste filters control characters and enter/escape callbacks run"
     try std.testing.expectEqual(@as(usize, 1), escapes);
 }
 
+test "InputBox: unclaimed modified Enter reaches the window without submitting" {
+    const Hooks = struct {
+        submits: usize = 0,
+        shortcuts: usize = 0,
+
+        fn accepts(mods: Modifiers) bool {
+            return !mods.alt;
+        }
+        fn submit(ctx: ?*anyopaque) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx.?));
+            self.submits += 1;
+        }
+        fn key(ctx: ?*anyopaque, event: *KeyEvent) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx.?));
+            if (event.key == .enter and event.mods.alt and !event.default_prevented) self.shortcuts += 1;
+        }
+    };
+    var hooks = Hooks{};
+    var window = try Surface.init(std.testing.allocator, .{ .cols = 12, .rows = 1 });
+    defer window.deinit();
+    var input = InputBox.init(std.testing.allocator);
+    defer input.deinit();
+    input.callback_context = &hooks;
+    input.accepts_enter = Hooks.accepts;
+    input.on_enter = Hooks.submit;
+    const node = try input.build(window.document(), 12);
+    window.document().setRoot(node);
+    try window.addEventListener(.{ .context = &hooks, .key_down = Hooks.key });
+    try std.testing.expect(node.focus());
+    _ = window.document().dispatchKey(.enter, .{ .alt = true });
+    try std.testing.expectEqual(1, hooks.shortcuts);
+    try std.testing.expectEqual(0, hooks.submits);
+    _ = window.document().dispatchKey(.enter, .{});
+    try std.testing.expectEqual(1, hooks.submits);
+    input.accepts_enter = null;
+    _ = window.document().dispatchKey(.enter, .{ .alt = true });
+    try std.testing.expectEqual(2, hooks.submits);
+    try std.testing.expectEqual(1, hooks.shortcuts);
+}
+
 test "InputBox: document dispatch reaches the built listeners" {
     const allocator = std.testing.allocator;
     var surface = try Surface.init(allocator, .{ .cols = 10, .rows = 1 });

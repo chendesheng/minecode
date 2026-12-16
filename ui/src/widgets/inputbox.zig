@@ -122,6 +122,9 @@ pub const InputBox = struct {
 
     callback_context: ?*anyopaque = null,
     on_change: ?*const fn (context: ?*anyopaque, value: []const u8) void = null,
+    /// A control may reserve modified Enter for an ancestor keybinding.
+    /// Unclaimed events bubble without submitting or ending an edit group.
+    accepts_enter: ?*const fn (Modifiers) bool = null,
     on_enter: ?*const fn (context: ?*anyopaque) void = null,
     on_escape: ?*const fn (context: ?*anyopaque) void = null,
     /// Receives the selected text for Ctrl-C/Ctrl-X. The slice borrows `value`
@@ -306,6 +309,7 @@ pub const InputBox = struct {
             .home => self.moveTo(0, event.mods.shift),
             .end => self.moveTo(self.value.items.len, event.mods.shift),
             .enter => {
+                if (self.accepts_enter) |accepts| if (!accepts(event.mods)) return false;
                 self.last_edit_group = .none;
                 if (self.on_enter) |callback| callback(self.callback_context);
             },
