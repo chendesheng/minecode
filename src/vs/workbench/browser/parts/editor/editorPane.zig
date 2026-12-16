@@ -1,3 +1,6 @@
+// Terminal adaptation of src/vs/workbench/browser/parts/editor/editorPane.ts.
+// Mounted controls receive DOM events. A local pointer sample goes to the
+// pane's own control, including the text editor contribution input binding.
 // One terminal editor tab: an `Editor`, its `View`, the `FileEditorInput`
 // that represents it in the ported `EditorGroupModel`, and the editor
 // contributions that live on that view.
@@ -578,7 +581,14 @@ pub const Tab = struct {
             preview.mouse(preview.delegate, self, event);
         } else if (self.isDiff() or self.isMultiDiff()) {
             _ = self.handleDiffMouse(event) catch false;
-        } else return false;
+        } else {
+            try self.ensureControllers();
+            if (self.controllers == null) return false;
+            _ = editor_input_dispatch.handleViewMouse(self.editor, self.view, event) catch |err| {
+                self.editor.setMessage("mouse failed: {s}", .{@errorName(err)});
+                return true;
+            };
+        }
         return true;
     }
 

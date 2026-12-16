@@ -6553,8 +6553,17 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqualStrings("  {\n}\n", source_bytes);
             try std.testing.expectEqualStrings(" é😀x!\n", target_bytes);
             for ([_]usize{ 2, 1 }) |line| {
-                try source.setCursorPosition(Position.init(line, 1));
-                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (line == 2) {
+                    const pane = wb.activeTab().?;
+                    try pane.view.paint();
+                    var down = ui.MouseEvent{ .kind = .down, .button = .left, .x = source.gutterWidth(), .y = 1 };
+                    try std.testing.expect(try pane.dispatchPaneMouse(&down, false));
+                    var up = ui.MouseEvent{ .kind = .up, .button = .left, .x = down.x, .y = down.y };
+                    try std.testing.expect(try pane.dispatchPaneMouse(&up, false));
+                } else try source.setCursorPosition(Position.init(line, 1));
+                // Selection deltas must already be in wire order before a
+                // dependent command, without a host pump or window turn.
+                try std.testing.expectEqual(line, host.last_selections.items[0].endLineNumber);
                 const selection_request = try command.start(host, wb, "fixture.activeSelection");
                 defer if (!command.done) host.host.rpc.cancel(selection_request);
                 try command.wait(wb, 5000);

@@ -340,12 +340,10 @@ const tui = ui.tty;
 const input = ui.input;
 const vscode_profile = @import("../../platform/environment/node/userDataPath.zig");
 const Editor = @import("../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
-const View = @import("../../editor/standalone/browser/terminalEditorView.zig").View;
 const terminal_workbench = @import("./terminalHost.zig");
 const TerminalHostLoop = terminal_workbench.TerminalHostLoop;
 const Workbench = terminal_workbench.TerminalWorkbench;
 const WindowSessionOnShutdown = SessionOnShutdown(std.meta.Child(@FieldType(Workbench, "part")));
-const extensions = @import("../api/browser/extensionHostAdapter.zig");
 const extensions_registry = @import("../services/extensions/common/extensionsRegistry.zig");
 const ExtensionStateStorage = @import("../services/storage/browser/extensionStateStorage.zig").ExtensionStateStorage;
 const ExtensionEnablementService = @import("../services/extensionManagement/browser/extensionEnablementService.zig").ExtensionEnablementService;
@@ -1016,7 +1014,6 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     const shutdown_exit = &native.shutdown;
     var delivery = InputDelivery{
         .workbench = workbench,
-        .extension_host = &extension_host.host,
         .vim_runtime = vim_runtime,
         .helix_runtime = helix_runtime,
         .shutdown = shutdown_exit,
@@ -1039,7 +1036,6 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
 
 const InputDelivery = struct {
     workbench: *Workbench,
-    extension_host: *?*extensions.Extensions,
     vim_runtime: *VimRuntime,
     helix_runtime: *HelixRuntime,
     shutdown: *native_window.ShutdownExit,
@@ -1231,23 +1227,7 @@ const InputDelivery = struct {
                         if (modal_host) |host| host.resetKeyInput();
                     }
                 }
-                if (try current.dispatchPaneMouse(adjusted, focus_gained)) return;
-                try current.ensureControllers();
-                _ = @import("../../editor/contrib/editorInputActions.zig").handleMouseEvent(
-                    View.nativeView(current.view),
-                    null,
-                    null,
-                    current.editor,
-                    adjusted,
-                ) catch |err| blk: {
-                    current.editor.setMessage("mouse failed: {s}", .{@errorName(err)});
-                    break :blk false;
-                };
-                // Deliver the click/drag caret change before the next key
-                // reaches an extension that follows the selection.
-                if (self.extension_host.*) |ext| {
-                    if (ext.pump()) self.needs_render.* = true;
-                }
+                _ = try current.dispatchPaneMouse(adjusted, focus_gained);
             },
         }
     }
