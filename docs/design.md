@@ -125,7 +125,8 @@ stated in the file header and the relevant design document.
 | Layer | Path | Role | May depend on |
 | --- | --- | --- | --- |
 | Portable port | `src/vs/`, `src/extensions/` | Editor core, view/view-model/controller, workbench services and parts, built-in extensions | Zig std and the standalone `textmate/` package |
-| Terminal host | `src/tui/` | Window document, terminal event loop, input routing, frame output, native service adapters | `src/vs/`, `ui/` |
+| Terminal host | `src/vs/workbench/electron-browser/` | Desktop composition, readiness loop, native service adapters and remaining input routing | Workbench services and `ui/` |
+| Terminal test harness | `src/tui/` | Integration tests, fixtures, golden frames and benchmarks | Production desktop bootstrap and `ui/` |
 | UI library | `ui/` | Standalone DOM-like tree, style cascade, box layout, cell renderer, widgets | Zig std only |
 | TextMate engine | `textmate/` | Standalone port of `vscode-textmate` | Zig std only |
 | Node bridge | `host/` | Bundles and launches the pinned Node extension host; IPC transport | pinned `vscode/` |
@@ -153,8 +154,9 @@ The standalone packages have their own READMEs:
 [`textmate/README.md`](../textmate/README.md).
 
 Workbench startup, layout, registries, context keys, parts, notifications and
-restoration are owned by `src/vs/workbench/browser/workbench.zig`; the native
-window and terminal loop stay in `src/tui/`. The split is tracked in the
+restoration belong to `src/vs/workbench/browser/workbench.zig`. The native
+window and readiness loop live under `src/vs/workbench/electron-browser/`.
+The split is tracked in the
 [Workbench port audit](workbench-audit.md), the terminal-side substitutions in
 [Terminal UI](terminal-ui.md), and the view ledger in [View audit](view-audit.md).
 
@@ -1377,6 +1379,24 @@ integration with the terminal host and the browser-to-cell substitutions is
 in [terminal-ui.md](terminal-ui.md).
 
 ## Workbench
+
+### Desktop startup and terminal input
+
+The desktop composition entry creates the window-scoped service collection.
+Workbench.startup resolves services, starts contributions and editor
+factories, creates parts and notifications, builds the layout and restores
+editors. DesktopMain then creates NativeWindow through the returned
+instantiation service. NativeWindow observes completed shutdown and tracks
+wait files for external editing and paging. The terminal document is ready
+synchronously. Its host loop joins input handlers before desktop teardown.
+
+PaneCompositePart retains the body across hides, including its listeners.
+The sidebar and panel register view containers and mount them when shown.
+Terminal tabs can explicitly unmount their native surface. Dialogs capture
+window events and the window keybinding service receives bubbling keydowns.
+Editor and panel tab drags use window pointer capture in place of browser
+drag events. The [shell inventory](workbench-shell-inventory.md) identifies
+the remaining central routing and view callbacks.
 
 ### Contribution ownership
 
@@ -4427,7 +4447,9 @@ hand-written in the terminal shell:
 - `--pager` opens the first block of piped input as a read-only
   `TextResourceEditorInput` backed by the model resolver. It uses the
   workbench's normal editor, Zen Mode layout, keybindings, cursor and
-  built-in Vim and Helix runtimes. There is no pager keymap. The same
+  built-in Vim and Helix runtimes. Both ordinary and Multi Diff comparisons
+  send modal keys to the focused side, following the text focus selection
+  in MainThreadDocumentsAndEditors. There is no pager keymap. The same
   close listener used by `--editor` ends the invocation when the last
   view of the input closes. The pager skips session restore, backups,
   Git activation, language servers and the Node extension host.

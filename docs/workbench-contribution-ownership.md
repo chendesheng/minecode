@@ -58,6 +58,24 @@ requests, terminal closure during completion and Quick Diff shutdown.
 The [task system test](../src/vs/workbench/contrib/tasks/test/browser/terminalTaskSystem.integration.test.zig)
 also checks Running Tasks through the terminal event path.
 
+### Service and view lifetimes
+
+[EditorFeatures](../src/vs/editor/editor.all.zig) owns shared provider
+registrations, markers and semantic tokens. The
+[Git extension](../src/extensions/git/src/main.zig) resolves its services
+at registration. Neither changes the phase counts above.
+
+[ExplorerViewPaneContainer](../src/vs/workbench/contrib/files/browser/explorerViewlet.zig)
+owns the Explorer model and pane descriptors.
+[OutlineView](../src/vs/workbench/contrib/outline/browser/outlinePane.zig)
+creates its pane lazily. SidebarPart and PanelPart register their containers
+with [PaneCompositePart](../src/vs/workbench/browser/parts/paneCompositePart.zig).
+Hiding a composite detaches its subtree and keeps the view's listeners and
+selection alive. The terminal surface has an explicit unmount hook.
+
+The [shell inventory](workbench-shell-inventory.md) records remaining
+window bindings, including editor attachment and launch-time activation.
+
 ### Remaining gaps
 
 The original inventory counts upstream source sites, including unimplemented
@@ -133,12 +151,12 @@ updates `status.runningTasks` on task state changes. Minecode has a
 [TaskStatusBar listener](../src/vs/workbench/contrib/tasks/browser/task.contribution.zig#L24),
 but window construction skips its only installation site.
 
-1. [TerminalWorkbench.init](../src/tui/workbenchWindow.zig#L780) clears the
-   task service and status pointers, then [initializes shell models](../src/tui/workbenchWindow.zig#L808).
-2. [initShellModels](../src/tui/workbenchWindow.zig#L2008) calls
-   [initStatusHint](../src/tui/workbenchWindow.zig#L2131). The Problems
+1. [TerminalWorkbench.init](https://github.com/chendesheng/minecode/blob/b8b0b5baa4266fb513787557289a172663e56b4c/src/tui/workbenchWindow.zig#L780) clears the
+   task service and status pointers, then [initializes shell models](https://github.com/chendesheng/minecode/blob/b8b0b5baa4266fb513787557289a172663e56b4c/src/tui/workbenchWindow.zig#L808).
+2. [initShellModels](https://github.com/chendesheng/minecode/blob/b8b0b5baa4266fb513787557289a172663e56b4c/src/tui/workbenchWindow.zig#L2008) calls
+   [initStatusHint](https://github.com/chendesheng/minecode/blob/b8b0b5baa4266fb513787557289a172663e56b4c/src/tui/workbenchWindow.zig#L2131). The Problems
    status is created. The Running Tasks branch requires a non-null service.
-3. [Task service initialization](../src/tui/workbenchWindow.zig#L1165)
+3. [Task service initialization](https://github.com/chendesheng/minecode/blob/b8b0b5baa4266fb513787557289a172663e56b4c/src/tui/workbenchWindow.zig#L1165)
    follows that branch. No later call installs the status listener.
 
 Register the status owner at Restored and dispose its subscription before
@@ -153,16 +171,16 @@ handle task reconnection, workspace trust changes, explicit user settings,
 a single `_hasRunTasks` guard, task-system readiness, disposal and a bounded
 wait for late task configuration. Permission handling belongs to that owner.
 
-1. Minecode's [initTaskService](../src/tui/workbenchWindow.zig#L3596)
+1. Minecode's [initTaskService](https://github.com/chendesheng/minecode/blob/b8b0b5baa4266fb513787557289a172663e56b4c/src/tui/workbenchWindow.zig#L3596)
    immediately calls [AbstractTaskService.runAutomaticTasks](../src/vs/workbench/contrib/tasks/browser/abstractTaskService.zig#L1465).
-   The [configuration binding](../src/tui/workbenchWindow.zig#L897) has no
+   The [configuration binding](https://github.com/chendesheng/minecode/blob/b8b0b5baa4266fb513787557289a172663e56b4c/src/tui/workbenchWindow.zig#L897) has no
    service yet. [getValue](../src/vs/workbench/services/configuration/browser/configurationService.zig#L1078)
    returns null, so this initial attempt exits before setting
    `automatic_tasks_started`. The [allow command and picker](../src/vs/workbench/contrib/tasks/browser/abstractTaskService.zig#L803)
    can enter the method later, when configuration is available. The service
    skips hidden tasks and guards repeat calls.
-2. A separate [AfterRestored registration](../src/tui/workbenchWindow.zig#L920)
-   calls [runAutomaticTaskGroup](../src/tui/workbenchWindow.zig#L3175).
+2. A separate [AfterRestored registration](https://github.com/chendesheng/minecode/blob/b8b0b5baa4266fb513787557289a172663e56b4c/src/tui/workbenchWindow.zig#L920)
+   calls [runAutomaticTaskGroup](https://github.com/chendesheng/minecode/blob/b8b0b5baa4266fb513787557289a172663e56b4c/src/tui/workbenchWindow.zig#L3175).
    The window independently reads the setting and task configuration,
    checks raw `runOptions.runOn` and calls `runTask`. This path bypasses the
    service guard and has no equivalent hidden-task check. Both paths assume
@@ -226,15 +244,15 @@ Its factory starts the controller and returns a disposer. The
 [shutdown regression](../src/tui/workbench.test.zig#L21287) checks that it
 is released while the decorated editor is still alive.
 
-The [window](../src/tui/workbenchWindow.zig#L919) supplies the other three
+The [window](https://github.com/chendesheng/minecode/blob/b8b0b5baa4266fb513787557289a172663e56b4c/src/tui/workbenchWindow.zig#L919) supplies the other three
 callbacks. The fourth callback there is configuration migration, registered
 [elsewhere upstream](../vscode/src/vs/workbench/browser/workbench.contribution.ts#L27)
 and excluded from the subtree totals.
 
 | Feature | Upstream owner and trigger | Current lifetime in Minecode |
 | --- | --- | --- |
-| File watching | [WorkspaceWatcher, AfterRestored](../vscode/src/vs/workbench/contrib/files/browser/files.contribution.ts#L116) | The [window](../src/tui/workbenchWindow.zig#L3194) calls `ensureWorkspaceWatcher`, also called on workspace and settings-path changes. The watcher manages subscriptions. The window holds the watcher and [tears it down](../src/tui/workbenchWindow.zig#L2650). |
-| Word wrap context | [EditorWordWrapContextKeyTracker, AfterRestored](../vscode/src/vs/workbench/contrib/codeEditor/browser/toggleWordWrap.ts#L314) | The [tracker](../src/vs/workbench/contrib/codeEditor/browser/toggleWordWrap.zig#L331) listens to editor, model and configuration events. The window [starts it](../src/tui/workbenchWindow.zig#L3199), [explicitly refreshes it](../src/tui/workbenchWindow.zig#L5770) and [deinitializes it](../src/tui/workbenchWindow.zig#L2562). |
+| File watching | [WorkspaceWatcher, AfterRestored](../vscode/src/vs/workbench/contrib/files/browser/files.contribution.ts#L116) | The [window](https://github.com/chendesheng/minecode/blob/b8b0b5baa4266fb513787557289a172663e56b4c/src/tui/workbenchWindow.zig#L3194) calls `ensureWorkspaceWatcher`, also called on workspace and settings-path changes. The watcher manages subscriptions. The window holds the watcher and [tears it down](https://github.com/chendesheng/minecode/blob/b8b0b5baa4266fb513787557289a172663e56b4c/src/tui/workbenchWindow.zig#L2650). |
+| Word wrap context | [EditorWordWrapContextKeyTracker, AfterRestored](../vscode/src/vs/workbench/contrib/codeEditor/browser/toggleWordWrap.ts#L314) | The [tracker](../src/vs/workbench/contrib/codeEditor/browser/toggleWordWrap.zig#L331) listens to editor, model and configuration events. The window [starts it](https://github.com/chendesheng/minecode/blob/b8b0b5baa4266fb513787557289a172663e56b4c/src/tui/workbenchWindow.zig#L3199), [explicitly refreshes it](https://github.com/chendesheng/minecode/blob/b8b0b5baa4266fb513787557289a172663e56b4c/src/tui/workbenchWindow.zig#L5770) and [deinitializes it](https://github.com/chendesheng/minecode/blob/b8b0b5baa4266fb513787557289a172663e56b4c/src/tui/workbenchWindow.zig#L2562). |
 | Automatic tasks | `RunAutomaticTasks`, Eventually | The window calls the service during setup and runs its own AfterRestored callback as described above. |
 
 ### 3. Existing implementations bypass their upstream activation points
@@ -246,13 +264,13 @@ release the same object.
 
 | Upstream registration | Creation or activation in Minecode | Current cleanup or consequence |
 | --- | --- | --- |
-| [BulkEditPreviewContribution, BlockRestore](../vscode/src/vs/workbench/contrib/bulkEdit/browser/preview/bulkEdit.contribution.ts#L322) | [registerNativeServices](../src/tui/workbenchWindow.zig#L1834) constructs the contribution with its pane and installs the preview handler. | [deinitBulkEditPreview](../src/tui/workbenchWindow.zig#L2135) owns both. Separate handler lifetime from pane mounting. |
-| [LanguageStatusContribution, AfterRestored](../vscode/src/vs/workbench/contrib/languageStatus/browser/languageStatus.contribution.ts#L11) | [Native service registration](../src/tui/workbenchWindow.zig#L1760) creates the status contribution alongside its service. | [Window teardown](../src/tui/workbenchWindow.zig#L2524) releases the status contribution. Its listeners can start before restore. |
-| [DocumentSymbolsOutlineCreator, Eventually](../vscode/src/vs/workbench/contrib/codeEditor/browser/outline/documentSymbolsOutline.ts#L446) | [enableLanguageFeatures](../src/tui/workbenchWindow.zig#L4197) constructs and registers the creator. | [Window teardown](../src/tui/workbenchWindow.zig#L2586) unregisters it. Its availability follows language setup. |
-| [ScmMultiDiffSourceResolverContribution, BlockStartup](../vscode/src/vs/workbench/contrib/multiDiffEditor/browser/multiDiffEditor.contribution.ts#L51) | [initShellModels](../src/tui/workbenchWindow.zig#L1991) constructs it beside the source resolver service. | [Shell teardown](../src/tui/workbenchWindow.zig#L2185) disposes it. Registration depends on shell setup order. |
+| [BulkEditPreviewContribution, BlockRestore](../vscode/src/vs/workbench/contrib/bulkEdit/browser/preview/bulkEdit.contribution.ts#L322) | [registerNativeServices](https://github.com/chendesheng/minecode/blob/b8b0b5baa4266fb513787557289a172663e56b4c/src/tui/workbenchWindow.zig#L1834) constructs the contribution with its pane and installs the preview handler. | [deinitBulkEditPreview](https://github.com/chendesheng/minecode/blob/b8b0b5baa4266fb513787557289a172663e56b4c/src/tui/workbenchWindow.zig#L2135) owns both. Separate handler lifetime from pane mounting. |
+| [LanguageStatusContribution, AfterRestored](../vscode/src/vs/workbench/contrib/languageStatus/browser/languageStatus.contribution.ts#L11) | [Native service registration](https://github.com/chendesheng/minecode/blob/b8b0b5baa4266fb513787557289a172663e56b4c/src/tui/workbenchWindow.zig#L1760) creates the status contribution alongside its service. | [Window teardown](https://github.com/chendesheng/minecode/blob/b8b0b5baa4266fb513787557289a172663e56b4c/src/tui/workbenchWindow.zig#L2524) releases the status contribution. Its listeners can start before restore. |
+| [DocumentSymbolsOutlineCreator, Eventually](../vscode/src/vs/workbench/contrib/codeEditor/browser/outline/documentSymbolsOutline.ts#L446) | [enableLanguageFeatures](https://github.com/chendesheng/minecode/blob/b8b0b5baa4266fb513787557289a172663e56b4c/src/tui/workbenchWindow.zig#L4197) constructs and registers the creator. | [Window teardown](https://github.com/chendesheng/minecode/blob/b8b0b5baa4266fb513787557289a172663e56b4c/src/tui/workbenchWindow.zig#L2586) unregisters it. Its availability follows language setup. |
+| [ScmMultiDiffSourceResolverContribution, BlockStartup](../vscode/src/vs/workbench/contrib/multiDiffEditor/browser/multiDiffEditor.contribution.ts#L51) | [initShellModels](https://github.com/chendesheng/minecode/blob/b8b0b5baa4266fb513787557289a172663e56b4c/src/tui/workbenchWindow.zig#L1991) constructs it beside the source resolver service. | [Shell teardown](https://github.com/chendesheng/minecode/blob/b8b0b5baa4266fb513787557289a172663e56b4c/src/tui/workbenchWindow.zig#L2185) disposes it. Registration depends on shell setup order. |
 | [SCMActiveRepositoryController, Restored](../vscode/src/vs/workbench/contrib/scm/browser/scm.contribution.ts#L148) | [SCMContribution](../src/vs/workbench/contrib/scm/browser/scm.contribution.zig#L180) creates it with provider views. | [detachProvider](../src/vs/workbench/contrib/scm/browser/scm.contribution.zig#L345) destroys it. Provider churn can recreate a workbench-level controller. |
 | [WorkspaceTrustRequestHandler, BlockRestore](../vscode/src/vs/workbench/contrib/workspace/browser/workspace.contribution.ts#L723) | [ResourceTrustRequests](../src/vs/workbench/api/browser/mainThreadWorkspace.zig#L98) holds a [prompt helper](../src/vs/workbench/contrib/workspace/browser/workspace.contribution.zig#L7). | The extension API owns outstanding replies. A prompt helper covers only part of the upstream workbench request listener. |
-| [Problems status, Restored](../vscode/src/vs/workbench/contrib/markers/browser/markers.contribution.ts#L692) | [initStatusHint](../src/tui/workbenchWindow.zig#L2122) creates the Problems status before the task service exists. | [deinitShellModels](../src/tui/workbenchWindow.zig#L2164) releases it. The adjacent task status branch is skipped as described in finding 1. |
+| [Problems status, Restored](../vscode/src/vs/workbench/contrib/markers/browser/markers.contribution.ts#L692) | [initStatusHint](https://github.com/chendesheng/minecode/blob/b8b0b5baa4266fb513787557289a172663e56b4c/src/tui/workbenchWindow.zig#L2122) creates the Problems status before the task service exists. | [deinitShellModels](https://github.com/chendesheng/minecode/blob/b8b0b5baa4266fb513787557289a172663e56b4c/src/tui/workbenchWindow.zig#L2164) releases it. The adjacent task status branch is skipped as described in finding 1. |
 
 ### 4. Editor contributions depend on host attachment
 
@@ -263,8 +281,8 @@ The other 20 describe ordinary code-editor contributions. They have a
 different lifetime from the 164 workbench registrations.
 
 [attachCodeEditorContributions](../src/vs/workbench/workbench.common.main.zig#L78)
-attaches three objects directly. [Initial setup](../src/tui/workbenchWindow.zig#L1274)
-and [copied panes](../src/tui/workbenchWindow.zig#L5535) invoke the helper
+attaches three objects directly. [Initial setup](https://github.com/chendesheng/minecode/blob/b8b0b5baa4266fb513787557289a172663e56b4c/src/tui/workbenchWindow.zig#L1274)
+and [copied panes](https://github.com/chendesheng/minecode/blob/b8b0b5baa4266fb513787557289a172663e56b4c/src/tui/workbenchWindow.zig#L5535) invoke the helper
 and suppress errors. If an earlier attach fails, subsequent calls in the
 helper are skipped. Creation depends on which host path constructed an editor.
 
@@ -352,22 +370,22 @@ cannot satisfy a workbench lifecycle registration by itself.
 | `markdown` | 14 | 0 | 0 | 0 | The preview adapter connects the workbench and built-in extension. Portable preview and language-feature modules are mixed with terminal rendering here. |
 | [markers](../src/vs/workbench/contrib/markers) | 5 | 4 | 0 | 0 | Shared configuration and Problems container registration exist. The window builds status entries and connects markers. Activity, decorations and status have separate upstream owners. |
 | [mediaPreview](../src/vs/workbench/contrib/mediaPreview) | 10 | 4 | 0 | 0 | The window registers an image pane and uses local image decoding. The editor resolver, migration, active image key and status are separate upstream contributions. |
-| [mergeEditor](../src/vs/workbench/contrib/mergeEditor) | 9 | 2 | 0 | 0 | [The app](../src/tui/app.zig#L734) owns the CLI merge session, result editor connection and [key routing](../src/tui/app.zig#L1454). Open handling and resolution belong to editor contributions. |
+| [mergeEditor](../src/vs/workbench/contrib/mergeEditor) | 9 | 2 | 0 | 0 | [The app](https://github.com/chendesheng/minecode/blob/b8b0b5baa4266fb513787557289a172663e56b4c/src/tui/app.zig#L734) owns the CLI merge session, result editor connection and [key routing](https://github.com/chendesheng/minecode/blob/b8b0b5baa4266fb513787557289a172663e56b4c/src/tui/app.zig#L1454). Open handling and resolution belong to editor contributions. |
 | [multiDiffEditor](../src/vs/workbench/contrib/multiDiffEditor) | 12 | 2 | 0 | 1 | Pane and accessibility descriptors exist. Shell setup creates the SCM source resolver. The editor resolver and the source resolver each have a startup owner. |
 | [notebook](../src/vs/workbench/contrib/notebook) | 1 | 25 | 1 | 16 | Only the notebook and renderer feature tables are present. The upstream notebook editor, providers, execution and lifecycle are separate. The generic notebook registration helper is excluded from Editor. |
 | [outline](../src/vs/workbench/contrib/outline) | 4 | 0 | 0 | 0 | Shared registration adds the Outline view. The window owns the pane. The symbol creator belongs to `codeEditor` and runs Eventually upstream. |
 | [output](../src/vs/workbench/contrib/output) | 4 | 1 | 0 | 1 | The window owns `OutputService`. Shared code registers the panel and actions. The upstream `OutputContribution` is a separate owner. |
 | [preferences](../src/vs/workbench/contrib/preferences) | 16 | 4 | 2 | 1 | The window registers the settings editor factory. Manual attachment creates the settings renderer. Upstream preferences actions, title, keyboard layout and editor controllers have separate triggers. |
 | [quickaccess](../src/vs/workbench/contrib/quickaccess) | 2 | 0 | 0 | 0 | [QuickAccessService](../src/vs/workbench/contrib/quickaccess/browser/quickAccess.zig#L265) constructs and registers providers alongside the picker. Separate [provider declarations](../vscode/src/vs/workbench/contrib/quickaccess/browser/quickAccess.contribution.ts#L23) from picker and host lifetimes. |
-| [remote](../src/vs/workbench/contrib/remote) | 1 | 18 | 0 | 0 | The window [builds TunnelView](../src/tui/workbenchWindow.zig#L2371) for port actions. Restoration, forwarding, connection and remote status listeners are separate upstream workbench contributions. |
+| [remote](../src/vs/workbench/contrib/remote) | 1 | 18 | 0 | 0 | The window [builds TunnelView](https://github.com/chendesheng/minecode/blob/b8b0b5baa4266fb513787557289a172663e56b4c/src/tui/workbenchWindow.zig#L2371) for port actions. Restoration, forwarding, connection and remote status listeners are separate upstream workbench contributions. |
 | [scm](../src/vs/workbench/contrib/scm) | 16 | 5 | 1 | 4 | Quick Diff uses the workbench registry, while its editor controller is borrowed. The active repository controller starts and stops with provider views. Services and provider registration have separate lifetimes. |
 | [search](../src/vs/workbench/contrib/search) | 25 | 2 | 0 | 4 | Shared code registers Search and its actions. `searchViewTerminal` adapts the view. Model types are grouped in `searchTreeCommon`. Replace preview and chat context have distinct registrations. |
 | [searchEditor](../src/vs/workbench/contrib/searchEditor) | 5 | 2 | 0 | 0 | [registerPane](../src/vs/workbench/contrib/searchEditor/browser/searchEditor.contribution.zig#L26) supplies editor creation. Editor resolution and working-copy handling need independent contributions. |
-| [snippets](../src/vs/workbench/contrib/snippets) | 1 | 1 | 1 | 1 | The window [creates the completion provider](../src/tui/workbenchWindow.zig#L867) and [registers it](../src/tui/workbenchWindow.zig#L4191) with language features. Upstream separates the snippets service, code actions and eager Tab completion controller. |
+| [snippets](../src/vs/workbench/contrib/snippets) | 1 | 1 | 1 | 1 | The window [creates the completion provider](https://github.com/chendesheng/minecode/blob/b8b0b5baa4266fb513787557289a172663e56b4c/src/tui/workbenchWindow.zig#L867) and [registers it](https://github.com/chendesheng/minecode/blob/b8b0b5baa4266fb513787557289a172663e56b4c/src/tui/workbenchWindow.zig#L4191) with language features. Upstream separates the snippets service, code actions and eager Tab completion controller. |
 | [tasks](../src/vs/workbench/contrib/tasks) | 9 | 5 | 0 | 2 | The window and task service select folder-open tasks independently. The task status listener misses initialization. Upstream registration and restart participation are separate. |
-| [terminal](../src/vs/workbench/contrib/terminal) | 23 | 5 | 0 | 14 | The panel descriptor and actions use shared registration. The window [lazily constructs the service](../src/tui/workbenchWindow.zig#L3543) and links native PTY support. Keep PTY and VT adapters separate from backend selection, services and restart handling. |
+| [terminal](../src/vs/workbench/contrib/terminal) | 23 | 5 | 0 | 14 | The panel descriptor and actions use shared registration. The window [lazily constructs the service](https://github.com/chendesheng/minecode/blob/b8b0b5baa4266fb513787557289a172663e56b4c/src/tui/workbenchWindow.zig#L3543) and links native PTY support. Keep PTY and VT adapters separate from backend selection, services and restart handling. |
 | [terminalContrib](../src/vs/workbench/contrib/terminalContrib) | 2 | 8 | 0 | 6 | The adapter owns one completion session and addon. The per-terminal suggest registration is separate from the eight workbench sites for other terminal features. |
-| [testing](../src/vs/workbench/contrib/testing) | 16 | 5 | 3 | 9 | [TestingContribution](../src/vs/workbench/contrib/testing/browser/testing.contribution.zig#L47) groups the explorer, results and subscriptions. The [window creates it](../src/tui/workbenchWindow.zig#L2004). Output peek, progress, content and editor decorations have distinct upstream lifetimes. |
+| [testing](../src/vs/workbench/contrib/testing) | 16 | 5 | 3 | 9 | [TestingContribution](../src/vs/workbench/contrib/testing/browser/testing.contribution.zig#L47) groups the explorer, results and subscriptions. The [window creates it](https://github.com/chendesheng/minecode/blob/b8b0b5baa4266fb513787557289a172663e56b4c/src/tui/workbenchWindow.zig#L2004). Output peek, progress, content and editor decorations have distinct upstream lifetimes. |
 | [themes](../src/vs/workbench/contrib/themes) | 1 | 0 | 0 | 0 | Theme action descriptors enter shared action registration through native bindings. Keep the theme service and the action's temporary picker state separate. |
 | [vim](../src/vs/workbench/contrib/vim) | 1 | – | – | – | [List navigation defaults](../src/vs/workbench/contrib/vim/browser/vimListKeybindings.zig) enter desktop keybindings. These are an intentional VSCodeVim-style addition outside core VS Code. |
 | [webviewPanel](../src/vs/workbench/contrib/webviewPanel) | 1 | 1 | 0 | 1 | Markdown consumes `WebviewInput`. Upstream [registers panel startup, serialization and the service](../vscode/src/vs/workbench/contrib/webviewPanel/browser/webviewPanel.contribution.ts#L77) separately. |

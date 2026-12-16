@@ -1,6 +1,19 @@
 # Terminal UI architecture: a DOM-like tree rendered to terminal cells
 
-**Current Workbench architecture:** `src/vs/workbench/browser/workbench.zig` owns the portable Workbench startup, Layout, registered parts, notifications and lifecycle. `src/vs/workbench/electron-browser/terminalWorkbench.zig` owns the native TerminalWorkbench window and remaining service/feature adapters; `src/vs/workbench/electron-browser/terminalServices.zig` constructs the native service contracts; `src/vs/workbench/electron-browser/terminalHost.zig` handles terminal readiness, view updates and input routing. No production feature imports the portable Workbench or the native window. The old workbench polling methods are replaced by events and I/O readiness/deadline adapters. Outline editor subscriptions follow the view body visibility and active/visible-editor events, without render-time synchronization. ViewsService resolves registered views, active composites and body visibility through the layout and descriptor services. Sidebar title-area events drive the active toolbar. See the [Workbench port audit](workbench-audit.md) for the live architectural boundaries and remaining port omissions.
+[DesktopMain](../src/vs/workbench/electron-browser/desktop.main.zig) supplies
+the terminal document and services. Workbench.startup owns layout, registered
+parts, notifications, restoration and lifecycle. NativeWindow observes
+shutdown and tracks editor wait files. The [shell inventory](workbench-shell-inventory.md)
+lists the remaining window bindings.
+
+The terminal reports mouse samples rather than browser drag events. The
+window queue copies coordinates, buttons and modifiers without retaining
+the original DOM target. EditorDropTarget and PanelPart use capture for
+motion and release outside their bounds. A new press cancels the old
+gesture. A release below the drag threshold can still activate a tab.
+Dialog listeners consume modal events during window capture. Unhandled
+DOM keydowns reach the keybinding service after document bubbling. Some
+native controls still use explicit dispatch.
 
 The native host in `src/vs/workbench/electron-browser/terminalHost.zig` preserves partial input sequences
 across reads and waits on terminal and worker-completion handles. It updates
@@ -61,8 +74,8 @@ imports src/tui.
 ## 1. Context
 
 This repository is a Zig 0.17 port of VS Code editor internals. The model,
-commands and contributions are ported; `src/tui/` contains the terminal
-frontend. The editor is now rendered through the standalone `ui` library
+commands and contributions are ported. The terminal frontend lives in
+`src/vs/workbench/electron-browser/` and `src/tui/` holds tests and benchmarks. The editor is now rendered through the standalone `ui` library
 (`src/vs/editor/standalone/browser/terminalEditorView.zig`).
 The next step is to port the browser-facing editor UI (`viewParts`, widgets,
 and the contributions in `src/vs/editor/contrib`) while keeping the code close
@@ -79,7 +92,7 @@ The long-term shape is:
 ```
 src/vs/editor/browser/...   ported upstream UI code (view parts, controllers)
         |
-src/tui/...                 TUI host: config, view model bridge, raw mode, status
+src/vs/workbench/electron-browser/...   terminal host and native bindings
         |
 ui/                         standalone UI library: tree, events, layout, renderer
         |
@@ -149,13 +162,11 @@ terminal cells (ANSI)
    not on DOM nodes. It follows WebKit's `Layout::Box` tree and TermDOM's box
    derivation; sizing is in cells (see §5).
 
-8. **Terminal first, TUI integration stays in `src/tui/`.** Portable editor
-   logic stays under `src/vs/...`. A future native/GUI backend can reuse the
-   tree/layout and provide another renderer; it is not designed now.
+8. **Terminal boundary.** The UI library owns the tree, layout, terminal
+   devices and rendering. Desktop wiring lives under `electron-browser/`.
 
-9. **POC before the full port.** The first integration is a read-only
-   text + gutter preview. The existing editable TUI remains the default until
-   the ported view stack replaces it.
+9. **Editor integration.** The editable workbench uses the retained view
+   stack. The standalone read-only preview has been retired.
 
 10. **Editing is not regressed.** During the POC and the first view-stack
    milestone, `src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig` keeps the model/command/input path; only
@@ -1578,7 +1589,7 @@ The terminal view currently has no minimap surface that can display it.
     `{ text, class_name, inline_style, metadata }` instead of HTML.
   - `src/vs/editor/common/tokenizationRegistry.zig` / a small adapter resolves token metadata to
     `ui.Style` colors and attributes (using the existing token color palette).
-- `src/tui/editorView.zig` builds the editor view on the library:
+- `src/vs/editor/standalone/browser/terminalEditorView.zig` builds the editor view on the library:
   - Uses the existing `Editor`, `ProjectedViewModelLines`, and `viewLineData`
     to iterate visible view lines.
   - Creates a gutter column (right-aligned line numbers) and a text column; one
@@ -1745,7 +1756,7 @@ The terminal view currently has no minimap surface that can display it.
   ranges, keeps collapse state and produces hidden model-line ranges;
   `ProjectedViewModelLines.setHiddenAreas` marks those projections invisible
   and updates the prefix sums, and the converter maps positions on hidden
-  lines to the preceding visible line. `src/tui/editorView.zig` paints the last
+  lines to the preceding visible line. `src/vs/editor/standalone/browser/terminalEditorView.zig` paints the last
   gutter cell as `▾`/`▸` and makes it a `GUTTER_LINE_DECORATIONS` hit target;
   clicking it toggles the region. The first visible line of a collapsed region
   gets the upstream `…` suffix. The editor binds `Ctrl-Shift-[`/`]`,
@@ -2803,7 +2814,7 @@ Terminal substitutions and their reasons:
 - **No-alpha decoration colors.** Upstream quick-diff and diff-editor colors are
   translucent CSS backgrounds. Cells have no alpha, so the gutter, whole-line
   and inline colors are pre-composited over the dark editor background
-  (`quickDiff.zig`, `diffEditorDecorations.zig`, `src/tui/editorView.zig`).
+  (`quickDiff.zig`, `diffEditorDecorations.zig`, `src/vs/editor/standalone/browser/terminalEditorView.zig`).
   The diff gutter and action buttons, moved-block connectors, overview-ruler
   lanes and the multi-diff binary placeholder are mounted DOM nodes. Both
   code editors, their headers and the accessible diff viewer use the same
@@ -3054,7 +3065,7 @@ test-owned window and read its grid after `paintFrame()`.
   mouse hit-testing, press-to-focus, wheel cancellation, and the terminal
   decoder (control keys, modifiers, paste, lone Escape, SGR mouse).
 - No view model or view-part architecture ports in this POC; the editor view
-  remains the collapsed `src/tui/editorView.zig`. Cursor, selection and a two-cell
+  remains the collapsed `src/vs/editor/standalone/browser/terminalEditorView.zig`. Cursor, selection and a two-cell
   scrollbar/overview ruler are painted, but there is no generic scrollable
   viewport.
 
@@ -3069,7 +3080,7 @@ test-owned window and read its grid after `paintFrame()`.
 4. `viewLayer`, `viewPart`, `renderingContext`, `viewOverlays`,
    `viewLines`/`viewLine`, margin/lineNumbers/currentLineHighlight/selections/
    viewCursors; `TerminalView` orchestrator. The terminal editor view
-   (`src/tui/editorView.zig`) already covers gutter, tokens, selection, cursor and
+   (`src/vs/editor/standalone/browser/terminalEditorView.zig`) already covers gutter, tokens, selection, cursor and
    status; the split into upstream-shaped view parts is still open.
 5. Generic scrollable viewport (`overflow: auto` boxes) and CSS-style
    `:hover`; cursor blink/timers; row damage bands and the `DECSTBM` +

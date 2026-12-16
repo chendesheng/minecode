@@ -1,74 +1,18 @@
 # Remove the production TUI workbench shell
 
-**Status** — The standalone `--preview` mode has been removed. The streaming
-pager, Git patch parser, stdin helper, service descriptors/singleton registry,
-UI window queue/events/presentation scheduler, desktop registration/launch
-composition and production TUI reachability check have been extracted from the
-shell. The four baseline `src/tui/` production shell sources were retired from
-the production graph and their remaining adapters now live under
-`src/vs/workbench/electron-browser/`; the feature-owner, input-routing and
-centralized frame-preparation migrations below are still in progress.
-Implemented in the current branch:
+**Status on 2026-12-16** — The seven baseline production files have been
+retired. The executable has no production import of `src/tui/`. The
+[ownership ledger](workbench-shell-inventory.md) lists the remaining desktop
+adapters, their direct importers and the tests covering each extraction.
 
-- `src/vs/platform/instantiation/common/{descriptors,extensions}.zig` and
-  `instantiationService.zig` / `serviceCollection.zig`: typed descriptors,
-  explicit dependency declarations, singleton registry, delayed descriptors,
-  child ownership and disposal tests.
-- `src/tui/pagerDiff.zig` retired into `src/extensions/git/src/patch.zig`;
-  `src/tui/pager.zig` retired into
-  `src/vs/workbench/contrib/files/browser/pager.zig`; piped input moved to
-  `src/vs/platform/environment/node/stdin.zig`.
-- `ui.window_queue` owns the queue, timers, wake events, pointer capture and
-  window event emitter; `ui.Window` owns the presentation scheduler, document
-  ownership, focus delegation and window/document listeners; standalone UI
-  tests cover input, resize, timers, wakeups, capture loss, shutdown, frame
-  grid output and event ordering.
-- `src/vs/code/electron-main/{main,app}.zig` own the launch prelude and
-  explicit window launcher; `desktop.main.zig` owns shared window construction;
-  `workbench.desktop.main.zig` owns desktop-only registrations; production TUI
-  reachability is guarded by `scripts/check-workbench.zig`.
-
-Still open: the remaining feature owners inside the relocated terminal window
-adapters, the centralized input routing and frame-preparation phases, the
-extension readiness transport, and the final deletion of the temporary
-workbench owners.
-
-**Progress (continued)** — The four baseline `src/tui/` production files are
-gone from the production import graph: the terminal window/native adapter now
-lives in `src/vs/workbench/electron-browser/terminalWorkbench.zig`, the terminal
-readiness/render/input adapter in `.../terminalHost.zig`, the concrete service
-bindings in `.../terminalServices.zig`, and `DesktopMain.open`'s current
-renderer bootstrap directly in `.../desktop.main.zig`. `src/main.zig` now passes the electron-main owner a
-launcher supplied by the desktop workbench layer, and
-`scripts/check-workbench.zig` has an empty `production_tui_exceptions` list.
-Tests and benchmarks were migrated to the new owners. This is a staging
-ownership move: the adapters still contain the feature state and central
-routing that the phases below must split into their VS Code owners.
-Ownership already moved out of the terminal-window adapters in this pass:
-task terminal hosting, inlay-hint label menus, focus hints, list
-type-navigation/tree find, theme lifecycle, Problems view/status/highlight/
-quick-fix state, breadcrumb picker routing, retained host-label nodes,
-terminal descriptor/pty-host readiness, and the test window bootstrap.
-Remaining shell-owned areas include centralized input dispatch, frame
-preparation, the terminal/editor/workspace feature seams still listed in
-Phase 4, the runWindow lifetime split and the extension transport readiness
-registration.
-
-**Progress (iteration log)** — Small verified commits since the staging move:
-`terminalServices.zig` is deleted (extension-host services take typed
-controllers); `ui.Window` gained owner-registered overlays
-(`addOverlay`), cursor providers (`addCursorProvider`/`resolveCursor`) and
-before-paint hooks (`addBeforePaint`), so menus, dialogs, drag images,
-notifications, accessible view, quick access, parts, the status bar and SCM
-hover register their own presentation and caret logic and
-`terminalHost.renderFrame` now only calls `ui.Window.render`; window blur
-cleanup moved to a host focus listener; the SCM Changes/Graph panes and the
-two-file diff moved to `SCMContribution` and `EditorOpening`; terminal,
-paste/drop, markers, list-search and extension view controllers own their
-state. Still open: `handle*Key`/`handle*Mouse` and `InputDelivery.route`
-(Phase 6), language-feature/explorer/panel mounting in
-`terminalWorkbench.zig`, the `NativeWindow` split and `IWorkbenchHost`
-removal, and the full verification/E2E matrix.
+| Area | Implemented | Still open |
+| --- | --- | --- |
+| Browser and services | UI queue, timers, capture, window listeners, presentation hooks, descriptors, singleton registry and strict startup | Remove application-specific native forwarding and finish extension transport readiness |
+| Desktop startup | DesktopMain.open, typed Workbench.startup, editor restoration and NativeWindow creation. IWorkbenchHost and workbenchHost.zig have been removed. | Split the native context bindings, remaining service construction and launch setup |
+| Feature owners | Editor provider lifetime, Explorer and Outline pane construction, composite mounting, Git dependency resolution and earlier controller extractions | Language-client and editor attachment, Git launch adapters and other Phase 4 rows |
+| Rendering | Registered before-paint hooks, overlays and cursor providers. The terminal frame entry delegates to ui.Window. | Move the remaining window-bound part callbacks and feature decisions into their owners |
+| Input | Dialog capture, window keybinding listener, editor and panel tab pointer capture, focused diff input | Remove InputDelivery.route and remaining handle*Key and handle*Mouse paths |
+| Launch and pager | CLI, reload loop, TerminalHostLoop.run, native wait-file lifetime, separate streaming and Git patch owners | Cross-platform verification and performance comparison |
 
 The source inventory uses Minecode `77bfe5bd2` and the pinned
 [VS Code 1.147.0](https://github.com/microsoft/vscode/tree/e31c2e52f563620846caab877103f630ea361b9c).
@@ -104,16 +48,10 @@ point. Completion depends on ownership, observable behavior and tests.
 The [framebuffer migration](cell-grid-migration-plan.md) already established
 one retained document per workbench window. Preserve that work. The remaining
 problem is **who decides what updates, what receives an event and how long it
-lives**. For example, `InputDelivery.route` still chooses among dialogs,
-panels and editors before dispatch. `renderFrame` still visits parts and
-removes host labels. `Workbench.startup` still calls the concrete window
-through `IWorkbenchHost`. Each needs a different replacement.
-
-A structural snapshot of the four remaining shell sources, their line and
-declaration counts and current direct importers is kept in the
-[workbench shell inventory](workbench-shell-inventory.md). Field-, callback-
-and caller-level rows for the Phase 0 ledger still need to be expanded as
-extractions proceed.
+lives**. The terminal loop still chooses among some targets before DOM
+dispatch, and before-paint callbacks in the concrete window still know
+about individual parts. Continue the [migration ledger](workbench-shell-inventory.md)
+as each field, callback and caller changes owner.
 
 ## Ownership and execution order
 
@@ -324,14 +262,16 @@ tests. Replace the `IWorkbenchHost` callbacks one at a time. Remove the host
 parameter and `workbenchHost.zig` once no callback is needed. Keep temporary
 bridges confined to existing files and delete each with its final caller.
 
-**Progress** — The desktop registration entry point exists at
-`src/vs/workbench/workbench.desktop.main.zig`: the window creates its service
-collection through it, and the desktop quit/suspend Action2 registrations and
-desktop keybinding rules are owned there instead of the native window.
-`desktop.main.zig` now owns `createWorkbench`, the shared construction,
-startup and launch-path opening sequence used by the application, tests and
-benchmarks, with the window type supplied explicitly. The full upstream
-`DesktopMain.open` sequencing and feature-owner migration remain open.
+**Progress** — Launch, reload, benchmarks and TestWindow share
+`DesktopMain.open`. The terminal document is ready synchronously.
+`DesktopMain.initServices` supplies window-scoped registries and native
+bindings. `Workbench.startup` resolves them through a strict instantiation
+service and starts the contribution and editor factory registries before
+binding context keys. The notification factory and editor restoration data
+replace their former host callbacks. The returned instantiation service
+creates `NativeWindow`. The portable Workbench no longer takes a host.
+Native context binding still installs several subscriptions in one factory,
+and the concrete window still constructs many services before startup.
 
 **Exit check** — Tests verify startup order, contribution phases, restore
 barriers, shutdown during restore, storage joins and partial startup failure.
@@ -410,6 +350,15 @@ status-bar instance binding, the editor range-highlight decoration and the
 marker-change listener lifetime. The window passes its live view host when the
 panel first reveals the view.
 
+The editor entry point now owns shared provider registration and disposal.
+ExplorerViewPaneContainer owns the model and movable pane descriptors,
+OutlineView creates the lazy outline, and the sidebar and panel register
+their bodies with PaneCompositePart. Switching composites detaches retained
+content. Reopening Refactor Preview reuses its original button listeners.
+The Git extension resolves service dependencies at registration and its
+file-system provider creates the open-document adapter. The window still
+connects language clients, feature consumers and native launch options.
+
 ### Phase 5 — Remove centralized frame preparation
 
 - [ ] Move `renderActivityBar`, `renderSidebarContents`, `renderPanel`,
@@ -473,7 +422,12 @@ relies on invoking a removed router to simulate user input.
 routes the result and sets its status hint. Breadcrumb popup key/mouse routing
 (including chord precedence, global-key fallback, focus restoration and frame
 updates) now lives in `BreadcrumbsControlCollection.handlePopupKey`/`Mouse`
-with a narrow window host. The other input-routing rows remain open.
+with a narrow window host. Dialog capture consumes modal keyboard and mouse
+events. KeybindingService listens on the window and respects canceled keys.
+EditorDropTarget and PanelPart capture the pointer at press and handle
+motion and release outside the source. Single and multi-file comparisons
+deliver modal input to the focused side. Desktop dispatch still checks for
+an open dialog, handles Escape and selects among the other input targets.
 
 ### Phase 7 — Finish process launch and retire the shell
 
@@ -502,11 +456,12 @@ from `src/tui/app.zig` into `src/vs/code/electron-main/app.zig`. The executable
 installs the `std.log` hook from `src/vs/platform/log/common/processLog.zig`.
 It calls the `src/vs/code/electron-main/main.zig` entry with the launcher
 supplied by `src/vs/workbench/electron-browser/desktop.main.zig`; no
-production code reaches `src/tui/` any more. The old `runWindow`/renderer
-bootstrap is merged into `src/vs/workbench/electron-browser/desktop.main.zig`
-and still owns terminal startup, extension-host launch and the input loop; its
-lifetime extraction into `DesktopMain.open` methods and service-owned phases
-remains open.
+production code reaches `src/tui/` any more. `runWindow` owns terminal startup, extension launch
+and session orchestration. `TerminalHostLoop.run` handles readiness, input
+batches and presentation. It joins handlers before returning to a single
+desktop finish path. NativeWindow observes completed shutdown and releases
+its editor wait subscription. The extension transport and remaining launch
+setup still need their own lifecycle boundaries.
 
 Migrate test constructors and build references before deleting their targets.
 Remove `workbench.zig` after its last runtime, render and input consumer.
@@ -529,8 +484,8 @@ streaming pager session moved from `src/tui/pager.zig` to
 `src/vs/workbench/contrib/files/browser/pager.zig`, where the files
 contribution binds the text model, editor and window-queue services; the
 decoded chunk, split-UTF-8 and pending-read cancellation tests moved with it.
-The pager module is retired from `src/tui/`. Installed-application pager and
-Git verification scenarios remain open.
+The pager module is retired from `src/tui/`. Installed macOS PTY checks
+covered early output, split UTF-8, EOF and pending-read cancellation.
 
 
 - Put generic piped-stdin detection and streaming in
@@ -566,8 +521,10 @@ Git verification scenarios remain open.
 
 **Progress** — `pagerDiff.zig` is retired. The patch parser and snapshot
 reconstruction now live in `src/extensions/git/src/patch.zig` with their
-independent parser tests, and the pager consumes that typed result. Real
-installed-application `git diff`/`git show` verification remains open.
+independent parser tests, and the pager consumes that typed result. The
+[installed Git pager case](../scripts/e2e/cases/git-pager.e2e) exercises a
+real one-file diff, a two-file diff and a commit with a pure rename. It
+checks visible comparisons, Helix motion on both sides and caller exit.
 
 These two components contain product behavior with no exact upstream equivalent.
 Identify the adaptation in the corresponding owner header and design notes.
@@ -592,10 +549,7 @@ Make each checker change in the same change as the corresponding migration.
   test-only imports distinguishable. Review ownership manually as well.
   Checker fixtures cover a transitive `src/tui/` dependency, a feature import
   from the portable Workbench, and an inline-test-only import that stays
-  allowed. The four remaining production shell sources are listed temporarily
-  in `production_tui_exceptions` until their ownership migration removes them.
-  The terminal adapters were subsequently moved into the electron-browser
-  workbench owner, leaving `production_tui_exceptions` empty.
+  allowed. The production exception list is empty.
 - [ ] Migrate `workbenchTestServices.TestWindow`, TUI integration tests,
   extension-host suites, Git fixtures, golden frames and benchmarks to the
   production bootstrap with injectable test services. Resolve services at
@@ -607,14 +561,12 @@ Make each checker change in the same change as the corresponding migration.
 - [ ] Move owner-specific cases into their matching upstream test paths and
   register them in the owning layer roots. Preserve terminal integration
   scenarios and all existing behavior assertions.
-- [ ] Replace the deleted benchmark default in `build.zig` and benchmark help
-  with a stable tracked workload. Keep the fixed baseline input for the
-  before/after comparison. Update live documentation and architecture rules
-  while retaining historical benchmark records.
-- [ ] Update [design](design.md), [terminal UI](terminal-ui.md), the workbench
-  audit and contribution inventory. Record unrelated portable view gaps in
-  the [view audit](view-audit.md). A missing prerequisite for any path above
-  remains in scope.
+- [x] The benchmark default and help use `src/vs/workbench/browser/workbench.zig`.
+- [ ] Run the before/after comparison with the same fixed baseline input.
+- [x] Update [design](design.md), [terminal UI](terminal-ui.md), the
+  [workbench audit](workbench-audit.md), [ownership notes](workbench-contribution-ownership.md),
+  [shell inventory](workbench-shell-inventory.md) and [view audit](view-audit.md).
+  The original contribution CSVs remain historical snapshots.
 
 ## Verification and release criteria
 
@@ -660,6 +612,30 @@ failures. Verify Linux, macOS and Windows, including ConPTY and POSIX-specific
 paths. Compare startup, input latency, frame allocations and idle CPU using
 the same workload and build settings. Investigate regressions before closing
 the corresponding phase.
+
+### Local verification on 2026-12-16
+
+Working tree based on `f5fb96bf2`, pinned VS Code `e31c2e52`, macOS arm64,
+Zig 0.17.1. All commands below exited successfully. Zig counts only test
+steps it ran, so the two suite totals overlap.
+
+| Command or scenario | Observed result |
+| --- | --- |
+| `zig build check check-tests check-workbench ui-test test-e2e-runner -j4 --summary all` | 173/173 build steps. The preceding UI and runner execution passed 598 tests and skipped one. |
+| `zig build test test-extension-host -j3 --summary all` | 170/170 steps, 5,134 passed and 105 skipped, including 42 extension-host tests passed and two skipped. Other layers used cached results. |
+| `zig build test test-extension-host -Dtest-workers=4 -j4 --summary all` | 170/170 steps, 9,381 passed and 136 skipped. This reran all six main layers, including 2,347 TUI tests passed and 95 skipped. The extension host and standalone suites used cached results. |
+| `zig build`, `npm ci --prefix host --no-audit --no-fund` and `zig build test-e2e -- --check --suite all` | Default build and dependency installation succeeded. All 173 scripts validated. |
+| `zig build test-e2e-local -Dtest-workers=4 --prefix "$prefix" -- --suite offline` | 81 passed, zero failed on a fresh install, including the expanded Git pager case. |
+| Separate installed `--pager` PTY check | Saw text before EOF and a split UTF-8 character in later output. Both cancellation with an open writer and normal EOF returned zero after quit. Empty input and redirected output preserved the input bytes. |
+
+The extended pager test initially produced a read-only warning on Helix
+motion in the single-file comparison. The ordinary diff now uses the same
+focused control as Multi Diff. The extension-host suite also exposed fixture
+references to theme fields moved into the theme controller. Both were
+corrected before the successful runs above.
+
+Linux, Windows/ConPTY, the fixed-workload performance comparison and the
+remaining routing, preparation and activation work are open.
 
 **Done** means all seven baseline production files are retired, the pager and
 Git patch parser remain separately testable, and the executable uses

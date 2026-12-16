@@ -1,64 +1,57 @@
-# Remaining TUI workbench shell inventory
+# Workbench shell inventory
 
-Updated after moving the four terminal shell adapters out of `src/tui/`.
-Line counts are diagnostics; ownership and observable behavior are the
-completion criteria. No production source imports `src/tui/`.
+This snapshot covers the 2026-12-16 working tree based on `f5fb96bf2`.
+Line counts help locate large owners. Completion depends on the responsibilities
+and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
-| File | Lines | Role |
-| --- | ---: | --- |
-| `src/vs/workbench/electron-browser/terminalWorkbench.zig` | 6776 | Concrete native TerminalWorkbench window, service storage, remaining feature state and callbacks |
-| `src/vs/workbench/electron-browser/terminalHost.zig` | 1546 | Terminal readiness loop, frame preparation, caret resolution and input routing |
-| `src/vs/workbench/electron-browser/terminalServices.zig` | 400 | Terminal/theme/extension runtime adapters over the concrete window |
-| `src/vs/workbench/electron-browser/desktop.main.zig` | 1438 | Desktop window lifecycle plus the merged renderer bootstrap (`DesktopMain.open` work-in-progress): window startup, extension launch, session lifetime and input delivery |
+## Production ownership
 
-## Direct importers (production and tests)
+Paths are relative to `src/vs/workbench/`.
 
-### `terminalWorkbench.zig`
+| File | Lines | Responsibility | Remaining work |
+| --- | ---: | --- | --- |
+| `browser/workbench.zig` | 324 | Strict instantiation, registry startup, lifecycle listeners, part construction, notifications, layout and restore | Separate the cell geometry and editor listener dependencies still reached through Layout |
+| `electron-browser/desktop.main.zig` | 1481 | DesktopMain.open, launch setup, restore and reload, extension startup, input delivery | Transfer launch-only service setup and the remaining InputDelivery.route branches |
+| `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
+| `electron-browser/terminalHost.zig` | 796 | Readiness, decoding, resize, presentation and native hit testing | Transfer remaining key and mouse forwarding to the focused or hit-tested owners |
+| `electron-browser/terminalWorkbench.zig` | 6766 | Concrete storage, service and context bindings, part wiring and feature adapters | Split configuration and context initialization, provider attachment, view preparation and feature callbacks |
 
-- `src/vs/workbench/electron-browser/terminalHost.zig`
-- `src/vs/workbench/electron-browser/terminalServices.zig`
-- `src/vs/workbench/electron-browser/desktop.main.zig`
-- `src/vs/workbench/electron-browser/desktopKeybindings.zig` (comment)
-- `src/tui/workbench.test.zig`
-- `src/tui/gitTestFixture.zig`
+The production import graph has no `src/tui/` exceptions. The earlier
+`terminalServices.zig` adapter and `browser/workbenchHost.zig` have been
+removed. The concrete desktop and terminal adapters still reference one
+another.
 
-### `terminalHost.zig`
+## Direct importers
 
-- `src/vs/workbench/electron-browser/terminalWorkbench.zig`
-- `src/vs/workbench/electron-browser/desktop.main.zig`
-- `src/tui/app.test.zig`
-- `src/tui/benchmark.zig`
-- `src/tui/test/goldenFrame.zig`
-- `src/tui/workbench.test.zig`
-- `src/tui_tests.zig`
-- `src/extension_host_tests.zig`
+These are explicit Zig imports. Paths here are relative to `src/`, with
+`desktop/` standing for `vs/workbench/electron-browser/`.
 
-### `terminalServices.zig`
+| Module | Production | Tests and benchmarks |
+| --- | --- | --- |
+| `desktop/terminalWorkbench.zig` | `desktop/terminalHost.zig`, `desktop/desktop.main.zig` | `tui/workbench.test.zig`, `tui/gitTestFixture.zig` |
+| `desktop/terminalHost.zig` | `desktop/terminalWorkbench.zig`, `desktop/desktop.main.zig` | `tui/app.test.zig`, `tui/benchmark.zig`, `tui/test/goldenFrame.zig`, `tui/workbench.test.zig`, `tui_tests.zig`, `extension_host_tests.zig` |
+| `desktop/desktop.main.zig` | `main.zig`, `vs/code/electron-main/app.zig`, `desktop/terminalWorkbench.zig` | `tui/app.test.zig`, `tui/benchmark.zig`, `tui/workbench.test.zig`, `vs/workbench/test/browser/workbenchTestServices.zig` |
+| `desktop/window.zig` | `vs/code/electron-main/app.zig`, `desktop/desktop.main.zig`, `desktop/terminalWorkbench.zig`, `vs/workbench/contrib/files/browser/pager.zig` | `tui/app.test.zig` |
 
-- `src/vs/workbench/electron-browser/terminalWorkbench.zig`
+The pager and application use the invocation data from `window.zig`.
+They do not construct a second NativeWindow. The two entries for the portable
+Workbench in `scripts/workbench-imports.txt` are the desktop composition
+entry and the generic workbench test fixture.
 
-### `desktop.main.zig`
+## Migration ledger
 
-- `src/vs/code/electron-main/app.zig`
-- `src/main.zig` (launcher)
-- `src/tui/app.test.zig`
+| Previous entry point | Current owner and lifetime | Verification |
+| --- | --- | --- |
+| Host startup callbacks | DesktopMain supplies window-scoped registries. Workbench.startup starts contributions and serializers before context bindings and parts. NativeWindow is created after startup returns. | Startup ordering, duplicate startup, disposal before startup, restore and reload tests |
+| Host notification and restore callbacks | Notifications factory in `browser/parts/notifications/notificationsCommands.zig` and one-shot Restoration in `browser/parts/editor/editorRestoration.zig` | Notification, session and workspace restoration tests |
+| Window-owned language registrations | `vs/editor/editor.all.zig` owns provider registrations, marker navigation and semantic tokens. Window adapters still bind editors and language clients. | Language feature and extension-host tests |
+| Explorer, Outline and panel mounting | ExplorerViewPaneContainer, OutlineView and PaneCompositePart register, show and detach bodies. View owners release them on disposal. | Sidebar visibility, panel switching and Refactor Preview reopen tests |
+| Git activation dependencies | `extensions/git/src/main.zig` resolves services during registration. The desktop supplies launch options and native adapters. | SCM and Git pager scenarios |
+| Dialog and global keys | Dialog capture precedes focused controls and the window keybinding listener. Other native key paths still call the resolver directly. | Modal interception, bubbling and shortcut tests |
+| Global tab drag forwarding | EditorDropTarget and PanelPart capture the window pointer. Release, loss of capture, blur and disposal end gestures. | Tab transfer, copy, double-click and panel reorder tests |
+| Native wait and input loop | NativeWindow observes shutdown and owns WaitWindow. TerminalHostLoop drives readiness and joins handlers before returning. | Dirty close, external editor, streamed pager and installed PTY cases |
 
-## Current production dependency exceptions
-
-`scripts/check-workbench.zig` lists no production `src/tui/` exceptions.
-
-`scripts/workbench-imports.txt` has this composition edge:
-
-- `src/vs/workbench/electron-browser/desktop.main.zig -> src/vs/workbench/browser/workbench.zig`
-
-The containing directories still hold the feature-state and routing
-responsibilities that the removal plan's remaining phases must split into
-their VS Code owners. The local task service's terminal host now lives in
-`src/vs/workbench/contrib/tasks/browser/taskTerminalHost.zig` (367 lines);
-the focus-hints overlay lifecycle lives in
-`src/vs/workbench/contrib/hints/browser/focusHintsController.zig` (152 lines);
-list type-navigation/tree-find state lives in the platform list owner
-`src/vs/platform/list/browser/listSearch.zig` (366 lines); the window theme
-service lifecycle is in `src/vs/workbench/services/themes/browser/workbenchThemeController.zig`
-(151 lines); the Problems view state is in
-`src/vs/workbench/contrib/markers/browser/markersWindowController.zig` (123 lines).
+Earlier extractions include task terminal hosting, focus hints, list search,
+theme lifecycle, Problems state and quick fixes, SCM panes, paste and drop,
+and presentation hooks. See the [ownership audit](workbench-contribution-ownership.md)
+for the distinction between registered contributions and service-owned features.
