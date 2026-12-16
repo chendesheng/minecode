@@ -17,8 +17,7 @@ const contextkey = @import("../../../../platform/contextkey/common/contextkey.zi
 const configuration = @import("../../../../platform/configuration/common/configuration.zig");
 const storage_mod = @import("../../../../platform/storage/common/storage.zig");
 const MarkersStatusBar = @import("markersStatusBar.zig").MarkersStatusBar;
-const RangeHighlightDecorations = @import("../../../browser/codeeditor.zig").RangeHighlightDecorations;
-const Editor = @import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
+const codeeditor = @import("../../../browser/codeeditor.zig");
 
 pub const Controller = struct {
     allocator: Allocator,
@@ -28,7 +27,6 @@ pub const Controller = struct {
     state: markers_view_state.State,
     quickfix: markers_quickfix.Controller,
     markers_status: ?*MarkersStatusBar = null,
-    range_highlights: ?*RangeHighlightDecorations = null,
     activity: @import("markers.contribution.zig").ActivityUpdater = .{},
     const composite = @import("../../../browser/parts/paneCompositePart.zig");
 
@@ -95,22 +93,6 @@ pub const Controller = struct {
             self.view = null;
         }
         if (self.mode_key) |key| key.dispose();
-        if (self.range_highlights) |highlights| {
-            highlights.destroy();
-            self.range_highlights = null;
-        }
-    }
-
-    pub fn clearHighlight(self: *Controller) void {
-        if (self.range_highlights) |highlights| highlights.removeHighlightRange();
-    }
-
-    /// Keeps the editor range highlight in sync with the Problems selection.
-    /// The highlight is shown only while Problems owns focus.
-    pub fn updateHighlight(self: *Controller, focused: bool, editor: ?*Editor, io: std.Io) void {
-        const highlights = self.range_highlights orelse return;
-        const view = if (self.view) |*value| value else return self.clearHighlight();
-        view.updateRangeHighlights(focused, editor, highlights, io);
     }
 
     // Panel title actions query the default mode before the first reveal.
@@ -129,6 +111,7 @@ pub const Controller = struct {
         configuration_api: configuration.IConfigurationService,
         storage: *storage_mod.StorageService,
         view_host: MarkersViewHost,
+        highlight_host: codeeditor.Host,
     ) !void {
         if (self.view != null) return;
         const keys = self.keys orelse return error.MissingContextKeyService;
@@ -146,7 +129,7 @@ pub const Controller = struct {
         const editors = try accessor.get(@import("../../../services/editor/common/editorService.zig").editor_service_id);
         try self.view.?.bindEditorService(editors.*);
         try self.quickfix.attach(accessor, &self.view.?);
-        self.view.?.range_highlights = self.range_highlights;
+        self.view.?.range_highlights = .init(self.allocator, highlight_host);
         try self.view.?.attach(marker_service, view_host);
         try self.view.?.attachList(lists);
         self.state.configuration = configuration_api;

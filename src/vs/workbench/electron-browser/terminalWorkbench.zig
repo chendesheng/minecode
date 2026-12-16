@@ -144,7 +144,6 @@ const views_mod = @import("../common/views.zig");
 const view_descriptor_service_mod = @import("../services/views/browser/viewDescriptorService.zig");
 const ViewDescriptorService = view_descriptor_service_mod.ViewDescriptorService;
 const range_highlight_mod = @import("../browser/codeeditor.zig");
-const RangeHighlightDecorations = range_highlight_mod.RangeHighlightDecorations;
 
 const search_view_mod = @import("../contrib/search/browser/searchViewTerminal.zig");
 const SearchView = search_view_mod.SearchView;
@@ -839,7 +838,6 @@ pub const TerminalWorkbench = struct {
                 }.run,
             },
         };
-        self.markers_controller.range_highlights = try RangeHighlightDecorations.create(allocator, @import("../browser/codeeditor.zig").Host.forEditorPart(self.part));
         self.part.attachWindow(&self.window_events);
         self.part.attachUiWindow(surface, editorCursorHost(self));
         try self.part.attachPresentation(surface, .{
@@ -1736,8 +1734,8 @@ pub const TerminalWorkbench = struct {
     fn initShellModels(self: *TerminalWorkbench, options: IWorkbenchOptions) !void {
         self.lists = .init(self.allocator);
         errdefer self.lists.deinit();
-        self.list_focus_subscription = try self.lists.on_did_change_focus.listenSignal(self, updatePartFocus);
-        self.list_selection_subscription = try self.lists.on_did_change_selection.listenSignal(self, onListSelectionChanged);
+        self.list_focus_subscription = try self.lists.on_did_change_focus.listenSignal(self, onListContextChanged);
+        self.list_selection_subscription = try self.lists.on_did_change_selection.listenSignal(self, onListContextChanged);
         try self.terminal_controller.attachList();
         self.list_search_controller = .{ .host = listSearchHost(self) };
         self.list_search_controller.attachWindow(self.ui_window);
@@ -2844,7 +2842,6 @@ pub const TerminalWorkbench = struct {
             self.setFocus(.sidebar);
             self.statusbar.main_part.clearFocus();
         }
-        self.markers_controller.clearHighlight();
     }
 
     pub fn toggleSidebar(self: *TerminalWorkbench) !void {
@@ -2853,16 +2850,12 @@ pub const TerminalWorkbench = struct {
         try self.setSidebarVisible(visible);
         self.setFocus(if (visible) .sidebar else .editor);
         self.statusbar.main_part.clearFocus();
-        if (!visible) {
-            self.markers_controller.clearHighlight();
-        }
         self.layoutAll();
     }
 
     pub fn focusSidebar(self: *TerminalWorkbench) void {
         if (!self.geometry().sidebarShown()) return;
         self.setFocus(.sidebar);
-        self.updateProblemsHighlight();
         if (self.breadcrumbs.activeControl()) |control| control.setFocused(false);
         self.statusbar.main_part.clearFocus();
         if (std.mem.eql(u8, self.activity_bar_part.active_id orelse "", "search")) {
@@ -2878,7 +2871,6 @@ pub const TerminalWorkbench = struct {
             container.focused_header = null;
         }
         if (self.scm.changes) |view| view.blurInput();
-        self.markers_controller.clearHighlight();
         if (self.breadcrumbs.activeControl()) |control| control.setFocused(false);
         self.statusbar.main_part.clearFocus();
         if (self.search_window.view) |view| view.blur();
@@ -2887,8 +2879,6 @@ pub const TerminalWorkbench = struct {
     pub fn focusStatusBar(self: *TerminalWorkbench) void {
         if (!self.geometry().statusBarVisible()) return;
         self.setFocus(.statusbar);
-        self.updateProblemsHighlight();
-        self.markers_controller.clearHighlight();
         if (self.breadcrumbs.activeControl()) |control| control.setFocused(false);
         if (self.statusbar.main_part.focusedHandle() == null) {
             self.statusbar_api.focus(true);
@@ -2902,14 +2892,14 @@ pub const TerminalWorkbench = struct {
     fn ensureProblemsView(self: *TerminalWorkbench) !void {
         const host: @import("../contrib/markers/browser/markersView.zig").Host = .{
             .context = self,
-            .selection_changed = problemsSelectionChanged,
             .workspace_root = problemsWorkspaceRoot,
             .focus_editor = problemsFocusEditor,
             .has_sibling = problemsHasSibling,
         };
         try self.instantiation.invokeFunction(markers_window_controller.Controller.ensureView, .{
-            &self.markers_controller, &self.window_events,    &self.marker_service, &self.lists,
-            self.workspace,           self.configuration_api, self.storage_service, host,
+            &self.markers_controller,                                   &self.window_events,    &self.marker_service, &self.lists,
+            self.workspace,                                             self.configuration_api, self.storage_service, host,
+            range_highlight_mod.Host.forEditorPart(self.part, self.io),
         });
     }
 
@@ -2976,7 +2966,6 @@ pub const TerminalWorkbench = struct {
             if (self.breadcrumbs.activeControl()) |control| control.setFocused(false);
             if (self.search_window.view) |view| view.blur();
         }
-        self.updateProblemsHighlight();
         self.layoutAll();
         return true;
     }
@@ -3016,13 +3005,6 @@ pub const TerminalWorkbench = struct {
         const bulk_active = std.mem.eql(u8, self.geometry().activePanelId(), BulkEditPane.ID);
         const bulk_has_input = if (self.bulk_edit_preview) |*preview| preview.hasInput() else false;
         _ = try self.panel_part.pane.setPaneCompositeVisible(BulkEditPane.ID, bulk_active or bulk_has_input);
-    }
-
-    /// Keeps the editor range highlight in sync with the Problems selection.
-    /// The highlight is only shown while Problems owns focus, matching the
-    /// upstream `updateRangeHighlights` rule.
-    pub fn updateProblemsHighlight(self: *TerminalWorkbench) void {
-        self.markers_controller.updateHighlight(self.problemsFocused(), if (self.activeTab()) |tab| tab.editor else null, self.io);
     }
 
     pub fn terminalFocused(self: *const TerminalWorkbench) bool {
@@ -4444,7 +4426,9 @@ pub const TerminalWorkbench = struct {
         if (self.ui_window.cancelPointer() or captured) self.requestFrame();
     }
 
-    fn onListSelectionChanged(self: *TerminalWorkbench) !void {
+    // List focus can change inside a part. Writing part focus back into
+    // the list here would undo its blur while dispatching the same event.
+    fn onListContextChanged(self: *TerminalWorkbench) !void {
         self.updateContextKeys();
     }
 
@@ -4556,7 +4540,6 @@ pub const TerminalWorkbench = struct {
             .panel => {
                 if (self.problemsVisible()) {
                     self.setFocus(.problems);
-                    self.updateProblemsHighlight();
                 } else if (std.mem.eql(u8, self.geometry().activePanelId(), OUTPUT_VIEW_ID) and self.geometry().panelShown()) {
                     self.setFocus(.output);
                 } else if (std.mem.eql(u8, self.geometry().activePanelId(), DEBUG_PANEL_ID) and self.geometry().panelShown()) {
@@ -4883,12 +4866,6 @@ fn problemsHasSibling(context: *anyopaque, path: []const u8, name: []const u8) b
         if (std.mem.eql(u8, child.name, name)) return true;
     }
     return false;
-}
-
-fn problemsSelectionChanged(context: *anyopaque) void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    self.updateProblemsHighlight();
-    self.updateContextKeys();
 }
 
 fn problemsFocusEditor(context: *anyopaque) void {

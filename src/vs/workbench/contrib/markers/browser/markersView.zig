@@ -73,7 +73,6 @@ const Fingerprint = struct {
 
 pub const Host = struct {
     context: *anyopaque,
-    selection_changed: *const fn (context: *anyopaque) void,
     workspace_root: *const fn (context: *anyopaque) ?[]const u8,
     focus_editor: *const fn (context: *anyopaque) void,
     has_sibling: ?*const fn (context: *anyopaque, path: []const u8, name: []const u8) bool = null,
@@ -130,7 +129,7 @@ pub const MarkersView = struct {
     filter_options: filter_mod.FilterOptions,
     filters: MarkersFilters,
     editor_service: ?IEditorService = null,
-    range_highlights: ?*@import("../../../browser/codeeditor.zig").RangeHighlightDecorations = null,
+    range_highlights: ?@import("../../../browser/codeeditor.zig").RangeHighlightDecorations = null,
     active_editor_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     current_active_resource: ?[]u8 = null,
     relative_file: ?[]u8 = null,
@@ -364,7 +363,9 @@ pub const MarkersView = struct {
 
     fn onActiveEditorChanged(input: ?*EditorInput, self: *MarkersView) !void {
         try self.setCurrentActiveEditor(input);
-        if (self.filters.get(.active_file)) try self.refreshFilterProjection();
+        if (self.filters.get(.active_file)) {
+            try self.refreshFilterProjection();
+        } else try updateRangeHighlights({}, self);
     }
 
     fn clearCurrentActiveEditor(self: *MarkersView) void {
@@ -436,14 +437,6 @@ pub const MarkersView = struct {
 
     /// Connect a mounted view after its owner has given it a stable address.
     pub fn attach(self: *MarkersView, service: ?*MarkerService, host: Host) !void {
-        if (self.host == null) {
-            _ = try self.on_did_change.listen(self, struct {
-                fn changed(_: void, view: *MarkersView) !void {
-                    const bindings = view.host orelse return;
-                    bindings.selection_changed(bindings.context);
-                }
-            }.changed);
-        }
         self.host = host;
         self.setService(service);
     }
@@ -456,6 +449,8 @@ pub const MarkersView = struct {
             self.list_focus = null;
         }
         const focus = if (self.list_focus) |*value| value else unreachable;
+        _ = try focus.on_did_change.listen(self, updateRangeHighlights);
+        _ = try focus.on_did_change_selection.listen(self, updateRangeHighlights);
         try service.register(.{
             .context = self,
             .focus = focus,
@@ -541,6 +536,7 @@ pub const MarkersView = struct {
         self.unlisten();
         if (self.list_focus) |*focus| focus.deinit();
         self.list_focus = null;
+        if (self.range_highlights) |*highlights| highlights.deinit();
         self.filters.deinit();
         self.on_did_change.deinit();
         if (self.table) |table| table.deinit();
@@ -749,17 +745,17 @@ pub const MarkersView = struct {
         return self.activeMarkerAt(self.selection);
     }
 
-    /// Port of updateRangeHighlights and highlightCurrentSelectedMarkerRange.
-    /// The terminal passes actual focus and the active code editor; URI
-    /// identity is resolved at the filesystem boundary before highlighting.
-    pub fn updateRangeHighlights(self: *const MarkersView, focused: bool, active_editor: ?*@import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor, highlights: *@import("../../../browser/codeeditor.zig").RangeHighlightDecorations, io: std.Io) void {
+    /// Port of updateRangeHighlights. ListFocus reports the active widget
+    /// and selection transitions that the browser reads through the DOM.
+    fn updateRangeHighlights(_: void, self: *MarkersView) !void {
+        const highlights = if (self.range_highlights) |*value| value else return;
         highlights.removeHighlightRange();
-        if (!focused) return;
+        const list = self.list_focus orelse return;
+        if (!list.focused) return;
         const marker = self.selectedMarker() orelse return;
-        if (!std.mem.eql(u8, marker.resource.scheme, "file")) return;
-        const editor = active_editor orelse return;
-        if (!@import("../../../services/textfile/common/textFileService.zig").samePath(self.allocator, io, editor.path, marker.resource.path)) return;
-        highlights.highlightRange(editor.path, editor.model.validateRange(markerRange(marker)));
+        if (std.mem.eql(u8, marker.resource.scheme, "file")) {
+            highlights.highlightRange(marker.resource.path, markerRange(marker));
+        }
     }
 
     pub fn selectedResource(self: *const MarkersView) ?*ResourceMarkers {
@@ -969,7 +965,7 @@ pub const MarkersView = struct {
             .pinned = pinned,
             .reveal_if_visible = true,
         });
-        if (self.range_highlights) |highlights| {
+        if (self.range_highlights) |*highlights| {
             if (preserve_focus) highlights.highlightRange(path, selection) else highlights.removeHighlightRange();
         }
     }

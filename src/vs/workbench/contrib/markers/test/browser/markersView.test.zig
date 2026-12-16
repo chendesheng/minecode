@@ -200,7 +200,6 @@ const TestHost = struct {
     opened_line: ?usize = null,
     previews: usize = 0,
     opens: usize = 0,
-    changes: usize = 0,
     focused: usize = 0,
 
     fn deinit(self: *TestHost) void {
@@ -246,10 +245,6 @@ const TestHost = struct {
         self.opened_line = (options.selection_model orelse return error.MissingSelection).startLineNumber;
         if (options.preserve_focus) self.previews += 1 else self.opens += 1;
     }
-    fn changed(context: *anyopaque) void {
-        const self: *TestHost = @ptrCast(@alignCast(context));
-        self.changes += 1;
-    }
     fn root(_: *anyopaque) ?[]const u8 {
         return "/repo";
     }
@@ -278,7 +273,6 @@ test "problemsView: empty state and list rendering" {
     try view.bindEditorService(host.interface());
     try view.attach(&service, .{
         .context = &host,
-        .selection_changed = TestHost.changed,
         .workspace_root = TestHost.root,
         .focus_editor = TestHost.focus,
     });
@@ -350,7 +344,6 @@ test "problemsView: selection previews, enter opens and escape focuses editor" {
     try view.bindEditorService(host.interface());
     try view.attach(&service, .{
         .context = &host,
-        .selection_changed = TestHost.changed,
         .workspace_root = TestHost.root,
         .focus_editor = TestHost.focus,
     });
@@ -394,7 +387,6 @@ test "embedded Problems list clicks the displayed marker without a standalone he
     try view.bindEditorService(host.interface());
     try view.attach(&service, .{
         .context = &host,
-        .selection_changed = TestHost.changed,
         .workspace_root = TestHost.root,
         .focus_editor = TestHost.focus,
     });
@@ -433,7 +425,6 @@ test "problemsView: DOM body structure, focused header and pointer shape" {
     try view.bindEditorService(host.interface());
     try view.attach(&service, .{
         .context = &host,
-        .selection_changed = TestHost.changed,
         .workspace_root = TestHost.root,
         .focus_editor = TestHost.focus,
     });
@@ -488,7 +479,6 @@ test "problemsView: row host reuses templates and resolves nested DOM targets" {
     try view.bindEditorService(host.interface());
     try view.attach(&service, .{
         .context = &host,
-        .selection_changed = TestHost.changed,
         .workspace_root = TestHost.root,
         .focus_editor = TestHost.focus,
     });
@@ -586,7 +576,6 @@ test "problemsView: host detach and remount rebuilds the retained row host" {
     try view.bindEditorService(host.interface());
     try view.attach(&service, .{
         .context = &host,
-        .selection_changed = TestHost.changed,
         .workspace_root = TestHost.root,
         .focus_editor = TestHost.focus,
     });
@@ -681,7 +670,6 @@ test "markersView: independent focus follows selection navigation" {
     try view.bindEditorService(host.interface());
     try view.attach(&markers_service, .{
         .context = &host,
-        .selection_changed = TestHost.changed,
         .workspace_root = TestHost.root,
         .focus_editor = TestHost.focus,
     });

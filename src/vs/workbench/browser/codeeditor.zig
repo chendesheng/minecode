@@ -14,12 +14,13 @@ const Range = @import("../../editor/common/core/range.zig").Range;
 
 pub const Host = struct {
     context: *anyopaque,
+    file_io: ?std.Io = null,
     active_resource: *const fn (context: *anyopaque) ?[]const u8,
     set_range_highlight: *const fn (context: *anyopaque, range: ?Range) void,
 
     /// Terminal editor part adapter. Decorations are written directly into
     /// each editor model, not into the terminal renderer.
-    pub fn forEditorPart(part: anytype) Host {
+    pub fn forEditorPart(part: anytype, io: std.Io) Host {
         const Part = @TypeOf(part.*);
         const Adapter = struct {
             const decorations = @import("../../editor/browser/widget/codeEditor/terminalModelDecorations.zig");
@@ -37,7 +38,7 @@ pub const Host = struct {
                 if (range) |value| {
                     const pane = editor_part.activeView() orelse return;
                     const tab = pane.activeTab() orelse return;
-                    const values = [_]editorBrowser.Decoration{.{ .range = value, .kind = .marker_selection_highlight }};
+                    const values = [_]editorBrowser.Decoration{.{ .range = tab.editor.model.validateRange(value), .kind = .marker_selection_highlight }};
                     decorations.replaceModelDecorationsFor(tab.editor.model, decorations.DecorationOwner.marker_selection, &values) catch {};
                     return;
                 }
@@ -46,7 +47,7 @@ pub const Host = struct {
                 }
             }
         };
-        return .{ .context = part, .active_resource = Adapter.activeResource, .set_range_highlight = Adapter.setRange };
+        return .{ .context = part, .file_io = io, .active_resource = Adapter.activeResource, .set_range_highlight = Adapter.setRange };
     }
 };
 
@@ -64,18 +65,6 @@ pub const RangeHighlightDecorations = struct {
         };
     }
 
-    pub fn create(allocator: Allocator, host: Host) !*RangeHighlightDecorations {
-        const self = try allocator.create(RangeHighlightDecorations);
-        self.* = init(allocator, host);
-        return self;
-    }
-
-    pub fn destroy(self: *RangeHighlightDecorations) void {
-        const allocator = self.allocator;
-        self.deinit();
-        allocator.destroy(self);
-    }
-
     pub fn deinit(self: *RangeHighlightDecorations) void {
         self.removeHighlightRange();
         self.on_highlight_removed.deinit();
@@ -87,7 +76,10 @@ pub const RangeHighlightDecorations = struct {
     /// highlight is retained.
     pub fn highlightRange(self: *RangeHighlightDecorations, resource: []const u8, range: Range) void {
         const active = self.host.active_resource(self.host.context) orelse return;
-        if (!std.mem.eql(u8, active, resource)) return;
+        if (!std.mem.eql(u8, active, resource)) {
+            const io = self.host.file_io orelse return;
+            if (!@import("../services/textfile/common/textFileService.zig").samePath(self.allocator, io, active, resource)) return;
+        }
         self.removeHighlightRange();
         self.host.set_range_highlight(self.host.context, range);
         self.highlighted = true;
