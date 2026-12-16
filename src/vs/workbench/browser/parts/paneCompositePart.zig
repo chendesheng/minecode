@@ -114,13 +114,6 @@ pub const OpenEvent = struct {
     focus: bool,
 };
 
-/// A composite-bar badge. Upstream badges come from the activity service; the
-/// workbench passes a container's current description to the bar view.
-pub const Badge = struct {
-    id: []const u8,
-    text: []const u8,
-};
-
 /// Port of `IPaneCompositePart`. The generic parameter of the browser class is
 /// dropped: a composite is a registered container, painted by the TUI.
 pub const PaneCompositePart = struct {

@@ -57,3 +57,43 @@ test "PaneCompositePart: visible ids follow descriptor order" {
     try std.testing.expectEqualStrings("explorer", descriptors[0].id);
     try std.testing.expectEqualStrings("search", descriptors[1].id);
 }
+
+test "SidebarPart: horizontal activity badges beyond eight react to changes" {
+    const ui = @import("ui");
+    const ActivityService = @import("../../../../services/activity/browser/activityService.zig").ActivityService;
+    const allocator = std.testing.allocator;
+    var surface = try ui.Window.init(allocator, .{ .cols = 36, .rows = 3 });
+    defer surface.deinit();
+    const doc = surface.document();
+    doc.setRoot(try doc.createElement(.div));
+    var service = ActivityService.init(allocator);
+    defer service.deinit();
+    var part = SidebarPart.init(allocator, std.testing.io);
+    defer part.deinit();
+    try part.base.create(doc.root.?);
+    part.visible = true;
+    _ = try part.pane.setCompositeBar(true, .top);
+    try part.bindActivities(&service);
+    const ids = [_][]const u8{ "a", "b", "c", "d", "e", "f", "g", "h", "i" };
+    for (ids, 0..) |id, order| {
+        try part.pane.addPaneComposite(.{ .id = id, .name = id, .order = order });
+        try service.showViewContainerActivity(id, .{ .id = "count", .badge = .{ .description = if (order == 8) "9" else "1" } });
+    }
+    const rect = ui.Rect.fromFloats(0, 0, 36, 3);
+    try sidebar_mod.render(&part, rect, null);
+    try surface.paintFrame();
+    const first = try surface.grid().rowText(allocator, 0);
+    defer allocator.free(first);
+    try std.testing.expect(std.mem.indexOfScalar(u8, first, '9') != null);
+    try std.testing.expect(part.bar_signature != null);
+    try service.showViewContainerActivity("unrelated", .{ .id = "other", .badge = .{ .description = "7" } });
+    try std.testing.expect(part.bar_signature != null);
+    try service.setViewContainerActivity("i", .{ .id = "count", .badge = .{ .description = "4" } });
+    try std.testing.expect(part.bar_signature == null);
+    try sidebar_mod.render(&part, rect, null);
+    try surface.paintFrame();
+    const second = try surface.grid().rowText(allocator, 0);
+    defer allocator.free(second);
+    try std.testing.expect(std.mem.indexOfScalar(u8, second, '4') != null);
+    try std.testing.expect(std.mem.indexOfScalar(u8, second, '9') == null);
+}

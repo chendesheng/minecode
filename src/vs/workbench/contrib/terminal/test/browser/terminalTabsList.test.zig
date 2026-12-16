@@ -305,7 +305,7 @@ test "narrow toolbar reserves terminal actions before panel tab text" {
 
     for ([_]usize{ 64, 35, 27, 64 }) |width| {
         const rect: ui.Rect = ui.Rect.fromFloats(2, 0, @floatFromInt(width), 8);
-        try panel.renderTitle(&part, rect, true, null, null, view.toolbarWidth(rect, service));
+        try panel.renderTitle(&part, rect, true, null, view.toolbarWidth(rect, service));
         const left = panel.titleContentEnd(&part, rect);
         const right = panel.titleActionsStart(&part, rect);
         try view.render(part.pane.activeContainer().?, service, rect, left, right, null);

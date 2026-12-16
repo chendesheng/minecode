@@ -28,6 +28,7 @@
 // owns the draggable terminal sash.
 
 const std = @import("std");
+const ActivityService = @import("../../../services/activity/browser/activityService.zig").ActivityService;
 const Allocator = std.mem.Allocator;
 const ListSearchController = @import("../../../../platform/list/browser/listSearch.zig").Controller;
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
@@ -315,7 +316,18 @@ pub const SidebarPart = struct {
         self.pane.deinit();
     }
 
-    pub fn attachPresentation(self: *SidebarPart, window: *ui.Window, services: anytype) !void {
+    pub fn bindActivities(self: *SidebarPart, service: *ActivityService) !void {
+        try self.pane.bar.bindActivities(.{ .service = service, .context = self, .changed = onActivityChanged });
+    }
+
+    fn onActivityChanged(context: *anyopaque) void {
+        const self: *SidebarPart = @ptrCast(@alignCast(context));
+        self.bar_signature = null;
+        if (self.base.ui_window) |window| window.requestPresentation();
+    }
+
+    pub fn attachPresentation(self: *SidebarPart, window: *ui.Window, activity_service: *ActivityService, services: anytype) !void {
+        try self.bindActivities(activity_service);
         self.list_search = services.list_search;
         try self.base.bindPresentation(window, self, services, 30, beforePaint);
     }
@@ -328,10 +340,7 @@ pub const SidebarPart = struct {
         const shown = geom.sidebarShown();
         if (shown) {
             const rect = geom.sidebarRect();
-            var badge_texts: [8][24]u8 = undefined;
-            var badges: [8]pane.Badge = undefined;
-            const activities = if (self.activity_bar) |bar| bar.activities.items else &.{};
-            try render(self, rect, palette, collectBadges(activities, services.activity_service, &badge_texts, &badges));
+            try render(self, rect, palette);
             const options = self.compositeLayout(geom, palette);
             if (self.base.parent) |parent| if (self.base.bounds) |bounds| {
                 try services.list_search.renderTitleOverlay(
@@ -838,7 +847,6 @@ pub fn renderCompositeBar(
     part: *SidebarPart,
     rect: ui.Rect,
     palette: ?*const theme_colors_mod.ThemeColors,
-    badges: []const pane.Badge,
 ) !void {
     const x = rect.x.snap();
     const y = rect.y.snap();
@@ -863,10 +871,6 @@ pub fn renderCompositeBar(
                 hasher.update(&[_]u8{0});
             }
         }
-    }
-    for (badges) |badge| {
-        hashText(&hasher, badge.id);
-        hashText(&hasher, badge.text);
     }
     const signature = hasher.final();
     if (part.bar_signature == signature) {
@@ -930,7 +934,8 @@ pub fn renderCompositeBar(
         else
             "?";
         _ = try button.appendText(glyph);
-        if (badgeText(badges, item.id)) |text| {
+        const text = item.badge();
+        if (text.len != 0) {
             const badge_node = try doc.createElement(.span);
             try badge_node.setStyle(.{ .color = colors.badge_foreground });
             _ = try badge_node.appendText(activity_bar_mod.badgeText(text, palette));
@@ -950,7 +955,6 @@ pub fn render(
     part: *SidebarPart,
     rect: ui.Rect,
     palette: ?*const theme_colors_mod.ThemeColors,
-    badges: []const pane.Badge,
 ) !void {
     if (!part.visible) return;
     if (rect.w.snap() == 0 or rect.h.snap() == 0) return;
@@ -970,30 +974,9 @@ pub fn render(
             part.bar_nodes.clearRetainingCapacity();
         }
     }
-    if (chrome.header) |header| try renderCompositeBar(part, header, palette, badges);
+    if (chrome.header) |header| try renderCompositeBar(part, header, palette);
     if (part.pane.has_title) try renderTitle(part, chrome.title, palette);
-    if (chrome.footer) |footer| try renderCompositeBar(part, footer, palette, badges);
-}
-
-/// Badges for the side bar composite bar (activity bar top/bottom), built
-/// from the same activity service the rail uses.
-pub fn collectBadges(
-    activities: []const activity_bar_mod.Activity,
-    activity_service: *const @import("../../../services/activity/browser/activityService.zig").ActivityService,
-    texts: *[8][24]u8,
-    badges: *[8]pane.Badge,
-) []const pane.Badge {
-    var count: usize = 0;
-    for (activities) |activity| {
-        if (count >= badges.len) break;
-        const description = activity_service.getContainerBadgeDescription(activity.id) orelse continue;
-        if (description.len == 0) continue;
-        const len = @min(description.len, texts[count].len);
-        @memcpy(texts[count][0..len], description[0..len]);
-        badges[count] = .{ .id = activity.id, .text = texts[count][0..len] };
-        count += 1;
-    }
-    return badges[0..count];
+    if (chrome.footer) |footer| try renderCompositeBar(part, footer, palette);
 }
 
 pub fn placeholderTitle(active_id: []const u8) []const u8 {
@@ -1032,14 +1015,6 @@ pub fn renderDecorations(
     if (drop_activity) |drop_rect| {
         try side.decorate(drop_rect, @import("../views/viewPaneContainer.zig").ViewPaneContainer.dropDecoration(palette));
     }
-}
-
-fn badgeText(badges: []const pane.Badge, id: []const u8) ?[]const u8 {
-    for (badges) |badge| {
-        if (!std.mem.eql(u8, badge.id, id)) continue;
-        if (badge.text.len > 0) return badge.text;
-    }
-    return null;
 }
 
 /// Drag-and-drop and tests query the same DOM target as the listeners.
@@ -1198,8 +1173,11 @@ test "sidebarPart: composite bar header and footer layout" {
     defer window.deinit();
     const doc = window.document();
     doc.setRoot(try doc.createElement(.div));
+    var activities = ActivityService.init(allocator);
+    defer activities.deinit();
     var part = SidebarPart.init(allocator, std.testing.io);
     defer part.deinit();
+    try part.bindActivities(&activities);
     try part.base.create(doc.root.?);
     try part.pane.addPaneComposite(.{ .id = "explorer", .name = "Explorer", .order = 0, .icon = .{ .theme_icon = .{ .id = "files" }, .fallback = "E" } });
     try part.pane.addPaneComposite(.{ .id = "search", .name = "Search", .order = 1, .icon = .{ .theme_icon = .{ .id = "search" }, .fallback = "F" } });
@@ -1214,7 +1192,7 @@ test "sidebarPart: composite bar header and footer layout" {
     try std.testing.expectEqual(@as(usize, 2), chrome.content.y.snap());
     try std.testing.expect(chrome.footer == null);
 
-    try renderCompositeBar(&part, chrome.header.?, null, &.{});
+    try renderCompositeBar(&part, chrome.header.?, null);
     try window.paintFrame();
     try renderTitle(&part, chrome.title, null);
     try window.paintFrame();
@@ -1231,7 +1209,8 @@ test "sidebarPart: composite bar header and footer layout" {
     try std.testing.expect(hitTest(&part, 1, 1) == null);
 
     // A container badge takes a cell inside the item, like the activity rail.
-    try renderCompositeBar(&part, chrome.header.?, null, &.{.{ .id = "search", .text = "3" }});
+    try activities.showViewContainerActivity("search", .{ .id = "results", .badge = .{ .description = "3" } });
+    try renderCompositeBar(&part, chrome.header.?, null);
     try window.paintFrame();
     const badge_row = try window.grid().rowText(allocator, 0);
     defer allocator.free(badge_row);
@@ -1247,7 +1226,8 @@ test "sidebarPart: composite bar header and footer layout" {
     try std.testing.expectEqual(@as(usize, 2), ui.cell.snap(bottom.footer.?.y));
     try std.testing.expectEqual(@as(usize, 1), bottom.content.h.snap());
     _ = try part.pane.openPaneComposite("explorer", true);
-    try renderCompositeBar(&part, bottom.footer.?, null, &.{});
+    activities.removeActivity("search", "results");
+    try renderCompositeBar(&part, bottom.footer.?, null);
     try window.paintFrame();
     try std.testing.expectEqual(ui.cell.packColor(sidebarColors(null).bar_foreground), window.grid().fg[window.grid().index(1, 2)]);
     try std.testing.expectEqual(ui.cell.packColor(sidebarColors(null).bar_inactive_foreground), window.grid().fg[window.grid().index(4, 2)]);

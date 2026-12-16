@@ -435,7 +435,18 @@ pub const PanelPart = struct {
         try self.on_did_change.fire({});
     }
 
-    pub fn attachPresentation(self: *PanelPart, window: *ui.Window, services: anytype) !void {
+    fn bindActivities(self: *PanelPart, service: *ActivityService) !void {
+        try self.pane.bar.bindActivities(.{ .service = service, .context = self, .changed = onActivityChanged });
+    }
+
+    fn onActivityChanged(context: *anyopaque) void {
+        const self: *PanelPart = @ptrCast(@alignCast(context));
+        self.title_signature = null;
+        if (self.base.ui_window) |window| window.requestPresentation();
+    }
+
+    pub fn attachPresentation(self: *PanelPart, window: *ui.Window, activity_service: *ActivityService, services: anytype) !void {
+        try self.bindActivities(activity_service);
         try self.base.bindPresentation(window, self, services, 50, beforePaint);
         self.layout_service = services.layout_service;
         self.menu_service = services.menu_service;
@@ -449,7 +460,7 @@ pub const PanelPart = struct {
         if (shown) {
             const rect = geom.panelRect();
             const toolbar_width = self.pane.activeToolbarWidth(rect);
-            try renderTitle(self, rect, self.focused_composite != null or self.focused, palette, services.activities, toolbar_width);
+            try renderTitle(self, rect, self.focused_composite != null or self.focused, palette, toolbar_width);
             try manager.layoutSashes(toolbar_width);
             const options = pane.CompositeLayout{
                 .content = contentRect(rect),
@@ -955,11 +966,6 @@ fn upperAscii(buf: []u8, text: []const u8) []const u8 {
     return buf[0..len];
 }
 
-fn badgeFor(activities: ?*const ActivityService, id: []const u8) []const u8 {
-    const service = activities orelse return "";
-    return service.getContainerBadgeDescription(id) orelse "";
-}
-
 /// Paints the panel outline and sash highlight decorations in panel coordinates.
 pub fn renderDecorations(
     part: *PanelPart,
@@ -997,7 +1003,6 @@ pub fn renderTitle(
     rect: ui.Rect,
     focused: bool,
     palette: ?*const theme_colors_mod.ThemeColors,
-    activities: ?*const ActivityService,
     active_toolbar_width: usize,
 ) !void {
     const x = rect.x.snap();
@@ -1034,8 +1039,6 @@ pub fn renderTitle(
         hasher.update(item.id);
         hasher.update(&[_]u8{0});
         hasher.update(&[_]u8{@intFromBool(item.visible)});
-        hasher.update(badgeFor(activities, item.id));
-        hasher.update(&[_]u8{0});
         if (part.pane.getPaneComposite(item.id)) |descriptor| {
             if (!part.show_labels) {
                 if (descriptor.icon) |icon| {
@@ -1126,7 +1129,7 @@ pub fn renderTitle(
     for (part.pane.bar.items.items) |item| {
         if (!item.visible) continue;
         const descriptor = part.pane.getPaneComposite(item.id) orelse continue;
-        const badge = badgeFor(activities, item.id);
+        const badge = item.badge();
         const active = part.pane.active_id != null and std.mem.eql(u8, part.pane.active_id.?, item.id);
         const hovered = part.hovered_id != null and std.mem.eql(u8, part.hovered_id.?, item.id);
         const drag_target = part.drag_target != null and std.mem.eql(u8, part.drag_target.?.id, item.id);
@@ -1345,18 +1348,19 @@ test "panelPart: title order, badges and hit testing" {
     defer window.deinit();
     const doc = window.document();
     doc.setRoot(try doc.createElement(.div));
+    var activities = ActivityService.init(allocator);
+    defer activities.deinit();
     var part = PanelPart.init(allocator);
     defer part.deinit();
+    try part.bindActivities(&activities);
     try part.base.create(doc.root.?);
     try addFourPanelTabs(&part);
     part.visible = true;
     _ = try part.pane.openPaneComposite("workbench.panel.markers", true);
 
     const rect = ui.Rect.fromFloats(0, 0, 100, 2);
-    var activities = ActivityService.init(allocator);
-    defer activities.deinit();
     try activities.showViewContainerActivity("workbench.panel.markers", .{ .id = "markers", .badge = .{ .description = "✖ 8 ⚠ 0" } });
-    try renderTitle(&part, rect, true, null, &activities, 0);
+    try renderTitle(&part, rect, true, null, 0);
     try window.paintFrame();
 
     const row = try window.grid().rowText(allocator, 0);
@@ -1383,7 +1387,7 @@ test "panelPart: title order, badges and hit testing" {
     try std.testing.expect(hitTest(&part, rect, problems_col, 1) == null);
 
     _ = try part.openPaneComposite("terminal");
-    try renderTitle(&part, rect, false, null, &activities, 0);
+    try renderTitle(&part, rect, false, null, 0);
     try window.paintFrame();
     try std.testing.expectEqual(ui.cell.packColor(.{ .r = 150, .g = 150, .b = 150 }), window.grid().fg[problems_col]);
     try std.testing.expectEqual(ui.cell.packColor(.{ .r = 255, .g = 255, .b = 255 }), window.grid().fg[terminal_col]);
@@ -1405,7 +1409,7 @@ test "panelPart: active tab paints the panelTitle.activeBorder top stroke" {
     _ = try part.pane.openPaneComposite("workbench.panel.output", true);
 
     const rect = ui.Rect.fromFloats(0, 0, 100, 2);
-    try renderTitle(&part, rect, true, null, null, 0);
+    try renderTitle(&part, rect, true, null, 0);
     try window.paintFrame();
 
     const output_bounds = part.title_nodes.items[1].node.boundingRect();
@@ -1459,7 +1463,7 @@ test "panelPart: title focus navigation activates only on keyboard activation" {
     };
 
     const rect = ui.Rect.fromFloats(0, 0, 100, 2);
-    try renderTitle(&part, rect, true, null, null, 0);
+    try renderTitle(&part, rect, true, null, 0);
     try window.paintFrame();
     const markers_tab = part.title_nodes.items[0].node;
     const output_tab = part.title_nodes.items[1].node;
@@ -1487,7 +1491,7 @@ test "panelPart: drag targets follow the upstream 40/50 percent rule" {
     part.visible = true;
     _ = try part.pane.openPaneComposite("workbench.panel.markers", true);
     const rect = ui.Rect.fromFloats(0, 0, 100, 2);
-    try renderTitle(&part, rect, true, null, null, 0);
+    try renderTitle(&part, rect, true, null, 0);
     try window.paintFrame();
 
     const output = part.title_nodes.items[1];
@@ -1537,7 +1541,7 @@ test "panelPart: a tab drag reorders, paints feedback and persists the order" {
     _ = try part.pane.openPaneComposite("workbench.panel.markers", true);
     const rect = ui.Rect.fromFloats(0, 0, 100, 2);
     part.base.bounds = rect;
-    try renderTitle(&part, rect, true, null, null, 0);
+    try renderTitle(&part, rect, true, null, 0);
     try window.paintFrame();
 
     const terminal_bounds = part.title_nodes.items[3].node.boundingRect();
@@ -1560,14 +1564,14 @@ test "panelPart: a tab drag reorders, paints feedback and persists the order" {
     try std.testing.expectEqualStrings("terminal", part.drag_target.?.id);
     try std.testing.expect(part.drag_target.?.before);
     // Re-rendering paints the insertion line on the target tab.
-    try renderTitle(&part, rect, true, null, null, 0);
+    try renderTitle(&part, rect, true, null, 0);
     try window.paintFrame();
     try std.testing.expect(window.grid().borderSetAt(terminal_bounds.x.snap(), 0).strokeAt(ui.cell_border.Segment.left) != null);
 
     // The after-target uses the tab's right edge.
     part.drag_target = .{ .id = "terminal", .before = false };
     part.title_signature = null;
-    try renderTitle(&part, rect, true, null, null, 0);
+    try renderTitle(&part, rect, true, null, 0);
     try window.paintFrame();
     try std.testing.expect(window.grid().borderSetAt(terminal_bounds.right().snap() -| 1, 0).strokeAt(ui.cell_border.Segment.right) != null);
     part.drag_target = .{ .id = "terminal", .before = true };

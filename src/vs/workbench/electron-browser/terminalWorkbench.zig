@@ -1827,24 +1827,24 @@ pub const TerminalWorkbench = struct {
         self.titlebar_part.manage = &self.manage_action;
         self.titlebar_part.attachWindow(self.ui_window);
         errdefer self.titlebar_part.deinit();
+        self.activity_service = ActivityService.init(self.allocator);
+        errdefer self.activity_service.deinit();
         self.activity_bar_part = ActivityBarPart.init(self.allocator);
         errdefer self.activity_bar_part.deinit();
         self.sidebar_part = SidebarPart.init(self.allocator, self.async_io);
         errdefer self.sidebar_part.deinit();
-        try self.sidebar_part.attachPresentation(self.ui_window, .{
+        try self.sidebar_part.attachPresentation(self.ui_window, &self.activity_service, .{
             .layout_service = self.layout,
             .palette = &self.theme_controller.theme_palette,
-            .activity_service = &self.activity_service,
             .list_search = &self.list_search_controller,
         });
         self.sidebar_part.attachActivityBar(&self.activity_bar_part);
         self.panel_part = PanelPart.init(self.allocator);
         errdefer self.panel_part.deinit();
-        try self.panel_part.attachPresentation(self.ui_window, .{
+        try self.panel_part.attachPresentation(self.ui_window, &self.activity_service, .{
             .menu_service = &self.menu_service,
             .layout_service = self.layout,
             .palette = &self.theme_controller.theme_palette,
-            .activities = &self.activity_service,
         });
         self.sidebar_part.base.resize_primary = SidebarPart.resizeWidth;
         const layout_service = self.layout.interface();
@@ -1890,8 +1890,6 @@ pub const TerminalWorkbench = struct {
         self.language_status = .init(self.allocator);
         errdefer self.language_status.deinit();
         try self.statusbar.main_part.base.register(layout_service);
-        self.activity_service = ActivityService.init(self.allocator);
-        errdefer self.activity_service.deinit();
         _ = try self.scm.ensureService();
         errdefer self.scm.deinit();
         _ = try self.scm.ensureQuickDiffServices(&self.window_events, self.text_model_api, self.storage_service);
