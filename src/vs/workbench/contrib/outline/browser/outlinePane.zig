@@ -76,7 +76,7 @@ pub const OutlinePane = struct {
     pub const ID = @import("outline.zig").outline_id;
     allocator: Allocator,
     host: Host,
-    outline_service: *OutlineService,
+    outline_service: outline_mod.IOutlineService,
     view_state: OutlineViewState,
     outline: ?*IOutline = null,
     outline_listener: ?usize = null,
@@ -112,7 +112,7 @@ pub const OutlinePane = struct {
     pub fn init(
         allocator: Allocator,
         host: Host,
-        outline_service: *OutlineService,
+        outline_service: outline_mod.IOutlineService,
     ) !*OutlinePane {
         const self = try allocator.create(OutlinePane);
         errdefer allocator.destroy(self);
@@ -1310,7 +1310,7 @@ test "OutlinePane: detach on control disposal even without an active editor even
         .context = @ptrCast(&service),
         .request_render = fakeRequestRender,
         .focus_editor = fakeFocusEditor,
-    }, &service);
+    }, service.interface());
     defer pane.deinit();
 
     {
@@ -1374,7 +1374,7 @@ test "OutlinePane: tree rows, collapsing, filtering and sorting" {
         .context = @ptrCast(&service),
         .request_render = fakeRequestRender,
         .focus_editor = fakeFocusEditor,
-    }, &service);
+    }, service.interface());
     defer pane.deinit();
 
     var fake_outline = IOutline{
@@ -1486,7 +1486,7 @@ pub const OutlineView = struct {
     allocator: Allocator,
     view: ?*OutlinePane = null,
     host: Host,
-    outlines: *OutlineService,
+    outlines: outline_mod.IOutlineService,
     editors: *const editor_service.IEditorService,
     lists: *list_service.ListService,
     palette: *const ?*theme_colors_mod.ThemeColors,

@@ -24,8 +24,7 @@ const workspace_mod = @import("../../../../platform/workspace/common/workspace.z
 const WorkbenchState = workspace_mod.WorkbenchState;
 const WorkspaceContextService = @import("../../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService;
 const outline_mod = @import("../../../services/outline/browser/outline.zig");
-const outline_service_mod = @import("../../../services/outline/browser/outlineService.zig");
-const OutlineService = outline_service_mod.OutlineService;
+const IOutlineService = outline_mod.IOutlineService;
 const OutlineEditor = outline_mod.OutlineEditor;
 const OutlineTarget = outline_mod.OutlineTarget;
 const OutlineChangeEvent = outline_mod.OutlineChangeEvent;
@@ -82,7 +81,7 @@ pub const BreadcrumbsModel = struct {
     resource: []const u8,
     workspace: *WorkspaceContextService,
     settings: Settings,
-    outline_service: ?*OutlineService,
+    outline_service: ?IOutlineService,
     editor: ?OutlineEditor,
     file_info: FileInfo,
     elements: std.array_list.Managed(Element),
@@ -96,7 +95,7 @@ pub const BreadcrumbsModel = struct {
         resource: []const u8,
         workspace: *WorkspaceContextService,
         settings: Settings,
-        outline_service: ?*OutlineService,
+        outline_service: ?IOutlineService,
         editor: ?OutlineEditor,
     ) !*BreadcrumbsModel {
         const self = try allocator.create(BreadcrumbsModel);

@@ -764,7 +764,7 @@ pub const TerminalWorkbench = struct {
         }
         self.outline_pane = .{
             .allocator = self.allocator,
-            .outlines = &self.outline_service,
+            .outlines = self.outline_service.interface(),
             .editors = &self.editor_api,
             .lists = &self.lists,
             .palette = &self.theme_controller.theme_palette,
@@ -920,7 +920,7 @@ pub const TerminalWorkbench = struct {
         self.context_view_service = .{ .host = self, .active_container = quickActiveContainer };
         self.context_view_api = self.context_view_service.interface();
         errdefer self.context_view_service.deinit();
-        try self.breadcrumbs.init(allocator, self.io, self.part, self.workspace, &self.outline_service, .{
+        try self.breadcrumbs.init(allocator, self.io, self.part, self.workspace, self.outline_service.interface(), .{
             .context = self,
             .file_icon_theme = currentFileIconTheme,
             .open_file = struct {
@@ -1398,7 +1398,7 @@ pub const TerminalWorkbench = struct {
         };
         try @import("../workbench.common.main.zig").registerWorkbenchContributions(&self.contributions, .{
             .quick_diff = &self.quick_diff,
-            .outline = .{ .service = &self.outline_service, .window = &self.window_events },
+            .outline = .{ .service = self.outline_service.interface(), .window = &self.window_events },
             .watcher = .{ .allocator = allocator, .report = .{ .context = self, .callback = reportWatcherMessage } },
             .language_status = .{ .allocator = allocator, .statusbar = &self.statusbar, .editors = &self.editors, .theme = &self.theme_controller.theme_palette },
             .markers_activity = .{ .instance = &self.markers_controller.activity, .activities = &self.activity_service },

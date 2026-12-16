@@ -49,7 +49,6 @@ const config = @import("../../../../../platform/configuration/common/configurati
 const MarkerDecorationsService = @import("../../../../../editor/common/services/markerDecorationsService.zig").MarkerDecorationsService;
 const MarkerSeverity = @import("../../../../../platform/markers/common/markers.zig").MarkerSeverity;
 const outline_config = @import("../../../outline/browser/outline.zig");
-const OutlineService = @import("../../../../services/outline/browser/outlineService.zig").OutlineService;
 
 pub const Host = struct {
     context: *anyopaque,
@@ -488,7 +487,7 @@ pub const DocumentSymbolsOutline = struct {
 /// service publishes the first result through on_did_change.
 pub const DocumentSymbolsOutlineCreator = struct {
     pub const Dependencies = struct {
-        service: *OutlineService,
+        service: outline.IOutlineService,
         window: *@import("../../../../../base/common/windowDispatch.zig").Queue,
     };
     pub fn createContribution(accessor: @import("../../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor, args: *Dependencies) !Disposable {
@@ -506,7 +505,7 @@ pub const DocumentSymbolsOutlineCreator = struct {
     references: usize = 1,
     registration: ?Disposable = null,
 
-    pub fn register(self: *@This(), service: *OutlineService) !void {
+    pub fn register(self: *@This(), service: outline.IOutlineService) !void {
         self.registration = try service.registerOutlineCreator(self.interface());
     }
 

@@ -127,7 +127,7 @@ test "BreadcrumbsModel: symbols from an outline provider" {
     defer registration.dispose();
 
     const editor = OutlineEditor{ .context = @ptrCast(&fake_instance), .resource = "/repo/file.ts", .language_id = "javascript" };
-    const model = try BreadcrumbsModel.init(allocator, "/repo/file.ts", workspace, .{}, &service, editor);
+    const model = try BreadcrumbsModel.init(allocator, "/repo/file.ts", workspace, .{}, service.interface(), editor);
     defer model.deinit();
 
     const elements = model.getElements();

@@ -38,6 +38,34 @@ pub const OutlineService = struct {
         };
     }
 
+    pub fn interface(self: *OutlineService) outline_mod.IOutlineService {
+        const Adapter = struct {
+            fn service(context: *anyopaque) *OutlineService {
+                return @ptrCast(@alignCast(context));
+            }
+            fn matches(context: *anyopaque, editor: OutlineEditor) bool {
+                return service(context).canCreateOutline(editor);
+            }
+            fn create(context: *anyopaque, editor: OutlineEditor, target: OutlineTarget) !?*IOutline {
+                return service(context).createOutline(editor, target);
+            }
+            fn register(context: *anyopaque, creator: IOutlineCreator) !IDisposable {
+                return service(context).registerOutlineCreator(creator);
+            }
+            fn notify(context: *anyopaque) void {
+                service(context).notifyOutlineChanged();
+            }
+        };
+        return .{
+            .context = self,
+            .on_did_change = &self.on_did_change,
+            .can_create_outline = Adapter.matches,
+            .create_outline = Adapter.create,
+            .register_outline_creator = Adapter.register,
+            .notify_outline_changed = Adapter.notify,
+        };
+    }
+
     pub fn deinit(self: *OutlineService) void {
         self.on_did_change.deinit();
         self.creators.deinit();

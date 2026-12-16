@@ -20,6 +20,30 @@
 const std = @import("std");
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
 
+const Disposable = @import("../../../../base/common/lifecycle.zig").IDisposable;
+
+pub const IOutlineService = struct {
+    context: *anyopaque,
+    on_did_change: *Emitter(void),
+    can_create_outline: *const fn (*anyopaque, OutlineEditor) bool,
+    create_outline: *const fn (*anyopaque, OutlineEditor, OutlineTarget) anyerror!?*IOutline,
+    register_outline_creator: *const fn (*anyopaque, IOutlineCreator) anyerror!Disposable,
+    notify_outline_changed: *const fn (*anyopaque) void,
+
+    pub fn canCreateOutline(self: IOutlineService, editor: OutlineEditor) bool {
+        return self.can_create_outline(self.context, editor);
+    }
+    pub fn createOutline(self: IOutlineService, editor: OutlineEditor, target: OutlineTarget) !?*IOutline {
+        return self.create_outline(self.context, editor, target);
+    }
+    pub fn registerOutlineCreator(self: IOutlineService, creator: IOutlineCreator) !Disposable {
+        return self.register_outline_creator(self.context, creator);
+    }
+    pub fn notifyOutlineChanged(self: IOutlineService) void {
+        self.notify_outline_changed(self.context);
+    }
+};
+
 pub const OutlineTarget = enum(u8) {
     OutlinePane = 1,
     Breadcrumbs = 2,
