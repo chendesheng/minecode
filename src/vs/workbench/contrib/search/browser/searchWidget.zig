@@ -111,6 +111,7 @@ pub const SearchWidget = struct {
     use_excludes: bool = true,
     element: ?*ui.Node = null,
     pending_focus: bool = false,
+    on_replace_toggled: @import("../../../../base/common/event.zig").Emitter(void),
     on_did_height_change: @import("../../../../base/common/event.zig").Emitter(void),
     layout: Layout = .{},
     colors: Colors = .{},
@@ -133,6 +134,7 @@ pub const SearchWidget = struct {
             .includes = ui.InputBox.init(allocator),
             .excludes = ui.InputBox.init(allocator),
             .contexts = undefined,
+            .on_replace_toggled = .init(allocator),
             .on_did_height_change = .init(allocator),
             .context_lines = ui.InputBox.init(allocator),
         };
@@ -161,6 +163,7 @@ pub const SearchWidget = struct {
             element.remove();
             element.release();
         }
+        self.on_replace_toggled.deinit();
         self.on_did_height_change.deinit();
         self.search.deinit();
         self.replace.deinit();
@@ -196,11 +199,13 @@ pub const SearchWidget = struct {
     }
 
     pub fn setReplaceVisible(self: *SearchWidget, visible: bool) void {
+        if (self.replace_visible == visible) return;
         self.replace_visible = visible;
         if (!visible) {
             if (self.focus_field == .replace) self.focusField(.search);
             if (self.focus_control == .preserve_case or self.focus_control == .replace_all) self.focus_control = null;
         }
+        self.on_replace_toggled.fire({}) catch {};
     }
 
     pub fn setDetailsVisible(self: *SearchWidget, visible: bool) void {

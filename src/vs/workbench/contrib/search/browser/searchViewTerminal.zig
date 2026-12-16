@@ -315,6 +315,8 @@ pub const SearchView = struct {
             .on_use_excludes = onWidgetUseExcludes,
             .on_replace_all = onWidgetReplaceAll,
         };
+        _ = try widget.on_did_height_change.listenSignal(self, reLayout);
+        _ = try widget.on_replace_toggled.listenSignal(self, reLayout);
         try self.setWidgetValueFromSelection();
         try self.attachConfiguration(configuration);
         return self;
@@ -1462,6 +1464,15 @@ pub const SearchView = struct {
         const scope = try service.createScoped(container);
         scope.setValue(@import("../common/constants.zig").SearchContext.search_view_focused, .{ .boolean = true });
         self.scope = scope;
+    }
+
+    /// The form has to contain the new field before focus moves to it,
+    /// including when several keys arrive in the same terminal read.
+    fn reLayout(self: *SearchView) !void {
+        const form = self.widget.element orelse return;
+        const parent = form.parent orelse return;
+        if (self.last_rect.w.snap() == 0 or self.last_rect.h.snap() == 0) return;
+        try self.mount(parent, self.last_rect, self.header_rows != 0);
     }
 
     pub fn mount(self: *SearchView, parent: *ui.Node, rect: ui.Rect, show_header: bool) !void {
