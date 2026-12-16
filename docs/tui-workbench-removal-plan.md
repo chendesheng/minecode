@@ -1399,6 +1399,26 @@ Median CPU in the first four-second sample was 0.32 and 0.29 seconds.
 Both builds used 0–0.01 CPU seconds and wrote zero bytes during each
 subsequent four-second idle sample. These are local Debug observations.
 
+### Window events and input checkpoint (2026-12-17)
+
+At `fa188f38b`, image runtime subscriptions replace the host's tab walk.
+ListService updates focus, selection and tree find keys from registered
+list events. Four focused tree element flags still use the workbench's
+context update. WindowQueue delivers native and synthetic pointer input.
+The capture owner handles cancellation on blur and viewport changes.
+The hints controller observes resize and restores the caret after dismissal.
+
+On macOS arm64, the combined Debug run of `check`, `check-tests`,
+`check-workbench`, `ui-test`, `test-e2e-runner`, `test` and
+`test-extension-host` passed all 218 steps with four workers. Zig reported
+10,683 tests passed and 141 skipped across the executed steps, including
+overlapping suites. The runner validated 178 scripts.
+A fresh Debug install passed 86/86 offline cases, including Git pager
+and merge. Separate PTYs verified empty input, byte-exact passthrough,
+early display, later chunks, split UTF-8, EOF, cancellation during a
+pending read and both merge choices with saved output and intact sources.
+The timings above still refer to the earlier performance checkpoint.
+
 **Done** means all seven baseline production files are retired, the pager and
 Git patch parser remain separately testable, and the executable uses
 the same startup and event paths as integration tests. The final review must

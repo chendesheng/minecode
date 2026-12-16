@@ -515,9 +515,11 @@ pointer declarations from both class and inline styles, so a fold glyph in
 a diff has its own target. Descendants that only inherit the pointer do
 not get extra labels. The desktop registers `minecode.action.focusHints`
 as an Action2 with a default F4 binding and no palette entry. The overlay
-consumes the wheel and restores focus on close. The hints controller then
-applies a committed word selection or activates the target. Simulated
-press and release follow the same window capture path as pointer input.
+consumes the wheel and restores focus on close. The hints controller
+subscribes to window resize on first use and disposes the listener with
+the overlay. Only a changed viewport cancels hints. The controller
+applies a committed word selection or activates the target. Both simulated
+and native presses and releases enter `WindowQueue.dispatchPointerInput`.
 
 Native and cross builds use the `third_party/oniguruma` git submodule by default,
 pinned to Oniguruma **6.9.10** at commit

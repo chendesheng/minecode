@@ -25,12 +25,13 @@ on a covered control. A drag image does not block input. On ordinary mouse
 motion the window resets the pointer and uses the hit box's cursor if the
 control did not select a shape.
 
-The terminal reports mouse samples rather than browser drag events. The
+The terminal reports mouse samples. `WindowQueue.dispatchPointerInput`
+handles both terminal reports and keyboard-generated clicks. The
 window queue copies coordinates, buttons and modifiers without retaining
 the original DOM target. EditorDropTarget and PanelPart use capture for
 motion and release outside their bounds. A new press cancels the old
 gesture. A release below the drag threshold can still activate a tab.
-On host blur the queue clears capture and notifies the previous owner,
+On blur or a viewport change the queue clears capture and notifies its owner,
 including captures in settings and diff controls. This replaces the browser
 pointer cancellation and lost capture sequence when the terminal can no
 longer report a release. Escape asks the current drag source to cancel.
@@ -112,8 +113,10 @@ layout for both height measurement and painting, severity glyph and action
 buttons), with terminal cell bounds, link hit regions derived from line
 fragments, explicit button hit regions, and
 the status-bar bell in lieu of the browser title bar. Notification deadlines use the shared window scheduler;
-there is no notification-state poll. The terminal still handles editor tab
-hit testing and terminal pixel and capability changes in `src/vs/workbench/electron-browser/terminalHost.zig`.
+there is no notification-state poll. Editor tabs handle their own pointer events.
+`src/vs/workbench/electron-browser/terminalHost.zig` passes image
+capabilities and pixel measurements to the runtime. Image panes and
+stores subscribe to changes for their mounted lifetimes.
 The editor pane accepts an explicit view factory and an IEditorView handle;
 the terminal renderer lives in `src/vs/editor/standalone/browser/terminalEditorView.zig`. No portable source
 imports src/tui.
