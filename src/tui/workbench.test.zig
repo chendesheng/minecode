@@ -21632,9 +21632,9 @@ test "Workbench: list-search and empty-view host overlays render through DOM" {
     const wb = window.workbench;
     if (!wb.geometry().sidebarShown()) try wb.commands.execute("workbench.action.toggleSidebarVisibility");
     try std.testing.expect(wb.geometry().sidebarShown());
-    wb.list_search.active = true;
-    @memcpy(wb.list_search.query[0..3], "abc");
-    wb.list_search.query_len = 3;
+    wb.list_search_controller.list_search.active = true;
+    @memcpy(wb.list_search_controller.list_search.query[0..3], "abc");
+    wb.list_search_controller.list_search.query_len = 3;
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     try renderFrame(wb, &out.writer);
@@ -21644,7 +21644,7 @@ test "Workbench: list-search and empty-view host overlays render through DOM" {
     try std.testing.expect(wb.list_search_label.?.parent == wb.layout.getContainer(.sidebar));
 
     // An unknown active view exercises the host's empty-view fallback.
-    wb.list_search.active = false;
+    wb.list_search_controller.list_search.active = false;
     wb.activity_bar_part.active_id = "phase6-placeholder";
     out.clearRetainingCapacity();
     try renderFrame(wb, &out.writer);
@@ -24063,7 +24063,7 @@ test "Workbench: interactive tree find input drives pattern, navigation and high
     try wb.commands.execute("list.find");
     try std.testing.expect(tree.isFindOpen());
     try std.testing.expect(shell.treeFindInputActive(wb));
-    try std.testing.expectEqualStrings("", wb.tree_find.query[0..wb.tree_find.query_len]);
+    try std.testing.expectEqualStrings("", wb.list_search_controller.tree_find.query[0..wb.list_search_controller.tree_find.query_len]);
 
     var alpha_text = ui.KeyEvent{ .key = .{ .text = "alpha" } };
     try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &alpha_text));
@@ -24089,7 +24089,7 @@ test "Workbench: interactive tree find input drives pattern, navigation and high
     var backspace = ui.KeyEvent{ .key = .backspace };
     try std.testing.expect(try terminal_workbench.handleSidebarKey(wb, &backspace));
     try std.testing.expectEqualStrings("alph", tree.find_pattern.items);
-    try std.testing.expectEqualStrings("alph", wb.tree_find.query[0..wb.tree_find.query_len]);
+    try std.testing.expectEqualStrings("alph", wb.list_search_controller.tree_find.query[0..wb.list_search_controller.tree_find.query_len]);
 
     try wb.commands.execute("list.toggleFindMode");
     try std.testing.expect(tree.find_mode == .filter);

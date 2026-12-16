@@ -11,6 +11,8 @@
 const std = @import("std");
 const ui = @import("ui");
 const list_service = @import("listService.zig");
+const contextkey = @import("../../contextkey/common/contextkey.zig");
+const keybinding_resolver = @import("../../keybinding/common/keybindingResolver.zig");
 
 pub const ListSearch = struct {
     active: bool = false,
@@ -243,3 +245,122 @@ pub fn isPrintableInput(event: *const ui.KeyEvent) bool {
         else => return false,
     }
 }
+
+/// Workbench window adapter for the terminal type-navigation and tree-find
+/// inputs. The list owner keeps both input states and their key handling;
+/// the window supplies only context-key, sidebar and frame notifications.
+pub const Host = struct {
+    context: *anyopaque,
+    lists: *list_service.ListService,
+    context_keys: *const fn (*anyopaque) ?*contextkey.ContextKeyService,
+    sidebar_shown: *const fn (*anyopaque) bool,
+    update_context_keys: *const fn (*anyopaque) void,
+    request_frame: *const fn (*anyopaque) void,
+    start_search_service: *const fn (*anyopaque, list_service.WorkbenchListWidget) anyerror!void,
+};
+
+pub const Controller = struct {
+    host: Host,
+    list_search: ListSearch = .{},
+    tree_find: TreeFindInput = .{},
+
+    pub fn start(self: *Controller, widget: list_service.WorkbenchListWidget) bool {
+        if (!self.list_search.start(widget, self.host.sidebar_shown(self.host.context))) return false;
+        self.host.update_context_keys(self.host.context);
+        self.host.request_frame(self.host.context);
+        return true;
+    }
+
+    pub fn typeNavigationMode(self: *const Controller) list_service.TypeNavigationMode {
+        const mode_value: contextkey.ContextKeyValue = if (self.host.context_keys(self.host.context)) |keys|
+            keys.getValue(list_service.list_type_navigation_mode_context_key)
+        else
+            .{ .undefined_value = {} };
+        const legacy_value: contextkey.ContextKeyValue = if (self.host.context_keys(self.host.context)) |keys|
+            keys.getValue(list_service.list_automatic_keyboard_navigation_context_key)
+        else
+            .{ .undefined_value = {} };
+        return self.host.lists.typeNavigationMode(mode_value, legacy_value);
+    }
+
+    /// Upstream `TypeNavigationController` automatically captures printable
+    /// keydown input when `typeNavigationMode` is Automatic, unless the key
+    /// matches a keybinding/chord or focus is in an input.
+    pub fn maybeStartAutomaticListSearch(
+        self: *Controller,
+        event: *const ui.KeyEvent,
+        resolution_kind: keybinding_resolver.ResultKind,
+    ) !bool {
+        if (self.typeNavigationMode() != .automatic) {
+            self.list_search.in_chord = false;
+            return false;
+        }
+        const widget = self.host.lists.lastFocusedList() orelse return false;
+        if (!widget.focus.focused or widget.type_navigation == null) return false;
+        if (self.host.context_keys(self.host.context)) |keys| {
+            switch (keys.getValue("inputFocus")) {
+                .boolean => |focused| if (focused) return false,
+                else => {},
+            }
+        }
+        if (event.from_paste) return false;
+
+        // Port of `createKeyboardNavigationEventFilter`: keybindings win over
+        // automatic type navigation, and the second key of a chord must not
+        // start a type-ahead query.
+        if (self.list_search.in_chord) {
+            self.list_search.in_chord = false;
+            return false;
+        }
+        switch (resolution_kind) {
+            .NoMatchingKb => {},
+            .MoreChordsNeeded => {
+                self.list_search.in_chord = true;
+                return false;
+            },
+            .KbFound => return false,
+        }
+        if (!isPrintableInput(event)) return false;
+        try self.host.start_search_service(self.host.context, widget);
+        if (!self.list_search.active) return false;
+        _ = self.handleListSearchKey(event);
+        return true;
+    }
+
+    pub fn listSearchActive(self: *const Controller) bool {
+        return self.list_search.active;
+    }
+
+    pub fn treeFindInputActive(self: *const Controller) bool {
+        return self.tree_find.active;
+    }
+
+    pub fn handleTreeFindKey(self: *Controller, event: *const ui.KeyEvent) bool {
+        switch (self.tree_find.handleKey(event)) {
+            .unhandled => return false,
+            .updated, .closed => {
+                self.host.update_context_keys(self.host.context);
+                self.host.request_frame(self.host.context);
+                return true;
+            },
+        }
+    }
+
+    pub fn handleListSearchKey(self: *Controller, event: *const ui.KeyEvent) bool {
+        switch (self.list_search.handleKey(event)) {
+            .unhandled => return false,
+            .updated => return true,
+            .closed => {
+                self.host.update_context_keys(self.host.context);
+                self.host.request_frame(self.host.context);
+                return true;
+            },
+        }
+    }
+
+    pub fn stopListSearch(self: *Controller, restore: bool) void {
+        if (!self.list_search.stop(restore)) return;
+        self.host.update_context_keys(self.host.context);
+        self.host.request_frame(self.host.context);
+    }
+};

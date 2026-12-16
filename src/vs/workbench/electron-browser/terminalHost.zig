@@ -311,8 +311,8 @@ pub fn renderFrame(workbench: *Workbench, writer: *std.Io.Writer) !void {
 }
 
 pub fn cursorCell(workbench: *Workbench) ?@import("../../editor/standalone/browser/terminalEditorView.zig").Cell {
-    if (workbench.tree_find.active) return treeFindCursor(workbench);
-    if (workbench.list_search.active) return listSearchCursor(workbench);
+    if (workbench.list_search_controller.tree_find.active) return treeFindCursor(workbench);
+    if (workbench.list_search_controller.list_search.active) return listSearchCursor(workbench);
     if (workbench.problems_view) |*view| if (view.filter_editing) return markersFilterCursor(workbench);
     if (workbench.core.notification_controller) |controller| if (controller.focusedItem() != null or (controller.center.is_visible and controller.center_focus)) return null;
     if (workbench.isDialogOpen() or workbench.context_menu_service.current != null) return null;
@@ -366,13 +366,13 @@ fn searchCursor(
 
 /// Caret cell for the `/` title-row input.
 fn listSearchCursor(workbench: *Workbench) ?@import("../../editor/standalone/browser/terminalEditorView.zig").Cell {
-    const query = workbench.list_search.query[0..workbench.list_search.query_len];
+    const query = workbench.list_search_controller.list_search.query[0..workbench.list_search_controller.list_search.query_len];
     return searchCursor(workbench, query, 2);
 }
 
 /// Caret cell for the `Find: ` tree find input.
 fn treeFindCursor(workbench: *Workbench) ?@import("../../editor/standalone/browser/terminalEditorView.zig").Cell {
-    const query = workbench.tree_find.query[0..workbench.tree_find.query_len];
+    const query = workbench.list_search_controller.tree_find.query[0..workbench.list_search_controller.tree_find.query_len];
     return searchCursor(workbench, query, 7);
 }
 
@@ -397,7 +397,7 @@ fn resolveCursor(context: *anyopaque) ?ui.screen.TextCursor {
     const workbench: *Workbench = @ptrCast(@alignCast(context));
     const cell = cursorCell(workbench) orelse return null;
     var caret = ui.screen.TextCursor{ .row = cell.row, .col = cell.col };
-    if (workbench.list_search.active or workbench.tree_find.active or workbench.ui_window.textCursor() != null) return caret;
+    if (workbench.list_search_controller.list_search.active or workbench.list_search_controller.tree_find.active or workbench.ui_window.textCursor() != null) return caret;
     if (workbench.problems_view) |*view| if (view.filter_editing) return caret;
     caret.shape = .block;
     if (workbench.focus == .editor) {
@@ -424,7 +424,7 @@ fn renderListSearch(self: *Workbench, sidebar_rect: ui.Rect) !void {
     if (width == 0) return;
     const foreground = self.themeColor("input.foreground", .{ 204, 204, 204 });
     const background = self.themeColor("input.background", .{ 60, 60, 60 });
-    const query = self.list_search.query[0..self.list_search.query_len];
+    const query = self.list_search_controller.list_search.query[0..self.list_search_controller.list_search.query_len];
     const segments = [_]HostTextSegment{
         .{ .x = 1, .text = "/", .color = foreground },
         .{ .x = 2, .text = query, .color = foreground },
@@ -453,11 +453,11 @@ fn renderTreeFind(self: *Workbench, sidebar_rect: ui.Rect) !void {
     const y = title.y.snap();
     const width = title.w.snap();
     if (width == 0) return;
-    const widget = self.tree_find.widget orelse return;
+    const widget = self.list_search_controller.tree_find.widget orelse return;
     const tree_find = widget.tree_find orelse return;
     const foreground = self.themeColor("input.foreground", .{ 204, 204, 204 });
     const background = self.themeColor("input.background", .{ 60, 60, 60 });
-    const query = self.tree_find.query[0..self.tree_find.query_len];
+    const query = self.list_search_controller.tree_find.query[0..self.list_search_controller.tree_find.query_len];
     var status_buffer: [96]u8 = undefined;
     var status: []const u8 = "";
     if (query.len > 0) {
@@ -542,9 +542,9 @@ fn renderSidebarContents(self: *Workbench) !void {
         self.theme_palette,
         sidebarBadges(self, &badge_texts, &badges),
     );
-    if (self.tree_find.active) {
+    if (self.list_search_controller.tree_find.active) {
         try renderTreeFind(self, rect);
-    } else if (self.list_search.active) {
+    } else if (self.list_search_controller.list_search.active) {
         try renderListSearch(self, rect);
     }
     const content = sidebar_part_mod.contentRect(&self.sidebar_part, rect);
@@ -1247,8 +1247,8 @@ pub fn handleStatusbarKey(self: *Workbench, event: *const ui.KeyEvent) !bool {
 }
 
 pub fn handleSidebarKey(self: *Workbench, event: *const ui.KeyEvent) !bool {
-    if (self.tree_find.active and shell.handleTreeFindKey(self, event)) return true;
-    if (self.list_search.active and shell.handleListSearchKey(self, event)) return true;
+    if (self.list_search_controller.tree_find.active and shell.handleTreeFindKey(self, event)) return true;
+    if (self.list_search_controller.list_search.active and shell.handleListSearchKey(self, event)) return true;
     const service = try self.ensureGlobalService();
     const resolution = service.softDispatch(event.*);
     if (resolution.commandId) |id| {

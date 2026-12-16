@@ -358,7 +358,10 @@ the window now only supplies its narrow navigation/context-menu host. The
 Minecode focus-hints overlay lifecycle moved into
 `src/vs/workbench/contrib/hints/browser/focusHintsController.zig`; word/F4
 entry points, action dispatch, cancellation and close-focus restoration are
-owned there through a small host interface.
+owned there through a small host interface. The `/` list type-navigation and
+tree find inputs, automatic type-ahead acceptance and context-key/frame
+notifications now live in a `listSearch.Controller` in the platform list
+owner; the window retains only thin callbacks.
 
 ### Phase 5 — Remove centralized frame preparation
 

@@ -304,8 +304,7 @@ pub const TerminalWorkbench = struct {
     lists: @import("../../platform/list/browser/listService.zig").ListService,
     list_api: @import("../../platform/list/browser/listService.zig").IListService,
     list_search_api: list_service.IListSearchService,
-    list_search: ListSearch = .{},
-    tree_find: TreeFindInput = .{},
+    list_search_controller: list_search_mod.Controller,
     host_service: @import("../services/host/browser/browserHostService.zig").BrowserHostService,
     host_api: @import("../services/host/browser/host.zig").IHostService,
     storage_api: storage_mod.IStorageService,
@@ -727,8 +726,7 @@ pub const TerminalWorkbench = struct {
         self.pointer = .default;
         self.pointer_shapes = false;
         self.focus = .editor;
-        self.list_search = .{};
-        self.tree_find = .{};
+        self.list_search_controller = .{ .host = listSearchHost(self) };
         self.sidebar = null;
         self.explorer_container = null;
         self.explorer_view_model = null;
@@ -1887,8 +1885,7 @@ pub const TerminalWorkbench = struct {
         self.list_selection_subscription = try self.lists.on_did_change_selection.listenSignal(self, onListSelectionChanged);
         self.list_scroll_subscription = try self.lists.on_did_change_scroll.listenSignal(self, onListScrollChanged);
         try self.terminal_tabbed_view.attachList(&self.lists);
-        self.list_search = .{};
-        self.tree_find = .{};
+        self.list_search_controller = .{ .host = listSearchHost(self) };
         self.host_service = .init(self.allocator, .{ .context = self, .run = requestQuit });
         errdefer self.host_service.deinit();
         self.dialog_service = .init(self.allocator);
@@ -5161,19 +5158,19 @@ pub const TerminalWorkbench = struct {
     /// controller is closed by a command or focus moves elsewhere.
     fn syncTreeFindInput(self: *TerminalWorkbench) void {
         const focused_widget = self.lists.lastFocusedList();
-        if (self.tree_find.active) {
-            const active_widget = self.tree_find.widget orelse {
-                self.tree_find.stop();
+        if (self.list_search_controller.tree_find.active) {
+            const active_widget = self.list_search_controller.tree_find.widget orelse {
+                self.list_search_controller.tree_find.stop();
                 return;
             };
             const same_widget = focused_widget != null and focused_widget.?.focus == active_widget.focus;
             const is_open = if (active_widget.tree_find) |tree_find| tree_find.is_open(tree_find.context) else false;
-            if (!same_widget or !active_widget.focus.focused or !is_open) self.tree_find.stop();
+            if (!same_widget or !active_widget.focus.focused or !is_open) self.list_search_controller.tree_find.stop();
         }
-        if (!self.tree_find.active) {
+        if (!self.list_search_controller.tree_find.active) {
             if (focused_widget) |widget| {
                 if (widget.focus.focused) if (widget.tree_find) |tree_find| {
-                    if (tree_find.is_open(tree_find.context)) _ = self.tree_find.start(widget);
+                    if (tree_find.is_open(tree_find.context)) _ = self.list_search_controller.tree_find.start(widget);
                 };
             }
         }
@@ -5245,7 +5242,7 @@ pub const TerminalWorkbench = struct {
             .tree_element_has_child = if (tree_element) |state| state.has_child else false,
             .tree_sticky_scroll_focused = sticky_scroll_focused,
             .tree_find_open = self.lists.treeFindOpen(),
-            .list_search_active = self.list_search.active or self.tree_find.active,
+            .list_search_active = self.list_search_controller.list_search.active or self.list_search_controller.tree_find.active,
             .breadcrumbs_picker_focused = self.breadcrumbs.pickerVisible(),
             .statusbar_focused = self.focus == .statusbar,
             .terminal_focused = self.terminalFocused(),
@@ -5729,9 +5726,9 @@ pub const TerminalWorkbench = struct {
 
     pub fn setFocus(self: *TerminalWorkbench, focus: Focus) void {
         if (focus != .sidebar) {
-            if (self.list_search.active) stopListSearch(self, false);
-            self.list_search.in_chord = false;
-            if (self.tree_find.active) self.tree_find.stop();
+            if (self.list_search_controller.list_search.active) stopListSearch(self, false);
+            self.list_search_controller.list_search.in_chord = false;
+            if (self.list_search_controller.tree_find.active) self.list_search_controller.tree_find.stop();
         }
         const document = self.ui_window.document();
         if (self.activity_bar_part.dom_root) |root| {
@@ -6455,21 +6452,11 @@ const global_keybinding_rules = workbench_desktop_main.global_keybinding_rules;
 
 fn startListSearch(context: *anyopaque, widget: list_service.WorkbenchListWidget) anyerror!void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    if (!self.list_search.start(widget, self.geometry().sidebarShown())) return;
-    self.updateContextKeys();
-    self.requestFrame();
+    _ = self.list_search_controller.start(widget);
 }
 
 pub fn listTypeNavigationMode(self: *const TerminalWorkbench) list_service.TypeNavigationMode {
-    const mode_value: context_key_mod.ContextKeyValue = if (self.context_keys) |keys|
-        keys.getValue(list_service.list_type_navigation_mode_context_key)
-    else
-        .{ .undefined_value = {} };
-    const legacy_value: context_key_mod.ContextKeyValue = if (self.context_keys) |keys|
-        keys.getValue(list_service.list_automatic_keyboard_navigation_context_key)
-    else
-        .{ .undefined_value = {} };
-    return self.lists.typeNavigationMode(mode_value, legacy_value);
+    return self.list_search_controller.typeNavigationMode();
 }
 
 /// Upstream `TypeNavigationController` automatically captures printable
@@ -6482,77 +6469,27 @@ pub fn maybeStartAutomaticListSearch(
     event: *const ui.KeyEvent,
     resolution_kind: keybinding_resolver.ResultKind,
 ) !bool {
-    if (listTypeNavigationMode(self) != .automatic) {
-        self.list_search.in_chord = false;
-        return false;
-    }
-    const widget = self.lists.lastFocusedList() orelse return false;
-    if (!widget.focus.focused or widget.type_navigation == null) return false;
-    if (self.context_keys) |keys| {
-        switch (keys.getValue("inputFocus")) {
-            .boolean => |focused| if (focused) return false,
-            else => {},
-        }
-    }
-    if (event.from_paste) return false;
-
-    // Port of `createKeyboardNavigationEventFilter`: keybindings win over
-    // automatic type navigation, and the second key of a chord must not start
-    // a type-ahead query.
-    if (self.list_search.in_chord) {
-        self.list_search.in_chord = false;
-        return false;
-    }
-    switch (resolution_kind) {
-        .NoMatchingKb => {},
-        .MoreChordsNeeded => {
-            self.list_search.in_chord = true;
-            return false;
-        },
-        .KbFound => return false,
-    }
-    if (!list_search_mod.isPrintableInput(event)) return false;
-    try self.list_search_api.start(widget);
-    if (!self.list_search.active) return false;
-    _ = handleListSearchKey(self, event);
-    return true;
+    return self.list_search_controller.maybeStartAutomaticListSearch(event, resolution_kind);
 }
 
 pub fn listSearchActive(self: *const TerminalWorkbench) bool {
-    return self.list_search.active;
+    return self.list_search_controller.listSearchActive();
 }
 
 pub fn treeFindInputActive(self: *const TerminalWorkbench) bool {
-    return self.tree_find.active;
+    return self.list_search_controller.treeFindInputActive();
 }
 
 pub fn handleTreeFindKey(self: *TerminalWorkbench, event: *const ui.KeyEvent) bool {
-    switch (self.tree_find.handleKey(event)) {
-        .unhandled => return false,
-        .updated, .closed => {
-            self.updateContextKeys();
-            self.requestFrame();
-            return true;
-        },
-    }
+    return self.list_search_controller.handleTreeFindKey(event);
 }
 
 pub fn handleListSearchKey(self: *TerminalWorkbench, event: *const ui.KeyEvent) bool {
-    switch (self.list_search.handleKey(event)) {
-        .unhandled => return false,
-        .updated => return true,
-        .closed => {
-            self.updateContextKeys();
-            self.requestFrame();
-            return true;
-        },
-    }
+    return self.list_search_controller.handleListSearchKey(event);
 }
 
 fn stopListSearch(self: *TerminalWorkbench, restore: bool) void {
-    if (!self.list_search.stop(restore)) return;
-    self.updateContextKeys();
-    self.requestFrame();
+    self.list_search_controller.stopListSearch(restore);
 }
 
 fn executeEditorCommand(context: *anyopaque, command_id: []const u8) anyerror!void {
@@ -6704,6 +6641,43 @@ fn executeGlobalCommand(context: *anyopaque, command_id: []const u8) anyerror!vo
         return;
     }
     try self.commands.execute(command_id);
+}
+
+fn listSearchContextKeys(context: *anyopaque) ?*context_key_mod.ContextKeyService {
+    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    return self.context_keys;
+}
+
+fn listSearchSidebarShown(context: *anyopaque) bool {
+    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    return self.geometry().sidebarShown();
+}
+
+fn listSearchUpdateContextKeys(context: *anyopaque) void {
+    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    self.updateContextKeys();
+}
+
+fn listSearchRequestFrame(context: *anyopaque) void {
+    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    self.requestFrame();
+}
+
+fn listSearchStartService(context: *anyopaque, widget: list_service.WorkbenchListWidget) anyerror!void {
+    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    try self.list_search_api.start(widget);
+}
+
+fn listSearchHost(workbench: *TerminalWorkbench) list_search_mod.Host {
+    return .{
+        .context = workbench,
+        .lists = &workbench.lists,
+        .context_keys = listSearchContextKeys,
+        .sidebar_shown = listSearchSidebarShown,
+        .update_context_keys = listSearchUpdateContextKeys,
+        .request_frame = listSearchRequestFrame,
+        .start_search_service = listSearchStartService,
+    };
 }
 
 fn focusHintsBlocked(context: *anyopaque) bool {
