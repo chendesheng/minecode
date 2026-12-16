@@ -494,9 +494,7 @@ pub const TerminalWorkbench = struct {
     json_client: ?*json_language.Client = null,
     json_features: ?*@import("../services/language/common/jsonLanguageFeatures.zig").JsonLanguageFeatures = null,
     json_runtime: ?json_language_runtime_mod.JsonLanguageRuntime = null,
-    markdown_features: ?*@import("../services/language/common/markdownLanguageFeatures.zig").MarkdownLanguageFeatures = null,
-    markdown_adapter: ?markdown_workbench_adapter_mod.MarkdownWorkbenchAdapter = null,
-    markdown_registration: ?markdown_extension.Registration = null,
+    markdown: ?markdown_extension.Extension = null,
     link_opener: links_contrib_mod.OpenUrlHost,
     language_features: ?*LanguageFeaturesService = null,
     editor_features: ?*EditorFeatures,
@@ -714,9 +712,7 @@ pub const TerminalWorkbench = struct {
         self.json_client = null;
         self.json_features = null;
         self.json_runtime = null;
-        self.markdown_features = null;
-        self.markdown_adapter = null;
-        self.markdown_registration = null;
+        self.markdown = null;
         self.link_opener = .{ .context = self, .open_url = openLinkUrlCallback };
         self.paste_drop_controller = .{ .editor_context = self, .active_editor = paletteEditorErased };
         self.language_features = null;
@@ -856,7 +852,7 @@ pub const TerminalWorkbench = struct {
                     fn get(context: *anyopaque) !*@import("../services/language/common/markdownLanguageClient.zig").Client {
                         const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
                         try host.enableLanguageFeatures();
-                        const features = host.markdown_features orelse return error.LanguageFeaturesUnavailable;
+                        const features = if (host.markdown) |*extension| extension.adapter.features else return error.LanguageFeaturesUnavailable;
                         try features.ensureClient();
                         return features.client.?;
                     }
@@ -2519,8 +2515,7 @@ pub const TerminalWorkbench = struct {
         self.icon_registry.deinit();
         if (self.document_semantic_tokens) |feature| feature.shutdown();
         self.theme_controller.deinit();
-        if (self.markdown_registration) |*registration| registration.deinit();
-        self.markdown_registration = null;
+        if (self.markdown) |*extension| extension.deactivate();
         self.quick_access.deinit();
         self.text_model_resolver.bindWorkingCopyService(null) catch {};
         self.working_copy_service.deinit();
@@ -2543,8 +2538,6 @@ pub const TerminalWorkbench = struct {
         if (self.text_model_resolver.undo_store) |store| store.configuration_service = null;
         if (self.json_features) |features| features.deinit();
         self.json_features = null;
-        if (self.markdown_adapter) |*adapter| adapter.detach();
-        if (self.markdown_features) |features| features.detach();
         // The part owns the group views; disposing it disposes the tab views.
         self.part.deinit();
         // Per-editor menus unsubscribe from the menu registry and context
@@ -2584,8 +2577,8 @@ pub const TerminalWorkbench = struct {
         self.code_editors.deinit();
         // Disposing diff editors and their controllers can cancel pending JSON/Markdown requests.
         if (self.json_client) |client| client.deinit();
-        if (self.markdown_features) |features| features.deinit();
-        self.markdown_features = null;
+        if (self.markdown) |*extension| extension.deinit();
+        self.markdown = null;
         self.working_copy_file_service.deinit();
         self.output_service.deinit();
         self.extension_logger_service.deinit();
@@ -2954,7 +2947,8 @@ pub const TerminalWorkbench = struct {
                 if (self.json_features) |features| features.refreshDiagnostics();
             }
         }
-        if (self.markdown_features) |features| {
+        if (self.markdown) |*extension| {
+            const features = extension.adapter.features;
             var arena = std.heap.ArenaAllocator.init(self.allocator);
             defer arena.deinit();
             for (changes) |change| {
@@ -3537,23 +3531,9 @@ pub const TerminalWorkbench = struct {
         if (self.language_features != null) return;
         try self.ensureConfiguration();
         try self.createLanguageServices();
-        self.markdown_registration = @as(markdown_extension.Registration, undefined);
-        errdefer self.markdown_registration = null;
-        try self.markdown_registration.?.registerMarkdownLanguageFeatures(&self.markdown_adapter.?, .{
-            .symbols = &self.quick_access.workspace_symbols,
-            .notifications = self.notification_api,
-            .working_copy_file = self.working_copy_file_api,
-            .bulk_edit = self.bulk_edit_api,
-            .dialogs = self.dialog_api,
-            .models = self.model_service_api,
-            .commands = &self.commands,
-            .instantiation = self.instantiation,
-            .references = .{ .context = self, .active_resource = markdownFileReferencesActiveResource, .show_references = markdownFileReferencesShow },
-        });
     }
 
-    // Construct all providers before publishing them. Once editors can see
-    // them, even a later extension registration error must leave them alive.
+    // Keep provider publication last so activation can roll back on error.
     fn createLanguageServices(self: *TerminalWorkbench) !void {
         const marker_service = &self.marker_service;
         const providers = try EditorFeatures.create(self.allocator, self.configuration_api, marker_service);
@@ -3587,28 +3567,20 @@ pub const TerminalWorkbench = struct {
         const json_features = try @import("../services/language/common/jsonLanguageFeatures.zig").JsonLanguageFeatures.create(self.allocator, features, marker_service);
         errdefer json_features.deinit();
         if (self.json_client) |client| json_features.setClient(client);
-        const markdown_features = try @import("../services/language/common/markdownLanguageFeatures.zig").MarkdownLanguageFeatures.create(
-            self.allocator,
-            features,
-            self.worker_io,
-            &self.window_events,
-        );
-        errdefer markdown_features.deinit();
-        self.markdown_adapter = .{
+        json_features.model_added = try self.text_model_resolver.observeDocuments(json_features, @TypeOf(json_features.*).attachDocument);
+        self.markdown = @as(markdown_extension.Extension, undefined);
+        errdefer self.markdown = null;
+        try self.instantiation.invokeFunction(markdown_extension.Extension.activate, .{ &self.markdown.?, markdown_extension.Activation{
             .allocator = self.allocator,
             .io = self.io,
-            .workspace = self.workspace,
-            .configuration_api = self.configuration_api,
-            .file_service_api = self.file_service_api,
-            .marker_service = marker_service,
-            .features = markdown_features,
-            .commands = &self.commands.platform,
-        };
-        errdefer self.markdown_adapter = null;
-        try self.markdown_adapter.?.attach();
-        errdefer self.markdown_adapter.?.detach();
-        json_features.model_added = try self.text_model_resolver.observeDocuments(json_features, @TypeOf(json_features.*).attachDocument);
-        markdown_features.model_added = try self.text_model_resolver.observeDocuments(markdown_features, @TypeOf(markdown_features.*).attachDocument);
+            .worker_io = self.worker_io,
+            .window = &self.window_events,
+            .language = features,
+            .resolver = &self.text_model_resolver,
+            .commands = &self.commands,
+            .symbols = &self.quick_access.workspace_symbols,
+        } });
+        errdefer self.markdown.?.deinit();
         try providers.registerServices(&self.services, .{
             .editors = self.code_editor_api,
             .outline = outline_models,
@@ -3624,7 +3596,6 @@ pub const TerminalWorkbench = struct {
         self.marker_decorations = providers.decorations;
         self.outline_service.notifyOutlineChanged();
         self.json_features = json_features;
-        self.markdown_features = markdown_features;
         self.paste_drop_controller.host = paste_drop;
     }
 
@@ -5811,22 +5782,6 @@ fn pasteDropHasTextFocus(context: *anyopaque, editor: *Editor) bool {
     if (host.focus != .editor) return false;
     const tab = host.activeTab() orelse return false;
     return tab.editor == editor;
-}
-
-fn markdownFileReferencesActiveResource(context: *anyopaque, arena: Allocator) ?[]const u8 {
-    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    const tab = host.activeTab() orelse return null;
-    return std_uri.resourceKey(arena, tab.editor.model.uri()) catch null;
-}
-
-fn markdownFileReferencesShow(
-    context: *anyopaque,
-    resource: []const u8,
-    locations: []const @import("../services/language/common/markdownLanguageClient.zig").ReferenceLocation,
-) !void {
-    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    const adapter = &(host.markdown_adapter orelse return error.LanguageFeaturesUnavailable);
-    try markdown_workbench_adapter_mod.MarkdownWorkbenchAdapter.showFileReferences(adapter, resource, locations);
 }
 
 fn dispatchEditorKeybinding(context: *anyopaque, target: *anyopaque, event: @import("ui").KeyEvent) anyerror!bool {

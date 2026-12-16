@@ -10,8 +10,76 @@ const Instantiation = @import("../../../vs/platform/instantiation/common/instant
 const Adapter = @import("client/markdownWorkbenchAdapter.zig").MarkdownWorkbenchAdapter;
 const Disposable = @import("../../../vs/base/common/lifecycle.zig").IDisposable;
 
-pub const Services = struct {
-    symbols: *@import("../../../vs/workbench/contrib/search/common/search.zig").WorkspaceSymbolProviderRegistry,
+const Features = @import("../../../vs/workbench/services/language/common/markdownLanguageFeatures.zig").MarkdownLanguageFeatures;
+const Accessor = @import("../../../vs/platform/instantiation/common/instantiation.zig").ServicesAccessor;
+const Symbols = @import("../../../vs/workbench/contrib/search/common/search.zig").WorkspaceSymbolProviderRegistry;
+
+/// Native inputs for the embedded client and registries exposed through the
+/// extension API upstream. The adapter must stay at its activation address.
+pub const Activation = struct {
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    worker_io: std.Io,
+    window: *@import("../../../vs/base/common/windowDispatch.zig").Queue,
+    language: *@import("../../../vs/editor/common/services/languageFeaturesService.zig").LanguageFeaturesService,
+    resolver: *@import("../../../vs/workbench/services/textmodelResolver/common/textModelResolverService.zig").TextModelResolverService,
+    commands: *Commands,
+    symbols: *Symbols,
+};
+
+pub const Extension = struct {
+    adapter: Adapter,
+    registration: ?Registration,
+
+    pub fn activate(accessor: Accessor, self: *Extension, options: Activation) !void {
+        const client = try Features.create(options.allocator, options.language, options.worker_io, options.window);
+        errdefer client.deinit();
+        self.adapter = .{
+            .allocator = options.allocator,
+            .io = options.io,
+            .features = client,
+            .commands = &options.commands.platform,
+            .workspace = try accessor.get(@import("../../../vs/workbench/services/workspaces/common/workspaceContextService.zig").workspace_context_service_id),
+            .configuration_api = (try accessor.get(@import("../../../vs/platform/configuration/common/configuration.zig").configuration_service_id)).*,
+            .file_service_api = (try accessor.get(@import("../../../vs/platform/files/common/files.zig").file_service_id)).*,
+            .marker_service = try accessor.get(@import("../../../vs/platform/markers/common/markerService.zig").marker_service_id),
+            .editors = (try accessor.get(@import("../../../vs/editor/browser/services/codeEditorService.zig").code_editor_service_id)).*,
+        };
+        try self.adapter.attach();
+        errdefer self.adapter.detach();
+        client.model_added = try options.resolver.observeDocuments(client, Features.attachDocument);
+        self.registration = @as(Registration, undefined);
+        try self.registration.?.registerMarkdownLanguageFeatures(&self.adapter, .{
+            .commands = options.commands,
+            .symbols = options.symbols,
+            .instantiation = try accessor.get(@import("../../../vs/platform/instantiation/common/instantiationService.zig").instantiation_service_id),
+            .notifications = (try accessor.get(@import("../../../vs/platform/notification/common/notification.zig").notification_service_id)).*,
+            .working_copy_file = (try accessor.get(@import("../../../vs/workbench/services/workingCopy/common/workingCopyFileService.zig").working_copy_file_service_id)).*,
+            .bulk_edit = (try accessor.get(@import("../../../vs/editor/browser/services/bulkEditService.zig").bulk_edit_service_id)).*,
+            .dialogs = (try accessor.get(@import("../../../vs/platform/dialogs/common/dialogs.zig").dialog_service_id)).*,
+            .models = (try accessor.get(@import("../../../vs/editor/common/services/modelService.zig").model_service_id)).*,
+            .references = .{ .context = &self.adapter, .active_resource = Adapter.activeResource, .show_references = Adapter.showFileReferences },
+        });
+    }
+
+    /// Commands and providers go away before the editor and its registries.
+    /// Keep the worker alive while pending editor requests are cancelled.
+    pub fn deactivate(self: *Extension) void {
+        const registration = if (self.registration) |*r| r else return;
+        registration.deinit();
+        self.registration = null;
+        self.adapter.detach();
+        self.adapter.features.detach();
+    }
+
+    pub fn deinit(self: *Extension) void {
+        self.deactivate();
+        self.adapter.features.deinit();
+    }
+};
+
+const Services = struct {
+    symbols: *Symbols,
     notifications: @import("../../../vs/platform/notification/common/notification.zig").INotificationService,
     working_copy_file: @import("../../../vs/workbench/services/workingCopy/common/workingCopyFileService.zig").IWorkingCopyFileService,
     dialogs: @import("../../../vs/platform/dialogs/common/dialogs.zig").IDialogService,
@@ -22,7 +90,7 @@ pub const Services = struct {
     references: refs.Host,
 };
 
-pub const Registration = struct {
+const Registration = struct {
     commands: *Commands,
     file_references: *refs.Command,
     edits: links.FeaturesEditsProvider,

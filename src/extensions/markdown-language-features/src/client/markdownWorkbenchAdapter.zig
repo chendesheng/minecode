@@ -46,6 +46,7 @@ pub const MarkdownWorkbenchAdapter = struct {
     marker_service: ?*MarkerService,
     features: *markdown_features_mod.MarkdownLanguageFeatures,
     commands: *platform_commands.CommandRegistry,
+    editors: @import("../../../../vs/editor/browser/services/codeEditorService.zig").ICodeEditorService,
     workspace_listener: ?Subscription = null,
     configuration_listener: ?Subscription = null,
 
@@ -137,6 +138,13 @@ pub const MarkdownWorkbenchAdapter = struct {
             .string => |text| std.mem.eql(u8, text, "beside"),
             else => false,
         };
+    }
+
+    pub fn activeResource(context: *anyopaque, arena: Allocator) ?[]const u8 {
+        const self: *MarkdownWorkbenchAdapter = @ptrCast(@alignCast(context));
+        const editor = self.editors.getActiveCodeEditor() orelse return null;
+        const model = editor.getModel() orelse return null;
+        return @import("../../../../vs/base/common/stdUri.zig").resourceKey(arena, model.uri()) catch null;
     }
 
     pub fn showFileReferences(

@@ -488,7 +488,7 @@ test "Workbench: native markdown outline, sticky sections and folding" {
     defer workbench_window.deinit();
     try eventuallyContributions(workbench);
     try workbench.enableLanguageFeatures();
-    try std.testing.expect(workbench.markdown_features != null);
+    try std.testing.expect(workbench.markdown != null);
 
     const tab = workbench.activeTab().?;
     try tab.ensureControllers();
@@ -16055,7 +16055,7 @@ test "Markdown client follows workspace and configuration events without an edit
     defer a.free(settings);
     try wb.setUserSettingsPaths(&.{settings});
     try wb.enableLanguageFeatures();
-    const markdown = wb.markdown_features.?;
+    const markdown = wb.markdown.?.adapter.features;
     try std.testing.expectEqual(0, markdown.workspace_folders.len);
     try wb.workspace.addFolder(root);
     try std.testing.expectEqual(1, markdown.workspace_folders.len);
@@ -16075,7 +16075,7 @@ test "In-process language clients track shared models without an editor" {
     var first = try resolver.createResolvedModelReference(uri, "first.txt", "one", true);
     try wb.enableLanguageFeatures();
     const json = wb.json_features.?;
-    const markdown = wb.markdown_features.?;
+    const markdown = wb.markdown.?.adapter.features;
     try std.testing.expectEqual(1, json.documents.items.len);
     try std.testing.expectEqual(1, markdown.documents.items.len);
     var shared = try resolver.acquireModelReference(uri);
