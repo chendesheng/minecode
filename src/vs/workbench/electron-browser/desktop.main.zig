@@ -43,45 +43,35 @@ pub fn initPortableWorkbench(
 
 pub const reload_status: u8 = 254;
 
-/// Constructs the window from the desktop registrations, starts it and opens
-/// the launch paths. `Window` is the desktop window type (the terminal
-/// adaptation of electron-browser/window); keeping it a type parameter lets
-/// this VS-layer owner remain independent of `src/tui/`.
-pub fn createWorkbench(
-    comptime Window: type,
-    allocator: Allocator,
-    io: Io,
-    surface: *@import("ui").Window,
-    paths: []const []const u8,
-    previous: ?Window.PreviousState,
-    options: anytype,
-) !*Window {
-    return createWorkbenchWithFactory(Window, @import("../../editor/standalone/browser/terminalEditorView.zig").View.createWorkbenchHandle, allocator, io, surface, paths, previous, options);
-}
-
-/// Production workbench construction with an explicitly supplied editor-view
-/// factory. The test window uses this to inject its focused editor harness
-/// without reconstructing the service collection and startup sequence.
-pub fn createWorkbenchWithFactory(
-    comptime Window: type,
-    comptime factory: @import("../browser/parts/editor/editorPane.zig").EditorViewFactory,
-    allocator: Allocator,
-    io: Io,
-    surface: *@import("ui").Window,
-    paths: []const []const u8,
-    previous: ?Window.PreviousState,
-    options: anytype,
-) !*Window {
-    return DesktopMain.open(Window, factory, allocator, io, surface, paths, previous, options);
-}
+const EditorViewFactory = @import("../browser/parts/editor/editorPane.zig").EditorViewFactory;
+const ServiceCollection = @import("../../platform/instantiation/common/serviceCollection.zig").ServiceCollection;
 
 /// The terminal document is ready synchronously. Launch, session restore,
 /// reload and injected editor factories all enter through this sequence.
 pub const DesktopMain = struct {
-    pub fn open(comptime Window: type, comptime factory: @import("../browser/parts/editor/editorPane.zig").EditorViewFactory, allocator: Allocator, io: Io, surface: *ui.Window, paths: []const []const u8, previous: ?Window.PreviousState, options: IWorkbenchOptions) !*Window {
-        var services = try desktop_main.createServices(allocator);
-        defer services.deinit();
-        const workbench = try Window.init(allocator, io, factory, surface, &services, options, previous);
+    io: Io,
+    surface: *ui.Window,
+    services: ServiceCollection,
+
+    pub fn init(allocator: Allocator, io: Io, surface: *ui.Window) !DesktopMain {
+        return .{ .io = io, .surface = surface, .services = try desktop_main.createServices(allocator) };
+    }
+
+    pub fn deinit(self: *DesktopMain) void {
+        self.services.deinit();
+    }
+
+    /// Construction transfers the desktop service collection to the
+    /// workbench. Callers can supply instances before the transfer, and
+    /// register listeners and factories before startup.
+    pub fn createWorkbench(self: *DesktopMain, factory: EditorViewFactory, previous: ?Workbench.PreviousState, options: IWorkbenchOptions) !*Workbench {
+        return Workbench.init(self.services.allocator, self.io, factory, self.surface, &self.services, options, previous);
+    }
+
+    pub fn open(factory: EditorViewFactory, allocator: Allocator, io: Io, surface: *ui.Window, paths: []const []const u8, previous: ?Workbench.PreviousState, options: IWorkbenchOptions) !*Workbench {
+        var desktop = try DesktopMain.init(allocator, io, surface);
+        defer desktop.deinit();
+        const workbench = try desktop.createWorkbench(factory, previous, options);
         errdefer workbench.deinit();
         _ = try startup(workbench);
         for (paths) |path| try workbench.openPath(path);
@@ -369,7 +359,7 @@ pub fn startWorkbench(allocator: std.mem.Allocator, io: std.Io, surface: *ui.Win
 }
 
 pub fn startWorkbenchWithOptions(allocator: std.mem.Allocator, io: std.Io, surface: *ui.Window, paths: []const []const u8, previous: ?Workbench.PreviousState, options: @import("./terminalWorkbench.zig").IWorkbenchOptions) !*Workbench {
-    return createWorkbench(Workbench, allocator, io, surface, paths, previous, options);
+    return DesktopMain.open(@import("../../editor/standalone/browser/terminalEditorView.zig").View.createWorkbenchHandle, allocator, io, surface, paths, previous, options);
 }
 
 pub fn runWindowFromLauncher(

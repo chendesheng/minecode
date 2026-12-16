@@ -18,11 +18,9 @@ pub fn TestWindow(comptime Window: type, comptime factory: @import("../../browse
         pub fn initWithOptions(allocator: std.mem.Allocator, io: std.Io, paths: []const []const u8, cols: usize, rows: usize, options: WorkbenchOptions, previous: ?Window.PreviousState) !Self {
             const ui_window = try allocator.create(ui.Window);
             errdefer allocator.destroy(ui_window);
-            ui_window.* = try ui.Window.init(allocator, .{ .cols = @max(cols, 1), .rows = @max(rows, 1) });
+            try @import("../../electron-browser/terminalHost.zig").initUiWindow(ui_window, allocator, cols, rows);
             errdefer ui_window.deinit();
-            const doc = ui_window.document();
-            doc.setRoot(try doc.createElement(.div));
-            const workbench = try @import("../../electron-browser/desktop.main.zig").createWorkbenchWithFactory(Window, factory, allocator, io, ui_window, paths, previous, options);
+            const workbench = try @import("../../electron-browser/desktop.main.zig").DesktopMain.open(factory, allocator, io, ui_window, paths, previous, options);
             return .{ .ui_window = ui_window, .workbench = workbench };
         }
 

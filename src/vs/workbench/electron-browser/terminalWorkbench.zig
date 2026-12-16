@@ -1432,10 +1432,6 @@ pub const TerminalWorkbench = struct {
         return self;
     }
 
-    pub fn startup(self: *TerminalWorkbench) !*InstantiationService {
-        return desktop_main.DesktopMain.startup(self);
-    }
-
     /// Creating the scoped context also binds its consumers. The backing
     /// storage belongs to the window, including on partial startup failure.
     const ContextBinding = struct {

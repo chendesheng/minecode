@@ -10,6 +10,8 @@ fn expectLine(model: anytype, line: usize, expected: []const u8) !void {
 }
 
 const TestWindow = @import("../vs/workbench/test/browser/workbenchTestServices.zig").TestWindow(@import("../vs/workbench/electron-browser/terminalHost.zig").TerminalWorkbench, @import("../vs/editor/standalone/browser/terminalEditorView.zig").View.createWorkbenchHandle);
+const DesktopMain = @import("../vs/workbench/electron-browser/desktop.main.zig").DesktopMain;
+const createEditorHandle = @import("../vs/editor/standalone/browser/terminalEditorView.zig").View.createWorkbenchHandle;
 const git_fixture = @import("gitTestFixture.zig");
 const terminal_workbench = @import("../vs/workbench/electron-browser/terminalHost.zig");
 const renderFrame = terminal_workbench.renderFrame;
@@ -15436,9 +15438,9 @@ test "disposing a constructed workbench before startup leaves the window empty" 
     var surface: ui.Window = undefined;
     try @import("../vs/workbench/electron-browser/terminalHost.zig").initUiWindow(&surface, allocator, 48, 16);
     defer surface.deinit();
-    var services = try @import("../vs/workbench/workbench.common.main.zig").createServices(allocator);
-    defer services.deinit();
-    const wb = try Workbench.init(allocator, std.testing.io, @import("../vs/editor/standalone/browser/terminalEditorView.zig").View.createWorkbenchHandle, &surface, &services, .{}, null);
+    var desktop = try DesktopMain.init(allocator, std.testing.io, &surface);
+    defer desktop.deinit();
+    const wb = try desktop.createWorkbench(createEditorHandle, null, .{});
     try std.testing.expectEqual(.Starting, wb.lifecycle.phase);
     wb.deinit();
     try std.testing.expect(surface.document().root.?.firstChild() == null);
@@ -15456,19 +15458,19 @@ test "workbench mounts and disposes only its subtree in the terminal window" {
         const models = @import("../vs/editor/contrib/documentSymbols/browser/outlineModel.zig");
         var supplied_models = models.OutlineModelService.init(std.testing.allocator, std.testing.io);
         defer supplied_models.deinit();
-        var services = try @import("../vs/workbench/workbench.common.main.zig").createServices(std.testing.allocator);
-        defer services.deinit();
-        _ = try services.set(models.outline_model_service_id, &supplied_models);
-        const wb = try Workbench.init(std.testing.allocator, std.testing.io, @import("../vs/editor/standalone/browser/terminalEditorView.zig").View.createWorkbenchHandle, &surface, &services, .{}, null);
+        var desktop = try DesktopMain.init(std.testing.allocator, std.testing.io, &surface);
+        defer desktop.deinit();
+        _ = try desktop.services.set(models.outline_model_service_id, &supplied_models);
+        const wb = try desktop.createWorkbench(createEditorHandle, null, .{});
         defer wb.deinit();
         try std.testing.expect(wb.layout.main_container == null);
         try std.testing.expect(sibling.nextSibling() == null);
         try std.testing.expect(wb.native_window == null);
-        const instantiation = try wb.startup();
+        const instantiation = try DesktopMain.startup(wb);
         try std.testing.expectEqual(wb.instantiation, instantiation);
         try std.testing.expect(wb.native_window != null);
         try std.testing.expect(instantiation.strict);
-        try std.testing.expectError(error.WorkbenchAlreadyStarted, wb.startup());
+        try std.testing.expectError(error.WorkbenchAlreadyStarted, DesktopMain.startup(wb));
         try std.testing.expectEqual(&supplied_models, try wb.instantiation.invokeFunction(models.getOutlineModelService, .{}));
         const main = wb.layout.main_container.?;
         try std.testing.expectEqual(parent, main.parent.?);
@@ -15486,15 +15488,15 @@ test "workbench starts contribution and editor factory registries before context
     var surface: ui.Window = undefined;
     try @import("../vs/workbench/electron-browser/terminalHost.zig").initUiWindow(&surface, allocator, 48, 16);
     defer surface.deinit();
-    var services = try @import("../vs/workbench/workbench.common.main.zig").createServices(allocator);
-    defer services.deinit();
+    var desktop = try DesktopMain.init(allocator, std.testing.io, &surface);
+    defer desktop.deinit();
     var registry = editor_factory.EditorFactoryRegistry.init(allocator);
     defer registry.deinit();
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     const settings = try seedFile(allocator, std.testing.io, &tmp, "settings.json", "{\"workbench.editor.showTabs\":\"single\"}");
     defer allocator.free(settings);
-    const wb = try Workbench.init(allocator, std.testing.io, @import("../vs/editor/standalone/browser/terminalEditorView.zig").View.createWorkbenchHandle, &surface, &services, .{ .initial_user_settings_paths = &.{settings} }, .{ .registry = &registry });
+    const wb = try desktop.createWorkbench(createEditorHandle, .{ .registry = &registry }, .{ .initial_user_settings_paths = &.{settings} });
     defer wb.deinit();
     const Probe = struct {
         window: *Workbench,
@@ -15530,7 +15532,7 @@ test "workbench starts contribution and editor factory registries before context
     try wb.contributions.register(.block_restore, &probe, Probe.contribution);
     try registry.registerEditorSerializerFactory(ImagePreviewEditorInput.ID, .{ .context = &probe, .create = Probe.factory });
     try std.testing.expectEqual(@as(usize, 0), probe.stage);
-    _ = try wb.startup();
+    _ = try DesktopMain.startup(wb);
     try std.testing.expectEqual(@as(usize, 2), probe.stage);
     try std.testing.expect(wb.panel_part.title_menu != null);
     try std.testing.expectEqual(0, wb.panel_part.view_title_menus.count());
