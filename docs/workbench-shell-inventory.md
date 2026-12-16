@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `cfe89f337`.
+This snapshot covers the 2026-12-17 working tree based on `cefa91d33`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -14,7 +14,7 @@ Paths are relative to `src/vs/workbench/`.
 | `electron-browser/desktop.main.zig` | 1059 | DesktopMain.open, launch setup, restore and reload, launch options, input delivery | Finish separating launch-only service setup from the renderer |
 | `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
 | `electron-browser/terminalHost.zig` | 243 | Readiness, decoding, resize, presentation and image reports | Keep terminal report normalization at the boundary |
-| `electron-browser/terminalWorkbench.zig` | 5263 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
+| `electron-browser/terminalWorkbench.zig` | 5225 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
 
 The production import graph has no `src/tui/` exceptions. The earlier
 `terminalServices.zig` adapter and `browser/workbenchHost.zig` have been
@@ -98,6 +98,9 @@ entry and the generic workbench test fixture.
 | Settings and listener order | DesktopMain.initServices applies user settings and editor options before Ready. The window retains native subscriptions before Workbench.startup. Workbench creates and releases WorkbenchContextKeysHandler. Menus subscribe to their own scopes. The context factory only supplies context keys. | Startup probe checks settings and listeners before the context service is resolved, plus disposal and partial startup tests |
 | Host notification and restore callbacks | Notifications factory in `browser/parts/notifications/notificationsCommands.zig` and one-shot Restoration in `browser/parts/editor/editorRestoration.zig` | Notification, session and workspace restoration tests |
 | Panel tab visibility | ViewContainerModel evaluates registered conditions. PaneCompositeBar observes active descriptors. Output and terminal changes no longer refresh every tab. | Hidden active views, direct opens, listener disposal, preview activation before input and reset after restore |
+| Panel body lifetime | PaneCompositePart creates Output, Debug Console and Refactor Preview on demand. Each factory owns its view and releases it during part disposal. The preview contribution handles completion. | First reveal, switching, restore, preview cancellation and teardown with an active themed panel |
+| Focus and view visibility | ViewsService publishes focusedView and `view.<id>.visible` from panel and shared pane events. ContextKeyService retains generated names. SCM emits registered view IDs. | Reused key buffers, late blur, collapse, registration disposal, panel restore and Graph clicks |
+| Output channels | OutputService reveals channels and observes body visibility. Output actions and the mounted view share a picker. | Task log focus, active channel reopen, extension channel selection and saving the original channel |
 | Panel view lookup | ViewsService resolves the active descriptor and the live single-view body. PaneCompositePart tracks the focused composite. | Problems on first mount, preview lookup before and after activation, Debug Console and Output focus |
 | Title menus | PanelPart creates PanelTitle with the mounted title. The Problems and Refactor Preview bodies declare their menus. EditorGroupView creates actions for a mounted pane and releases them when empty. | Startup before presentation, merged panel actions, close and reopen, Multi Diff toolbar context |
 | Editor history and recents | Navigation and Reopen Closed Editor resolve `IHistoryService` through Action2. `NativeWorkspacesService` owns application recents and publishes changes. The history descriptor resolves storage, workspaces, files and context keys before editor restoration. The window supplies navigation and native callbacks. | Reopen a batch and a moved tab, filtered navigation, cancellation, global before workspace clear, removal of a missing entry |

@@ -416,9 +416,23 @@ content. Reopening Refactor Preview reuses its original button listeners.
 Panel focus is identified by the focused composite. Registered descriptors
 drive the tab bar through ViewContainerModel. The bulk edit contribution
 sets the preview condition before opening and resets it after restoring
-the previous panel. The views service resolves the single-view body
-through its active descriptor. Desktop composition still supplies the
-explicit body slots and creates several views before first reveal.
+the previous panel. The preview contribution listens to completion for
+the duration of the edit. Debug Console, Output and Refactor Preview
+now resolve their dependencies on first reveal. PaneCompositePart
+retains each instance through switches and disposes it before its
+services go away. Closing the window releases the bodies without
+rendering a replacement placeholder.
+
+ViewsService binds the focused view and publishes visibility after
+updating the per-view context key. A late blur cannot clear a different
+view's focus. The panel and shared pane containers deliver these changes
+without waiting for paint. SCM keeps its local layout aliases but
+identifies Changes and Graph by their registered IDs in service events.
+The Output service observes its view directly. Tasks, extensions and
+channel selection use the same reveal path with caller-selected focus.
+Desktop composition still supplies factory options, sidebar slots and
+an Output link opener. The standalone Search and Extensions slots have
+no shared pane visibility or focus event yet.
 SCMContribution mounts and unregisters Changes and Graph independently
 of Git activation. Group menus follow the visible repository lifetime.
 The Git provider supplies the input command and an observable action
@@ -747,7 +761,10 @@ Make each checker change in the same change as the corresponding migration.
   scenarios and all existing behavior assertions.
   The composite bar and pane composite lifecycle cases now run from
   `compositeBar.test.zig` and `paneCompositePart.test.zig` in the
-  workbench root. The mounted keyboard and terminal cases remain in TUI.
+  workbench root. The mounted focus, visibility and Outline lookup
+  cases run from `services/views/test/browser/viewsService.test.zig`
+  through the shared TestWindow factory. The mounted keyboard and
+  terminal cases remain in TUI.
 - [x] The benchmark default and help use `src/vs/workbench/browser/workbench.zig`.
 - [x] Run the before/after comparison with the same fixed baseline input.
 - [x] Update [design](design.md), [terminal UI](terminal-ui.md), the

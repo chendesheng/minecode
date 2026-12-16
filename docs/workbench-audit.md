@@ -11,6 +11,22 @@ desktop adapters, importers, tests and ownership gaps.
 
 ## Startup and input ownership on 2026-12-17
 
+The single-view panel factory adapts `ViewPaneContainer.createView`.
+The instantiation service supplies dependencies on first reveal.
+`CompositePart.dispose` clears registrations before releasing views.
+A teardown test with an active themed preview exposed an invalid theme
+read when shutdown followed the ordinary tab removal path. Shutdown
+now disposes all owned panel bodies without a placeholder update.
+
+As in `viewsService.ts`, the context key changes before the public
+visibility event. The panel uses a single body for a merged view.
+Shared containers forward expansion, focus and removal. The two focus
+events use one typed Zig payload with the view ID and focus state.
+Only a matching blur resets the key. The terminal still uses layout
+aliases for Changes and Graph. Public events use the registered IDs.
+`outputServices.ts` observes view visibility. The port uses the same
+event on hide to notify extension clients of the hidden channel.
+
 The root context service is available during `BlockRestore`. As in
 `workbench.ts`, the workbench handler binds layout and working-copy keys
 after editor factories start. The startup test resolves the service from

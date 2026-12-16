@@ -710,6 +710,11 @@ groups; the profile's `User/tasks.json` and the tasks section of a
 Rerun Last, Restart/Terminate, Show Running Tasks, Configure Tasks, Open
 Workspace/User Tasks and Show Task Log. The tasks output channel is registered
 before the service and can be selected from the Output panel.
+The task log can reveal an already active channel while preserving editor
+focus. Output actions share the channel picker with the mounted view.
+Save Output As keeps the channel selected at invocation through the path
+prompt. The terminal uses Quick Input for one local destination and
+does not implement the native multi-file save dialog.
 
 Terminal logical lines (including wrapped rows) feed the StartStop collector;
 the built-in matcher registry covers `$msCompile`, `$tsc`, `$tsc-watch`, `$go`,
@@ -2389,6 +2394,14 @@ remains separate from the service's optional delegate.
   its contents leaves the descriptor active. Refactor Preview follows
   `refactorPreview.enabled` through the shared context service. A direct
   terminal open can also show an empty tab until the composite closes.
+  Debug Console, Output and Refactor Preview use typed constructors on
+  first reveal. Switching keeps their mounted state. The preview
+  contribution owns the completion subscription for its current session.
+  The views service receives body visibility and focus from panel views
+  and shared containers. It sets `view.<id>.visible` before the public
+  event and clears `focusedView` only when the corresponding view blurs.
+  The context service retains generated names for the window lifetime.
+  Standalone Search and Extensions still have separate sidebar bindings.
   `Ctrl-J`
   toggles the panel, `Ctrl-Shift-M` opens/focuses Problems, `Ctrl-Shift-U`
   toggles Output, `Ctrl-Shift-Y` toggles Debug Console and `Alt-Shift-T`
