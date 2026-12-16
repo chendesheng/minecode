@@ -4414,11 +4414,7 @@ pub const TerminalWorkbench = struct {
 
     fn applyThemeToParts(self: *TerminalWorkbench, palette: ?*const theme_colors_mod.ThemeColors) void {
         self.copy_support.feedback = theme_colors_mod.ThemeColors.flashFeedback(palette, &self.window_events);
-        editor_contrib_css.hover.registerTheme(self.ui_window.document(), theme_colors_mod.ThemeColors.hoverTheme(palette)) catch {};
-        editor_contrib_css.parameter_hints.registerTheme(self.ui_window.document(), editor_contrib_css.parameter_hints.resolveTheme(if (palette) |colors| colors.interface() else null)) catch {};
-        editor_contrib_css.rename.registerTheme(self.ui_window.document(), editor_contrib_css.rename.resolveTheme(if (palette) |colors| colors.interface() else null)) catch {};
-        editor_contrib_css.light_bulb.registerTheme(self.ui_window.document(), editor_contrib_css.light_bulb.resolveTheme(if (palette) |colors| colors.interface() else null)) catch {};
-        editor_contrib_css.message.registerTheme(self.ui_window.document(), editor_contrib_css.message.resolveTheme(if (palette) |colors| colors.interface() else null)) catch {};
+        editor_contrib_css.registerTheme(self.ui_window.document(), if (palette) |colors| colors.interface() else null) catch {};
         self.applyContextMenuTheme(palette);
         if (self.sidebar) |sidebar| sidebar.setThemeColors(palette);
         self.search_window.setThemeColors(palette);

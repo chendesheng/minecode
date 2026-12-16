@@ -597,11 +597,7 @@ pub const View = struct {
         errdefer self.surface.deinit();
         try editor_css.register(self.surface.document());
         try editor_contrib_css.register(self.surface.document());
-        try editor_contrib_css.hover.registerTheme(self.surface.document(), editor_theme.hoverTheme(self.theme_colors));
-        try editor_contrib_css.parameter_hints.registerTheme(self.surface.document(), editor_contrib_css.parameter_hints.resolveTheme(self.themeColors()));
-        try editor_contrib_css.rename.registerTheme(self.surface.document(), editor_contrib_css.rename.resolveTheme(self.themeColors()));
-        try editor_contrib_css.light_bulb.registerTheme(self.surface.document(), editor_contrib_css.light_bulb.resolveTheme(self.themeColors()));
-        try editor_contrib_css.message.registerTheme(self.surface.document(), editor_contrib_css.message.resolveTheme(self.themeColors()));
+        try editor_contrib_css.registerTheme(self.surface.document(), self.themeColors());
         self.owns_surface = true;
     }
 
@@ -1473,11 +1469,7 @@ pub const View = struct {
         self.editor.on_did_change_color_theme.fire(self.themeColors()) catch {};
         _ = self.terminal_view_host.setColorTheme(if (theme) |t| t.theme_type else .DARK);
         if (self.owns_surface) {
-            editor_contrib_css.hover.registerTheme(self.surface.document(), editor_theme.hoverTheme(theme)) catch {};
-            editor_contrib_css.parameter_hints.registerTheme(self.surface.document(), editor_contrib_css.parameter_hints.resolveTheme(theme)) catch {};
-            editor_contrib_css.rename.registerTheme(self.surface.document(), editor_contrib_css.rename.resolveTheme(theme)) catch {};
-            editor_contrib_css.light_bulb.registerTheme(self.surface.document(), editor_contrib_css.light_bulb.resolveTheme(theme)) catch {};
-            editor_contrib_css.message.registerTheme(self.surface.document(), editor_contrib_css.message.resolveTheme(theme)) catch {};
+            editor_contrib_css.registerTheme(self.surface.document(), theme) catch {};
         }
         self.ghost_text.editor_foreground = editor_theme.resolveColor(theme, "editor.foreground", .{ 212, 212, 212 });
         self.ghost_text.foreground = editor_theme.resolveColor(theme, "editorGhostText.foreground", .{ 128, 128, 128 });

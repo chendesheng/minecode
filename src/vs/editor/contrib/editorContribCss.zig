@@ -40,6 +40,15 @@ pub fn register(doc: *ui.Document) !void {
     _ = try doc.registerSheet(goto_error.sheet);
 }
 
+/// Standalone and shared workbench documents use the same contribution
+/// sheets. Replace each themed range in place when the color theme changes.
+pub fn registerTheme(doc: *ui.Document, theme: ?@import("../../platform/theme/common/themeService.zig").IColorTheme) !void {
+    try hover.registerTheme(doc, @import("../common/editorTheme.zig").hoverTheme(theme));
+    inline for (.{ parameter_hints, rename, light_bulb, message }) |module| {
+        try module.registerTheme(doc, module.resolveTheme(theme));
+    }
+}
+
 test "editor contrib css: sheets register into disjoint class ranges" {
     const allocator = std.testing.allocator;
     var doc = try ui.Document.init(allocator, .{ .cols = 20, .rows = 4 });
