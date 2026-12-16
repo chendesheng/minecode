@@ -23,18 +23,23 @@ pub const ShowAllCommandsAction = struct {
     pub const descriptor = actions.Action2{
         .command = .{ .id = ID, .title = label },
         .f1 = true,
-        .keybindings = &.{.{
-            .id = ID,
-            .weight = @backingInt(bindings.KeybindingWeight.WorkbenchContrib),
-            .bindings = .{
-                .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.KeyP),
-                .secondary = &.{
-                    @backingInt(key_codes.KeyCode.F1),
-                    // Terminal alias for keyboards without a distinct Ctrl+Shift+P.
-                    key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.KeyP),
+        .keybindings = &.{
+            .{
+                .id = ID,
+                .weight = @backingInt(bindings.KeybindingWeight.WorkbenchContrib),
+                .bindings = .{
+                    .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.KeyP),
+                    .secondary = &.{@backingInt(key_codes.KeyCode.F1)},
                 },
             },
-        }},
+            .{
+                // Only the terminal alias yields to Search's Alt+P (Preserve Case).
+                .id = ID,
+                .weight = @backingInt(bindings.KeybindingWeight.WorkbenchContrib),
+                .when = &.{ .Not = @import("../../search/common/constants.zig").SearchContext.search_view_focused },
+                .bindings = .{ .primary = key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.KeyP) },
+            },
+        },
         .context = @constCast(&{}),
         .run_fn = run,
     };

@@ -70,14 +70,25 @@ pub fn closeReplace(view: *SearchView) void {
 const TerminalSearchView = @import("searchViewTerminal.zig").SearchView;
 const SearchCommandIds = @import("../common/constants.zig").SearchCommandIds;
 const base = @import("searchActionsBase.zig");
-pub const toggle_case_sensitive = base.viewAction(SearchCommandIds.toggle_case_sensitive, "Toggle Case Sensitive", .active, TerminalSearchView.commandToggle, .{.match_case});
-pub const toggle_whole_word = base.viewAction(SearchCommandIds.toggle_whole_word, "Toggle Whole Word", .active, TerminalSearchView.commandToggle, .{.whole_word});
-pub const toggle_regex = base.viewAction(SearchCommandIds.toggle_regex, "Toggle Regex", .active, TerminalSearchView.commandToggle, .{.regex});
-pub const toggle_preserve_case = base.viewAction(SearchCommandIds.toggle_preserve_case, "Toggle Preserve Case", .active, TerminalSearchView.commandToggle, .{.preserve_case});
-pub const focus_next_search_result = base.viewAction(SearchCommandIds.focus_next_search_result, "Focus Next Search Result", .open, TerminalSearchView.commandFocusNext, .{});
-pub const focus_previous_search_result = base.viewAction(SearchCommandIds.focus_previous_search_result, "Focus Previous Search Result", .open, TerminalSearchView.commandFocusPrevious, .{});
 const keys = @import("../../../../base/common/keyCodes.zig");
 const mod = keys.KeyMod;
+
+// findModel.ts supplies the Alt shortcuts. The terminal uses CtrlCmd
+// as Ctrl on every host and accepts shifted Alt letters as aliases.
+fn optionBinding(comptime key: keys.KeyCode) @import("../../../../platform/keybinding/common/keybindingsRegistry.zig").IKeybindings {
+    return .{
+        .primary = mod.Alt | @backingInt(key),
+        .secondary = &.{mod.Alt | mod.Shift | @backingInt(key)},
+        .mac = .{ .primary = mod.CtrlCmd | mod.Alt | @backingInt(key) },
+    };
+}
+
+pub const toggle_case_sensitive = base.withSearchKeybinding(base.viewAction(SearchCommandIds.toggle_case_sensitive, "Toggle Case Sensitive", .active, TerminalSearchView.commandToggle, .{.match_case}), optionBinding(.KeyC));
+pub const toggle_whole_word = base.withSearchKeybinding(base.viewAction(SearchCommandIds.toggle_whole_word, "Toggle Whole Word", .active, TerminalSearchView.commandToggle, .{.whole_word}), optionBinding(.KeyW));
+pub const toggle_regex = base.withSearchKeybinding(base.viewAction(SearchCommandIds.toggle_regex, "Toggle Regex", .active, TerminalSearchView.commandToggle, .{.regex}), optionBinding(.KeyR));
+pub const toggle_preserve_case = base.withSearchKeybinding(base.viewAction(SearchCommandIds.toggle_preserve_case, "Toggle Preserve Case", .active, TerminalSearchView.commandToggle, .{.preserve_case}), optionBinding(.KeyP));
+pub const focus_next_search_result = base.viewAction(SearchCommandIds.focus_next_search_result, "Focus Next Search Result", .open, TerminalSearchView.commandFocusNext, .{});
+pub const focus_previous_search_result = base.viewAction(SearchCommandIds.focus_previous_search_result, "Focus Previous Search Result", .open, TerminalSearchView.commandFocusPrevious, .{});
 
 // Retain the terminal Alt+D bindings alongside the upstream shortcut.
 pub const toggle_query_details = base.withSearchKeybinding(

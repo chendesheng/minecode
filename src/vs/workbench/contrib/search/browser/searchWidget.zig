@@ -764,6 +764,7 @@ pub const SearchWidget = struct {
                     (event.key.char < '0' or event.key.char > '9')) return true;
                 return self.inputKey(&self.context_lines, event);
             }
+            if (event.mods.ctrl or event.mods.alt) return false;
             if (event.key == .enter or (event.key == .char and event.key.char == ' ')) self.activate(control);
             return event.key != .up and event.key != .down;
         }

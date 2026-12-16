@@ -722,22 +722,6 @@ pub const SearchView = struct {
             self.setControllerFocusFromField();
             return .handled;
         }
-        if (std.mem.eql(u8, command, "search.action.toggleCaseSensitive")) {
-            self.toggleOption(.match_case);
-            return .handled;
-        }
-        if (std.mem.eql(u8, command, "search.action.toggleWholeWord")) {
-            self.toggleOption(.whole_word);
-            return .handled;
-        }
-        if (std.mem.eql(u8, command, "search.action.toggleRegex")) {
-            self.toggleOption(.regex);
-            return .handled;
-        }
-        if (std.mem.eql(u8, command, "search.action.togglePreserveCase")) {
-            self.toggleOption(.preserve_case);
-            return .handled;
-        }
         if (std.mem.eql(u8, command, "search.action.replace")) {
             if (self.results_focused and self.model.isReplaceActive()) {
                 self.replaceSelected();
@@ -1195,28 +1179,6 @@ pub const SearchView = struct {
                 }
             }
         }
-        if (event.mods.alt and !event.mods.ctrl and event.key == .char) {
-            switch (event.key.char) {
-                'c', 'C' => {
-                    self.toggleOption(.match_case);
-                    return .handled;
-                },
-                'w', 'W' => {
-                    self.toggleOption(.whole_word);
-                    return .handled;
-                },
-                'r', 'R' => {
-                    self.toggleOption(.regex);
-                    return .handled;
-                },
-                'p', 'P' => {
-                    self.toggleOption(.preserve_case);
-                    return .handled;
-                },
-                else => {},
-            }
-        }
-
         if (event.mods.alt and event.key == .enter and !event.mods.ctrl) {
             if (self.results_focused and self.model.isReplaceActive()) {
                 self.replaceSelected();
@@ -2648,38 +2610,6 @@ const search_keybinding_rules = [_]keybinding_registry.IKeybindingRule{
         .bindings = .{
             .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyR),
             .secondary = &.{key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.KeyR)},
-        },
-    },
-    .{
-        .id = "search.action.toggleCaseSensitive",
-        .weight = 200,
-        .bindings = .{
-            .primary = key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.KeyC),
-            .secondary = &.{key_codes.KeyMod.Alt | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.KeyC)},
-        },
-    },
-    .{
-        .id = "search.action.toggleWholeWord",
-        .weight = 200,
-        .bindings = .{
-            .primary = key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.KeyW),
-            .secondary = &.{key_codes.KeyMod.Alt | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.KeyW)},
-        },
-    },
-    .{
-        .id = "search.action.toggleRegex",
-        .weight = 200,
-        .bindings = .{
-            .primary = key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.KeyR),
-            .secondary = &.{key_codes.KeyMod.Alt | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.KeyR)},
-        },
-    },
-    .{
-        .id = "search.action.togglePreserveCase",
-        .weight = 200,
-        .bindings = .{
-            .primary = key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.KeyP),
-            .secondary = &.{key_codes.KeyMod.Alt | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.KeyP)},
         },
     },
     .{ .id = "search.action.replace", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.Enter) } },

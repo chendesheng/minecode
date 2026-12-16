@@ -2421,6 +2421,47 @@ test "Workbench: sidebar renders and opens a file" {
     try std.testing.expect(workbench.layout.isVisible(.sidebar));
 }
 
+test "Workbench: Search options use the scoped action IDs and user overrides" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, io, &tmp, "search-options.json",
+        \\[
+        \\  {"key":"alt+c","command":"-toggleSearchCaseSensitive"},
+        \\  {"key":"alt+w","command":"toggleSearchCaseSensitive","when":"searchViewletFocus"}
+        \\]
+    );
+    defer allocator.free(path);
+    const window = try TestWindow.init(allocator, io, &.{}, 80, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.initSidebarFromWorkspace();
+    try std.testing.expect(try wb.showActivityById("search"));
+    const view = wb.search_window.view.?;
+    const alt_c = ui.KeyEvent{ .key = .{ .char = 'c' }, .mods = .{ .alt = true } };
+    const alt_w = ui.KeyEvent{ .key = .{ .char = 'w' }, .mods = .{ .alt = true } };
+    try std.testing.expect(dispatchWindowKey(wb, &alt_c));
+    try std.testing.expect(view.widget.match_case);
+    try wb.setKeybindingsPaths(&.{path});
+    _ = dispatchWindowKey(wb, &alt_c);
+    try std.testing.expect(view.widget.match_case);
+    try std.testing.expect(dispatchWindowKey(wb, &alt_w));
+    try std.testing.expect(!view.widget.match_case);
+    try std.testing.expect(!view.widget.whole_word);
+    try wb.setKeybindingsPaths(&.{});
+    try std.testing.expect(dispatchWindowKey(wb, &alt_w));
+    try std.testing.expect(view.widget.whole_word);
+    try std.testing.expect(dispatchWindowKey(wb, &.{ .key = .{ .char = 'r' }, .mods = .{ .alt = true } }));
+    try std.testing.expect(view.widget.regex);
+    try std.testing.expect(dispatchWindowKey(wb, &.{ .key = .{ .char = 'p' }, .mods = .{ .alt = true } }));
+    try std.testing.expect(view.widget.preserve_case);
+    try std.testing.expect(!wb.quick_access.isOpen());
+    try std.testing.expect(try wb.showActivityById("explorer"));
+    try std.testing.expect(dispatchWindowKey(wb, &.{ .key = .{ .char = 'p' }, .mods = .{ .alt = true } }));
+    try std.testing.expect(wb.quick_access.isOpen());
+}
+
 test "Workbench: Search respects shortcut removals before mount and on reload" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
