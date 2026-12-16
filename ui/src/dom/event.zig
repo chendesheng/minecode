@@ -440,6 +440,9 @@ pub const MouseKind = enum { down, move, up, click, dblclick, wheel };
 /// A mouse event in terminal-cell coordinates, both zero-based.
 pub const MouseEvent = struct {
     kind: MouseKind = .down,
+    /// Window input and its derived events carry the browser's isTrusted
+    /// distinction. Explicit DOM dispatch clears it, even on a copy.
+    is_trusted: bool = false,
     /// Boundary events derive from motion. Keep them distinct from the
     /// decoded sample so a terminal driver cannot inject a partial crossing.
     boundary: ?MouseBoundary = null,
@@ -1020,7 +1023,7 @@ fn runDefaultAction(document: *dom.Document, event: *KeyEvent, scope: ?*dom.Node
             };
             if (space) {
                 var click = MouseEvent{ .kind = .click, .button = .left };
-                dispatchMouse(document, target, &click);
+                dispatchWindowMouse(document, target, &click);
                 return true;
             }
         }
@@ -1057,6 +1060,7 @@ fn fireBoundary(document: *dom.Document, target: *dom.Node, related: ?*dom.Node,
     var event = MouseEvent{
         .kind = .move,
         .boundary = kind,
+        .is_trusted = sample.is_trusted,
         .target = target,
         .related_target = related,
         .document = document,
@@ -1135,6 +1139,15 @@ pub fn updateMouseTarget(document: *dom.Document, next: ?*dom.Node, sample: *con
 /// records `target` as the document's hover target; `Element.hover_style` is
 /// applied by the painter.
 pub fn dispatchMouse(document: *dom.Document, target: *dom.Node, event: *MouseEvent) void {
+    dispatchMouseImpl(document, target, event, false);
+}
+
+pub fn dispatchWindowMouse(document: *dom.Document, target: *dom.Node, event: *MouseEvent) void {
+    dispatchMouseImpl(document, target, event, true);
+}
+
+fn dispatchMouseImpl(document: *dom.Document, target: *dom.Node, event: *MouseEvent, trusted: bool) void {
+    event.is_trusted = trusted;
     const lifetime = target.ownerDocument().currentGeneration();
     _ = target.retain();
     defer if (lifetime.isCurrent()) target.release();
@@ -1212,7 +1225,7 @@ pub fn dispatchMouse(document: *dom.Document, target: *dom.Node, event: *MouseEv
             .delta_x = event.delta_x,
             .delta_y = event.delta_y,
         };
-        dispatchMouse(document, target, &dbl);
+        dispatchMouseImpl(document, target, &dbl, trusted);
     }
 }
 

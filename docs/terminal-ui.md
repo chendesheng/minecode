@@ -68,6 +68,13 @@ Sashes capture move and release at the document root and select the
 resize pointer themselves. Both cells of a shared divider remain active.
 The terminal highlights the sash immediately. Linked hover and the
 browser hover delay remain unported.
+Mouse listeners can distinguish window input from explicit DOM dispatch.
+Following [WebKit EventTarget](https://github.com/WebKit/WebKit/blob/main/Source/WebCore/dom/EventTarget.cpp),
+`Document.dispatchMouse` clears `is_trusted` even when a listener forwards a
+copy of a window sample. Pointer capture, boundary crossings and generated
+clicks retain the window origin. This distinguishes nested dispatch from
+another physical press. The flag conveys no permissions.
+
 `Window.dispatchMouseAt` matches press and release on the same button.
 Status labels have stable element IDs so a focus repaint between the two
 events preserves the click. A release over another action cancels activation.

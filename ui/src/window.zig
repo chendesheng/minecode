@@ -8,6 +8,7 @@ const ansi = @import("terminal/ansi.zig");
 const cell = @import("render/cell.zig");
 const cell_border = @import("render/cell_border.zig");
 const dom = @import("dom/dom.zig");
+const dispatchWindowMouse = @import("dom/event.zig").dispatchWindowMouse;
 const box = @import("layout/box.zig");
 const frame_mod = @import("render/frame.zig");
 const layout = @import("layout/layout.zig");
@@ -669,7 +670,7 @@ pub const Window = struct {
         if (moving or event.kind == .up) if (self.doc.pointer_capture) |captured| {
             self.setPressedControl(null);
             const changed = moving and self.doc.hoverTarget() != captured;
-            self.doc.dispatchMouse(captured, event);
+            dispatchWindowMouse(&self.doc, captured, event);
             if (event.kind == .up) self.doc.pointer_capture = null;
             return changed;
         };
@@ -695,14 +696,14 @@ pub const Window = struct {
         };
         if (event.kind == .down) self.setPressedControl(if (event.button == .left) control_id else null);
         if (event.kind == .up or (moving and !std.meta.eql(control_id, pressed))) self.setPressedControl(null);
-        self.doc.dispatchMouse(target, event);
+        dispatchWindowMouse(&self.doc, target, event);
         if (control != null and event.button == .left) {
             if (event.kind == .up and std.meta.eql(pressed, control_id)) {
                 var click = dom.MouseEvent{ .kind = .click, .button = .left, .x = event.x, .y = event.y, .mods = event.mods, .detail = event.detail };
                 // A mouseup listener may have removed or replaced the control.
                 if (try self.elementFromPoint(event.x, event.y)) |hit| {
                     if (activationControl(hit)) |current| {
-                        if (std.meta.eql(controlId(current), pressed.?)) self.doc.dispatchMouse(current, &click);
+                        if (std.meta.eql(controlId(current), pressed.?)) dispatchWindowMouse(&self.doc, current, &click);
                     }
                 }
             }
