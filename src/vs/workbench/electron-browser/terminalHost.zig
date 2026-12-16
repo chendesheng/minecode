@@ -1392,41 +1392,56 @@ pub fn handleDialogMouse(self: *Workbench, event: *ui.MouseEvent) bool {
 /// resolver (like the side bar), where the registered picker list receives the
 /// ported VSCodeVim `list.*` defaults.
 pub fn handleBreadcrumbPopupKey(self: *Workbench, event: *const ui.KeyEvent) !bool {
-    // The quick pick is a modal input above the picker and keeps the keyboard.
-    if (self.quick_access.isOpen()) return false;
-    const popup = self.breadcrumbs.picker orelse return false;
-    if (!popup.isVisible()) return false;
-
-    // A partially typed chord owns the next key, like the browser keybinding
-    // service: it must resolve or cancel before the tree sees Enter/Escape.
-    if (self.global_service) |service| {
-        if (service.inChordMode()) {
-            _ = service.dispatch(event.*);
-            self.requestFrame();
-            return true;
-        }
-    }
-
-    if (!popup.dispatchKey(event)) {
-        if (try handleGlobalKey(self, event)) {
-            self.requestFrame();
-            return true;
-        }
-    }
-    // A global command can replace or destroy the picker; re-read the
-    // collection instead of using the captured pointer.
-    if (!self.breadcrumbs.pickerVisible() and self.focus == .breadcrumbs) self.focusEditor();
-    self.requestFrame();
-    return true;
+    return self.breadcrumbs.handlePopupKey(event, breadcrumbsPopupHost(self));
 }
 
 pub fn handleBreadcrumbPopupMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
-    const popup = self.breadcrumbs.picker orelse return false;
-    if (!popup.isVisible()) return false;
-    popup.dispatchMouse(event);
-    if (!self.breadcrumbs.pickerVisible() and self.focus == .breadcrumbs) self.focusEditor();
-    self.requestFrame();
+    return self.breadcrumbs.handlePopupMouse(event, breadcrumbsPopupHost(self));
+}
+
+fn breadcrumbsQuickAccessOpen(context: *anyopaque) bool {
+    const self: *Workbench = @ptrCast(@alignCast(context));
+    return self.quick_access.isOpen();
+}
+
+fn breadcrumbsDispatchChord(context: *anyopaque, event: *const ui.KeyEvent) bool {
+    const self: *Workbench = @ptrCast(@alignCast(context));
+    const service = self.global_service orelse return false;
+    if (!service.inChordMode()) return false;
+    _ = service.dispatch(event.*);
     return true;
+}
+
+fn breadcrumbsHandleGlobalKey(context: *anyopaque, event: *const ui.KeyEvent) !bool {
+    const self: *Workbench = @ptrCast(@alignCast(context));
+    return handleGlobalKey(self, event);
+}
+
+fn breadcrumbsIsFocused(context: *anyopaque) bool {
+    const self: *Workbench = @ptrCast(@alignCast(context));
+    return self.focus == .breadcrumbs;
+}
+
+fn breadcrumbsFocusEditor(context: *anyopaque) void {
+    const self: *Workbench = @ptrCast(@alignCast(context));
+    self.focusEditor();
+}
+
+fn breadcrumbsRequestFrame(context: *anyopaque) void {
+    const self: *Workbench = @ptrCast(@alignCast(context));
+    self.requestFrame();
+}
+
+fn breadcrumbsPopupHost(workbench: *Workbench) @import("../browser/parts/editor/breadcrumbsControl.zig").BreadcrumbsControlCollection.PopupHost {
+    return .{
+        .context = workbench,
+        .quick_access_open = breadcrumbsQuickAccessOpen,
+        .dispatch_chord_if_active = breadcrumbsDispatchChord,
+        .handle_global_key = breadcrumbsHandleGlobalKey,
+        .is_breadcrumbs_focused = breadcrumbsIsFocused,
+        .focus_editor = breadcrumbsFocusEditor,
+        .request_frame = breadcrumbsRequestFrame,
+    };
 }
 
 /// Routes a claimed drag before ordinary workbench mouse targets.

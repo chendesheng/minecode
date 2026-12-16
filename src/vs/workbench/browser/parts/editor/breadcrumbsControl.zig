@@ -923,6 +923,49 @@ pub const BreadcrumbsControlCollection = struct {
         return if (self.picker) |picker| picker.isVisible() else false;
     }
 
+    /// Window routing for the visible breadcrumb picker. The collection owns
+    /// the popup and its key/mouse handling; the window supplies global
+    /// keybinding, focus and frame callbacks.
+    pub const PopupHost = struct {
+        context: *anyopaque,
+        quick_access_open: *const fn (*anyopaque) bool,
+        dispatch_chord_if_active: *const fn (*anyopaque, *const ui.KeyEvent) bool,
+        handle_global_key: *const fn (*anyopaque, *const ui.KeyEvent) anyerror!bool,
+        is_breadcrumbs_focused: *const fn (*anyopaque) bool,
+        focus_editor: *const fn (*anyopaque) void,
+        request_frame: *const fn (*anyopaque) void,
+    };
+
+    pub fn handlePopupKey(self: *BreadcrumbsControlCollection, event: *const ui.KeyEvent, host: PopupHost) !bool {
+        if (host.quick_access_open(host.context)) return false;
+        const popup = self.picker orelse return false;
+        if (!popup.isVisible()) return false;
+        if (host.dispatch_chord_if_active(host.context, event)) {
+            host.request_frame(host.context);
+            return true;
+        }
+        if (!popup.dispatchKey(event)) {
+            if (try host.handle_global_key(host.context, event)) {
+                host.request_frame(host.context);
+                return true;
+            }
+        }
+        // A global command can replace or destroy the picker; re-read the
+        // collection instead of using the captured pointer.
+        if (!self.pickerVisible() and host.is_breadcrumbs_focused(host.context)) host.focus_editor(host.context);
+        host.request_frame(host.context);
+        return true;
+    }
+
+    pub fn handlePopupMouse(self: *BreadcrumbsControlCollection, event: *const ui.MouseEvent, host: PopupHost) bool {
+        const popup = self.picker orelse return false;
+        if (!popup.isVisible()) return false;
+        popup.dispatchMouse(event);
+        if (!self.pickerVisible() and host.is_breadcrumbs_focused(host.context)) host.focus_editor(host.context);
+        host.request_frame(host.context);
+        return true;
+    }
+
     pub fn closePicker(self: *BreadcrumbsControlCollection) void {
         if (self.picker) |picker| picker.close();
     }

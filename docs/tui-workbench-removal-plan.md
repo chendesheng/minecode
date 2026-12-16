@@ -440,8 +440,10 @@ relies on invoking a removed router to simulate user input.
 
 **Progress** — The merge editor's terminal keys moved into
 `MergeEditorSession.handleKey` in the merge contribution; the application only
-routes the result and sets its status hint. The other input-routing rows
-remain open.
+routes the result and sets its status hint. Breadcrumb popup key/mouse routing
+(including chord precedence, global-key fallback, focus restoration and frame
+updates) now lives in `BreadcrumbsControlCollection.handlePopupKey`/`Mouse`
+with a narrow window host. The other input-routing rows remain open.
 
 ### Phase 7 — Finish process launch and retire the shell
 
