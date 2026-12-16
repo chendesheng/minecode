@@ -126,6 +126,7 @@ comptime {
     _ = @import("./vs/workbench/contrib/git/common/gitService.zig");
     _ = @import("./vs/workbench/contrib/git/browser/gitService.zig");
     _ = @import("./vs/workbench/contrib/git/test/common/gitService.test.zig");
+    _ = @import("./vs/workbench/contrib/snippets/test/browser/snippetsService.test.zig");
     _ = @import("vs/workbench/services/authentication/test/browser/authenticationService.test.zig");
     _ = @import("./vs/workbench/services/authentication/test/browser/authenticationAccessService.test.zig");
     _ = @import("./vs/workbench/browser/workbench.zenMode.contribution.zig");
