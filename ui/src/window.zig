@@ -1,4 +1,6 @@
 //! A document, a viewport, and the double-buffered cell renderer.
+//! TermDOM runs frame callbacks before rendering. Mounted terminal parts
+//! have persistent callbacks with WebKit-style cancellation during delivery.
 
 const std = @import("std");
 const screen = @import("terminal/screen.zig");
@@ -139,7 +141,7 @@ pub const Window = struct {
     };
 
     /// An owner-registered presentation hook invoked right before layout and
-    /// painting on `render` / `paintFrame`, ordered by ascending `order` (then
+    /// painting on `render`, ordered by ascending `order` (then
     /// registration order). Lets mounted parts synchronize retained DOM nodes
     /// without a central host frame traversal.
     pub const BeforePaintHook = struct {
@@ -494,8 +496,27 @@ pub const Window = struct {
     }
 
     fn runBeforePaint(self: *Window) !void {
-        for (self.before_paint.items) |entry| {
-            try entry.hook.run(entry.hook.context);
+        // A focus change during presentation can close a later overlay or
+        // replace the current hook. Never retain a list slice across a call.
+        // As in ScriptedAnimationController, new registrations wait one turn.
+        const cutoff = self.next_before_paint_id;
+        var index: usize = 0;
+        while (index < self.before_paint.items.len) {
+            const entry = self.before_paint.items[index];
+            if (entry.id < cutoff) try entry.hook.run(entry.hook.context);
+            const entries = self.before_paint.items;
+            if (index < entries.len and entries[index].id == entry.id) {
+                index += 1;
+                continue;
+            }
+            // The callback shifted or removed its own slot. Resume at the
+            // first surviving successor in (order, registration) order.
+            index = 0;
+            while (index < entries.len) : (index += 1) {
+                const next = entries[index];
+                if (next.hook.order > entry.hook.order or
+                    (next.hook.order == entry.hook.order and next.id > entry.id)) break;
+            }
         }
     }
 

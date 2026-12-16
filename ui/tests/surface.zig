@@ -959,3 +959,48 @@ test "Surface: before-paint hooks run in order before layout and paint" {
     try std.testing.expectEqualStrings("first", row2);
     surface.removeBeforePaint(reg_a);
 }
+
+test "Surface: before-paint removal skips cancelled hooks and defers additions" {
+    var surface = try Surface.init(std.testing.allocator, .{ .cols = 10, .rows = 2 });
+    defer surface.deinit();
+    const doc = surface.document();
+    doc.setRoot(try doc.createElement(.div));
+
+    const State = struct {
+        window: *Surface,
+        current: Surface.BeforePaintRegistration = undefined,
+        pending: Surface.BeforePaintRegistration = undefined,
+        log: std.ArrayList(u8) = .empty,
+
+        fn first(context: *anyopaque) !void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            try self.log.append(std.testing.allocator, 'A');
+            self.window.removeBeforePaint(self.current);
+            self.window.removeBeforePaint(self.pending);
+            _ = try self.window.addBeforePaint(.{ .context = self, .run = added, .order = 5 });
+            _ = try self.window.addBeforePaint(.{ .context = self, .run = added, .order = 40 });
+        }
+        fn cancelled(_: *anyopaque) !void {
+            return error.CancelledCallbackInvoked;
+        }
+        fn remaining(context: *anyopaque) !void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            try self.log.append(std.testing.allocator, 'B');
+        }
+        fn added(context: *anyopaque) !void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            try self.log.append(std.testing.allocator, 'C');
+        }
+    };
+    var state = State{ .window = &surface };
+    defer state.log.deinit(std.testing.allocator);
+    state.current = try surface.addBeforePaint(.{ .context = &state, .run = State.first, .order = 10 });
+    state.pending = try surface.addBeforePaint(.{ .context = &state, .run = State.cancelled, .order = 20 });
+    _ = try surface.addBeforePaint(.{ .context = &state, .run = State.remaining, .order = 30 });
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    try surface.render(&out.writer, .{});
+    try std.testing.expectEqualStrings("AB", state.log.items);
+    try surface.render(&out.writer, .{});
+    try std.testing.expectEqualStrings("ABCBC", state.log.items);
+}

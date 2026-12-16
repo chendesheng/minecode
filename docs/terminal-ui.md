@@ -6,6 +6,14 @@ parts, notifications, restoration and lifecycle. NativeWindow observes
 shutdown and tracks editor wait files. The [shell inventory](workbench-shell-inventory.md)
 lists the remaining window bindings.
 
+Window.render runs persistent before-paint listeners in registration order
+within each priority. Like [TermDOM frame callbacks](https://github.com/bikeshaving/termdom/blob/main/src/internal/dom.ts),
+new listeners wait for the next frame. Cancellation during delivery follows
+[WebKit’s animation controller](https://github.com/WebKit/WebKit/blob/main/Source/WebCore/dom/ScriptedAnimationController.cpp).
+Closing a view cancels even a pending callback for the current frame. The
+window resumes at the next surviving listener if the current one removes
+itself. This keeps a focus change during layout from calling a closed view.
+
 The terminal reports mouse samples rather than browser drag events. The
 window queue copies coordinates, buttons and modifiers without retaining
 the original DOM target. EditorDropTarget and PanelPart use capture for
