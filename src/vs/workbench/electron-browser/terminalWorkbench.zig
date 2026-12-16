@@ -968,6 +968,13 @@ pub const TerminalWorkbench = struct {
             }.run,
             .request_render = requestWorkbenchFrame,
             .focus_editor = breadcrumbFocusEditor,
+            .in_chord_mode = struct {
+                fn active(context: *anyopaque) bool {
+                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
+                    const keybindings = host.ensureGlobalService() catch return false;
+                    return keybindings.inChordMode();
+                }
+            }.active,
             .focus_breadcrumbs = struct {
                 fn run(context: *anyopaque) void {
                     const host: *TerminalWorkbench = @ptrCast(@alignCast(context));

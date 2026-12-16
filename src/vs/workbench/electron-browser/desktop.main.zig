@@ -1205,7 +1205,8 @@ const InputDelivery = struct {
                     return;
                 }
                 if (workbench.context_menu_service.current != null) return workbench.ui_window.document().dispatchEvent(event);
-                if (try terminal_workbench.handleBreadcrumbPopupKey(workbench, event)) return;
+                if (workbench.breadcrumbs.pickerVisible() and !workbench.quick_access.isOpen())
+                    return workbench.ui_window.document().dispatchEvent(event);
                 if (workbench.accessible_view.visible() and !workbench.quick_access.isOpen()) {
                     if (event.key != .escape and try terminal_workbench.handleGlobalKey(workbench, event)) return;
                     if (try workbench.accessible_view.handleKey(event)) return;
@@ -1295,7 +1296,10 @@ const InputDelivery = struct {
                     const doc = workbench.ui_window.document();
                     return doc.dispatchMouse(doc.root.?, event);
                 }
-                if (terminal_workbench.handleBreadcrumbPopupMouse(workbench, event)) return;
+                if (workbench.breadcrumbs.pickerVisible()) {
+                    workbench.breadcrumbs.picker.?.dispatchMouse(event);
+                    return;
+                }
                 if (!workbench.quick_access.isOpen() and try workbench.accessible_view.handleMouse(event, &workbench.ui_window.pointer)) return;
                 const statusbar = workbench.statusbar.main_part;
                 if (event.kind == .down and statusbar.activeInput() != null and statusbar.inputAt(event.x, event.y) == null) {

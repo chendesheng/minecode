@@ -615,63 +615,6 @@ pub fn handleBreadcrumbsKey(self: *Workbench, event: *const ui.KeyEvent) !bool {
     return control.dispatchKey(event);
 }
 
-/// Routes one key to the visible breadcrumb picker. The tree owns its own
-/// navigation keys, then unhandled keys bubble to the shared keybinding
-/// resolver (like the side bar), where the registered picker list receives the
-/// ported VSCodeVim `list.*` defaults.
-pub fn handleBreadcrumbPopupKey(self: *Workbench, event: *const ui.KeyEvent) !bool {
-    return self.breadcrumbs.handlePopupKey(event, breadcrumbsPopupHost(self));
-}
-
-pub fn handleBreadcrumbPopupMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
-    return self.breadcrumbs.handlePopupMouse(event, breadcrumbsPopupHost(self));
-}
-
-fn breadcrumbsQuickAccessOpen(context: *anyopaque) bool {
-    const self: *Workbench = @ptrCast(@alignCast(context));
-    return self.quick_access.isOpen();
-}
-
-fn breadcrumbsDispatchChord(context: *anyopaque, event: *const ui.KeyEvent) bool {
-    const self: *Workbench = @ptrCast(@alignCast(context));
-    const service = self.global_service orelse return false;
-    if (!service.inChordMode()) return false;
-    _ = service.dispatch(event.*);
-    return true;
-}
-
-fn breadcrumbsHandleGlobalKey(context: *anyopaque, event: *const ui.KeyEvent) !bool {
-    const self: *Workbench = @ptrCast(@alignCast(context));
-    return handleGlobalKey(self, event);
-}
-
-fn breadcrumbsIsFocused(context: *anyopaque) bool {
-    const self: *Workbench = @ptrCast(@alignCast(context));
-    return self.focus == .breadcrumbs;
-}
-
-fn breadcrumbsFocusEditor(context: *anyopaque) void {
-    const self: *Workbench = @ptrCast(@alignCast(context));
-    self.focusEditor();
-}
-
-fn breadcrumbsRequestFrame(context: *anyopaque) void {
-    const self: *Workbench = @ptrCast(@alignCast(context));
-    self.requestFrame();
-}
-
-fn breadcrumbsPopupHost(workbench: *Workbench) @import("../browser/parts/editor/breadcrumbsControl.zig").BreadcrumbsControlCollection.PopupHost {
-    return .{
-        .context = workbench,
-        .quick_access_open = breadcrumbsQuickAccessOpen,
-        .dispatch_chord_if_active = breadcrumbsDispatchChord,
-        .handle_global_key = breadcrumbsHandleGlobalKey,
-        .is_breadcrumbs_focused = breadcrumbsIsFocused,
-        .focus_editor = breadcrumbsFocusEditor,
-        .request_frame = breadcrumbsRequestFrame,
-    };
-}
-
 pub fn editorMouseEvent(self: *Workbench, event: ui.MouseEvent) ?struct { tab: *Tab, event: ui.MouseEvent } {
     if (!self.layout.isVisible(.editor)) return null;
     const rect = if (self.part.modal.view) |modal| modal.rect else self.geometry().workbenchGridLayout().editor;

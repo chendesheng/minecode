@@ -246,6 +246,12 @@ const DomLayer = struct {
         self.dirty = true;
     }
 
+    fn releaseFocus(self: *DomLayer) void {
+        const node = self.node orelse return;
+        const focused = node.ownerDocument().focusedElement() orelse return;
+        if (node.contains(focused)) focused.blur();
+    }
+
     fn hide(self: *DomLayer, document: *ui.Document) void {
         const node = self.node orelse return;
         if (!self.visible or self.document != document) return;
@@ -409,6 +415,7 @@ pub const FilePicker = struct {
         if (!self.visible) return;
         self.visible = false;
         self.dom.dirty = true;
+        self.dom.releaseFocus();
         self.tree.setFocus(false);
         self.tree.clearHover();
         if (self.host.did_hide) |hide| hide(self.host.context);
@@ -740,6 +747,7 @@ pub const OutlinePicker = struct {
         if (!self.visible) return;
         self.visible = false;
         self.dom.dirty = true;
+        self.dom.releaseFocus();
         self.tree.setFocus(false);
         self.tree.clearHover();
         self.outline = null;
@@ -984,6 +992,7 @@ pub const Picker = struct {
     file: ?*FilePicker = null,
     outline: ?*OutlinePicker = null,
     file_host: FileHost,
+    chords: ?struct { context: *anyopaque, active: *const fn (*anyopaque) bool } = null,
     outline_host: OutlineHost,
     theme: ?*const theme_colors_mod.ThemeColors = null,
     /// Focus ownership reported to `IListService`. The shared `list.*` commands
@@ -1549,7 +1558,14 @@ pub const Picker = struct {
         if (self.file) |picker| try picker.renderDom(parent, cell_borders);
         if (self.outline) |picker| try picker.renderDom(parent, cell_borders);
         const node = self.root() orelse return;
-        if (previous != node) try node.addEventListener(.{ .context = self, .key_down = onKeyDown, .mouse_down = onMouse, .mouse_up = onMouse, .mouse_move = onMouse, .wheel = onMouse, .click = onMouse });
+        if (previous != node) {
+            try node.addEventListener(.{ .context = self, .key_down = onKeyDown, .mouse_down = onMouse, .mouse_up = onMouse, .mouse_move = onMouse, .wheel = onMouse, .click = onMouse });
+            // BreadcrumbsPicker focuses its DOM node on show. The tree
+            // stays mounted and keeps focus across subsequent layout passes.
+            node.setFocusable(true);
+            try node.setTabIndex(-1);
+            _ = node.focus();
+        }
     }
 
     fn root(self: *Picker) ?*ui.Node {
@@ -1560,6 +1576,9 @@ pub const Picker = struct {
 
     fn onKeyDown(ctx: ?*anyopaque, event: *ui.KeyEvent) void {
         const self: *Picker = @ptrCast(@alignCast(ctx.?));
+        // Let the original event bubble to the window keybinding service.
+        // A chord continuation takes precedence over tree navigation.
+        if (self.chords) |chords| if (chords.active(chords.context)) return;
         if (self.handleKey(event)) {
             event.preventDefault();
             event.stopPropagation();
@@ -1572,10 +1591,6 @@ pub const Picker = struct {
             event.preventDefault();
             event.stopPropagation();
         }
-    }
-
-    pub fn dispatchKey(self: *Picker, key: *const ui.KeyEvent) bool {
-        return @import("../../../../base/browser/ui/viewBody.zig").ViewBody.dispatchKeyTo(self.root() orelse return false, key);
     }
 
     pub fn dispatchMouse(self: *Picker, sample: *const ui.MouseEvent) void {
