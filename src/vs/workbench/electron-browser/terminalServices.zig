@@ -2,7 +2,6 @@
 // extension-host owners receive explicit typed services, not a generic host
 // object. These adapters bind the native window's I/O and focus boundaries.
 const std = @import("std");
-const ui = @import("ui");
 const TerminalWorkbench = @import("./terminalWorkbench.zig").TerminalWorkbench;
 const terminal_service_mod = @import("../contrib/terminal/browser/terminalService.zig");
 const LanguageFeaturesService = @import("../../editor/common/services/languageFeaturesService.zig").LanguageFeaturesService;
@@ -10,34 +9,6 @@ const ConfigurationService = @import("../services/configuration/browser/configur
 const ContextKeyService = @import("../../platform/contextkey/common/contextkey.zig").ContextKeyService;
 const EditorGroups = @import("../services/editor/common/editorGroupsService.zig");
 const ExtensionServices = @import("../api/browser/extensionHostServices.zig").Services;
-const themes_contribution = @import("../contrib/themes/browser/themes.contribution.zig");
-const ThemeService = @import("../services/themes/browser/workbenchThemeService.zig").ThemeService;
-const ExtensionsViewPaneContainer = @import("../contrib/extensions/browser/extensionsViewlet.zig").ExtensionsViewPaneContainer;
-const theme_colors_mod = @import("../browser/themeColors.zig");
-const RuntimeHost = @import("./extensionHostRuntime.zig").RuntimeHost;
-
-/// Binds the installed-theme pickers to the native window: the theme service is
-/// created lazily after configuration startup, and "Install Additional ..."
-/// entries open the Extensions view search.
-pub fn themesContributionHost(host: *TerminalWorkbench) themes_contribution.Host {
-    const Adapter = struct {
-        fn get(context: *anyopaque) *TerminalWorkbench {
-            return @ptrCast(@alignCast(context));
-        }
-        fn ensureThemeService(context: *anyopaque) anyerror!*ThemeService {
-            return get(context).ensureThemesForPicker();
-        }
-        fn openExtensionSearch(context: *anyopaque, query: []const u8) anyerror!void {
-            const service = get(context).extensions_service orelse return;
-            try service.openSearch(query);
-        }
-    };
-    return .{
-        .context = host,
-        .ensure_theme_service = Adapter.ensureThemeService,
-        .open_extension_search = Adapter.openExtensionSearch,
-    };
-}
 
 pub fn builtinExtensionServices(self: *TerminalWorkbench) @import("../api/browser/builtinExtensionHost.zig").Services {
     const Host = struct {
@@ -232,97 +203,4 @@ pub fn extensionHostServices(host: *TerminalWorkbench) ExtensionServices {
         .secrets = host.secrets_service,
         .storage = host.storage_api,
     };
-}
-
-pub fn extensionHostRuntimeHost(host: *TerminalWorkbench) RuntimeHost {
-    const Adapter = struct {
-        fn get(context: *anyopaque) *TerminalWorkbench {
-            return @ptrCast(@alignCast(context));
-        }
-        fn services(context: *anyopaque) ExtensionServices {
-            return get(context).extensionHostServices();
-        }
-        fn requestFrame(context: *anyopaque) void {
-            get(context).requestFrame();
-        }
-        fn reloadConfiguration(context: *anyopaque) anyerror!void {
-            if (get(context).configuration) |configuration| try configuration.reload();
-        }
-    };
-    return .{
-        .context = host,
-        .allocator = host.allocator,
-        .io = host.io,
-        .window_events = &host.window_events,
-        .services = &host.services,
-        .extension_points = &host.extension_points,
-        .notifications = host.notification_api,
-        .extension_host_services = Adapter.services,
-        .request_frame = Adapter.requestFrame,
-        .reload_configuration = Adapter.reloadConfiguration,
-    };
-}
-
-pub fn attachExtensionsView(workbench: *TerminalWorkbench) !void {
-    if (workbench.extensions_view != null) return;
-    if (workbench.extensions_service) |service| {
-        service.attachWindow(&workbench.window_events);
-        try service.attachWorkspace(workbench.workspace);
-        service.quick_input = workbench.quick_input_api;
-        service.pane_service = workbench.pane_composite_api;
-        service.dialog_service = workbench.dialog_api;
-    }
-    const Adapter = struct {
-        fn get(context: *anyopaque) *TerminalWorkbench {
-            return @ptrCast(@alignCast(context));
-        }
-        fn requestFrame(context: *anyopaque) void {
-            get(context).requestFrame();
-        }
-        fn showStatus(context: *anyopaque, message: []const u8) void {
-            get(context).setStatusHint("{s}", .{message});
-        }
-        fn themePalette(context: *anyopaque) ?*const theme_colors_mod.ThemeColors {
-            return get(context).theme_controller.theme_palette;
-        }
-    };
-    const contribution = try ExtensionsViewPaneContainer.attach(
-        workbench.allocator,
-        &workbench.sidebar_part,
-        &workbench.view_descriptor_service,
-        .{
-            .service = workbench.extensions_service,
-            .lists = &workbench.lists,
-            .host = .{
-                .context = workbench,
-                .copy_support = &workbench.copy_support,
-                .open_extension = openExtensionEditor,
-                .request_frame = Adapter.requestFrame,
-                .status = Adapter.showStatus,
-                .context_menu = workbench.context_menu_api,
-                .notifications = workbench.notification_api,
-                .theme = .{ .context = workbench, .get = Adapter.themePalette },
-                .window = &workbench.window_events,
-            },
-        },
-    );
-    workbench.extensions_view = contribution;
-    workbench.extensions_list = contribution.list();
-}
-
-pub fn detachExtensionsView(workbench: *TerminalWorkbench) void {
-    if (workbench.extensions_service) |service| service.detachWindow();
-    if (workbench.extensions_view) |contribution| {
-        contribution.deinit();
-        workbench.extensions_view = null;
-    }
-    workbench.extensions_list = null;
-}
-
-pub fn openExtensionEditor(context: *anyopaque, identifier: []const u8) anyerror!void {
-    const workbench: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    const service = workbench.extensions_service orelse return;
-    try @import("../contrib/extensions/browser/extensionEditor.zig").openExtension(&workbench.editor_opening, service, identifier);
-    if (workbench.activeTab()) |tab| tab.setThemeColors(workbench.theme_controller.theme_palette);
-    workbench.requestFrame();
 }

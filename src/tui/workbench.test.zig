@@ -19801,8 +19801,8 @@ test "Workbench: extensions panel lists, filters, opens and disables; markdown s
     pumpSidebarForTests(workbench);
 
     try std.testing.expect(try workbench.showActivityById("extensions"));
-    try std.testing.expect(workbench.extensions_list != null);
-    const view = workbench.extensions_list.?;
+    try std.testing.expect(workbench.extensions_controller.list != null);
+    const view = workbench.extensions_controller.list.?;
     var extension_list_registered = false;
     for (workbench.lists.lists.items) |entry| {
         if (entry.widget.focus == &view.paged_list.?.focus) {
@@ -19824,13 +19824,13 @@ test "Workbench: extensions panel lists, filters, opens and disables; markdown s
 
     // Built-ins live in separate upstream view descriptors, rather than the default installed pane.
     try view.input_box.setValue("@builtin");
-    try std.testing.expect(workbench.extensions_view.?.model.isVisible("workbench.views.extensions.builtinFeatureExtensions"));
-    try std.testing.expect(workbench.extensions_view.?.model.isVisible("workbench.views.extensions.builtinThemeExtensions"));
+    try std.testing.expect(workbench.extensions_controller.view.?.model.isVisible("workbench.views.extensions.builtinFeatureExtensions"));
+    try std.testing.expect(workbench.extensions_controller.view.?.model.isVisible("workbench.views.extensions.builtinThemeExtensions"));
     try std.testing.expectEqual(@as(usize, 1), view.rows.len);
     try std.testing.expectEqualStrings("pub.system-ext", view.rows[0].identifier);
     view.clearSearch();
     try view.input_box.setValue("@contribute:commands");
-    try std.testing.expect(workbench.extensions_view.?.model.isVisible("workbench.views.extensions.searchInstalled"));
+    try std.testing.expect(workbench.extensions_controller.view.?.model.isVisible("workbench.views.extensions.searchInstalled"));
     try std.testing.expectEqual(@as(usize, 1), view.rows.len);
     try std.testing.expectEqualStrings("pub.system-ext", view.rows[0].identifier);
     try view.input_box.setValue("@contribute:unknown");
@@ -19971,7 +19971,7 @@ test "Workbench: extensions panel lists, filters, opens and disables; markdown s
     try std.testing.expectEqual(@as(usize, 1), view.rows.len);
     try std.testing.expectEqualStrings("pub.user-ext", view.rows[0].identifier);
     try view.input_box.setValue("@sort:updateDate");
-    try std.testing.expect(workbench.extensions_view.?.model.isVisible("workbench.views.extensions.installed"));
+    try std.testing.expect(workbench.extensions_controller.view.?.model.isVisible("workbench.views.extensions.installed"));
     try std.testing.expectEqual(@as(usize, 1), view.rows.len);
     try std.testing.expectEqualStrings("pub.user-ext", view.rows[0].identifier);
 }

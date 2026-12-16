@@ -7,8 +7,10 @@
 // narrow `RuntimeHost` contract so it has no dependency on the concrete native
 // terminal window.
 const std = @import("std");
+const ui = @import("ui");
 const Extensions = @import("../api/browser/extensionHostAdapter.zig").Extensions;
 const ExtensionServices = @import("../api/browser/extensionHostServices.zig").Services;
+const ConfigurationService = @import("../services/configuration/browser/configurationService.zig").ConfigurationService;
 const abstract = @import("../services/extensions/common/abstractExtensionService.zig");
 const Service = @import("../contrib/extensions/browser/extensionsWorkbenchService.zig").ExtensionsWorkbenchService;
 const dispatch = @import("../../base/common/windowDispatch.zig");
@@ -23,13 +25,13 @@ pub const RuntimeHost = struct {
     context: *anyopaque,
     allocator: std.mem.Allocator,
     io: std.Io,
+    ui_window: *ui.Window,
     window_events: *dispatch.Queue,
     services: *ServiceCollection,
     extension_points: *ExtensionsRegistry,
     notifications: INotificationService,
+    configuration: *const ?*ConfigurationService,
     extension_host_services: *const fn (context: *anyopaque) ExtensionServices,
-    request_frame: *const fn (context: *anyopaque) void,
-    reload_configuration: *const fn (context: *anyopaque) anyerror!void,
 };
 
 pub const ExtensionHostRuntime = struct {
@@ -111,7 +113,7 @@ pub const ExtensionHostRuntime = struct {
                 std.log.info("extension host restarted", .{});
             }
             self.service.setRuntimeStatusService(host.interface()) catch {};
-            self.runtime_host.request_frame(self.runtime_host.context);
+            self.runtime_host.ui_window.requestPresentation();
             if (self.queued) {
                 self.queued = false;
                 self.reconcile_task.post();
@@ -121,7 +123,7 @@ pub const ExtensionHostRuntime = struct {
             if (was_restarting) {
                 self.clearRestartInventory();
                 self.runtime_host.notifications.err(.{ .text = "Failed to restart extension host." });
-                self.runtime_host.request_frame(self.runtime_host.context);
+                self.runtime_host.ui_window.requestPresentation();
             }
             if (self.on_start) |cb| cb(self.on_start_context, false, err);
         }
@@ -271,11 +273,11 @@ pub const ExtensionHostRuntime = struct {
             return;
         }
         try abstract.doHandleExtensionPoints(self.runtime_host.extension_points, null, &.{});
-        try self.runtime_host.reload_configuration(self.runtime_host.context);
+        if (self.runtime_host.configuration.*) |configuration| try configuration.reload();
         self.acceptRestartInventory();
         try self.service.setRuntimeStatusService(null);
         self.restarting = false;
-        self.runtime_host.request_frame(self.runtime_host.context);
+        self.runtime_host.ui_window.requestPresentation();
         if (self.queued) {
             self.queued = false;
             self.reconcile_task.post();

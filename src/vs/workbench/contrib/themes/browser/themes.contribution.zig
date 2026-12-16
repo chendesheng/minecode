@@ -88,6 +88,7 @@ const select_theme_keybinding = keybindings.IKeybindingRule{
 pub const Host = struct {
     context: *anyopaque,
     ensure_theme_service: *const fn (*anyopaque) anyerror!*ThemeService,
+    open_extension_search_context: ?*anyopaque = null,
     open_extension_search: ?*const fn (*anyopaque, query: []const u8) anyerror!void = null,
 };
 
@@ -170,7 +171,7 @@ pub const ThemesActions = struct {
     fn openExtensionSearch(self: *ThemesActions, query: []const u8) !void {
         const host = self.host orelse return;
         const search = host.open_extension_search orelse return;
-        try search(host.context, query);
+        try search(host.open_extension_search_context orelse host.context, query);
     }
 
     fn closePicker(self: *ThemesActions) void {

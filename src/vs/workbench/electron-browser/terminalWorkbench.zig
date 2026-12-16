@@ -353,11 +353,8 @@ pub const TerminalWorkbench = struct {
     explorer_view_model: ?*view_container_model_mod.ViewContainerModel = null,
     explorer_panes: ?[]view_pane_container_mod.Pane = null,
     /// Port of the Extensions viewlet: its workbench service, mounted
-    /// pane-composite container and the list view resolved by the refresh and
-    /// clear-search commands through the views service.
-    extensions_service: ?*extensions_workbench_service.ExtensionsWorkbenchService = null,
-    extensions_view: ?*extensions_viewlet.ExtensionsViewPaneContainer = null,
-    extensions_list: ?*extensions_views.ExtensionsListView = null,
+    /// pane-composite container and list view owned by ExtensionsWindowController.
+    extensions_controller: extensions_viewlet.WindowController,
     window_events: @import("../../base/common/windowDispatch.zig").Queue,
     search_window: search_view_mod.SearchWindow,
     layout: *Layout,
@@ -656,9 +653,7 @@ pub const TerminalWorkbench = struct {
         self.explorer_container = null;
         self.explorer_view_model = null;
         self.explorer_panes = null;
-        self.extensions_service = null;
-        self.extensions_view = null;
-        self.extensions_list = null;
+        self.extensions_controller = .{ .host = extensionsWindowHost(self) };
         self.window_events = @import("../../base/common/windowDispatch.zig").Queue.initWithWorkerIoAndEvents(allocator, &self.async_io_state);
         self.external_opener = .{ .allocator = allocator, .window = &self.window_events, .io = self.worker_io };
         errdefer self.window_events.deinitWindowEvents();
@@ -1642,7 +1637,7 @@ pub const TerminalWorkbench = struct {
             ViewRegistration.pointerSlot(OutlinePane, &self.outline_view, .{ .descriptor = "outline" }),
             ViewRegistration.pointerSlot(scm_view_mod.SCMViewPane, &self.scm.changes, .{ .descriptor = "changes" }),
             ViewRegistration.pointerSlot(scm_history_view_mod.SCMHistoryViewPane, &self.scm.history, .{ .descriptor = "graph" }),
-            ViewRegistration.pointerSlot(extensions_views.ExtensionsListView, &self.extensions_list, .{ .container = extensions_views.ExtensionsListView.ID }),
+            ViewRegistration.pointerSlot(extensions_views.ExtensionsListView, &self.extensions_controller.list, .{ .container = extensions_views.ExtensionsListView.ID }),
         }) |registration| try self.window_views.registerView(registration);
         self.views_api = self.window_views.interface();
         self.output_view = .{ .service = &self.output_service, .views = self.views_api, .pane = &self.panel_part.pane, .layout = self.layout_api, .host = .{ .context = self, .changed = outputViewChanged, .open_path = openOutputPathHost }, .quick_input = self.quick_access.inputService() };
@@ -1663,7 +1658,7 @@ pub const TerminalWorkbench = struct {
         try self.editor_panes.registerEditorPane(@import("../contrib/mediaPreview/browser/imagePreviewPane.zig").descriptor(&self.editor_opening));
         try self.editor_panes.registerEditorPane(@import("../contrib/terminal/browser/terminalEditor.zig").descriptor(&self.editor_opening));
         try @import("../contrib/searchEditor/browser/searchEditor.contribution.zig").registerPane(&self.editor_opening, &self.editor_panes, &self.icon_registry);
-        self.extension_editor_factory = .{ .opening = &self.editor_opening, .service = &self.extensions_service, .clipboard = self.clipboard_api };
+        self.extension_editor_factory = .{ .opening = &self.editor_opening, .service = &self.extensions_controller.service, .clipboard = self.clipboard_api };
         try self.extension_editor_factory.register(&self.editor_panes, &self.icon_registry);
         self.settings_editor_factory = .{
             .opening = &self.editor_opening,
@@ -2057,7 +2052,7 @@ pub const TerminalWorkbench = struct {
     }
 
     fn deinitShellModels(self: *TerminalWorkbench) void {
-        workbench_services.detachExtensionsView(self);
+        self.extensions_controller.detach();
         self.testing_contribution.deinit();
         self.deinitBulkEditPreview();
         if (self.list_focus_subscription) |subscription| subscription.dispose();
@@ -2204,7 +2199,24 @@ pub const TerminalWorkbench = struct {
     }
 
     pub fn extensionHostRuntimeHost(self: *TerminalWorkbench) @import("./extensionHostRuntime.zig").RuntimeHost {
-        return workbench_services.extensionHostRuntimeHost(self);
+        const Adapter = struct {
+            fn services(context: *anyopaque) @import("../api/browser/extensionHostServices.zig").Services {
+                const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
+                return host.extensionHostServices();
+            }
+        };
+        return .{
+            .context = self,
+            .allocator = self.allocator,
+            .io = self.io,
+            .ui_window = self.ui_window,
+            .window_events = &self.window_events,
+            .services = &self.services,
+            .extension_points = &self.extension_points,
+            .notifications = self.notification_api,
+            .configuration = &self.configuration,
+            .extension_host_services = Adapter.services,
+        };
     }
 
     fn overrideCommand(
@@ -2226,7 +2238,12 @@ pub const TerminalWorkbench = struct {
         self.themes_actions.setup(
             self.allocator,
             self.io,
-            @import("./terminalServices.zig").themesContributionHost(self),
+            .{
+                .context = &self.theme_controller,
+                .ensure_theme_service = theme_controller_mod.Controller.ensureThemesForPickerErased,
+                .open_extension_search_context = &self.extensions_controller,
+                .open_extension_search = extensions_viewlet.WindowController.openSearchErased,
+            },
             &self.window_events,
         );
         const theme_actions = self.themes_actions.descriptors();
@@ -3032,7 +3049,7 @@ pub const TerminalWorkbench = struct {
         if (self.search_window.view == null) try self.search_window.initFromWorkspace();
         self.sidebar.?.theme_service = self.theme_controller.theme_service;
         self.sidebar.?.setOpenEditorQuery(.{ .context = self, .is_open = isPathOpen });
-        try workbench_services.attachExtensionsView(self);
+        try self.extensions_controller.attach();
         self.layoutAll();
     }
 
@@ -4215,18 +4232,9 @@ pub const TerminalWorkbench = struct {
     /// Borrows the app-owned extension inventory for the Extensions panel and
     /// its enablement actions. Called before the sidebar mounts the container.
     pub fn setExtensionsService(self: *TerminalWorkbench, service: *extensions_workbench_service.ExtensionsWorkbenchService) void {
-        if (self.extensions_service) |old| if (old != service) old.detachWindow();
-        self.extensions_service = service;
         if (service.feature_registry.getExtensionFeatures().len == 0) @import("../workbench.common.main.zig").registerExtensionFeatures(&service.feature_registry) catch {};
         _ = self.services.set(extensions_workbench_service.extensions_workbench_service_id, service) catch {};
-        service.attachWindow(&self.window_events);
-        service.attachWorkspace(self.workspace) catch {};
-        service.quick_input = self.quick_input_api;
-        service.pane_service = self.pane_composite_api;
-        service.dialog_service = self.dialog_api;
-        service.context_menu = self.context_menu_api;
-        service.open_editor = .{ .context = self, .run = workbench_services.openExtensionEditor };
-        if (self.extensions_view) |contribution| contribution.setService(service) catch {};
+        self.extensions_controller.setService(service);
     }
 
     pub fn setSidebarViewStorage(self: *TerminalWorkbench, user_data_dir: []const u8) !void {
@@ -6486,6 +6494,55 @@ fn focusHintsHost(workbench: *TerminalWorkbench) focus_hints_controller.Host {
         .restore_focus = focusHintsRestoreFocus,
         .focus_area = focusHintsFocusArea,
         .request_frame = focusHintsRequestFrame,
+    };
+}
+
+fn extensionsWindowHost(workbench: *TerminalWorkbench) extensions_viewlet.WindowController.Host {
+    const Adapter = struct {
+        fn get(context: *anyopaque) *TerminalWorkbench {
+            return @ptrCast(@alignCast(context));
+        }
+        fn quickInput(context: *anyopaque) quick_input_common.IQuickInputService {
+            return get(context).quick_input_api;
+        }
+        fn paneComposite(context: *anyopaque) @import("../services/panecomposite/browser/panecomposite.zig").IPaneCompositePartService {
+            return get(context).pane_composite_api;
+        }
+        fn dialogsApi(context: *anyopaque) dialogs.IDialogService {
+            return get(context).dialog_api;
+        }
+        fn contextMenuApi(context: *anyopaque) context_menus.IContextMenuService {
+            return get(context).context_menu_api;
+        }
+        fn notificationsApi(context: *anyopaque) @import("../../platform/notification/common/notification.zig").INotificationService {
+            return get(context).notification_api;
+        }
+        fn activeTab(context: *anyopaque) ?*Tab {
+            return get(context).activeTab();
+        }
+        fn showStatus(context: *anyopaque, message: []const u8) void {
+            get(context).setStatusHint("{s}", .{message});
+        }
+    };
+    return .{
+        .context = workbench,
+        .allocator = workbench.allocator,
+        .sidebar_part = &workbench.sidebar_part,
+        .view_descriptor_service = &workbench.view_descriptor_service,
+        .lists = &workbench.lists,
+        .window_events = &workbench.window_events,
+        .workspace = &workbench.workspace,
+        .copy_support = &workbench.copy_support,
+        .editor_opening = &workbench.editor_opening,
+        .theme_palette = &workbench.theme_controller.theme_palette,
+        .ui_window = workbench.ui_window,
+        .quick_input = Adapter.quickInput,
+        .pane_composite = Adapter.paneComposite,
+        .dialogs = Adapter.dialogsApi,
+        .context_menu = Adapter.contextMenuApi,
+        .notifications = Adapter.notificationsApi,
+        .active_tab = Adapter.activeTab,
+        .status = Adapter.showStatus,
     };
 }
 

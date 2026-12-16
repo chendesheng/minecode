@@ -241,3 +241,118 @@ pub const ExtensionsViewPaneContainer = struct {
         view.setSearchFocused(focused);
     }
 };
+
+/// Window-level controller for the Extensions viewlet and service binding.
+/// Owns the mounted ExtensionsViewPaneContainer and list references and binds
+/// the app-owned ExtensionsWorkbenchService through typed workbench services.
+pub const WindowController = struct {
+    pub const Host = struct {
+        context: *anyopaque,
+        allocator: Allocator,
+        sidebar_part: *SidebarPart,
+        view_descriptor_service: *ViewDescriptorService,
+        lists: *list_service.ListService,
+        window_events: *@import("../../../../base/common/windowDispatch.zig").Queue,
+        workspace: *const *@import("../../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService,
+        copy_support: *ui.text_selection.CopySupport,
+        editor_opening: *@import("../../../services/editor/browser/editorService.zig").EditorOpening,
+        theme_palette: *const ?*const @import("../../../browser/themeColors.zig").ThemeColors,
+        ui_window: *ui.Window,
+        quick_input: *const fn (*anyopaque) @import("../../../../platform/quickinput/common/quickInput.zig").IQuickInputService,
+        pane_composite: *const fn (*anyopaque) @import("../../../services/panecomposite/browser/panecomposite.zig").IPaneCompositePartService,
+        dialogs: *const fn (*anyopaque) @import("../../../../platform/dialogs/common/dialogs.zig").IDialogService,
+        context_menu: *const fn (*anyopaque) @import("../../../../platform/contextview/browser/contextMenuService.zig").IContextMenuService,
+        notifications: *const fn (*anyopaque) @import("../../../../platform/notification/common/notification.zig").INotificationService,
+        active_tab: *const fn (*anyopaque) ?*@import("../../../browser/parts/editor/editorPane.zig").Tab,
+        status: *const fn (*anyopaque, []const u8) void,
+    };
+
+    host: Host,
+    service: ?*service_mod.ExtensionsWorkbenchService = null,
+    view: ?*ExtensionsViewPaneContainer = null,
+    list: ?*ExtensionsListView = null,
+
+    pub fn setService(self: *WindowController, service: *service_mod.ExtensionsWorkbenchService) void {
+        if (self.service) |old| if (old != service) old.detachWindow();
+        self.service = service;
+        service.attachWindow(self.host.window_events);
+        service.attachWorkspace(self.host.workspace.*) catch {};
+        service.quick_input = self.host.quick_input(self.host.context);
+        service.pane_service = self.host.pane_composite(self.host.context);
+        service.dialog_service = self.host.dialogs(self.host.context);
+        service.context_menu = self.host.context_menu(self.host.context);
+        service.open_editor = .{ .context = self, .run = openExtensionEditorErased };
+        if (self.view) |contribution| contribution.setService(service) catch {};
+    }
+
+    pub fn attach(self: *WindowController) !void {
+        if (self.view != null) return;
+        if (self.service) |service| {
+            service.attachWindow(self.host.window_events);
+            try service.attachWorkspace(self.host.workspace.*);
+            service.quick_input = self.host.quick_input(self.host.context);
+            service.pane_service = self.host.pane_composite(self.host.context);
+            service.dialog_service = self.host.dialogs(self.host.context);
+        }
+        const contribution = try ExtensionsViewPaneContainer.attach(
+            self.host.allocator,
+            self.host.sidebar_part,
+            self.host.view_descriptor_service,
+            .{
+                .service = self.service,
+                .lists = self.host.lists,
+                .host = .{
+                    .context = self,
+                    .copy_support = self.host.copy_support,
+                    .open_extension = openExtensionEditorErased,
+                    .request_frame = requestFrameErased,
+                    .status = showStatusErased,
+                    .context_menu = self.host.context_menu(self.host.context),
+                    .notifications = self.host.notifications(self.host.context),
+                    .theme = .{ .context = self, .get = themePaletteErased },
+                    .window = self.host.window_events,
+                },
+            },
+        );
+        self.view = contribution;
+        self.list = contribution.list();
+    }
+
+    pub fn detach(self: *WindowController) void {
+        if (self.service) |service| service.detachWindow();
+        if (self.view) |contribution| {
+            contribution.deinit();
+            self.view = null;
+        }
+        self.list = null;
+    }
+
+    pub fn openSearchErased(context: *anyopaque, query: []const u8) anyerror!void {
+        const self: *WindowController = @ptrCast(@alignCast(context));
+        const service = self.service orelse return;
+        try service.openSearch(query);
+    }
+
+    pub fn openExtensionEditorErased(context: *anyopaque, identifier: []const u8) anyerror!void {
+        const self: *WindowController = @ptrCast(@alignCast(context));
+        const service = self.service orelse return;
+        try @import("extensionEditor.zig").openExtension(self.host.editor_opening, service, identifier);
+        if (self.host.active_tab(self.host.context)) |tab| tab.setThemeColors(self.host.theme_palette.*);
+        self.host.ui_window.requestPresentation();
+    }
+
+    fn requestFrameErased(context: *anyopaque) void {
+        const self: *WindowController = @ptrCast(@alignCast(context));
+        self.host.ui_window.requestPresentation();
+    }
+
+    fn showStatusErased(context: *anyopaque, message: []const u8) void {
+        const self: *WindowController = @ptrCast(@alignCast(context));
+        self.host.status(self.host.context, message);
+    }
+
+    fn themePaletteErased(context: *anyopaque) ?*const @import("../../../browser/themeColors.zig").ThemeColors {
+        const self: *WindowController = @ptrCast(@alignCast(context));
+        return self.host.theme_palette.*;
+    }
+};

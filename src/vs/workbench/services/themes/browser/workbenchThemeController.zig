@@ -106,6 +106,11 @@ pub const Controller = struct {
         return self.ensureThemeService();
     }
 
+    pub fn ensureThemesForPickerErased(context: *anyopaque) anyerror!*ThemeService {
+        const self: *Controller = @ptrCast(@alignCast(context));
+        return self.ensureThemesForPicker();
+    }
+
     fn onFileIconThemeChanged(self: *Controller) !void {
         defer self.host.request_frame(self.host.context);
         try self.host.on_file_icon_theme_changed(self.host.context);
