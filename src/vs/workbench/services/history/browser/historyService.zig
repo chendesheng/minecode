@@ -190,6 +190,7 @@ pub const HistoryService = struct {
     closed_batch_id: u64 = 0,
 
     editor_host: ?EditorHost = null,
+    file_changes: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     active_listener: ?usize = null,
     close_listener: ?usize = null,
     visible_listener: ?usize = null,
@@ -202,6 +203,8 @@ pub const HistoryService = struct {
     pub const EditorHost = struct {
         context: *anyopaque,
         navigation: navigation.IEditorNavigationHost,
+        file_service: files.IFileService,
+        cwd: []const u8,
         io: std.Io,
         open_path: *const fn (*anyopaque, []const u8) anyerror!void,
         focus_editor: *const fn (*anyopaque) void,
@@ -218,6 +221,7 @@ pub const HistoryService = struct {
             self.can_navigate_back = try context.createKey("canNavigateBack", .{ .boolean = false });
             self.can_navigate_forward = try context.createKey("canNavigateForward", .{ .boolean = false });
         }
+        self.file_changes = try host.file_service.on_did_files_change.listenDisposable(self, onDidFilesChange);
         self.active_listener = try host.navigation.active_changed.listen(self, onActiveHistoryEditor);
         self.visible_listener = try host.navigation.visible_changed.listen(self, onHistoryVisibleEditorsChanged);
         self.close_listener = try host.navigation.closed.listen(self, onDidCloseEditor);
@@ -226,6 +230,8 @@ pub const HistoryService = struct {
 
     fn disposeEditorListeners(self: *HistoryService) void {
         const host = self.editor_host orelse return;
+        if (self.file_changes) |listener| listener.dispose();
+        self.file_changes = null;
         if (self.active_listener) |id| host.navigation.active_changed.unlisten(id);
         if (self.visible_listener) |id| host.navigation.visible_changed.unlisten(id);
         if (self.close_listener) |id| host.navigation.closed.unlisten(id);
@@ -566,14 +572,28 @@ pub const HistoryService = struct {
     /// Upstream `onDidFilesChange` deletion handling: removes the file and any
     /// history entry beneath a deleted folder. The terminal watcher does not
     /// carry a case-sensitivity flag, so paths match exactly.
-    pub fn removeDeleted(self: *HistoryService, path: []const u8) void {
+    /// Match the provider's URI identity and case rules, including deletes
+    /// of a parent. Resolve CLI-relative entries without probing deleted files.
+    pub fn onDidFilesChange(event: files.FileChangesEvent, self: *HistoryService) !void {
+        if (!event.gotDeleted()) return;
         self.ensureHistoryLoaded();
+        var scratch = std.heap.ArenaAllocator.init(self.allocator);
+        defer scratch.deinit();
+        const arena = scratch.allocator();
         var index: usize = 0;
         while (index < self.paths.items.len) {
+            defer _ = scratch.reset(.retain_capacity);
             const entry = self.paths.items[index];
-            if (std.mem.eql(u8, entry, path) or files.isParent(entry, path, false)) {
-                const removed = self.paths.orderedRemove(index);
-                self.allocator.free(removed);
+            const path = if (self.editor_host) |host|
+                try std.fs.path.resolve(arena, &.{ host.cwd, entry })
+            else
+                entry;
+            const uri = try @import("../../../../base/common/stdUri.zig").encodedResource(arena, .{
+                .scheme = "file",
+                .path = .{ .raw = path },
+            });
+            if (event.contains(uri, &.{.DELETED})) {
+                self.allocator.free(self.paths.orderedRemove(index));
             } else {
                 index += 1;
             }

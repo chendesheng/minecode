@@ -783,6 +783,7 @@ pub const EditorOpening = struct {
     } = null,
     diff_progress: WindowTask = .{},
     reload_jobs: std.array_list.Managed(*TextFileRead),
+    file_changes_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     working_copy_file_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     file_operation_service: ?@import("../../../../platform/files/common/files.zig").IFileService = null,
     pending_file_operations: std.ArrayList(*PendingFileOperation) = .empty,
@@ -825,16 +826,26 @@ pub const EditorOpening = struct {
 
     pub fn bindWorkingCopyFileService(self: *EditorOpening, service: @import("../../workingCopy/common/workingCopyFileService.zig").IWorkingCopyFileService, files: @import("../../../../platform/files/common/files.zig").IFileService) !void {
         self.unbindWorkingCopyFileService();
+        errdefer self.unbindWorkingCopyFileService();
         self.file_operation_service = files;
+        self.file_changes_listener = try files.on_did_files_change.listenDisposable(self, onDidFilesChange);
         self.working_copy_file_listener = try service.on_did_run.listenDisposable(self, onDidRunFileOperation);
     }
     pub fn unbindWorkingCopyFileService(self: *EditorOpening) void {
         if (self.working_copy_file_listener) |listener| listener.dispose();
         self.working_copy_file_listener = null;
+        if (self.file_changes_listener) |listener| listener.dispose();
+        self.file_changes_listener = null;
         self.file_operation_service = null;
         while (self.pending_file_operations.items.len > 0) self.pending_file_operations.items[0].dispose();
         self.pending_file_operations.clearAndFree(self.allocator);
     }
+    fn onDidFilesChange(event: file_types.FileChangesEvent, self: *EditorOpening) !void {
+        var scratch = std.heap.ArenaAllocator.init(self.allocator);
+        defer scratch.deinit();
+        self.handleFileChanges(try event.nativeFileChanges(scratch.allocator()));
+    }
+
     fn onDidRunFileOperation(event: @import("../../workingCopy/common/workingCopyFileService.zig").WorkingCopyFileEvent, self: *EditorOpening) !void {
         if (event.operation != .MOVE and event.operation != .DELETE) return;
         // The upstream listener awaits replacement; native provider mutations
@@ -1868,7 +1879,7 @@ pub const EditorOpening = struct {
 
     /// Handles external file changes: clean open editors are reloaded, dirty
     /// ones keep the user's in-memory content (upstream marks the conflict).
-    pub fn handleFileChanges(self: *EditorOpening, changes: []const @import("../../../../platform/files/common/files.zig").FileChange) void {
+    fn handleFileChanges(self: *EditorOpening, changes: []const @import("../../../../platform/files/common/files.zig").FileChange) void {
         for (changes) |change| {
             if (change.type == .DELETED) continue;
             // FSEvents can report a pre-existing path as ADDED on its first

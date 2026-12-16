@@ -1580,6 +1580,8 @@ pub const TerminalWorkbench = struct {
             if (self.context_keys) |keys| tasks.bindContextKeys(keys.interface());
         }
         try self.history.registerListeners(.{
+            .file_service = self.file_service_api,
+            .cwd = self.environment_api.cwd,
             .context = self,
             .context_keys = self.core.context_keys,
             .navigation = self.part.navigationHost(),
@@ -2519,8 +2521,8 @@ pub const TerminalWorkbench = struct {
         self.quick_access.deinit();
         self.text_model_resolver.bindWorkingCopyService(null) catch {};
         self.working_copy_service.deinit();
-        self.allocator.free(self.environment_api.cwd);
         self.history.deinit();
+        self.allocator.free(self.environment_api.cwd);
         // Dispose the service (and unregister editor listeners) before tab
         // inputs/emitters are destroyed.
         self.editor_configuration.deinit();
@@ -2923,10 +2925,6 @@ pub const TerminalWorkbench = struct {
     }
 
     fn handleFileChanges(self: *TerminalWorkbench, changes: []const @import("../../platform/files/common/files.zig").FileChange) void {
-        for (changes) |change| {
-            if (change.type == .DELETED) self.history.removeDeleted(change.resource);
-        }
-        self.editor_opening.handleFileChanges(changes);
         if (self.json_client) |client| {
             var arena = std.heap.ArenaAllocator.init(self.allocator);
             defer arena.deinit();

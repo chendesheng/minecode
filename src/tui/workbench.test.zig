@@ -16043,6 +16043,24 @@ test "Workbench: merge commands follow the active result pane and release it on 
     try std.testing.expect(!std.mem.eql(u8, "merge.goToNextUnhandledConflict", resolver.softDispatch(.{ .key = .f8 }).commandId orelse ""));
 }
 
+test "Workbench: history receives public disk deletes and ignores private watches" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(a, std.testing.io, &tmp, "folder with space/notes.md", "notes");
+    defer a.free(path);
+    const window = try TestWindow.init(a, std.testing.io, &.{}, 80, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.history.add(path);
+    const folder = try tmp.dir.realPathFileAlloc(std.testing.io, "folder with space", a);
+    defer a.free(folder);
+    wb.disk_resource_provider.emitFileChanges(&.{.{ .type = .DELETED, .resource = folder, .cId = 3 }});
+    try std.testing.expectEqual(1, wb.history.getHistory().len);
+    wb.disk_resource_provider.emitFileChanges(&.{.{ .type = .DELETED, .resource = folder }});
+    try std.testing.expectEqual(0, wb.history.getHistory().len);
+}
+
 test "Markdown client follows workspace and configuration events without an editor" {
     const a = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});

@@ -224,13 +224,18 @@ test "historyService: deleted files and folders leave the recent list" {
     try service.add("/w/a.zig");
     try service.add("/w/ab.zig");
 
-    service.removeDeleted("/w/dir");
+    const files = @import("../../../../../platform/files/common/files.zig");
+    var directory = try files.FileChangesEvent.init(std.testing.allocator, &.{.{ .type = .DELETED, .resource = "file:///w/dir" }}, false);
+    defer directory.deinit();
+    try history.HistoryService.onDidFilesChange(directory, &service);
     var entries = service.getHistory();
     try std.testing.expectEqual(@as(usize, 2), entries.len);
     try std.testing.expectEqualStrings("/w/ab.zig", entries[0]);
     try std.testing.expectEqualStrings("/w/a.zig", entries[1]);
 
-    service.removeDeleted("/w/a.zig");
+    var file = try files.FileChangesEvent.init(std.testing.allocator, &.{.{ .type = .DELETED, .resource = "file:///W/A.ZIG" }}, true);
+    defer file.deinit();
+    try history.HistoryService.onDidFilesChange(file, &service);
     entries = service.getHistory();
     try std.testing.expectEqual(@as(usize, 1), entries.len);
     try std.testing.expectEqualStrings("/w/ab.zig", entries[0]);
