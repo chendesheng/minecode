@@ -96,7 +96,12 @@ Keep existing child processes for the PTY host and extension host.
 
 ### Phase 0 — Establish the baseline
 
-- [ ] Inventory every field, method, callback and caller in the six remaining files.
+- [x] Index the six baseline files by declaration and source reference.
+  The [baseline inventory](workbench-shell-inventory.md#original-declarations-and-callers)
+  includes 793 named functions and 376 named fields.
+- [ ] Verify indirect calls and generic receiver matches for each row.
+  The 33 rows without references were checked for same-name uses in
+  baseline Zig sources. None had an identified direct caller.
   Include indirect consumers that instantiate generic tests with
   `TerminalWorkbench`, benchmarks, golden frames and extension-host fixtures.
   Start with the [workbench audit](workbench-audit.md) and

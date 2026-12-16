@@ -22,6 +22,55 @@ removed. TerminalWorkbench imports DesktopMain for the portable Workbench
 and options types. DesktopMain constructs the workbench. Only DesktopMain
 imports TerminalHost in production.
 
+## Original declarations and callers
+
+The [baseline CSV](workbench-shell-baseline.csv) indexes `77bfe5bd2`.
+The six files are historical. For example, `git show 77bfe5bd2:src/tui/app.zig`
+shows the original implementation of `startWorkbench` at line 97.
+
+| File under `src/tui/` | Named functions | Named fields |
+| --- | ---: | ---: |
+| `app.zig` | 29 | 27 |
+| `workbench.zig` | 88 | 15 |
+| `workbenchWindow.zig` | 584 | 295 |
+| `workbenchServices.zig` | 65 | 0 |
+| `pager.zig` | 16 | 26 |
+| `pagerDiff.zig` | 11 | 13 |
+
+The Zig 0.17.1 syntax tree supplied 793 named function declarations,
+including nested callback implementations, and 376 named container
+fields. `line` and `end` are one-based. The filename and declaration line
+distinguish repeated names such as `init` and `run`. The standalone
+preview was removed before this six-file inventory.
+
+ZLS 0.17.0 provided same-file references and definition lookups for
+member accesses in the baseline consumers. The index follows top-level
+function aliases in the tests. It counts each referring line once per
+declaration, including uses as values and callback registrations.
+`same_file_lines` contains 4,367 such lines. `other_files` contains
+6,607, grouped by path relative to `src/`. All indexed source files were
+checked against the Git objects, including the uninstrumented benchmark.
+
+`generic_candidates` records 1,098 additional lines matched by receiver
+and member name in `workbenchTestServices.TestWindow` and the 11 generic
+suites instantiated by `tui_tests.zig`. These include the views, hints,
+task system, extension host, Helix and Vim fixtures. The extension host
+root also instantiates the runtime suite. Review those matches against
+their concrete types. For example, the Helix and Vim extensions both
+exercise `switchGroup` through a generic window.
+
+This is a source index. It cannot establish every runtime target of a
+vtable, callback or generic call. Thirty-three declarations have no
+recorded reference or candidate. All 33 are in `workbenchWindow.zig`.
+A separate whole-word search of the baseline Zig sources found no other
+code use for 20 names. For the other 13, the matches were on different
+receivers. They included editor group actions, History, Terminal actions,
+JSON runtime, Search and image editors. For example, `previousEditor`
+at line 5634 delegates to `GroupActions.previousEditor`. The call on line
+5635 refers to the action. No direct caller of those
+33 declarations was identified. A blank cell cannot rule out dynamic
+use. Confirm call paths and lifetimes before closing a migration.
+
 ## Direct importers
 
 These are explicit Zig imports. Paths here are relative to `src/`, with
