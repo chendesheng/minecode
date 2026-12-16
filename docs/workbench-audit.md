@@ -48,15 +48,24 @@ events on the view root, as in `mouseHandler.ts`. The widget hit test uses
 the retained container of the original target, corresponding to the
 fingerprint path in `mouseTarget.ts`. Re-rendering on press can detach a
 selectable hover row before the document performs its default action.
-For composite controls the desktop still asks EditorPart to hit test and
-EditorGroupView to translate window cells. The main-thread editor listener
+As in `editorGroupView.ts`, the mounted group receives pointer input.
+EditorPart listens at the editor container, leaving child DOM controls
+to handle the original event. EditorGroupView translates the coordinates
+for embedded surfaces. A toolbar event forwarded by Multi Diff is
+synthetic and skips this conversion. The group clears hover on leave.
+Settings handles unclaimed presses on its body. The search toolbar
+preserves the explicit focus change in `SettingsEditor2.clearSearchResults`.
+Other rows allow the browser's default blur and focus behavior. The main-thread editor listener
 publishes a new selection before a following extension command. Desktop
 input no longer drains the extension transport after a pointer sample.
 
 The Quick Input controller follows `quickInputController.ts` in keeping its
 listeners across shows. Document capture lets a window dialog or context
 menu intercept input first. Input box mouse events continue to their DOM
-target. The four merge actions follow `mergeEditor/browser/commands/commands.ts`.
+target. As in `QuickInputController.focus`, showing the picker focuses
+the query when enabled. The retained root stands in for list focus
+otherwise. Escape before the first paint restores editor focus.
+The four merge actions follow `mergeEditor/browser/commands/commands.ts`.
 The terminal keeps the ordinary result editor and binds a merge session to
 that pane. Other tabs retain their normal bindings.
 

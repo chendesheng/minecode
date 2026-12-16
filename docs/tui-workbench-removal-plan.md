@@ -457,8 +457,9 @@ relies on invoking a removed router to simulate user input.
 and model cleanup. Alt-1/2 override tab selection only in that scope. Save
 uses the file action. Quick Access installs document listeners once per
 controller. A query click reaches the input box during the original mouse
-dispatch. The desktop still checks picker visibility and resolves priority
-shortcuts. BreadcrumbsControl registers focus, navigation, selection,
+dispatch. The picker takes focus before the next paint. Its container
+receives keys when the query is disabled. Desktop still checks picker
+visibility for prompt precedence and priority shortcuts. BreadcrumbsControl registers focus, navigation, selection,
 reveal and Escape using the active group’s visibility and focus keys. The
 picker focuses its mounted node, lets chord continuations bubble and
 releases focus on dismissal. ContextView attaches the picker’s listener
@@ -490,13 +491,17 @@ The watermark uses DOM key and pointer events. Window mouse boundaries
 reach content and glyph hovers through the editor view and ViewController.
 The title bar, status bar, activity bar, sidebar, panel and split dividers
 receive pointer samples on their mounted elements. Press focus, leave and
-drag feedback belong to the controls. EditorGroupView supplies local
-coordinates, including for wheel events over inactive groups.
+drag feedback belong to the controls. EditorPart listens on each mounted
+editor container. EditorGroupView supplies local coordinates, including
+for wheel events over inactive groups. A forwarded toolbar event goes
+straight to its DOM target. Settings receives bubbling input on the pane
+body and leaves button and checkbox activation to the window.
 Sidebar list search uses DOM capture. The mounted tab strip and breadcrumb
 row handle their own presses and leave events. ModalEditorPart captures
 header and edge drags and handles backdrop dismissal. Desktop dispatch
-still checks Quick Input and prompt visibility, selects keyboard targets and
-delivers local events to composite editor panes. Some shortcuts bypass the global listener.
+still checks Quick Input and prompt visibility and selects keyboard targets.
+Some shortcuts bypass the global listener. The remaining pane-local input
+adapters include diff, Multi Diff and Markdown preview.
 
 ### Phase 7 — Finish process launch and retire the shell
 
@@ -1104,6 +1109,77 @@ added 2,288 allocations while first presentation used 815 fewer. The
 arrow median rose by 5.68 ms in this sample. Its spread and the variation
 between baseline runs warrant further measurement. These results do not
 establish a speedup. Online fixtures, Linux and Windows remain unverified.
+
+### Repository, Search Editor and mouse verification on 2026-12-16
+
+On macOS arm64 with Zig 0.17.1 the Changes view shortcut checks passed
+at `ffe4d5830`. Without a manual refresh callback, staging a selected
+range through the diff gutter left zero staged rows instead of one.
+`2ed7eebd3` moved the update into the repository operation. Both staged
+and remaining working changes were visible on return. Search Editor
+focus failed before another paint, then passed at `8d2b128f4`. The new
+installed case passed on `11114dbd1` and `7b9b5c29d`, including opening
+the second query's match on line four.
+
+The first offline run at `7b9b5c29d` passed 84 of 85 cases. The Settings
+JSON hover assertion at line 40 passed on retry but failed in four of six
+repeats at `11114dbd1` and three of six at `7b9b5c29d`. A diagnostic
+build showed the expected wrapped position with both text focus and
+caret visibility false. The handler omitted the focus and cancellation
+step from `MouseHandler._onMouseDown`. The new default-prevention check
+failed before `307d12bb4`. With that change all ten repetitions of the
+isolated click passed, as did the complete hover script, all 85 offline
+cases and 141 combined steps (7,365 passed and 114 skipped). These steps
+used `check check-tests check-workbench test-editor test-tui test-workbench
+-Dfast-dev -j4 -Dtest-workers=4`. Installed tests used a fresh Debug build.
+
+The longer installed PTY comparison used the same interleaved fresh
+profiles as above with 64 arrow presses per profile and deterministic
+30–66 ms gaps. Library and extension trees matched. All 16 exited cleanly.
+
+| Measurement | `77bfe5bd2` | `307d12bb4` |
+| --- | ---: | ---: |
+| First source text, median ms | 429.80 | 425.32 |
+| All 512 arrow presses per build, median ms | 14.33 | 14.72 |
+| Arrow response p95, ms | 22.16 | 21.29 |
+| Median of the eight per-profile medians, ms | 14.90 | 14.58 |
+| Settled CPU, s | 0.00 | 0.00–0.01 |
+| Settled output | 0 bytes | 0 bytes |
+
+This run did not reproduce the earlier large difference in medians.
+The comparison spans multiple changes and cannot isolate their costs.
+
+### Mounted pane and Quick Input checks on 2026-12-16
+
+The first pointer migration exposed a duplicate Multi Diff toolbar action
+and a lost hover selection. With window event provenance at `7955e010f`,
+a forwarded event bypasses the outer pane's coordinate conversion. The
+standalone UI run passed 603 tests and skipped one. Settings still sent
+its initial press back to the window, causing recursion. Moving handling
+to its mounted body exposed default focus and checkbox timing failures.
+At `6ee7f7764` all 138 steps of `check check-tests check-workbench test-tui
+test-workbench -Dfast-dev -j4 -Dtest-workers=4` passed (5,121 tests
+passed and 104 skipped). The Multi Diff case stages from the window and
+unstages from the embedded control.
+
+The following runs used macOS arm64 and Zig 0.17.1 at `6fe7fa111`.
+
+- `zig build check check-tests check-workbench ui-test test-e2e-runner
+  test test-extension-host -Dtest-workers=4 -j4 --summary all` passed
+  218 of 218 steps with 10,052 tests passed and 140 skipped.
+- `zig build -j3 --summary all` passed 392 of 392 steps.
+  `zig build test-e2e -- --check --suite all` validated 177 scripts.
+- `zig build test-e2e-local -Dtest-workers=4 --prefix "$prefix" -- --suite
+  offline` passed 85 of 85 against a fresh Debug install, including
+  Search Editor, Settings JSON hover and Git pager.
+- Separate installed PTY probes verified initial display while stdin was
+  open, later chunks, split UTF-8, EOF and cancellation with a read pending.
+  Empty input and byte-exact passthrough passed. Both merge choices and
+  save produced the expected result without changing the source files.
+  Both sessions quit cleanly.
+
+The full run is local. Online cases, Linux and Windows remain unverified
+for this revision.
 
 **Done** means all seven baseline production files are retired, the pager and
 Git patch parser remain separately testable, and the executable uses

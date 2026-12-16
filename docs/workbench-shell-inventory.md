@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-16 working tree based on `11114dbd1`.
+This snapshot covers the 2026-12-16 working tree based on `6fe7fa111`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -11,10 +11,10 @@ Paths are relative to `src/vs/workbench/`.
 | File | Lines | Responsibility | Remaining work |
 | --- | ---: | --- | --- |
 | `browser/workbench.zig` | 335 | Strict instantiation, registry startup, context-key handler, lifecycle listeners, part construction, notifications, layout and restore | Separate the cell geometry and editor listener dependencies still reached through Layout |
-| `electron-browser/desktop.main.zig` | 1249 | DesktopMain.open, launch setup, restore and reload, launch options, input delivery | Transfer launch-only service setup and the remaining InputDelivery.route branches |
+| `electron-browser/desktop.main.zig` | 1214 | DesktopMain.open, launch setup, restore and reload, launch options, input delivery | Transfer launch-only service setup and the remaining InputDelivery.route branches |
 | `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
-| `electron-browser/terminalHost.zig` | 347 | Readiness, decoding, resize, presentation and native hit testing | Transfer remaining key and mouse forwarding to the focused or hit-tested owners |
-| `electron-browser/terminalWorkbench.zig` | 6210 | Concrete storage, service and context bindings, part wiring and feature adapters | Split configuration and context initialization, provider setup and remaining feature callbacks |
+| `electron-browser/terminalHost.zig` | 344 | Readiness, decoding, resize, presentation and native hit testing | Transfer remaining key and mouse forwarding to the focused or hit-tested owners |
+| `electron-browser/terminalWorkbench.zig` | 6199 | Concrete storage, service and context bindings, part wiring and feature adapters | Split configuration and context initialization, provider setup and remaining feature callbacks |
 
 The production import graph has no `src/tui/` exceptions. The earlier
 `terminalServices.zig` adapter and `browser/workbenchHost.zig` have been
@@ -48,11 +48,11 @@ entry and the generic workbench test fixture.
 | Window-owned language registrations | `vs/editor/editor.all.zig` owns provider registrations, marker navigation and semantic tokens. CodeEditorService announces changes after updating its lists. PasteDropHost binds per control. The JSON and Markdown extensions own their clients and subscribe to file and settings changes. LanguageActivation follows rich language requests from shared models. The desktop still assembles editor services. | Late activation on file and diff, split paste, close, unshown models and last reference |
 | Explorer, Outline and panel mounting | ExplorerViewPaneContainer, OutlineView and PaneCompositePart register, show and detach bodies. View owners release them on disposal. | Sidebar visibility, panel switching and Refactor Preview reopen tests |
 | Local extension host | WindowExtensionHost owns the initial process request and cancellation. ExtensionHostRuntime handles description changes, vetoes, replay and restart. The built-in catalog can start without the management service. | Empty inventory, cancellation before dispatch, async start, veto and restart tests |
-| SCM views and repository actions | SCMContribution mounts Changes and Graph before provider activation. Group subscriptions own the inline menus. Git owns the accept command and the observable button. | Repeated attach and detach, disabled group action, commit retry and local sync |
+| SCM views and repository actions | SCMContribution mounts Changes and Graph before provider activation. Group subscriptions own the inline menus. Git owns the accept command, the observable button and repository refresh after operations. The Changes view handles refresh input. | Repeated attach and detach, disabled group action, commit retry and local sync |
 | Git activation dependencies | `extensions/git/src/main.zig` owns the model, commands and filesystem provider. Model tracks SCMViewService selection while enabled. Desktop supplies native options. | Git activation, SCM and Git pager scenarios |
 | Dialog and global keys | The window identifies modal layers. Dialog capture precedes focused controls and the window keybinding listener. Other native key paths still call the resolver directly. | Modal interception, bubbling and shortcut tests |
 | Context menus | ContextMenuService attaches capture and blur listeners for the popup lifetime. Context and floating menus request labels at display time. | Open, Escape, pointer, blur and reopen. Shortcut display before first key and zero hidden menu lookups |
-| Quick Input | QuickAccessService observes document input for the controller lifetime. Picker navigation precedes global bindings while visible. The input box receives the original hit-tested event. | Open, switch, close and reopen, inline suggestion precedence, double and triple click |
+| Quick Input | QuickAccessService observes document input for the controller lifetime. The query or list receives focus on show. Picker navigation precedes global bindings while visible. The input box receives the original hit-tested event. | Open, switch, close and reopen, inline suggestion precedence, double and triple click |
 | Accessible View | ContextView hosts the view. Its listeners forward body clicks once to the embedded editor and let matching shortcuts bubble. | Caret position, close, outside dismissal and diff focus |
 | Notifications | NotificationsController binds keyboard, pointer, blur and leave events to the mounted list. The list uses inline fragments and cell hit regions. | Pre-paint Escape, blur, toast hover, double click, focus and primary action |
 | Breadcrumb input | BreadcrumbsControlCollection binds the active group’s context keys. The mounted bar and picker receive DOM focus. ContextView handles outside presses. Picker keys reach the tree and chord continuations bubble to the window. | Focus, blur, arrows, Enter, Escape, picker chords and palette snapshot |
@@ -63,7 +63,7 @@ entry and the generic workbench test fixture.
 | Sidebar keyboard input | SidebarPart delegates to its mounted composite. The list search controller listens during capture. | Type navigation, tree find, sidebar shortcuts |
 | Global tab drag forwarding | EditorDropTarget and PanelPart capture the window pointer. Release, Escape, loss of capture, blur and disposal end gestures. | Tab transfer, copy, double-click and panel reorder tests |
 | Surface preparation | Layout owns background changes. ActivityBarPart, SidebarPart, EditorPart, PanelPart and StatusbarPart own presentation registrations and dispose them with the parts. The native frame entry renders the window. | Resize, focus, theme, retained tab, badge and workspace tests |
-| Editor and composite layout | EditorGroupView renders titles and panes. SidebarPart and PanelPart lay out active CompositeBody implementations. EditorPart hit tests the mounted group and EditorGroupView converts window cells to pane cells. | Modal and split editors, extension trees and Refactor Preview reopen |
+| Editor and composite layout | EditorGroupView renders titles and panes. SidebarPart and PanelPart lay out active CompositeBody implementations. The mounted EditorPart listener uses the original window target. EditorGroupView converts window cells to pane cells for local controls. | Modal and split editors, extension trees and Refactor Preview reopen |
 | First frame and input batches | TerminalHostLoop presents the same window at startup, after input and on wake. The active editor no longer receives a forced refresh. | Two frames with one editor render, SVG startup and installed editing |
 | Pointer boundaries | Window dispatches mouse enter and leave. The editor view forwards leave through ViewController to content and glyph hovers. Part listeners clear their own highlights. | Hover after repaint, Settings, diff glyph, title bar and status entry |
 | Sidebar and panel mouse | SidebarPart and PanelPart focus mounted content on press. ViewPaneContainer, SearchView and TerminalTabbedView own target feedback. | Right sidebar, Search links, panel tabs, Refactor Preview and terminal input |
@@ -73,6 +73,7 @@ entry and the generic workbench test fixture.
 | Panel key forwarding | PanelPart targets the active mounted view. MarkersView handles its filter only on its own keydown path. | Problems filter history, switching to Debug Console, Escape and panel shortcuts |
 | Status keys | The window listener resolves navigation and Escape. StatusbarPart focuses its own container after clearing the entry. | Entry navigation, hover dismissal, two Escape presses and Ctrl-Alt-S |
 | Image keyboard and mouse | RegisteredPane binds the selected image input at creation. ImagePreviewPane disposes it after the view and reopens the bound input through IEditorService. | Zoom after activation, fallback with another group active, reload and session restore |
+| Settings pointer input | SettingsEditor2 listens on the mounted body. The window owns click activation and default focus. Clear Search returns focus to the query. | Checkbox press and release across repaint, description click, category focus, hover and enum popup |
 | Pane input | EditorPane delegates to the registered, Markdown, diff or text control. The editor selection listener sends the delta directly to the extension host. The preview delegate owns clipboard and link actions. Search Editor uses its focused header and mounted query form. | Preview links, selection copy, side-by-side navigation and inactive query rejection |
 | Terminal reports | TerminalEditor binds its instance element. TerminalTabbedView receives panel input. TerminalInstance encodes keys, paste and local mouse reports and releases button state on focus change. | Repaint, scroll without focus, resize, move between hosts and detached node |
 | Native wait and input loop | NativeWindow observes shutdown and owns WaitWindow. TerminalHostLoop drives readiness and joins handlers before returning. | Dirty close, external editor, streamed pager and installed PTY cases |

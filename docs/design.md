@@ -1464,8 +1464,17 @@ to the same live TerminalInstance. The VT encoder replaces browser xterm
 input handling and resets its held button on focus change. Markdown preview
 links and source clicks go through the current preview delegate, replacing
 the extension webview message transport. The preview receives clipboard
-access from its manager. Search Editor routes form events through the
-mounted header while result scrolling remains with the editor.
+access from its manager. Search Editor focuses the query on opening and
+receives events through the mounted form before the next paint. Result
+scrolling remains with the editor.
+
+The window hit-tests native mouse input. Each mounted editor container
+adapts coordinates for embedded surfaces such as Multi Diff. Events
+dispatched by a surface to its own nodes pass through the container
+without being sent back to the surface. Settings uses the original event
+on its body. Native buttons and checkboxes activate on matching release,
+even if a paint reconstructed the control between samples. The search
+toolbar preserves focus when clearing the query.
 
 Menu refresh evaluates visibility and enablement. The context menu and
 floating menu request accelerator labels when presenting an action. This
