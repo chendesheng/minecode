@@ -311,7 +311,7 @@ pub const InputBox = struct {
             },
             .escape => {
                 self.last_edit_group = .none;
-                if (self.on_escape) |callback| callback(self.callback_context);
+                if (self.on_escape) |callback| callback(self.callback_context) else handled = event.document == null;
             },
             .paste_start, .paste_end => {},
             else => handled = false,

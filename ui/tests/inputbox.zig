@@ -1108,6 +1108,16 @@ test "InputBox: mounted input lets unused shortcuts bubble to the window" {
     try std.testing.expectEqual(2, calls);
     try std.testing.expect(input.getSelection() != null);
     try std.testing.expectEqualStrings("abc", input.getValue());
+
+    event = .{ .key = .escape };
+    doc.dispatchEvent(&event);
+    try std.testing.expectEqual(3, calls);
+    input.on_escape = struct {
+        fn cancel(_: ?*anyopaque) void {}
+    }.cancel;
+    doc.dispatchEvent(&event);
+    try std.testing.expectEqual(3, calls);
+    try std.testing.expect(event.default_prevented);
 }
 
 test "InputBox: document focus syncs the flag and a cleared document is safe" {
