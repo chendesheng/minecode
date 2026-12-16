@@ -681,7 +681,6 @@ pub const TerminalWorkbench = struct {
         self.text_model_resolver.language_catalog = self.language_catalog_api;
         self.markdown = null;
         self.link_opener = .{ .context = self, .open_url = openLinkUrlCallback };
-        self.paste_drop_controller = .{ .editor_context = self, .active_editor = paletteEditorErased };
         self.language_features = null;
         // Files configuration and tasks need diagnostics before Ready.
         // Editors borrow the same store until their decorations are disposed.
@@ -751,6 +750,7 @@ pub const TerminalWorkbench = struct {
         self.part.file_editor_factory = try factories.getFileEditorFactory();
         self.code_editors = .init(allocator, self.part);
         self.code_editor_api = self.code_editors.interface();
+        self.paste_drop_controller = .{ .editors = self.code_editor_api };
         self.word_highlight_session = .init(allocator);
         self.word_highlight_session.editors = self.code_editor_api;
         errdefer {
@@ -5282,19 +5282,6 @@ fn executeEditorCommand(context: *anyopaque, command_id: []const u8) anyerror!vo
     if (try self.paste_drop_controller.tryExecuteEditorCommand(editor, command_id)) return;
     if (try editor.executeShortcutCommand(command_id)) return;
     try self.commands.execute(command_id);
-}
-
-fn paletteEditorErased(context: *anyopaque) ?*Editor {
-    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    if (host.activeTab()) |tab| {
-        if (!tab.isDiff() and !tab.isMultiDiff() and !tab.isImage() and
-            tab.registered_pane == null and
-            tab.markdown_preview == null and tab.terminal_control == null)
-        {
-            return tab.editor;
-        }
-    }
-    return Editor.fromInterface(host.code_editor_api.getFocusedCodeEditor());
 }
 
 fn notifyPasteDropError(context: *anyopaque, message: []const u8) void {

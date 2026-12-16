@@ -36,6 +36,7 @@ const Io = std.Io;
 const clipboard_mod = @import("../../../../platform/clipboard/common/clipboardService.zig");
 const configuration = @import("../../../../platform/configuration/common/configuration.zig");
 const IConfigurationService = configuration.IConfigurationService;
+const code_editors = @import("../../../browser/services/codeEditorService.zig");
 const bulk_edit = @import("../../../browser/services/bulkEditService.zig");
 const lifecycle = @import("../../../../base/common/lifecycle.zig");
 const IDisposable = lifecycle.IDisposable;
@@ -100,7 +101,7 @@ pub const PasteDropHost = struct {
 
     /// CopyPasteController is eager in copyPasteContribution.ts. Terminal
     /// services may start later, so also bind controls restored before them.
-    pub fn bindEditors(self: *PasteDropHost, editors: @import("../../../browser/services/codeEditorService.zig").ICodeEditorService) !void {
+    pub fn bindEditors(self: *PasteDropHost, editors: code_editors.ICodeEditorService) !void {
         if (editors.on_code_editor_add) |added| self.editor_added = try added.listenDisposable(self, onEditorAdd);
         for (editors.listCodeEditors()) |control| try onEditorAdd(control, self);
     }
@@ -747,8 +748,7 @@ pub const CommandController = struct {
     copy_fallback: ?platform_commands.Command = null,
     cut_fallback: ?platform_commands.Command = null,
     paste_fallback: ?platform_commands.Command = null,
-    editor_context: *anyopaque = undefined,
-    active_editor: ?*const fn (*anyopaque) ?*Editor = null,
+    editors: ?code_editors.ICodeEditorService = null,
 
     pub fn deinit(self: *CommandController, allocator: Allocator) void {
         if (self.host) |paste_drop| {
@@ -817,15 +817,21 @@ pub const CommandController = struct {
         try registry.register(.{ .id = id, .context = self, .run = run });
     }
 
+    fn focusedEditor(self: *const CommandController) ?*Editor {
+        const editors = self.editors orelse return null;
+        return Editor.fromInterface(editors.getFocusedCodeEditor());
+    }
+
+    // EditorCommand resolves the active control if a widget has focus.
     fn targetEditor(self: *const CommandController) ?*Editor {
-        const get = self.active_editor orelse return null;
-        return get(self.editor_context);
+        const editors = self.editors orelse return null;
+        return self.focusedEditor() orelse Editor.fromInterface(editors.getActiveCodeEditor());
     }
 
     fn runCopyAction(context: *anyopaque) anyerror!void {
         const self: *CommandController = @ptrCast(@alignCast(context));
         if (self.host) |paste_drop| {
-            const editor = self.targetEditor() orelse return;
+            const editor = self.focusedEditor() orelse return;
             return paste_drop.copy(editor, false);
         }
         if (self.copy_fallback) |command| try command.execute();
@@ -834,7 +840,7 @@ pub const CommandController = struct {
     fn runCutAction(context: *anyopaque) anyerror!void {
         const self: *CommandController = @ptrCast(@alignCast(context));
         if (self.host) |paste_drop| {
-            const editor = self.targetEditor() orelse return;
+            const editor = self.focusedEditor() orelse return;
             return paste_drop.copy(editor, true);
         }
         if (self.cut_fallback) |command| try command.execute();
@@ -843,7 +849,7 @@ pub const CommandController = struct {
     fn runPasteAction(context: *anyopaque) anyerror!void {
         const self: *CommandController = @ptrCast(@alignCast(context));
         if (self.host) |paste_drop| {
-            const editor = self.targetEditor() orelse return;
+            const editor = self.focusedEditor() orelse return;
             _ = try paste_drop.pasteFromClipboard(editor);
             return;
         }
