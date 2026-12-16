@@ -282,8 +282,10 @@ DesktopMain applies configuration and editor options before Ready and
 attaches native listeners before the registries start. Workbench owns
 WorkbenchContextKeysHandler through a typed descriptor. Panel and editor title
 menus follow title mounting and pane activation. The task service resolves
-context keys on construction. History and the menu service still depend on
-the context factory.
+context keys on construction. Each menu observes the context used to
+evaluate it. Editor restoration resolves history for fresh and restored
+groups before opening the editor barrier. The context factory now creates
+only the scoped context.
 Editor navigation and reopen commands resolve `IHistoryService` at
 invocation. Open Recent uses `IWorkspacesService`. Clear Recently Opened
 resolves both services before requesting confirmation. The native adapter
@@ -1545,6 +1547,23 @@ and emitted no bytes during each settled four-second interval.
 Live memory after first paint increased by 236,482 bytes. The median
 includes the original build's 198 ms first sample. No Linux, Windows or
 online verification is implied.
+
+### History and menu checks on 2026-12-17
+
+At `64ae8b4a7` the combined Debug suite with four test workers and two
+build jobs passed 218/218 steps with 8,811 tests passed and 126 skipped.
+The counts include overlapping suites and exclude cached results. All
+178 E2E scripts validated. A descriptor clone regression covers the
+dependency array lifetime exposed by delayed task construction.
+
+A fresh install of `4d02f2a1f` passed all 86 offline scenarios. Separate
+PTY checks covered passthrough, empty input, text before EOF, subsequent
+chunks, split UTF-8, cancellation, normal EOF and both merge choices.
+At `73f92b7c1` the fast development checks and platform, editor, TUI and
+workbench suites passed 146/146 steps. The history listener lifetime test
+passed at `0342e3ce7`. The startup change at `c70c9b7ce` passed check,
+check-tests, check-workbench and the TUI and workbench suites with
+5,140 tests passed and 104 skipped.
 
 **Done** means all seven baseline production files are retired, the pager and
 Git patch parser remain separately testable, and the executable uses

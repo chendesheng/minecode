@@ -14,7 +14,12 @@ desktop adapters, importers, tests and ownership gaps.
 Following `desktop.main.ts` and `workbench.ts`, user settings and native
 listeners are available before Ready. Workbench instantiates the context
 handler after the contribution and editor factory registries start.
-The context factory still binds history and menus. PanelPart follows
+The context factory returns the scoped service. Each menu observes its
+own scope, including changes inherited by overlays. History resolves file,
+workspace, storage and context services before the editor restoration
+barrier opens. The window still supplies stable history storage for Quick
+Access and editor consumers, plus native open and focus callbacks.
+PanelPart follows
 `AbstractPaneCompositePart.createTitleArea` for the global toolbar and
 attaches a view menu on first open. `EditorGroupView.createEditorActions`
 requires an active pane. The Zig group keeps its menu while switching

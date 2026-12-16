@@ -69,7 +69,15 @@ Line-operation actions produce atomic model edit batches, retaining upstream
 selection mapping and translating character and EOL boundaries to native
 UTF-8. The breadcrumb and tree toggles update configuration; the editor
 area toggle uses the same maximization service as the panel title action.
+Each menu listens to the context it evaluates. An overlay carries its
+parent's change emitter alongside the value lookup. Immutable contexts
+need no subscription. The terminal delivers changes synchronously, without
+the browser menu debounce.
 The navigation and reopen actions resolve `IHistoryService` on invocation.
+Editor restoration resolves history before opening the editor barrier
+even for a fresh window. This is the terminal activation point for the
+pin's eager service. The descriptor binds context keys and file, editor
+and storage listeners. History releases them before those services close.
 The Reopen Closed Editor action registers the upstream Ctrl+Shift+T binding.
 History commands operate on the HistoryService's scoped filtered stacks and
 update navigation context keys as their entries and current indices change.
