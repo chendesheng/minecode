@@ -49,7 +49,6 @@ const list_search_mod = @import("../../platform/list/browser/listSearch.zig");
 const keybinding_resolver = @import("../../platform/keybinding/common/keybindingResolver.zig");
 const grid_mod = @import("../../base/browser/ui/grid/grid.zig");
 const editor_drop_target = @import("../browser/parts/editor/editorDropTarget.zig");
-const paste_drop_host_mod = @import("../../editor/contrib/dropOrPasteInto/browser/pasteDropHost.zig");
 const markdown_extension = @import("../../../extensions/markdown-language-features/src/extension.shared.zig");
 const markdown_workbench_adapter_mod = @import("../../../extensions/markdown-language-features/src/client/markdownWorkbenchAdapter.zig");
 const JsonLanguageRuntime = @import("../../../extensions/json-language-features/client/src/jsonClient.zig").JsonLanguageRuntime;
@@ -396,8 +395,6 @@ pub const TerminalWorkbench = struct {
     /// Workbench-created service for the editor action table. The widget no
     /// longer creates one; it dispatches through the editor-owned contract.
     editor_service: ?*keybinding_service.KeybindingService = null,
-    /// Window-owned copy/paste/drop command controller and per-editor bindings.
-    paste_drop_controller: paste_drop_host_mod.CommandController = .{},
     /// Editor that owns the key event currently being dispatched through the
     /// editor keybinding service.
     editor_keybinding_target: ?*Editor = null,
@@ -750,7 +747,6 @@ pub const TerminalWorkbench = struct {
         self.part.file_editor_factory = try factories.getFileEditorFactory();
         self.code_editors = .init(allocator, self.part);
         self.code_editor_api = self.code_editors.interface();
-        self.paste_drop_controller = .{};
         self.word_highlight_session = .init(allocator);
         self.word_highlight_session.editors = self.code_editor_api;
         errdefer {
@@ -2446,7 +2442,6 @@ pub const TerminalWorkbench = struct {
         self.json_runtime.unregisterProviders();
         // The part owns the group views; disposing it disposes the tab views.
         self.part.deinit();
-        self.paste_drop_controller.deinit();
         self.clipboard_service.deinit();
         // Per-editor menus unsubscribe from the menu registry and context
         // keys when their owning editor contributions are disposed.
@@ -3353,15 +3348,9 @@ pub const TerminalWorkbench = struct {
     // Keep provider publication last so activation can roll back on error.
     fn createLanguageServices(self: *TerminalWorkbench) !void {
         const marker_service = &self.marker_service;
-        const providers = try EditorFeatures.create(self.allocator, self.configuration_api, marker_service);
+        const providers = try self.instantiation.invokeFunction(EditorFeatures.create, .{ self.allocator, self.io, marker_service });
         errdefer providers.deinit();
         const features = &providers.features;
-        try self.instantiation.invokeFunction(paste_drop_host_mod.CommandController.activate, .{ &self.paste_drop_controller, paste_drop_host_mod.CommandController.Options{
-            .allocator = self.allocator,
-            .io = self.io,
-            .language = providers.api,
-        } });
-        errdefer self.paste_drop_controller.deinit();
         try self.snippets.setSnippetSuggestSupport(features.interface());
         errdefer self.snippets.clearSnippetSuggestSupport();
         try providers.registerWordSuggestions();

@@ -81,6 +81,28 @@ pub const PasteDropHost = struct {
     bindings: std.ArrayList(*Binding),
     editor_added: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
 
+    /// Bind restored controls first. Keep the host private until every
+    /// existing control has its paste and drop contributions.
+    pub fn create(accessor: ServicesAccessor, allocator: Allocator, io: Io, language: features.ILanguageFeaturesService) !*PasteDropHost {
+        const editors = try accessor.get(code_editors.code_editor_service_id);
+        const host = try PasteDropHost.init(allocator, .{
+            .io = io,
+            .clipboard = (try accessor.get(clipboard_mod.clipboard_service_id)).*,
+            .language_features = language,
+            .bulk_edit = (try accessor.get(bulk_edit.bulk_edit_service_id)).*,
+            .configuration = (try accessor.get(configuration.configuration_service_id)).*,
+            .action_widget = (try accessor.get(action_widget.action_widget_service_id)).*,
+            .quick_input = (try accessor.get(quick_input_mod.quick_input_service_id)).*,
+            .notifications = (try accessor.get(notification.notification_service_id)).*,
+        });
+        errdefer {
+            host.deinit();
+            allocator.destroy(host);
+        }
+        try host.bindEditors(editors.*);
+        return host;
+    }
+
     pub fn init(allocator: Allocator, services: Services) !*PasteDropHost {
         const self = try allocator.create(PasteDropHost);
         self.* = .{
@@ -721,46 +743,5 @@ pub const Binding = struct {
             watch.cursor_id = try self.editor.on_did_change_cursor_position.listen(watch, Watch.cursorChanged);
         }
         return IDisposable.from(Watch, watch, Watch.dispose);
-    }
-};
-
-/// Owns the window-scoped clipboard and provider bindings.
-pub const CommandController = struct {
-    host: ?*PasteDropHost = null,
-
-    pub const Options = struct {
-        allocator: Allocator,
-        io: Io,
-        language: features.ILanguageFeaturesService,
-    };
-
-    /// Bind restored controls first. Keep the host private until every
-    /// existing control has its paste and drop contributions.
-    pub fn activate(accessor: ServicesAccessor, self: *CommandController, options: Options) !void {
-        const editors = try accessor.get(code_editors.code_editor_service_id);
-        const host = try PasteDropHost.init(options.allocator, .{
-            .io = options.io,
-            .clipboard = (try accessor.get(clipboard_mod.clipboard_service_id)).*,
-            .language_features = options.language,
-            .bulk_edit = (try accessor.get(bulk_edit.bulk_edit_service_id)).*,
-            .configuration = (try accessor.get(configuration.configuration_service_id)).*,
-            .action_widget = (try accessor.get(action_widget.action_widget_service_id)).*,
-            .quick_input = (try accessor.get(quick_input_mod.quick_input_service_id)).*,
-            .notifications = (try accessor.get(notification.notification_service_id)).*,
-        });
-        errdefer {
-            host.deinit();
-            options.allocator.destroy(host);
-        }
-        try host.bindEditors(editors.*);
-        self.host = host;
-    }
-
-    pub fn deinit(self: *CommandController) void {
-        if (self.host) |paste_drop| {
-            paste_drop.deinit();
-            paste_drop.allocator.destroy(paste_drop);
-            self.host = null;
-        }
     }
 };

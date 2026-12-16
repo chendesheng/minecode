@@ -16601,7 +16601,7 @@ test "Code editor service publishes registration changes after updating live edi
     try std.testing.expect(widget.breadcrumbs_factory == null);
     try wb.enableLanguageFeatures();
     try std.testing.expect(widget.breadcrumbs_factory != null);
-    const paste = wb.paste_drop_controller.host.?;
+    const paste = wb.editor_features.?.paste_drop.?;
     try std.testing.expect(paste.findBinding(widget.original_editor) != null);
     try std.testing.expect(paste.findBinding(widget.modified_editor) != null);
     try std.testing.expectEqual(wb.language_features, widget.original_editor.language_features);

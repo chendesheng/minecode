@@ -330,6 +330,7 @@ pub const EditorFeatures = struct {
     const Subscription = @import("../base/common/event.zig").SignalSubscription;
     const Features = @import("common/services/languageFeaturesService.zig").LanguageFeaturesService;
     const language = @import("common/services/languageFeatures.zig");
+    const PasteDropHost = @import("contrib/dropOrPasteInto/browser/pasteDropHost.zig").PasteDropHost;
     const Markers = @import("../platform/markers/common/markerService.zig").MarkerService;
     const Decorations = @import("common/services/markerDecorationsService.zig").MarkerDecorationsService;
     const navigation = @import("contrib/gotoError/browser/markerNavigationService.zig");
@@ -350,11 +351,13 @@ pub const EditorFeatures = struct {
     word_registration: @import("../base/common/lifecycle.zig").IDisposable = .none,
     highlights: *Highlights,
     colors: *Colors,
+    paste_drop: ?*PasteDropHost = null,
     tokens: ?*semantic.DocumentSemanticTokensFeature = null,
     code_added: ?Subscription = null,
     diff_added: ?Subscription = null,
 
-    pub fn create(allocator: Allocator, config: configuration.IConfigurationService, markers: *Markers) !*EditorFeatures {
+    pub fn create(accessor: @import("../platform/instantiation/common/instantiation.zig").ServicesAccessor, allocator: Allocator, io: Io, markers: *Markers) !*EditorFeatures {
+        const config = (try accessor.get(configuration.configuration_service_id)).*;
         const self = try allocator.create(EditorFeatures);
         errdefer allocator.destroy(self);
         self.* = .{
@@ -377,6 +380,8 @@ pub const EditorFeatures = struct {
         self.colors = try Colors.create(allocator, self.api);
         errdefer self.colors.dispose();
         self.decorations = try Decorations.init(allocator, markers);
+        errdefer self.decorations.deinit();
+        self.paste_drop = try PasteDropHost.create(accessor, allocator, io, self.api);
         return self;
     }
 
@@ -444,6 +449,11 @@ pub const EditorFeatures = struct {
     }
 
     pub fn detachEditors(self: *EditorFeatures) void {
+        if (self.paste_drop) |host| {
+            host.deinit();
+            self.allocator.destroy(host);
+            self.paste_drop = null;
+        }
         if (self.code_added) |listener| listener.dispose();
         self.code_added = null;
         if (self.diff_added) |listener| listener.dispose();
