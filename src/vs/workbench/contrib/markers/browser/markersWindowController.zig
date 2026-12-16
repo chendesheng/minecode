@@ -40,6 +40,7 @@ pub const Controller = struct {
             .context = self,
             .title_menu_id = @import("../../../../platform/actions/common/actions.zig").menu_ids.ViewTitle,
             .mount = mountBody,
+            .has_view = hasView,
             .layout = layoutBody,
         };
     }
@@ -47,6 +48,11 @@ pub const Controller = struct {
     fn mountBody(context: *anyopaque, parent: *ui.Node) !void {
         const self: *Controller = @ptrCast(@alignCast(context));
         if (self.view) |*view| try view.mount(parent);
+    }
+
+    fn hasView(context: *anyopaque) bool {
+        const self: *Controller = @ptrCast(@alignCast(context));
+        return self.view != null;
     }
 
     fn layoutBody(context: *anyopaque, parent: *ui.Node, options: composite.CompositeLayout) !bool {

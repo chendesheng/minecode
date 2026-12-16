@@ -83,7 +83,6 @@ pub const SidebarPart = struct {
     view_menus: ?*SidebarViewMenus = null,
     layout_service_api: ?layout_service.IWorkbenchLayoutService = null,
     list_search: ?*ListSearchController = null,
-    theme_listener: ?SignalSubscription = null,
     geometry: ?*const ?@import("../../layout.zig").TerminalGeometry = null,
     palette: ?*const ?*theme_colors_mod.ThemeColors = null,
     on_did_change: Emitter(void),
@@ -300,7 +299,6 @@ pub const SidebarPart = struct {
     }
 
     pub fn deinit(self: *SidebarPart) void {
-        if (self.theme_listener) |listener| listener.dispose();
         if (self.list_search) |controller| controller.detachTitle();
         self.base.deinit();
         var registrations = self.view_pane_containers.valueIterator();
@@ -342,27 +340,18 @@ pub const SidebarPart = struct {
 
     fn layoutContents(base: *Part) void {
         const self: *SidebarPart = @fieldParentPtr("base", base);
-        self.layoutSearchTitle();
+        self.layoutContent();
     }
 
-    /// Themable.onThemeChange calls updateStyles after the theme service
-    /// installs the new palette. Layout and theme changes share the title.
-    pub fn bindTheme(self: *SidebarPart, changes: *Emitter(void)) !void {
-        const listener = try changes.listenSignal(self, updateStyles);
-        if (self.theme_listener) |previous| previous.dispose();
-        self.theme_listener = listener;
-        try self.updateStyles();
-    }
-
-    fn updateStyles(self: *SidebarPart) !void {
-        self.layoutSearchTitle();
-    }
-
-    fn layoutSearchTitle(self: *SidebarPart) void {
+    fn layoutContent(self: *SidebarPart) void {
         const controller = self.list_search orelse return;
         const geom = (self.geometry orelse return).* orelse return;
-        if (!geom.sidebarShown()) return controller.detachTitle();
+        if (!geom.sidebarShown()) {
+            self.pane.layoutEmptyMessage(&self.base, null, null);
+            return controller.detachTitle();
+        }
         const options = self.compositeLayout(geom, (self.palette orelse return).*);
+        self.pane.layoutEmptyMessage(&self.base, options, placeholderTitle);
         controller.layoutTitle(.{
             .parent = self.base.parent orelse return,
             .bounds = self.base.bounds orelse return,
@@ -382,18 +371,7 @@ pub const SidebarPart = struct {
             const rect = geom.sidebarRect();
             try render(self, rect, palette);
             const options = self.compositeLayout(geom, palette);
-            if (try self.pane.layoutActiveComposite(options)) {
-                self.base.hidePlaceholder();
-            } else {
-                try self.base.renderPlaceholder(
-                    options.content,
-                    placeholderTitle(self.pane.active_id orelse ""),
-                    options.color("sideBar.foreground", .{ 190, 190, 190 }),
-                    options.color("sideBar.background", .{ 30, 30, 33 }),
-                );
-            }
-        } else {
-            self.base.hidePlaceholder();
+            _ = try self.pane.layoutActiveComposite(options);
         }
         const sash_css = @import("../../../../base/browser/ui/sash/sash_css.zig");
         try renderDecorations(
@@ -509,7 +487,7 @@ pub const SidebarPart = struct {
     /// Port of `SidebarPart.updateCompositeBar` (also called after the view
     /// containers register, like the upstream extension-registration listener).
     pub fn updateCompositeBar(self: *SidebarPart) !void {
-        if (try self.pane.setCompositeBar(self.shouldShowCompositeBar(), self.getCompositeBarPosition())) self.layoutSearchTitle();
+        if (try self.pane.setCompositeBar(self.shouldShowCompositeBar(), self.getCompositeBarPosition())) self.layoutContent();
     }
 
     /// Port of `SidebarPart.shouldShowCompositeBar`.

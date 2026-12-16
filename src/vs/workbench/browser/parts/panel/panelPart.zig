@@ -86,6 +86,7 @@ pub const PanelPart = struct {
     /// composite separate from the visible one during those transitions.
     focused_composite: ?[]const u8 = null,
     layout_service: ?*layout_mod.Layout = null,
+    palette: ?*const ?*theme_colors_mod.ThemeColors = null,
     show_labels: bool = true,
     view_pane_containers: std.StringHashMapUnmanaged(ContainerRegistration) = .empty,
     /// Terminal cells. Upstream stores pixels in the layout service.
@@ -152,6 +153,7 @@ pub const PanelPart = struct {
         part.pane.composite_bar_position = .title;
         part.base.create_title_area = createTitleArea;
         part.base.create_content_area = createContentArea;
+        part.base.layout_contents = layoutContents;
         part.base.resize_primary = resizePrimary;
         part.base.apply_position = applyPosition;
         return part;
@@ -449,7 +451,19 @@ pub const PanelPart = struct {
         try self.bindActivities(activity_service);
         try self.base.bindPresentation(window, self, services, 50, beforePaint);
         self.layout_service = services.layout_service;
+        self.palette = services.palette;
         self.menu_service = services.menu_service;
+    }
+
+    fn layoutContents(base: *Part) void {
+        const self: *PanelPart = @fieldParentPtr("base", base);
+        const manager = self.layout_service orelse return;
+        const geom = manager.terminal_geometry orelse return;
+        self.pane.layoutEmptyMessage(base, if (geom.panelShown()) .{
+            .content = contentRect(geom.panelRect()),
+            .palette = (self.palette orelse return).*,
+            .focused = self.focused,
+        } else null, null);
     }
 
     fn beforePaint(self: *PanelPart, services: anytype) !void {
@@ -472,18 +486,7 @@ pub const PanelPart = struct {
                 .focused = if (self.focused_composite) |id| std.mem.eql(u8, id, geom.activePanelId()) else self.focused,
                 .palette = palette,
             };
-            if (try self.pane.layoutActiveComposite(options)) {
-                self.base.hidePlaceholder();
-            } else {
-                try self.base.renderPlaceholder(
-                    options.content,
-                    "Nothing to show here",
-                    options.color("sideBar.foreground", .{ 190, 190, 190 }),
-                    options.color("sideBar.background", .{ 30, 30, 33 }),
-                );
-            }
-        } else {
-            self.base.hidePlaceholder();
+            _ = try self.pane.layoutActiveComposite(options);
         }
         const frame = geom.panelFrameRect();
         const sash_css = @import("../../../../base/browser/ui/sash/sash_css.zig");

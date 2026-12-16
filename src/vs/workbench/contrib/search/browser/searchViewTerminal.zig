@@ -2743,7 +2743,12 @@ pub const SearchWindow = struct {
     const composite = @import("../../../browser/parts/paneCompositePart.zig");
 
     pub fn compositeBody(self: *SearchWindow) composite.CompositeBody {
-        return .{ .context = self, .layout = layoutBody, .focus = focusBody, .unmount = blurBody };
+        return .{ .context = self, .has_view = hasView, .layout = layoutBody, .focus = focusBody, .unmount = blurBody };
+    }
+
+    fn hasView(context: *anyopaque) bool {
+        const self: *SearchWindow = @ptrCast(@alignCast(context));
+        return self.view != null;
     }
 
     fn layoutBody(context: *anyopaque, parent: *ui.Node, options: composite.CompositeLayout) !bool {

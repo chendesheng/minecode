@@ -5441,7 +5441,9 @@ fn themePrepareService(context: *anyopaque, service: *theme_service_mod.ThemeSer
 
 fn themeAttachService(context: *anyopaque, service: *theme_service_mod.ThemeService) anyerror!void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    try self.sidebar_part.bindTheme(&service.onDidColorThemeChange);
+    try self.sidebar_part.base.bindTheme(&service.onDidColorThemeChange);
+    errdefer self.sidebar_part.base.unbindTheme();
+    try self.panel_part.base.bindTheme(&service.onDidColorThemeChange);
     self.search_window.file_icons = &service.current_file_icon_theme;
     self.multi_diff_opening.services.file_icons = &service.current_file_icon_theme;
     if (self.language_catalog) |catalog| service.attachLanguageCatalog(catalog) catch {};

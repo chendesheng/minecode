@@ -22782,6 +22782,18 @@ test "Workbench: list-search and empty-view host overlays render through DOM" {
     try wb.sidebar_part.pane.addPaneComposite(.{ .id = "phase6-placeholder", .name = "Empty" });
     try std.testing.expect(try wb.sidebar_part.openPaneComposite("phase6-placeholder"));
     try std.testing.expect(previous.parent == null);
+    const empty = wb.sidebar_part.base.placeholder.node orelse return error.MissingEmptyMessage;
+    try std.testing.expectEqualStrings("Nothing to show here", empty.firstChild().?.firstChild().?.textData());
+    const Probe = struct {
+        fn layout(_: *anyopaque, _: *ui.Node, _: @import("../vs/workbench/browser/parts/paneCompositePart.zig").CompositeLayout) !bool {
+            return true;
+        }
+    };
+    try wb.sidebar_part.pane.registerBody("phase6-placeholder", .{ .context = wb, .layout = Probe.layout });
+    try std.testing.expectEqual(.none, empty.style().display.?);
+    wb.sidebar_part.pane.unregisterBody("phase6-placeholder");
+    try std.testing.expect(empty.style().display == null);
+    try std.testing.expect(wb.sidebar_part.base.placeholder.node.? == empty);
     out.clearRetainingCapacity();
     try renderFrame(wb, &out.writer);
     const placeholder = try frameText(allocator, wb.ui_window.grid());

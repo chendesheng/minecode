@@ -23,6 +23,7 @@ pub const Part = struct {
     content_area: ?*ui.Node = null,
     create_content_area: ?*const fn (*Part, *ui.Node) anyerror!*ui.Node = null,
     layout_contents: ?*const fn (*Part) void = null,
+    theme_listener: ?@import("../../base/common/event.zig").SignalSubscription = null,
     registration: IDisposable = .none,
     resize_primary: ?*const fn (*Part, usize) anyerror!usize = null,
     apply_position: ?*const fn (*Part, service.Position) anyerror!void = null,
@@ -190,7 +191,26 @@ pub const Part = struct {
         }
     }
 
+    /// Themable.onThemeChange updates retained content after the
+    /// controller has installed the new palette.
+    pub fn bindTheme(self: *Part, changes: *Emitter(void)) !void {
+        const listener = try changes.listenSignal(self, updateStyles);
+        self.unbindTheme();
+        self.theme_listener = listener;
+        try self.updateStyles();
+    }
+
+    pub fn unbindTheme(self: *Part) void {
+        if (self.theme_listener) |listener| listener.dispose();
+        self.theme_listener = null;
+    }
+
+    fn updateStyles(self: *Part) !void {
+        if (self.layout_contents) |layout_contents| layout_contents(self);
+    }
+
     pub fn deinit(self: *Part) void {
+        self.unbindTheme();
         self.attachBeforePaint(null, null);
         self.placeholder.deinit();
         self.registration.dispose();

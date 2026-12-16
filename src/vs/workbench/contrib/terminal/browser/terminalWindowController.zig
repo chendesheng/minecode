@@ -488,7 +488,7 @@ pub const Controller = struct {
     const composite = @import("../../../browser/parts/paneCompositePart.zig");
 
     pub fn compositeBody(self: *Controller) composite.CompositeBody {
-        return .{ .context = self, .handles_pointer_focus = true, .mount = mountBody, .focus = focusBody, .unmount = unmountBody, .layout = layoutBody, .toolbar_width = toolbarWidth };
+        return .{ .context = self, .handles_pointer_focus = true, .mount = mountBody, .focus = focusBody, .unmount = unmountBody, .has_view = hasView, .layout = layoutBody, .toolbar_width = toolbarWidth };
     }
 
     fn mountBody(context: *anyopaque, parent: *ui.Node) !void {
@@ -510,6 +510,11 @@ pub const Controller = struct {
     fn toolbarWidth(context: *anyopaque, rect: ui.Rect) usize {
         const self: *Controller = @ptrCast(@alignCast(context));
         return self.tabbed_view.toolbarWidth(rect, self.service orelse return 0);
+    }
+
+    fn hasView(context: *anyopaque) bool {
+        const self: *Controller = @ptrCast(@alignCast(context));
+        return self.service != null;
     }
 
     fn layoutBody(context: *anyopaque, parent: *ui.Node, options: composite.CompositeLayout) !bool {

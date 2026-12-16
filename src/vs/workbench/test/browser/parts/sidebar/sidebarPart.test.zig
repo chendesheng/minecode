@@ -107,9 +107,9 @@ test "SidebarPart: color theme subscriptions follow binding and disposal" {
     {
         var part = SidebarPart.init(std.testing.allocator, std.testing.io);
         defer part.deinit();
-        try part.bindTheme(&first);
+        try part.base.bindTheme(&first);
         try std.testing.expectEqual(1, first.listenerCount());
-        try part.bindTheme(&second);
+        try part.base.bindTheme(&second);
         try std.testing.expectEqual(0, first.listenerCount());
         try std.testing.expectEqual(1, second.listenerCount());
         try second.fire({});
