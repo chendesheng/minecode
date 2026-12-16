@@ -1077,6 +1077,39 @@ test "InputBox: unknown ctrl/alt chords are consumed without editing" {
     try std.testing.expect(!input.handleKey(&event));
 }
 
+test "InputBox: mounted input lets unused shortcuts bubble to the window" {
+    const allocator = std.testing.allocator;
+    var surface = try Surface.init(allocator, .{ .cols = 10, .rows = 1 });
+    defer surface.deinit();
+    var input = InputBox.init(allocator);
+    defer input.deinit();
+    try input.setValue("abc");
+    const doc = surface.document();
+    const node = try input.build(doc, 10);
+    doc.setRoot(node);
+    try std.testing.expect(doc.focus(node));
+
+    var calls: usize = 0;
+    try surface.addEventListener(.{ .context = &calls, .key_down = struct {
+        fn onKey(ctx: ?*anyopaque, event: *KeyEvent) void {
+            const count: *usize = @ptrCast(@alignCast(ctx.?));
+            if (!event.default_prevented) count.* += 1;
+        }
+    }.onKey });
+
+    var event = keyEvent(.{ .char = 'p' }, .{ .ctrl = true });
+    doc.dispatchEvent(&event);
+    try std.testing.expectEqual(1, calls);
+    event = keyEvent(.{ .char = 'q' }, .{ .alt = true });
+    doc.dispatchEvent(&event);
+    try std.testing.expectEqual(2, calls);
+    event = keyEvent(.{ .char = 'a' }, .{ .ctrl = true });
+    doc.dispatchEvent(&event);
+    try std.testing.expectEqual(2, calls);
+    try std.testing.expect(input.getSelection() != null);
+    try std.testing.expectEqualStrings("abc", input.getValue());
+}
+
 test "InputBox: document focus syncs the flag and a cleared document is safe" {
     const allocator = std.testing.allocator;
     var surface = try Surface.init(allocator, .{ .cols = 10, .rows = 1 });

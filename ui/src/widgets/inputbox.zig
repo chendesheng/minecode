@@ -285,10 +285,10 @@ pub const InputBox = struct {
             },
             .char => |ch| {
                 if (event.mods.ctrl or event.mods.alt) {
-                    // Chords belong to the input while it owns the keyboard.
-                    // Unknown ones are consumed as no-ops so they cannot edit
-                    // the document behind the widget.
-                    self.handleChord(ch, event.mods);
+                    // Like a browser input, let unused shortcuts bubble to
+                    // the window. Direct calls outside DOM dispatch have no
+                    // ancestor to receive them and keep the editing scope.
+                    handled = self.handleChord(ch, event.mods) or event.document == null;
                 } else if (ch >= 0x20 and ch != 0x7f) {
                     var buffer: [4]u8 = undefined;
                     const length = std.unicode.utf8Encode(ch, &buffer) catch 0;
@@ -700,16 +700,17 @@ pub const InputBox = struct {
         self.last_edit_group = .none;
     }
 
-    fn handleChord(self: *InputBox, ch: u21, mods: Modifiers) void {
-        if (!(mods.ctrl and !mods.alt)) return;
+    fn handleChord(self: *InputBox, ch: u21, mods: Modifiers) bool {
+        if (!mods.ctrl or mods.alt) return false;
         switch (ch) {
             'a', 'A' => self.select(null),
             'x', 'X' => self.cutSelection() catch {},
             'v', 'V' => self.pasteClipboard() catch {},
             'z', 'Z' => if (mods.shift) self.redo() else self.undo(),
             'y', 'Y' => self.redo(),
-            else => {},
+            else => return false,
         }
+        return true;
     }
 
     fn measureValue(self: *const InputBox, doc: *Document, value: []const u8) usize {
