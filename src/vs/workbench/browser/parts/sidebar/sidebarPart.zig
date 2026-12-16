@@ -57,6 +57,7 @@ pub const SidebarPart = struct {
     /// Layout visibility, like `layoutService.isVisible(Parts.SIDEBAR_PART)`.
     visible: bool = false,
     focused: bool = false,
+    always_show_header_actions: bool = false,
     /// Terminal cells. The layout model keeps the same value.
     width: usize = 28,
     position: Position = .left,
@@ -214,6 +215,7 @@ pub const SidebarPart = struct {
         errdefer listener.dispose();
         try self.view_pane_containers.putNoClobber(self.allocator, container.model.container.id, .{ .container = container, .title_listener = listener });
         errdefer _ = self.view_pane_containers.remove(container.model.container.id);
+        container.always_show_header_actions = self.always_show_header_actions;
         try self.pane.registerViewPaneContainer(container);
         container.header_host = .{ .context = self, .action = onHeaderAction, .drop = onHeaderDrop };
         container.setVisible(self.visible and self.pane.active_id != null and std.mem.eql(u8, self.pane.active_id.?, container.model.container.id));
@@ -299,6 +301,71 @@ pub const SidebarPart = struct {
         self.pane.deinit();
     }
 
+    pub fn attachPresentation(self: *SidebarPart, window: *ui.Window, services: anytype) !void {
+        try self.base.bindPresentation(window, self, services, 30, beforePaint);
+    }
+
+    fn beforePaint(self: *SidebarPart, services: anytype) !void {
+        const manager = services.layout_service;
+        const geom = manager.terminal_geometry orelse return;
+        const rects = geom.workbenchGridLayout();
+        const palette = services.palette.*;
+        const shown = geom.sidebarShown();
+        if (shown) {
+            const rect = geom.sidebarRect();
+            var badge_texts: [8][24]u8 = undefined;
+            var badges: [8]pane.Badge = undefined;
+            const activities = if (self.activity_bar) |bar| bar.activities.items else &.{};
+            try render(self, rect, palette, collectBadges(activities, services.activity_service, &badge_texts, &badges));
+            const options = self.compositeLayout(geom, palette);
+            if (self.base.parent) |parent| if (self.base.bounds) |bounds| {
+                try services.list_search.renderTitleOverlay(
+                    parent,
+                    bounds,
+                    layout(self, rect).title,
+                    options.color("input.foreground", .{ 204, 204, 204 }),
+                    options.color("input.background", .{ 60, 60, 60 }),
+                );
+            };
+            if (try self.pane.layoutActiveComposite(options)) {
+                self.base.hidePlaceholder();
+            } else {
+                try self.base.renderPlaceholder(
+                    options.content,
+                    placeholderTitle(self.pane.active_id orelse ""),
+                    options.color("sideBar.foreground", .{ 190, 190, 190 }),
+                    options.color("sideBar.background", .{ 30, 30, 33 }),
+                );
+            }
+        } else {
+            services.list_search.hideOverlay();
+            self.base.hidePlaceholder();
+        }
+        const sash_css = @import("../../../../base/browser/ui/sash/sash_css.zig");
+        try renderDecorations(
+            self,
+            shown,
+            rects.sidebar,
+            rects.sidebar_position,
+            geom.part.cell_borders,
+            geom.glyphSidebarFrame(),
+            manager.isSashHighlighted(.sidebar),
+            sash_css.hoverStyle(if (palette) |colors| colors.sashHoverBorder() else null).background.?,
+            palette,
+            if (self.getViewPaneContainer(self.pane.active_id orelse "")) |container| container.drop_activity else null,
+        );
+    }
+
+    pub fn compositeLayout(self: *const SidebarPart, geom: anytype, palette: ?*const theme_colors_mod.ThemeColors) pane.CompositeLayout {
+        return .{
+            .content = contentRect(self, geom.sidebarRect()),
+            .focused = self.focused,
+            .palette = palette,
+            .cell_borders = geom.part.cell_borders,
+            .border_capabilities = geom.part.cell_border_capabilities,
+        };
+    }
+
     /// Upstream the side bar owns its activity bar instance; the terminal
     /// workbench owns the rail and hands it over for the id fallbacks.
     pub fn attachActivityBar(self: *SidebarPart, bar: *activity_bar_mod.ActivityBarPart) void {
@@ -372,6 +439,11 @@ pub const SidebarPart = struct {
     /// `workbench.activityBar.autoHide`; `SidebarPart.onDidChangeActivityBarLocation`
     /// updates the composite bar and shows/hides the activity bar.
     pub fn setLayoutSettings(self: *SidebarPart, values: layout_service.LayoutSettingsValues) !void {
+        if (self.always_show_header_actions != values.always_show_header_actions) {
+            self.always_show_header_actions = values.always_show_header_actions;
+            var containers = self.view_pane_containers.valueIterator();
+            while (containers.next()) |entry| entry.container.always_show_header_actions = self.always_show_header_actions;
+        }
         if (self.activity_bar_position == values.activity_bar_location and
             self.activity_bar_auto_hide == values.activity_bar_auto_hide) return;
         self.activity_bar_position = values.activity_bar_location;

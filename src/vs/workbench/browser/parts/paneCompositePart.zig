@@ -13,8 +13,7 @@
 // own their visibility, size and title view.
 //
 // Terminal adaptation: this file merges the two upstream classes because the
-// terminal part has no DOM container, no composite instantiation and no shared
-// registry beyond the descriptors the workbench fills in. Method names and
+// terminal registers factories and retained DOM bodies together. Method names and
 // ordering stay upstream-shaped (`updateTitle`, `onTitleAreaUpdate`,
 // `hideActiveComposite`, `updateCompositeBar`). Opening a composite reveals the
 // part in the browser (`layoutService.setPartHidden`); here the workbench
@@ -28,6 +27,21 @@ const composite_bar = @import("./compositeBar.zig");
 const views = @import("../../common/views.zig");
 const terminal_icon = @import("../../../platform/theme/common/iconPresentation.zig");
 
+/// Cell bounds and theme for CompositePart.layout. The composite owns its
+/// subtree. The part owns the surrounding title and optional placeholder.
+pub const CompositeLayout = struct {
+    content: ui.Rect,
+    focused: bool,
+    palette: ?*const @import("../themeColors.zig").ThemeColors,
+    cell_borders: bool = false,
+    border_capabilities: ui.cell_border.Capabilities = .{},
+
+    pub fn color(self: CompositeLayout, id: []const u8, fallback: [3]u8) ui.Color {
+        if (self.palette) |palette| return palette.color(id, fallback);
+        return .{ .r = fallback[0], .g = fallback[1], .b = fallback[2] };
+    }
+};
+
 /// CompositePart.showComposite creates a registered body on first show. Resolve
 /// the live slot on every transition since some views are lazy or replaced.
 /// A hidden composite keeps its subtree and listeners. Only native surfaces
@@ -36,6 +50,8 @@ pub const CompositeBody = struct {
     context: *anyopaque,
     mount: ?*const fn (*anyopaque, *ui.Node) anyerror!void = null,
     unmount: ?*const fn (*anyopaque) void = null,
+    layout: ?*const fn (*anyopaque, *ui.Node, CompositeLayout) anyerror!bool = null,
+    focus: ?*const fn (*anyopaque) void = null,
 
     pub fn viewSlot(comptime T: type, slot: *?T) CompositeBody {
         const Adapter = struct {
@@ -176,7 +192,26 @@ pub const PaneCompositePart = struct {
                     try view.create(parent);
                 }
             }.create,
+            .layout = struct {
+                fn layout(context: *anyopaque, _: *ui.Node, options: CompositeLayout) !bool {
+                    const view: *@import("views/viewPaneContainer.zig").ViewPaneContainer = @ptrCast(@alignCast(context));
+                    view.native_outline = options.cell_borders and options.border_capabilities.has(.rect);
+                    try view.render(options.content, options.focused, options.palette);
+                    return true;
+                }
+            }.layout,
         });
+    }
+
+    pub fn layoutActiveComposite(self: *const PaneCompositePart, options: CompositeLayout) !bool {
+        const body = self.bodies.get(self.active_id orelse return false) orelse return false;
+        const layout = body.layout orelse return false;
+        return layout(body.context, self.activeContainer() orelse return false, options);
+    }
+
+    pub fn focusActiveComposite(self: *const PaneCompositePart) void {
+        const body = self.bodies.get(self.active_id orelse return) orelse return;
+        if (body.focus) |focus| focus(body.context);
     }
 
     pub fn unregisterBody(self: *PaneCompositePart, id: []const u8) void {
@@ -548,10 +583,25 @@ test "paneCompositePart: switching detaches hidden content and reuses the same D
     _ = try part.openPaneComposite("first", false);
     const parent = try part.createContentArea(root);
     const first = part.activeContainer().?;
-    try first.setTextContent("A");
+    const Probe = struct {
+        calls: usize = 0,
+
+        fn layout(context: *anyopaque, node: *ui.Node, options: CompositeLayout) !bool {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.calls += 1;
+            try node.setTextContent(if (options.focused) "A" else "a");
+            return true;
+        }
+    };
+    var probe = Probe{};
+    try part.registerBody("first", .{ .context = &probe, .layout = Probe.layout });
+    const options = CompositeLayout{ .content = .{}, .focused = true, .palette = null };
+    try std.testing.expect(try part.layoutActiveComposite(options));
     _ = try part.openPaneComposite("second", false);
     try std.testing.expect(first.parent == null);
     const second = part.activeContainer().?;
+    try std.testing.expect(!try part.layoutActiveComposite(options));
+    try std.testing.expectEqual(1, probe.calls);
     try second.setTextContent("B");
     try window.paintFrame();
     try std.testing.expectEqual(@as(u32, 'B'), window.grid().cluster[0]);
@@ -559,6 +609,8 @@ test "paneCompositePart: switching detaches hidden content and reuses the same D
     try std.testing.expect(second.parent == null);
     try std.testing.expectEqual(first, part.activeContainer().?);
     try std.testing.expectEqual(first, parent.lastChild().?);
+    try std.testing.expect(try part.layoutActiveComposite(options));
+    try std.testing.expectEqual(2, probe.calls);
     try window.paintFrame();
     try std.testing.expectEqual(@as(u32, 'A'), window.grid().cluster[0]);
     try part.hideActivePaneComposite();

@@ -170,6 +170,7 @@ pub const LayoutSettings = struct {
     pub const panel_position = "workbench.panel.defaultLocation";
     pub const panel_show_labels = "workbench.panel.showLabels";
     pub const status_bar_visible = "workbench.statusBar.visible";
+    pub const always_show_header_actions = "workbench.view.alwaysShowHeaderActions";
     pub const activity_bar_location = "workbench.activityBar.location";
     pub const activity_bar_auto_hide = "workbench.activityBar.autoHide";
     pub const activity_bar_compact = "workbench.activityBar.compact";
@@ -205,6 +206,7 @@ pub const LayoutSettingsValues = struct {
     activity_bar_location: ActivityBarPosition = .default,
     activity_bar_auto_hide: bool = false,
     activity_bar_compact: bool = false,
+    always_show_header_actions: bool = false,
 
     /// Reads the layout settings for `resource` (the workspace folder).
     ///
@@ -237,6 +239,7 @@ pub const LayoutSettingsValues = struct {
         if (config.getValue(LayoutSettings.activity_bar_auto_hide, overrides)) |value| {
             if (value.* == .bool) values.activity_bar_auto_hide = value.bool;
         }
+        values.always_show_header_actions = config.getBool(LayoutSettings.always_show_header_actions, false);
         if (config.getValue(LayoutSettings.activity_bar_compact, overrides)) |value| {
             if (value.* == .bool) values.activity_bar_compact = value.bool;
         }

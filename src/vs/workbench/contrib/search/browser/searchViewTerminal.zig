@@ -2729,6 +2729,33 @@ pub const SearchWindow = struct {
     file_icons: *const file_icon.FileIconThemeData = &.{},
     factory: SearchEditorFactory = undefined,
 
+    const composite = @import("../../../browser/parts/paneCompositePart.zig");
+
+    pub fn compositeBody(self: *SearchWindow) composite.CompositeBody {
+        return .{ .context = self, .layout = layoutBody, .focus = focusBody, .unmount = blurBody };
+    }
+
+    fn layoutBody(context: *anyopaque, parent: *ui.Node, options: composite.CompositeLayout) !bool {
+        const self: *SearchWindow = @ptrCast(@alignCast(context));
+        const view = self.view orelse return false;
+        try view.render(parent, options.content, .{
+            .show_header = false,
+            .cell_borders = options.cell_borders,
+            .border_capabilities = options.border_capabilities,
+        });
+        return true;
+    }
+
+    fn focusBody(context: *anyopaque) void {
+        const self: *SearchWindow = @ptrCast(@alignCast(context));
+        if (self.view) |view| view.focus();
+    }
+
+    fn blurBody(context: *anyopaque) void {
+        const self: *SearchWindow = @ptrCast(@alignCast(context));
+        if (self.view) |view| view.blur();
+    }
+
     pub fn setThemeColors(self: *SearchWindow, palette: ?*const theme_colors_mod.ThemeColors) void {
         self.theme = palette;
         if (self.view) |view| view.setThemeColors(palette);

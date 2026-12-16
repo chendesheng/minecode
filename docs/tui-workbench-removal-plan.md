@@ -367,7 +367,10 @@ connects language clients, feature consumers and native launch options.
 - [x] EditorPart presents visible groups and the modal editor in paint order.
   EditorGroupView lays out the title, breadcrumbs and active pane. The tab
   control redraws its retained strip with the current hover and drag target.
-- [ ] Move `renderSidebarContents`, `renderPanel` and overlay preparation into the existing part,
+- [x] SidebarPart presents its title, list search and placeholder. Search
+  and registered view containers receive layout through PaneCompositePart.
+  Header action visibility follows configuration changes.
+- [ ] Move `renderPanel` and overlay preparation into the existing part,
   pane, editor and controller lifecycles. Retain their nodes across frames.
 - [x] Host text labels for list search, tree find, Problems filters and empty
   view placeholders now retain their DOM roots and segment child nodes across

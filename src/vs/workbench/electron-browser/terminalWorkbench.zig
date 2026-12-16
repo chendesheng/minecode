@@ -1772,6 +1772,7 @@ pub const TerminalWorkbench = struct {
             }
         }.finish });
         const Body = @import("../browser/parts/paneCompositePart.zig").CompositeBody;
+        try self.sidebar_part.pane.registerBody("search", self.search_window.compositeBody());
         try self.panel_part.pane.registerBody(OUTPUT_VIEW_ID, Body.viewSlot(@import("../contrib/output/browser/outputView.zig").OutputViewPane, &self.output_view));
         try self.panel_part.pane.registerBody(DEBUG_PANEL_ID, Body.viewSlot(Repl, &self.repl_view));
         try self.panel_part.pane.registerBody(BulkEditPane.ID, Body.viewSlot(BulkEditPane, &self.bulk_edit_preview));
@@ -1865,8 +1866,13 @@ pub const TerminalWorkbench = struct {
         self.activity_bar_part = ActivityBarPart.init(self.allocator);
         errdefer self.activity_bar_part.deinit();
         self.sidebar_part = SidebarPart.init(self.allocator, self.async_io);
-        self.sidebar_part.base.attachBeforePaint(self.ui_window, .{ .context = self, .run = renderSidebarBeforePaint, .order = 30 });
         errdefer self.sidebar_part.deinit();
+        try self.sidebar_part.attachPresentation(self.ui_window, .{
+            .layout_service = self.layout,
+            .palette = &self.theme_controller.theme_palette,
+            .activity_service = &self.activity_service,
+            .list_search = &self.list_search_controller,
+        });
         self.sidebar_part.attachActivityBar(&self.activity_bar_part);
         self.panel_part = PanelPart.init(self.allocator);
         self.panel_part.base.attachBeforePaint(self.ui_window, .{ .context = self, .run = renderPanelBeforePaint, .order = 50 });
@@ -3073,28 +3079,16 @@ pub const TerminalWorkbench = struct {
         self.clearSidebarViewHover();
         if (self.activeSidebarViewContainer()) |container| container.cancelHeaderDrag();
         _ = try self.activity_bar_part.setActive(id);
-        if (!std.mem.eql(u8, id, "search")) if (self.search_window.view) |view| {
-            view.blur();
-        };
         _ = try self.sidebar_part.openPaneComposite(id);
         try self.setSidebarVisible(true);
         try self.syncActivityBarVisibility();
         self.layoutAll();
-        if (self.activeSidebarViewContainer()) |container| {
-            if (self.sidebar_part.pane.activeContainer()) |parent| try container.create(parent);
-        }
-        if (std.mem.eql(u8, id, "search")) {
-            if (self.search_window.view) |view| {
-                const content = sidebar_part_mod.contentRect(&self.sidebar_part, self.geometry().sidebarRect());
-                try view.mount(self.sidebar_part.pane.activeContainer() orelse return error.ViewNotMounted, content, false);
-            }
-        }
+        // CompositePart.showComposite lays out the active body before focus.
+        _ = try self.sidebar_part.pane.layoutActiveComposite(self.sidebar_part.compositeLayout(self.geometry(), self.theme_controller.theme_palette));
         if (focus) {
             self.setFocus(.sidebar);
             self.statusbar.main_part.clearFocus();
-            if (std.mem.eql(u8, id, "search")) {
-                if (self.search_window.view) |view| view.focus();
-            }
+            self.sidebar_part.pane.focusActiveComposite();
         }
         self.markers_controller.clearHighlight();
     }
@@ -6307,74 +6301,6 @@ fn sashHoverColor(workbench: *const TerminalWorkbench) ui.Color {
 fn renderWindowSyncBeforePaint(context: *anyopaque) anyerror!void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     _ = try self.synchronizeSurface();
-}
-
-fn renderSidebarBeforePaint(context: *anyopaque) anyerror!void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    const geom = self.geometry();
-    const rects = geom.workbenchGridLayout();
-    const palette = self.theme_controller.theme_palette;
-    if (geom.sidebarShown()) {
-        const focused = self.focus == .sidebar;
-        const rect = geom.sidebarRect();
-        const pane_composite_mod = @import("../browser/parts/paneCompositePart.zig");
-        var badge_texts: [8][24]u8 = undefined;
-        var badges: [8]pane_composite_mod.Badge = undefined;
-        try sidebar_part_mod.render(
-            &self.sidebar_part,
-            rect,
-            palette,
-            sidebar_part_mod.collectBadges(self.activity_bar_part.activities.items, &self.activity_service, &badge_texts, &badges),
-        );
-        if (self.sidebar_part.base.parent) |sidebar_node| if (self.sidebar_part.base.bounds) |sidebar_bounds| {
-            try self.list_search_controller.renderTitleOverlay(
-                sidebar_node,
-                sidebar_bounds,
-                sidebar_part_mod.layout(&self.sidebar_part, rect).title,
-                self.themeColor("input.foreground", .{ 204, 204, 204 }),
-                self.themeColor("input.background", .{ 60, 60, 60 }),
-            );
-        };
-        const content = sidebar_part_mod.contentRect(&self.sidebar_part, rect);
-        const active_id = self.activity_bar_part.active_id orelse "";
-        const parent = self.sidebar_part.pane.activeContainer();
-        if (parent == null) {
-            try self.sidebar_part.base.renderPlaceholder(content, sidebar_part_mod.placeholderTitle(active_id), self.themeColor("sideBar.foreground", .{ 190, 190, 190 }), self.themeColor("sideBar.background", .{ 30, 30, 33 }));
-        } else if (std.mem.eql(u8, active_id, "search")) {
-            if (self.search_window.view) |view| {
-                self.sidebar_part.base.hidePlaceholder();
-                try view.render(parent.?, content, .{
-                    .show_header = false,
-                    .cell_borders = self.part.cell_borders,
-                    .border_capabilities = self.part.cell_border_capabilities,
-                });
-            } else {
-                try self.sidebar_part.base.renderPlaceholder(content, sidebar_part_mod.placeholderTitle(active_id), self.themeColor("sideBar.foreground", .{ 190, 190, 190 }), self.themeColor("sideBar.background", .{ 30, 30, 33 }));
-            }
-        } else if (self.activeSidebarViewContainer()) |container| {
-            self.sidebar_part.base.hidePlaceholder();
-            container.native_outline = self.part.cell_borders and self.part.cell_border_capabilities.has(.rect);
-            container.always_show_header_actions = if (self.configuration) |config| config.getBool("workbench.view.alwaysShowHeaderActions", false) else false;
-            try container.render(content, focused, palette);
-        } else {
-            try self.sidebar_part.base.renderPlaceholder(content, sidebar_part_mod.placeholderTitle(active_id), self.themeColor("sideBar.foreground", .{ 190, 190, 190 }), self.themeColor("sideBar.background", .{ 30, 30, 33 }));
-        }
-    } else {
-        self.list_search_controller.hideOverlay();
-        self.sidebar_part.base.hidePlaceholder();
-    }
-    try sidebar_part_mod.renderDecorations(
-        &self.sidebar_part,
-        geom.sidebarShown(),
-        rects.sidebar,
-        rects.sidebar_position,
-        self.part.cell_borders,
-        geom.glyphSidebarFrame(),
-        self.layout.isSashHighlighted(.sidebar),
-        sashHoverColor(self),
-        palette,
-        if (self.activeSidebarViewContainer()) |container| container.drop_activity else null,
-    );
 }
 
 fn renderPanelBeforePaint(context: *anyopaque) anyerror!void {

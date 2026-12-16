@@ -21704,9 +21704,12 @@ test "Workbench: list-search and empty-view host overlays render through DOM" {
     try std.testing.expect(search_label.firstChild().? == search_segment);
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "/abd") != null);
 
-    // An unknown active view exercises the host's empty-view fallback.
+    // A registered composite without a body shows the sidebar placeholder.
     wb.list_search_controller.list_search.active = false;
-    wb.activity_bar_part.active_id = "phase6-placeholder";
+    const previous = wb.sidebar_part.pane.activeContainer().?;
+    try wb.sidebar_part.pane.addPaneComposite(.{ .id = "phase6-placeholder", .name = "Empty" });
+    try std.testing.expect(try wb.sidebar_part.openPaneComposite("phase6-placeholder"));
+    try std.testing.expect(previous.parent == null);
     out.clearRetainingCapacity();
     try renderFrame(wb, &out.writer);
     const placeholder = try frameText(allocator, wb.ui_window.grid());
