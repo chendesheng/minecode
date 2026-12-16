@@ -26,6 +26,30 @@ pub const ReadyFd = struct {
     revents: i16,
 };
 
+/// Handle for a registered descriptor source. Registration is owned by the
+/// loop; remove it with `unregisterFd` or by dropping the handle's owner.
+pub const FdRegistration = struct {
+    index: usize,
+    generation: u32,
+};
+
+pub const Fd = if (builtin.os.tag == .windows) void else std.posix.fd_t;
+
+const RegisteredFd = struct {
+    fd: Fd,
+    events: i16,
+    context: *anyopaque,
+    on_ready: *const fn (*anyopaque, i16) void,
+    generation: u32,
+    active: bool = true,
+};
+
+const ReadyRegistered = struct {
+    index: usize,
+    generation: u32,
+    revents: i16,
+};
+
 pub const WaitResult = struct {
     input: bool = false,
     worker: bool = false,
@@ -40,6 +64,9 @@ pub const HostLoop = struct {
     awaiting_continuation: bool = false,
     poll_fds: if (builtin.os.tag == .windows) void else std.ArrayList(std.posix.pollfd) = if (builtin.os.tag == .windows) {} else .empty,
     ready_extra: std.ArrayList(ReadyFd) = .empty,
+    registered_fds: std.ArrayList(RegisteredFd) = .empty,
+    ready_fds: std.ArrayList(ReadyRegistered) = .empty,
+    next_fd_generation: u32 = 1,
 
     pub fn init(allocator: Allocator, initial_bytes: ?[]const u8) !HostLoop {
         var buffer = try std.ArrayList(u8).initCapacity(allocator, 4096);
@@ -61,7 +88,39 @@ pub const HostLoop = struct {
         self.allocator.destroy(self.worker_wake);
         if (builtin.os.tag != .windows) self.poll_fds.deinit(self.allocator);
         self.ready_extra.deinit(self.allocator);
+        self.registered_fds.deinit(self.allocator);
+        self.ready_fds.deinit(self.allocator);
         self.input_buffer.deinit(self.allocator);
+    }
+
+    /// Registers a descriptor source once. The returned registration can be
+    /// dropped at any time; readiness callbacks run only while it is active.
+    /// Handles removed during dispatch are skipped.
+    pub fn registerFd(
+        self: *HostLoop,
+        fd: Fd,
+        events: i16,
+        context: *anyopaque,
+        on_ready: *const fn (*anyopaque, i16) void,
+    ) !FdRegistration {
+        if (comptime builtin.os.tag == .windows) return error.UnsupportedPlatform;
+        const generation = self.next_fd_generation;
+        self.next_fd_generation +%= 1;
+        try self.registered_fds.append(self.allocator, .{
+            .fd = fd,
+            .events = events,
+            .context = context,
+            .on_ready = on_ready,
+            .generation = generation,
+        });
+        return .{ .index = self.registered_fds.items.len - 1, .generation = generation };
+    }
+
+    pub fn unregisterFd(self: *HostLoop, registration: FdRegistration) void {
+        if (registration.index >= self.registered_fds.items.len) return;
+        const source = &self.registered_fds.items[registration.index];
+        if (source.generation != registration.generation) return;
+        source.active = false;
     }
 
     pub fn appendInitialBytes(self: *HostLoop, bytes: []const u8) !void {
@@ -82,11 +141,20 @@ pub const HostLoop = struct {
         }
         const posix = std.posix;
         self.poll_fds.clearRetainingCapacity();
-        try self.poll_fds.ensureUnusedCapacity(self.allocator, 2 + extra_fds.len);
+        self.ready_fds.clearRetainingCapacity();
+        var source_count: usize = 0;
+        for (self.registered_fds.items) |source| {
+            if (source.active) source_count += 1;
+        }
+        try self.poll_fds.ensureUnusedCapacity(self.allocator, 2 + extra_fds.len + source_count);
         self.poll_fds.appendAssumeCapacity(.{ .fd = self.keyboard.handle, .events = posix.POLL.IN, .revents = 0 });
         self.poll_fds.appendAssumeCapacity(.{ .fd = self.worker_wake.handles[0], .events = posix.POLL.IN, .revents = 0 });
         for (extra_fds) |extra| {
             self.poll_fds.appendAssumeCapacity(.{ .fd = extra.fd, .events = extra.events, .revents = 0 });
+        }
+        for (self.registered_fds.items) |source| {
+            if (!source.active) continue;
+            self.poll_fds.appendAssumeCapacity(.{ .fd = source.fd, .events = source.events, .revents = 0 });
         }
         if (try posix.poll(self.poll_fds.items, timeout_ms) == 0) return .{};
         var result = WaitResult{};
@@ -95,11 +163,27 @@ pub const HostLoop = struct {
             self.worker_wake.drain();
             result.worker = true;
         }
-        for (extra_fds, self.poll_fds.items[2..]) |extra, descriptor| {
+        for (extra_fds, self.poll_fds.items[2..][0..extra_fds.len]) |extra, descriptor| {
             if (descriptor.revents == 0) continue;
             try self.ready_extra.append(self.allocator, .{ .tag = extra.tag, .revents = descriptor.revents });
         }
+        var source_poll_index = 2 + extra_fds.len;
+        for (self.registered_fds.items, 0..) |source, index| {
+            if (!source.active) continue;
+            const revents = self.poll_fds.items[source_poll_index].revents;
+            source_poll_index += 1;
+            if (revents == 0) continue;
+            try self.ready_fds.append(self.allocator, .{ .index = index, .generation = source.generation, .revents = revents });
+        }
         result.ready_extra = self.ready_extra.items;
+        for (self.ready_fds.items) |ready| {
+            if (ready.index >= self.registered_fds.items.len) continue;
+            const source = &self.registered_fds.items[ready.index];
+            if (!source.active or source.generation != ready.generation) continue;
+            const context = source.context;
+            const on_ready = source.on_ready;
+            on_ready(context, ready.revents);
+        }
         return result;
     }
 

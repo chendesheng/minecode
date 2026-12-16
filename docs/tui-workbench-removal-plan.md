@@ -222,7 +222,10 @@ before releasing the queue, and nested window-event deliveries are queued to
 preserve listener order. Key, mouse, UI and focus events traverse
 document-level and window-level listeners in capture/bubble order. Remaining contracts in the table (listeners on the
 Document/Window event path itself and disposable native readiness
-registrations) are still open.
+registrations) are still open; the ui HostLoop now has disposable descriptor
+registrations (`registerFd`/`unregisterFd`, safe against removal during
+dispatch, covered by `ui/tests/terminal_host.zig`) for PTY and extension
+transports to adopt.
 
 ### Phase 2 — Complete service instantiation
 

@@ -96,3 +96,44 @@ test "host_loop: buffers initial bytes, tracks continuation, and wakes" {
     ui.WakeSignal.notify(loop.worker_wake);
     loop.worker_wake.drain();
 }
+
+test "host_loop: descriptor registrations dispatch readiness and dispose safely" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    const allocator = std.testing.allocator;
+    var loop = try ui.HostLoop.init(allocator, null);
+    defer loop.deinit();
+    const fds = try std.Io.Threaded.pipe2(.{ .NONBLOCK = true, .CLOEXEC = true });
+    defer {
+        (std.Io.File{ .handle = fds[0], .flags = .{ .nonblocking = true } }).close(std.testing.io);
+        (std.Io.File{ .handle = fds[1], .flags = .{ .nonblocking = true } }).close(std.testing.io);
+    }
+
+    const Sink = struct {
+        calls: usize = 0,
+        fd: std.posix.fd_t,
+        loop: ?*ui.HostLoop = null,
+        second: ?ui.host_loop.FdRegistration = null,
+        fn ready(context: *anyopaque, revents: i16) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            if (revents & std.posix.POLL.IN != 0) {
+                var buffer: [16]u8 = undefined;
+                _ = std.posix.read(self.fd, &buffer) catch 0;
+            }
+            self.calls += 1;
+            if (self.loop) |host| if (self.second) |registration| host.unregisterFd(registration);
+        }
+    };
+    var sink = Sink{ .fd = fds[0] };
+    const first = try loop.registerFd(fds[0], std.posix.POLL.IN, &sink, Sink.ready);
+    const second = try loop.registerFd(fds[0], std.posix.POLL.IN, &sink, Sink.ready);
+    sink.loop = &loop;
+    sink.second = second;
+    _ = std.posix.system.write(fds[1], "x", 1);
+    _ = try loop.wait(1000, &.{});
+    try std.testing.expectEqual(@as(usize, 1), sink.calls);
+    loop.unregisterFd(first);
+
+    _ = std.posix.system.write(fds[1], "y", 1);
+    _ = try loop.wait(20, &.{});
+    try std.testing.expectEqual(@as(usize, 1), sink.calls);
+}
