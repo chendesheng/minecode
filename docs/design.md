@@ -790,7 +790,17 @@ continues to register independent providers from third-party extensions.
 The Changes view resolves the inline group command through
 `SCMResourceGroupContext` and passes the clicked group. Git accepts the
 native `working` and upstream `workingTree` group IDs. The toolbar has
-one inline slot. The native provider carries the SourceControl argument
+one inline slot. Resource rows resolve their own menu in group scope,
+with room for three inline actions. Git combines untracked and tracked
+changes in the working group and supplies a distinct untracked context.
+Resource actions currently receive one resource. Git reads
+`git.openDiffOnClick` when resolving the default command. The editor
+commands `_workbench.open` and `_workbench.diff` accept resource URIs
+in the active group. The optional diff label goes on the modified side.
+Separate descriptions, column and option handling, untitled resources
+and external opener delegation remain open on this path.
+
+The native provider carries the SourceControl argument
 through its context. For Commit & Push and Commit & Sync the remaining
 argument is the post-commit command ID. The observable button responds
 to status, operations and configuration. Publish still needs a configured
@@ -1451,7 +1461,11 @@ delay remain open.
 
 PaneCompositePart retains the body across hides, including its listeners.
 The sidebar and panel register view containers and mount them when shown.
-Terminal tabs can explicitly unmount their native surface. Dialogs capture
+Opening a composite focuses its body unless a child already holds focus.
+A left press moves focus between views before the target action runs.
+Sidebar and panel list keys use the focused document path. Escape reaches
+the editor-focus binding after local filters and outside Zen mode and
+terminal focus. Terminal tabs can explicitly unmount their native surface. Dialogs capture
 window events and the window keybinding service receives bubbling keydowns.
 Editor and panel tab drags use window pointer capture in place of browser
 drag events. The [shell inventory](workbench-shell-inventory.md) identifies

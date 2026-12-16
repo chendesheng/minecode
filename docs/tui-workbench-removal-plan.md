@@ -373,8 +373,10 @@ of Git activation. Group menus follow the visible repository lifetime.
 The Git provider supplies the input command and an observable action
 button, including the secondary commands. Graph ViewChanges opens the provider's
 multi-diff source. File entries open either a read-only revision or a
-diff of the two provider URIs. Changes still has desktop callbacks for
-individual resource actions.
+diff of the two provider URIs. Changes uses the provider's default command
+and resource menus. Git resolves `git.openDiffOnClick` and calls
+`_workbench.open` or `_workbench.diff` for the active group. Multi-selection,
+open options and target columns remain open.
 The Git extension resolves dependencies, owns its model, commands and
 filesystem provider and starts and stops active-repository tracking. The
 desktop supplies native launch options and still connects editor providers,
@@ -507,7 +509,12 @@ view sends keydown through ViewController. Hover consults the resolver
 for chord prefixes. The F4 action and wheel cancellation belong to focus
 hints. The overlay consumes its committed action on close. Generated
 clicks enter the same capture and targeting path as terminal reports.
-Desktop dispatch still checks Quick Input and prompt visibility and selects keyboard targets.
+Opening a composite focuses its mounted body. Sidebar and panel tests
+dispatch through the window. List search sees Escape before the fallback
+binding for editor focus. A press transfers focus to the target view
+before it can open an editor or focus a nested input.
+Desktop dispatch still checks Quick Input and prompt visibility, defers
+terminal keys and selects native editor targets.
 Some shortcuts bypass the global listener. The remaining pane-local input
 adapters include diff, Multi Diff and Markdown preview.
 
@@ -1262,6 +1269,17 @@ passed all 86 offline cases, including Graph opening uncached added,
 deleted and renamed revisions and preserving working files. The same
 combined Zig command passed 218 of 218 steps with cached results
 reused, 5,176 tests passed and 106 skipped in this invocation.
+
+### Composite focus and SCM checks on 2026-12-16
+
+After the panel and sidebar dispatch helpers were removed, a fresh
+installed Debug run at `98ae54bc7` passed 84 of 86 offline cases.
+In both SCM failures, clicking Graph after editing the commit message
+left Right without a focused tree. At `00a1cf4d2` a press focuses the
+view body before the handler runs. The new regression dispatches the
+press, release and Right through the window without rendering in between.
+A fresh install passed all 86 cases. The combined Zig command passed
+218 of 218 steps with 8,967 tests passed and 132 skipped in this run.
 
 These runs exclude online E2E and other operating systems.
 

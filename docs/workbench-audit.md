@@ -117,8 +117,15 @@ repository is available. Each visible repository owns group subscriptions.
 The inline slot reads the scoped menu as in `menus.ts` and forwards the
 group to the registered action. The native Git provider uses the same
 accept-command and observable button contracts as MainThreadSCM.
-Opening individual resources and history comparisons still involves the
-desktop. The SCM group renderer currently exposes one inline slot.
+Changes invokes the provider's resource command. Graph opens comparisons
+through the editor service. The group renderer exposes one inline slot
+and resource rows expose three. Selection forwarding covers one resource.
+
+PaneCompositePart focuses mounted content on open. A left press gives
+the target view focus before invoking its handler. Tree and list focus
+events update the active view. The window resolver receives unconsumed
+keys, including the editor-focus fallback for Escape. The integrated
+terminal still consults the desktop key path.
 
 ## Presentation ownership on 2026-12-16
 
