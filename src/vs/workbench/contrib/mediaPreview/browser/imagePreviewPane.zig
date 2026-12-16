@@ -69,6 +69,7 @@ pub const ImagePreviewPane = struct {
     window: ?*dispatch.Queue = null,
     load_job: ?*ImageLoadJob = null,
     runtime: *ui.image.Runtime,
+    runtime_listener: ui.image.RuntimeListener = .{ .changed = onImageRuntimeChanged },
     editor: *ImagePreviewEditor,
     binding: ?struct { input: *BaseInput, editors: IEditorService } = null,
     terminal_image: ?*TerminalImage = null,
@@ -96,6 +97,7 @@ pub const ImagePreviewPane = struct {
             .show = hostShow,
             .clear = hostClear,
         }, path);
+        self.runtime_listener.attach(runtime);
         return self;
     }
 
@@ -118,11 +120,13 @@ pub const ImagePreviewPane = struct {
             .show = hostShow,
             .clear = hostClear,
         }, path);
+        self.runtime_listener.attach(runtime);
         self.requestLoad(false);
         return self;
     }
 
     pub fn deinit(self: *ImagePreviewPane) void {
+        self.runtime_listener.attach(null);
         self.cancelLoad();
         self.editor.deinit();
         self.body.deinit();
@@ -221,7 +225,8 @@ pub const ImagePreviewPane = struct {
     /// Drops the terminal-side image data and placement while keeping the
     /// decoded payload; the next paint re-uploads it. Used after a protocol or
     /// terminal-size change cleared the screen.
-    pub fn invalidateImage(self: *ImagePreviewPane) void {
+    fn onImageRuntimeChanged(listener: *ui.image.RuntimeListener) void {
+        const self: *ImagePreviewPane = @fieldParentPtr("runtime_listener", listener);
         if (self.terminal_image) |image| image.invalidate();
         self.dirty = true;
     }
@@ -609,6 +614,13 @@ test "imagePreview: capable terminal paints placeholders and zooms" {
     }
     try std.testing.expect(saw_placeholder);
     try std.testing.expect(pane.button_node == null);
+    try std.testing.expect(!pane.dirty);
+    runtime.setCellSize(9, 18);
+    try std.testing.expect(pane.dirty);
+    try pane.paint(0, 0, 40, 10);
+    try std.testing.expect(!pane.dirty);
+    runtime.setCellSize(9, 18);
+    try std.testing.expect(!pane.dirty);
 
     const viewport = viewer_mod.CellRect{ .cols = 40, .rows = 10 };
     const before = pane.editor.viewer.currentNumericScale(viewport, pane.cellSize());
@@ -804,7 +816,6 @@ fn createPaneAt(context: *anyopaque, base: *BaseInput, placement: pane_registry.
         .focus = focusControl,
         .redraw = redrawControl,
         .reload = reloadControl,
-        .invalidate_images = invalidateControl,
         .cancel_images = cancelControl,
         .destroy = destroyControl,
         .release_input = releaseInput,
@@ -875,9 +886,6 @@ fn reloadControl(context: *anyopaque) void {
 }
 fn cancelControl(context: *anyopaque) void {
     control(context).cancelLoad();
-}
-fn invalidateControl(context: *anyopaque) void {
-    control(context).invalidateImage();
 }
 fn destroyControl(context: *anyopaque) void {
     control(context).deinit();

@@ -193,6 +193,7 @@ pub const MarkdownPreview = struct {
         self.images = try ui.ImageStore.init(allocator, null, self.base_dir);
         errdefer self.images.deinit();
         self.images.setOnChange(.{ .context = self, .notify = onImagesChanged });
+        self.images.on_runtime_change = .{ .context = self, .notify = onImageRuntimeChanged };
         self.view_handler = ViewEventHandler.init(self, .{
             .onScrollChanged = onScrollChanged,
             .onCursorStateChanged = onCursorStateChanged,
@@ -229,10 +230,6 @@ pub const MarkdownPreview = struct {
             }
             fn resize(ctx: *anyopaque, w: usize, h: usize) !void {
                 try get(ctx).resize(w, h);
-            }
-            fn invalidate(ctx: *anyopaque) void {
-                get(ctx).invalidateImages();
-                get(ctx).forceRefresh() catch {};
             }
             fn cancel(ctx: *anyopaque) void {
                 get(ctx).cancelImageLoads();
@@ -280,7 +277,6 @@ pub const MarkdownPreview = struct {
             .paint = Surface.paint,
             .pointer_at = Surface.pointer,
             .resize = Surface.resize,
-            .invalidate_images = Surface.invalidate,
             .set_async_io = Surface.setIo,
             .resource_changed = Surface.changed,
         };
@@ -347,6 +343,15 @@ pub const MarkdownPreview = struct {
         const status = request_context.status_code orelse return error.FetchFailed;
         const body = try allocator.dupe(u8, request_context.body.bytes);
         return .{ .status = status, .headers = response_headers, .body = body };
+    }
+
+    fn onImageRuntimeChanged(context: *anyopaque) void {
+        const self: *MarkdownPreview = @ptrCast(@alignCast(context));
+        self.dirty = true;
+        // A protocol change also affects whether Mermaid produces images.
+        self.forceRefresh() catch |err| {
+            self.last_error = err;
+        };
     }
 
     fn onImagesChanged(context: *anyopaque) void {
@@ -431,7 +436,7 @@ pub const MarkdownPreview = struct {
     /// Drops the terminal image data/placements while keeping the decoded
     /// payload; the next paint re-uploads it. Used after a protocol or terminal
     /// resize cleared the screen.
-    pub fn invalidateImages(self: *MarkdownPreview) void {
+    fn invalidateImages(self: *MarkdownPreview) void {
         self.images.invalidateTerminal();
         self.dirty = true;
     }

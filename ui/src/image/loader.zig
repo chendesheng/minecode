@@ -75,6 +75,9 @@ pub const Store = struct {
     group: Io.Group = .init,
     group_io: ?Io = null,
     on_change: ?Wake = null,
+    /// Recalculate virtual document geometry synchronously when physical
+    /// cell metrics or protocol support change, independently of load jobs.
+    on_runtime_change: ?Wake = null,
     layout_invalidated: ?Wake = null,
     generation: u64 = 0,
 
@@ -91,6 +94,7 @@ pub const Store = struct {
         // Detach the host callbacks before canceling pending loads: a task that
         // finishes while the owner tears down must not schedule frame work.
         self.on_change = null;
+        self.on_runtime_change = null;
         self.layout_invalidated = null;
         if (self.group_io) |io| self.group.cancel(io);
         self.clearEntries();
@@ -114,6 +118,7 @@ pub const Store = struct {
     fn runtimeChanged(listener: *kitty.RuntimeListener) void {
         const self: *Store = @fieldParentPtr("runtime_listener", listener);
         self.invalidateTerminal();
+        if (self.on_runtime_change) |wake| wake.notify(wake.context);
     }
 
     pub fn imageRuntime(self: *const Store) ?*kitty.Runtime {

@@ -230,26 +230,14 @@ pub fn dispatchPointerInput(workbench: *Workbench, event: *ui.MouseEvent) !bool 
 
 /// Hosts call this after the kitty graphics probe (and when it changes).
 pub fn setImageProtocol(self: *Workbench, capability: ui.image.Capability) void {
-    if (self.images.protocol == capability) return;
     self.images.setProtocol(capability);
-    invalidateImageParts(self);
 }
 
 /// Terminal cell pixel size (from `TIOCGWINSZ`). Image row counts and the
 /// image-preview fit depend on it.
 pub fn setCellPixelSize(self: *Workbench, width_px: usize, height_px: usize) void {
     if (width_px == 0 or height_px == 0) return;
-    if (width_px == self.images.cell_width_px and height_px == self.images.cell_height_px) return;
     self.images.setCellSize(width_px, height_px);
-    invalidateImageParts(self);
-}
-
-fn invalidateImageParts(self: *Workbench) void {
-    for (self.part.group_views.items) |pane| {
-        for (pane.tabs.items) |tab| {
-            tab.invalidateImages();
-        }
-    }
 }
 
 /// Native terminal state for the POSIX job-control stop behind

@@ -159,7 +159,7 @@ pub const EditorMemento = struct {
 
 pub const ResourceInput = @import("editor.zig").ResourceInput;
 
-/// Native rendering and invalidation hooks for the Markdown preview.
+/// Native rendering hooks for the Markdown preview.
 pub const PreviewSurface = struct {
     /// The webview's input delegate stays bound when a panel changes source.
     delegate: *anyopaque,
@@ -173,7 +173,6 @@ pub const PreviewSurface = struct {
     paint: *const fn (*anyopaque, usize, usize, usize, usize) anyerror!void,
     pointer_at: *const fn (*anyopaque, usize, usize) anyerror!?ui.Pointer,
     resize: *const fn (*anyopaque, usize, usize) anyerror!void,
-    invalidate_images: *const fn (*anyopaque) void,
     set_async_io: *const fn (*anyopaque, Io) void,
     resource_changed: *const fn (*anyopaque, []const u8) void,
 };
@@ -200,9 +199,6 @@ pub const RegisteredPane = struct {
     reload: ?*const fn (*anyopaque) void = null,
 
     mount: ?*const fn (*anyopaque, *ui.Node) anyerror!void = null,
-    /// Drops terminal image data after a protocol or cell-size change. Only
-    /// panes that publish images opt in.
-    invalidate_images: ?*const fn (*anyopaque) void = null,
     cancel_images: ?*const fn (*anyopaque) void = null,
 
     pub fn init(pane: anytype) RegisteredPane {
@@ -229,11 +225,8 @@ pub const RegisteredPane = struct {
             fn mouse(context: *anyopaque, event: *const ui.MouseEvent, _: bool) !bool {
                 return get(context).handleMouse(event);
             }
-            fn invalidateImages(context: *anyopaque) void {
-                get(context).invalidateImages();
-            }
         };
-        return .{ .context = pane, .paint = Adapter.paint, .pointer = Adapter.pointer, .theme = Adapter.theme, .destroy = Adapter.destroy, .body = &pane.body, .mouse = if (@hasDecl(@typeInfo(T).pointer.child, "handleMouse")) Adapter.mouse else null, .mount = if (@hasDecl(@typeInfo(T).pointer.child, "mount")) Adapter.mount else null, .invalidate_images = if (@hasDecl(@typeInfo(T).pointer.child, "invalidateImages")) Adapter.invalidateImages else null };
+        return .{ .context = pane, .paint = Adapter.paint, .pointer = Adapter.pointer, .theme = Adapter.theme, .destroy = Adapter.destroy, .body = &pane.body, .mouse = if (@hasDecl(@typeInfo(T).pointer.child, "handleMouse")) Adapter.mouse else null, .mount = if (@hasDecl(@typeInfo(T).pointer.child, "mount")) Adapter.mount else null };
     }
 };
 
@@ -1124,11 +1117,6 @@ pub const Tab = struct {
     pub fn cancelImageLoads(self: *Tab) void {
         if (self.markdown_preview) |preview| preview.cancel_images(preview.context);
         if (self.registered_pane) |pane| if (pane.cancel_images) |cancel| cancel(pane.context);
-    }
-
-    pub fn invalidateImages(self: *Tab) void {
-        if (self.markdown_preview) |preview| preview.invalidate_images(preview.context);
-        if (self.registered_pane) |pane| if (pane.invalidate_images) |invalidate| invalidate(pane.context);
     }
 
     pub fn imagePath(self: *const Tab) ?[]const u8 {

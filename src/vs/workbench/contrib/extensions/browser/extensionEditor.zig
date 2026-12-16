@@ -136,6 +136,7 @@ pub const ExtensionEditor = struct {
         errdefer self.deinit();
         self.image_runtime = runtime;
         self.images.setOnChange(.{ .context = self, .notify = onImagesChanged });
+        self.images.on_runtime_change = .{ .context = self, .notify = onImageRuntimeChanged };
         if (window) |queue| {
             self.image_completion = .{ .queue = queue, .context = self, .run = onImageCompletion, .progress = true };
             self.mermaid_completion = .{ .queue = queue, .context = self, .run = onMermaidCompletion, .progress = true };
@@ -344,10 +345,8 @@ pub const ExtensionEditor = struct {
         self.clampScroll();
     }
 
-    /// Drops the terminal image data after a protocol or cell-size change and
-    /// recomputes the reserved rows; the next paint re-uploads the images.
-    pub fn invalidateImages(self: *ExtensionEditor) void {
-        self.images.invalidateTerminal();
+    fn onImageRuntimeChanged(context: *anyopaque) void {
+        const self: *ExtensionEditor = @ptrCast(@alignCast(context));
         self.rebuildDocumentAfterImages();
     }
 
