@@ -264,7 +264,7 @@ pub const SearchWidget = struct {
 
     fn updateInputFocus(self: *SearchWidget) void {
         self.pending_focus = false;
-        if (self.editor_mode) self.updateEditorControls();
+        self.updateControls();
         inline for ([_]Field{ .search, .replace, .includes, .excludes }) |field| {
             self.setBoxFocus(self.input(field), self.focused and self.focus_control == null and self.focus_field == field);
         }
@@ -287,13 +287,25 @@ pub const SearchWidget = struct {
         } else if (wanted) self.pending_focus = true;
     }
 
-    // The editor form is laid out on mount and resize. Deliver edits and
-    // caret moves to the retained borderless InputBox at its assigned width.
-    fn refreshInput(self: *SearchWidget, box: *ui.InputBox) void {
-        if (self.editor_mode and box.currentNode() != null) box.render(box.last_width) catch {};
+    pub fn selectAll(self: *SearchWidget, field: Field) void {
+        const box = self.input(field);
+        box.selectAll();
+        self.refreshInput(box);
     }
 
-    fn updateEditorControls(self: *SearchWidget) void {
+    // Both forms own retained InputBoxes. Edits and selection changes
+    // use the width assigned by the last layout.
+    fn refreshInput(_: *SearchWidget, box: *ui.InputBox) void {
+        if (box.currentNode() != null) box.render(box.last_width) catch {};
+    }
+
+    pub fn setReplaceAllActionState(self: *SearchWidget, enabled: bool) void {
+        if (self.replace_all_enabled == enabled) return;
+        self.replace_all_enabled = enabled;
+        self.updateControls();
+    }
+
+    pub fn updateControls(self: *SearchWidget) void {
         for (self.input_rows, 0..) |maybe, index| {
             const row = maybe orelse continue;
             const focused = self.focused and @backingInt(self.focus_field) == index;
@@ -313,14 +325,20 @@ pub const SearchWidget = struct {
                 .match_case => self.match_case,
                 .whole_word => self.whole_word,
                 .regex => self.regex,
-                .more => false,
-                else => continue,
+                .preserve_case => self.preserve_case,
+                .more, .toggle_replace, .replace_all => false,
             };
+            const enabled = control != .replace_all or self.replace_all_enabled;
             var style = node.style();
+            style.pointer = if (enabled) .pointer else .default;
             style.background = if (focused) self.colors.focus_border else if (checked) self.colors.option_active else null;
-            style.color = if (checked) self.colors.option_foreground else self.colors.foreground;
+            style.color = if (!enabled) self.colors.disabled else if (checked) self.colors.option_foreground else self.colors.foreground;
             node.setStyle(style) catch {};
-            node.setHoverStyle(if (checked) null else .{ .background = if (control == .more or control == .toggle_context) self.colors.hover else self.colors.option_hover }) catch {};
+            const hover = switch (control) {
+                .more, .toggle_context, .toggle_replace, .replace_all => self.colors.hover,
+                else => self.colors.option_hover,
+            };
+            node.setHoverStyle(if (!enabled or checked) null else .{ .background = hover }) catch {};
         }
     }
 
@@ -758,7 +776,7 @@ pub const SearchWidget = struct {
     }
 
     fn activate(self: *SearchWidget, control: Control) void {
-        defer if (self.editor_mode) self.updateEditorControls();
+        defer self.updateControls();
         const callbacks = self.callbacks orelse return;
         switch (control) {
             .context_lines => {},
@@ -1045,6 +1063,28 @@ test "SearchWidget: hover does not move input focus, press does" {
     try renderTest(widget, &window, 28);
     try std.testing.expect(!widget.search.focused);
     try std.testing.expectEqual(Field.search, widget.focus_field);
+}
+
+test "SearchWidget: sidebar edits and replace actions update before the next layout" {
+    const allocator = std.testing.allocator;
+    var window = try ui.Window.init(allocator, .{ .cols = 40, .rows = 12 });
+    defer window.deinit();
+    const widget = try SearchWidget.init(allocator);
+    defer widget.deinit();
+    widget.setReplaceVisible(true);
+    try renderTest(widget, &window, 32);
+    const action = widget.controls[@backingInt(Control.replace_all)].?;
+    try std.testing.expectEqual(widget.colors.disabled, action.style().color.?);
+    widget.setReplaceAllActionState(true);
+    try std.testing.expectEqual(widget.colors.foreground, action.style().color.?);
+    widget.setFocused(true);
+    try widget.setValue(.search, "query");
+    try window.paintFrame();
+    const row = try window.grid().rowText(allocator, widget.layout.search_y);
+    defer allocator.free(row);
+    try std.testing.expect(std.mem.indexOf(u8, row, "query") != null);
+    widget.setReplaceAllActionState(false);
+    try std.testing.expectEqual(widget.colors.disabled, action.style().color.?);
 }
 
 test "SearchWidget: an unchanged frame keeps its retained nodes" {

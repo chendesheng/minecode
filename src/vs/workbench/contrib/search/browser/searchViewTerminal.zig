@@ -385,19 +385,24 @@ pub const SearchView = struct {
     }
 
     pub fn focus(self: *SearchView) void {
-        self.panel_focused = true;
+        self.setPanelFocused(true);
         self.setResultsFocused(false);
         self.focus_field = .search;
         self.widget.focusField(.search);
-        self.widget.setFocused(true);
         self.controller.setPanelFocused(true);
         self.controller.focus = .search;
         self.controller.last_focus_input = true;
     }
 
+    fn setPanelFocused(self: *SearchView, focused: bool) void {
+        self.panel_focused = focused;
+        self.widget.setFocused(focused and !self.results_focused);
+    }
+
     fn setResultsFocused(self: *SearchView, focused: bool) void {
         if (self.results_focused == focused) return;
         self.results_focused = focused;
+        self.widget.setFocused(self.panel_focused and !focused);
         if (self.scope) |scope| scope.setValue(SearchContext.search_result_list_focused, .{ .boolean = focused });
         self.tree.setFocus(focused);
         self.list_focus.setFocused(focused);
@@ -405,11 +410,10 @@ pub const SearchView = struct {
     }
 
     pub fn focusReplace(self: *SearchView) void {
-        self.panel_focused = true;
+        self.setPanelFocused(true);
         self.setResultsFocused(false);
         self.setReplaceVisible(true);
         self.widget.focusField(.replace);
-        self.widget.setFocused(true);
         self.focus_field = .replace;
         self.controller.setPanelFocused(true);
         self.controller.focus = .replace;
@@ -421,9 +425,8 @@ pub const SearchView = struct {
     }
 
     pub fn blur(self: *SearchView) void {
-        self.panel_focused = false;
+        self.setPanelFocused(false);
         self.setResultsFocused(false);
-        self.widget.setFocused(false);
         self.controller.setPanelFocused(false);
     }
 
@@ -578,9 +581,8 @@ pub const SearchView = struct {
     }
 
     pub fn focusResults(self: *SearchView) void {
-        self.panel_focused = true;
+        self.setPanelFocused(true);
         self.setResultsFocused(true);
-        self.widget.setFocused(false);
         self.controller.setPanelFocused(true);
         self.controller.focus = .results;
         self.controller.last_focus_input = false;
@@ -636,7 +638,7 @@ pub const SearchView = struct {
             self.setControllerFocusFromField();
             return;
         }
-        self.panel_focused = false;
+        self.setPanelFocused(false);
         self.controller.setPanelFocused(false);
     }
 
@@ -673,7 +675,7 @@ pub const SearchView = struct {
     }
 
     fn setReplaceAllActionState(self: *SearchView, enabled: bool) void {
-        self.widget.replace_all_enabled = enabled;
+        self.widget.setReplaceAllActionState(enabled);
         self.model.replace_active = self.widget.replace_visible and enabled;
         if (self.scope) |scope| scope.setValue(SearchContext.replace_active, .{ .boolean = self.model.isReplaceActive() });
         self.render_generation +%= 1;
@@ -766,7 +768,7 @@ pub const SearchView = struct {
         self.widget.focusField(self.focus_field);
         self.setResultsFocused(self.controller.focus == .results);
         if (self.results_focused) {
-            self.panel_focused = true;
+            self.setPanelFocused(true);
         }
     }
 
@@ -1003,7 +1005,7 @@ pub const SearchView = struct {
             .file => self.toggleRow(row),
             .match => {
                 self.controller.openElement(row, preserve_focus) catch {};
-                if (!preserve_focus) self.panel_focused = false;
+                if (!preserve_focus) self.setPanelFocused(false);
             },
         }
     }
@@ -1092,7 +1094,7 @@ pub const SearchView = struct {
                 self.rebuildRows();
                 return .handled;
             }
-            self.panel_focused = false;
+            self.setPanelFocused(false);
             self.controller.setPanelFocused(false);
             self.clearHighlight();
             return .focus_editor;
@@ -1218,9 +1220,8 @@ pub const SearchView = struct {
             local.x = local_x;
             local.y = local_y - input_top;
             if (self.widget.handleMouse(local.x, local.y, &local) and activating) {
-                self.panel_focused = true;
+                self.setPanelFocused(true);
                 self.setResultsFocused(false);
-                self.widget.setFocused(true);
                 self.focus_field = self.widget.focus_field;
                 self.setControllerFocusFromField();
             }
@@ -1435,7 +1436,6 @@ pub const SearchView = struct {
             selected_background = palette.colorOr("list.activeSelectionBackground", base_selected_background);
         }
 
-        self.widget.setFocused(self.panel_focused and !self.results_focused);
         self.widget.cell_borders = options.cell_borders;
         self.widget.colors = resolveWidgetColors(self.theme, background, foreground);
         self.widget.colors.icons = if (self.theme) |palette| palette.icons else null;
@@ -1900,9 +1900,9 @@ pub const SearchView = struct {
         self.controller.toggleQueryDetails(null);
         self.widget.focusField(if (self.widget.details_visible) .includes else .search);
         self.focus_field = self.widget.focus_field;
-        self.widget.input(self.focus_field).selectAll();
+        self.widget.selectAll(self.focus_field);
         self.setResultsFocused(false);
-        self.panel_focused = true;
+        self.setPanelFocused(true);
         self.setControllerFocusFromField();
     }
 };
@@ -1984,6 +1984,7 @@ fn widgetSetOption(context: *anyopaque, option: ControllerOption, value: bool) v
         .regex => self.widget.regex = value,
         .preserve_case => self.widget.preserve_case = value,
     }
+    self.widget.updateControls();
 }
 
 fn widgetReplaceVisible(context: *anyopaque) bool {
@@ -2350,7 +2351,7 @@ fn viewerSetSelected(context: *anyopaque, node: ?Row) void {
 
 fn viewerFocus(context: *anyopaque) void {
     const self: *SearchView = @ptrCast(@alignCast(context));
-    self.panel_focused = true;
+    self.setPanelFocused(true);
     self.setResultsFocused(true);
 }
 
