@@ -95,7 +95,7 @@ pub const OutlinePane = struct {
     visible_editor_listener: ?SignalSubscription = null,
     outline_service_listener: ?SignalSubscription = null,
     view_handler: ViewEventHandler = .{},
-    handler_attached: bool = false,
+    editor_dispose: ?SignalSubscription = null,
     filter_text: std.ArrayList(u8),
     message: ?[]const u8 = null,
     theme: ?*const theme_colors_mod.ThemeColors = null,
@@ -463,10 +463,9 @@ pub const OutlinePane = struct {
         self.host.request_render(self.host.context);
     }
 
-    /// A disposed native editor cannot retain view-event listeners, even if
-    /// its group is being merged without changing the logical active input.
-    pub fn detachDisposedEditor(self: *OutlinePane, editor: *Editor) void {
-        if (self.editor != editor) return;
+    // Terminal controls can be destroyed before the active input changes
+    // (group transfer or a materialized diff item being released).
+    fn onEditorDisposed(self: *OutlinePane) !void {
         self.detachEditor();
         self.disposeOutline();
     }
@@ -477,19 +476,21 @@ pub const OutlinePane = struct {
     pub fn setEditor(self: *OutlinePane, editor: ?*Editor) !void {
         if (self.editor == editor) return;
         self.detachEditor();
-        self.editor = editor;
+        self.disposeOutline();
+        errdefer self.detachEditor();
         if (editor) |value| {
+            self.editor_dispose = try value.on_will_dispose.listenSignal(self, onEditorDisposed);
+            self.editor = value;
             value.addViewEventHandler(&self.view_handler);
-            self.handler_attached = true;
         }
+        errdefer self.disposeOutline();
         try self.refresh();
     }
 
     fn detachEditor(self: *OutlinePane) void {
-        if (self.handler_attached) {
-            if (self.editor) |editor| editor.removeViewEventHandler(&self.view_handler);
-        }
-        self.handler_attached = false;
+        if (self.editor_dispose) |listener| listener.dispose();
+        self.editor_dispose = null;
+        if (self.editor) |editor| editor.removeViewEventHandler(&self.view_handler);
         self.editor = null;
     }
 
@@ -1254,6 +1255,37 @@ fn appendPath(path: *std.array_list.Managed(*const TreeElement), element: *const
     }
     _ = path.pop();
     return false;
+}
+
+test "OutlinePane: detach on control disposal even without an active editor event" {
+    const allocator = std.testing.allocator;
+    var service = OutlineService.init(allocator);
+    defer service.deinit();
+    const pane = try OutlinePane.init(allocator, .{
+        .context = @ptrCast(&service),
+        .active_editor = fakeNoEditor,
+        .active_resource = fakeNoResource,
+        .current_position = fakeNoPosition,
+        .request_render = fakeRequestRender,
+        .focus_editor = fakeFocusEditor,
+        .is_symbol_visible = fakeSymbolVisible,
+    }, &service);
+    defer pane.deinit();
+
+    {
+        const second = try Editor.createFromText(allocator, std.testing.io, "second", "second.ts", 40, 8);
+        defer allocator.destroy(second);
+        defer second.deinit();
+        {
+            const first = try Editor.createFromText(allocator, std.testing.io, "first", "first.ts", 40, 8);
+            defer allocator.destroy(first);
+            defer first.deinit();
+            try pane.setEditor(first);
+            try pane.setEditor(second);
+        }
+        try std.testing.expect(pane.editor == second);
+    }
+    try std.testing.expect(pane.editor == null and pane.editor_dispose == null);
 }
 
 test "OutlinePane: tree rows, collapsing, filtering and sorting" {

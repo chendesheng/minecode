@@ -1213,10 +1213,6 @@ pub const TerminalWorkbench = struct {
                             status.detachDisposedEditor(widget.original_editor);
                             status.detachDisposedEditor(widget.modified_editor);
                         }
-                        if (host.outline_view) |view| {
-                            view.detachDisposedEditor(widget.original_editor);
-                            view.detachDisposedEditor(widget.modified_editor);
-                        }
                     }
                 }.dispose,
                 .register_working_copy = struct {
@@ -4224,16 +4220,12 @@ pub const TerminalWorkbench = struct {
         if (self.activeTab()) |tab| tab.focusEditor();
     }
 
-    /// Detaches raw editor view-event handlers before a tab destroys its
-    /// editor. Upstream disposes the outline/pane before the editor; the
-    /// terminal keeps one shared OutlinePane, so it must let go of the editor
-    /// while the editor is still alive.
+    /// Discarded tabs must leave the workbench context before destruction.
     fn detachTabViewHandlers(self: *TerminalWorkbench, tab: *Tab) void {
         if (self.core.context_handler) |handler| {
             handler.detachEditor(tab.editor);
             if (tab.diff) |diff| handler.detachEditor(diff.widget.original_editor);
         }
-        if (self.outline_view) |view| view.detachDisposedEditor(tab.editor);
     }
 
     fn performCloseTab(self: *TerminalWorkbench, pane: *GroupPane, tab: *Tab) !void {
