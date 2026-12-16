@@ -28,6 +28,26 @@ const composite_bar = @import("./compositeBar.zig");
 const views = @import("../../common/views.zig");
 const terminal_icon = @import("../../../platform/theme/common/iconPresentation.zig");
 
+/// CompositePart.showComposite creates a registered body on first show. Resolve
+/// the live slot on every transition since some views are lazy or replaced.
+/// A hidden composite keeps its subtree and listeners. Only native surfaces
+/// such as the terminal need an explicit unmount when detached.
+pub const CompositeBody = struct {
+    context: *anyopaque,
+    mount: ?*const fn (*anyopaque, *ui.Node) anyerror!void = null,
+    unmount: ?*const fn (*anyopaque) void = null,
+
+    pub fn viewSlot(comptime T: type, slot: *?T) CompositeBody {
+        const Adapter = struct {
+            fn show(context: *anyopaque, parent: *ui.Node) !void {
+                const value: *?T = @ptrCast(@alignCast(context));
+                if (value.*) |*view| try view.mount(parent);
+            }
+        };
+        return .{ .context = slot, .mount = Adapter.show };
+    }
+};
+
 pub const PaneCompositeDescriptor = struct {
     id: []const u8,
     name: []const u8,
@@ -85,6 +105,7 @@ pub const PaneCompositePart = struct {
     // CompositePart.showComposite creates the content container once, then
     // detaches it on hide without disposing its view or losing its state.
     content_area: ?*ui.Node = null,
+    bodies: std.StringHashMapUnmanaged(CompositeBody) = .empty,
     composite_containers: std.StringHashMapUnmanaged(*ui.Node) = .empty,
     last_active_id: ?[]const u8 = null,
     title_label: TitleLabel = .{},
@@ -136,6 +157,33 @@ pub const PaneCompositePart = struct {
         return content;
     }
 
+    pub fn registerBody(self: *PaneCompositePart, id: []const u8, body: CompositeBody) !void {
+        // View registrations may precede their activity descriptors.
+        if (self.bodies.contains(id)) return error.DuplicateCompositeBody;
+        try self.bodies.putNoClobber(self.allocator, id, body);
+        errdefer _ = self.bodies.remove(id);
+        if (self.active_id) |active| if (std.mem.eql(u8, id, active)) {
+            if (self.activeContainer()) |parent| if (body.mount) |mount| try mount(body.context, parent);
+        };
+    }
+
+    pub fn registerViewPaneContainer(self: *PaneCompositePart, container: *@import("views/viewPaneContainer.zig").ViewPaneContainer) !void {
+        try self.registerBody(container.model.container.id, .{
+            .context = container,
+            .mount = struct {
+                fn create(context: *anyopaque, parent: *ui.Node) !void {
+                    const view: *@import("views/viewPaneContainer.zig").ViewPaneContainer = @ptrCast(@alignCast(context));
+                    try view.create(parent);
+                }
+            }.create,
+        });
+    }
+
+    pub fn unregisterBody(self: *PaneCompositePart, id: []const u8) void {
+        const entry = self.bodies.fetchRemove(id) orelse return;
+        if (entry.value.unmount) |unmount| unmount(entry.value.context);
+    }
+
     fn showComposite(self: *PaneCompositePart, id: []const u8) !void {
         const parent = self.content_area orelse return;
         const node = self.composite_containers.get(id) orelse blk: {
@@ -154,6 +202,8 @@ pub const PaneCompositePart = struct {
             break :blk child.retain();
         };
         _ = try parent.appendChild(node);
+        errdefer node.remove();
+        if (self.bodies.get(id)) |body| if (body.mount) |mount| try mount(body.context, node);
     }
 
     /// The mounted composite owns keydown. Before its first focus event,
@@ -175,6 +225,7 @@ pub const PaneCompositePart = struct {
             node.*.release();
         }
         self.composite_containers.deinit(self.allocator);
+        self.bodies.deinit(self.allocator);
         self.on_did_change.deinit();
         self.on_did_pane_composite_open.deinit();
         self.on_did_pane_composite_close.deinit();
@@ -206,6 +257,7 @@ pub const PaneCompositePart = struct {
     pub fn removePaneComposite(self: *PaneCompositePart, id: []const u8) !void {
         for (self.pane_composites.items, 0..) |descriptor, index| {
             if (!std.mem.eql(u8, descriptor.id, id)) continue;
+            self.unregisterBody(id);
             if (self.composite_containers.fetchRemove(id)) |entry| {
                 entry.value.remove();
                 entry.value.release();
@@ -290,6 +342,7 @@ pub const PaneCompositePart = struct {
     /// composite, empties the title actions and fires the close event.
     pub fn hideActiveComposite(self: *PaneCompositePart) !?[]const u8 {
         const current = self.active_id orelse return null;
+        if (self.bodies.get(current)) |body| if (body.unmount) |unmount| unmount(body.context);
         if (self.activeContainer()) |node| node.remove();
         self.active_id = null;
         self.last_active_id = current;

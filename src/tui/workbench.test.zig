@@ -16117,6 +16117,7 @@ test "Diff editor commands: refactor preview restores per-grouping tree state an
     var frame: std.Io.Writer.Allocating = .init(a);
     defer frame.deinit();
     try renderFrame(wb, &frame.writer);
+    const initial_body = pane.body.element.?;
     const chosen = root.children.items[2];
     const chosen_key = chosen.element.?.file.operation.key;
     tree.tree.view.setSelectionNode(chosen);
@@ -16179,6 +16180,8 @@ test "Diff editor commands: refactor preview restores per-grouping tree state an
     probe = .{};
     _ = try wb.bulk_edit_api.apply(.{ .edits = &edits }, .{ .show_preview = true }, .{ .context = &probe, .complete = Probe.complete });
     try renderFrame(wb, &frame.writer);
+    try std.testing.expectEqual(initial_body, pane.body.element.?);
+    try std.testing.expectEqual(initial_body, pane.chrome_root.?.parent.?);
     const body = pane.body.element.?.boundingRect();
     var button: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = body.x.snap() + 2, .y = body.bottom().snap() - 1 };
     try std.testing.expect(terminal_workbench.handlePanelMouse(wb, &button));

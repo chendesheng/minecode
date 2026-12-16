@@ -1759,6 +1759,20 @@ pub const TerminalWorkbench = struct {
                 if (host.contributions.getIfCreated(BulkEditPreviewContribution)) |contribution| contribution.onPaneFinished();
             }
         }.finish });
+        const Body = @import("../browser/parts/paneCompositePart.zig").CompositeBody;
+        try self.panel_part.pane.registerBody(OUTPUT_VIEW_ID, Body.viewSlot(@import("../contrib/output/browser/outputView.zig").OutputViewPane, &self.output_view));
+        try self.panel_part.pane.registerBody(DEBUG_PANEL_ID, Body.viewSlot(Repl, &self.repl_view));
+        try self.panel_part.pane.registerBody(BulkEditPane.ID, Body.viewSlot(BulkEditPane, &self.bulk_edit_preview));
+        try self.panel_part.pane.registerBody(PROBLEMS_CONTAINER_ID, Body.viewSlot(MarkersView, &self.markers_controller.view));
+        try self.panel_part.pane.registerBody(TERMINAL_CONTAINER_ID, .{
+            .context = &self.terminal_controller.tabbed_view,
+            .unmount = struct {
+                fn run(context: *anyopaque) void {
+                    const view: *@import("../contrib/terminal/browser/terminalTabbedView.zig").TerminalTabbedView = @ptrCast(@alignCast(context));
+                    view.unmount();
+                }
+            }.run,
+        });
         self.terminal_controller.initServices();
         self.github_publish = .{
             .allocator = self.allocator,
@@ -3223,16 +3237,11 @@ pub const TerminalWorkbench = struct {
 
     fn openPanelContainerWithFocus(self: *TerminalWorkbench, id: []const u8, focus: bool) !bool {
         const was_hidden = !self.layout.isVisible(.panel);
-        if (self.output_view) |*view| if (!std.mem.eql(u8, id, OUTPUT_VIEW_ID)) view.body.deinit();
-        if (self.repl_view) |*view| if (!std.mem.eql(u8, id, DEBUG_PANEL_ID)) view.body.deinit();
-        if (self.markers_controller.view) |*view| if (!std.mem.eql(u8, id, PROBLEMS_CONTAINER_ID)) view.body.deinit();
-        if (self.bulk_edit_preview) |*view| if (!std.mem.eql(u8, id, BulkEditPane.ID)) view.body.deinit();
-        if (!std.mem.eql(u8, id, TERMINAL_CONTAINER_ID)) self.terminal_controller.tabbed_view.unmount();
+        if (std.mem.eql(u8, id, PROBLEMS_CONTAINER_ID)) try self.ensureProblemsView();
         if (!try self.panel_part.openPaneCompositeWithFocus(id, focus)) return false;
         if (was_hidden) try self.layout.onPanelOpened();
         try self.syncPanelContainerVisibility();
         if (std.mem.eql(u8, id, PROBLEMS_CONTAINER_ID)) {
-            try self.ensureProblemsView();
             if (focus) self.setFocus(.problems);
         } else if (focus and std.mem.eql(u8, id, OUTPUT_VIEW_ID)) {
             self.setFocus(.output);
@@ -3244,17 +3253,6 @@ pub const TerminalWorkbench = struct {
             self.setFocus(.terminal);
         } else if (focus and self.panel_part.getViewPaneContainer(id) != null) {
             self.setFocus(.panel);
-        }
-        if (self.panel_part.pane.activeContainer()) |parent| {
-            if (std.mem.eql(u8, id, PROBLEMS_CONTAINER_ID)) {
-                if (self.markers_controller.view) |*view| try view.mount(parent);
-            } else if (std.mem.eql(u8, id, OUTPUT_VIEW_ID)) {
-                if (self.output_view) |*view| try view.mount(parent);
-            } else if (std.mem.eql(u8, id, BulkEditPane.ID)) {
-                if (self.bulk_edit_preview) |*view| try view.mount(parent);
-            } else if (std.mem.eql(u8, id, DEBUG_PANEL_ID)) {
-                if (self.repl_view) |*view| try view.mount(parent);
-            } else if (self.panel_part.getViewPaneContainer(id)) |container| try container.create(parent);
         }
         if (focus) {
             self.statusbar.main_part.clearFocus();
@@ -6368,7 +6366,6 @@ fn renderSidebarBeforePaint(context: *anyopaque) anyerror!void {
             self.sidebar_part.base.hidePlaceholder();
             container.native_outline = self.part.cell_borders and self.part.cell_border_capabilities.has(.rect);
             container.always_show_header_actions = if (self.configuration) |config| config.getBool("workbench.view.alwaysShowHeaderActions", false) else false;
-            try container.create(parent.?);
             try container.render(content, focused, palette);
         } else {
             try self.sidebar_part.base.renderPlaceholder(content, sidebar_part_mod.placeholderTitle(active_id), self.themeColor("sideBar.foreground", .{ 190, 190, 190 }), self.themeColor("sideBar.background", .{ 30, 30, 33 }));
@@ -6501,25 +6498,21 @@ fn renderPanelBeforePaint(context: *anyopaque) anyerror!void {
         } else if (std.mem.eql(u8, active_id, @import("../services/output/common/output.zig").OUTPUT_VIEW_ID)) {
             self.panel_part.base.hidePlaceholder();
             if (self.output_view) |*view| {
-                try view.mount(panel_container);
                 view.render(content, self.focus == .output, palette);
             }
         } else if (std.mem.eql(u8, active_id, DEBUG_PANEL_ID)) {
             if (self.repl_view) |*view| {
                 self.panel_part.base.hidePlaceholder();
-                try view.mount(panel_container);
                 view.render(content, self.focus == .repl, palette);
             } else try self.panel_part.base.renderPlaceholder(content, "Nothing to show here", fg, bg);
         } else if (std.mem.eql(u8, active_id, BulkEditPane.ID)) {
             if (self.bulk_edit_preview) |*view| {
                 self.panel_part.base.hidePlaceholder();
-                try view.mount(panel_container);
                 view.render(content, self.focus == .bulk_edit, palette);
             } else try self.panel_part.base.renderPlaceholder(content, "Nothing to show here", fg, bg);
         } else if (std.mem.eql(u8, active_id, PROBLEMS_CONTAINER_ID)) {
             if (self.markers_controller.view) |*view| {
                 self.panel_part.base.hidePlaceholder();
-                try view.mount(panel_container);
                 try view.render(content, self.focus == .problems, .{ .show_header = false });
                 if (self.panel_part.base.parent) |panel_node| if (self.panel_part.base.bounds) |panel_bounds| {
                     try view.renderFilterOverlay(
@@ -6535,7 +6528,6 @@ fn renderPanelBeforePaint(context: *anyopaque) anyerror!void {
             }
         } else if (self.panel_part.getViewPaneContainer(active_id)) |container| {
             self.panel_part.base.hidePlaceholder();
-            try container.create(panel_container);
             try container.render(content, self.focus == .panel, palette);
         } else {
             try self.panel_part.base.renderPlaceholder(content, "Nothing to show here", fg, bg);

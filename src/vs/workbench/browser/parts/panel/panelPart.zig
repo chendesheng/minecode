@@ -363,6 +363,8 @@ pub const PanelPart = struct {
         errdefer listener.dispose();
         try self.view_pane_containers.putNoClobber(self.allocator, container.model.container.id, .{ .container = container, .title_listener = listener, .hide_if_empty = hide_if_empty });
         errdefer _ = self.view_pane_containers.remove(container.model.container.id);
+        try self.pane.registerViewPaneContainer(container);
+        errdefer self.pane.unregisterBody(container.model.container.id);
         container.setVisible(self.visible and self.pane.active_id != null and std.mem.eql(u8, self.pane.active_id.?, container.model.container.id));
         try self.onContributedContainerChanged();
     }
@@ -382,6 +384,7 @@ pub const PanelPart = struct {
     }
 
     pub fn unregisterViewPaneContainer(self: *PanelPart, container: *ViewPaneContainer) void {
+        self.pane.unregisterBody(container.model.container.id);
         container.setVisible(false);
         container.setFocused(false);
         if (self.view_pane_containers.fetchRemove(container.model.container.id)) |entry| entry.value.title_listener.dispose();

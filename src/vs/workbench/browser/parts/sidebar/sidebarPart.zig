@@ -213,12 +213,15 @@ pub const SidebarPart = struct {
         const listener = try container.on_title_area_update.listenSignal(self, onTitleAreaUpdate);
         errdefer listener.dispose();
         try self.view_pane_containers.putNoClobber(self.allocator, container.model.container.id, .{ .container = container, .title_listener = listener });
+        errdefer _ = self.view_pane_containers.remove(container.model.container.id);
+        try self.pane.registerViewPaneContainer(container);
         container.header_host = .{ .context = self, .action = onHeaderAction, .drop = onHeaderDrop };
         container.setVisible(self.visible and self.pane.active_id != null and std.mem.eql(u8, self.pane.active_id.?, container.model.container.id));
         self.updateTitleArea();
     }
 
     pub fn unregisterViewPaneContainer(self: *SidebarPart, container: *ViewPaneContainer) void {
+        self.pane.unregisterBody(container.model.container.id);
         container.setVisible(false);
         container.header_host = null;
         if (self.view_pane_containers.fetchRemove(container.model.container.id)) |registration| registration.value.title_listener.dispose();
