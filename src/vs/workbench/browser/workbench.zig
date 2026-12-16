@@ -37,7 +37,6 @@ const restoration = @import("parts/editor/editorRestoration.zig");
 // independent registries so reload and test windows can coexist.
 pub const contributions_id = ServiceIdentifier(@import("../common/contributions.zig").WorkbenchContributions, "workbenchContributions");
 pub const editor_factories_id = ServiceIdentifier(EditorFactoryRegistry, "editorFactoryRegistry");
-pub const commands_id = ServiceIdentifier(@import("commands.zig").CommandRegistry, "workbenchCommands");
 
 pub const IWorkbenchOptions = struct {
     /// Class IDs in the terminal document stylesheet.
@@ -217,7 +216,7 @@ pub const Workbench = struct {
         if (self.layout.main_container) |main| controller.attachWindow(ui.Window.windowOf(main.ownerDocument()), main);
         try controller.attachHostService(self.host_service_api);
         _ = try self.instantiation.services.set(Notifications.controller_id, controller);
-        try Notifications.registerNotificationCommands(try accessor.get(commands_id), &self.instantiation);
+        try Notifications.registerNotificationCommands(try accessor.get(@import("commands.zig").commands_id), &self.instantiation);
         self.notification_controller = controller;
     }
 

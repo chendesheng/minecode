@@ -102,7 +102,7 @@ pub const DesktopMain = struct {
         const factories = if (window.previous_state) |previous| previous.registry else &window.core.editor_factory_registry;
         _ = try window.services.set(portable_workbench.editor_factories_id, factories);
         _ = try window.services.set(portable_workbench.contributions_id, &window.contributions);
-        _ = try window.services.set(portable_workbench.commands_id, &window.commands);
+        _ = try window.services.set(@import("../browser/commands.zig").commands_id, &window.commands);
         try window.registerActions();
         try @import("../workbench.common.main.zig").registerMenus(&window.commands.menus);
         // Contributions can read settings as soon as the workbench reaches

@@ -32,6 +32,8 @@ pub const CommandOptions = struct {
     requires_editor: bool = false,
 };
 
+pub const commands_id = @import("../../platform/instantiation/common/instantiation.zig").ServiceIdentifier(CommandRegistry, "workbenchCommands");
+
 pub const CommandRegistry = struct {
     allocator: Allocator,
     registrations: std.StringHashMapUnmanaged(CommandRegistration) = .empty,
