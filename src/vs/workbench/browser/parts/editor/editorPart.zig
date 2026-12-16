@@ -98,6 +98,7 @@ pub fn EditorPart(comptime GroupView: type) type {
         pub fn attachPresentation(self: *Self, win: *ui.Window, services: anytype) !void {
             try self.base.bindPresentation(win, self, services, 40, beforePaint);
             self.watermark_shortcuts = services.shortcuts;
+            self.modal.registry = services.commands;
         }
 
         fn beforePaint(self: *Self, services: anytype) !void {
@@ -1265,6 +1266,7 @@ pub fn EditorPart(comptime GroupView: type) type {
 
         pub fn attachWindow(self: *Self, window: *@import("../../../../base/common/windowDispatch.zig").Queue) void {
             self.window = window;
+            self.modal.window = window;
             if (@hasDecl(GroupView, "attachWindow")) for (self.group_views.items) |view| view.attachWindow(window);
         }
 

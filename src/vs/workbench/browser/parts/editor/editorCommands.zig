@@ -18,9 +18,9 @@ const no_editor_focus = Expr{ .Not = "editorFocus" };
 const editor_focus = Expr{ .Defined = "editorFocus" };
 const close_when = Expr{ .And = @constCast(&[_]*const Expr{ &in_modal, &no_suggestions, &no_editor_focus }) };
 const close_text_when = Expr{ .And = @constCast(&[_]*const Expr{ &in_modal, &no_suggestions, &editor_focus }) };
-pub const CLOSE_MODAL_EDITOR_COMMAND_ID = "workbench.action.closeModalEditor";
-pub const MOVE_MODAL_EDITOR_TO_MAIN_COMMAND_ID = "workbench.action.moveModalEditorToMain";
-pub const TOGGLE_MODAL_EDITOR_MAXIMIZED_COMMAND_ID = "workbench.action.toggleModalEditorMaximized";
+pub const CLOSE_MODAL_EDITOR_COMMAND_ID = @import("modalEditorPart.zig").CLOSE_MODAL_EDITOR_COMMAND_ID;
+pub const MOVE_MODAL_EDITOR_TO_MAIN_COMMAND_ID = @import("modalEditorPart.zig").MOVE_MODAL_EDITOR_TO_MAIN_COMMAND_ID;
+pub const TOGGLE_MODAL_EDITOR_MAXIMIZED_COMMAND_ID = @import("modalEditorPart.zig").TOGGLE_MODAL_EDITOR_MAXIMIZED_COMMAND_ID;
 
 pub fn modalEditorCommands(groups: *GroupActions) [3]@import("../../../../platform/actions/common/actions.zig").Action2 {
     var close = groups.action(CLOSE_MODAL_EDITOR_COMMAND_ID, "Close Modal Editor", GroupActions.closeModalEditor, .{});

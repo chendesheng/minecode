@@ -924,6 +924,7 @@ pub const TerminalWorkbench = struct {
         self.part.attachWindow(&self.window_events);
         self.part.attachUiWindow(surface, editorCursorHost(self));
         try self.part.attachPresentation(surface, .{
+            .commands = &self.commands,
             .shortcuts = self.watermarkShortcuts(),
             .layout_service = self.layout,
             .group = .{

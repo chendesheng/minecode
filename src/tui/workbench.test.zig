@@ -5387,22 +5387,40 @@ test "Workbench: Settings modal routes clicks and Escape over an empty group" {
     try std.testing.expectEqual(view.rect.y.snap(), caret.row);
     try std.testing.expect(caret.col >= view.rect.x.snap() and caret.col < view.rect.right().snap());
     const click = ui.MouseEvent{ .kind = .down, .button = .left, .x = view.rect.x.snap() + 4, .y = view.rect.y.snap() };
-    try std.testing.expect(!try terminal_workbench.handleModalEditorMouse(wb, &click));
+    try dispatchWindowPointer(wb, click);
+    try std.testing.expectEqual(view, wb.part.modal.view.?);
     const routed = wb.part.editorMouseEvent(click) orelse return error.MissingEditor;
     try std.testing.expectEqual(wb.activeTab().?, routed.tab);
     try std.testing.expectEqual(4, routed.event.x);
     try std.testing.expectEqual(0, routed.event.y);
     const before = view.rect.w.snap();
-    try wb.commands.execute("workbench.action.toggleModalEditorMaximized");
+    try dispatchWindowPointer(wb, .{ .kind = .dblclick, .button = .left, .x = title.x + 4, .y = title.y });
     try std.testing.expect(view.rect.w.snap() > before);
-    try wb.commands.execute("workbench.action.toggleModalEditorMaximized");
+    try renderFrame(wb, &out.writer);
+    const enlarged = wb.part.modal.bounds;
+    try dispatchWindowPointer(wb, .{ .kind = .down, .button = .left, .x = enlarged.x + enlarged.width - 5, .y = enlarged.y });
     try std.testing.expectEqual(before, view.rect.w.snap());
+    try renderFrame(wb, &out.writer);
+
+    // The resize owns the pointer while it leaves the original bounds.
+    try dispatchWindowPointer(wb, .{ .kind = .down, .button = .left, .x = title.x + title.width - 1, .y = title.y + 3 });
+    try std.testing.expect(dispatchCapturedPointer(wb, &.{ .kind = .move, .button = .left, .x = 139, .y = title.y + 3 }));
+    try std.testing.expect(view.rect.w.snap() > before);
+    try std.testing.expect(dispatchCapturedPointer(wb, &.{ .kind = .up, .button = .left, .x = 0, .y = 0 }));
+    try std.testing.expect(wb.window_events.pointer_capture == null);
+    try renderFrame(wb, &out.writer);
+    try dispatchWindowPointer(wb, .{ .kind = .down, .button = .left, .x = title.x + 5, .y = title.y });
+    try std.testing.expect(wb.part.modal.drag != null);
+    try wb.host_service.setFocus(false);
+    try std.testing.expect(wb.part.modal.drag == null);
+    try std.testing.expect(wb.window_events.pointer_capture == null);
+    try wb.host_service.setFocus(true);
     try std.testing.expect(try terminal_workbench.handleGlobalKey(wb, &.{ .key = .escape }));
     try std.testing.expect(wb.part.modal.view == null);
     try std.testing.expectEqual(main, wb.activePane().?);
     try wb.commands.execute("workbench.action.openSettings2");
     try renderFrame(wb, &out.writer);
-    try std.testing.expect(try terminal_workbench.handleModalEditorMouse(wb, &.{ .kind = .down, .button = .left, .x = 0, .y = 0 }));
+    try dispatchWindowPointer(wb, .{ .kind = .down, .button = .left, .x = 0, .y = 0 });
     try std.testing.expect(wb.part.modal.view == null);
     try std.testing.expectEqual(main, wb.activePane().?);
     try renderFrame(wb, &out.writer);
@@ -11899,7 +11917,7 @@ test "Workbench: Settings Manage gear moves to the title bar with the horizontal
         try std.testing.expectEqual(backdrop, (try workbench.ui_window.elementFromPoint(68, 0)).?);
         const dismiss = ui.MouseEvent{ .kind = .down, .button = .left, .x = 68, .y = 0 };
         try std.testing.expect(!workbench.titlebar_part.base.parent.?.contains(backdrop));
-        try std.testing.expect(try terminal_workbench.handleModalEditorMouse(workbench, &dismiss));
+        try dispatchWindowPointer(workbench, dismiss);
         try std.testing.expect(workbench.part.modal.view == null);
     }
 }

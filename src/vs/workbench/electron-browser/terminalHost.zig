@@ -239,19 +239,6 @@ pub fn cursorCell(workbench: *Workbench) ?@import("../../editor/standalone/brows
 }
 
 // Native input and terminal-capability adapters.
-pub fn handleModalEditorMouse(self: *Workbench, event: *const ui.MouseEvent) !bool {
-    const commands = @import("../browser/parts/editor/editorCommands.zig");
-    const view = self.part.modal.view orelse return false;
-    switch (self.part.modal.handleMouse(event)) {
-        .content => return if (event.y < view.rect.y.snap() + view.chromeHeight()) handleTabMouse(self, event) else false,
-        .consume => {},
-        .close => try self.commands.execute(commands.CLOSE_MODAL_EDITOR_COMMAND_ID),
-        .maximize => try self.commands.execute(commands.TOGGLE_MODAL_EDITOR_MAXIMIZED_COMMAND_ID),
-        .move_to_main => try self.commands.execute(commands.MOVE_MODAL_EDITOR_TO_MAIN_COMMAND_ID),
-    }
-    return true;
-}
-
 pub fn handleTabMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
     if (!self.layout.isVisible(.editor)) return false;
     if (self.part.modal.view == null and !WorkbenchGrid.Rects.inColumn(self.geometry().workbenchGridLayout().editor, event.x)) return false;
