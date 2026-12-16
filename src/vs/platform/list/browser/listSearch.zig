@@ -272,8 +272,6 @@ pub const Controller = struct {
     label: dom_text.RetainedOverlayLabel = .{},
     ui_window: ?*ui.Window = null,
     cursor_provider: ?ui.Window.CursorRegistration = null,
-    title_rect_ctx: ?*anyopaque = null,
-    title_rect_fn: ?*const fn (*anyopaque) ui.Rect = null,
 
     pub fn registerListeners(self: *Controller) !void {
         self.find_input_listener = try self.host.lists.on_did_change_find_input.listenSignal(self, onFindInputChanged);
@@ -301,16 +299,12 @@ pub const Controller = struct {
     pub fn attachWindow(
         self: *Controller,
         window: ?*ui.Window,
-        title_rect_ctx: ?*anyopaque,
-        title_rect_fn: ?*const fn (*anyopaque) ui.Rect,
     ) void {
         if (self.cursor_provider) |reg| {
             self.cursor_provider = null;
             if (self.ui_window) |prev| prev.removeCursorProvider(reg);
         }
         self.ui_window = window;
-        self.title_rect_ctx = title_rect_ctx;
-        self.title_rect_fn = title_rect_fn;
         if (window) |win| {
             self.cursor_provider = win.addCursorProvider(.{
                 .context = self,
@@ -323,44 +317,32 @@ pub const Controller = struct {
     fn resolveCursor(context: *anyopaque) ui.Window.CursorResult {
         const self: *Controller = @ptrCast(@alignCast(context));
         if (!self.tree_find.active and !self.list_search.active) return .pass;
-        const get_rect = self.title_rect_fn orelse return .pass;
-        const rect = get_rect(self.title_rect_ctx orelse return .pass);
-        const caret = self.cursorCell(rect) orelse return .pass;
-        return .{ .caret = .{ .row = caret.row, .col = caret.col } };
+        // The terminal shares focus with the list. Use the laid-out query
+        // segment, including its actual prefix offset and clipping width.
+        const label = self.label.node orelse return .pass;
+        if (label.style().display == .none) return .pass;
+        const prefix = label.firstChild() orelse return .pass;
+        const input = prefix.nextSibling() orelse return .pass;
+        const rect = input.boundingRect();
+        const query = if (self.tree_find.active)
+            self.tree_find.query[0..self.tree_find.query_len]
+        else
+            self.list_search.query[0..self.list_search.query_len];
+        const width = dom_text.textCellWidth(query);
+        if (rect.h.snap() == 0 or width >= rect.w.snap()) return .pass;
+        return .{ .caret = .{ .row = rect.y.snap(), .col = rect.x.snap() + width } };
     }
 
     pub fn deinit(self: *Controller) void {
         if (self.find_input_listener) |listener| listener.dispose();
         self.find_input_listener = null;
         self.tree_find.stop();
-        self.attachWindow(null, null, null);
+        self.attachWindow(null);
         self.label.deinit();
     }
 
     pub fn hideOverlay(self: *Controller) void {
         self.label.hide();
-    }
-
-    pub const Caret = struct { row: usize, col: usize };
-
-    pub fn cursorCell(self: *const Controller, title: ui.Rect) ?Caret {
-        if (self.tree_find.active) {
-            return searchCursor(title, self.tree_find.query[0..self.tree_find.query_len], 7);
-        }
-        if (self.list_search.active) {
-            return searchCursor(title, self.list_search.query[0..self.list_search.query_len], 2);
-        }
-        return null;
-    }
-
-    fn searchCursor(title: ui.Rect, query: []const u8, start_col: usize) ?Caret {
-        if (title.floatH() == 0) return null;
-        const x = title.x.snap();
-        const y = title.y.snap();
-        const width = title.w.snap();
-        const col = x + start_col + dom_text.textCellWidth(query);
-        if (col >= x + width) return null;
-        return .{ .row = y, .col = col };
     }
 
     /// Paints the active tree-find or `/` type-navigation input over the

@@ -1801,7 +1801,7 @@ pub const TerminalWorkbench = struct {
         self.list_selection_subscription = try self.lists.on_did_change_selection.listenSignal(self, onListSelectionChanged);
         try self.terminal_controller.attachList();
         self.list_search_controller = .{ .host = listSearchHost(self) };
-        self.list_search_controller.attachWindow(self.ui_window, self, sidebarTitleRect);
+        self.list_search_controller.attachWindow(self.ui_window);
         errdefer self.list_search_controller.deinit();
         try self.list_search_controller.registerListeners();
         self.host_service = .init(self.allocator, .{ .context = self, .run = requestQuit });
@@ -5717,11 +5717,6 @@ fn scmHistoryHoverHost(workbench: *TerminalWorkbench) scm_history_view_mod.SCMHi
         .editor_column = Host.editorColumn,
         .sidebar_position = Host.sidebarPosition,
     };
-}
-
-fn sidebarTitleRect(context: *anyopaque) ui.Rect {
-    const self: *const TerminalWorkbench = @ptrCast(@alignCast(context));
-    return @import("../browser/parts/sidebar/sidebarPart.zig").layout(&self.sidebar_part, self.geometry().sidebarRect()).title;
 }
 
 fn markersContentRect(context: *anyopaque) ui.Rect {

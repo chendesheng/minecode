@@ -22752,6 +22752,10 @@ test "Workbench: list-search and empty-view host overlays render through DOM" {
     try std.testing.expect(wb.list_search_controller.label.node.?.parent == wb.layout.getContainer(.sidebar));
     const search_label = wb.list_search_controller.label.node.?;
     const search_segment = search_label.firstChild().?;
+    const query_bounds = search_segment.nextSibling().?.boundingRect();
+    const cursor = terminal_workbench.cursorCell(wb) orelse return error.MissingSearchCursor;
+    try std.testing.expectEqual(query_bounds.y.snap(), cursor.row);
+    try std.testing.expectEqual(query_bounds.x.snap() + 3, cursor.col);
     @memcpy(wb.list_search_controller.list_search.query[0..3], "abd");
     out.clearRetainingCapacity();
     try renderFrame(wb, &out.writer);
@@ -25273,6 +25277,13 @@ test "Workbench: interactive tree find input drives pattern, navigation and high
     try std.testing.expectEqualStrings("alpha", tree.find_pattern.items);
     try std.testing.expectEqual(@as(usize, 2), tree.find_match_count);
     try std.testing.expectEqual(@as(usize, 2), tree.find_match_rows.items.len);
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try renderFrame(wb, &out.writer);
+    const query = wb.list_search_controller.label.node.?.firstChild().?.nextSibling().?;
+    const caret = terminal_workbench.cursorCell(wb) orelse return error.MissingSearchCursor;
+    try std.testing.expectEqual(query.boundingRect().y.snap(), caret.row);
+    try std.testing.expectEqual(query.boundingRect().x.snap() + 5, caret.col);
     try std.testing.expectEqual(@as(usize, 2), tree.widget.view.find_matches.len);
     try std.testing.expect(tree.widget.view.find_current != null);
     try std.testing.expectEqual(@as(usize, 1), tree.currentFindMatch());
