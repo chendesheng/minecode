@@ -2890,15 +2890,11 @@ pub const TerminalWorkbench = struct {
     }
 
     fn ensureProblemsView(self: *TerminalWorkbench) !void {
-        const host: @import("../contrib/markers/browser/markersView.zig").Host = .{
-            .context = self,
-            .workspace_root = problemsWorkspaceRoot,
-            .focus_editor = problemsFocusEditor,
-            .has_sibling = problemsHasSibling,
-        };
         try self.instantiation.invokeFunction(markers_window_controller.Controller.ensureView, .{
-            &self.markers_controller,                                   &self.window_events,    &self.marker_service, &self.lists,
-            self.workspace,                                             self.configuration_api, self.storage_service, host,
+            &self.markers_controller,
+            &self.window_events,
+            &self.lists,
+            self.storage_service,
             range_highlight_mod.Host.forEditorPart(self.part, self.io),
         });
     }
@@ -4843,35 +4839,6 @@ fn quickCancelPopups(context: *anyopaque) void {
     if (self.activeTab()) |tab| {
         tab.cancelEditorPopups();
     }
-}
-
-fn problemsWorkspaceRoot(context: *anyopaque) ?[]const u8 {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    return self.workspaceFolderPath();
-}
-
-fn problemsHasSibling(context: *anyopaque, path: []const u8, name: []const u8) bool {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    const directory = std.fs.path.dirname(path) orelse return false;
-    if (std.fs.path.dirname(name) != null) {
-        const candidate = std.fs.path.join(self.allocator, &.{ directory, name }) catch return false;
-        defer self.allocator.free(candidate);
-        std.Io.Dir.cwd().access(self.io, candidate, .{}) catch return false;
-        return true;
-    }
-    var dir = std.Io.Dir.cwd().openDir(self.io, directory, .{ .iterate = true }) catch return false;
-    defer dir.close(self.io);
-    var iterator = dir.iterate();
-    while (iterator.next(self.io) catch null) |child| {
-        if (std.mem.eql(u8, child.name, name)) return true;
-    }
-    return false;
-}
-
-fn problemsFocusEditor(context: *anyopaque) void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    self.focusEditor();
-    if (self.activeTab()) |tab| tab.focusEditor();
 }
 
 fn focusWindowEditor(context: *anyopaque) void {

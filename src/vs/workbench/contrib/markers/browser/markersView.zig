@@ -71,16 +71,10 @@ const Fingerprint = struct {
     }
 };
 
-pub const Host = struct {
-    context: *anyopaque,
-    workspace_root: *const fn (context: *anyopaque) ?[]const u8,
-    focus_editor: *const fn (context: *anyopaque) void,
-    has_sibling: ?*const fn (context: *anyopaque, path: []const u8, name: []const u8) bool = null,
-};
-
 pub const MarkersView = struct {
     pub const ID = @import("../common/markers.zig").Markers.MARKERS_VIEW_ID;
-    host: ?Host = null,
+    layout_service: ?@import("../../../services/layout/browser/layoutService.zig").IWorkbenchLayoutService = null,
+    file_service: ?@import("../../../../platform/files/common/files.zig").IFileService = null,
     allocator: Allocator,
     service: ?*MarkerService = null,
     model: MarkersModel,
@@ -247,6 +241,24 @@ pub const MarkersView = struct {
         return roots;
     }
 
+    fn hasSibling(context: *anyopaque, path: []const u8, name: []const u8) bool {
+        const self: *MarkersView = @ptrCast(@alignCast(context));
+        const files = self.file_service orelse return false;
+        const directory = std.fs.path.dirname(path) orelse return false;
+        var scratch = std.heap.ArenaAllocator.init(self.allocator);
+        defer scratch.deinit();
+        const a = scratch.allocator();
+        if (std.fs.path.dirname(name) != null) {
+            const candidate = std.fs.path.join(a, &.{ directory, name }) catch return false;
+            _ = files.stat(.{ .scheme = "file", .path = .{ .raw = candidate } }) catch return false;
+            return true;
+        }
+        // Match the exact sibling name even on a case-insensitive volume.
+        const children = files.readDirectory(a, .{ .scheme = "file", .path = .{ .raw = directory } }) catch return false;
+        for (children) |child| if (std.mem.eql(u8, child.name, name)) return true;
+        return false;
+    }
+
     fn makeFilterOptions(self: *MarkersView) !filter_mod.FilterOptions {
         const files_exclude_roots = if (self.filters.get(.excluded_files)) try self.getFilesExcludeExpressions() else &.{};
         defer self.allocator.free(files_exclude_roots);
@@ -254,12 +266,10 @@ pub const MarkersView = struct {
             self.configuration_service.?.getValue("files.exclude")
         else
             null;
-        var sibling_query: ?filter_mod.SiblingQuery = null;
-        if (self.filters.get(.excluded_files)) {
-            if (self.host) |host| {
-                if (host.has_sibling) |callback| sibling_query = .{ .context = host.context, .callback = callback };
-            }
-        }
+        const sibling_query: ?filter_mod.SiblingQuery = if (self.filters.get(.excluded_files) and self.file_service != null)
+            .{ .context = self, .callback = hasSibling }
+        else
+            null;
         return filter_mod.FilterOptions.initWithFilesExcludeRoots(
             self.allocator,
             self.filter_widget.getFilterText(),
@@ -433,12 +443,6 @@ pub const MarkersView = struct {
         _ = try self.filters.on_did_change.listen(self, onFiltersChanged);
         _ = try self.filter_widget.on_did_change_filter_text.listen(self, onFilterTextChanged);
         _ = try self.filter_widget.on_did_accept_filter_text.listen(self, onAcceptFilterText);
-    }
-
-    /// Connect a mounted view after its owner has given it a stable address.
-    pub fn attach(self: *MarkersView, service: ?*MarkerService, host: Host) !void {
-        self.host = host;
-        self.setService(service);
     }
 
     pub fn attachList(self: *MarkersView, service: *list_service.ListService) !void {
@@ -896,7 +900,6 @@ pub const MarkersView = struct {
     }
 
     pub fn handleKey(self: *MarkersView, event: *const ui.KeyEvent) !bool {
-        const host = self.host orelse return false;
         switch (event.key) {
             .up => return self.move(-1),
             .down => return self.move(1),
@@ -912,7 +915,8 @@ pub const MarkersView = struct {
                 return false;
             },
             .escape => {
-                host.focus_editor(host.context);
+                const layout = self.layout_service orelse return false;
+                layout.focusPart(.editor);
                 return true;
             },
             else => return false,
@@ -1162,7 +1166,7 @@ pub const MarkersView = struct {
                     if (marker_row.resource == entry.resource) displayed_total += 1;
                 }
                 const label = std.fmt.bufPrint(&label_buf, "{s} ({d})", .{
-                    relativeLabel(entry.resource.path, if (self.host) |host| host.workspace_root(host.context) else null),
+                    relativeLabel(entry.resource.path, self.workspace),
                     displayed_total,
                 }) catch entry.resource.path;
                 try setDomRun(template.label, 1, width -| 2, label, .{ .r = 200, .g = 200, .b = 200 }, true, false, background);
@@ -1438,8 +1442,9 @@ fn severityColor(severity: u32) ui.Color {
     };
 }
 
-fn relativeLabel(path: []const u8, root: ?[]const u8) []const u8 {
-    const base = root orelse return path;
+fn relativeLabel(path: []const u8, workspace: ?*WorkspaceContextService) []const u8 {
+    const folder = (workspace orelse return path).getWorkspaceFolder(path) orelse return path;
+    const base = folder.resource;
     const trimmed = std.mem.trimEnd(u8, base, "/\\");
     if (trimmed.len == 0) return path;
     if (path.len <= trimmed.len + 1) return path;

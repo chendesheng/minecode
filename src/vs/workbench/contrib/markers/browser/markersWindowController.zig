@@ -1,16 +1,13 @@
 // Problems-view window state for the terminal workbench: the view instance,
 // persisted filter/view-mode state and quick-fix request controller now live
-// with the markers owner. The window supplies its live services and the
-// MarkersView host on first reveal.
+// with the markers owner. The view resolves services on first reveal.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ui = @import("ui");
 const markers_view = @import("markersView.zig");
 const MarkersView = markers_view.MarkersView;
-const MarkersViewHost = markers_view.Host;
 const markers_quickfix = @import("markersQuickFix.zig");
 const markers_view_state = @import("markersViewState.zig");
-const MarkerService = @import("../../../../platform/markers/common/markerService.zig").MarkerService;
 const ServicesAccessor = @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
 const ListService = @import("../../../../platform/list/browser/listService.zig").ListService;
 const contextkey = @import("../../../../platform/contextkey/common/contextkey.zig");
@@ -105,12 +102,8 @@ pub const Controller = struct {
         accessor: ServicesAccessor,
         self: *Controller,
         window: *@import("../../../../base/common/windowDispatch.zig").Queue,
-        marker_service: ?*MarkerService,
         lists: *ListService,
-        workspace: *@import("../../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService,
-        configuration_api: configuration.IConfigurationService,
         storage: *storage_mod.StorageService,
-        view_host: MarkersViewHost,
         highlight_host: codeeditor.Host,
     ) !void {
         if (self.view != null) return;
@@ -125,12 +118,16 @@ pub const Controller = struct {
             self.view.?.deinit();
             self.view = null;
         }
+        const workspace = try accessor.get(@import("../../../services/workspaces/common/workspaceContextService.zig").workspace_context_service_id);
+        const configuration_api = (try accessor.get(configuration.configuration_service_id)).*;
         try self.view.?.bindConfiguration(workspace, configuration_api);
+        self.view.?.layout_service = (try accessor.get(@import("../../../services/layout/browser/layoutService.zig").layout_service_id)).*;
+        self.view.?.file_service = (try accessor.get(@import("../../../../platform/files/common/files.zig").file_service_id)).*;
         const editors = try accessor.get(@import("../../../services/editor/common/editorService.zig").editor_service_id);
         try self.view.?.bindEditorService(editors.*);
         try self.quickfix.attach(accessor, &self.view.?);
         self.view.?.range_highlights = .init(self.allocator, highlight_host);
-        try self.view.?.attach(marker_service, view_host);
+        self.view.?.setService(try accessor.get(@import("../../../../platform/markers/common/markerService.zig").marker_service_id));
         try self.view.?.attachList(lists);
         self.state.configuration = configuration_api;
         self.state.storage = storage;

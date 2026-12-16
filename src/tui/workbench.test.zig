@@ -3509,6 +3509,15 @@ test "Workbench: Problems table mode renders rows and follows filter and tree sw
     try std.testing.expect(view.filters.get(.excluded_files));
     try std.testing.expect(keys.getContextKeyValue("problems.filter.excludedFiles").boolean);
     try std.testing.expectEqual(@as(usize, 1), view.table.?.length());
+    var sibling_rule = try std.json.parseFromSlice(std.json.Value, allocator, "{\"**/diag-table.txt\":{\"when\":\"$(basename).ts\"}}", .{});
+    defer sibling_rule.deinit();
+    try workbench.setUserConfigurationValue("files.exclude", sibling_rule.value);
+    try std.testing.expectEqual(3, view.table.?.length());
+    const sibling = try seedFile(allocator, io, &tmp, "diag-table.ts", "");
+    defer allocator.free(sibling);
+    try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_TOGGLE_EXCLUDED_FILES_ACTION_ID);
+    try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_TOGGLE_EXCLUDED_FILES_ACTION_ID);
+    try std.testing.expectEqual(1, view.table.?.length());
     // Change the setting while the existing view is filtered.
     try workbench.setUserConfigurationValue("files.exclude", null);
     try std.testing.expectEqual(@as(usize, 3), view.table.?.length());

@@ -245,10 +245,8 @@ const TestHost = struct {
         self.opened_line = (options.selection_model orelse return error.MissingSelection).startLineNumber;
         if (options.preserve_focus) self.previews += 1 else self.opens += 1;
     }
-    fn root(_: *anyopaque) ?[]const u8 {
-        return "/repo";
-    }
-    fn focus(context: *anyopaque) void {
+    fn focus(context: *anyopaque, part: @import("../../../../services/layout/browser/layoutService.zig").Parts) void {
+        if (part != .editor) return;
         const self: *TestHost = @ptrCast(@alignCast(context));
         self.focused += 1;
     }
@@ -271,11 +269,10 @@ test "problemsView: empty state and list rendering" {
     try view.init(allocator, keys.interface(), try MarkersViewModel.bindViewMode(keys.interface()), &window_events);
     defer view.deinit();
     try view.bindEditorService(host.interface());
-    try view.attach(&service, .{
-        .context = &host,
-        .workspace_root = TestHost.root,
-        .focus_editor = TestHost.focus,
-    });
+    const workspace = try @import("../../../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService.initWithFolders(allocator, "test", &.{ "/other", "/repo" });
+    defer workspace.deinit();
+    view.workspace = workspace;
+    view.setService(&service);
 
     try view.body.mount(parent);
     try view.render(ui.Rect.fromFloats(0, 0, 40, 10), true, .{});
@@ -304,6 +301,7 @@ test "problemsView: empty state and list rendering" {
     const file_row = try ui_window.grid().rowText(allocator, 2);
     defer allocator.free(file_row);
     try testing.expect(std.mem.indexOf(u8, file_row, "a.zig") != null);
+    try testing.expect(std.mem.indexOf(u8, file_row, "/repo") == null);
     const marker_row = try ui_window.grid().rowText(allocator, 3);
     defer allocator.free(marker_row);
     try testing.expect(std.mem.indexOf(u8, marker_row, "3:1") != null);
@@ -342,11 +340,7 @@ test "problemsView: selection previews, enter opens and escape focuses editor" {
     try view.init(allocator, keys.interface(), try MarkersViewModel.bindViewMode(keys.interface()), &window_events);
     defer view.deinit();
     try view.bindEditorService(host.interface());
-    try view.attach(&service, .{
-        .context = &host,
-        .workspace_root = TestHost.root,
-        .focus_editor = TestHost.focus,
-    });
+    view.setService(&service);
 
     const down = ui.KeyEvent{ .key = .down };
     try testing.expect(try view.handleKey(&down));
@@ -358,6 +352,12 @@ test "problemsView: selection previews, enter opens and escape focuses editor" {
     try testing.expectEqual(@as(usize, 1), host.opens);
     try testing.expectEqual(2, host.opened_line.?);
 
+    var layout = @import("../../../../browser/layout.zig").Layout.init(allocator);
+    defer layout.deinit();
+    var layout_api = layout.interface();
+    layout_api.context = &host;
+    layout_api.focus_part = TestHost.focus;
+    view.layout_service = layout_api;
     const escape = ui.KeyEvent{ .key = .escape };
     try testing.expect(try view.handleKey(&escape));
     try testing.expectEqual(@as(usize, 1), host.focused);
@@ -385,11 +385,7 @@ test "embedded Problems list clicks the displayed marker without a standalone he
     try view.init(allocator, keys.interface(), try MarkersViewModel.bindViewMode(keys.interface()), &window_events);
     defer view.deinit();
     try view.bindEditorService(host.interface());
-    try view.attach(&service, .{
-        .context = &host,
-        .workspace_root = TestHost.root,
-        .focus_editor = TestHost.focus,
-    });
+    view.setService(&service);
     try service.changeOne("owner", .{ .scheme = "file", .path = "/repo/a.zig" }, &.{
         .{ .severity = markers.MarkerSeverity.Error, .message = "first", .start_line_number = 1 },
         .{ .severity = markers.MarkerSeverity.Error, .message = "second", .start_line_number = 2 },
@@ -423,11 +419,7 @@ test "problemsView: DOM body structure, focused header and pointer shape" {
     try view.init(allocator, keys.interface(), try MarkersViewModel.bindViewMode(keys.interface()), &window_events);
     defer view.deinit();
     try view.bindEditorService(host.interface());
-    try view.attach(&service, .{
-        .context = &host,
-        .workspace_root = TestHost.root,
-        .focus_editor = TestHost.focus,
-    });
+    view.setService(&service);
     try service.changeOne("owner", .{ .scheme = "file", .path = "/repo/a.zig" }, &.{
         .{ .severity = markers.MarkerSeverity.Error, .message = "broken", .start_line_number = 3, .start_column = 1 },
     }, null);
@@ -477,11 +469,7 @@ test "problemsView: row host reuses templates and resolves nested DOM targets" {
     try view.init(allocator, keys.interface(), try MarkersViewModel.bindViewMode(keys.interface()), &window_events);
     defer view.deinit();
     try view.bindEditorService(host.interface());
-    try view.attach(&service, .{
-        .context = &host,
-        .workspace_root = TestHost.root,
-        .focus_editor = TestHost.focus,
-    });
+    view.setService(&service);
     try service.changeOne("owner", .{ .scheme = "file", .path = "/repo/a.zig" }, &.{
         .{ .severity = markers.MarkerSeverity.Error, .message = "first", .start_line_number = 1 },
         .{ .severity = markers.MarkerSeverity.Warning, .message = "second", .start_line_number = 2 },
@@ -574,11 +562,7 @@ test "problemsView: host detach and remount rebuilds the retained row host" {
     try view.init(allocator, keys.interface(), try MarkersViewModel.bindViewMode(keys.interface()), &window_events);
     defer view.deinit();
     try view.bindEditorService(host.interface());
-    try view.attach(&service, .{
-        .context = &host,
-        .workspace_root = TestHost.root,
-        .focus_editor = TestHost.focus,
-    });
+    view.setService(&service);
     try service.changeOne("owner", .{ .scheme = "file", .path = "/repo/a.zig" }, &.{
         .{ .severity = markers.MarkerSeverity.Error, .message = "survives", .start_line_number = 1 },
     }, null);
@@ -668,11 +652,7 @@ test "markersView: independent focus follows selection navigation" {
     try view.init(allocator, keys.interface(), try MarkersViewModel.bindViewMode(keys.interface()), &window_events);
     defer view.deinit();
     try view.bindEditorService(host.interface());
-    try view.attach(&markers_service, .{
-        .context = &host,
-        .workspace_root = TestHost.root,
-        .focus_editor = TestHost.focus,
-    });
+    view.setService(&markers_service);
     try view.attachList(&lists);
     view.setListFocused(true);
     try std.testing.expectEqual(@as(?usize, 0), view.focus_index);
