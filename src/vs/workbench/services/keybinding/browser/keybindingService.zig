@@ -4,8 +4,8 @@
 //!
 //! The workbench-global shortcuts now go through the upstream dispatch path
 //! (resolver + context + notification + command execution) instead of the
-//! `TuiKeybindings` id-dispatch host. Terminal adaptations: the flat context
-//! key service, a no-op notification service (no status bar for chord hints
+//! `TuiKeybindings` id-dispatch host. Terminal adaptations: the shared root
+//! and scoped context key services, a no-op notification service (no status bar for chord hints
 //! here), `Ctrl` as the command modifier on every host (terminals never
 //! deliver Cmd, so `CtrlCmd` rules resolve as Ctrl even on macOS), `Alt` as the
 //! only meta-like modifier, and no timers. Keys arrive as browser-shaped
@@ -21,6 +21,7 @@ const KeybindingDispatch = @import("../../../../editor/browser/services/keybindi
 const CodeEditors = @import("../../../../editor/browser/services/codeEditorService.zig").ICodeEditorService;
 const UserKeybindingsLoader = @import("userKeybindings.zig").UserKeybindingsLoader;
 const keyboard_event = @import("../../../../base/browser/keyboardEvent.zig");
+const getContext = @import("../../../../platform/contextkey/browser/contextKeyService.zig").getContext;
 const platform = @import("../../../../base/common/platform.zig");
 const key_codes = @import("../../../../base/common/keyCodes.zig");
 const key_bindings = @import("../../../../base/common/keybindings.zig");
@@ -331,7 +332,7 @@ pub const KeybindingService = struct {
         // Paste content is text input, never a key press.
         if (event.from_paste) return false;
         const keyboard = keyboard_event.StandardKeyboardEvent.init(event.asKeyboardEvent());
-        const prevented = self.service.dispatchEvent(keyboard.interface());
+        const prevented = self.service.dispatchEventInContext(keyboard.interface(), getContext(self.context, event.target));
         return prevented or self.last_command != null or self.service.inChordMode();
     }
 
@@ -352,7 +353,7 @@ pub const KeybindingService = struct {
         // instead of allocating labels and retaining them in the service arena.
         const chord = (USLayoutResolvedKeybinding.getDispatchStr(self.allocator, keyboard.toKeyCodeChord()) catch return resolver.no_matching_kb) orelse return resolver.no_matching_kb;
         defer self.allocator.free(chord);
-        return self.service.softDispatchChord(self.allocator, chord) catch resolver.no_matching_kb;
+        return self.service.softDispatchChordInContext(self.allocator, chord, getContext(self.context, event.target)) catch resolver.no_matching_kb;
     }
 
     /// Upstream `WorkbenchKeybindingService.getDefaultKeybindingsContent` for

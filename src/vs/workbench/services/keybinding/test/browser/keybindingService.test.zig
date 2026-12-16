@@ -197,3 +197,42 @@ test "keybindingService: editor action rules execute on the targeted editor" {
     defer line.deinit();
     try testing.expectEqualStrings("// ", line.items);
 }
+
+test "KeybindingService: soft and real dispatch share the original event target" {
+    const ui = @import("ui");
+    const Counter = struct {
+        calls: usize = 0,
+
+        fn execute(ctx: *anyopaque, _: []const u8) !void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.calls += 1;
+        }
+    };
+    var counter = Counter{};
+    var window = try ui.Window.init(testing.allocator, .{ .cols = 10, .rows = 2 });
+    defer window.deinit();
+    const doc = window.document();
+    const search = try doc.createElement(.div);
+    const field = try search.appendChild(try doc.createElement(.div));
+    const outside = try doc.createElement(.div);
+    const when = contextkey.Expr{ .Defined = "localKey" };
+    const service = try KeybindingService.init(testing.allocator, &.{.{
+        .id = "local",
+        .when = &when,
+        .weight = 200,
+        .bindings = .{ .primary = key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.KeyD) },
+    }}, .{ .context = &counter, .execute = Counter.execute });
+    defer service.deinit();
+    const scope = try service.context.interface().createScoped(search);
+    defer scope.deinit();
+    scope.setValue("localKey", .{ .boolean = true });
+    var key = ui.KeyEvent{ .key = .{ .char = 'd' }, .mods = .{ .alt = true }, .target = field, .current_target = outside };
+    try testing.expectEqual(.KbFound, service.softDispatch(key).kind);
+    try testing.expectEqual(0, counter.calls);
+    try testing.expect(service.dispatch(key));
+    key.target = outside;
+    key.current_target = search;
+    try testing.expectEqual(.NoMatchingKb, service.softDispatch(key).kind);
+    try testing.expect(!service.dispatch(key));
+    try testing.expectEqual(1, counter.calls);
+}

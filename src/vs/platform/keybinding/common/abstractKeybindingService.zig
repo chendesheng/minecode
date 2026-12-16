@@ -1,8 +1,8 @@
 // Port of `src/vs/platform/keybinding/common/abstractKeybindingService.ts`.
 //
 // Terminal adaptations:
-// - There is no DOM target: dispatch/soft-dispatch take no target and use the
-//   flat context-key service.
+// - The browser adapter resolves the event target to an IContext before
+//   dispatch. Calls without a target use the service context.
 // - The 300 ms single-modifier clear, 500 ms/5 s chord-leave timers and IME
 //   enable/disable are not ported (the terminal read loop owns time/IME).
 //   Chord mode and single-modifier state are cleared by the next dispatch or by
@@ -174,10 +174,14 @@ pub const AbstractKeybindingService = struct {
     }
 
     pub fn dispatchEvent(self: *AbstractKeybindingService, event: IKeyboardEvent) bool {
+        return self.dispatchEventInContext(event, self.context_key_service.getContext());
+    }
+
+    pub fn dispatchEventInContext(self: *AbstractKeybindingService, event: IKeyboardEvent, context: contextkey.IContext) bool {
         if (isKeyInComposition(event)) return false;
         const keybinding = self.resolveKeyboardEvent(event) catch return false;
         const resolved = keybinding orelse return false;
-        return self.doDispatch(resolved, false);
+        return self.doDispatch(resolved, false, context);
     }
 
     pub fn softDispatch(self: *AbstractKeybindingService, allocator: Allocator, event: IKeyboardEvent) !ResolutionResult {
@@ -191,16 +195,20 @@ pub const AbstractKeybindingService = struct {
 
     /// Resolve a decoded dispatch chord without entering chord mode or executing a command.
     pub fn softDispatchChord(self: *AbstractKeybindingService, allocator: Allocator, first: []const u8) !ResolutionResult {
+        return self.softDispatchChordInContext(allocator, first, self.context_key_service.getContext());
+    }
+
+    pub fn softDispatchChordInContext(self: *AbstractKeybindingService, allocator: Allocator, first: []const u8, context: contextkey.IContext) !ResolutionResult {
         const current = try self.currentChordKeys(allocator);
         defer allocator.free(current);
-        return self.resolver.resolve(self.context_key_service.getContext(), current, first);
+        return self.resolver.resolve(context, current, first);
     }
 
     pub fn dispatchByUserSettingsLabel(self: *AbstractKeybindingService, label: []const u8) !void {
         const bindings = try self.resolveUserBinding(label);
         defer self.allocator.free(bindings);
         if (bindings.len == 0) return;
-        _ = self.doDispatch(bindings[0], false);
+        _ = self.doDispatch(bindings[0], false, self.context_key_service.getContext());
     }
 
     pub fn singleModifierDispatch(self: *AbstractKeybindingService, event: IKeyboardEvent) bool {
@@ -222,7 +230,7 @@ pub const AbstractKeybindingService = struct {
             }
             if (self.current_single_modifier.? == modifier) {
                 self.current_single_modifier = null;
-                return self.doDispatch(resolved, true);
+                return self.doDispatch(resolved, true, self.context_key_service.getContext());
             }
             self.current_single_modifier = null;
             return false;
@@ -250,7 +258,7 @@ pub const AbstractKeybindingService = struct {
         return keybinding_mod.mightProducePrintableCharacter(event);
     }
 
-    fn doDispatch(self: *AbstractKeybindingService, user_keypress: ResolvedKeybinding, is_single_modifier_chord: bool) bool {
+    fn doDispatch(self: *AbstractKeybindingService, user_keypress: ResolvedKeybinding, is_single_modifier_chord: bool, context: contextkey.IContext) bool {
         if (user_keypress.hasMultipleChords()) return false;
 
         var user_pressed_chord: ?[]const u8 = null;
@@ -278,7 +286,7 @@ pub const AbstractKeybindingService = struct {
 
         const keypress = user_pressed_chord orelse return false;
         const label = user_keypress.getLabel();
-        const result = self.resolver.resolve(self.context_key_service.getContext(), current_chords, keypress) catch return false;
+        const result = self.resolver.resolve(context, current_chords, keypress) catch return false;
 
         switch (result.kind) {
             .NoMatchingKb => {
