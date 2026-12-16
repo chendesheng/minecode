@@ -1569,6 +1569,14 @@ query form. Height and Replace changes place newly visible fields before
 focus moves. Edits, focus, option and Replace All state update existing
 controls. Result rows still use their separate presentation path.
 
+The Problems body creates the view the first time the panel mounts it.
+The view uses the label service for workspace-relative paths, the file
+service for sibling exclusions and the editor service for preview and
+pinned opens. List selection and focus drive the range highlight.
+Quick fixes wait for a matching text model. Retiring a marker cancels
+its request and detaches any open Quick Pick. The terminal still uses a
+picker in place of the browser action menu and supports local file opens.
+
 The Problems panel mounts a one-row `FilterWidget` on demand. Its retained
 `ui.InputBox` owns editing, mouse selection, focus and caret placement.
 Layout, reveal and theme changes place it. The window deadline queue

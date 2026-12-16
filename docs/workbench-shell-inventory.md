@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `896b26566`.
+This snapshot covers the 2026-12-17 working tree based on `7b6416922`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -14,7 +14,7 @@ Paths are relative to `src/vs/workbench/`.
 | `electron-browser/desktop.main.zig` | 1061 | DesktopMain.open, launch setup, restore and reload, launch options, input delivery | Finish separating launch-only service setup from the renderer |
 | `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
 | `electron-browser/terminalHost.zig` | 243 | Readiness, decoding, resize, presentation and image reports | Keep terminal report normalization at the boundary |
-| `electron-browser/terminalWorkbench.zig` | 5465 | Concrete storage, service and context bindings, part wiring and feature adapters | Split configuration and context initialization, provider setup and remaining feature callbacks |
+| `electron-browser/terminalWorkbench.zig` | 5372 | Concrete storage, service and context bindings, part wiring and feature adapters | Split configuration and context initialization, provider setup and remaining feature callbacks |
 
 The production import graph has no `src/tui/` exceptions. The earlier
 `terminalServices.zig` adapter and `browser/workbenchHost.zig` have been
@@ -140,6 +140,8 @@ entry and the generic workbench test fixture.
 | Empty pane messages | `PaneCompositePart.layoutComposite` uses the active body on open, close, layout, theme and registration changes. Terminal attachment notifies the open panel. | Body registered after open, deregistration, lazy service attachment, retained node identity |
 | Composite badges | ViewContainerActivityAction listens to the matching container. Sidebar, panel and activity bar detach on removal and read the action at paint. | Initial binding, reorder, remove and re-add, unrelated activities, ninth horizontal badge and Problems text |
 | Problems badges | ActivityUpdater and the status contribution resolve the shared marker service at restoration. PanelPart displays the activity without querying diagnostics. | Initial and changed diagnostic counts, disposal |
+| Problems mounting and selection | The panel creates the view on first mount. MarkersView resolves its services, follows list focus and opens through IEditorService. | Direct open and remount, focus loss before paint, multi-root labels and sibling exclusions |
+| Problems quick fixes | MarkerViewModel waits for a text model and owns pending work and results. QuickFixAction signals a picker. | Delayed model, removal, replacement during a pick, command and edit |
 | Problems filters | FilterWidget owns focus, input, history, deadline and badge. MarkersView listens for file exclusions and MarkersFilters changes. MarkersViewModel publishes mode changes to the view and persisted state. | Marker replacement before expiry, disposal, reloading, title actions, table row identity and 48→110 column resize |
 | Panel key forwarding | PanelPart targets the active mounted view. The Problems filter receives mounted control layout on reveal, resize and theme changes. Its focused node owns keyboard input and the clipped caret. | Problems filter history, switching to Debug Console, Escape and panel shortcuts |
 | Status keys | The window listener resolves navigation and Escape. StatusbarPart focuses its own container after clearing the entry. | Entry navigation, hover dismissal, two Escape presses and Ctrl-Alt-S |

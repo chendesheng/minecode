@@ -1877,6 +1877,34 @@ to return to the list. Inline filter toolbar navigation, related
 information, full browser accessibility and remaining host callbacks
 are outside this checkpoint.
 
+### Mounted Problems and model lifecycle on 2026-12-17
+
+On macOS arm64 with Zig 0.17.1 the combined Debug command was
+`zig build check check-tests check-workbench ui-test test-e2e-runner test test-extension-host -Dtest-workers=4 -j2 --summary all`.
+The test counts below are for uncached steps. Both runs completed all
+218 steps. The default install completed 392/392 steps on each revision.
+
+| Revision | Passed | Skipped | Scripts validated | Fresh offline install |
+| --- | ---: | ---: | ---: | ---: |
+| `896b26566` | 5,213 | 106 | 178 | 86/86 |
+| `7b6416922` | 8,849 | 126 | 178 | 86/86 |
+
+The installed runs used `zig build test-e2e-local -Dtest-workers=4
+--prefix <fresh> -- --suite offline --artifacts-dir <artifacts>`.
+Both included Git pager. Separate checks passed for empty input,
+byte-exact passthrough, early and subsequent chunks, split UTF-8,
+cancellation during a pending read, EOF and saving either merge choice
+without changing the source files.
+
+The latter run includes opening and reopening the panel directly,
+workspace labels, real sibling exclusions, range highlights on list
+blur and refocus, delayed model availability, provider cancellation
+and accepting a stale pick after marker replacement. A focused TUI
+run missed a stale executable shutdown call. `2ee6ca9ec` corrected
+the provider teardown order before this combined run. Performance
+figures above remain specific to `6aa80dce3`. Other operating systems
+and online extension scenarios were outside this run.
+
 **Done** means all seven baseline production files are retired, the pager and
 Git patch parser remain separately testable, and the executable uses
 the same startup and event paths as integration tests. The final review must

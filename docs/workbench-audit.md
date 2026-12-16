@@ -332,9 +332,20 @@ a reference and first reads the cache after the enabled and model size
 checks in `_onModelChange`. The diff widget test uses the real cache
 registration and checks the transition with both sides mounted.
 
-Problems view ownership now sits with the markers contribution:
-`markersQuickFix.Controller` owns quick-fix requests/actions/pickers and
+The first Problems mount resolves the registered services through
+`InstantiationService.invokeFunction`. Opening the panel directly follows
+the same path. The mounted view opens markers through `IEditorService`,
+watches the list focus and selection, and owns range highlights. The list
+service reports focus changes without reapplying part focus on blur.
 `markersViewState.State` owns view mode, filter state and memento persistence.
+
+`MarkerViewModel` owns the model listener, provider request and action set.
+`QuickFixAction.run` fires the row event. A terminal pick owns its labels
+and detaches when the diagnostic is retired. Desktop shutdown still
+explicitly releases provider resources before the extension host exits.
+The full browser context menu and shared asynchronous apply path remain
+open. The terminal still rebuilds row state across resources on refresh.
+
 Sidebar view-state persistence lives in the views-layer `sidebarViewState.State`,
 the sticky-scroll definition lookup cache lives in `stickyDefinition.Cache`,
 and language-provider command execution is provided directly by
