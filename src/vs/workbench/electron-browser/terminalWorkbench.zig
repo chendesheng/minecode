@@ -1209,8 +1209,6 @@ pub const TerminalWorkbench = struct {
                     fn configure(context: *anyopaque, tab: *Tab) void {
                         const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
                         host.editor_configuration.applyToTab(tab);
-                        if (host.json_features) |json| json.attachDocument(tab.editor.document);
-                        if (host.markdown_features) |markdown| markdown.attachDocument(tab.editor.document);
                         host.attachLanguageContributionServices(tab);
                         host.instantiation.invokeFunction(@import("../workbench.common.main.zig").attachDiffEditorContributions, .{tab}) catch {};
                         tab.attachDiffActionServices(host.clipboard_api, host.context_menu_api);
@@ -3542,21 +3540,10 @@ pub const TerminalWorkbench = struct {
         try self.ensureConfiguration();
         try self.createLanguageServices();
         const marker_service = self.marker_service.?;
-        const json_features = self.json_features.?;
-        const markdown_features = self.markdown_features.?;
         if (self.markers_controller.markers_status) |status| status.attach(marker_service);
         try self.markers_controller.activity.attach(marker_service);
         if (self.markers_controller.view) |*view| view.setService(marker_service);
         if (self.outline_view) |view| try view.attachMarkerService(marker_service);
-
-        for (self.part.group_views.items) |pane| {
-            for (pane.tabs.items) |tab| {
-                if (tab.isMultiDiff()) continue;
-                json_features.attachDocument(tab.editor.document);
-                markdown_features.attachDocument(tab.editor.document);
-                self.attachLanguageContributionServices(tab);
-            }
-        }
 
         self.markdown_registration = @as(markdown_extension.Registration, undefined);
         errdefer self.markdown_registration = null;
@@ -3628,6 +3615,8 @@ pub const TerminalWorkbench = struct {
         };
         errdefer self.markdown_adapter = null;
         self.markdown_adapter.?.attach();
+        json_features.model_added = try self.text_model_resolver.observeDocuments(json_features, @TypeOf(json_features.*).attachDocument);
+        markdown_features.model_added = try self.text_model_resolver.observeDocuments(markdown_features, @TypeOf(markdown_features.*).attachDocument);
         try providers.registerServices(&self.services, .{
             .editors = self.code_editor_api,
             .outline = outline_models,

@@ -528,6 +528,7 @@ pub const JsonLanguageFeatures = struct {
     markers: ?*MarkerService,
     client: ?*json_language.Client = null,
     documents: std.array_list.Managed(*Document),
+    model_added: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     /// Payload arena for synchronous hover results, matching the former
     /// editor-local provider's retained scratch space.
     scratch: std.heap.ArenaAllocator,
@@ -552,6 +553,8 @@ pub const JsonLanguageFeatures = struct {
     }
 
     pub fn deinit(self: *JsonLanguageFeatures) void {
+        if (self.model_added) |listener| listener.dispose();
+        self.model_added = null;
         self.unregisterProviders();
         while (self.documents.items.len > 0) {
             self.detachDocumentState(self.documents.items[self.documents.items.len - 1]);

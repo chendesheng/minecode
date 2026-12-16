@@ -15825,6 +15825,31 @@ test "Diff editor commands: collapse toggle follows the workspace setting" {
     try std.testing.expectEqualStrings("{}", user);
 }
 
+test "In-process language clients track shared models without an editor" {
+    const window = try TestWindow.init(std.testing.allocator, std.testing.io, &.{}, 80, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+    const resolver = &wb.text_model_resolver;
+    const uri = try std.Uri.parse("test-language:/first.txt");
+    var first = try resolver.createResolvedModelReference(uri, "first.txt", "one", true);
+    try wb.enableLanguageFeatures();
+    const json = wb.json_features.?;
+    const markdown = wb.markdown_features.?;
+    try std.testing.expectEqual(1, json.documents.items.len);
+    try std.testing.expectEqual(1, markdown.documents.items.len);
+    var shared = try resolver.acquireModelReference(uri);
+    first.dispose();
+    var second = try resolver.createResolvedModelReference(try std.Uri.parse("test-language:/second.txt"), "second.txt", "two", true);
+    defer second.dispose();
+    try std.testing.expectEqual(2, json.documents.items.len);
+    try std.testing.expectEqual(2, markdown.documents.items.len);
+    shared.dispose();
+    _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
+    try std.testing.expectEqual(1, json.documents.items.len);
+    try std.testing.expectEqual(1, markdown.documents.items.len);
+    try std.testing.expectEqual(0, wb.tabCount());
+}
+
 test "Code editor service publishes registration changes after updating live editor lists" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

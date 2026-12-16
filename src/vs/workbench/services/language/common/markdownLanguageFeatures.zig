@@ -1298,6 +1298,7 @@ pub const MarkdownLanguageFeatures = struct {
     code_action_diagnostics: ?*const fn (*anyopaque, Allocator, ITextModel, Range) anyerror![]const markdown_language.CodeActionDiagnostic = null,
     code_action_diagnostics_context: *anyopaque = undefined,
     documents: std.array_list.Managed(*Document),
+    model_added: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     symbol_registration: ?IDisposable = null,
     folding_registration: ?IDisposable = null,
     definition_registration: ?IDisposable = null,
@@ -1341,6 +1342,8 @@ pub const MarkdownLanguageFeatures = struct {
     /// Detach all providers and open-document listeners while keeping the
     /// worker client alive until editor teardown has canceled pending requests.
     pub fn detach(self: *MarkdownLanguageFeatures) void {
+        if (self.model_added) |listener| listener.dispose();
+        self.model_added = null;
         self.unregisterProviders();
         if (self.paste_drop_bundle) |bundle| {
             bundle.destroy();
