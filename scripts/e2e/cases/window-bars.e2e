@@ -27,6 +27,12 @@ type Escape
 expect-not screen() has-cursor
 type Escape
 expect screen() has-cursor
+# The first two-letter hint is visible before the wheel dismisses it.
+type F4
+expect screen() "aa"
+scroll text="aa" down 1
+expect-not screen() "aa"
+expect screen(text="first line") has-cursor
 type "edited "
 expect screen() "edited first line"
 type Ctrl+S
