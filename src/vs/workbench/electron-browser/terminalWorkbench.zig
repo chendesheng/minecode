@@ -501,12 +501,9 @@ pub const TerminalWorkbench = struct {
 
     /// Constructs the window. The host owns the surface and the option slices
     /// through startup. Service instances supplied by the host remain borrowed.
-    pub fn init(allocator: Allocator, io: Io, view_factory: @import("../browser/parts/editor/editorPane.zig").EditorViewFactory, surface: *ui.Window, services: *ServiceCollection, storage: *storage_mod.StorageService, options: IWorkbenchOptions, state: ?PreviousState) !*TerminalWorkbench {
-        const parent = surface.document().root orelse return error.MissingWorkbenchParent;
-        const self = try allocator.create(TerminalWorkbench);
-        errdefer allocator.destroy(self);
-
-        self.* = undefined;
+    /// DesktopMain has allocated the window and constructed the portable
+    /// workbench in place. Its layout and service pointers are already stable.
+    pub fn initInPlace(self: *TerminalWorkbench, allocator: Allocator, io: Io, view_factory: @import("../browser/parts/editor/editorPane.zig").EditorViewFactory, surface: *ui.Window, services: *ServiceCollection, storage: *storage_mod.StorageService, options: IWorkbenchOptions, state: ?PreviousState) !void {
         self.themes_actions = .{};
         self.environment_api = .{ .cwd = try @import("../services/textfile/common/textFileService.zig").absolutePath(allocator, io, ".") };
         errdefer allocator.free(self.environment_api.cwd);
@@ -651,8 +648,8 @@ pub const TerminalWorkbench = struct {
         self.search_window = undefined;
         self.search_window.view = null;
         self.search_window.service = null;
-        try self.initShellModels(parent, options, previous_editor_state != null);
-        errdefer self.core.deinit();
+        try self.initShellModels(options);
+        errdefer self.core.dispose();
         errdefer self.deinitShellModels();
         errdefer self.list_search_controller.deinit();
         self.outline_service = OutlineService.init(allocator);
@@ -1427,7 +1424,6 @@ pub const TerminalWorkbench = struct {
         try self.editors.watchVisibleEditors(self.file_service_api, self.workspace);
         errdefer self.editors.disposeVisibleEditorWatches();
         try self.json_runtime.attach(self.file_service_api, &self.text_model_resolver);
-        return self;
     }
 
     /// Creating the scoped context also binds its consumers. The backing
@@ -1798,7 +1794,7 @@ pub const TerminalWorkbench = struct {
         return serializer;
     }
 
-    fn initShellModels(self: *TerminalWorkbench, parent: *ui.Node, options: IWorkbenchOptions, has_previous_state: bool) !void {
+    fn initShellModels(self: *TerminalWorkbench, options: IWorkbenchOptions) !void {
         self.lists = .init(self.allocator);
         errdefer self.lists.deinit();
         self.list_focus_subscription = try self.lists.on_did_change_focus.listenSignal(self, updatePartFocus);
@@ -1816,10 +1812,7 @@ pub const TerminalWorkbench = struct {
         errdefer self.dialog_handler.destroy();
         try self.dialog_handler.attachWindow(self.ui_window, &self.ui_window.pointer);
         self.bulk_edit_preview = null;
-        try @import("../workbench.common.main.zig").registerEditorStylesheets(parent.ownerDocument());
-        self.core = desktop_main.initPortableWorkbench(self.allocator, parent, options, has_previous_state);
-        self.layout = &self.core.layout;
-        self.instantiation = &self.core.instantiation;
+        try @import("../workbench.common.main.zig").registerEditorStylesheets(self.ui_window.document());
         self.layout.zen_host = .{
             .context = self,
             .get_configuration = readZenModeConfiguration,
@@ -1829,7 +1822,7 @@ pub const TerminalWorkbench = struct {
             .focus_part = focusLayoutPart,
             .apply_line_numbers = applyZenLineNumbers,
         };
-        errdefer self.core.deinit();
+        errdefer self.core.dispose();
         self.titlebar_part = TitlebarPart.init(self.allocator);
         self.titlebar_part.manage = &self.manage_action;
         self.titlebar_part.attachWindow(self.ui_window);

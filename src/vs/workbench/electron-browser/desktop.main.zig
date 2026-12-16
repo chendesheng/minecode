@@ -32,15 +32,6 @@ const portable_workbench = @import("../browser/workbench.zig");
 pub const PortableWorkbench = portable_workbench.Workbench;
 pub const IWorkbenchOptions = portable_workbench.IWorkbenchOptions;
 
-pub fn initPortableWorkbench(
-    allocator: Allocator,
-    parent: *@import("ui").Node,
-    options: IWorkbenchOptions,
-    has_previous_state: bool,
-) PortableWorkbench {
-    return PortableWorkbench.init(allocator, parent, options, has_previous_state);
-}
-
 pub const reload_status: u8 = 254;
 
 const EditorViewFactory = @import("../browser/parts/editor/editorPane.zig").EditorViewFactory;
@@ -69,7 +60,18 @@ pub const DesktopMain = struct {
         errdefer storage.deinit();
         _ = try self.services.set(storage_mod.storage_service_id, &storage.api);
         errdefer _ = self.services.entries.remove(storage_mod.storage_service_id.id);
-        return Workbench.init(self.services.allocator, self.io, factory, self.surface, &self.services, storage, options, previous);
+        const parent = self.surface.document().root orelse return error.MissingWorkbenchParent;
+        const allocator = self.services.allocator;
+        const window = try allocator.create(Workbench);
+        errdefer allocator.destroy(window);
+        const has_previous_state = if (previous) |state| state.data != null else false;
+        window.core = PortableWorkbench.init(allocator, parent, options, has_previous_state);
+        errdefer window.core.deinit();
+        window.layout = &window.core.layout;
+        window.instantiation = &window.core.instantiation;
+        try window.initInPlace(allocator, self.io, factory, self.surface, &self.services, storage, options, previous);
+        window.core.idle_queue = &window.window_events;
+        return window;
     }
 
     /// DesktopMain.createStorageService initializes storage before Workbench
@@ -115,7 +117,6 @@ pub const DesktopMain = struct {
         window.previous_state = null;
         window.layout.terminal_geometry = window.geometry();
         try window.registerNativeListeners();
-        window.core.idle_queue = &window.window_events;
         const instantiation = try window.core.startup(&window.services);
         window.native_window = try instantiation.createInstance(native_window.NativeWindow, native_window.NativeWindow.descriptor);
         window.syncTerminalSize();
