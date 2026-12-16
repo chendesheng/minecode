@@ -461,7 +461,7 @@ pub const PanelPart = struct {
         const self: *PanelPart = @fieldParentPtr("base", base);
         const manager = self.layout_service orelse return;
         const geom = manager.terminal_geometry orelse return;
-        self.pane.layoutEmptyMessage(base, if (geom.panelShown()) .{
+        self.pane.layoutComposite(base, if (geom.panelShown()) .{
             .content = contentRect(geom.panelRect()),
             .palette = (self.palette orelse return).*,
             .focused = self.focused,

@@ -55,6 +55,9 @@ pub const CompositeBody = struct {
     title_menu_id: ?@import("../../../platform/actions/common/actions.zig").MenuId = null,
     mount: ?*const fn (*anyopaque, *ui.Node) anyerror!void = null,
     unmount: ?*const fn (*anyopaque) void = null,
+    /// Retained controls receive geometry when shown, resized or restyled.
+    layout_controls: ?*const fn (*anyopaque, *ui.Node, ui.Rect, CompositeLayout) void = null,
+    /// The remaining terminal rows still present on the window paint hook.
     layout: ?*const fn (*anyopaque, *ui.Node, CompositeLayout) anyerror!bool = null,
     focus: ?*const fn (*anyopaque) void = null,
     toolbar_width: ?*const fn (*anyopaque, ui.Rect) usize = null,
@@ -144,7 +147,7 @@ pub const PaneCompositePart = struct {
     // detaches it on hide without disposing its view or losing its state.
     content_area: ?*ui.Node = null,
     bodies: std.StringHashMapUnmanaged(CompositeBody) = .empty,
-    empty_message: ?EmptyMessage = null,
+    placement: ?Placement = null,
     composite_containers: std.StringHashMapUnmanaged(*ui.Node) = .empty,
     last_active_id: ?[]const u8 = null,
     title_label: TitleLabel = .{},
@@ -192,7 +195,10 @@ pub const PaneCompositePart = struct {
             .height = .{ .percent = 100 },
         });
         self.content_area = content;
-        if (self.active_id) |id| try self.showComposite(id);
+        if (self.active_id) |id| {
+            try self.showComposite(id);
+            self.updateComposite();
+        }
         return content;
     }
 
@@ -227,40 +233,37 @@ pub const PaneCompositePart = struct {
         });
     }
 
-    const EmptyMessage = struct {
+    const Placement = struct {
         part: *Part,
-        content: ui.Rect,
-        foreground: ui.Color,
-        background: ui.Color,
+        options: CompositeLayout,
         label: ?*const fn ([]const u8) []const u8,
     };
 
-    /// AbstractPaneCompositePart.layoutEmptyMessage. A descriptor without
-    /// a live body also needs a message in the terminal. Preserve the
-    /// no-folder and unavailable-view labels for those composites.
-    pub fn layoutEmptyMessage(self: *PaneCompositePart, part: *Part, options: ?CompositeLayout, label: ?*const fn ([]const u8) []const u8) void {
+    /// CompositePart.layout and showComposite share the last content size.
+    /// A registered descriptor without a live terminal body keeps its label.
+    pub fn layoutComposite(self: *PaneCompositePart, part: *Part, options: ?CompositeLayout, label: ?*const fn ([]const u8) []const u8) void {
         const placement = options orelse {
-            self.empty_message = null;
+            self.placement = null;
             return part.hidePlaceholder();
         };
-        self.empty_message = .{
-            .part = part,
-            .content = placement.content,
-            .foreground = placement.color("sideBar.foreground", .{ 190, 190, 190 }),
-            .background = placement.color("sideBar.background", .{ 30, 30, 33 }),
-            .label = label,
-        };
-        self.updateEmptyMessage();
+        self.placement = .{ .part = part, .options = placement, .label = label };
+        self.updateComposite();
     }
 
-    fn updateEmptyMessage(self: *PaneCompositePart) void {
-        const message = self.empty_message orelse return;
-        if (!self.visible) return message.part.hidePlaceholder();
+    fn updateComposite(self: *PaneCompositePart) void {
+        const placement = self.placement orelse return;
+        const part = placement.part;
+        const options = placement.options;
+        if (!self.visible) return part.hidePlaceholder();
         if (self.activeBody()) |body| {
-            if (body.layout != null and (if (body.has_view) |has_view| has_view(body.context) else true)) return message.part.hidePlaceholder();
+            if (body.layout != null and (if (body.has_view) |has_view| has_view(body.context) else true)) {
+                part.hidePlaceholder();
+                if (body.layout_controls) |layout| layout(body.context, self.activeContainer() orelse return, part.bounds orelse return, options);
+                return;
+            }
         }
-        const text = if (message.label) |label| label(self.active_id orelse "") else "Nothing to show here";
-        message.part.renderPlaceholder(message.content, text, message.foreground, message.background) catch {};
+        const text = if (placement.label) |label| label(self.active_id orelse "") else "Nothing to show here";
+        part.renderPlaceholder(options.content, text, options.color("sideBar.foreground", .{ 190, 190, 190 }), options.color("sideBar.background", .{ 30, 30, 33 })) catch {};
     }
 
     pub fn activeBody(self: *const PaneCompositePart) ?CompositeBody {
@@ -305,8 +308,8 @@ pub const PaneCompositePart = struct {
     pub fn onBodyChanged(self: *PaneCompositePart, id: []const u8) void {
         const active = self.active_id orelse return;
         if (!std.mem.eql(u8, active, id)) return;
-        self.updateEmptyMessage();
-        if (self.empty_message) |placement| {
+        self.updateComposite();
+        if (self.placement) |placement| {
             if (placement.part.ui_window) |window| window.requestPresentation();
         }
     }
@@ -389,7 +392,7 @@ pub const PaneCompositePart = struct {
                     _ = try self.openPaneComposite(next, false);
                 } else {
                     self.visible = false;
-                    self.updateEmptyMessage();
+                    self.updateComposite();
                 }
             }
             try self.on_did_change.fire({});
@@ -440,7 +443,7 @@ pub const PaneCompositePart = struct {
         if (self.active_id) |current| {
             if (std.mem.eql(u8, current, id)) {
                 self.visible = true;
-                self.updateEmptyMessage();
+                self.updateComposite();
                 if (focus) self.focusActiveComposite();
                 return descriptor;
             }
@@ -454,7 +457,7 @@ pub const PaneCompositePart = struct {
         self.last_active_id = descriptor.id;
         self.visible = true;
         _ = self.bar.activate(descriptor.id);
-        self.updateEmptyMessage();
+        self.updateComposite();
         if (focus) self.focusActiveComposite();
         try self.on_did_change.fire({});
         try self.on_did_pane_composite_open.fire(.{ .id = descriptor.id, .focus = focus });
@@ -472,7 +475,7 @@ pub const PaneCompositePart = struct {
         _ = self.bar.deactivate();
         try self.setTitleActions(&.{}, &.{});
         try self.on_did_pane_composite_close.fire(current);
-        self.updateEmptyMessage();
+        self.updateComposite();
         return current;
     }
 
@@ -612,7 +615,7 @@ pub const PaneCompositePart = struct {
     pub fn setVisible(self: *PaneCompositePart, visible: bool) !void {
         if (self.visible == visible) return;
         self.visible = visible;
-        self.updateEmptyMessage();
+        self.updateComposite();
         try self.on_did_change.fire({});
     }
 

@@ -347,11 +347,11 @@ pub const SidebarPart = struct {
         const controller = self.list_search orelse return;
         const geom = (self.geometry orelse return).* orelse return;
         if (!geom.sidebarShown()) {
-            self.pane.layoutEmptyMessage(&self.base, null, null);
+            self.pane.layoutComposite(&self.base, null, null);
             return controller.detachTitle();
         }
         const options = self.compositeLayout(geom, (self.palette orelse return).*);
-        self.pane.layoutEmptyMessage(&self.base, options, placeholderTitle);
+        self.pane.layoutComposite(&self.base, options, placeholderTitle);
         controller.layoutTitle(.{
             .parent = self.base.parent orelse return,
             .bounds = self.base.bounds orelse return,

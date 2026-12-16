@@ -191,7 +191,7 @@ test "paneCompositePart: deregistering the last composite hides its retained mes
     try part.addPaneComposite(.{ .id = "empty", .name = "Empty" });
     _ = try part.openPaneComposite("empty", false);
     const placement = CompositeLayout{ .content = ui.Rect.fromFloats(0, 1, 30, 3), .focused = false, .palette = null };
-    part.layoutEmptyMessage(&panel.base, placement, null);
+    part.layoutComposite(&panel.base, placement, null);
     const message = panel.base.placeholder.node orelse return error.MissingEmptyMessage;
     try std.testing.expect(message.style().display == null);
     try part.removePaneComposite("empty");
@@ -201,4 +201,50 @@ test "paneCompositePart: deregistering the last composite hides its retained mes
     _ = try part.openPaneComposite("replacement", false);
     try std.testing.expectEqual(message, panel.base.placeholder.node.?);
     try std.testing.expect(message.style().display == null);
+}
+
+test "paneCompositePart: retained controls receive size on attach, resize and reveal without presentation" {
+    const Probe = struct {
+        widths: [3]usize = undefined,
+        count: usize = 0,
+
+        fn controls(context: *anyopaque, _: *ui.Node, _: ui.Rect, options: CompositeLayout) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.widths[self.count] = options.content.w.snap();
+            self.count += 1;
+        }
+
+        fn present(_: *anyopaque, _: *ui.Node, _: CompositeLayout) !bool {
+            return true;
+        }
+    };
+    const allocator = std.testing.allocator;
+    var window = try ui.Window.init(allocator, .{ .cols = 30, .rows = 4 });
+    defer window.deinit();
+    const doc = window.document();
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+    const PanelPart = @import("../../../browser/parts/panel/panelPart.zig").PanelPart;
+    var panel = PanelPart.init(allocator);
+    defer panel.deinit();
+    try panel.base.create(root);
+    panel.base.layout(30, 4, 0, 0);
+    const part = &panel.pane;
+    try part.addPaneComposite(.{ .id = "first", .name = "First" });
+    try part.addPaneComposite(.{ .id = "second", .name = "Second" });
+    _ = try part.openPaneComposite("first", false);
+    var options = CompositeLayout{ .content = ui.Rect.fromFloats(0, 1, 30, 3), .focused = false, .palette = null };
+    part.layoutComposite(&panel.base, options, null);
+    var probe = Probe{};
+    try part.registerBody("first", .{ .context = &probe, .layout = Probe.present, .layout_controls = Probe.controls });
+    try std.testing.expect(try part.layoutActiveComposite(options));
+    try std.testing.expectEqual(1, probe.count);
+    options.content.w = .fromUsize(20);
+    part.layoutComposite(&panel.base, options, null);
+    _ = try part.openPaneComposite("second", false);
+    options.content.w = .fromUsize(25);
+    part.layoutComposite(&panel.base, options, null);
+    try std.testing.expectEqual(2, probe.count);
+    _ = try part.openPaneComposite("first", false);
+    try std.testing.expectEqualSlices(usize, &.{ 30, 20, 25 }, probe.widths[0..probe.count]);
 }
