@@ -142,6 +142,14 @@ composite body, following `CompositePart.showComposite` and `layout`.
 The terminal adapts the browser's content dimension to cell bounds and
 reserves space for the terminal toolbar on the panel title row.
 
+`AbstractPaneCompositePart.layoutEmptyMessage` in the pin tests whether
+a composite is active. Minecode can have an active descriptor before
+its body exists. The sidebar and panel used to ask the body to render
+and treat its result as a visibility check. They now place the retained
+message on layout and color changes. Body registration, removal,
+activation and terminal attachment update it directly. The text for
+an unavailable view differs from the browser's drag target prompt.
+
 The composite bar subscribes to container activities through each
 `ViewContainerActivityAction`. Removal disposes the action's listener.
 The sidebar title gets its cell placement from `Part.layout` and listens to

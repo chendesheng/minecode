@@ -411,9 +411,13 @@ configuration and some feature consumers.
   The registered parts, views and controls own their labels. Integration
   tests cover retained list search, tree find, Problems filters and
   placeholder nodes over repeated presentation.
-- [ ] Finish updating labels, placeholders, Problems filters and Search
-  Editor queries from the same events as upstream. Placeholder updates
-  in the sidebar and panel still run at paint.
+- [ ] Finish updating labels, Problems filters and Search Editor queries
+  from the same events as upstream.
+- [x] Move sidebar and panel placeholder updates out of paint.
+  `PaneCompositePart.layoutEmptyMessage` receives placement and colors
+  on layout and theme changes. The active body updates visibility when
+  it mounts, closes or becomes unavailable. A terminal can also attach
+  its service after the panel is already open.
 - [x] Drive the retained title input from type navigation, tree find, part
   layout and theme changes. Query changes precede filtering. Match status
   follows projection and focus. The shared list focus still uses a cursor
@@ -680,6 +684,9 @@ Make each checker change in the same change as the corresponding migration.
 - [ ] Move owner-specific cases into their matching upstream test paths and
   register them in the owning layer roots. Preserve terminal integration
   scenarios and all existing behavior assertions.
+  The composite bar and pane composite lifecycle cases now run from
+  `compositeBar.test.zig` and `paneCompositePart.test.zig` in the
+  workbench root. The mounted keyboard and terminal cases remain in TUI.
 - [x] The benchmark default and help use `src/vs/workbench/browser/workbench.zig`.
 - [x] Run the before/after comparison with the same fixed baseline input.
 - [x] Update [design](design.md), [terminal UI](terminal-ui.md), the

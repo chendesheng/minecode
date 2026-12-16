@@ -2175,6 +2175,10 @@ remains separate from the service's optional delegate.
 
 ### Activity bar and side bar
 
+- Empty panes retain one message node per part. Opening a pane without
+  a mounted view can show a no-folder or unavailable-view message.
+  Registering the body or attaching the terminal service dismisses it.
+  The browser instead offers a drop target when no composite is active.
 - The sidebar title displays the active list's type-navigation query or
   tree find input. `AbstractTree` publishes the new pattern before it
   refilters. Its find view updates after projection and focus changes,
