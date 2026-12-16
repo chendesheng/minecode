@@ -1684,6 +1684,46 @@ live memory increased by 236,858 bytes. Median arrow latency increased by
 and 0.270 seconds. Settled four-second intervals used 0–0.01 CPU seconds
 and emitted no bytes. Linux, Windows and online checks remain open.
 
+### Clipboard and editor service checkpoint on 2026-12-17
+
+At `760a8e6c3` on macOS arm64 with Zig 0.17.1, the combined Debug
+release check from the query layout checkpoint completed 218/218 steps.
+There were 8,329 passes and 119 skips across overlapping suites, excluding
+cached results. The extension host reported 43 passes and two skips.
+The default build completed 392/392 steps. All 178 scripts validated and
+the fresh install passed all 86 offline cases, including Git pager.
+Independent PTYs checked empty and byte-exact redirected input, early
+display, later chunks, split UTF-8, cancellation during a pending read,
+normal EOF and both merge choices with the source files preserved.
+
+The full `bench-open` run passed all 35 tests. The default file had
+changed since the baseline. The comparison below uses the same 1,507-line
+`app.zig` fixture from `77bfe5bd2` on both sides, six interleaved Debug
+samples per revision and seed `0x42`. The installed comparison used eight
+interleaved fresh profiles per revision, matching `share` and `lib` trees,
+120×28 cells and 64 paced arrows per profile.
+
+| Metric | `77bfe5bd2` | `760a8e6c3` |
+| --- | ---: | ---: |
+| Median through first frame | 112.02 ms | 91.77 ms |
+| Median first frame alone | 29.49 ms | 28.26 ms |
+| First frame allocation calls | 2,275 | 1,460 |
+| First frame bytes requested | 3,112,319 | 2,898,108 |
+| Live bytes after first frame | 15,221,337 | 15,458,147 |
+| Live bytes after disposal | 0 | 0 |
+| Median installed launch to first source | 437.67 ms | 411.72 ms |
+| Median arrow to cursor show | 15.37 ms | 15.98 ms |
+| p95 arrow to cursor show | 19.16 ms | 18.92 ms |
+| Maximum arrow to cursor show | 37.15 ms | 23.99 ms |
+
+First-frame live memory rose by 236,810 bytes. Median arrow latency rose
+by 0.61 ms while p95 fell by 0.24 ms. Individual profile medians varied
+from 2.92 to 16.86 ms on the baseline and from 12.26 to 16.72 ms on the
+candidate. These results do not establish an input speedup. Early four-second
+CPU medians were 0.315 and 0.300 seconds. Settled four-second samples
+used 0–0.01 CPU seconds and emitted zero bytes. These measurements precede
+the keybinding service changes. Online, Linux and Windows checks remain open.
+
 **Done** means all seven baseline production files are retired, the pager and
 Git patch parser remain separately testable, and the executable uses
 the same startup and event paths as integration tests. The final review must
