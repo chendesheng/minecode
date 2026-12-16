@@ -13,7 +13,7 @@
 
 const std = @import("std");
 const ui = @import("ui");
-const terminal_workbench = @import("../workbench.zig");
+const terminal_workbench = @import("../../vs/workbench/electron-browser/terminalHost.zig");
 
 /// Renders one frame and returns the viewport rows with trailing spaces
 /// trimmed, joined by '\n'.

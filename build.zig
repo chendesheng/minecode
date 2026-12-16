@@ -1342,8 +1342,8 @@ fn setupTests(b: *std.Build, pool: TestPoolOptions, target: std.Build.ResolvedTa
     const bench_file = b.option(
         []const u8,
         "bench-file",
-        "File opened by the benchmark tests (default src/tui/app.zig)",
-    ) orelse "src/tui/app.zig";
+        "File opened by the benchmark tests (default src/vs/workbench/browser/workbench.zig)",
+    ) orelse "src/vs/workbench/browser/workbench.zig";
     const test_filter = b.option(
         []const u8,
         "test-filter",

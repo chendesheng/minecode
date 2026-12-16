@@ -25,7 +25,7 @@
 const std = @import("std");
 
 const shell = "src/vs/workbench/browser/workbench.zig";
-const native_window = "src/tui/workbenchWindow.zig";
+const native_window = "src/vs/workbench/electron-browser/terminalWorkbench.zig";
 const exceptions = @embedFile("workbench-imports.txt");
 const sub_layer_exceptions = @embedFile("workbench-sub-layer-imports.txt");
 
@@ -55,12 +55,7 @@ const test_registration_roots = [_][]const u8{
 /// Production sources reachable from `src/main.zig` that still belong to the
 /// terminal workbench shell. Remove each entry with its ownership migration;
 /// any new reachable `src/tui/` source is a regression.
-const production_tui_exceptions = [_][]const u8{
-    "src/tui/app.zig",
-    "src/tui/workbench.zig",
-    "src/tui/workbenchServices.zig",
-    "src/tui/workbenchWindow.zig",
-};
+const production_tui_exceptions = [_][]const u8{};
 
 const Folder = enum {
     base,

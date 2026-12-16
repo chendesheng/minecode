@@ -1,5 +1,5 @@
 // Default desktop workbench tab and global keybinding rules (extracted from
-// `src/tui/workbenchWindow.zig`, mirroring upstream `desktop.contribution.ts`
+// `src/vs/workbench/electron-browser/terminalWorkbench.zig`, mirroring upstream `desktop.contribution.ts`
 // and workbench part keybinding registrations).
 const key_codes = @import("../../base/common/keyCodes.zig");
 const context_key_mod = @import("../../platform/contextkey/common/contextkey.zig");

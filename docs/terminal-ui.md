@@ -1,8 +1,8 @@
 # Terminal UI architecture: a DOM-like tree rendered to terminal cells
 
-**Current Workbench architecture:** `src/vs/workbench/browser/workbench.zig` owns the portable Workbench startup, Layout, registered parts, notifications and lifecycle. `src/tui/workbenchWindow.zig` owns the native TerminalWorkbench window and remaining service/feature adapters; `src/tui/workbenchServices.zig` constructs the native service contracts; `src/tui/workbench.zig` handles terminal readiness, view updates and input routing. No production feature imports the portable Workbench or the native window. The old workbench polling methods are replaced by events and I/O readiness/deadline adapters. Outline editor subscriptions follow the view body visibility and active/visible-editor events, without render-time synchronization. ViewsService resolves registered views, active composites and body visibility through the layout and descriptor services. Sidebar title-area events drive the active toolbar. See the [Workbench port audit](workbench-audit.md) for the live architectural boundaries and remaining port omissions.
+**Current Workbench architecture:** `src/vs/workbench/browser/workbench.zig` owns the portable Workbench startup, Layout, registered parts, notifications and lifecycle. `src/vs/workbench/electron-browser/terminalWorkbench.zig` owns the native TerminalWorkbench window and remaining service/feature adapters; `src/vs/workbench/electron-browser/terminalServices.zig` constructs the native service contracts; `src/vs/workbench/electron-browser/terminalHost.zig` handles terminal readiness, view updates and input routing. No production feature imports the portable Workbench or the native window. The old workbench polling methods are replaced by events and I/O readiness/deadline adapters. Outline editor subscriptions follow the view body visibility and active/visible-editor events, without render-time synchronization. ViewsService resolves registered views, active composites and body visibility through the layout and descriptor services. Sidebar title-area events drive the active toolbar. See the [Workbench port audit](workbench-audit.md) for the live architectural boundaries and remaining port omissions.
 
-The native host in `src/tui/workbench.zig` preserves partial input sequences
+The native host in `src/vs/workbench/electron-browser/terminalHost.zig` preserves partial input sequences
 across reads and waits on terminal and worker-completion handles. It updates
 the mounted views and calls `ui.Window.render` once for the document. The UI
 library derives boxes, resolves layout and hover, paints the tree, draws native
@@ -52,7 +52,7 @@ buttons), with terminal cell bounds, link hit regions derived from line
 fragments, explicit button hit regions, and
 the status-bar bell in lieu of the browser title bar. Notification deadlines use the shared window scheduler;
 there is no notification-state poll. The terminal routes tab, sash and quick
-input hit testing and terminal pixel/capability changes in `src/tui/workbench.zig`.
+input hit testing and terminal pixel/capability changes in `src/vs/workbench/electron-browser/terminalHost.zig`.
 The editor pane accepts an explicit view factory and an IEditorView handle;
 the terminal renderer lives in `src/vs/editor/standalone/browser/terminalEditorView.zig`. No portable source
 imports src/tui.
@@ -2028,7 +2028,7 @@ The terminal view currently has no minimap surface that can display it.
 - Model fixes the port needed: `TextModel.findNextMatch` no longer runs a
   second discarded search (which leaked its capture array), and the
   word-separator cache owns its keys instead of borrowing editor slices.
-- `src/tui/app.zig` dispatches keys and mouse events to the editor, refreshes
+- `src/vs/workbench/electron-browser/desktopBootstrap.zig` dispatches keys and mouse events to the editor, refreshes
   the view and syncs the hardware cursor after each frame; a viewport change
   resizes the `ui.Window` in place and discards only the line window, while
   the retained chrome roots survive. The terminal runs in mouse mode 1003 with SGR coordinates (1006), so

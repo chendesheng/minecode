@@ -3,9 +3,9 @@
 //! of unrelated unit-test layers from `src/tests.zig`.
 
 comptime {
-    _ = @import("./vs/workbench/test/electron-browser/extensionHostRuntime.test.zig").Tests(@import("./tui/workbench.zig").TerminalWorkbench);
+    _ = @import("./vs/workbench/test/electron-browser/extensionHostRuntime.test.zig").Tests(@import("./vs/workbench/electron-browser/terminalHost.zig").TerminalWorkbench);
     _ = @import("./vs/workbench/api/browser/extensionHostAdapter.zig").Tests(
-        @import("./tui/workbench.zig").TerminalWorkbench,
+        @import("./vs/workbench/electron-browser/terminalHost.zig").TerminalWorkbench,
         @import("./vs/editor/standalone/browser/terminalEditorView.zig").View.createHandle,
     );
     _ = @import("./vs/workbench/services/extensions/test/common/extensionHostManager.test.zig");

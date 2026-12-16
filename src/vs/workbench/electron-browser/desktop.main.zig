@@ -282,3 +282,11 @@ pub fn classifyPaths(
         try files.append(allocator, path);
     }
 }
+
+const bootstrap = @import("desktopBootstrap.zig");
+pub const runWindowFromLauncher = bootstrap.runWindowFromLauncher;
+pub const runWindow = bootstrap.runWindow;
+pub const startWorkbench = bootstrap.startWorkbench;
+pub const startWorkbenchWithOptions = bootstrap.startWorkbenchWithOptions;
+pub const handleQuickInputOrInlineCompletionKey = bootstrap.handleQuickInputOrInlineCompletionKey;
+pub const dispatchExtensionKey = bootstrap.dispatchExtensionKey;

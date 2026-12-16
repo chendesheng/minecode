@@ -8,6 +8,26 @@ const MenuRegistry = @import("../platform/actions/common/actions.zig").MenuRegis
 
 pub const registerFileEditorFactory = @import("contrib/files/browser/files.contribution.zig").registerFileEditorFactory;
 
+/// Editor contribution composition used by the terminal window while its
+/// remaining editor registrations migrate here from the shell.
+pub fn registerEditorStylesheets(document: *@import("ui").Document) !void {
+    try editor_all.registerStylesheets(document);
+}
+
+pub fn registerEditorShortcutKeybindings(registry: anytype) !void {
+    for (editor_all.shortcut_commands) |action| {
+        for (action.keybindings) |rule| {
+            var keybinding = rule;
+            keybinding.id = action.id;
+            _ = try registry.registerKeybindingRule(keybinding);
+        }
+    }
+}
+
+pub fn attachDiffBreadcrumbs(accessor: @import("../platform/instantiation/common/instantiation.zig").ServicesAccessor, diff: *@import("../editor/browser/widget/diffEditor/diffEditorWidget.zig").DiffEditorWidget) !void {
+    return editor_all.attachDiffBreadcrumbs(accessor, diff);
+}
+
 pub fn createServices(allocator: std.mem.Allocator) !ServiceCollection {
     var services = ServiceCollection.init(allocator);
     errdefer services.deinit();

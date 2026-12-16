@@ -3,21 +3,21 @@
 // object. These adapters bind the native window's I/O and focus boundaries.
 const std = @import("std");
 const ui = @import("ui");
-const TerminalWorkbench = @import("workbenchWindow.zig").TerminalWorkbench;
-const terminal_service_mod = @import("../vs/workbench/contrib/terminal/browser/terminalService.zig");
+const TerminalWorkbench = @import("./terminalWorkbench.zig").TerminalWorkbench;
+const terminal_service_mod = @import("../contrib/terminal/browser/terminalService.zig");
 const TerminalService = terminal_service_mod.TerminalService;
 const TerminalInstance = terminal_service_mod.TerminalInstance;
-const terminal_actions = @import("../vs/workbench/contrib/terminal/browser/terminalActions.zig");
-const LanguageFeaturesService = @import("../vs/editor/common/services/languageFeaturesService.zig").LanguageFeaturesService;
-const ConfigurationService = @import("../vs/workbench/services/configuration/browser/configurationService.zig").ConfigurationService;
-const ContextKeyService = @import("../vs/platform/contextkey/common/contextkey.zig").ContextKeyService;
-const EditorGroups = @import("../vs/workbench/services/editor/common/editorGroupsService.zig");
-const ExtensionServices = @import("../vs/workbench/api/browser/extensionHostServices.zig").Services;
-const themes_contribution = @import("../vs/workbench/contrib/themes/browser/themes.contribution.zig");
-const ThemeService = @import("../vs/workbench/services/themes/browser/workbenchThemeService.zig").ThemeService;
-const ExtensionsViewPaneContainer = @import("../vs/workbench/contrib/extensions/browser/extensionsViewlet.zig").ExtensionsViewPaneContainer;
-const theme_colors_mod = @import("../vs/workbench/browser/themeColors.zig");
-const RuntimeHost = @import("../vs/workbench/electron-browser/extensionHostRuntime.zig").RuntimeHost;
+const terminal_actions = @import("../contrib/terminal/browser/terminalActions.zig");
+const LanguageFeaturesService = @import("../../editor/common/services/languageFeaturesService.zig").LanguageFeaturesService;
+const ConfigurationService = @import("../services/configuration/browser/configurationService.zig").ConfigurationService;
+const ContextKeyService = @import("../../platform/contextkey/common/contextkey.zig").ContextKeyService;
+const EditorGroups = @import("../services/editor/common/editorGroupsService.zig");
+const ExtensionServices = @import("../api/browser/extensionHostServices.zig").Services;
+const themes_contribution = @import("../contrib/themes/browser/themes.contribution.zig");
+const ThemeService = @import("../services/themes/browser/workbenchThemeService.zig").ThemeService;
+const ExtensionsViewPaneContainer = @import("../contrib/extensions/browser/extensionsViewlet.zig").ExtensionsViewPaneContainer;
+const theme_colors_mod = @import("../browser/themeColors.zig");
+const RuntimeHost = @import("./extensionHostRuntime.zig").RuntimeHost;
 
 /// Binds the installed-theme pickers to the native window: the theme service is
 /// created lazily after configuration startup, and "Install Additional ..."
@@ -111,7 +111,7 @@ pub fn terminalActionServices(host: *TerminalWorkbench) terminal_actions.Termina
     };
 }
 
-pub fn builtinExtensionServices(self: *TerminalWorkbench) @import("../vs/workbench/api/browser/builtinExtensionHost.zig").Services {
+pub fn builtinExtensionServices(self: *TerminalWorkbench) @import("../api/browser/builtinExtensionHost.zig").Services {
     const Host = struct {
         fn get(context: *anyopaque) *TerminalWorkbench {
             return @ptrCast(@alignCast(context));
@@ -207,7 +207,7 @@ pub fn extensionHostServices(host: *TerminalWorkbench) ExtensionServices {
         fn workspaceFolderPath(context: *anyopaque) ?[]const u8 {
             return get(context).workspaceFolderPath();
         }
-        fn ensureTerminalService(context: *anyopaque) !*@import("../vs/workbench/contrib/terminal/browser/terminalService.zig").TerminalService {
+        fn ensureTerminalService(context: *anyopaque) !*@import("../contrib/terminal/browser/terminalService.zig").TerminalService {
             return get(context).ensureTerminalService();
         }
         fn showTerminal(context: *anyopaque, id: usize, preserve_focus: bool) !void {
@@ -394,7 +394,7 @@ pub fn detachExtensionsView(workbench: *TerminalWorkbench) void {
 pub fn openExtensionEditor(context: *anyopaque, identifier: []const u8) anyerror!void {
     const workbench: *TerminalWorkbench = @ptrCast(@alignCast(context));
     const service = workbench.extensions_service orelse return;
-    try @import("../vs/workbench/contrib/extensions/browser/extensionEditor.zig").openExtension(&workbench.editor_opening, service, identifier);
+    try @import("../contrib/extensions/browser/extensionEditor.zig").openExtension(&workbench.editor_opening, service, identifier);
     if (workbench.activeTab()) |tab| tab.setThemeColors(workbench.theme_palette);
     workbench.requestFrame();
 }

@@ -38,7 +38,7 @@ const acyclic = [_][]const u8{
 
 const Edge = struct { from: []const u8, to: []const u8 };
 const allowed = [_]Edge{
-    .{ .from = "src/tui/workbenchWindow.zig", .to = workbench ++ "browser/workbench.zig" },
+    .{ .from = "src/vs/workbench/electron-browser/terminalWorkbench.zig", .to = workbench ++ "browser/workbench.zig" },
     .{ .from = workbench ++ "test/browser/workbenchTestServices.zig", .to = workbench ++ "browser/workbench.zig" },
     .{ .from = all, .to = find },
     .{ .from = panes ++ "editorStatus.zig", .to = indentation },

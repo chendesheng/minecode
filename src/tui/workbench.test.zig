@@ -9,12 +9,12 @@ fn expectLine(model: anytype, line: usize, expected: []const u8) !void {
     try std.testing.expectEqualStrings(expected, content.items);
 }
 
-const TestWindow = @import("../vs/workbench/test/browser/workbenchTestServices.zig").TestWindow(@import("workbench.zig").TerminalWorkbench, @import("../vs/editor/standalone/browser/terminalEditorView.zig").View.createWorkbenchHandle);
+const TestWindow = @import("../vs/workbench/test/browser/workbenchTestServices.zig").TestWindow(@import("../vs/workbench/electron-browser/terminalHost.zig").TerminalWorkbench, @import("../vs/editor/standalone/browser/terminalEditorView.zig").View.createWorkbenchHandle);
 const git_fixture = @import("gitTestFixture.zig");
-const terminal_workbench = @import("workbench.zig");
+const terminal_workbench = @import("../vs/workbench/electron-browser/terminalHost.zig");
 const renderFrame = terminal_workbench.renderFrame;
-const cursorCell = @import("workbench.zig").cursorCell;
-const shell = @import("workbenchWindow.zig");
+const cursorCell = @import("../vs/workbench/electron-browser/terminalHost.zig").cursorCell;
+const shell = @import("../vs/workbench/electron-browser/terminalWorkbench.zig");
 const Focus = shell.Focus;
 const GroupPane = shell.GroupPane;
 const Workbench = shell.TerminalWorkbench;
@@ -7989,7 +7989,7 @@ test "Workbench: breadcrumb row shows the workspace-relative path" {
     try std.testing.expect(control.widget.itemCount() >= 2);
 
     var needs_frame = false;
-    var host = try @import("workbench.zig").TerminalHostLoop.init(workbench, &out.writer, null, null);
+    var host = try @import("../vs/workbench/electron-browser/terminalHost.zig").TerminalHostLoop.init(workbench, &out.writer, null, null);
     defer host.deinit();
     host.scheduleFrames(&needs_frame);
     try control.model.?.refresh();
@@ -10757,7 +10757,7 @@ test "startup opens files at the laid-out pane width with one wrapping pass" {
     defer wb_window.deinit();
     try wb.prepareSidebarFromWorkspace();
     try wb.layout.initializeSidebarVisibility(null);
-    try wb.openPath("src/tui/workbenchWindow.zig");
+    try wb.openPath("src/vs/workbench/electron-browser/terminalWorkbench.zig");
     try wb.layout.restoreParts(null, &wb.part.when_restored);
     const editor = wb.activeTab().?.editor;
     const pane = wb.activePane().?;
@@ -12550,7 +12550,7 @@ test "terminal host flushes final output and fires one exit before removing pane
     defer workbench_window.deinit();
     var output: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer output.deinit();
-    var host = try @import("workbench.zig").TerminalHostLoop.init(workbench, &output.writer, null, null);
+    var host = try @import("../vs/workbench/electron-browser/terminalHost.zig").TerminalHostLoop.init(workbench, &output.writer, null, null);
     defer host.deinit();
     const script = "read line; printf '\\033]2;last-output\\007'; exit ";
     const editor = workbench.launchTerminalProcess("editor", "/bin/sh", &.{ "-c", script ++ "17" }, null) catch |err| switch (err) {
@@ -14828,7 +14828,7 @@ test "workbench releases the service collection once if registration fails" {
 test "disposing a constructed workbench before startup leaves the window empty" {
     const allocator = std.testing.allocator;
     var surface: ui.Window = undefined;
-    try @import("workbench.zig").initUiWindow(&surface, allocator, 48, 16);
+    try @import("../vs/workbench/electron-browser/terminalHost.zig").initUiWindow(&surface, allocator, 48, 16);
     defer surface.deinit();
     var services = try @import("../vs/workbench/workbench.common.main.zig").createServices(allocator);
     defer services.deinit();
@@ -14840,7 +14840,7 @@ test "disposing a constructed workbench before startup leaves the window empty" 
 
 test "workbench mounts and disposes only its subtree in the terminal window" {
     var surface: ui.Window = undefined;
-    try @import("workbench.zig").initUiWindow(&surface, std.testing.allocator, 48, 16);
+    try @import("../vs/workbench/electron-browser/terminalHost.zig").initUiWindow(&surface, std.testing.allocator, 48, 16);
     defer surface.deinit();
     const doc = surface.document();
     const parent = doc.root.?;
@@ -14875,7 +14875,7 @@ test "workbench mounts and disposes only its subtree in the terminal window" {
 test "workbench starts contribution and editor factory registries before context keys and parts" {
     const allocator = std.testing.allocator;
     var surface: ui.Window = undefined;
-    try @import("workbench.zig").initUiWindow(&surface, allocator, 48, 16);
+    try @import("../vs/workbench/electron-browser/terminalHost.zig").initUiWindow(&surface, allocator, 48, 16);
     defer surface.deinit();
     var services = try @import("../vs/workbench/workbench.common.main.zig").createServices(allocator);
     defer services.deinit();
@@ -20334,7 +20334,7 @@ test "Workbench: git scm integration fixture discovers repository without blocki
     var surface: ui.Window = undefined;
     try terminal_workbench.initUiWindow(&surface, allocator, 100, 30);
     defer surface.deinit();
-    const workbench = try @import("app.zig").startWorkbenchWithOptions(allocator, io, &surface, &.{}, null, .{
+    const workbench = try @import("../vs/workbench/electron-browser/desktop.main.zig").startWorkbenchWithOptions(allocator, io, &surface, &.{}, null, .{
         .initial_workspace_folders = &.{root},
     });
     defer workbench.deinit();
@@ -20671,7 +20671,7 @@ test "Workbench: status bar renders Nerd Font codicons and updates on iconMode c
     try std.testing.expect(std.mem.indexOf(u8, plain_row, "\u{2716} 0 \u{26a0} 0") != null);
 }
 
-fn findPanelTitleRow(allocator: std.mem.Allocator, workbench: *@import("workbenchWindow.zig").TerminalWorkbench) ![]u8 {
+fn findPanelTitleRow(allocator: std.mem.Allocator, workbench: *@import("../vs/workbench/electron-browser/terminalWorkbench.zig").TerminalWorkbench) ![]u8 {
     const title = workbench.geometry().panelRect();
     return workbench.ui_window.grid().rowText(allocator, ui.cell.snap(title.y));
 }

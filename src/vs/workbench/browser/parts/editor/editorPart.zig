@@ -5,7 +5,7 @@
 // controls. This port keeps the group registry, the oriented split tree from
 // `src/vs/base/browser/ui/grid/grid.zig`, branch demotion when a group
 // collapses, and the sash hit-test/resize math. Group rendering and tab
-// interaction are adapted by the terminal host in `src/tui/workbench.zig`.
+// interaction are adapted by the terminal host in `src/vs/workbench/electron-browser/terminalHost.zig`.
 //
 // `GroupView` is a comptime parameter with this contract:
 //

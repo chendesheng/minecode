@@ -1,34 +1,34 @@
 //! Terminal host for the workbench. Owns tty input bytes between reads,
 //! dispatches file-descriptor readiness and updates the window document.
 //! The UI library paints the document and presents the terminal output.
-const SearchEditorInput = @import("../vs/workbench/contrib/searchEditor/browser/searchEditorInput.zig").SearchEditorInput;
+const SearchEditorInput = @import("../contrib/searchEditor/browser/searchEditorInput.zig").SearchEditorInput;
 const std = @import("std");
-const terminal_markdown_preview = @import("../extensions/markdown-language-features/src/preview/previewTerminal.zig");
+const terminal_markdown_preview = @import("../../../extensions/markdown-language-features/src/preview/previewTerminal.zig");
 const builtin = @import("builtin");
 const ui = @import("ui");
 const tui = ui.tty;
-const terminal_input = @import("../vs/workbench/contrib/terminal/browser/terminalInput.zig");
-const time_compat = @import("../vs/base/common/timeCompat.zig");
-const shell = @import("workbenchWindow.zig");
+const terminal_input = @import("../contrib/terminal/browser/terminalInput.zig");
+const time_compat = @import("../../base/common/timeCompat.zig");
+const shell = @import("./terminalWorkbench.zig");
 pub const TerminalWorkbench = shell.TerminalWorkbench;
 pub const Workbench = TerminalWorkbench;
 const GroupPane = shell.GroupPane;
-const Tab = @import("../vs/workbench/browser/parts/editor/editorPane.zig").Tab;
-const terminal_service_mod = @import("../vs/workbench/contrib/terminal/browser/terminalService.zig");
-const terminal_panel = @import("../vs/workbench/contrib/terminal/browser/terminalTabbedView.zig");
-const layout_service_mod = @import("../vs/workbench/services/layout/browser/layoutService.zig");
-const WorkbenchGrid = @import("../vs/workbench/browser/layout.zig").WorkbenchGrid;
-const activity_bar_mod = @import("../vs/workbench/browser/parts/activitybar/activitybarPart.zig");
-const sidebar_part_mod = @import("../vs/workbench/browser/parts/sidebar/sidebarPart.zig");
-const panel_part_mod = @import("../vs/workbench/browser/parts/panel/panelPart.zig");
-const pane_composite_mod = @import("../vs/workbench/browser/parts/paneCompositePart.zig");
-const tab_bar = @import("../vs/workbench/browser/parts/editor/multiEditorTabsControl.zig");
-const editor_drop_target_mod = @import("../vs/workbench/browser/parts/editor/editorDropTarget.zig");
-const search_view_mod = @import("../vs/workbench/contrib/search/browser/searchViewTerminal.zig");
-const PROBLEMS_CONTAINER_ID = @import("../vs/workbench/contrib/markers/common/markers.zig").Markers.MARKERS_CONTAINER_ID;
-const BulkEditPane = @import("../vs/workbench/contrib/bulkEdit/browser/preview/bulkEditPane.zig").BulkEditPane;
+const Tab = @import("../browser/parts/editor/editorPane.zig").Tab;
+const terminal_service_mod = @import("../contrib/terminal/browser/terminalService.zig");
+const terminal_panel = @import("../contrib/terminal/browser/terminalTabbedView.zig");
+const layout_service_mod = @import("../services/layout/browser/layoutService.zig");
+const WorkbenchGrid = @import("../browser/layout.zig").WorkbenchGrid;
+const activity_bar_mod = @import("../browser/parts/activitybar/activitybarPart.zig");
+const sidebar_part_mod = @import("../browser/parts/sidebar/sidebarPart.zig");
+const panel_part_mod = @import("../browser/parts/panel/panelPart.zig");
+const pane_composite_mod = @import("../browser/parts/paneCompositePart.zig");
+const tab_bar = @import("../browser/parts/editor/multiEditorTabsControl.zig");
+const editor_drop_target_mod = @import("../browser/parts/editor/editorDropTarget.zig");
+const search_view_mod = @import("../contrib/search/browser/searchViewTerminal.zig");
+const PROBLEMS_CONTAINER_ID = @import("../contrib/markers/common/markers.zig").Markers.MARKERS_CONTAINER_ID;
+const BulkEditPane = @import("../contrib/bulkEdit/browser/preview/bulkEditPane.zig").BulkEditPane;
 const TERMINAL_CONTAINER_ID = "terminal";
-const DEBUG_PANEL_ID = @import("../vs/workbench/contrib/debug/browser/debug.contribution.zig").DEBUG_PANEL_ID;
+const DEBUG_PANEL_ID = @import("../contrib/debug/browser/debug.contribution.zig").DEBUG_PANEL_ID;
 
 /// Creates the terminal document and its window element at a stable address.
 pub fn initUiWindow(surface: *ui.Window, allocator: std.mem.Allocator, cols: usize, rows: usize) !void {
@@ -268,8 +268,8 @@ pub const TerminalHostLoop = struct {
     }
 };
 
-const ViewPaneContainer = @import("../vs/workbench/browser/parts/views/viewPaneContainer.zig").ViewPaneContainer;
-const sash_css = @import("../vs/base/browser/ui/sash/sash_css.zig");
+const ViewPaneContainer = @import("../browser/parts/views/viewPaneContainer.zig").ViewPaneContainer;
+const sash_css = @import("../../base/browser/ui/sash/sash_css.zig");
 /// Update the mounted parts. The window paints one document in DOM stacking order.
 pub fn renderFrame(workbench: *Workbench, writer: *std.Io.Writer) !void {
     const ui_window = try synchronizeEditorDom(workbench);
@@ -310,7 +310,7 @@ pub fn renderFrame(workbench: *Workbench, writer: *std.Io.Writer) !void {
     });
 }
 
-pub fn cursorCell(workbench: *Workbench) ?@import("../vs/editor/standalone/browser/terminalEditorView.zig").Cell {
+pub fn cursorCell(workbench: *Workbench) ?@import("../../editor/standalone/browser/terminalEditorView.zig").Cell {
     if (workbench.tree_find.active) return treeFindCursor(workbench);
     if (workbench.list_search.active) return listSearchCursor(workbench);
     if (workbench.problems_view) |*view| if (view.filter_editing) return markersFilterCursor(workbench);
@@ -327,7 +327,7 @@ pub fn cursorCell(workbench: *Workbench) ?@import("../vs/editor/standalone/brows
         const instance = service.active() orelse return null;
         if (workbench.terminal_tabbed_view.tab_list.focused) return null;
         const content = workbench.terminal_tabbed_view.layoutForService(workbench.geometry().panelRect(), service).terminal;
-        const cursor = @import("../vs/workbench/contrib/terminal/browser/terminalRenderer.zig").cursorCell(&instance.emulator, service.group.paneRect(content, service.group.active)) orelse return null;
+        const cursor = @import("../contrib/terminal/browser/terminalRenderer.zig").cursorCell(&instance.emulator, service.group.paneRect(content, service.group.active)) orelse return null;
         return .{ .row = cursor.row, .col = cursor.col };
     }
     if (workbench.focus != .editor or !workbench.layout.isVisible(.editor)) return null;
@@ -347,7 +347,7 @@ fn searchCursor(
     workbench: *Workbench,
     query: []const u8,
     start_col: usize,
-) ?@import("../vs/editor/standalone/browser/terminalEditorView.zig").Cell {
+) ?@import("../../editor/standalone/browser/terminalEditorView.zig").Cell {
     const title = sidebar_part_mod.layout(&workbench.sidebar_part, workbench.geometry().sidebarRect()).title;
     if (title.floatH() == 0) return null;
     const x = title.x.snap();
@@ -365,19 +365,19 @@ fn searchCursor(
 }
 
 /// Caret cell for the `/` title-row input.
-fn listSearchCursor(workbench: *Workbench) ?@import("../vs/editor/standalone/browser/terminalEditorView.zig").Cell {
+fn listSearchCursor(workbench: *Workbench) ?@import("../../editor/standalone/browser/terminalEditorView.zig").Cell {
     const query = workbench.list_search.query[0..workbench.list_search.query_len];
     return searchCursor(workbench, query, 2);
 }
 
 /// Caret cell for the `Find: ` tree find input.
-fn treeFindCursor(workbench: *Workbench) ?@import("../vs/editor/standalone/browser/terminalEditorView.zig").Cell {
+fn treeFindCursor(workbench: *Workbench) ?@import("../../editor/standalone/browser/terminalEditorView.zig").Cell {
     const query = workbench.tree_find.query[0..workbench.tree_find.query_len];
     return searchCursor(workbench, query, 7);
 }
 
 /// Caret cell for the Problems filter overlay at the top of panel content.
-fn markersFilterCursor(workbench: *Workbench) ?@import("../vs/editor/standalone/browser/terminalEditorView.zig").Cell {
+fn markersFilterCursor(workbench: *Workbench) ?@import("../../editor/standalone/browser/terminalEditorView.zig").Cell {
     const view = if (workbench.problems_view) |*value| value else return null;
     const content = panel_part_mod.contentRect(workbench.geometry().panelRect());
     const width = content.w.snap();
@@ -663,7 +663,7 @@ fn renderPanel(self: *Workbench) !void {
         } else {
             try renderPlaceholder(self, .panel, content);
         }
-    } else if (std.mem.eql(u8, active_id, @import("../vs/workbench/services/output/common/output.zig").OUTPUT_VIEW_ID)) {
+    } else if (std.mem.eql(u8, active_id, @import("../services/output/common/output.zig").OUTPUT_VIEW_ID)) {
         if (self.output_view) |*view| {
             try view.mount(panel_container);
             view.render(content, self.focus == .output, self.theme_palette);
@@ -957,7 +957,7 @@ pub fn handleSashMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
 }
 
 pub fn handleModalEditorMouse(self: *Workbench, event: *const ui.MouseEvent) !bool {
-    const commands = @import("../vs/workbench/browser/parts/editor/editorCommands.zig");
+    const commands = @import("../browser/parts/editor/editorCommands.zig");
     const view = self.part.modal.view orelse return false;
     switch (self.part.modal.handleMouse(event)) {
         .content => return if (event.y < view.rect.y.snap() + view.chromeHeight()) handleTabMouse(self, event) else false,
@@ -1144,7 +1144,7 @@ pub fn handleTerminalMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
     }
     const pane = self.part.viewAt(event.x, event.y) orelse return false;
     const tab = pane.activeTab() orelse return false;
-    const instance = @import("../vs/workbench/contrib/terminal/browser/terminalEditorInput.zig").TerminalEditorInput.instanceOf(tab.input) orelse return false;
+    const instance = @import("../contrib/terminal/browser/terminalEditorInput.zig").TerminalEditorInput.instanceOf(tab.input) orelse return false;
     const chrome: f64 = @floatFromInt(pane.chromeHeight());
     const rect: ui.Rect = ui.Rect.fromFloats(pane.rect.floatX(), pane.rect.floatY() + chrome, pane.rect.floatW(), @max(0, pane.rect.floatH() - chrome));
     if (!terminal_panel.contains(rect, event.x, event.y)) return false;
@@ -1202,7 +1202,7 @@ fn routeTerminalMouse(self: *Workbench, instance: *terminal_service_mod.Terminal
 pub fn handleQuitKeybinding(self: *Workbench, event: *const ui.KeyEvent) !bool {
     const service = try self.ensureGlobalService();
     const command = service.softDispatch(event.*).commandId orelse return false;
-    if (!std.mem.eql(u8, command, @import("../vs/workbench/electron-browser/desktop.contribution.zig").quit_id)) return false;
+    if (!std.mem.eql(u8, command, @import("./desktop.contribution.zig").quit_id)) return false;
     return service.dispatchWindow(event.*);
 }
 
@@ -1500,7 +1500,7 @@ pub fn editorMouseEvent(self: *Workbench, event: ui.MouseEvent) ?struct { tab: *
 fn editorGroupAtNode(self: *Workbench, target: *ui.Node) ?*GroupPane {
     var current: ?*ui.Node = target;
     while (current) |node| : (current = node.parent) {
-        if (!node.hasClass(@import("../vs/workbench/browser/workbenchCss.zig").editor_group.Class.editor_group_container)) continue;
+        if (!node.hasClass(@import("../browser/workbenchCss.zig").editor_group.Class.editor_group_container)) continue;
         for (self.part.group_views.items) |pane| {
             if (pane.dom.?.group == node) return pane;
         }
@@ -1556,7 +1556,7 @@ fn synchronizeEditorDom(self: *Workbench) !*ui.Window {
     const surface = self.ui_window;
     try surface.resize(self.cols, self.rows);
     surface.border_capabilities = self.part.cell_border_capabilities;
-    const watermark = @import("../vs/workbench/browser/parts/editor/editorGroupWatermark.zig");
+    const watermark = @import("../browser/parts/editor/editorGroupWatermark.zig");
     const colors = watermark.Colors.fromTheme(self.theme_palette);
     const show_tips = self.part.count() == 1 and (if (self.configuration) |config| config.getBool(watermark.settings_key, true) else true);
     try self.part.layoutEditorArea(show_tips, colors, self.watermarkShortcuts());

@@ -30,6 +30,19 @@ Still open: the portable DesktopMain.open/feature-owner migrations that let
 the four `src/tui/` shell files be deleted, plus the remaining input-routing
 and centralized frame-preparation phases.
 
+**Progress (continued)** — The four baseline `src/tui/` production files are
+gone from the production import graph: the terminal window/native adapter now
+lives in `src/vs/workbench/electron-browser/terminalWorkbench.zig`, the terminal
+readiness/render/input adapter in `.../terminalHost.zig`, the concrete service
+bindings in `.../terminalServices.zig`, and `DesktopMain.open`'s current
+renderer bootstrap in `.../desktopBootstrap.zig` (callable through the
+`desktop.main.zig` facade). `src/main.zig` now passes the electron-main owner a
+launcher supplied by the desktop workbench layer, and
+`scripts/check-workbench.zig` has an empty `production_tui_exceptions` list.
+Tests and benchmarks were migrated to the new owners. This is a staging
+ownership move: the adapters still contain the feature state and central
+routing that the phases below must split into their VS Code owners.
+
 The source inventory uses Minecode `77bfe5bd2` and the pinned
 [VS Code 1.147.0](https://github.com/microsoft/vscode/tree/e31c2e52f563620846caab877103f630ea361b9c).
 Recheck callers on the implementation branch before each extraction.
@@ -418,11 +431,13 @@ Move `app.main` and `runWindow` responsibilities by lifetime.
 PTY-host dispatch, `--editor` invocation identity and the reload loop moved
 from `src/tui/app.zig` into `src/vs/code/electron-main/app.zig`. The executable
 installs the `std.log` hook from `src/vs/platform/log/common/processLog.zig`.
-It calls the `src/vs/code/electron-main/main.zig` entry with the terminal
-window launcher supplied explicitly by `src/tui/app.zig`, so the electron-main
-app has no `src/tui/` import; wiring that callback from the executable entry
-still reaches the four temporary terminal-shell sources. `runWindow`, renderer
-bootstrap and window lifetime extraction remain open.
+It calls the `src/vs/code/electron-main/main.zig` entry with the launcher
+supplied by `src/vs/workbench/electron-browser/desktop.main.zig`; no
+production code reaches `src/tui/` any more. The old `runWindow`/renderer
+bootstrap is staged in `src/vs/workbench/electron-browser/desktopBootstrap.zig`
+and still owns terminal startup, extension-host launch and the input loop; its
+lifetime extraction into `DesktopMain.open` and service-owned phases remains
+open.
 
 Migrate test constructors and build references before deleting their targets.
 Remove `workbench.zig` after its last runtime, render and input consumer.
@@ -507,6 +522,8 @@ Make each checker change in the same change as the corresponding migration.
   from the portable Workbench, and an inline-test-only import that stays
   allowed. The four remaining production shell sources are listed temporarily
   in `production_tui_exceptions` until their ownership migration removes them.
+  The terminal adapters were subsequently moved into the electron-browser
+  workbench owner, leaving `production_tui_exceptions` empty.
 - [ ] Migrate `workbenchTestServices.TestWindow`, TUI integration tests,
   extension-host suites, Git fixtures, golden frames and benchmarks to the
   production bootstrap with injectable test services. Resolve services at

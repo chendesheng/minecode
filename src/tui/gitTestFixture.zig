@@ -1,5 +1,5 @@
 // Exercise production Git activation. Only explicit virtual URI tests use a custom discovery hook.
-const TerminalWorkbench = @import("workbenchWindow.zig").TerminalWorkbench;
+const TerminalWorkbench = @import("../vs/workbench/electron-browser/terminalWorkbench.zig").TerminalWorkbench;
 const repository_mod = @import("../extensions/git/src/repository.zig");
 
 comptime {

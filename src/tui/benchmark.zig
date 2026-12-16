@@ -8,14 +8,14 @@
 //!     zig build bench-open
 //!     zig build bench-open -Dbench-file=<path>
 //!
-//! The default file is `src/tui/app.zig`. Timings use the monotonic clock and
+//! The default file is `src/vs/workbench/browser/workbench.zig`. Timings use the monotonic clock and
 //! the page allocator so the numbers reflect the app more closely than the
 //! testing allocator does. They are diagnostics, not assertions: only the
 //! structural checks (viewport tokenization, unattached model) assert.
 
 const editor_all = @import("../vs/editor/editor.all.zig");
 const git_fixture = @import("gitTestFixture.zig");
-const terminal_workbench = @import("workbench.zig");
+const terminal_workbench = @import("../vs/workbench/electron-browser/terminalHost.zig");
 const renderFrame = terminal_workbench.renderFrame;
 const std = @import("std");
 const support_sort = @import("../support/sort.zig");
@@ -149,7 +149,7 @@ test "benchmark: allocation profile" {
         var surface: ui.Window = undefined;
         try terminal_workbench.initUiWindow(&surface, allocator, 140, 44);
         defer surface.deinit();
-        const workbench = try @import("app.zig").startWorkbench(allocator, io, &surface, &.{path}, null);
+        const workbench = try @import("../vs/workbench/electron-browser/desktop.main.zig").startWorkbench(allocator, io, &surface, &.{path}, null);
         defer workbench.deinit();
         const tab = workbench.activeTab() orelse return error.TestUnexpectedResult;
         var out: std.Io.Writer.Allocating = .init(allocator);
@@ -552,7 +552,7 @@ test "benchmark: workbench scroll frame" {
     var surface: @import("ui").Window = undefined;
     try terminal_workbench.initUiWindow(&surface, allocator, 140, 44);
     defer surface.deinit();
-    const workbench = try @import("app.zig").startWorkbench(allocator, io, &surface, &.{path}, null);
+    const workbench = try @import("../vs/workbench/electron-browser/desktop.main.zig").startWorkbench(allocator, io, &surface, &.{path}, null);
     defer workbench.deinit();
     const tab = workbench.activeTab() orelse return error.SkipZigTest;
 
@@ -611,7 +611,7 @@ test "benchmark: explorer sidebar scroll" {
     var surface: @import("ui").Window = undefined;
     try terminal_workbench.initUiWindow(&surface, allocator, 140, 44);
     defer surface.deinit();
-    const workbench = try @import("app.zig").startWorkbench(allocator, io, &surface, &.{}, null);
+    const workbench = try @import("../vs/workbench/electron-browser/desktop.main.zig").startWorkbench(allocator, io, &surface, &.{}, null);
     defer workbench.deinit();
     try workbench.initSidebar(".");
     const sidebar = workbench.sidebar orelse return error.SkipZigTest;
@@ -1438,7 +1438,7 @@ test "benchmark: startup" {
         defer surface.deinit();
 
         const t_wb = counter.snapshot();
-        const workbench = try @import("app.zig").startWorkbenchWithOptions(allocator, io, &surface, &.{}, null, .{
+        const workbench = try @import("../vs/workbench/electron-browser/desktop.main.zig").startWorkbenchWithOptions(allocator, io, &surface, &.{}, null, .{
             .initial_workspace_folders = &.{workspace_root},
             .initial_declarative = if (declarative) |*d| d else null,
         });

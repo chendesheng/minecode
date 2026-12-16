@@ -1,6 +1,6 @@
 const std = @import("std");
 const ui = @import("ui");
-const tui_app = @import("./tui/app.zig");
+const desktop_main = @import("./vs/workbench/electron-browser/desktop.main.zig");
 const electron_main = @import("./vs/code/electron-main/main.zig");
 const tty = ui.tty;
 
@@ -23,5 +23,8 @@ pub const debug = struct {
 pub const std_options: std.Options = .{ .logFn = @import("./vs/platform/log/common/processLog.zig").logStd };
 
 pub fn main(init: std.process.Init) !u8 {
-    return electron_main.main(init, tui_app.launcher);
+    return electron_main.main(init, .{
+        .context = null,
+        .run_window = desktop_main.runWindowFromLauncher,
+    });
 }

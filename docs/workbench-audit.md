@@ -39,10 +39,10 @@ commit. Preserve discovery through `src/tests.zig` when moving cases.
 | M2 feature seams | Menus, themes/icons, extension adapters, sidebar descriptors, outline, Markdown, quick input and terminal contributions own their behavior. Native window callbacks furnish services and host I/O/focus. |
 | M3 layout | `Layout` is 1,316 lines with registered parts, visibility, position/alignment, snap/Alt sash behavior, persistence, zen/centered mode, maximization and events. Browser-only geometry omissions are documented. |
 | M4 older features and actions | The legacy command table/wrappers are replaced by Action2, MenuRegistry and owner services, with a command-palette fixture preserving the prior metadata. The shared registration lives in `workbench.common.main.zig`. |
-| M5 composition | `browser/workbench.zig` is 297 lines: startup, both registries, context keys, listeners, parts, notifications, layout, restoration and lifecycle. The terminal host is `src/tui/workbench.zig` (2,415 lines), with native composition in `workbenchWindow.zig` (4,322) and factory bindings in `workbenchServices.zig` (225). |
+| M5 composition | `browser/workbench.zig` is 297 lines: startup, both registries, context keys, listeners, parts, notifications, layout, restoration and lifecycle. The terminal host is `src/vs/workbench/electron-browser/terminalHost.zig`, with native composition in `.../terminalWorkbench.zig` and factory bindings in `.../terminalServices.zig` (the original shell counts are historical). |
 | M6 event flow and boundary | No state-scanning poll/tick methods in Workbench or TerminalWorkbench; the host dispatches readiness/completion events and deadlines. Direct contribution imports and inline tests in the portable Workbench are rejected. Both line-count caps are now retired. |
 
-Only `src/tui/workbenchWindow.zig` and the generic owner test fixture import
+Only `src/vs/workbench/electron-browser/terminalWorkbench.zig` and the generic owner test fixture import
 `browser/workbench.zig`. The portable-to-native import allowlist has no entries.
 The detailed notes below distinguish the deliberately adapted browser boundaries
 from portable feature behavior that still needs an upstream-faithful port.
@@ -172,7 +172,7 @@ The legacy CommandInfo table is deleted. Action2 registrations and extension com
 
 PanelPart now renders the upstream PanelTitle navigation actions through a live MenuService menu. Maximize/Restore visibility and tooltip follow the panel context events; the title toolbar reserves cells separately from the terminal contribution actions, and its hit regions are excluded from the layout sash.
 
-The terminal, built-in extension and Node extension-host service factories now live in `src/tui/workbenchServices.zig`. The portable service contracts no longer construct a generic adapter from the native window type. Native application startup supplies the explicit contracts; the generic owner test harness gets the same contract from its window.
+The terminal, built-in extension and Node extension-host service factories now live in `src/vs/workbench/electron-browser/terminalServices.zig`. The portable service contracts no longer construct a generic adapter from the native window type. Native application startup supplies the explicit contracts; the generic owner test harness gets the same contract from its window.
 
 OutlinePane now subscribes to active/visible-editor, outline-creator and marker events while its body is visible. ViewContainerModel descriptor/collapse events and SidebarPart composite visibility drive ViewPaneContainer body visibility; the native render and input paths no longer synchronize the outline by reading editor state.
 

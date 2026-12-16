@@ -341,7 +341,7 @@ keeps its immutable text while edits invalidate the tree’s reference.
   stage breakdown, one-line/page/wheel scroll frames, a full-workbench scroll
   frame, word-highlight scanning, and the viewport-tokenization contract. Pass
   `-Dbench-file=<path>` to benchmark another file (default
-  `src/tui/app.zig`). The 2026-11-21 scroll-pipeline numbers are in
+  `src/vs/workbench/browser/workbench.zig`). The 2026-11-21 scroll-pipeline numbers are in
   [perf/2026-11-21/README.md](perf/2026-11-21/README.md).
 - `zig build bench-ui` runs the standalone `ui` library's TermDOM-style stress
   scenarios: startup/first paint, large DOM/box derivation, retained scroll and
@@ -1899,7 +1899,7 @@ remains separate from the service's optional delegate.
   `Ctrl-Z` with `!terminalFocus`, so a focused integrated terminal keeps the
   chord for the process running in it. Only POSIX builds register the action.
   It routes through `IHostService.request_suspend`; the native window installs
-  that continuation from `src/tui/app.zig`, writes the interactive-screen
+  that continuation from `src/vs/workbench/electron-browser/desktopBootstrap.zig`, writes the interactive-screen
   reset, restores the shell's termios and stops the process group with
   `SIGTSTP`. After `SIGCONT` the window re-enters raw mode and the alternate
   screen, applies a pending resize and calls `ui.Frame.invalidate()` so the
@@ -4405,7 +4405,8 @@ hand-written in the terminal shell:
   the process status. `src/vs/code/electron-main/app.zig` owns the launch
   prelude, profile/log discovery, reload loop and the explicit `Launcher`
   callback for the native window; `electron-main/main.zig` is the executable
-  wrapper and `src/tui/app.zig` supplies the terminal window launcher.
+  wrapper and `src/vs/workbench/electron-browser/desktop.main.zig` supplies the
+  terminal window launcher.
 - `--goto` uses `parseLineAndColumnAware` with upstream segment semantics and
   routes the caret through the editor service's selection options. `--diff`
   reads both operands into the existing diff pane (`DiffEditorInput`), keeping

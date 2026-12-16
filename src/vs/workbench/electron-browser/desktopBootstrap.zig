@@ -1,45 +1,48 @@
-const pager = @import("../vs/workbench/contrib/files/browser/pager.zig");
+//! Terminal renderer bootstrap: the window lifecycle and input delivery that
+//! upstream DesktopMain.open owns. Retained here temporarily while feature
+//! ownership moves to the portable workbench owners.
+const pager = @import("../contrib/files/browser/pager.zig");
 const std = @import("std");
-const terminal_markdown_preview = @import("../extensions/markdown-language-features/src/preview/previewTerminal.zig");
-const word_character_classifier = @import("../vs/editor/common/core/wordCharacterClassifier.zig");
+const terminal_markdown_preview = @import("../../../extensions/markdown-language-features/src/preview/previewTerminal.zig");
+const word_character_classifier = @import("../../editor/common/core/wordCharacterClassifier.zig");
 const builtin = @import("builtin");
 const Io = std.Io;
 const ui = @import("ui");
 const tui = ui.tty;
 const input = ui.input;
-const vscode_profile = @import("../vs/platform/environment/node/userDataPath.zig");
-const Editor = @import("../vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
-const SuggestController = @import("../vs/editor/contrib/suggest/browser/suggestController.zig").SuggestController;
-const desktop_main = @import("../vs/workbench/electron-browser/desktop.main.zig");
-const View = @import("../vs/editor/standalone/browser/terminalEditorView.zig").View;
-const terminal_workbench = @import("workbench.zig");
+const vscode_profile = @import("../../platform/environment/node/userDataPath.zig");
+const Editor = @import("../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
+const SuggestController = @import("../../editor/contrib/suggest/browser/suggestController.zig").SuggestController;
+const desktop_main = @import("./desktop.main.zig");
+const View = @import("../../editor/standalone/browser/terminalEditorView.zig").View;
+const terminal_workbench = @import("./terminalHost.zig");
 const TerminalHostLoop = terminal_workbench.TerminalHostLoop;
 const Workbench = terminal_workbench.TerminalWorkbench;
-const extensions = @import("../vs/workbench/api/browser/extensionHostAdapter.zig");
-const extensions_registry = @import("../vs/workbench/services/extensions/common/extensionsRegistry.zig");
-const ExtensionStateStorage = @import("../vs/workbench/services/storage/browser/extensionStateStorage.zig").ExtensionStateStorage;
-const ExtensionEnablementService = @import("../vs/workbench/services/extensionManagement/browser/extensionEnablementService.zig").ExtensionEnablementService;
-const ExtensionsWorkbenchService = @import("../vs/workbench/contrib/extensions/browser/extensionsWorkbenchService.zig").ExtensionsWorkbenchService;
-const VimRuntime = @import("../extensions/vim/src/vimRuntime.zig").VimRuntime;
-const HelixRuntime = @import("../extensions/helix/src/helixRuntime.zig").HelixRuntime;
-const session = @import("../vs/workbench/browser/parts/editor/editorSession.zig");
-const FileEditorSerializer = @import("../vs/workbench/contrib/files/browser/editors/fileEditorInputTerminal.zig").FileEditorSerializer;
-const ImagePreviewEditorInput = @import("../vs/workbench/contrib/mediaPreview/browser/imagePreviewEditorInput.zig").ImagePreviewEditorInput;
-const ImagePreviewEditorInputSerializer = @import("../vs/workbench/contrib/mediaPreview/browser/imagePreviewEditorInput.zig").ImagePreviewEditorInputSerializer;
-const FileEditorInput = @import("../vs/workbench/contrib/files/browser/editors/fileEditorInputTerminal.zig").FileEditorInput;
-const factory_registry = @import("../vs/workbench/common/editor/editorFactory.zig");
+const extensions = @import("../api/browser/extensionHostAdapter.zig");
+const extensions_registry = @import("../services/extensions/common/extensionsRegistry.zig");
+const ExtensionStateStorage = @import("../services/storage/browser/extensionStateStorage.zig").ExtensionStateStorage;
+const ExtensionEnablementService = @import("../services/extensionManagement/browser/extensionEnablementService.zig").ExtensionEnablementService;
+const ExtensionsWorkbenchService = @import("../contrib/extensions/browser/extensionsWorkbenchService.zig").ExtensionsWorkbenchService;
+const VimRuntime = @import("../../../extensions/vim/src/vimRuntime.zig").VimRuntime;
+const HelixRuntime = @import("../../../extensions/helix/src/helixRuntime.zig").HelixRuntime;
+const session = @import("../browser/parts/editor/editorSession.zig");
+const FileEditorSerializer = @import("../contrib/files/browser/editors/fileEditorInputTerminal.zig").FileEditorSerializer;
+const ImagePreviewEditorInput = @import("../contrib/mediaPreview/browser/imagePreviewEditorInput.zig").ImagePreviewEditorInput;
+const ImagePreviewEditorInputSerializer = @import("../contrib/mediaPreview/browser/imagePreviewEditorInput.zig").ImagePreviewEditorInputSerializer;
+const FileEditorInput = @import("../contrib/files/browser/editors/fileEditorInputTerminal.zig").FileEditorInput;
+const factory_registry = @import("../common/editor/editorFactory.zig");
 const EditorFactoryRegistry = factory_registry.EditorFactoryRegistry;
-const time_compat = @import("../vs/base/common/timeCompat.zig");
-const log_module = @import("../vs/platform/log/common/log.zig");
-const native_window = @import("../vs/workbench/electron-browser/window.zig");
-const MergeEditorSession = @import("../vs/workbench/contrib/mergeEditor/browser/mergeEditorSession.zig").MergeEditorSession;
+const time_compat = @import("../../base/common/timeCompat.zig");
+const log_module = @import("../../platform/log/common/log.zig");
+const native_window = @import("./window.zig");
+const MergeEditorSession = @import("../contrib/mergeEditor/browser/mergeEditorSession.zig").MergeEditorSession;
 
 const reload_status = desktop_main.reload_status;
 const ReloadState = desktop_main.ReloadState;
 const ShutdownExit = desktop_main.ShutdownExit;
 const SessionOnShutdown = desktop_main.SessionOnShutdown(std.meta.Child(@FieldType(Workbench, "part")));
 
-const process_log = @import("../vs/platform/log/common/processLog.zig");
+const process_log = @import("../../platform/log/common/processLog.zig");
 const report = process_log.report;
 const reportText = process_log.reportText;
 const infoLog = process_log.infoLog;
@@ -51,15 +54,15 @@ pub fn startWorkbench(allocator: std.mem.Allocator, io: std.Io, surface: *ui.Win
     return startWorkbenchWithOptions(allocator, io, surface, paths, previous, .{});
 }
 
-pub fn startWorkbenchWithOptions(allocator: std.mem.Allocator, io: std.Io, surface: *ui.Window, paths: []const []const u8, previous: ?Workbench.PreviousState, options: @import("./workbenchWindow.zig").IWorkbenchOptions) !*Workbench {
+pub fn startWorkbenchWithOptions(allocator: std.mem.Allocator, io: std.Io, surface: *ui.Window, paths: []const []const u8, previous: ?Workbench.PreviousState, options: @import("./terminalWorkbench.zig").IWorkbenchOptions) !*Workbench {
     return desktop_main.createWorkbench(Workbench, allocator, io, surface, paths, previous, options);
 }
 
-fn runWindowFromLauncher(
+pub fn runWindowFromLauncher(
     _: ?*anyopaque,
     window_init: std.process.Init,
     allocator: std.mem.Allocator,
-    args: *const @import("../vs/platform/environment/common/argv.zig").NativeParsedArgs,
+    args: *const @import("../../platform/environment/common/argv.zig").NativeParsedArgs,
     profile: *const vscode_profile.Profile,
     launch_paths: []const []const u8,
     installed_extensions: []const u8,
@@ -72,14 +75,9 @@ fn runWindowFromLauncher(
     return runWindow(window_init, allocator, args, profile, launch_paths, installed_extensions, executable_dir, log_service, reload_state, next_reload_state, invocation);
 }
 
-/// Native window launcher supplied to the electron-main application owner.
-pub const launcher: @import("../vs/code/electron-main/app.zig").Launcher = .{
-    .run_window = runWindowFromLauncher,
-};
+const BackupService = @import("../services/workingCopy/common/workingCopyBackupService.zig").WorkingCopyBackupService;
 
-const BackupService = @import("../vs/workbench/services/workingCopy/common/workingCopyBackupService.zig").WorkingCopyBackupService;
-
-pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const @import("../vs/platform/environment/common/argv.zig").NativeParsedArgs, profile: *const vscode_profile.Profile, paths: []const []const u8, installed_extensions: []const u8, executable_dir: []const u8, log_service: ?log_module.ILogger, reload_state: *const ReloadState, next_reload_state: *ReloadState, invocation: ?*native_window.EditorInvocation) !u8 {
+pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const @import("../../platform/environment/common/argv.zig").NativeParsedArgs, profile: *const vscode_profile.Profile, paths: []const []const u8, installed_extensions: []const u8, executable_dir: []const u8, log_service: ?log_module.ILogger, reload_state: *const ReloadState, next_reload_state: *ReloadState, invocation: ?*native_window.EditorInvocation) !u8 {
     const io = init.io;
     var source = if (args.pager) try pager.Input.open(allocator, io) else null;
     if (args.pager and source == null) return 0;
@@ -144,14 +142,14 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     var extension_service: ?*ExtensionsWorkbenchService = null;
     if (extension_enablement) |enablement| {
         try enablement.configureWorkspaceStorage(io, profile.user_data_dir);
-        const initial_workspace = try @import("../vs/workbench/services/workspaces/common/workspaceContextService.zig").WorkspaceContextService.initWithFolders(allocator, "workspace", folders.items);
+        const initial_workspace = try @import("../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService.initWithFolders(allocator, "workspace", folders.items);
         defer initial_workspace.deinit();
         _ = try enablement.setWorkspace(initial_workspace.getWorkspace());
         extension_service = ExtensionsWorkbenchService.init(allocator, io, .{
             .system_location = installed_extensions,
             .user_location = profile.extensions_dir,
             .enablement = enablement,
-            .gallery_url = init.environ_map.get("MINECODE_EXTENSION_GALLERY_URL") orelse @import("../vs/platform/product/common/product.zig").extension_gallery_service_url,
+            .gallery_url = init.environ_map.get("MINECODE_EXTENSION_GALLERY_URL") orelse @import("../../platform/product/common/product.zig").extension_gallery_service_url,
         }) catch |err| blk: {
             report(log_service, "extension scan failed: {s}", .{@errorName(err)});
             break :blk null;
@@ -180,7 +178,7 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
             break :blk null;
         };
     defer if (declarative) |*registry| registry.deinit();
-    const tokenizer = @import("../vs/workbench/services/textMate/browser/textMateTokenizationFeature.zig");
+    const tokenizer = @import("../services/textMate/browser/textMateTokenizationFeature.zig");
     if (declarative) |*registry| tokenizer.setGrammarCatalog(registry.grammars);
     defer tokenizer.setGrammarCatalog(&.{});
     infoLog(log_service, "startup: declarative-scan={d}ms", .{
@@ -232,7 +230,7 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     defer if (explicit_backup_storage) |path| allocator.free(path);
     const window_directory = if (explicit_backup_storage orelse workspace_storage_path) |path| std.fs.path.dirname(path) else null;
     var backup_service: ?BackupService = if (window_directory) |dir|
-        @import("../vs/workbench/services/workingCopy/electron-browser/windowBackups.zig").openWindowBackups(allocator, io, dir, reload_state.backup_root) catch |err| blk: {
+        @import("../services/workingCopy/electron-browser/windowBackups.zig").openWindowBackups(allocator, io, dir, reload_state.backup_root) catch |err| blk: {
             if (reloading and reload_state.backup_root != null) return err;
             report(log_service, "working-copy backups unavailable: {s}", .{@errorName(err)});
             break :blk null;
@@ -253,11 +251,11 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     var file_serializer: ?FileEditorSerializer = null;
     defer if (file_serializer) |*value| value.deinit();
     var image_serializer: ?ImagePreviewEditorInputSerializer = null;
-    const DiffSerializer = @import("../vs/workbench/common/editor/diffEditorInput.zig").DiffEditorSerializer;
+    const DiffSerializer = @import("../common/editor/diffEditorInput.zig").DiffEditorSerializer;
     var diff_serializer: ?DiffSerializer = null;
-    const multi_diff = @import("../vs/workbench/contrib/multiDiffEditor/browser/multiDiffEditorInput.zig");
+    const multi_diff = @import("../contrib/multiDiffEditor/browser/multiDiffEditorInput.zig");
     var multi_diff_serializer = multi_diff.MultiDiffEditorSerializer.init(allocator);
-    var untitled_serializer: @import("../vs/workbench/common/editor/textResourceEditorInput.zig").UntitledSerializer = .{
+    var untitled_serializer: @import("../common/editor/textResourceEditorInput.zig").UntitledSerializer = .{
         .allocator = allocator,
         .backups = if (backup_service) |*value| value else null,
     };
@@ -272,11 +270,11 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
         file_serializer.?.backups = if (backup_service) |*value| value else null;
         image_serializer = ImagePreviewEditorInputSerializer.init(allocator);
         registry = EditorFactoryRegistry.init(allocator);
-        try registry.?.registerEditorSerializerFactory(@import("../vs/workbench/common/editor/textResourceEditorInput.zig").TextResourceEditorInput.ID, .{ .context = &untitled_serializer, .create = @TypeOf(untitled_serializer).create });
+        try registry.?.registerEditorSerializerFactory(@import("../common/editor/textResourceEditorInput.zig").TextResourceEditorInput.ID, .{ .context = &untitled_serializer, .create = @TypeOf(untitled_serializer).create });
         try registry.?.registerEditorSerializerFactory(FileEditorInput.TYPE_ID, factory_registry.SerializerFactory.bound(FileEditorSerializer, &file_serializer.?));
         try registry.?.registerEditorSerializerFactory(ImagePreviewEditorInput.ID, factory_registry.SerializerFactory.bound(ImagePreviewEditorInputSerializer, &image_serializer.?));
         diff_serializer = DiffSerializer.init(allocator, &registry.?);
-        try registry.?.registerEditorSerializerFactory(@import("../vs/workbench/common/editor/diffEditorInput.zig").ID, factory_registry.SerializerFactory.bound(DiffSerializer, &diff_serializer.?));
+        try registry.?.registerEditorSerializerFactory(@import("../common/editor/diffEditorInput.zig").ID, factory_registry.SerializerFactory.bound(DiffSerializer, &diff_serializer.?));
         try registry.?.registerEditorSerializerFactory(multi_diff.ID, factory_registry.SerializerFactory.bound(multi_diff.MultiDiffEditorSerializer, &multi_diff_serializer));
     }
 
@@ -286,7 +284,7 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     defer if (application_storage_path) |path| allocator.free(path);
     const shared_storage_path = if (args.pager) null else if (profile.user_data_dir) |dir| try std.fs.path.join(allocator, &.{ dir, "sharedStorage", "state.vscdb" }) else null;
     defer if (shared_storage_path) |path| allocator.free(path);
-    const startup_options: @import("./workbenchWindow.zig").IWorkbenchOptions = .{
+    const startup_options: @import("./terminalWorkbench.zig").IWorkbenchOptions = .{
         .initial_user_settings_paths = profile.settings_paths,
         .initial_workspace_folders = folders.items,
         .initial_workspace_names = if (reloading) reload_state.names else &.{},
@@ -398,10 +396,10 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     if (profile.user_data_dir) |dir| workbench.terminal_tabbed_view.setProfileStorage(workbench.allocator, workbench.io, dir) catch {};
 
     try workbench.prepareSidebarFromWorkspace();
-    const LayoutStorage = @import("../vs/workbench/services/storage/browser/layoutStorage.zig").LayoutStorage;
+    const LayoutStorage = @import("../services/storage/browser/layoutStorage.zig").LayoutStorage;
     var layout_storage: ?LayoutStorage = if (workspace_profile) |dir| try .init(workbench.allocator, workbench.io, workbench.layout, workbench.workspace.getWorkspace().folders.items, dir, identity) else null;
     defer if (layout_storage) |*storage| storage.deinit();
-    var saved_layout: ?@import("../vs/workbench/browser/layout.zig").Layout.WorkspaceState = null;
+    var saved_layout: ?@import("../browser/layout.zig").Layout.WorkspaceState = null;
     if (layout_storage) |*storage| {
         if (storage.load(workbench.layout.reset_layout)) |saved| {
             saved_layout = saved;
@@ -532,13 +530,13 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
         std.Io.Timestamp.now(io, .awake).toMilliseconds() - startup_start_ms,
     });
 
-    const proposal_policy: @import("../vs/workbench/services/extensions/common/extensionHostManager.zig").ProposalPolicy = .{
+    const proposal_policy: @import("../services/extensions/common/extensionHostManager.zig").ProposalPolicy = .{
         .enabled_extensions = args.proposedApiIds(),
         .enable_all = args.enablesAllProposedApi(),
     };
     var fallback_ext_start: ?*extensions.Extensions.AsyncStart = null;
     defer if (fallback_ext_start) |pending| pending.cancel();
-    const HostRuntime = @import("../vs/workbench/electron-browser/extensionHostRuntime.zig").ExtensionHostRuntime;
+    const HostRuntime = @import("./extensionHostRuntime.zig").ExtensionHostRuntime;
     var extension_runtime: ?HostRuntime = null;
     defer if (extension_runtime) |*runtime| runtime.detach();
     const ExtStartLog = struct {
@@ -603,7 +601,7 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     } else {
         const user_data_dir = profile.user_data_dir.?;
         std.Io.Dir.cwd().createDirPath(io, user_data_dir) catch {};
-        const abstract_extensions = @import("../vs/workbench/services/extensions/common/abstractExtensionService.zig");
+        const abstract_extensions = @import("../services/extensions/common/abstractExtensionService.zig");
         const extension_paths = if (extension_service) |service|
             try abstract_extensions.resolveEnabledPaths(allocator, io, service.enabledDescriptions(), runtime_dir)
         else
@@ -645,7 +643,7 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     try tui.hideCursor(out);
     defer tui.showCursor(out) catch {};
 
-    var restore_timer = @import("../vs/base/common/async.zig").WindowTimer{
+    var restore_timer = @import("../../base/common/async.zig").WindowTimer{
         .clock = .{ .context = workbench, .now = struct {
             fn now(ctx: *anyopaque) i64 {
                 const wb: *Workbench = @ptrCast(@alignCast(ctx));
@@ -669,7 +667,7 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     });
 
     if (reloading) infoLog(log_service, "window reloaded", .{});
-    const outline_models = try workbench.instantiation.invokeFunction(@import("../vs/editor/contrib/documentSymbols/browser/outlineModel.zig").getOutlineModelService, .{});
+    const outline_models = try workbench.instantiation.invokeFunction(@import("../../editor/contrib/documentSymbols/browser/outlineModel.zig").getOutlineModelService, .{});
     outline_models.attachWindow(&workbench.window_events);
     // The native host closes only after the lifecycle reports that every
     // veto and will-shutdown joiner is done, exactly like Electron closes the
@@ -748,7 +746,7 @@ const InputDelivery = struct {
     failure: *?anyerror,
     click_tracker: ui.ClickTracker = .{},
 
-    fn restore(self: *InputDelivery, timer: *@import("../vs/base/common/async.zig").WindowTimer, idle: bool) void {
+    fn restore(self: *InputDelivery, timer: *@import("../../base/common/async.zig").WindowTimer, idle: bool) void {
         timer.dispatch(idle) catch |err| {
             self.failure.* = err;
         };
@@ -770,7 +768,7 @@ const InputDelivery = struct {
         defer if (decoded == .key and decoded.key.key == .text) self.workbench.allocator.free(decoded.key.key.text);
         var item = decoded;
         if (item == .mouse) self.click_tracker.stamp(now_ms, &item.mouse);
-        var context = @import("../vs/base/common/windowDispatch.zig").Queue.InputContext{ .source = switch (item) {
+        var context = @import("../../base/common/windowDispatch.zig").Queue.InputContext{ .source = switch (item) {
             .key => .keyboard,
             .mouse => .mouse,
             .focus => null,
@@ -789,7 +787,7 @@ const InputDelivery = struct {
         now_ms: i64,
     };
 
-    fn applyHintAction(self: *InputDelivery, action: @import("../vs/workbench/contrib/hints/browser/focusHints.zig").Action, now_ms: i64) anyerror!void {
+    fn applyHintAction(self: *InputDelivery, action: @import("../contrib/hints/browser/focusHints.zig").Action, now_ms: i64) anyerror!void {
         var context = HintClickContext{ .delivery = self, .now_ms = now_ms };
         try self.workbench.applyHintAction(action, .{ .context = &context, .dispatch = dispatchHintClick });
     }
@@ -920,12 +918,12 @@ const InputDelivery = struct {
                     return;
                 }
                 if (current.isImage()) {
-                    switch (@import("../vs/workbench/contrib/mediaPreview/browser/imagePreviewPane.zig").fromTab(current).?.handleKey(event)) {
+                    switch (@import("../contrib/mediaPreview/browser/imagePreviewPane.zig").fromTab(current).?.handleKey(event)) {
                         .changed => {
                             self.needs_render.* = true;
                         },
                         .open_text => {
-                            try @import("../vs/workbench/contrib/mediaPreview/browser/mediaPreviewActions.zig").reopenActiveImageAsText(workbench.editor_api);
+                            try @import("../contrib/mediaPreview/browser/mediaPreviewActions.zig").reopenActiveImageAsText(workbench.editor_api);
                             self.needs_render.* = true;
                         },
                         .none => {},
@@ -1027,12 +1025,12 @@ const InputDelivery = struct {
                 if (current.isImage()) {
                     const focus_gained = workbench.focus != .editor;
                     if (event.kind == .down) workbench.focusEditor();
-                    switch (@import("../vs/workbench/contrib/mediaPreview/browser/imagePreviewPane.zig").fromTab(current).?.handleMouse(adjusted, focus_gained)) {
+                    switch (@import("../contrib/mediaPreview/browser/imagePreviewPane.zig").fromTab(current).?.handleMouse(adjusted, focus_gained)) {
                         .changed => {
                             self.needs_render.* = true;
                         },
                         .open_text => {
-                            try @import("../vs/workbench/contrib/mediaPreview/browser/mediaPreviewActions.zig").reopenActiveImageAsText(workbench.editor_api);
+                            try @import("../contrib/mediaPreview/browser/mediaPreviewActions.zig").reopenActiveImageAsText(workbench.editor_api);
                             self.needs_render.* = true;
                         },
                         .none => {},
@@ -1058,7 +1056,7 @@ const InputDelivery = struct {
                     return;
                 }
                 try current.ensureControllers();
-                _ = @import("../vs/editor/contrib/editorInputActions.zig").handleMouseEvent(
+                _ = @import("../../editor/contrib/editorInputActions.zig").handleMouseEvent(
                     View.nativeView(current.view),
                     null,
                     null,

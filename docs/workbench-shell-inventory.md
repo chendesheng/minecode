@@ -1,57 +1,53 @@
 # Remaining TUI workbench shell inventory
 
-Generated from the current working tree for the removal plan. Line counts are diagnostics; ownership and observable behavior are the completion criteria.
+Updated after moving the four terminal shell adapters out of `src/tui/`.
+Line counts are diagnostics; ownership and observable behavior are the
+completion criteria. No production source imports `src/tui/`.
 
-| File | Lines | Top-level functions | Methods | State fields |
-| --- | ---: | ---: | ---: | ---: |
-| `src/tui/app.zig` | 1134 | 6 | 8 | 22 |
-| `src/tui/workbench.zig` | 1565 | 67 | 20 | 24 |
-| `src/tui/workbenchWindow.zig` | 7144 | 77 | 373 | 269 |
-| `src/tui/workbenchServices.zig` | 401 | 8 | 0 | 0 |
+| File | Lines | Role |
+| --- | ---: | --- |
+| `src/vs/workbench/electron-browser/terminalWorkbench.zig` | 7137 | Concrete native TerminalWorkbench window, service storage, remaining feature state and callbacks |
+| `src/vs/workbench/electron-browser/terminalHost.zig` | 1564 | Terminal readiness loop, frame preparation, caret resolution and input routing |
+| `src/vs/workbench/electron-browser/terminalServices.zig` | 400 | Terminal/theme/extension runtime adapters over the concrete window |
+| `src/vs/workbench/electron-browser/desktopBootstrap.zig` | 1136 | Renderer bootstrap (`DesktopMain.open` work-in-progress): window startup, extension launch, session lifetime and input delivery |
 
 ## Direct importers (production and tests)
 
-### `app.zig`
+### `terminalWorkbench.zig`
 
-- `src/main.zig`
-- `src/tui/app.test.zig`
-- `src/tui/benchmark.zig`
+- `src/vs/workbench/electron-browser/terminalHost.zig`
+- `src/vs/workbench/electron-browser/terminalServices.zig`
+- `src/vs/workbench/electron-browser/desktopBootstrap.zig`
+- `src/vs/workbench/electron-browser/desktopKeybindings.zig` (comment)
 - `src/tui/workbench.test.zig`
-- `src/tui_tests.zig`
+- `src/tui/gitTestFixture.zig`
 
-### `workbench.zig`
+### `terminalHost.zig`
 
-- `src/extension_host_tests.zig`
+- `src/vs/workbench/electron-browser/terminalWorkbench.zig`
 - `src/tui/app.test.zig`
-- `src/tui/app.zig`
 - `src/tui/benchmark.zig`
 - `src/tui/test/goldenFrame.zig`
 - `src/tui/workbench.test.zig`
-- `src/tui/workbenchWindow.zig`
 - `src/tui_tests.zig`
+- `src/extension_host_tests.zig`
 
-### `workbenchWindow.zig`
+### `terminalServices.zig`
 
-- `src/tui/app.zig`
-- `src/tui/gitTestFixture.zig`
-- `src/tui/workbench.test.zig`
-- `src/tui/workbench.zig`
-- `src/tui/workbenchServices.zig`
+- `src/vs/workbench/electron-browser/terminalWorkbench.zig`
 
-### `workbenchServices.zig`
+### `desktopBootstrap.zig`
 
-- `src/tui/workbenchWindow.zig`
+- `src/vs/workbench/electron-browser/desktop.main.zig` (public facade)
 
 ## Current production dependency exceptions
 
-`scripts/check-workbench.zig` lists these sources as reachable from `src/main.zig`:
+`scripts/check-workbench.zig` lists no production `src/tui/` exceptions.
 
-- `src/tui/app.zig`
-- `src/tui/workbench.zig`
-- `src/tui/workbenchWindow.zig`
-- `src/tui/workbenchServices.zig`
+`scripts/workbench-imports.txt` has this composition edge:
 
-`scripts/workbench-imports.txt` currently has these TUI host adapter edges:
+- `src/vs/workbench/electron-browser/terminalWorkbench.zig -> src/vs/workbench/browser/workbench.zig`
 
-- `src/tui/workbenchWindow.zig -> src/vs/workbench/browser/workbench.zig`
-
+The containing directories still hold the feature-state and routing
+responsibilities that the removal plan's remaining phases must split into
+their VS Code owners.
