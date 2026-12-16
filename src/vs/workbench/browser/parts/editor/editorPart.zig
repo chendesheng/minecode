@@ -991,8 +991,18 @@ pub fn EditorPart(comptime GroupView: type) type {
             const node = (surface.elementFromPoint(event.x, event.y) catch null) orelse return null;
             const group = self.viewForNode(node) orelse return null;
             if (self.modal.view) |modal| if (group != modal) return null;
-            if (event.kind != .wheel and group.group != self.service.activeGroup()) return null;
-            return group.paneMouseEvent(event);
+            const hit = group.paneMouseEvent(event) orelse return null;
+            // A mounted control receives the original window event. Only
+            // pane-local controls need an editor-relative sample.
+            if (hit.tab.pointerElement(event.kind)) |element| if (element.contains(node)) return null;
+            if (group.group != self.service.activeGroup()) {
+                switch (event.kind) {
+                    .down => group.focus(),
+                    .wheel => {},
+                    else => return null,
+                }
+            }
+            return hit;
         }
 
         pub fn viewForNode(self: *Self, target: *ui.Node) ?*GroupView {

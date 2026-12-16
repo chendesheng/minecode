@@ -239,56 +239,6 @@ pub fn cursorCell(workbench: *Workbench) ?@import("../../editor/standalone/brows
 }
 
 // Native input and terminal-capability adapters.
-pub fn handleTabMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
-    if (!self.layout.isVisible(.editor)) return false;
-    if (self.part.modal.view == null and !WorkbenchGrid.Rects.inColumn(self.geometry().workbenchGridLayout().editor, event.x)) return false;
-
-    const pane = self.part.viewAt(event.x, event.y) orelse {
-        self.clearTabHover();
-        return false;
-    };
-    if (pane.isEmpty()) {
-        self.clearTabHover();
-        if (event.kind == .down) {
-            pane.focus();
-            self.focusEditor();
-        }
-        const dom = pane.dom orelse return false;
-        return dispatchPartMouse(self, dom.group, event);
-    }
-    const pane_y = pane.rect.y.snap();
-    const breadcrumb_y = pane_y + pane.titleHeight();
-
-    if (pane.tabs_visible and dispatchPartMouse(self, pane.tab_dom_root, event)) return true;
-    if (event.kind == .move) self.clearTabHover();
-    if (pane.breadcrumbsVisible() and event.y == breadcrumb_y) {
-        if (event.kind == .down) self.service.activateGroup(pane.group);
-        const control = self.breadcrumbs.getControl(pane) orelse return false;
-        if (event.kind == .down and !(event.button == .left and control.hitEditorTypeAt(event.x))) {
-            self.setFocus(.breadcrumbs);
-            self.statusbar.main_part.clearFocus();
-            if (self.search_window.view) |view| view.blur();
-        }
-        if (!dispatchPartMouse(self, control.dom_row, event)) return false;
-        if (event.kind == .move and control.isHoveredItem(event.x)) self.ui_window.pointer = .pointer;
-        if (event.kind == .down) self.requestFrame();
-        return true;
-    }
-
-    // A body press gives focus to an inactive group. Widgets in the
-    // already-active group retain their own focus handling.
-    if (event.kind == .down and pane.group != self.service.activeGroup()) pane.focus();
-    const tab = pane.activeTab() orelse return false;
-    const body = tab.pointerElement(event.kind) orelse return false;
-    const target = (self.ui_window.elementFromPoint(event.x, event.y) catch null) orelse return false;
-    if (!body.contains(target)) return false;
-    if (event.kind == .down and event.button == .left) self.focusEditor();
-    var mouse = event.*;
-    _ = self.ui_window.dispatchMouseAt(&mouse) catch return false;
-    if (!mouse.default_prevented) self.ui_window.pointer = (self.ui_window.pointerAt(mouse.x, mouse.y) catch null) orelse .default;
-    return true;
-}
-
 /// Resets the requested shape before one mouse-move is routed. Each
 /// handler that recognizes a target sets its own shape; anything that
 /// consumes the event without setting one leaves the terminal default.
@@ -370,16 +320,6 @@ pub fn handleGlobalKey(self: *Workbench, event: *const ui.KeyEvent) !bool {
         return false;
     }
     return handled;
-}
-
-fn dispatchPartMouse(self: *Workbench, root: ?*ui.Node, event: *const ui.MouseEvent) bool {
-    const container = root orelse return false;
-    const window = self.ui_window;
-    if (!container.contains(window.elementFromPoint(event.x, event.y) catch return false)) return false;
-    var mouse = event.*;
-    _ = window.dispatchMouseAt(&mouse) catch return false;
-    self.ui_window.pointer = (window.pointerAt(mouse.x, mouse.y) catch null) orelse .default;
-    return true;
 }
 
 /// Native terminal state for the POSIX job-control stop behind

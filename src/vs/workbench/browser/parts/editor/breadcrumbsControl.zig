@@ -79,6 +79,7 @@ pub const Host = struct {
     reveal_element: *const fn (context: *anyopaque, outline: *IOutline, element: *anyopaque) anyerror!void,
     request_render: *const fn (context: *anyopaque) void,
     focus_editor: *const fn (context: *anyopaque) void,
+    activate_group: ?*const fn (*anyopaque, bool) void = null,
     active_editor_info: ?*const fn (context: *anyopaque) ?editor_type_picker.ActiveEditorInfo = null,
     open_editor_type_picker: ?*const fn (context: *anyopaque, anchor_x: usize, opening_press: bool) anyerror!void = null,
 };
@@ -426,7 +427,7 @@ pub const BreadcrumbsControl = struct {
             errdefer row.remove();
             row.setFocusable(true);
             try row.setTabIndex(-1);
-            try row.addEventListener(.{ .context = self, .focus = onDomFocus, .blur = onDomBlur, .mouse_down = onMouse, .mouse_move = onMouse, .wheel = onMouse });
+            try row.addEventListener(.{ .context = self, .focus = onDomFocus, .blur = onDomBlur, .mouse_down = onMouse, .mouse_move = onMouse, .mouse_leave = onMouseLeave, .wheel = onMouse });
             self.dom_row = row.retain();
             if (self.focused) _ = row.focus();
         }
@@ -516,6 +517,11 @@ pub const BreadcrumbsControl = struct {
         self.widget.emitFocusChanged(false) catch {};
     }
 
+    fn onMouseLeave(ctx: ?*anyopaque, _: *ui.MouseEvent) void {
+        const self: *BreadcrumbsControl = @ptrCast(@alignCast(ctx.?));
+        self.clearHover();
+    }
+
     fn onMouse(ctx: ?*anyopaque, event: *ui.MouseEvent) void {
         const self: *BreadcrumbsControl = @ptrCast(@alignCast(ctx.?));
         event.preventDefault();
@@ -526,7 +532,9 @@ pub const BreadcrumbsControl = struct {
             },
             .move => self.hover(event.x),
             .down => {
-                if (event.button == .left and self.hitEditorTypeAt(event.x)) {
+                const editor_type = event.button == .left and self.hitEditorTypeAt(event.x);
+                if (self.host.activate_group) |activate| activate(self.host.context, !editor_type);
+                if (editor_type) {
                     _ = self.clickEditorType(event.x, true) catch false;
                     return;
                 }
@@ -1318,6 +1326,7 @@ pub const BreadcrumbsControlFactory = struct {
             .reveal_element = revealElement,
             .request_render = requestRender,
             .focus_editor = focusEditor,
+            .activate_group = activateGroup,
             .active_editor_info = activeEditorInfo,
             .open_editor_type_picker = openEditorTypePicker,
         }, owner.workspace, owner.configuration, owner.outline_service);
@@ -1333,6 +1342,14 @@ pub const BreadcrumbsControlFactory = struct {
         self.input = input;
         self.editor_id = editor_id;
         owner.host.request_render(owner.host.context);
+    }
+
+    fn activateGroup(context: *anyopaque, focus_bar: bool) void {
+        const self: *BreadcrumbsControlFactory = @ptrCast(@alignCast(context));
+        const host = self.owner.host;
+        self.owner.part.service.activateGroup(self.pane.group);
+        if (focus_bar) host.focus_breadcrumbs(host.context);
+        host.request_render(host.context);
     }
 
     fn onFocusChanged(_: bool, self: *BreadcrumbsControlFactory) !void {

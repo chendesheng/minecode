@@ -225,7 +225,19 @@ pub fn EditorGroupView(comptime View: type) type {
         pub fn createContainer(self: *Self, grid: *ui.Node) !void {
             if (self.dom != null) return;
             self.dom = try GroupDom.create(grid);
+            try self.dom.?.group.addEventListener(.{ .context = self, .capture = true, .mouse_down = onContainerMouseDown });
             try self.updateContainer();
+        }
+
+        // Empty groups and mounted editor controls receive their press in
+        // the window document. Title actions and crumbs manage their own focus.
+        fn onContainerMouseDown(context: ?*anyopaque, event: *ui.MouseEvent) void {
+            const self: *Self = @ptrCast(@alignCast(context.?));
+            const tab = self.activeTab() orelse return self.focus();
+            if (comptime @hasDecl(@typeInfo(View).pointer.child, "pointerElement")) {
+                const element = tab.pointerElement(.down) orelse return;
+                if (event.button == .left and element.contains(event.target)) self.focus();
+            }
         }
 
         fn updateContainer(self: *Self) !void {

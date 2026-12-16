@@ -327,6 +327,11 @@ pub const MultiEditorTabsControl = struct {
         return null;
     }
 
+    fn onMouseLeave(context: ?*anyopaque, event: *ui.MouseEvent) void {
+        const self: *MultiEditorTabsControl = @ptrCast(@alignCast(context.?));
+        if (self.groupFor(event.current_target.?) == self.hovered_pane) self.clearHover();
+    }
+
     fn onMouseMove(context: ?*anyopaque, event: *ui.MouseEvent) void {
         const self: *MultiEditorTabsControl = @ptrCast(@alignCast(context.?));
         const pane = self.groupFor(event.current_target.?) orelse return;
@@ -1317,6 +1322,7 @@ pub fn redraw(pane: TabStrip, doc: *ui.Document, options: RedrawOptions) !void {
             .mouse_down = MultiEditorTabsControl.onMouseDown,
             .mouse_up = MultiEditorTabsControl.onMouseUp,
             .mouse_move = MultiEditorTabsControl.onMouseMove,
+            .mouse_leave = MultiEditorTabsControl.onMouseLeave,
             .key_down = MultiEditorTabsControl.onKeyDown,
         });
     }

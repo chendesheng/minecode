@@ -1227,7 +1227,6 @@ const InputDelivery = struct {
                 }
                 if (try terminal_workbench.handleOverlayMouse(workbench, event)) return;
                 if (workbench.core.notification_controller) |controller| if (controller.handleMouse(event)) return;
-                if (terminal_workbench.handleTabMouse(workbench, event)) return;
 
                 // The editor pane resolves text/pointer/resize shapes from
                 // the surface's style tree before the event is routed.

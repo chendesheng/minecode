@@ -1277,7 +1277,7 @@ test "Workbench: editor group focus stays put when wheeling over another pane" {
     const x = left.rect.x.snap() + left_tab.editor.gutterWidth();
     const y = left.rect.y.snap() + left.chromeHeight();
     var wheel = ui.MouseEvent{ .kind = .wheel, .x = x, .y = y, .delta_y = 3 };
-    try std.testing.expect(!terminal_workbench.handleTabMouse(workbench, &wheel));
+    try std.testing.expect(!dispatchDomPointer(workbench, &wheel));
     const target = workbench.part.editorMouseEvent(wheel) orelse return error.TestExpectedWheelTarget;
     try std.testing.expectEqual(left_tab, target.tab);
     try std.testing.expectEqual(@as(usize, 0), target.event.y);
@@ -1669,13 +1669,13 @@ test "Workbench: tabs and editor content resolve pointer shapes" {
 
     terminal_workbench.beginMousePointer(workbench);
     var over_tab = ui.MouseEvent{ .kind = .move, .x = tab_x, .y = title_y };
-    try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &over_tab));
+    try std.testing.expect(dispatchDomPointer(workbench, &over_tab));
     try std.testing.expectEqual(ui.Pointer.pointer, workbench.pointerShape());
 
     terminal_workbench.beginMousePointer(workbench);
     var empty_strip = over_tab;
     empty_strip.x = pane.rect.right().snap() - 1;
-    try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &empty_strip));
+    try std.testing.expect(dispatchDomPointer(workbench, &empty_strip));
     try std.testing.expectEqual(ui.Pointer.default, workbench.pointerShape());
 
     terminal_workbench.beginMousePointer(workbench);
@@ -1776,7 +1776,7 @@ test "Workbench: dragging a tab into a pane moves it there" {
     const tab_x = source.hits.items[0].start;
     const tab_y = source.rect.y.snap();
     var down = ui.MouseEvent{ .kind = .down, .x = tab_x, .y = tab_y, .button = .left };
-    try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &down));
+    try std.testing.expect(dispatchDomPointer(workbench, &down));
 
     var move = ui.MouseEvent{
         .kind = .move,
@@ -1864,7 +1864,7 @@ test "Workbench: dragging over a tab strip previews the insertion and reorders o
     const pane = workbench.part.group_views.items[0];
     const tab_y = pane.rect.y.snap();
     var down = ui.MouseEvent{ .kind = .down, .x = pane.hits.items[0].start, .y = tab_y, .button = .left };
-    try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &down));
+    try std.testing.expect(dispatchDomPointer(workbench, &down));
 
     // Right half of the second tab: insert after it, not a top-edge split.
     const second = pane.hits.items[1];
@@ -1933,7 +1933,7 @@ test "Workbench: dropping a tab on another strip inserts at the previewed index"
 
     const source_y = source.rect.y.snap();
     var down = ui.MouseEvent{ .kind = .down, .x = source.hits.items[0].start, .y = source_y, .button = .left };
-    try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &down));
+    try std.testing.expect(dispatchDomPointer(workbench, &down));
 
     // The right half of the target's only tab inserts after it.
     const target_y = target.rect.y.snap();
@@ -7024,7 +7024,7 @@ test "Workbench: search editor shows query controls and reruns with independent 
         .y = pane.rect.y.snap() + pane.chromeHeight() + query.headerRows() + 2,
     };
     for ([_]bool{ false, true }) |visible| {
-        try std.testing.expect(!terminal_workbench.handleTabMouse(workbench, &fold_click));
+        try std.testing.expect(!dispatchDomPointer(workbench, &fold_click));
         var target = workbench.part.editorMouseEvent(fold_click).?;
         try std.testing.expect(try target.tab.view.dispatchMouse(&target.event));
         try std.testing.expectEqual(visible, tab.editor.isModelLineVisible(4));
@@ -7056,7 +7056,7 @@ test "Workbench: search editor shows query controls and reruns with independent 
     }
 
     const toggle = query.form.controlRect(.toggle_context).?;
-    try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &.{
+    try std.testing.expect(dispatchDomPointer(workbench, &.{
         .kind = .down,
         .button = .left,
         .x = ui.cell.snap(pane.rect.floatX() + toggle.floatX()),
@@ -7075,7 +7075,7 @@ test "Workbench: search editor shows query controls and reruns with independent 
     // search editor routes clicks on it through the shared search widget.
     const excludes = query.form.controlRect(.use_excludes).?;
     try std.testing.expect(query.form.use_excludes);
-    try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &.{
+    try std.testing.expect(dispatchDomPointer(workbench, &.{
         .kind = .down,
         .button = .left,
         .x = ui.cell.snap(pane.rect.floatX() + excludes.floatX()),
@@ -8086,7 +8086,7 @@ test "Workbench: tab context menu closes the tab" {
         .y = pane.rect.y.snap(),
         .button = .right,
     };
-    try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &down));
+    try std.testing.expect(dispatchDomPointer(workbench, &down));
     try std.testing.expect(!workbench.isQuickAccessOpen());
     try std.testing.expect(workbench.context_menu_service.current != null);
     try std.testing.expect(workbench.context_menu_service.handleKey(&.{ .key = .home }));
@@ -8163,7 +8163,7 @@ test "Workbench: breadcrumb row shows the workspace-relative path" {
 
     const hit = control.widget.hits.items[0];
     var click = ui.MouseEvent{ .kind = .down, .x = hit.start, .y = 1, .button = .left };
-    try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &click));
+    try std.testing.expect(dispatchDomPointer(workbench, &click));
     try std.testing.expect(!workbench.quick_access.inputService().isVisible());
     try std.testing.expect(workbench.breadcrumbs.pickerVisible());
     try std.testing.expect(workbench.breadcrumbs.picker.?.file != null);
@@ -8200,7 +8200,7 @@ test "Workbench: breadcrumb row shows the workspace-relative path" {
     try std.testing.expect(!workbench.breadcrumbs.pickerVisible());
     try std.testing.expect(!picker.rootNode().?.contains(workbench.ui_window.document().focusedElement()));
     // Reopening creates a fresh data tree before reclaiming the old nodes.
-    try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &click));
+    try std.testing.expect(dispatchDomPointer(workbench, &click));
     try std.testing.expect(workbench.breadcrumbs.pickerVisible());
     try std.testing.expect(workbench.breadcrumbs.picker.?.file.?.selectedPath() != null);
     workbench.ui_window.document().dispatchEvent(&escape);
@@ -8537,7 +8537,7 @@ test "Workbench: closing a dirty tab asks, cancel keeps it and save closes it" {
         .y = pane.rect.y.snap(),
         .button = .left,
     };
-    try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &click));
+    try std.testing.expect(dispatchDomPointer(workbench, &click));
     try std.testing.expectEqual(@as(usize, 0), workbench.tabCount());
 
     // A dirty tab opens the save confirmation instead of closing.
@@ -8552,7 +8552,7 @@ test "Workbench: closing a dirty tab asks, cancel keeps it and save closes it" {
         .y = pane2.rect.y.snap(),
         .button = .left,
     };
-    try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &click2));
+    try std.testing.expect(dispatchDomPointer(workbench, &click2));
     try std.testing.expectEqual(@as(usize, 1), workbench.tabCount());
     try std.testing.expect(workbench.isDialogOpen());
 
@@ -8581,7 +8581,7 @@ test "Workbench: closing a dirty tab asks, cancel keeps it and save closes it" {
         .y = pane3.rect.y.snap(),
         .button = .left,
     };
-    try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &click3));
+    try std.testing.expect(dispatchDomPointer(workbench, &click3));
     try std.testing.expect(workbench.isDialogOpen());
     var enter = ui.KeyEvent{ .key = .enter };
     workbench.ui_window.document().dispatchEvent(&enter);
@@ -8620,7 +8620,7 @@ test "Workbench: don't save closes a dirty tab without writing" {
         .y = pane.rect.y.snap(),
         .button = .left,
     };
-    try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &click));
+    try std.testing.expect(dispatchDomPointer(workbench, &click));
     try std.testing.expect(workbench.isDialogOpen());
 
     var down = ui.KeyEvent{ .key = .down };
@@ -9014,7 +9014,7 @@ test "Workbench: double click still pins after a jittery drag starts" {
     const x = hit.start + 1;
     const y = pane.rect.y.snap();
     var first = ui.MouseEvent{ .kind = .down, .x = x, .y = y, .button = .left };
-    try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &first));
+    try std.testing.expect(dispatchDomPointer(workbench, &first));
 
     // Hand jitter turns the pending click into a drag before the second press.
     var jitter = ui.MouseEvent{ .kind = .move, .x = x + 3, .y = y, .button = .left };
@@ -9023,7 +9023,7 @@ test "Workbench: double click still pins after a jittery drag starts" {
 
     var second = ui.MouseEvent{ .kind = .down, .x = x, .y = y, .button = .left };
     try std.testing.expect(!dispatchCapturedPointer(workbench, &second));
-    try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &second));
+    try std.testing.expect(dispatchDomPointer(workbench, &second));
     try std.testing.expect(pane.group.model.isPinned(.{ .editor = workbench.activeTab().?.input }));
 }
 
@@ -10457,7 +10457,7 @@ test "Workbench: right click on a tab neither closes nor activates it" {
     const tab_x = pane.hits.items[0].start + 1;
     const tab_y = pane.rect.y.snap();
     var down = ui.MouseEvent{ .kind = .down, .x = tab_x, .y = tab_y, .button = .right };
-    try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &down));
+    try std.testing.expect(dispatchDomPointer(workbench, &down));
     try std.testing.expect(!workbench.isQuickAccessOpen());
     try std.testing.expect(workbench.context_menu_service.current != null);
     var release = down;
@@ -10632,7 +10632,7 @@ test "Workbench: tab overflow lists clipped tabs" {
         .y = pane.rect.y.snap(),
         .button = .left,
     };
-    try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &down));
+    try std.testing.expect(dispatchDomPointer(workbench, &down));
     try std.testing.expect(!workbench.isQuickAccessOpen());
     try std.testing.expect(workbench.context_menu_service.current != null);
     try std.testing.expect(workbench.context_menu_service.handleKey(&.{ .key = .home }));
@@ -10671,7 +10671,7 @@ test "Workbench: tab context menu closes to the right" {
         .y = pane.rect.y.snap(),
         .button = .right,
     };
-    try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &down));
+    try std.testing.expect(dispatchDomPointer(workbench, &down));
     try std.testing.expect(workbench.context_menu_service.handleKey(&.{ .key = .home }));
     for (0..2) |_| try std.testing.expect(workbench.context_menu_service.handleKey(&.{ .key = .down }));
     var enter = ui.KeyEvent{ .key = .enter };
@@ -10705,7 +10705,7 @@ test "Workbench: tab context menu splits the captured tab" {
         .y = pane.rect.y.snap(),
         .button = .right,
     };
-    try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &down));
+    try std.testing.expect(dispatchDomPointer(workbench, &down));
     try std.testing.expect(workbench.context_menu_service.handleKey(&.{ .key = .home }));
     for (0..6) |_| try std.testing.expect(workbench.context_menu_service.handleKey(&.{ .key = .down }));
     var enter = ui.KeyEvent{ .key = .enter };
@@ -10740,7 +10740,7 @@ test "Workbench: tab context menu closes saved tabs" {
         .y = pane.rect.y.snap(),
         .button = .right,
     };
-    try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &down));
+    try std.testing.expect(dispatchDomPointer(workbench, &down));
     try std.testing.expect(workbench.context_menu_service.handleKey(&.{ .key = .home }));
     for (0..3) |_| try std.testing.expect(workbench.context_menu_service.handleKey(&.{ .key = .down }));
     var enter = ui.KeyEvent{ .key = .enter };
@@ -10777,7 +10777,7 @@ test "Workbench: close saved keeps dirty tabs" {
         .y = pane.rect.y.snap(),
         .button = .right,
     };
-    try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &down));
+    try std.testing.expect(dispatchDomPointer(workbench, &down));
     try std.testing.expect(workbench.context_menu_service.handleKey(&.{ .key = .home }));
     for (0..3) |_| try std.testing.expect(workbench.context_menu_service.handleKey(&.{ .key = .down }));
     var enter = ui.KeyEvent{ .key = .enter };
@@ -10996,7 +10996,7 @@ test "Workbench: markdown preview to the side uses an ordinary editor group and 
         try renderFrame(wb, &out.writer);
         const action = source_group.title_action_hit.?;
         var click = ui.MouseEvent{ .kind = .down, .button = .left, .x = action.start, .y = source_group.rect.y.snap() };
-        try std.testing.expect(terminal_workbench.handleTabMouse(wb, &click));
+        try std.testing.expect(dispatchDomPointer(wb, &click));
         try std.testing.expectEqual(@as(usize, 2), wb.groupCount());
         const target = wb.activePane().?;
         const preview = target.activeTab().?;
@@ -11245,7 +11245,7 @@ test "Workbench: clicking a pane body focuses its group" {
         .y = first.rect.y.snap() + first.chromeHeight() + 1,
         .button = .left,
     };
-    try std.testing.expect(!terminal_workbench.handleTabMouse(workbench, &click));
+    try std.testing.expect(!dispatchDomPointer(workbench, &click));
     try std.testing.expect(workbench.activePane().? == first);
     try std.testing.expect(workbench.activeTab() == first.activeTab());
     var target = workbench.part.editorMouseEvent(click) orelse return error.TestUnexpectedResult;
@@ -11265,7 +11265,7 @@ test "Workbench: clicking a pane body focuses its group" {
         .y = second.rect.y.snap() + second.chromeHeight() + 1,
         .button = .left,
     };
-    try std.testing.expect(!terminal_workbench.handleTabMouse(workbench, &click));
+    try std.testing.expect(!dispatchDomPointer(workbench, &click));
     try std.testing.expect(workbench.activePane().? == second);
     try std.testing.expect(workbench.activeTab() == second.activeTab());
     target = workbench.part.editorMouseEvent(click) orelse return error.TestUnexpectedResult;
@@ -11496,7 +11496,7 @@ test "Workbench: dropping a tab on a pane edge tiles a new pane" {
     const tab_x = pane.hits.items[0].start;
     const tab_y = pane.rect.y.snap();
     var down = ui.MouseEvent{ .kind = .down, .x = tab_x, .y = tab_y, .button = .left };
-    try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &down));
+    try std.testing.expect(dispatchDomPointer(workbench, &down));
 
     var move = ui.MouseEvent{
         .kind = .move,
@@ -14746,10 +14746,21 @@ fn dispatchWindowPointer(workbench: *Workbench, sample: ui.MouseEvent) !void {
     _ = try workbench.ui_window.dispatchMouseAt(&event);
 }
 
+// As in desktop input delivery, only pane-local events bypass the window
+// document. Keep the caller's sample intact for tests that reuse coordinates.
+fn dispatchDomPointer(workbench: *Workbench, sample: *const ui.MouseEvent) bool {
+    if (workbench.part.editorMouseEvent(sample.*) != null) return false;
+    var event = sample.*;
+    const window = workbench.ui_window;
+    _ = window.dispatchMouseAt(&event) catch return false;
+    if (event.kind == .move and window.pointer == .default) window.pointer = (window.pointerAt(event.x, event.y) catch null) orelse .default;
+    return event.document != null;
+}
+
 fn dispatchTabPointer(workbench: *Workbench, mouse: *const ui.MouseEvent) bool {
     defer workbench.window_events.endPointerInput();
     if (workbench.window_events.beginPointerInput(.fromMouse(mouse.*))) return true;
-    return terminal_workbench.handleTabMouse(workbench, mouse);
+    return dispatchDomPointer(workbench, mouse);
 }
 
 fn dispatchCapturedPointer(workbench: *Workbench, mouse: *const ui.MouseEvent) bool {
@@ -14765,7 +14776,7 @@ fn sendDragMouse(workbench: *Workbench, report: usize, x: usize, y: usize, relea
     try std.testing.expectEqual(@as(usize, 1), decoded.items.len);
     const mouse = &decoded.items[0].mouse;
     if (dispatchCapturedPointer(workbench, mouse)) return;
-    if (!terminal_workbench.handleTabMouse(workbench, mouse)) _ = try workbench.ui_window.dispatchMouseAt(mouse);
+    _ = dispatchDomPointer(workbench, mouse);
 }
 
 fn sidebarMouseForTest(workbench: *Workbench, kind: ui.MouseKind, x: usize) !void {
@@ -17235,18 +17246,18 @@ test "Diff editor commands: retained title menu exposes navigation, toggles and 
     try std.testing.expect(pane.toolbar_hits.items[1].enabled);
     const before = widget.current_change.?;
     var click: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = pane.toolbar_hits.items[1].start + 1, .y = pane.rect.y.snap() };
-    try std.testing.expect(terminal_workbench.handleTabMouse(wb, &click));
+    try std.testing.expect(dispatchDomPointer(wb, &click));
     try std.testing.expect(widget.current_change.? != before);
     try std.testing.expectEqualStrings("toggle.diff.ignoreTrimWhitespace", pane.toolbar_hits.items[3].id);
     click.x = pane.toolbar_hits.items[3].start + 1;
-    try std.testing.expect(terminal_workbench.handleTabMouse(wb, &click));
+    try std.testing.expect(dispatchDomPointer(wb, &click));
     try finishConfigurationUpdates(wb);
     try std.testing.expect(!widget.currentOptions().ignore_trim_whitespace);
     try renderFrame(wb, &frame.writer);
     const overflow = pane.toolbar_hits.items[pane.toolbar_hits.items.len - 1];
     try std.testing.expectEqualStrings("editorTitle.overflow", overflow.id);
     click.x = overflow.start + 1;
-    try std.testing.expect(terminal_workbench.handleTabMouse(wb, &click));
+    try std.testing.expect(dispatchDomPointer(wb, &click));
     const menu = wb.context_menu_service.current.?.popup.?;
     try std.testing.expectEqualStrings("Diff View", menu.items[0].label);
     const modes = menu.items[0].submenu;
@@ -17265,12 +17276,12 @@ test "Diff editor commands: retained title menu exposes navigation, toggles and 
     // active diff's context, not a global menu switch.
     try renderFrame(wb, &frame.writer);
     click.x = pane.toolbar_hits.items[pane.toolbar_hits.items.len - 1].start + 1;
-    try std.testing.expect(terminal_workbench.handleTabMouse(wb, &click));
+    try std.testing.expect(dispatchDomPointer(wb, &click));
     try chooseContextMenuItem(wb, "Show Moved Code Blocks");
     try std.testing.expect(widget.currentOptions().show_moves);
     try renderFrame(wb, &frame.writer);
     click.x = pane.toolbar_hits.items[pane.toolbar_hits.items.len - 1].start + 1;
-    try std.testing.expect(terminal_workbench.handleTabMouse(wb, &click));
+    try std.testing.expect(dispatchDomPointer(wb, &click));
     const toggled_menu = wb.context_menu_service.current.?.popup.?;
     var checked = false;
     for (toggled_menu.items) |item| {
@@ -17281,7 +17292,7 @@ test "Diff editor commands: retained title menu exposes navigation, toggles and 
     try std.testing.expect(widget.accessible_viewer.visible());
     try renderFrame(wb, &frame.writer);
     click.x = pane.toolbar_hits.items[pane.toolbar_hits.items.len - 1].start + 1;
-    try std.testing.expect(terminal_workbench.handleTabMouse(wb, &click));
+    try std.testing.expect(dispatchDomPointer(wb, &click));
     for (wb.context_menu_service.current.?.popup.?.items) |item| {
         try std.testing.expect(!std.mem.eql(u8, item.label, "Open Accessible Diff Viewer"));
     }
@@ -17298,7 +17309,7 @@ test "Diff editor commands: retained title menu exposes navigation, toggles and 
     try std.testing.expectEqual(@as(usize, 0), file_pane.toolbar_hits.items.len);
     try std.testing.expect(pane.toolbar_hits.items.len > 0);
     click.x = pane.toolbar_hits.items[0].start + 1;
-    try std.testing.expect(terminal_workbench.handleTabMouse(wb, &click));
+    try std.testing.expect(dispatchDomPointer(wb, &click));
     try std.testing.expectEqual(pane, wb.activePane().?);
 }
 
@@ -23577,7 +23588,7 @@ test "Workbench: breadcrumbs editor-type dropdown switches between Text Editor a
     try pane.activateTab(pane.tabs.items[0]);
     try renderFrame(wb, &out.writer);
     const click = ui.MouseEvent{ .kind = .down, .button = .left, .x = hit.start + 1, .y = breadcrumb_y };
-    try std.testing.expect(terminal_workbench.handleTabMouse(wb, &click));
+    try std.testing.expect(dispatchDomPointer(wb, &click));
     try std.testing.expect(wb.context_menu_service.current != null);
     // Focus stays away from breadcrumbs bar when opening the editor-type picker.
     try std.testing.expect(wb.focus != .breadcrumbs);
@@ -23610,7 +23621,7 @@ test "Workbench: breadcrumbs editor-type dropdown switches between Text Editor a
     // Reopen picker: Markdown Preview is now checked.
     const preview_hit = control.editor_type_hit.?;
     const click_preview = ui.MouseEvent{ .kind = .down, .button = .left, .x = preview_hit.start + 1, .y = breadcrumb_y };
-    try std.testing.expect(terminal_workbench.handleTabMouse(wb, &click_preview));
+    try std.testing.expect(dispatchDomPointer(wb, &click_preview));
     const reopened_items = wb.context_menu_service.current.?.items.items;
     try std.testing.expect(!reopened_items[0].checked);
     try std.testing.expect(reopened_items[1].checked);
@@ -23659,7 +23670,7 @@ test "Workbench: editor-type picker Set Default for '*.md', hiddenEditorTypes, s
 
     // Open picker and choose Set Default for '*.md' -> Markdown Preview.
     const hit1 = control.editor_type_hit.?;
-    try std.testing.expect(terminal_workbench.handleTabMouse(wb, &.{ .kind = .down, .button = .left, .x = hit1.start + 1, .y = breadcrumb_y }));
+    try std.testing.expect(dispatchDomPointer(wb, &.{ .kind = .down, .button = .left, .x = hit1.start + 1, .y = breadcrumb_y }));
     try chooseContextMenuSubmenuItem(wb, "Set Default for '*.md'", "Markdown Preview");
     try pumpConfigUpdatesForTests(wb);
 
@@ -23684,7 +23695,7 @@ test "Workbench: editor-type picker Set Default for '*.md', hiddenEditorTypes, s
     // Restore Set Default for '*.md' -> Text Editor.
     try renderFrame(wb, &out.writer);
     const hit2 = control.editor_type_hit.?;
-    try std.testing.expect(terminal_workbench.handleTabMouse(wb, &.{ .kind = .down, .button = .left, .x = hit2.start + 1, .y = breadcrumb_y }));
+    try std.testing.expect(dispatchDomPointer(wb, &.{ .kind = .down, .button = .left, .x = hit2.start + 1, .y = breadcrumb_y }));
     try chooseContextMenuSubmenuItem(wb, "Set Default for '*.md'", "Text Editor");
     try pumpConfigUpdatesForTests(wb);
 
@@ -23705,7 +23716,7 @@ test "Workbench: editor-type picker Set Default for '*.md', hiddenEditorTypes, s
     // Alt-activating Markdown Preview opens it in a side group while keeping Text Editor in original group.
     try renderFrame(wb, &out.writer);
     const hit3 = control.editor_type_hit.?;
-    try std.testing.expect(terminal_workbench.handleTabMouse(wb, &.{ .kind = .down, .button = .left, .x = hit3.start + 1, .y = breadcrumb_y }));
+    try std.testing.expect(dispatchDomPointer(wb, &.{ .kind = .down, .button = .left, .x = hit3.start + 1, .y = breadcrumb_y }));
     try chooseContextMenuItemWithMods(wb, "Markdown Preview", .{ .alt = true });
 
     try std.testing.expectEqual(@as(usize, 2), wb.groupCount());
