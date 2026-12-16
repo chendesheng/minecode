@@ -846,11 +846,16 @@ test "Workbench: opening a new file rebuilds its view once" {
 
     try workbench.openPath(path_b);
     const tab = workbench.activeTab().?;
-    try std.testing.expectEqual(@as(usize, 0), @import("../vs/editor/standalone/browser/terminalEditorView.zig").View.nativeView(tab.view).renderCount());
+    const view = @import("../vs/editor/standalone/browser/terminalEditorView.zig").View.nativeView(tab.view);
+    try std.testing.expectEqual(@as(usize, 0), view.renderCount());
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
-    try renderFrame(workbench, &out.writer);
-    try std.testing.expectEqual(@as(usize, 1), @import("../vs/editor/standalone/browser/terminalEditorView.zig").View.nativeView(tab.view).renderCount());
+    var host = try terminal_workbench.TerminalHostLoop.init(workbench, &out.writer, null, null);
+    defer host.deinit();
+    try host.render();
+    try std.testing.expectEqual(@as(usize, 1), view.renderCount());
+    try host.render();
+    try std.testing.expectEqual(@as(usize, 1), view.renderCount());
 }
 
 test "Workbench: markdown preview toggle changes the current editor in place" {

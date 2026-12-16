@@ -110,7 +110,7 @@ test "app: first frame renders an SVG image preview without a mounted text view"
     var host = try TerminalHostLoop.init(workbench, &out.writer, null, null);
     try host.attachReadiness();
     defer host.deinit();
-    try host.renderFirst();
+    try host.render();
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "\x1b_Ga=t,f=100") != null);
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "\u{10EEEE}") != null);
 }

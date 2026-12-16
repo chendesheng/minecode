@@ -1002,7 +1002,7 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     defer native.stopTracking();
     if (workbench.activeTab() == null) workbench.focusSidebar();
     infoLog(log_service, "workbench ready: {d} tab(s)", .{workbench.tabCount()});
-    try terminal_host.renderFirst();
+    try terminal_host.render();
     infoLog(log_service, "startup: first-frame={d}ms active-editor-wraps={d}", .{
         std.Io.Timestamp.now(io, .awake).toMilliseconds() - startup_start_ms,
         if (workbench.activeTab()) |active| active.editor.view_lines.rebuildAllCount() else 0,
@@ -1021,7 +1021,6 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
         .vim_runtime = vim_runtime,
         .helix_runtime = helix_runtime,
         .shutdown = shutdown_exit,
-        .refresh_editor = &terminal_host.refresh_editor,
         .needs_render = &needs_render,
         .failure = &terminal_host.failure,
     };
@@ -1046,7 +1045,6 @@ const InputDelivery = struct {
     helix_runtime: *HelixRuntime,
     shutdown: *native_window.ShutdownExit,
     needs_render: *bool,
-    refresh_editor: *bool,
     failure: *?anyerror,
     click_tracker: ui.ClickTracker = .{},
 
@@ -1104,10 +1102,6 @@ const InputDelivery = struct {
 
     fn route(self: *InputDelivery, item: *input.Item, now_ms: i64) !void {
         const workbench = self.workbench;
-        var refresh_editor = true;
-        defer if (refresh_editor) {
-            self.refresh_editor.* = true;
-        };
         switch (item.*) {
             .focus => |focused| {
                 if (!focused) self.click_tracker.reset();
@@ -1154,10 +1148,7 @@ const InputDelivery = struct {
                 if (workbench.handleTabFocus(event)) return;
                 if (try workbench.terminal_controller.handleKey(event)) return;
                 if (workbench.panel_part.dispatchKey(event)) return;
-                if (try terminal_workbench.handleSidebarKey(workbench, event)) {
-                    refresh_editor = false;
-                    return;
-                }
+                if (try terminal_workbench.handleSidebarKey(workbench, event)) return;
                 if (workbench.activeTab()) |tab| if (tab.handleHeaderKey(event)) return;
 
                 if (modal_host) |host| {
@@ -1236,10 +1227,7 @@ const InputDelivery = struct {
                     }
                 } else {
                     if (terminal_workbench.handleSashMouse(workbench, event)) return;
-                    if (terminal_workbench.handleSidebarMouse(workbench, event)) {
-                        refresh_editor = false;
-                        return;
-                    }
+                    if (terminal_workbench.handleSidebarMouse(workbench, event)) return;
                     if (terminal_workbench.handleTabMouse(workbench, event)) return;
                 }
 

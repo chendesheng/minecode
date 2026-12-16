@@ -38,7 +38,6 @@ pub const TerminalHostLoop = struct {
     workbench: *Workbench,
     output: *std.Io.Writer,
     failure: ?anyerror = null,
-    refresh_editor: bool = false,
     pub fn init(workbench: *Workbench, output: *std.Io.Writer, border_probe_bytes: ?[]const u8, image_probe_bytes: ?[]const u8) !TerminalHostLoop {
         var loop = try ui.HostLoop.init(workbench.allocator, border_probe_bytes);
         errdefer loop.deinit();
@@ -120,10 +119,6 @@ pub const TerminalHostLoop = struct {
             if (self.failure) |err| return err;
             if (shutdown.*) return;
             if (needs_render.*) {
-                if (!ready or self.refresh_editor) {
-                    if (workbench.activeTab()) |current| try current.refresh();
-                }
-                self.refresh_editor = false;
                 needs_render.* = false;
                 try self.render();
             }
@@ -231,13 +226,6 @@ pub const TerminalHostLoop = struct {
     pub fn render(self: *TerminalHostLoop) !void {
         try self.workbench.ui_window.render(self.output, .{});
         try self.output.flush();
-    }
-
-    pub fn renderFirst(self: *TerminalHostLoop) !void {
-        // Use the same pane dispatch as later frames. A registered pane owns
-        // its surface and has no mounted text view.
-        if (self.workbench.activeTab()) |active| try active.refresh();
-        try self.render();
     }
 };
 
