@@ -144,6 +144,7 @@ comptime {
     _ = @import("./vs/workbench/test/browser/parts/activitybar/activitybarPart.test.zig");
     _ = @import("./vs/workbench/test/browser/parts/sidebar/sidebarPart.test.zig");
     _ = @import("./vs/workbench/test/browser/parts/compositeBar.test.zig");
+    _ = @import("./vs/workbench/test/browser/parts/paneCompositePart.test.zig");
     _ = @import("./vs/workbench/browser/parts/panel/panelPart.zig");
 }
 comptime {
