@@ -1,6 +1,9 @@
 // Port of `vscode/extensions/git/src/repository.ts` (terminal SCM subset).
 //
 // Native repositories own their SCM groups, watchers and Quick Diff providers.
+// Like Repository.run, synchronous index operations update model state on
+// completion, including errors. The native Git CLI supplies the status and
+// history refs directly, without optimistic resource groups.
 // The repository also projects `statusbar.ts` commands into the provider's
 // `status_bar_commands`; two string generations keep published titles valid
 // until the SCM activity controller has consumed the latest command list.
@@ -724,6 +727,7 @@ pub const Repository = struct {
             .status_bar_commands = self.status_bar_commands_observable.observable(),
             .history_provider = self.history_provider_observable.observable(),
             .groups_fn = providerGroups,
+            .refresh_fn = refreshProvider,
             .on_did_change_resource_groups = &self.on_groups,
             .on_did_change_resources = &self.on_resources,
             .on_did_change = &self.on_change,
@@ -1263,7 +1267,9 @@ pub const Repository = struct {
         const relative = self.relativePath(path) orelse return error.OutsideRepository;
         const bytes = try codec.encode(self.allocator, contents, encoding);
         defer self.allocator.free(bytes);
-        try (self.git orelse return error.NoGit).stage(self.root, relative, bytes);
+        const git = self.git orelse return error.NoGit;
+        defer self.updateModelState();
+        try git.stage(self.root, relative, bytes);
         self.notifyOriginalResourceChanged(path);
     }
 
@@ -1274,7 +1280,9 @@ pub const Repository = struct {
     // Upstream Repository.revert invalidates the specific original resources
     // as soon as the index operation completes, before the debounced status.
     pub fn runResourceAction(self: *Repository, operation: Git.ResourceAction, paths: []const []const u8) !void {
-        try (self.git orelse return error.NoGit).runResourceAction(self.root, operation, paths);
+        const git = self.git orelse return error.NoGit;
+        defer self.updateModelState();
+        try git.runResourceAction(self.root, operation, paths);
         if (operation != .unstage and operation != .unstage_unborn) return;
         for (paths) |relative| {
             const absolute = std.fs.path.join(self.allocator, &.{ self.root, relative }) catch continue;
@@ -1322,6 +1330,16 @@ pub const Repository = struct {
     }
 
     /// Recomputes the status and rebuilds the group resource lists.
+    fn refreshProvider(context: *anyopaque) void {
+        const self: *Repository = @ptrCast(@alignCast(context));
+        self.updateModelState();
+    }
+
+    pub fn updateModelState(self: *Repository) void {
+        self.refresh() catch {};
+        _ = self.refreshHistoryRefs(true);
+    }
+
     pub fn refresh(self: *Repository) !void {
         self.cancelStatusJob();
         var status_succeeded = false;

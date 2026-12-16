@@ -1090,7 +1090,6 @@ pub const TerminalWorkbench = struct {
                 .host = .{
                     .context = self,
                     .focus_editor = scmFocusEditor,
-                    .refresh_resources = scmRefresh,
                     .did_run_operation = struct {
                         fn run(context: *anyopaque) void {
                             const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
@@ -3757,11 +3756,6 @@ pub const TerminalWorkbench = struct {
     fn scmViewResourceAction(context: *anyopaque, action: scm_view_mod.ResourceAction, resource: *scm_common.ISCMResource) anyerror!void {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         self.git_extension.commands.runResourceAction(action, resource);
-    }
-
-    fn scmRefresh(context: *anyopaque) void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        self.refreshGitStatus();
     }
 
     fn scmFocusEditor(context: *anyopaque) void {

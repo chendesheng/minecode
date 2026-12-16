@@ -87,17 +87,10 @@ fn registerOpenedGitRepository(self: *TerminalWorkbench, provider: *repository_m
     }
     try self.git_extension.provider.attachRepository(provider, &self.window_events, self.host_api);
     if (first) try self.initSCM();
-    provider.base.refresh_fn = refresh;
     const quick = provider.quickDiffProviders();
     try self.scm.registerProvider(provider.interface(), &quick);
     provider.watch(self.file_service_api) catch {};
     self.requestFrame();
-}
-
-fn refresh(context: *anyopaque) void {
-    const repository: *repository_mod.Repository = @ptrCast(@alignCast(context));
-    repository.refresh() catch {};
-    _ = repository.refreshHistoryRefs(true);
 }
 
 fn gitDisabled(context: ?*anyopaque, reason: []const u8) void {

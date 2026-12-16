@@ -13888,10 +13888,16 @@ test "Workbench: git scm integration stages selected inner changes through the d
     const row = for (0..widget.currentHeight()) |row| {
         if (try widget.pointerAt(col, row) == .pointer) break row;
     } else return error.TestExpectedDiffToolbar;
+    // A diff action has its own repository even without a manual SCM
+    // refresh action. Publish both groups before returning to the editor.
+    provider.base.refresh_fn = null;
+    try std.testing.expectEqual(@as(usize, 0), provider.groups[1].resources.items.len);
     var click: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = col + 1, .y = row };
     try std.testing.expect(try tab.handleDiffMouse(&click));
     click.kind = .up;
     try std.testing.expect(try tab.handleDiffMouse(&click));
+    try std.testing.expectEqual(@as(usize, 1), provider.groups[1].resources.items.len);
+    try std.testing.expectEqual(@as(usize, 1), provider.groups[2].resources.items.len);
     try pumpDiffForTests(workbench);
     try std.testing.expectEqual(tab, workbench.activeTab().?);
     const cli = provider.git.?;

@@ -281,7 +281,6 @@ pub const GitExtension = struct {
         errdefer self.model.closeRepository(provider);
         try self.provider.attachRepository(provider, self.options.window, self.options.host_service.?);
         errdefer self.provider.detachSingleRepository(provider);
-        provider.base.refresh_fn = refresh;
         provider.base.accept_input_command = .{ .id = "git.commit", .title = "Commit" };
         provider.base.execute_command = executeCommand;
         provider.base.is_hidden = !self.workspace.hasWorkspaceData();
@@ -298,12 +297,6 @@ pub const GitExtension = struct {
         const provider: *Repository = @ptrCast(@alignCast(context));
         const self: *GitExtension = @ptrCast(@alignCast(provider.host.context));
         try self.commands.executeProviderCommand(provider, command);
-    }
-
-    fn refresh(context: *anyopaque) void {
-        const provider: *Repository = @ptrCast(@alignCast(context));
-        provider.refresh() catch {};
-        _ = provider.refreshHistoryRefs(true);
     }
 
     fn close(context: *anyopaque, provider: *Repository) void {

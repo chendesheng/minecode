@@ -49,7 +49,6 @@ pub const Commands = struct {
         open_diff: *const fn (*anyopaque, []const u8, git_mod.DiffRef, git_mod.DiffRef) anyerror!void,
         open_ref_diff: *const fn (*anyopaque, []const u8, ?[]const u8, ?[]const u8, []const u8, []const u8, []const u8) anyerror!void,
         focus_editor: *const fn (*anyopaque) void,
-        refresh: *const fn (*anyopaque) void,
         files_changed: *const fn (*anyopaque, []const FileChange) void,
         request_frame: *const fn (*anyopaque) void,
     };
@@ -161,7 +160,6 @@ pub const Commands = struct {
                     }
                 }
                 try provider.runResourceAction(operation, paths[0..count]);
-                host.refresh(self.host.context);
             },
             .discard => try self.confirmDiscard(git_resource),
         }
@@ -224,7 +222,10 @@ pub const Commands = struct {
             const git = provider.git orelse return error.NoGit;
             const absolute = try std.fs.path.join(self.allocator, &.{ self.root, self.path });
             defer self.allocator.free(absolute);
-            defer host.refresh(context);
+            // File listeners can close the repository before this returns.
+            defer if (host.resolve_repository(context, self.root)) |current| {
+                if (std.mem.eql(u8, current.root, self.root)) current.updateModelState();
+            };
             var state = try git.status(self.root);
             defer state.deinit(git.allocator);
             const candidates = if (self.untracked) state.untracked_changes else state.working_tree_changes;
@@ -316,7 +317,6 @@ pub const CommandContribution = struct {
     pub const Host = struct {
         context: *anyopaque,
         focus_editor: *const fn (*anyopaque) void,
-        refresh_resources: *const fn (*anyopaque) void,
         did_run_operation: *const fn (*anyopaque) void,
         files_changed: *const fn (*anyopaque, []const FileChange) void,
         request_frame: *const fn (*anyopaque) void,
@@ -418,12 +418,6 @@ pub const CommandContribution = struct {
                         fn run(context: *anyopaque) void {
                             const owner: *CommandContribution = @ptrCast(@alignCast(context));
                             owner.host.focus_editor(owner.host.context);
-                        }
-                    }.run,
-                    .refresh = struct {
-                        fn run(context: *anyopaque) void {
-                            const owner: *CommandContribution = @ptrCast(@alignCast(context));
-                            owner.host.refresh_resources(owner.host.context);
                         }
                     }.run,
                     .files_changed = struct {
@@ -1747,7 +1741,6 @@ pub const CommandContribution = struct {
         const provider = self.model.getRepository(path) orelse return error.NoRepository;
         const encoding = @import("../../../vs/workbench/services/textfile/common/encoding.zig").Encoding;
         try provider.stage(path, changes.originalWithModifiedChanges, std.meta.stringToEnum(encoding, changes.modifiedEncoding) orelse return error.InvalidEncoding);
-        self.host.refresh_resources(self.host.context);
         // Resolve ref "~" again and refresh the same open diff input. A
         // live modified document is retained by the editor service.
         try self.openDiff(path, .index, .working);
@@ -1808,7 +1801,6 @@ pub const CommandContribution = struct {
         const text = try staging.applyLineChanges(a, index, original, inverted.items);
         const Encoding = @import("../../../vs/workbench/services/textfile/common/encoding.zig").Encoding;
         try provider.stage(params.path, text, std.meta.stringToEnum(Encoding, document.encodingName()) orelse return error.InvalidEncoding);
-        self.host.refresh_resources(self.host.context);
         try self.openRefDiff(params.path, head.path, head.ref, params.ref, "HEAD", "Index");
     }
 
@@ -1879,7 +1871,7 @@ pub const CommandContribution = struct {
                     },
                 }
                 if (operation != .unstage) try editor.setCursorPosition(.init(@min(selected.modifiedStartLineNumber +| 1, editor.model.getLineCount()), 1));
-                self.host.refresh_resources(self.host.context);
+                if (operation == .revert) provider.updateModelState();
             }
         }.run;
     }
@@ -2282,7 +2274,6 @@ pub const CommandContribution = struct {
         }
         if (paths.items.len == 0) return;
         try repository.runResourceAction(.stage, paths.items);
-        self.host.refresh_resources(self.host.context);
     }
 
     fn unstageAll(self: *CommandContribution) !void {
@@ -2291,7 +2282,6 @@ pub const CommandContribution = struct {
         if (state.index_changes.len == 0) return;
         const has_head = if (state.head) |branch_ref| branch_ref.ref.commit != null else false;
         try repository.runResourceAction(if (has_head) .unstage else .unstage_unborn, &.{"."});
-        self.host.refresh_resources(self.host.context);
     }
 
     const StashMode = enum { tracked, include_untracked, staged };

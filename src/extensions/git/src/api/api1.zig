@@ -200,7 +200,6 @@ pub fn invoke(a: Allocator, repo: *Repository, name: []const u8, args: Value) !V
         .add, .revert => {
             const head = repo.repository.stateRef().head;
             try repo.runResourceAction(if (method == .add) .stage else if (head == null or head.?.ref.commit == null) .unstage_unborn else .unstage, opts.paths);
-            try repo.refresh();
             return .null;
         },
         else => {
