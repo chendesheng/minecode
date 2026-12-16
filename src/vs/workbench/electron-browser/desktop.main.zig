@@ -96,6 +96,10 @@ pub const DesktopMain = struct {
         _ = try window.services.set(portable_workbench.commands_id, &window.commands);
         try window.registerActions();
         try @import("../workbench.common.main.zig").registerMenus(&window.commands.menus);
+        // Contributions can read settings as soon as the workbench reaches
+        // Ready, before the first request for the context key service.
+        if (window.user_settings_paths.len > 0) try window.ensureConfiguration();
+        window.part.handleChangedPartOptions(window.configuration, null);
     }
 
     pub fn startup(window: *Workbench) !*@import("../../platform/instantiation/common/instantiationService.zig").InstantiationService {

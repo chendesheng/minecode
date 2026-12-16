@@ -14979,7 +14979,11 @@ test "workbench starts contribution and editor factory registries before context
     defer services.deinit();
     var registry = editor_factory.EditorFactoryRegistry.init(allocator);
     defer registry.deinit();
-    const wb = try Workbench.init(allocator, std.testing.io, @import("../vs/editor/standalone/browser/terminalEditorView.zig").View.createWorkbenchHandle, &surface, &services, .{}, .{ .registry = &registry });
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const settings = try seedFile(allocator, std.testing.io, &tmp, "settings.json", "{\"workbench.editor.showTabs\":\"single\"}");
+    defer allocator.free(settings);
+    const wb = try Workbench.init(allocator, std.testing.io, @import("../vs/editor/standalone/browser/terminalEditorView.zig").View.createWorkbenchHandle, &surface, &services, .{ .initial_user_settings_paths = &.{settings} }, .{ .registry = &registry });
     defer wb.deinit();
     const Probe = struct {
         window: *Workbench,
@@ -14990,6 +14994,8 @@ test "workbench starts contribution and editor factory registries before context
             const self: *@This() = @ptrCast(@alignCast(context));
             try std.testing.expectEqual(@as(usize, 0), self.stage);
             try std.testing.expectEqual(.Ready, self.window.lifecycle.phase);
+            try std.testing.expect(self.window.configuration != null);
+            try std.testing.expectEqual(layout_service_mod.EditorTabsMode.single, self.window.part.part_options.show_tabs);
             try std.testing.expect(self.window.layout.main_container == null);
             self.stage = 1;
         }

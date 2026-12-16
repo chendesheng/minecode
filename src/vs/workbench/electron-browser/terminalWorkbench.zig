@@ -1469,10 +1469,8 @@ pub const TerminalWorkbench = struct {
 
         fn create(_: Allocator, accessor: @import("../../platform/instantiation/common/instantiation.zig").ServicesAccessor) !*context_key_mod.IContextKeyService {
             const self = (try accessor.get(id)).window;
-            if (self.user_settings_paths.len > 0) try self.ensureConfiguration();
             self.core.context_keys = (try self.ensureContextKeys()).interface();
             try self.registerNativeListeners();
-            self.part.handleChangedPartOptions(self.configuration, null);
             return &self.core.context_keys;
         }
 
@@ -2781,7 +2779,7 @@ pub const TerminalWorkbench = struct {
         try self.user_keybindings.setPaths(paths, self.file_service_api);
     }
 
-    fn ensureConfiguration(self: *TerminalWorkbench) !void {
+    pub fn ensureConfiguration(self: *TerminalWorkbench) !void {
         if (self.configuration != null) return;
         self.configuration = try ConfigurationService.init(
             self.allocator,
