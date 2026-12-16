@@ -344,11 +344,7 @@ pub fn EditorPart(comptime GroupView: type) type {
                 }
                 for (pane.tabs.items) |tab| {
                     const active_tab = group_focused and pane.activeTab() == tab;
-                    if (@hasField(@typeInfo(@TypeOf(tab)).pointer.child, "header_tab_focused")) tab.header_tab_focused = active_tab;
-                    const desired = active_tab and
-                        tab.terminal_control == null and tab.markdown_preview == null and
-                        (tab.text_editor_header == null or !tab.text_editor_header.?.focused(tab.text_editor_header.?.context));
-                    if (@hasDecl(@typeInfo(@TypeOf(tab)).pointer.child, "setEditorFocused")) tab.setEditorFocused(desired) else _ = tab.view.setFocused(desired);
+                    if (@hasDecl(@typeInfo(@TypeOf(tab)).pointer.child, "setEditorFocused")) tab.setEditorFocused(active_tab) else _ = tab.view.setFocused(active_tab);
                 }
             }
         }

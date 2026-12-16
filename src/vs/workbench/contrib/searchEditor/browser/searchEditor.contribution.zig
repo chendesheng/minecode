@@ -47,7 +47,7 @@ fn createPane(context: *anyopaque, base: *EditorInput, _: pane_registry.PanePlac
         .text_editor_header = .{
             .context = input,
             .rows = Header.rows,
-            .focused = Header.focused,
+            .set_focused = Header.setFocused,
             .configure = Header.configure,
             .dispose = Header.dispose,
             .set_theme = Header.setTheme,
@@ -67,8 +67,10 @@ const Header = struct {
     fn rows(ctx: *anyopaque) usize {
         return input(ctx).search_editor.headerRows();
     }
-    fn focused(ctx: *anyopaque) bool {
-        return input(ctx).search_editor.query_focused;
+    fn setFocused(ctx: *anyopaque, active: bool) bool {
+        const query = input(ctx).search_editor;
+        query.form.setFocused(active and query.query_focused);
+        return query.form.focused;
     }
     fn setTheme(ctx: *anyopaque, palette: ?*const ThemeColors) void {
         const query = input(ctx).search_editor;
@@ -77,11 +79,10 @@ const Header = struct {
         query.form.colors = search_view_mod.resolveWidgetColors(palette, bg, fg);
         if (palette) |colors| query.form.colors.border = colors.colorOr("searchEditor.textInputBorder", query.form.colors.border);
     }
-    fn paint(ctx: *anyopaque, parent: *ui.Node, x: usize, y: usize, width: usize, height: usize, tab_focused: bool) anyerror!void {
+    fn paint(ctx: *anyopaque, parent: *ui.Node, x: usize, y: usize, width: usize, height: usize) anyerror!void {
         if (width == 0 or height == 0) return;
         const query = input(ctx).search_editor;
         if (parent.ownerDocument().defaultView()) |window| query.form.cell_borders = window.cellBorders();
-        query.form.setFocused(tab_focused and query.query_focused);
         const origin = parent.boundingRect();
         try query.renderForm(parent, x -| origin.x.snap(), y -| origin.y.snap(), width, height);
     }

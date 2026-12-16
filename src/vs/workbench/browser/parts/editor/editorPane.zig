@@ -79,11 +79,11 @@ const sash = @import("../../../../base/browser/ui/sash/sash.zig");
 pub const TextEditorHeader = struct {
     context: *anyopaque,
     rows: *const fn (*anyopaque) usize,
-    focused: *const fn (*anyopaque) bool,
+    set_focused: *const fn (*anyopaque, bool) bool,
     configure: *const fn (*anyopaque, *@import("../../../services/configuration/browser/configurationService.zig").ConfigurationService) void,
     dispose: *const fn (*anyopaque) void,
     set_theme: ?*const fn (*anyopaque, ?*const theme_colors_mod.ThemeColors) void = null,
-    paint: ?*const fn (*anyopaque, *ui.Node, usize, usize, usize, usize, bool) anyerror!void = null,
+    paint: ?*const fn (*anyopaque, *ui.Node, usize, usize, usize, usize) anyerror!void = null,
     handle_key: ?*const fn (*anyopaque, *ui.KeyEvent) bool = null,
     element: ?*const fn (*anyopaque) ?*ui.Node = null,
     trigger_action: ?*const fn (*anyopaque) void = null,
@@ -807,7 +807,7 @@ pub const Tab = struct {
         if (self.text_editor_header) |header| {
             if (header.paint) |paint_header| {
                 if (self.element) |parent| {
-                    try paint_header(header.context, parent, x, y, w, h, self.header_tab_focused);
+                    try paint_header(header.context, parent, x, y, w, h);
                 }
             }
         }
@@ -982,7 +982,13 @@ pub const Tab = struct {
         if (self.hasCustomControl() or self.terminal_control != null or self.markdown_preview != null) return;
         if (self.multi_diff) |multi| {
             multi.vtable.set_focused(multi.context, focused) catch {};
-        } else if (self.diff) |diff| diff.widget.setEditorFocused(focused) else _ = self.view.setFocused(focused);
+        } else if (self.diff) |diff| {
+            diff.widget.setEditorFocused(focused);
+        } else if (self.text_editor_header) |header| {
+            self.header_tab_focused = focused;
+            const in_header = header.set_focused(header.context, focused);
+            _ = self.view.setFocused(focused and !in_header);
+        } else _ = self.view.setFocused(focused);
     }
 
     /// The tab's entry in the ported `EditorGroupModel`; the group view maps

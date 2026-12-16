@@ -7049,8 +7049,12 @@ test "Workbench: search editor shows query controls and reruns with independent 
     try query.form.setValue(.search, "beta");
     var enter = ui.KeyEvent{ .key = .enter };
     workbench.setFocus(.sidebar);
+    try std.testing.expect(!query.form.focused);
     try std.testing.expect(!tab.handleHeaderKey(&enter));
     workbench.focusEditor();
+    // The active query accepts input before another frame is presented.
+    try std.testing.expect(query.form.focused);
+    try std.testing.expect(query.form.search.currentNode().? == workbench.ui_window.document().focusedElement());
     try std.testing.expect(tab.handleHeaderKey(&enter));
     try waitForSearch(workbench);
     try std.testing.expect(workbench.activeTab() == tab);
