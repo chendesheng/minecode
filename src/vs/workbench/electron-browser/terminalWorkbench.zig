@@ -899,7 +899,6 @@ pub const TerminalWorkbench = struct {
                     const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
                     host.setFocus(.breadcrumbs);
                     host.statusbar.main_part.clearFocus();
-                    if (host.search_window.view) |view| view.blur();
                 }
             }.run,
             .layout_changed = struct {
@@ -2834,9 +2833,7 @@ pub const TerminalWorkbench = struct {
         self.setFocus(.sidebar);
         if (self.breadcrumbs.activeControl()) |control| control.setFocused(false);
         self.statusbar.main_part.clearFocus();
-        if (std.mem.eql(u8, self.activity_bar_part.active_id orelse "", "search")) {
-            if (self.search_window.view) |view| view.focus();
-        }
+        self.sidebar_part.pane.focusActiveComposite();
     }
 
     pub fn focusEditor(self: *TerminalWorkbench) void {
@@ -2849,7 +2846,6 @@ pub const TerminalWorkbench = struct {
         if (self.scm.changes) |view| view.blurInput();
         if (self.breadcrumbs.activeControl()) |control| control.setFocused(false);
         self.statusbar.main_part.clearFocus();
-        if (self.search_window.view) |view| view.blur();
     }
 
     pub fn focusStatusBar(self: *TerminalWorkbench) void {
@@ -2862,7 +2858,6 @@ pub const TerminalWorkbench = struct {
                 _ = self.statusbar.main_part.focusNextEntry();
             }
         }
-        if (self.search_window.view) |view| view.blur();
     }
 
     /// Upstream `workbench.actions.view.problems`: open the Problems container
@@ -2908,7 +2903,6 @@ pub const TerminalWorkbench = struct {
             self.setFocus(.panel);
             self.statusbar.main_part.clearFocus();
             if (self.breadcrumbs.activeControl()) |control| control.setFocused(false);
-            if (self.search_window.view) |view| view.blur();
         }
         self.layoutAll();
         return true;
@@ -4401,7 +4395,6 @@ pub const TerminalWorkbench = struct {
                 if (!self.geometry().panelShown() or self.panel_part.activePaneComposite() == null) return self.focusEditor();
                 self.setFocus(.panel);
                 self.statusbar.main_part.clearFocus();
-                if (self.search_window.view) |view| view.blur();
             },
             .statusbar => if (self.geometry().statusBarVisible()) self.focusStatusBar() else self.focusEditor(),
             else => self.focusEditor(),

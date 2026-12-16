@@ -2598,7 +2598,7 @@ pub const SearchWindow = struct {
             .layout_controls = layoutControls,
             .layout = layoutBody,
             .focus = focusBody,
-            .unmount = blurBody,
+            .set_focused = setBodyFocused,
         };
     }
 
@@ -2633,9 +2633,13 @@ pub const SearchWindow = struct {
         if (self.view) |view| view.focus();
     }
 
-    fn blurBody(context: *anyopaque) void {
+    fn setBodyFocused(context: *anyopaque, focused: bool) void {
         const self: *SearchWindow = @ptrCast(@alignCast(context));
-        if (self.view) |view| view.blur();
+        const view = self.view orelse return;
+        // Explicit focus requests choose a field through focusBody. A
+        // repeated part focus must preserve the focused result or field.
+        if (focused == view.panel_focused) return;
+        if (focused) view.focus() else view.blur();
     }
 
     pub fn setThemeColors(self: *SearchWindow, palette: ?*const theme_colors_mod.ThemeColors) void {

@@ -534,8 +534,10 @@ pub const SidebarPart = struct {
 
     pub fn openPaneCompositeWithFocus(self: *SidebarPart, id: []const u8, focus: bool) !bool {
         if (self.pane.getPaneComposite(id) == null) return false;
-        if (self.pane.active_id != null and !std.mem.eql(u8, self.pane.active_id.?, id)) self.setActiveContainerVisible(false);
-        self.focusActiveContainer(false);
+        if (self.pane.active_id != null and !std.mem.eql(u8, self.pane.active_id.?, id)) {
+            self.focusActiveContainer(false);
+            self.setActiveContainerVisible(false);
+        }
         const opened = try self.pane.openPaneComposite(id, focus);
         if (opened == null) return false;
         if (!self.visible) {
@@ -544,7 +546,7 @@ pub const SidebarPart = struct {
             try self.on_did_change.fire({});
         }
         self.setActiveContainerVisible(true);
-        self.focusActiveContainer(self.focused);
+        if (self.focused) self.focusActiveContainer(true);
         self.updateTitleArea();
         return true;
     }

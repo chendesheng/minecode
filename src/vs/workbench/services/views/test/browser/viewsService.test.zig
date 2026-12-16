@@ -99,6 +99,17 @@ pub fn Tests(comptime Window: type, comptime factory: @import("../../../../brows
             try std.testing.expect(service.isViewVisible(OutlinePane.ID));
             const search = (try service.openView(SearchView, true)).?;
             try std.testing.expectEqual(search, service.getActiveViewWithId(SearchView).?);
+            try std.testing.expect(search.panel_focused);
+            window.workbench.focusEditor();
+            try std.testing.expect(!search.panel_focused);
+            window.workbench.focusSidebar();
+            try std.testing.expect(search.panel_focused);
+            search.focusReplace();
+            window.workbench.setFocus(.sidebar);
+            try std.testing.expectEqual(.replace, search.focus_field);
+            window.workbench.focusStatusBar();
+            try std.testing.expect(!search.panel_focused);
+            window.workbench.focusSidebar();
             try std.testing.expect(service.isViewVisible(SearchView.ID));
             const descriptor = window.workbench.views_registry.getView(SearchView.ID).?;
             try std.testing.expect(!descriptor.can_toggle_visibility and descriptor.can_move);
