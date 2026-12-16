@@ -183,6 +183,7 @@ pub const NodeRareData = struct {
     /// Event listeners in registration order. Removing marks an entry removed
     /// instead of shifting the list, so an in-progress dispatch stays valid.
     listeners: std.ArrayListUnmanaged(event.ListenerEntry) = .empty,
+    key_default: ?event.KeyDefaultAction = null,
     attributes: std.ArrayListUnmanaged(Attribute) = .empty,
     extra_classes: std.ArrayListUnmanaged(u16) = .empty,
     hover_style: ?HoverStyle = null,
@@ -1300,6 +1301,15 @@ pub const Node = struct {
         try doc.rare_data.put(doc.allocator, self, rare);
         self.bits.has_rare = true;
         return rare;
+    }
+
+    /// A control owns its editing default for the lifetime of its element.
+    pub fn setKeyDefaultAction(self: *Node, action: event.KeyDefaultAction) !void {
+        (try self.ensureRare()).key_default = action;
+    }
+
+    pub fn clearKeyDefaultAction(self: *Node) void {
+        if (self.rareData()) |rare| rare.key_default = null;
     }
 
     pub inline fn hasListeners(self: *const Node) bool {

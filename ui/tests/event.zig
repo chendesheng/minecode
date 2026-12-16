@@ -24,6 +24,63 @@ const TestLog = struct {
     }
 };
 
+test "event: native control defaults follow bubbling and respect cancellation" {
+    var window = try ui.Window.init(std.testing.allocator, .{ .cols = 10, .rows = 5 });
+    defer window.deinit();
+    const doc = window.document();
+    const parent = try doc.createElement(.div);
+    const child = try doc.createElement(.div);
+    child.setFocusable(true);
+    _ = try parent.appendChild(child);
+    doc.setRoot(parent);
+    try std.testing.expect(doc.focus(child));
+
+    const Control = struct {
+        order: usize = 0,
+        cancel: bool = false,
+        fn listener(context: ?*anyopaque, event: *KeyEvent) void {
+            const self: *@This() = @ptrCast(@alignCast(context.?));
+            self.order = 1;
+            if (self.cancel) event.preventDefault();
+        }
+        fn inner(context: *anyopaque, event: *KeyEvent) bool {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            if (event.in_default_action) self.order = self.order * 10 + 2;
+            return false;
+        }
+        fn detach(_: *anyopaque, event: *KeyEvent) bool {
+            event.target.?.remove();
+            return false;
+        }
+        fn outer(context: *anyopaque, _: *KeyEvent) bool {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.order = self.order * 10 + 3;
+            return true;
+        }
+    };
+    var control = Control{};
+    try window.addEventListener(.{ .context = &control, .key_down = Control.listener });
+    try child.setKeyDefaultAction(.{ .context = &control, .run = Control.inner });
+    try parent.setKeyDefaultAction(.{ .context = &control, .run = Control.outer });
+    var key = KeyEvent{ .key = .tab };
+    try std.testing.expect(ui.event.dispatchEventInFocusScope(doc, &key, null));
+    try std.testing.expectEqual(123, control.order);
+    try std.testing.expect(!key.in_default_action and !key.default_prevented);
+    try std.testing.expect(ui.event.dispatchSyntheticKey(child, &key));
+    try std.testing.expectEqual(1, control.order);
+    control.cancel = true;
+    doc.dispatchEvent(&key);
+    try std.testing.expectEqual(1, control.order);
+    control.cancel = false;
+    child.clearKeyDefaultAction();
+    doc.dispatchEvent(&key);
+    try std.testing.expectEqual(13, control.order);
+    try child.setKeyDefaultAction(.{ .context = &control, .run = Control.detach });
+    doc.dispatchEvent(&key);
+    try std.testing.expectEqual(1, control.order);
+    try std.testing.expect(key.target == null);
+}
+
 test "event: key dispatch runs capture, target and bubble" {
     const allocator = std.testing.allocator;
     var doc = try dom.Document.init(allocator, .{ .cols = 10, .rows = 5 });

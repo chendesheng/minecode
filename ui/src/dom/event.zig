@@ -302,7 +302,14 @@ pub fn keyboardEventFor(key: Key, mods: Modifiers) KeyboardEvent {
 
 pub const Phase = enum { capture, target, bubble };
 
+pub const KeyDefaultAction = struct {
+    context: *anyopaque,
+    run: *const fn (*anyopaque, *KeyEvent) bool,
+};
+
 pub const KeyEvent = struct {
+    /// True only while a native control is applying an uncanceled keydown.
+    in_default_action: bool = false,
     key: Key,
     mods: Modifiers = .{},
     /// Bracketed-paste content is text input, not a key press: the host must
@@ -331,6 +338,7 @@ pub const KeyEvent = struct {
     /// Start delivery of a decoded sample. The same storage may have been
     /// used for a previous keydown. Keep the payload and custom properties.
     pub fn prepareForDispatch(self: *KeyEvent, document: ?*dom.Document, receiver: ?*dom.Node) void {
+        self.in_default_action = false;
         self.target = receiver;
         self.document = document;
         self.current_target = null;
@@ -1017,9 +1025,38 @@ fn invokeKeyListenersRare(node: *dom.Node, rare: *const dom.NodeRareData, event:
     }
 }
 
+// WebKit EventDispatcher calls default handlers from the target outwards.
+// Like TermDOM, a control can claim a native key before Tab moves focus.
+// A handler may remove its subtree or replace the whole document.
+fn runControlDefaults(document: *dom.Document, event: *KeyEvent, scope: ?*dom.Node) bool {
+    const target = event.target orelse return false;
+    const lifetime = document.currentGeneration();
+    event.current_target = null;
+    event.in_default_action = true;
+    defer event.in_default_action = false;
+
+    var current: ?*dom.Node = target;
+    while (current) |node| {
+        if (node.rareData()) |rare| {
+            if (rare.key_default) |action| {
+                _ = node.retain();
+                const handled = action.run(action.context, event);
+                if (!lifetime.isCurrent()) return true;
+                const connected = isConnected(document, node);
+                node.release();
+                if (handled or event.default_prevented or !connected) return true;
+            }
+        }
+        if (node == scope) break;
+        current = node.parent;
+    }
+    return false;
+}
+
 fn runDefaultAction(document: *dom.Document, event: *KeyEvent, scope: ?*dom.Node) bool {
-    if (event.mods.ctrl or event.mods.alt) return false;
-    if (event.target) |target| {
+    const target = event.target orelse return false;
+    if (!isConnected(document, target)) return false;
+    if (!event.mods.ctrl and !event.mods.alt) {
         if ((target.isCheckbox() and !target.isDisabled()) or target.isSummary()) {
             const space = switch (event.key) {
                 .enter => target.isSummary(),
@@ -1034,6 +1071,8 @@ fn runDefaultAction(document: *dom.Document, event: *KeyEvent, scope: ?*dom.Node
             }
         }
     }
+    if (runControlDefaults(document, event, scope)) return true;
+    if (event.mods.ctrl or event.mods.alt) return false;
     const direction: FocusDirection = switch (event.key) {
         .tab => if (event.mods.shift) .backward else .forward,
         .backtab => .backward,

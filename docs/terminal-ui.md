@@ -420,6 +420,13 @@ Lightpanda's `EventTarget`/`EventManager` and TermDOM's browser layer:
   rebuild. Declarations cascade through `ComputedStyle`, but there is no
   selector engine, no `mouseenter`/`mouseleave` synthesis and no transition;
   hover never dirties layout.
+- Native keydown runs control defaults after bubbling unless a listener
+  canceled the event. [WebKit's dispatcher](https://github.com/WebKit/WebKit/blob/main/Source/WebCore/dom/EventDispatcher.cpp)
+  visits default handlers from the target outwards. Here a control installs
+  its handler with `Node.setKeyDefaultAction`. Activation of a checkbox or
+  summary takes precedence. An unclaimed Tab continues to focus traversal,
+  following [TermDOM's input order](https://github.com/bikeshaving/termdom/blob/main/src/internal/input.ts).
+  Synthetic key events deliver listeners only.
 - `Element.focusable` opts a node into focus. `Element.tab_index` follows HTML:
   positive values come first in ascending order, `0` keeps tree order, and
   negative values are programmatically focusable but skipped by Tab. Tab is the
