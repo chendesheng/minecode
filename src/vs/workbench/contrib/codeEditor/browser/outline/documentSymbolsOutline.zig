@@ -80,6 +80,8 @@ pub const DocumentSymbolsOutline = struct {
     provider_listener: ?usize = null,
     markers: ?*MarkerDecorationsService = null,
     marker_listener: ?usize = null,
+    configuration_listener: ?usize = null,
+    icon_listener: ?usize = null,
     creator: ?*DocumentSymbolsOutlineCreator = null,
     pending: ?Disposable = null,
     pending_model: ?*OutlineModel = null,
@@ -208,7 +210,7 @@ pub const DocumentSymbolsOutline = struct {
 
     fn createOutline(self: *DocumentSymbolsOutline) !void {
         self.cancelRequest();
-        self.removeMarkerListener();
+        self.clearOutlineListeners();
         const buffer = self.buffer.?;
         if (!self.features.?.document_symbol_provider.has(buffer)) return;
         self.version = buffer.getVersionId();
@@ -253,9 +255,15 @@ pub const DocumentSymbolsOutline = struct {
             model.deinit();
             return;
         }
-        if (!model.isEmpty()) if (self.markers) |markers| {
-            self.applyMarkersToOutline(model) catch {};
-            self.marker_listener = markers.on_did_change_marker.listen(self, onMarkersChanged) catch null;
+        if (!model.isEmpty()) if (self.creator) |creator| {
+            if (self.markers) |markers| {
+                self.applyMarkersToOutline(model) catch {};
+                self.marker_listener = markers.on_did_change_marker.listen(self, onMarkersChanged) catch null;
+            }
+            if (creator.configuration.on_did_change_configuration) |changes| {
+                self.configuration_listener = changes.listen(self, onConfigurationChanged) catch null;
+                self.icon_listener = changes.listen(self, onIconsChanged) catch null;
+            }
         };
         if (self.model == model) model.deinit();
         self.published_version = self.version;
@@ -263,9 +271,29 @@ pub const DocumentSymbolsOutline = struct {
         self.host.request_render(self.host.context);
     }
 
-    fn removeMarkerListener(self: *DocumentSymbolsOutline) void {
+    fn clearOutlineListeners(self: *DocumentSymbolsOutline) void {
         if (self.marker_listener) |id| self.markers.?.on_did_change_marker.unlisten(id);
         self.marker_listener = null;
+        if (self.configuration_listener) |id| self.creator.?.configuration.on_did_change_configuration.?.unlisten(id);
+        self.configuration_listener = null;
+        if (self.icon_listener) |id| self.creator.?.configuration.on_did_change_configuration.?.unlisten(id);
+        self.icon_listener = null;
+    }
+
+    fn onConfigurationChanged(change: config.Change, self: *DocumentSymbolsOutline) !void {
+        if (config.affectsConfiguration(change, outline_config.OutlineConfigKeys.problems_enabled) or config.affectsConfiguration(change, "problems.visibility")) {
+            if (self.markers != null) try self.applyMarkersToOutline(self.model);
+            self.rebuildTree();
+            try self.emitter.fire(.{});
+        }
+        if (config.affectsConfiguration(change, "outline")) try self.emitter.fire(.{});
+        // The breadcrumb source computes the filtered chain on demand.
+        if (config.affectsConfiguration(change, "breadcrumbs")) try self.emitter.fire(.{});
+    }
+
+    fn onIconsChanged(change: config.Change, self: *DocumentSymbolsOutline) !void {
+        if (config.affectsConfiguration(change, outline_config.OutlineConfigKeys.icons)) try self.emitter.fire(.{});
+        if (config.affectsConfiguration(change, "outline")) try self.emitter.fire(.{});
     }
 
     fn onMarkersChanged(buffer: *TextModel, self: *DocumentSymbolsOutline) !void {
@@ -277,7 +305,7 @@ pub const DocumentSymbolsOutline = struct {
 
     fn applyMarkersToOutline(self: *DocumentSymbolsOutline, model: *OutlineModel) !void {
         const creator = self.creator orelse return;
-        if (!creator.enabled("problems.visibility") or !creator.enabled("outline.problems.enabled")) {
+        if (!creator.enabled("problems.visibility") or !creator.enabled(outline_config.OutlineConfigKeys.problems_enabled)) {
             try model.updateMarker(&.{});
             return;
         }
@@ -444,7 +472,7 @@ pub const DocumentSymbolsOutline = struct {
         }
         if (self.cursor_listener) |id| self.editor.?.on_did_change_cursor_position.unlisten(id);
         self.cancelRequest();
-        self.removeMarkerListener();
+        self.clearOutlineListeners();
         if (self.provider_listener) |id| self.features.?.document_symbol_provider.on_did_change.unlisten(id);
         if (self.content_listener) |id| self.buffer.?.removeDidChangeContentListener(id);
         self.elements.deinit();

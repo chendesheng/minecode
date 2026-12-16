@@ -27,6 +27,7 @@ comptime {
     _ = @import("./vs/workbench/contrib/hints/test/browser/hints.test.zig").Tests(@import("./vs/workbench/electron-browser/terminalHost.zig"), @import("./vs/editor/standalone/browser/terminalEditorView.zig").View.createWorkbenchHandle);
     _ = @import("./vs/workbench/test/electron-browser/extensionHostRuntime.test.zig").Tests(@import("./vs/workbench/electron-browser/terminalHost.zig").TerminalWorkbench);
     _ = @import("./vs/workbench/contrib/tasks/test/browser/terminalTaskSystem.integration.test.zig").Tests(@import("./vs/workbench/electron-browser/terminalHost.zig").TerminalWorkbench, @import("./vs/editor/standalone/browser/terminalEditorView.zig").View.createWorkbenchHandle);
+    _ = @import("./vs/workbench/contrib/codeEditor/test/browser/documentSymbolsOutline.test.zig").Tests(@import("./vs/workbench/electron-browser/terminalHost.zig").TerminalWorkbench, @import("./vs/editor/standalone/browser/terminalEditorView.zig").View.createWorkbenchHandle);
     _ = @import("./markdown_extension_tests.zig");
     _ = @import("./tui/app.test.zig");
     _ = @import("./vs/workbench/contrib/files/browser/pager.zig");
