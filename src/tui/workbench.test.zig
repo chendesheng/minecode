@@ -7198,9 +7198,14 @@ test "Workbench: search editor shows query controls and reruns with independent 
 
     try query.form.setValue(.search, "beta");
     const query_node = query.form.search.currentNode().?;
+    const toolbar = query.form.controls[@backingInt(search_widget_mod.Control.more)].?;
+    try std.testing.expect(query.form.last_render_signature == null);
     const input_text = try query_node.textContentAlloc(allocator);
     defer allocator.free(input_text);
     try std.testing.expectEqualStrings("beta", input_text);
+    try renderFrame(workbench, &rendered.writer);
+    try std.testing.expectEqual(query_node, query.form.search.currentNode().?);
+    try std.testing.expectEqual(toolbar, query.form.controls[@backingInt(search_widget_mod.Control.more)].?);
     var enter = ui.KeyEvent{ .key = .enter };
     workbench.setFocus(.sidebar);
     try std.testing.expect(!query.form.focused);

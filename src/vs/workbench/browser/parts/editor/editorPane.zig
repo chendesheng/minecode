@@ -84,7 +84,7 @@ pub const TextEditorHeader = struct {
     configure: *const fn (*anyopaque, *@import("../../../services/configuration/browser/configurationService.zig").ConfigurationService) void,
     dispose: *const fn (*anyopaque) void,
     set_theme: ?*const fn (*anyopaque, ?*const theme_colors_mod.ThemeColors) void = null,
-    paint: ?*const fn (*anyopaque, *ui.Node, usize, usize, usize, usize) anyerror!void = null,
+    layout: *const fn (*anyopaque, *ui.Node, usize, usize) anyerror!void,
     element: ?*const fn (*anyopaque) ?*ui.Node = null,
     trigger_action: ?*const fn (*anyopaque) void = null,
 };
@@ -621,6 +621,7 @@ pub const Tab = struct {
         } else self.view.setThemeColors(if (palette) |value| value.interface() else null);
         if (self.text_editor_header) |header| {
             if (header.set_theme) |set_theme| set_theme(header.context, palette);
+            self.layoutHeader() catch {};
         }
     }
 
@@ -783,6 +784,7 @@ pub const Tab = struct {
         } else {
             self.view.dom_mouse = self.text_editor_header == null;
             try self.view.mountInto(element, x, y, 0);
+            if (self.text_editor_header != null and self.headerElement() == null) try self.layoutHeader();
         }
     }
 
@@ -810,13 +812,12 @@ pub const Tab = struct {
         if (self.last_width != w or self.last_height != h) self.layoutCells(w, h);
         if (self.markdown_preview) |preview| return preview.paint(preview.context, x, y, w, h);
         try self.view.paint();
-        if (self.text_editor_header) |header| {
-            if (header.paint) |paint_header| {
-                if (self.element) |parent| {
-                    try paint_header(header.context, parent, x, y, w, h);
-                }
-            }
-        }
+    }
+
+    fn layoutHeader(self: *Tab) !void {
+        const header = self.text_editor_header orelse return;
+        const parent = self.element orelse return;
+        try header.layout(header.context, parent, self.last_width, self.last_height);
     }
 
     // TextAreaEditContextInput delivers input after uncanceled keydown.
@@ -1153,6 +1154,7 @@ pub const Tab = struct {
         self.editor.setViewport(@max(width, 1), @max(height, 1));
         self.editor.setTopInset(zone_rows);
         self.view.setTopInset(zone_rows);
+        self.layoutHeader() catch {};
         self.view.invalidate();
     }
 

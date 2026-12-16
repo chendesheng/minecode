@@ -119,8 +119,8 @@ pub const SearchWidget = struct {
     controls: [std.enums.values(Control).len]?*ui.Node = @splat(null),
     nodes: [4]?*ui.Node = @splat(null),
     input_rows: [4]?*ui.Node = @splat(null),
-    /// State that produced the retained surface. A frame whose signature is
-    /// unchanged skips the rebuild, so focus/hover and the input DOM survive.
+    /// The sidebar still presents its form with the results. The editor
+    /// instead receives layout, theme, focus and input events directly.
     last_render_signature: ?u64 = null,
 
     pub fn init(allocator: Allocator) !*SearchWidget {
@@ -385,8 +385,8 @@ pub const SearchWidget = struct {
             .background = self.colors.background,
             .color = self.colors.foreground,
         });
-        const signature = self.renderSignature(width, layout);
-        if (signature == self.last_render_signature) return;
+        const signature = if (self.editor_mode) null else self.renderSignature(width, layout);
+        if (signature != null and signature == self.last_render_signature) return;
         self.last_render_signature = null;
         self.nodes = @splat(null);
         self.input_rows = @splat(null);

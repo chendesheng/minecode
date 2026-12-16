@@ -54,7 +54,7 @@ fn createPane(context: *anyopaque, base: *EditorInput, _: pane_registry.PanePlac
             .configure = Header.configure,
             .dispose = Header.dispose,
             .set_theme = Header.setTheme,
-            .paint = Header.paint,
+            .layout = Header.layout,
             .element = Header.element,
             .trigger_action = Header.triggerAction,
         },
@@ -84,12 +84,11 @@ const Header = struct {
         query.form.colors = search_view_mod.resolveWidgetColors(palette, bg, fg);
         if (palette) |colors| query.form.colors.border = colors.colorOr("searchEditor.textInputBorder", query.form.colors.border);
     }
-    fn paint(ctx: *anyopaque, parent: *ui.Node, x: usize, y: usize, width: usize, height: usize) anyerror!void {
-        if (width == 0 or height == 0) return;
+    fn layout(ctx: *anyopaque, parent: *ui.Node, width: usize, height: usize) anyerror!void {
         const query = input(ctx).search_editor;
         if (parent.ownerDocument().defaultView()) |window| query.form.cell_borders = window.cellBorders();
-        const origin = parent.boundingRect();
-        try query.renderForm(parent, x -| origin.x.snap(), y -| origin.y.snap(), width, height);
+        // The query is positioned in the editor instance's coordinate space.
+        try query.renderForm(parent, 0, 0, width, height);
     }
     fn element(ctx: *anyopaque) ?*ui.Node {
         return input(ctx).search_editor.form.element;
