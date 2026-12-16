@@ -50,20 +50,10 @@ pub const WindowContextState = struct {
     sidebar_visible: bool,
     active_activity: []const u8,
     search_results_focused: bool,
-    /// Whether the registered workbench list that most recently took focus
-    /// still owns it. The list owner updates this from its ListFocus handle,
-    /// including when an input inside the same view takes focus.
-    list_focused: bool = false,
-    /// Upstream `listHasSelectionOrFocus` on the last focused list's scoped
-    /// context key service.
-    list_has_selection_or_focus: bool = false,
-    list_double_selection: bool = false,
-    list_multi_selection: bool = false,
     tree_element_can_collapse: bool = false,
     tree_element_has_parent: bool = false,
     tree_element_can_expand: bool = false,
     tree_element_has_child: bool = false,
-    tree_sticky_scroll_focused: bool = false,
     list_search_active: bool = false,
     /// The anchored breadcrumb picker tree owns the keyboard. This is the
     /// terminal stand-in for upstream's scoped `listFocus` on the picker's
@@ -147,19 +137,10 @@ const WindowContextKeys = struct {
     dirty_diff_visible: contextkeys.IContextKey,
     active_custom_editor_id: contextkeys.IContextKey,
     input_focus: contextkeys.IContextKey,
-    list_focus: contextkeys.IContextKey,
-    list_has_selection_or_focus: contextkeys.IContextKey,
-    list_double_selection: contextkeys.IContextKey,
-    list_multi_selection: contextkeys.IContextKey,
-    /// Raw type-navigation overrides read by ListService.typeNavigationMode;
-    /// their empty/true defaults preserve upstream's undefined fallthrough.
-    list_type_navigation_mode: contextkeys.IContextKey,
-    list_automatic_keyboard_navigation: contextkeys.IContextKey,
     tree_element_can_collapse: contextkeys.IContextKey,
     tree_element_has_parent: contextkeys.IContextKey,
     tree_element_can_expand: contextkeys.IContextKey,
     tree_element_has_child: contextkeys.IContextKey,
-    tree_sticky_scroll_focused: contextkeys.IContextKey,
     breadcrumbs_picker_focus: contextkeys.IContextKey,
     focused_view: contextkeys.IContextKey,
     side_bar_focus: contextkeys.IContextKey,
@@ -251,17 +232,10 @@ const WindowContextKeys = struct {
             .text_input_focus = try service.createKey("textInputFocus", .{ .boolean = false }),
             .editor_tab_moves_focus = try service.createKey("editorTabMovesFocus", .{ .boolean = false }),
             .input_focus = try service.createKey("inputFocus", .{ .boolean = false }),
-            .list_focus = try service.createKey("listFocus", .{ .boolean = false }),
-            .list_has_selection_or_focus = try service.createKey("listHasSelectionOrFocus", .{ .boolean = false }),
-            .list_double_selection = try service.createKey("listDoubleSelection", .{ .boolean = false }),
-            .list_multi_selection = try service.createKey("listMultiSelection", .{ .boolean = false }),
-            .list_type_navigation_mode = try service.createKey("listTypeNavigationMode", .{ .string = "" }),
-            .list_automatic_keyboard_navigation = try service.createKey("listAutomaticKeyboardNavigation", .{ .boolean = true }),
             .tree_element_can_collapse = try service.createKey("treeElementCanCollapse", .{ .boolean = false }),
             .tree_element_has_parent = try service.createKey("treeElementHasParent", .{ .boolean = false }),
             .tree_element_can_expand = try service.createKey("treeElementCanExpand", .{ .boolean = false }),
             .tree_element_has_child = try service.createKey("treeElementHasChild", .{ .boolean = false }),
-            .tree_sticky_scroll_focused = try service.createKey("treestickyScrollFocused", .{ .boolean = false }),
             .breadcrumbs_picker_focus = try service.createKey("breadcrumbsPickerFocus", .{ .boolean = false }),
             .focused_view = try service.createKey("focusedView", .{ .string = "" }),
             .side_bar_focus = try service.createKey("sideBarFocus", .{ .boolean = false }),
@@ -462,15 +436,10 @@ pub const WorkbenchContextKeysHandler = struct {
         keys.active_custom_editor_id.set(.{ .string = state.custom_editor_id });
         keys.editor_tab_moves_focus.set(.{ .boolean = state.editor_tab_moves_focus });
         keys.side_bar_focus.set(.{ .boolean = state.sidebar_focused });
-        keys.list_focus.set(.{ .boolean = state.list_focused });
-        keys.list_has_selection_or_focus.set(.{ .boolean = state.list_has_selection_or_focus });
-        keys.list_double_selection.set(.{ .boolean = state.list_double_selection });
-        keys.list_multi_selection.set(.{ .boolean = state.list_multi_selection });
         keys.tree_element_can_collapse.set(.{ .boolean = state.tree_element_can_collapse });
         keys.tree_element_has_parent.set(.{ .boolean = state.tree_element_has_parent });
         keys.tree_element_can_expand.set(.{ .boolean = state.tree_element_can_expand });
         keys.tree_element_has_child.set(.{ .boolean = state.tree_element_has_child });
-        keys.tree_sticky_scroll_focused.set(.{ .boolean = state.tree_sticky_scroll_focused });
         keys.breadcrumbs_picker_focus.set(.{ .boolean = state.breadcrumbs_picker_focused });
         keys.focused_view.set(.{ .string = if (state.bulk_edit_preview_focused)
             "refactorPreview"

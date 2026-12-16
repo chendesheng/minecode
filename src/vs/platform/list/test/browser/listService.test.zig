@@ -1645,6 +1645,13 @@ test "ListService scopes context keys per registration and follows focused scope
     try std.testing.expect(scope_b.getValue("listMultiSelection").boolean);
 
     focus_a.setFocused(false);
+    // Terminal list commands can still target the last selection after blur.
+    try std.testing.expect(keys.getValue("listHasSelectionOrFocus").boolean);
+    try std.testing.expect(keys.getValue("listDoubleSelection").boolean);
+    state_a.count = 0;
+    focus_a.notifySelectionChanged();
+    try std.testing.expect(!keys.getValue("listHasSelectionOrFocus").boolean);
+    try std.testing.expect(!keys.getValue("listDoubleSelection").boolean);
     focus_b.setFocused(true);
     try std.testing.expect(keys.activeScope() == scope_b);
     try std.testing.expect(!keys.getValue("listSelectionNavigation").boolean);
@@ -1655,6 +1662,7 @@ test "ListService scopes context keys per registration and follows focused scope
     focus_b.deinit();
     focus_b_disposed = true;
     try std.testing.expect(keys.activeScope() == null);
+    try std.testing.expect(!keys.getValue("listMultiSelection").boolean);
     try std.testing.expectEqual(@as(usize, 1), service.lists.items.len);
 }
 

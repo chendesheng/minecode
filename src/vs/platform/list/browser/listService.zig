@@ -637,6 +637,7 @@ pub const ListService = struct {
     allocator: std.mem.Allocator,
     lists: std.ArrayList(*Registration) = .empty,
     last_focused_widget: ?*Registration = null,
+    last_selection: ?SelectionKeys = null,
     context_key_service: ?*contextkey.ContextKeyService = null,
     multiple_selection_controller: MultipleSelectionController = .{},
     configuration: ?configuration.IConfigurationService = null,
@@ -647,6 +648,21 @@ pub const ListService = struct {
     on_did_change_find_input: Emitter(void),
     on_did_change_selection: Emitter(void),
     on_did_change_scroll: Emitter(void),
+
+    // Commands invoked outside the list can still target the last focused
+    // widget in the terminal. Keep its selection after blur until another
+    // list takes focus or the registration is disposed.
+    const SelectionKeys = struct {
+        has_selection_or_focus: contextkey.IContextKey,
+        double: contextkey.IContextKey,
+        multi: contextkey.IContextKey,
+
+        fn update(self: SelectionKeys, selected_or_focused: bool, count: usize) void {
+            self.has_selection_or_focus.set(.{ .boolean = selected_or_focused });
+            self.double.set(.{ .boolean = count == 2 });
+            self.multi.set(.{ .boolean = count > 1 });
+        }
+    };
 
     const Registration = struct {
         service: *ListService,
@@ -661,7 +677,6 @@ pub const ListService = struct {
 
         fn onFocus(_: void, self: *Registration) !void {
             self.service.last_focused_widget = self;
-            self.service.refreshScopedContext(self);
             if (self.service.context_key_service) |keys| {
                 if (self.widget.context_scope) |scope| keys.setActiveScope(scope);
             }
@@ -753,10 +768,19 @@ pub const ListService = struct {
         if (self.context_key_service == service) return;
         self.unbindContextKeyService();
         // Defaults when no list has an active scope.
+        _ = try service.createKey("listFocus", .{ .boolean = false });
+        _ = try service.createKey("treestickyScrollFocused", .{ .boolean = false });
+        _ = try service.createKey(list_type_navigation_mode_context_key, .{ .string = "" });
+        _ = try service.createKey(list_automatic_keyboard_navigation_context_key, .{ .boolean = true });
         _ = try service.createKey("listSelectionNavigation", .{ .boolean = false });
         _ = try service.createKey("listSupportsMultiselect", .{ .boolean = true });
         _ = try service.createKey("listSupportsFind", .{ .boolean = true });
         _ = try service.createKey("listScrollAtBoundary", .{ .string = "none" });
+        self.last_selection = .{
+            .has_selection_or_focus = try service.createKey("listHasSelectionOrFocus", .{ .boolean = false }),
+            .double = try service.createKey("listDoubleSelection", .{ .boolean = false }),
+            .multi = try service.createKey("listMultiSelection", .{ .boolean = false }),
+        };
         self.context_key_service = service;
         errdefer self.unbindContextKeyService();
         for (self.lists.items) |entry| {
@@ -773,6 +797,7 @@ pub const ListService = struct {
     pub fn unbindContextKeyService(self: *ListService) void {
         if (self.context_key_service == null) return;
         self.context_key_service = null;
+        self.last_selection = null;
         for (self.lists.items) |entry| entry.disposeContextScope();
     }
 
@@ -794,13 +819,13 @@ pub const ListService = struct {
     /// Each registration keeps its own scope so background widgets retain
     /// independent selection/find/scroll state until focus switches to them.
     fn refreshScopedContext(self: *ListService, entry: *Registration) void {
-        _ = self;
         const widget = entry.widget;
         const scope = widget.context_scope orelse return;
         const sticky = stickyScrollFocusedForWidget(widget);
         const count = selectionCountForWidget(widget);
         scope.setValue("listFocus", .{ .boolean = widget.focus.focused and !sticky });
-        scope.setValue("listHasSelectionOrFocus", .{ .boolean = hasSelectionOrFocusForWidget(widget) });
+        const selected_or_focused = count != 0 or hasFocusForWidget(widget);
+        scope.setValue("listHasSelectionOrFocus", .{ .boolean = selected_or_focused });
         scope.setValue("listDoubleSelection", .{ .boolean = count == 2 });
         scope.setValue("listMultiSelection", .{ .boolean = count > 1 });
         var can_collapse = false;
@@ -820,6 +845,9 @@ pub const ListService = struct {
         scope.setValue("treeElementCanExpand", .{ .boolean = can_expand });
         scope.setValue("treeElementHasChild", .{ .boolean = has_child });
         scope.setValue("treestickyScrollFocused", .{ .boolean = sticky });
+        if (self.last_focused_widget == entry) {
+            if (self.last_selection) |keys| keys.update(selected_or_focused, count);
+        }
     }
 
     fn updateMultipleSelectionSupport(self: *ListService, focus: *ListFocus, value: bool) void {
@@ -1271,7 +1299,10 @@ pub const ListService = struct {
     }
 
     fn hasSelectionOrFocusForWidget(widget: WorkbenchListWidget) bool {
-        if (selectionCountForWidget(widget) > 0) return true;
+        return selectionCountForWidget(widget) > 0 or hasFocusForWidget(widget);
+    }
+
+    fn hasFocusForWidget(widget: WorkbenchListWidget) bool {
         if (widget.has_focus) |has_focus| return has_focus(widget.context);
         if (widget.focus_indices) |focus_indices| return focus_indices(widget.context).len > 0;
         if (widget.focus_index) |focus_index| return focus_index(widget.context) != null;
@@ -1437,12 +1468,10 @@ pub const ListService = struct {
         self.applyFindDefaults(widget);
         try self.lists.append(self.allocator, entry);
         errdefer _ = self.lists.pop();
-        if (self.context_key_service != null) {
-            try self.ensureContextScope(entry);
-            self.refreshScopedContext(entry);
-        }
+        try self.ensureContextScope(entry);
+        if (widget.focus.focused) self.last_focused_widget = entry;
+        self.refreshScopedContext(entry);
         if (widget.focus.focused) {
-            self.last_focused_widget = entry;
             if (self.context_key_service) |keys| {
                 if (entry.widget.context_scope) |scope| keys.setActiveScope(scope);
             }
@@ -1464,7 +1493,10 @@ pub const ListService = struct {
         entry.widget.focus.on_did_dispose.unlisten(entry.dispose_listener);
         entry.disposeContextScope();
         self.allocator.destroy(entry);
-        if (was_last) self.on_did_change_find_input.fire({}) catch {};
+        if (was_last) {
+            if (self.last_selection) |keys| keys.update(false, 0);
+            self.on_did_change_find_input.fire({}) catch {};
+        }
     }
 };
 
