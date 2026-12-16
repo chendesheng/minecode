@@ -1116,10 +1116,6 @@ const InputDelivery = struct {
                 if (workbench.context_menu_service.current != null) return workbench.ui_window.document().dispatchEvent(event);
                 if (workbench.breadcrumbs.pickerVisible() and !workbench.quick_access.isOpen())
                     return workbench.ui_window.document().dispatchEvent(event);
-                if (workbench.accessible_view.visible() and !workbench.quick_access.isOpen()) {
-                    if (event.key != .escape and try terminal_workbench.handleGlobalKey(workbench, event)) return;
-                    if (try workbench.accessible_view.handleKey(event)) return;
-                }
                 // A mounted extension input owns editing and submission, even
                 // for keys also bound by the workbench or the editor.
                 const modal_host = self.helix_runtime.host orelse self.vim_runtime.host;

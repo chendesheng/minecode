@@ -17811,11 +17811,12 @@ test "Diff editor commands: registered accessibility help presents read-only nav
     try std.testing.expect(keys.getValue("accessibilityHelpIsShown").boolean);
     try std.testing.expect(!keys.getValue("editorTextFocus").boolean);
     var select: ui.KeyEvent = .{ .key = .{ .char = 'a' }, .mods = .{ .ctrl = true } };
-    try std.testing.expect(try service.handleKey(&select));
+    try std.testing.expect(wb.dispatchFocusedDomKey(&select));
     var copy: ui.KeyEvent = .{ .key = .{ .char = 'c' }, .mods = .{ .ctrl = true } };
-    try std.testing.expect(try service.handleKey(&copy));
+    try std.testing.expect(wb.dispatchFocusedDomKey(&copy));
     try std.testing.expectEqualStrings(content.items, wb.clipboard_service.text.?);
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(wb, &.{ .key = .f6, .mods = .{ .alt = true } }));
+    var verbosity: ui.KeyEvent = .{ .key = .f6, .mods = .{ .alt = true } };
+    try std.testing.expect(wb.dispatchFocusedDomKey(&verbosity));
     try finishConfigurationUpdates(wb);
     try std.testing.expect(!wb.configuration.?.getBool("accessibility.verbosity.diffEditor", true));
     try std.testing.expect(!widget.currentOptions().accessibility_verbose);
@@ -17826,7 +17827,7 @@ test "Diff editor commands: registered accessibility help presents read-only nav
     defer shorter.deinit();
     try std.testing.expect(std.mem.indexOf(u8, shorter.items, "Disable accessibility verbosity") == null);
     var escape: ui.KeyEvent = .{ .key = .escape };
-    try std.testing.expect(try service.handleKey(&escape));
+    try std.testing.expect(wb.dispatchFocusedDomKey(&escape));
     try std.testing.expect(!service.visible());
     try std.testing.expect(!keys.getValue("accessibilityHelpIsShown").boolean);
     try std.testing.expectEqual(.modified, widget.focused);
@@ -18588,7 +18589,7 @@ test "Workbench: serialize and restore multiple diff file list actions share foc
     try finishConfigurationUpdates(wb);
     try std.testing.expect(!wb.configuration.?.getBool("accessibility.verbosity.multiDiffEditorFileList", true));
     var escape: ui.KeyEvent = .{ .key = .escape };
-    try std.testing.expect(try accessibility.handleKey(&escape));
+    try std.testing.expect(wb.dispatchFocusedDomKey(&escape));
     try std.testing.expect(!accessibility.visible());
     try std.testing.expect(first.fileListFocused());
     try wb.commands.execute("multiDiffEditor.positionFileListLeft");
@@ -20300,10 +20301,10 @@ test "Diff editor commands: accessible hover uses the focused real pane and upda
         const keys = try wb.ensureContextKeys();
         try std.testing.expect(keys.getValue("accessibleViewIsShown").boolean);
         var tab_key: ui.KeyEvent = .{ .key = .tab };
-        try std.testing.expect(try service.handleKey(&tab_key));
+        try std.testing.expect(wb.dispatchFocusedDomKey(&tab_key));
         try std.testing.expectEqual(@as(?usize, 0), service.current.?.focused_action);
         var enter: ui.KeyEvent = .{ .key = .enter };
-        try std.testing.expect(try service.handleKey(&enter));
+        try std.testing.expect(wb.dispatchFocusedDomKey(&enter));
         const details = try std.fmt.allocPrint(a, "{s} details\n", .{name});
         defer a.free(details);
         var updated = try service.current.?.editor.model.getValue(null, false);
@@ -20315,9 +20316,9 @@ test "Diff editor commands: accessible hover uses the focused real pane and upda
         defer help.deinit();
         try std.testing.expect(std.mem.indexOf(u8, help.items, "can be decreased") != null);
         var escape: ui.KeyEvent = .{ .key = .escape };
-        try std.testing.expect(try service.handleKey(&escape));
+        try std.testing.expect(wb.dispatchFocusedDomKey(&escape));
         try std.testing.expectEqual(.View, service.current.?.provider.kind);
-        try std.testing.expect(try service.handleKey(&escape));
+        try std.testing.expect(wb.dispatchFocusedDomKey(&escape));
         try std.testing.expect(!service.visible());
         try std.testing.expect(!controller.should_keep_open_on_editor_mouse_move_or_leave);
         try std.testing.expectEqual(index, controller.widget().focusedHoverPartIndex());

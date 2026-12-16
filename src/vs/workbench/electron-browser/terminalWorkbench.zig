@@ -681,8 +681,8 @@ pub const TerminalWorkbench = struct {
         self.action_widget_service = .{ .allocator = allocator, .context_menu = self.context_menu_service.interface() };
         self.action_widget_api = self.action_widget_service.interface();
         errdefer self.action_widget_service.deinit();
-        self.accessible_view = .init(allocator, io, view_factory, .{ .context = self, .request_frame = requestWorkbenchFrame, .lookup_keybinding = accessibilityKeybindingLabel, .visibility_changed = accessibilityVisibilityChanged, .window = &self.window_events });
-        self.accessible_view.attachWindow(surface, &self.layout.main_container);
+        self.accessible_view = .init(allocator, io, view_factory, .{ .context = self, .request_frame = requestWorkbenchFrame, .lookup_keybinding = accessibilityKeybindingLabel, .visibility_changed = accessibilityVisibilityChanged, .resolve_key = resolveWindowKey, .window = &self.window_events });
+        self.accessible_view.attachWindow(surface);
         errdefer self.accessible_view.deinit();
         try @import("../workbench.common.main.zig").registerAccessibleViews(&self.accessible_view.registry);
         self.accessible_view_api = self.accessible_view.interface();
@@ -4920,7 +4920,8 @@ pub const TerminalWorkbench = struct {
         // it has a label or a container, keydown still reaches the window.
         const focused = doc.focusedElement();
         if (focused == null and !status_focused and !bar_focused) return false;
-        if (focused != null and self.layout.main_container != null and self.layout.main_container.?.contains(focused)) {
+        const in_context_view = if (self.context_view_service.element) |element| element.contains(focused) else false;
+        if (!in_context_view and focused != null and self.layout.main_container != null and self.layout.main_container.?.contains(focused)) {
             const activity = self.activity_bar_part.dom_root;
             const horizontal = self.sidebar_part.bar_element;
             const in_activity_bar = (activity != null and activity.?.contains(focused)) or
@@ -5816,7 +5817,7 @@ fn listSearchStartService(context: *anyopaque, widget: list_service.WorkbenchLis
     try self.list_search_api.start(widget);
 }
 
-fn resolveListKey(context: *anyopaque, event: ui.KeyEvent) ?keybinding_resolver.ResultKind {
+fn resolveWindowKey(context: *anyopaque, event: ui.KeyEvent) ?keybinding_resolver.ResultKind {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     const service = self.ensureGlobalService() catch return null;
     return service.softDispatch(event).kind;
@@ -5826,7 +5827,7 @@ fn listSearchHost(workbench: *TerminalWorkbench) list_search_mod.Host {
     return .{
         .context = workbench,
         .lists = &workbench.lists,
-        .resolve_key = resolveListKey,
+        .resolve_key = resolveWindowKey,
         .context_keys = listSearchContextKeys,
         .sidebar_shown = listSearchSidebarShown,
         .update_context_keys = listSearchUpdateContextKeys,

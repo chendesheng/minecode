@@ -1,17 +1,14 @@
 // Port of the AccessibleView/AccessibleViewService used by
 // `src/vs/workbench/contrib/accessibility/browser/accessibleView.ts`.
-// Terminal adaptation: the caption row, close button and action buttons are a
-// DOM body built on the shared `domViewSurface.BodySurface` helper. The
-// read-only editor below the caption remains the ported terminal editor view:
-// its wrapped rows, caret and selection are owned by the editor view and are
-// composited as cell content (the documented editor-text exception), not
-// rebuilt as separate DOM rows by this overlay. The host composites it and
-// routes modal input; there is no browser accessibility tree or native
-// screen-reader mode detection.
+// The terminal mounts the caption and a read-only editor in a viewport
+// overlay. Its DOM key listener handles the toolbar, copy and Escape.
+// Resolved shortcuts bubble to the window. The editor owns wrapped rows,
+// caret and selection. There is no native browser accessibility tree.
 const Editor = @import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const std = @import("std");
 const ui = @import("ui");
 const api = @import("../../../../platform/accessibility/browser/accessibleView.zig");
+const context_view = @import("../../../../platform/contextview/browser/contextView.zig");
 const registry_mod = @import("../../../../platform/accessibility/browser/accessibleViewRegistry.zig");
 const instantiation = @import("../../../../platform/instantiation/common/instantiation.zig");
 const config = @import("../../../../platform/configuration/common/configuration.zig");
@@ -147,7 +144,6 @@ pub const AccessibleView = struct {
         if (self.editor.screen_width != width or self.editor.screen_height != height - 1) self.editor.setViewport(width, height - 1);
         const fg = if (theme) |colors| colors.color("editorWidget.foreground", .{ 204, 204, 204 }) else ui.Color{ .r = 204, .g = 204, .b = 204 };
         const bg = if (theme) |colors| colors.color("editorWidget.background", .{ 37, 37, 38 }) else ui.Color{ .r = 37, .g = 37, .b = 38 };
-        try self.mount(parent);
         const container = self.container.?;
         try container.setStyle(.{
             .position = .absolute,
@@ -245,14 +241,14 @@ pub const AccessibleViewService = struct {
     editor_listener: ?usize = null,
     ui_window: ?*ui.Window = null,
     cursor_provider: ?ui.Window.CursorRegistration = null,
-    before_paint: ?ui.Window.BeforePaintRegistration = null,
-    render_container: ?*const ?*ui.Node = null,
+    context_view_service: ?context_view.IContextViewService = null,
 
     pub const Host = struct {
         context: *anyopaque,
         request_frame: *const fn (*anyopaque) void,
         window: ?*@import("../../../../base/common/windowDispatch.zig").Queue = null,
         visibility_changed: *const fn (*anyopaque) void,
+        resolve_key: *const fn (*anyopaque, ui.KeyEvent) ?@import("../../../../platform/keybinding/common/keybindingResolver.zig").ResultKind,
         lookup_keybinding: *const fn (*anyopaque, std.mem.Allocator, []const u8) anyerror!?[]const u8,
     };
 
@@ -283,38 +279,41 @@ pub const AccessibleViewService = struct {
         self.provider_id = provider;
     }
 
-    pub fn attachWindow(self: *AccessibleViewService, window: ?*ui.Window, render_container: ?*const ?*ui.Node) void {
+    pub fn attachWindow(self: *AccessibleViewService, window: ?*ui.Window) void {
         if (self.cursor_provider) |reg| {
             self.cursor_provider = null;
             if (self.ui_window) |prev| prev.removeCursorProvider(reg);
         }
-        if (self.before_paint) |reg| {
-            self.before_paint = null;
-            if (self.ui_window) |prev| prev.removeBeforePaint(reg);
-        }
         self.ui_window = window;
-        self.render_container = render_container;
         if (window) |win| {
             self.cursor_provider = win.addCursorProvider(.{
                 .context = self,
                 .resolve = resolveCursor,
                 .priority = 100,
             }) catch null;
-            if (render_container != null) {
-                self.before_paint = win.addBeforePaint(.{
-                    .context = self,
-                    .run = beforePaint,
-                    .order = 82,
-                }) catch null;
-            }
         }
     }
 
-    fn beforePaint(context: *anyopaque) anyerror!void {
+    fn renderContext(context: *anyopaque, parent: *ui.Node) !void {
         const self: *AccessibleViewService = @ptrCast(@alignCast(context));
-        const slot = self.render_container orelse return;
-        const container = slot.* orelse return;
-        try self.render(container);
+        const view = if (self.current) |*value| value else return;
+        // ContextView renders immediately on show, before the next key.
+        if (view.container == null) {
+            try view.mount(parent);
+            const container = view.container.?;
+            container.setPointerEvents(true);
+            try container.addEventListener(.{ .context = self, .key_down = onKeyDown });
+            container.setFocusable(true);
+            try container.setTabIndex(-1);
+            _ = container.focus();
+        }
+        try view.render(parent, self.theme);
+    }
+
+    fn onHide(context: *anyopaque) void {
+        const self: *AccessibleViewService = @ptrCast(@alignCast(context));
+        self.context_view_service = null;
+        self.close(false);
     }
 
     fn resolveCursor(context: *anyopaque) ui.Window.CursorResult {
@@ -325,7 +324,7 @@ pub const AccessibleViewService = struct {
     }
 
     pub fn deinit(self: *AccessibleViewService) void {
-        self.attachWindow(null, null);
+        self.attachWindow(null);
         self.close(false);
         if (self.config_listener) |id| self.configuration.?.on_did_change_configuration.?.unlisten(id);
         if (self.editor_listener) |id| self.editors.?.on_did_active_editor_change.unlisten(id);
@@ -363,12 +362,13 @@ pub const AccessibleViewService = struct {
         self.close(false);
         self.current = view;
         provider_owned = false;
-        if (provider.live) |live| live.connect(live.context, .{ .context = self, .changed = onLiveContentChanged }) catch |err| {
-            self.close(false);
-            return err;
-        };
+        errdefer self.close(false);
+        if (provider.live) |live| try live.connect(live.context, .{ .context = self, .changed = onLiveContentChanged });
         self.updateContextKeys();
         self.host.visibility_changed(self.host.context);
+        const service = (try accessor.get(context_view.context_view_service_id)).*;
+        self.context_view_service = service;
+        try service.showContextView(.{ .context = self, .render = renderContext, .on_hide = onHide });
         self.host.request_frame(self.host.context);
     }
 
@@ -445,6 +445,8 @@ pub const AccessibleViewService = struct {
         };
         var view = self.current orelse return;
         self.current = null;
+        if (self.context_view_service) |service| service.hideContextView();
+        self.context_view_service = null;
         self.updateContextKeys();
         self.host.visibility_changed(self.host.context);
         if (restore_focus) if (view.provider.on_close) |callback| callback.run(callback.context);
@@ -459,15 +461,26 @@ pub const AccessibleViewService = struct {
         self.theme = theme;
         if (self.current) |*view| view.view.setThemeColors(if (theme) |value| value.interface() else null);
     }
-    pub fn render(self: *AccessibleViewService, parent: *ui.Node) !void {
-        if (self.current) |*view| try view.render(parent, self.theme);
-    }
     pub fn cursorCell(self: *AccessibleViewService) ?views.Cell {
         if (self.current) |*view| return view.cursorCell();
         return null;
     }
 
-    pub fn handleKey(self: *AccessibleViewService, event: *ui.KeyEvent) !bool {
+    fn onKeyDown(context: ?*anyopaque, event: *ui.KeyEvent) void {
+        const self: *AccessibleViewService = @ptrCast(@alignCast(context.?));
+        if (event.default_prevented or self.current == null) return;
+        if (event.key != .escape) {
+            if (self.host.resolve_key(self.host.context, event.*)) |kind| {
+                if (kind != .NoMatchingKb) return;
+            }
+        }
+        if (self.handleKey(event) catch true) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+    }
+
+    fn handleKey(self: *AccessibleViewService, event: *ui.KeyEvent) !bool {
         const view = if (self.current) |*value| value else return false;
         if (event.key == .escape) {
             self.close(true);
@@ -494,7 +507,10 @@ pub const AccessibleViewService = struct {
                 try clipboard.writeText(text.items);
                 view.editor.flashRanges(&.{range});
             }
-        } else if (!view.view.dispatchKey(event)) _ = terminal_input.dispatch(view.editor, event.*, &view.is_pasting);
+        } else {
+            // The editor's focused node already received this event.
+            _ = terminal_input.dispatch(view.editor, event.*, &view.is_pasting);
+        }
         self.host.request_frame(self.host.context);
         return true;
     }
