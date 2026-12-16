@@ -2498,6 +2498,12 @@ pub const Editor = struct {
         );
     }
 
+    /// CodeEditorWidget.hasTextFocus. The mounted view publishes text focus
+    /// through setViewFocus, including blur when the editor is hidden.
+    pub fn hasTextFocus(self: *const Editor) bool {
+        return self.hasModel() and self.hasViewFocus();
+    }
+
     pub fn hasViewFocus(self: *const Editor) bool {
         return self.view_focus;
     }

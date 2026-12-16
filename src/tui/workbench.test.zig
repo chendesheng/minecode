@@ -16619,6 +16619,32 @@ test "Code editor service publishes registration changes after updating live edi
     try std.testing.expectEqual(&wb.marker_service, wb.activeTab().?.editor.marker_service);
 }
 
+test "Copy metadata follows text focus across both diff editors" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, io, &tmp, "file.txt", "one");
+    defer allocator.free(path);
+    const window = try TestWindow.init(allocator, io, &.{}, 100, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.enableLanguageFeatures();
+    try wb.editors.openSnapshotDiff(wb.view_factory, io, null, path, "one", "two", "original", "modified");
+    const diff = wb.activeTab().?.diff.?.widget;
+    var frame: std.Io.Writer.Allocating = .init(allocator);
+    defer frame.deinit();
+    for ([_]*Editor{ diff.modified_editor, diff.original_editor }, [_][]const u8{ "two", "one" }) |editor, expected| {
+        if (diff.focusedEditor() != editor) try diff.switchSide();
+        try renderFrame(wb, &frame.writer);
+        try std.testing.expect(editor.hasViewFocus());
+        try editor.setSelection(Range.init(1, 1, 1, 4));
+        try wb.commands.execute("editor.action.clipboardCopyAction");
+        try std.testing.expectEqualStrings(expected, wb.clipboard_service.text.?);
+        try std.testing.expect(wb.clipboard_service.metadataFor(expected, "application/vnd.code.copymetadata") != null);
+    }
+}
+
 test "Diff editor commands resolve the active snapshot pane through their service" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

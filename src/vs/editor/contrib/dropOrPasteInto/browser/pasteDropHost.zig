@@ -76,10 +76,6 @@ pub const Services = struct {
     status_context: *anyopaque = undefined,
     show_status: ?*const fn (context: *anyopaque, label: []const u8) void = null,
     hide_status: ?*const fn (context: *anyopaque) void = null,
-    /// Whether the binding's editor currently owns text focus. Null means the
-    /// single-editor test host, which is always focused.
-    focus_context: *anyopaque = undefined,
-    has_text_focus: ?*const fn (context: *anyopaque, editor: *Editor) bool = null,
     /// Window quick-pick service used for the post-paste/drop variant picker.
     /// When absent (bare test host) the picker completes as "no selection".
     quick_input: ?quick_input_mod.IQuickInputService = null,
@@ -181,8 +177,7 @@ pub const PasteDropHost = struct {
 
     /// Explicit paste command (`editor.action.clipboardPasteAction`).
     pub fn pasteFromClipboard(self: *PasteDropHost, editor: *Editor) !bool {
-        const binding = self.findBinding(editor) orelse return false;
-        if (!binding.hasTextFocus() or editor.isReadOnly()) return false;
+        if (!editor.hasTextFocus() or editor.isReadOnly() or self.findBinding(editor) == null) return false;
         const text = self.services.clipboard.text orelse return false;
         // Like TextAreaEditContextInput.onWillPaste, an unhandled event
         // continues to the editor's default text insertion.
@@ -195,11 +190,12 @@ pub const PasteDropHost = struct {
     /// then the controller writes the copy metadata for the same text.
     pub fn copy(self: *PasteDropHost, editor: *Editor, cut: bool) !void {
         _ = self.findBinding(editor) orelse return;
-        if (cut and editor.isReadOnly()) return;
+        if (!editor.hasTextFocus() or (cut and editor.isReadOnly())) return;
         const empty_selection_clipboard = if (self.services.configuration) |config|
             config.getBool("editor.emptySelectionClipboard", true)
         else
             true;
+        if (!empty_selection_clipboard and editor.getSelection().isEmpty()) return;
         var data = try editor.getDataToCopy(self.allocator, empty_selection_clipboard);
         defer data.deinit();
         try self.services.clipboard.interface().writeText(data.text);
@@ -340,13 +336,6 @@ pub const Binding = struct {
         return result[0..count];
     }
 
-    fn hasTextFocus(self: *Binding) bool {
-        if (self.host.services.has_text_focus) |callback| {
-            return callback(self.host.services.focus_context, self.editor);
-        }
-        return true;
-    }
-
     // ─── Boundary (bracketed paste) ────────────────────────────────────────
 
     fn boundaryPaste(context: *anyopaque, text: []const u8) anyerror!bool {
@@ -394,7 +383,7 @@ pub const Binding = struct {
 
     fn hasTextFocusCallback(context: *anyopaque) bool {
         const self: *Binding = @ptrCast(@alignCast(context));
-        return self.hasTextFocus();
+        return self.editor.hasTextFocus();
     }
 
     fn getModelCallback(context: *anyopaque) ?*TextModel {

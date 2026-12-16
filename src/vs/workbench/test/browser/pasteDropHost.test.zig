@@ -529,6 +529,7 @@ fn createEditor(fixture: *Fixture, path: []const u8, text: []const u8) !*Editor 
     try editor.setLanguage("markdown");
     try fixture.bulk.add(editor.model);
     try fixture.host.attach(editor);
+    editor.setViewFocus(true);
     return editor;
 }
 
@@ -562,6 +563,21 @@ fn appendImage(transfer: *data_transfer.VSDataTransfer, mime_type: []const u8, n
         ImageBytes.data,
         null,
     ));
+}
+
+test "paste/drop host: paste follows editor text focus" {
+    const fixture = try Fixture.init(testing.allocator);
+    defer fixture.deinit();
+    const editor = try createEditor(fixture, "/workspace/docs/target.md", "");
+    defer destroyEditor(fixture, editor);
+    try fixture.clipboard.interface().writeText("text");
+
+    editor.setViewFocus(false);
+    try testing.expect(!try fixture.host.pasteFromClipboard(editor));
+    try expectValue(editor, "");
+    editor.setViewFocus(true);
+    try testing.expect(try fixture.host.pasteFromClipboard(editor));
+    try expectValue(editor, "text");
 }
 
 test "paste/drop host: copy then paste rewrites a link for the target document" {

@@ -3375,8 +3375,6 @@ pub const TerminalWorkbench = struct {
             .status_context = self,
             .show_status = showPasteDropSelector,
             .hide_status = hidePasteDropSelector,
-            .focus_context = self,
-            .has_text_focus = pasteDropHasTextFocus,
             .quick_input = self.quick_input_api,
         });
         errdefer {
@@ -5314,13 +5312,6 @@ fn hidePasteDropSelector(context: *anyopaque) void {
     // Empty status entries are skipped by the status bar, so this hides the
     // "Show paste/drop options..." hint when the pending widget is cleared.
     host.setStatusHint("", .{});
-}
-
-fn pasteDropHasTextFocus(context: *anyopaque, editor: *Editor) bool {
-    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    if (host.focus != .editor) return false;
-    const tab = host.activeTab() orelse return false;
-    return tab.editor == editor;
 }
 
 fn dispatchEditorKeybinding(context: *anyopaque, target: *anyopaque, event: @import("ui").KeyEvent) anyerror!bool {
