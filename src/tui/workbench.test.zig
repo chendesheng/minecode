@@ -3858,16 +3858,19 @@ test "Workbench: view visibility follows panel selection, hide and restore exact
     const views = @import("../vs/workbench/services/views/common/viewsService.zig");
     const Probe = struct {
         service: views.IViewsService,
+        keys: @import("../vs/platform/contextkey/common/contextkey.zig").IContextKeyService,
         visible: std.ArrayList(bool) = .empty,
         consistent: bool = true,
 
         fn changed(event: views.ViewVisibilityChange, self: *@This()) !void {
             if (!std.mem.eql(u8, event.id, OUTPUT_CONTAINER_ID)) return;
             self.consistent = self.consistent and self.service.isViewVisible(event.id) == event.visible;
+            const visible_key = "view." ++ OUTPUT_CONTAINER_ID ++ ".visible";
+            self.consistent = self.consistent and self.keys.getContextKeyValue(visible_key).boolean == event.visible;
             try self.visible.append(std.testing.allocator, event.visible);
         }
     };
-    var probe = Probe{ .service = wb.views_api };
+    var probe = Probe{ .service = wb.views_api, .keys = wb.core.context_keys };
     defer probe.visible.deinit(std.testing.allocator);
     const changes = wb.views_api.on_did_change_view_visibility.?;
     const listener = try changes.listen(&probe, Probe.changed);

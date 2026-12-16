@@ -174,7 +174,7 @@ pub const ContainerRegistration = struct {
     }
 
     fn onVisibilityChanged(change: @import("../../services/views/common/viewsService.zig").ViewVisibilityChange, part: *PaneCompositePart) !void {
-        if (part.view_visibility) |event| try event.fire(change);
+        try part.on_did_change_view_visibility.fire(change);
     }
 
     pub fn dispose(self: ContainerRegistration) void {
@@ -217,7 +217,7 @@ pub const PaneCompositePart = struct {
     /// `AbstractPaneCompositePart.compositeBarPosition`: `null` while the part
     /// does not host the composite bar.
     composite_bar_position: ?CompositeBarPosition = null,
-    view_visibility: ?*@import("../../services/views/common/viewsService.zig").ViewVisibilityEmitter = null,
+    on_did_change_view_visibility: @import("../../services/views/common/viewsService.zig").ViewVisibilityEmitter,
     on_did_pane_composite_open: Emitter(OpenEvent),
     on_did_pane_composite_close: Emitter([]const u8),
     on_did_change: Emitter(void),
@@ -237,6 +237,7 @@ pub const PaneCompositePart = struct {
             .bar = composite_bar.CompositeBarModel.init(allocator),
             .primary_actions = std.array_list.Managed(TitleAction).init(allocator),
             .secondary_actions = std.array_list.Managed(TitleAction).init(allocator),
+            .on_did_change_view_visibility = .init(allocator),
             .on_did_pane_composite_open = Emitter(OpenEvent).init(allocator),
             .on_did_pane_composite_close = Emitter([]const u8).init(allocator),
             .on_did_change = Emitter(void).init(allocator),
@@ -397,7 +398,7 @@ pub const PaneCompositePart = struct {
         const view = if (body.single_view) |*view| view else return;
         if (visible == view.visible or (visible and !body.hasView())) return;
         view.visible = visible;
-        if (self.view_visibility) |event| event.fire(.{ .id = view.id, .visible = visible }) catch {};
+        self.on_did_change_view_visibility.fire(.{ .id = view.id, .visible = visible }) catch {};
     }
 
     pub fn setBodyFocused(self: *PaneCompositePart, focused: bool) void {
@@ -496,6 +497,7 @@ pub const PaneCompositePart = struct {
         }
         self.composite_containers.deinit(self.allocator);
         self.on_did_change.deinit();
+        self.on_did_change_view_visibility.deinit();
         self.on_did_pane_composite_open.deinit();
         self.on_did_pane_composite_close.deinit();
         self.secondary_actions.deinit();

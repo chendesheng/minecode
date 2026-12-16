@@ -618,13 +618,10 @@ test "ViewPaneContainer: body visibility follows collapse, descriptor and compos
             self.consistent = self.consistent and self.second.body == change.visible;
         }
     };
-    var events = views_api.ViewVisibilityEmitter.init(allocator);
-    defer events.deinit();
     var observer = Observer{ .second = &second };
-    _ = try events.listen(&observer, Observer.changed);
     var sidebar = @import("../../../../browser/parts/sidebar/sidebarPart.zig").SidebarPart.init(allocator, std.testing.io);
     defer sidebar.deinit();
-    sidebar.pane.view_visibility = &events;
+    _ = try sidebar.pane.on_did_change_view_visibility.listen(&observer, Observer.changed);
     try sidebar.registerViewPaneContainer(container);
     container.setVisible(true);
     try testing.expect(first.visible and first.body);

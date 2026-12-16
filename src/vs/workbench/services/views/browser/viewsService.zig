@@ -5,6 +5,9 @@
 // constructor reflection. Descriptor IDs retain their existing terminal aliases.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const contextkey = @import("../../../../platform/contextkey/common/contextkey.zig");
+const keys = @import("../../../common/contextkeys.zig");
+const Subscription = @import("../../../../base/common/event.zig").SignalSubscription;
 const api = @import("../common/viewsService.zig");
 const descriptors_mod = @import("viewDescriptorService.zig");
 const PanelPart = @import("../../../browser/parts/panel/panelPart.zig").PanelPart;
@@ -40,6 +43,10 @@ pub const ViewRegistration = struct {
 pub const ViewsService = struct {
     allocator: Allocator,
     on_did_change_view_visibility: api.ViewVisibilityEmitter,
+    context_key_service: contextkey.IContextKeyService = undefined,
+    visible_view_context_keys: std.StringHashMapUnmanaged(contextkey.IContextKey) = .empty,
+    sidebar_visibility: ?Subscription = null,
+    panel_visibility: ?Subscription = null,
     view_descriptor_service: *descriptors_mod.ViewDescriptorService,
     sidebar: *SidebarPart,
     panel: ?*PanelPart = null,
@@ -58,18 +65,43 @@ pub const ViewsService = struct {
             var iterator = self.custom_containers.keyIterator();
             self.disposeCustomContainer(iterator.next().?.*);
         }
-        self.sidebar.pane.view_visibility = null;
-        if (self.panel) |panel| panel.pane.view_visibility = null;
+        if (self.sidebar_visibility) |listener| listener.dispose();
+        if (self.panel_visibility) |listener| listener.dispose();
+        var bindings = self.visible_view_context_keys.iterator();
+        while (bindings.next()) |entry| {
+            entry.value_ptr.dispose();
+            self.allocator.free(entry.key_ptr.*);
+        }
+        self.visible_view_context_keys.deinit(self.allocator);
         self.on_did_change_view_visibility.deinit();
         self.custom_containers.deinit(self.allocator);
         self.view_registrations.deinit(self.allocator);
     }
 
-    pub fn attach(self: *ViewsService, panes: IPaneCompositePartService, layout: layout_mod.IWorkbenchLayoutService) void {
+    pub fn attach(self: *ViewsService, panes: IPaneCompositePartService, layout: layout_mod.IWorkbenchLayoutService, service: contextkey.IContextKeyService) !void {
         self.pane_composite_service = panes;
         self.layout_service = layout;
-        self.sidebar.pane.view_visibility = &self.on_did_change_view_visibility;
-        if (self.panel) |panel| panel.pane.view_visibility = &self.on_did_change_view_visibility;
+        self.context_key_service = service;
+        self.sidebar_visibility = try self.sidebar.pane.on_did_change_view_visibility.listenDisposable(self, onViewsVisibilityChanged);
+        if (self.panel) |panel| self.panel_visibility = try panel.pane.on_did_change_view_visibility.listenDisposable(self, onViewsVisibilityChanged);
+    }
+
+    fn onViewsVisibilityChanged(change: api.ViewVisibilityChange, self: *ViewsService) !void {
+        const key = try self.getOrCreateActiveViewContextKey(change.id);
+        key.set(.{ .boolean = change.visible });
+        try self.on_did_change_view_visibility.fire(change);
+    }
+
+    fn getOrCreateActiveViewContextKey(self: *ViewsService, id: []const u8) !contextkey.IContextKey {
+        if (self.visible_view_context_keys.get(id)) |key| return key;
+        const name = try keys.getVisbileViewContextKey(self.allocator, id);
+        defer self.allocator.free(name);
+        const owned = try self.allocator.dupe(u8, id);
+        errdefer self.allocator.free(owned);
+        try self.visible_view_context_keys.ensureUnusedCapacity(self.allocator, 1);
+        const key = try self.context_key_service.createKey(name, .{ .boolean = false });
+        self.visible_view_context_keys.putAssumeCapacityNoClobber(owned, key);
+        return key;
     }
 
     pub fn registerView(self: *ViewsService, registration: ViewRegistration) !void {

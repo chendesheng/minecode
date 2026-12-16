@@ -1530,7 +1530,7 @@ pub const TerminalWorkbench = struct {
         self.layout.pane_composite_service = self.pane_composite_api;
         self.layout.view_descriptor_service = &self.view_descriptor_service;
         self.window_views.panel = &self.panel_part;
-        self.window_views.attach(self.pane_composite_api, self.layout_api);
+        try self.window_views.attach(self.pane_composite_api, self.layout_api, self.core.context_keys);
         for ([_]ViewRegistration{
             ViewRegistration.pointerSlot(SearchView, &self.search_window.view, .{ .container = "search" }),
             ViewRegistration.pointerSlot(Sidebar, &self.sidebar, .{ .descriptor = "explorer" }),
