@@ -2401,7 +2401,8 @@ remains separate from the service's optional delegate.
   and shared containers. It sets `view.<id>.visible` before the public
   event and clears `focusedView` only when the corresponding view blurs.
   The context service retains generated names for the window lifetime.
-  Standalone Search and Extensions still have separate sidebar bindings.
+  Search still uses a standalone sidebar slot. Extensions uses shared
+  panes for its lists and a separate slot for the container-level lookup.
   `Ctrl-J`
   toggles the panel, `Ctrl-Shift-M` opens/focuses Problems, `Ctrl-Shift-U`
   toggles Output, `Ctrl-Shift-Y` toggles Debug Console and `Alt-Shift-T`

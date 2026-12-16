@@ -431,8 +431,9 @@ identifies Changes and Graph by their registered IDs in service events.
 The Output service observes its view directly. Tasks, extensions and
 channel selection use the same reveal path with caller-selected focus.
 Desktop composition still supplies factory options, sidebar slots and
-an Output link opener. The standalone Search and Extensions slots have
-no shared pane visibility or focus event yet.
+an Output link opener. Search still uses a standalone sidebar slot.
+Extensions uses shared list panes. Its fixed search header and the
+container-level lookup are distinct from those list bodies.
 SCMContribution mounts and unregisters Changes and Graph independently
 of Git activation. Group menus follow the visible repository lifetime.
 The Git provider supplies the input command and an observable action

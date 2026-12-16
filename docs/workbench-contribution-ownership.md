@@ -82,6 +82,16 @@ with [PaneCompositePart](../src/vs/workbench/browser/parts/paneCompositePart.zig
 Hiding a composite detaches its subtree and keeps the view's listeners and
 selection alive. The terminal surface has an explicit unmount hook.
 
+Debug Console, Output and Refactor Preview use the single-view factory
+in PaneCompositePart. It creates the view through the instantiation
+service on first reveal. The preview contribution is already listening
+for edits at BlockRestore and listens for completion during each session.
+[ViewsService](../src/vs/workbench/services/views/browser/viewsService.zig)
+publishes visibility and focus changes from those bodies and from
+[ViewPaneContainer](../src/vs/workbench/browser/parts/views/viewPaneContainer.zig).
+The Output service follows the view event across panel switches. The
+window still supplies the Output path opener and concrete service storage.
+
 The [shell inventory](workbench-shell-inventory.md) records remaining
 window bindings, including editor attachment and launch-time activation.
 
