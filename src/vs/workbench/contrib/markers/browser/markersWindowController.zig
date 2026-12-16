@@ -67,6 +67,8 @@ pub const Controller = struct {
             options.content,
             options.color("input.foreground", .{ 204, 204, 204 }),
             options.color("input.background", .{ 60, 60, 60 }),
+            options.color("badge.foreground", .{ 255, 255, 255 }),
+            options.color("badge.background", .{ 77, 77, 77 }),
         );
     }
 

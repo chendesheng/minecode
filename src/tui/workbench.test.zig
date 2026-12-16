@@ -3424,6 +3424,8 @@ test "Workbench: Problems table mode renders rows and follows filter and tree sw
     try renderFrame(workbench, &out.writer);
     try std.testing.expect(try workbenchFrameHasText(workbench, allocator, "Filter: se"));
     try std.testing.expect(try workbenchFrameHasText(workbench, allocator, "Esc clears"));
+    try std.testing.expect(try workbenchFrameHasText(workbench, allocator, "Showing 1 of 2"));
+    try std.testing.expect(view.filter_widget.badge.hasClass(workbench_css.views.Class.badge));
     const problems = workbench.panel_part.pane.activeContainer().?;
     const caret = workbench.ui_window.textCursor() orelse return error.ExpectedFilterCursor;
     const filter_row = view.filter_widget.element.?;
@@ -3432,6 +3434,16 @@ test "Workbench: Problems table mode renders rows and follows filter and tree sw
     try std.testing.expectEqual(filter.boundingRect().x.snap() + 2, caret.col);
     try std.testing.expectEqual(filter.boundingRect().y.snap(), caret.row);
     try std.testing.expect(filter_row.parent == problems and filter_row.contains(filter));
+    try workbench.resize(48, 18);
+    out.clearRetainingCapacity();
+    try renderFrame(workbench, &out.writer);
+    try std.testing.expect(!try workbenchFrameHasText(workbench, allocator, "Showing 1 of 2"));
+    try std.testing.expectEqual(filter, doc.focusedElement().?);
+    try workbench.resize(110, 18);
+    out.clearRetainingCapacity();
+    try renderFrame(workbench, &out.writer);
+    try std.testing.expect(try workbenchFrameHasText(workbench, allocator, "Showing 1 of 2"));
+    try std.testing.expectEqual(filter, doc.focusedElement().?);
     try std.testing.expect(try workbench.openPanelContainer(DEBUG_CONTAINER_ID));
     try renderFrame(workbench, &out.writer);
     try std.testing.expect(problems.parent == null);
@@ -3504,6 +3516,7 @@ test "Workbench: Problems table mode renders rows and follows filter and tree sw
     try std.testing.expect(dispatchWindowKey(workbench, &ctrl_f));
     try std.testing.expect(view.filter_widget.hasFocus());
     try std.testing.expect(keys.getContextKeyValue("problemsFilterFocus").boolean);
+    try std.testing.expectEqual(.none, view.filter_widget.badge.style().display.?);
     var ctrl_down = ui.KeyEvent{ .key = .down, .mods = .{ .ctrl = true } };
     try std.testing.expect(dispatchWindowKey(workbench, &ctrl_down));
     try std.testing.expect(!view.filter_widget.hasFocus());

@@ -200,7 +200,7 @@ Rules:
   | Workbench `paneviewlet.css` | `0x0270`–`0x0276` | Pane headers, twisties, title and actions. One-row flex layout uses terminal cell widths. |
   | Workbench `editordroptarget.css` | `0x0280` | The viewport drop preview and drag image share z-index 10000 and inherited `pointer-events: none` so their labels cannot intercept a drop. Cell geometry replaces percentage sizing, transitions and opacity. |
   | Editor `dropOrPasteInto/browser/postEditWidget.css` | `0x0290`–`0x0291` | A one-cell insert button uses the button foreground, background and hover colors. The terminal omits pixel padding, margins, borders, rounding and shadow. |
-  | Workbench `views.css` | `0x02a0`–`0x02a3` | Filter row, label, InputBox holder and controls. The panel supplies cell bounds and theme colors. |
+  | Workbench `views.css` | `0x02a0`–`0x02a4` | Filter row, label, InputBox holder, controls and count badge. The badge hides below 50 columns or when it would crowd out the input. The panel supplies cell bounds and theme colors. |
 
   The `linkedEditing.css` and `unicodeHighlighter.css` rules apply to
   model decoration classes during line painting. They keep their upstream

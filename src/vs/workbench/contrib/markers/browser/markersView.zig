@@ -160,6 +160,7 @@ pub const MarkersView = struct {
         self.focus_index = if (self.selection_active and self.activeMarkerCount() > 0) self.selection else null;
         self.scroll = 0;
         self.syncTableSelection();
+        self.updateBadge();
         self.notifyChanged();
     }
 
@@ -317,6 +318,13 @@ pub const MarkersView = struct {
         try self.refreshFilterProjection();
     }
 
+    fn updateBadge(self: *MarkersView) void {
+        const total = self.model.total();
+        const filtered = self.markerCount();
+        var buffer: [64]u8 = undefined;
+        self.filter_widget.updateBadge(if (total == filtered or total == 0) null else std.fmt.bufPrint(&buffer, "Showing {d} of {d}", .{ filtered, total }) catch unreachable);
+    }
+
     fn refreshFilterProjection(self: *MarkersView) !void {
         var fingerprint = self.captureSelection();
         defer if (fingerprint) |*value| value.deinit(self.allocator);
@@ -327,6 +335,7 @@ pub const MarkersView = struct {
         self.focus_index = if (self.selection_active and self.activeMarkerCount() > 0) self.selection else null;
         self.scroll = 0;
         self.syncTableSelection();
+        self.updateBadge();
         self.notifyChanged();
     }
 
@@ -576,6 +585,7 @@ pub const MarkersView = struct {
         self.restoreSelection(fingerprint);
         self.clampSelection();
         self.focus_index = if (self.activeMarkerCount() == 0 or !self.selection_active) null else self.selection;
+        self.updateBadge();
         self.notifyChanged();
     }
 

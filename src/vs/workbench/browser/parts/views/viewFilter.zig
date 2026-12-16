@@ -24,6 +24,10 @@ pub const FilterWidget = struct {
     element: ?*ui.Node = null,
     holder: *ui.Node = undefined,
     controls: *ui.Node = undefined,
+    badge: *ui.Node = undefined,
+    badge_text: std.ArrayList(u8) = .empty,
+    badge_foreground: ui.Color = undefined,
+    badge_background: ui.Color = undefined,
     pending_focus: bool = false,
 
     pub fn init(allocator: std.mem.Allocator, key: contextkey.IContextKey, window: *dispatch.Queue) FilterWidget {
@@ -46,6 +50,7 @@ pub const FilterWidget = struct {
             element.release();
         }
         self.input.deinit();
+        self.badge_text.deinit(self.allocator);
         self.focus_key.dispose();
         for (self.history.items) |entry| self.allocator.free(entry);
         self.history.deinit();
@@ -94,7 +99,17 @@ pub const FilterWidget = struct {
         if (self.input.currentNode()) |node| node.blur();
     }
 
-    pub fn layout(self: *FilterWidget, parent: *ui.Node, bounds: ui.Rect, content: ui.Rect, foreground: ui.Color, background: ui.Color) void {
+    pub fn updateBadge(self: *FilterWidget, message: ?[]const u8) void {
+        const label = message orelse "";
+        self.badge_text.ensureTotalCapacity(self.allocator, label.len) catch return;
+        self.badge_text.clearRetainingCapacity();
+        self.badge_text.appendSliceAssumeCapacity(label);
+        self.update() catch {};
+    }
+
+    pub fn layout(self: *FilterWidget, parent: *ui.Node, bounds: ui.Rect, content: ui.Rect, foreground: ui.Color, background: ui.Color, badge_foreground: ui.Color, badge_background: ui.Color) void {
+        self.badge_foreground = badge_foreground;
+        self.badge_background = badge_background;
         self.placement = .{ .parent = parent, .bounds = bounds, .content = content };
         self.input.color = foreground;
         self.input.background = background;
@@ -113,6 +128,9 @@ pub const FilterWidget = struct {
         self.holder = try doc.createElement(.div);
         _ = try root.appendChild(self.holder);
         try self.holder.addClass(css.Class.input);
+        self.badge = try doc.createElement(.div);
+        _ = try root.appendChild(self.badge);
+        try self.badge.addClass(css.Class.badge);
         self.controls = try doc.createElement(.div);
         _ = try root.appendChild(self.controls);
         try self.controls.addClass(css.Class.controls);
@@ -142,7 +160,10 @@ pub const FilterWidget = struct {
         const where = self.placement orelse return;
         const width = where.content.w.snap();
         const show_controls = width >= css.indent + 20;
-        const field_width = width -| css.indent -| @as(usize, if (show_controls) 13 else 0);
+        const badge_width = @import("../../../../base/browser/ui/domText.zig").textCellWidth(self.badge_text.items);
+        const available = width -| css.indent -| @as(usize, if (show_controls) 13 else 0);
+        const show_badge = badge_width > 0 and width >= css.small_width and available > badge_width + 4;
+        const field_width = if (show_badge) available - badge_width - 4 else available;
         if (self.element == null) try self.create(where.parent, field_width);
         const root = self.element.?;
         if (root.parent != where.parent) _ = try where.parent.appendChild(root);
@@ -154,6 +175,14 @@ pub const FilterWidget = struct {
             .color = self.input.color,
         });
         try self.holder.setStyle(.{ .width = .{ .cells = @floatFromInt(field_width) } });
+        try self.badge.setStyle(.{
+            .display = if (show_badge) null else .none,
+            .left = .{ .cells = @floatFromInt(css.indent + field_width + 1) },
+            .width = .{ .cells = @floatFromInt(badge_width + 2) },
+            .background = self.badge_background,
+            .color = self.badge_foreground,
+        });
+        if (show_badge) try self.badge.setTextContent(self.badge_text.items);
         try self.controls.setStyle(.{
             .display = if (show_controls) null else .none,
             .left = .{ .cells = @floatFromInt(width -| 11) },
