@@ -17406,6 +17406,19 @@ test "Diff editor commands: refactor preview shows real multi-diff models and ap
     const original = wb.activeTab().?.editor.model;
     const initial_panel = wb.geometry().panelShown();
     try std.testing.expect(wb.bulk_edit_api.hasPreviewHandler());
+    const Reveal = struct {
+        window: @TypeOf(wb),
+        enabled_before_input: bool = false,
+
+        fn opened(event: @import("../vs/workbench/browser/parts/paneCompositePart.zig").OpenEvent, self: *@This()) !void {
+            if (std.mem.eql(u8, event.id, Pane.ID)) {
+                self.enabled_before_input = self.window.context_keys.interface().getContextKeyValue("refactorPreview.enabled").boolean and !self.window.bulk_edit_preview.?.hasInput();
+            }
+        }
+    };
+    var reveal = Reveal{ .window = wb };
+    const opening = try wb.panel_part.pane.on_did_pane_composite_open.listenDisposable(&reveal, Reveal.opened);
+    defer opening.dispose();
     const edits = [_]languages.WorkspaceResourceEdit{
         .{ .text = .{ .resource = original.uri(), .range = Range.init(1, 1, 1, 2), .text = "b", .metadata = .{ .label = "Change first", .needs_confirmation = true } } },
         .{ .text = .{ .resource = original.uri(), .range = Range.init(1, 2, 1, 3), .text = "a", .metadata = .{ .label = "Change second" } } },
@@ -17416,6 +17429,7 @@ test "Diff editor commands: refactor preview shows real multi-diff models and ap
     const pane = &wb.bulk_edit_preview.?;
     try std.testing.expect(pane.hasInput());
     try std.testing.expectEqualStrings(Pane.ID, wb.geometry().activePanelId());
+    try std.testing.expect(reveal.enabled_before_input);
     for (0..32) |_| _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io) + 1000);
     const session = pane.session.?;
     try std.testing.expect(session.provider.ready and session.tree_view != null);
@@ -17443,6 +17457,7 @@ test "Diff editor commands: refactor preview shows real multi-diff models and ap
     try expectLine(original, 1, "bld");
     try std.testing.expect(!pane.hasInput());
     try std.testing.expectEqual(initial_panel, wb.geometry().panelShown());
+    try std.testing.expect(!wb.context_keys.interface().getContextKeyValue("refactorPreview.enabled").boolean);
     try std.testing.expect(multi_diff_editor_mod.fromTab(wb.activeTab().?) == null);
 }
 

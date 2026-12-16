@@ -51,7 +51,6 @@ pub const BulkEditPane = struct {
     focused: bool = false,
     status: []const u8 = "",
     menu_context: ?contextkey.IContext = null,
-    context_enabled: ?contextkey.IContextKey = null,
     context_categories: ?contextkey.IContextKey = null,
     context_checked: ?contextkey.IContextKey = null,
     context_grouping: ?contextkey.IContextKey = null,
@@ -104,11 +103,10 @@ pub const BulkEditPane = struct {
     pub fn deinit(self: *BulkEditPane) void {
         self.finish(false, true);
         self.body.deinit();
-        for ([_]?contextkey.IContextKey{ self.context_enabled, self.context_categories, self.context_checked, self.context_grouping }) |key| if (key) |value| value.dispose();
+        for ([_]?contextkey.IContextKey{ self.context_categories, self.context_checked, self.context_grouping }) |key| if (key) |value| value.dispose();
     }
     pub fn bindContextKeys(self: *BulkEditPane, service: contextkey.IContextKeyService) !void {
         self.menu_context = service.getContext();
-        self.context_enabled = try service.createKey("refactorPreview.enabled", .{ .boolean = false });
         self.context_categories = try service.createKey("refactorPreview.hasCategories", .{ .boolean = false });
         self.context_checked = try service.createKey("refactorPreview.hasCheckedChanges", .{ .boolean = false });
         self.context_grouping = try service.createKey("refactorPreview.groupByFile", .{ .boolean = self.group_by_file });
@@ -116,7 +114,6 @@ pub const BulkEditPane = struct {
     }
     fn updateContexts(self: *BulkEditPane) void {
         const session = self.session;
-        if (self.context_enabled) |key| key.set(.{ .boolean = session != null });
         if (self.context_categories) |key| key.set(.{ .boolean = if (session) |value| value.operations.categories.items.len > 1 else false });
         if (self.context_checked) |key| key.set(.{ .boolean = if (session) |value| value.operations.checked.checked_count > 0 else false });
         if (self.context_grouping) |key| key.set(.{ .boolean = self.group_by_file });

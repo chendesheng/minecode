@@ -45,6 +45,8 @@ pub const BulkEditPreviewContribution = struct {
         errdefer a.destroy(self);
         self.* = .{ .allocator = a.*, .views_service = (try accessor.get(views_service.views_service_id)).*, .panes = (try accessor.get(panes.pane_composite_part_service_id)).*, .layout = (try accessor.get(layout.layout_service_id)).*, .editors = (try accessor.get(editor_service.editor_service_id)).*, .dialogs = (try accessor.get(dialogs.dialog_service_id)).* };
         try self.register((try accessor.get(bulk.bulk_edit_service_id)).*);
+        errdefer self.deinit();
+        self.ctx_enabled = try (try accessor.get(contexts.context_key_service_id)).createKey(enabled.Defined, .{ .boolean = false });
         return .from(BulkEditPreviewContribution, self, destroy);
     }
     fn destroy(self: *BulkEditPreviewContribution) void {
@@ -59,6 +61,7 @@ pub const BulkEditPreviewContribution = struct {
     editors: editor_service.IEditorService,
     dialogs: dialogs.IDialogService,
     registration: ?Disposable = null,
+    ctx_enabled: ?contexts.IContextKey = null,
     previous_panel: ?[]u8 = null,
     active: bool = false,
     preserve_panel: bool = false,
@@ -69,12 +72,20 @@ pub const BulkEditPreviewContribution = struct {
     pub fn deinit(self: *BulkEditPreviewContribution) void {
         if (self.registration) |registration| registration.dispose();
         self.registration = null;
+        if (self.ctx_enabled) |key| key.dispose();
+        self.ctx_enabled = null;
         if (self.previous_panel) |id| self.allocator.free(id);
         self.previous_panel = null;
         self.active = false;
     }
     fn showPreview(context: *anyopaque, edits: []const bulk.ResourceEdit, _: bulk.IBulkEditOptions, listener: bulk.PreviewListener) !?Disposable {
         const self: *BulkEditPreviewContribution = @ptrCast(@alignCast(context));
+        // The view descriptor must be active before openView resolves it.
+        // Keep it active across the overlap confirmation and UX restore.
+        if (self.ctx_enabled) |key| key.set(.{ .boolean = true });
+        errdefer if (!self.active) {
+            if (self.ctx_enabled) |key| key.reset();
+        };
         if (self.views_service.getViewWithId(BulkEditPane)) |view| if (view.hasInput()) return Overlap.start(self, view, edits, listener);
         return self.begin(edits, listener);
     }
@@ -107,6 +118,7 @@ pub const BulkEditPreviewContribution = struct {
         if (previous) |id| {
             _ = self.panes.openPaneComposite(id, .panel, false) catch false;
         } else self.layout.setPartHidden(true, .panel) catch {};
+        if (self.ctx_enabled) |key| key.reset();
     }
     fn closePreviewEditors(self: *BulkEditPreviewContribution) void {
         const opened = self.editors.getEditors(self.allocator) catch return;
