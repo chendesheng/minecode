@@ -8,10 +8,10 @@ adapters, their direct importers and the tests covering each extraction.
 | Area | Implemented | Still open |
 | --- | --- | --- |
 | Browser and services | UI queue, timers, capture, window listeners, presentation hooks, descriptors, singleton registry and strict startup | Remove application-specific native forwarding and finish extension transport readiness |
-| Desktop startup | DesktopMain.open, typed Workbench.startup, editor restoration and NativeWindow creation. IWorkbenchHost and workbenchHost.zig have been removed. | Split the native context bindings, remaining service construction and launch setup |
+| Desktop startup | DesktopMain.open, typed Workbench.startup, editor restoration and NativeWindow creation. IWorkbenchHost and workbenchHost.zig have been removed. | Split context consumers, remaining service construction and launch setup |
 | Feature owners | Editor provider lifetime, Explorer and Outline pane construction, composite mounting, Git dependency resolution and earlier controller extractions | Language-client and editor attachment, Git launch adapters and other Phase 4 rows |
 | Rendering | Part-owned presentation hooks, registered overlays and cursor providers. The terminal frame entry delegates to ui.Window. | Finish event-driven updates to retained elements, editor hit testing and caret ownership |
-| Input | Dialog capture, window keybinding listener, editor and panel tab pointer capture, focused diff input | Remove InputDelivery.route and remaining handle*Key and handle*Mouse paths |
+| Input | Dialog and menu capture, window keybinding listener, tab drag cancellation, pane input and terminal reports | Remove InputDelivery.route and remaining handle*Key and handle*Mouse paths |
 | Launch and pager | CLI, reload loop, TerminalHostLoop.run, native wait-file lifetime, separate streaming and Git patch owners | Cross-platform verification and repeat performance checks |
 
 The source inventory uses Minecode `77bfe5bd2` and the pinned
@@ -270,8 +270,11 @@ service and starts the contribution and editor factory registries before
 binding context keys. The notification factory and editor restoration data
 replace their former host callbacks. The returned instantiation service
 creates `NativeWindow`. The portable Workbench no longer takes a host.
-Native context binding still installs several subscriptions in one factory,
-and the concrete window still constructs many services before startup.
+DesktopMain applies configuration and editor options before Ready and
+attaches native listeners before the registries start. Workbench owns
+WorkbenchContextKeysHandler through a typed descriptor. Task bindings,
+history and title menus still depend on the delayed context factory.
+The concrete window still constructs many services before startup.
 
 **Exit check** — Tests verify startup order, contribution phases, restore
 barriers, shutdown during restore, storage joins and partial startup failure.
@@ -444,8 +447,15 @@ composite and its focused descendants. MarkersView consumes filter input
 only in its own subtree. The status bar uses the window keybinding listener
 and keeps focus on the container after clearing an entry. Image preview
 input goes through the registered editor pane. Its fallback opens the
-specific pane input in a text editor. Desktop dispatch still checks for
-an open dialog, handles Escape and selects among the other input targets.
+specific pane input in a text editor. The capture owner handles Escape and
+blur for tab drags. Context menus attach key, mouse and blur listeners
+only while open. EditorPane delivers Markdown, registered pane and diff
+input. The Markdown preview manager supplies clipboard and click actions.
+Search Editor uses the mounted query form and checks tab focus. Terminal
+editor and panel listeners deliver mouse input to the live instance.
+Desktop dispatch still checks modal visibility and selects among other
+input targets. Native adapters still perform hit testing and some direct
+keybinding dispatch.
 
 ### Phase 7 — Finish process launch and retire the shell
 
@@ -721,6 +731,67 @@ samples showed blocked waits in both builds. One initial harness check
 examined process exit immediately after PTY closure. The repeat allowed
 the process to exit and verified all eight exit statuses. The higher
 startup median and spread warrant further investigation.
+
+### Matched startup comparison on 2026-12-16
+
+The repeat used the same fixture and Debug settings as the part comparison.
+Each revision built `bench-open` with `-Dbench-filter=benchmark: startup`.
+Both tests passed at each revision. The cached benchmark executables ran
+from the same working directory with the same staged extensions, seed
+`0x42` and no concurrent builds. Each comparison used ABBA three times,
+giving six samples per revision.
+
+An initial repeat against `2e91a8274` measured 112.22 ms at the baseline
+and 116.21 ms after the context-key change. The latter requested 25,973,893
+bytes. Allocation tracing found repeated default keybinding table builds
+during menu context changes. The stack passed through
+`Menu.onContextChange`, `MenuService.buildGroups` and
+`KeybindingsRegistry.getDefaultKeybindingsForOS`. Menus now request
+shortcut labels when displayed.
+
+| Median | `77bfe5bd2` | `769e96740` |
+| --- | ---: | ---: |
+| Workbench creation and file open | 66,300 µs | 61,514.5 µs |
+| First frame | 29,428 µs | 28,218.5 µs |
+| Startup through first frame | 112,051.5 µs | 105,034.5 µs |
+| First frame allocations / requested bytes | 2,275 / 3,112,319 | 1,461 / 2,897,132 |
+| Startup allocations / requested bytes | 28,767 / 25,429,916 | 28,758 / 23,150,477 |
+| Live bytes after first frame | 15,221,337 | 14,924,130 |
+| Live bytes after disposal | 0 | 0 |
+
+Both extension scans requested 7,907,818 bytes. The first baseline launch
+took 191,908 µs and is included in the sample. These results describe
+the local Debug benchmark up to the menu revision. The installed process
+and interactive latency measurements use a separate workload.
+
+### Local verification after pane input migration
+
+At `6876a2f12` on 2026-12-16, macOS arm64, Zig 0.17.1 Debug, pin
+`e31c2e52`, using the previously installed host dependencies.
+
+| Command or scenario | Observed result |
+| --- | --- |
+| `zig build check check-tests check-workbench ui-test test-e2e-runner test test-extension-host -Dtest-workers=4 -j4 --summary all` | 218/218 steps, 5,137 passed and 105 skipped. Counts exclude cached results. The earlier run at `7ec9889c4` executed more layers, with 10,615 passed and 140 skipped. |
+| `zig build -j3 --summary all` | 392/392 steps |
+| `zig build test-e2e -- --check --suite all` | 173 scripts validated |
+| `zig build test-e2e-local -Dtest-workers=4 --prefix "$prefix" -- --suite offline` | Fresh install, 81 passed and zero failed. Includes the single and multiple file comparisons and real Git show in `git-pager`. |
+| Separate installed `--pager` PTY | Early output before EOF, split UTF-8, later chunks, quit with a pending read, normal EOF and quit all passed. Empty and redirected input were byte-exact. |
+
+The installed PTY comparison repeated the same ABBA sequence twice
+against `77bfe5bd2` with four fresh launches per build. All eight exited
+successfully. Timings include process startup and terminal negotiation.
+
+| Installed PTY | `77bfe5bd2` | `6876a2f12` |
+| --- | ---: | ---: |
+| First visible source, median (range) | 423 ms (366–517) | 432 ms (381–436) |
+| Median cursor latency in each run, ms | 15.81, 2.75, 16.17, 16.39 | 2.93, 2.52, 15.56, 15.84 |
+| Main process CPU 1.2–5.2 seconds after first text | 0.23–0.44 s | 0.19–0.27 s |
+| Main process CPU over next four seconds | 0.00 s | 0.00 s |
+| Output over those four seconds | 0 bytes | 0 bytes |
+
+The settled CPU values are at the precision of macOS `ps`. Both builds
+had a mix of fast and slow input runs. The startup ranges overlap and
+these samples do not establish an installed latency improvement.
 
 Linux, Windows/ConPTY and the remaining routing, preparation and activation
 work are open.

@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-16 working tree based on `fe420f8ee`.
+This snapshot covers the 2026-12-16 working tree based on `6876a2f12`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -10,11 +10,11 @@ Paths are relative to `src/vs/workbench/`.
 
 | File | Lines | Responsibility | Remaining work |
 | --- | ---: | --- | --- |
-| `browser/workbench.zig` | 324 | Strict instantiation, registry startup, lifecycle listeners, part construction, notifications, layout and restore | Separate the cell geometry and editor listener dependencies still reached through Layout |
-| `electron-browser/desktop.main.zig` | 1453 | DesktopMain.open, launch setup, restore and reload, extension startup, input delivery | Transfer launch-only service setup and the remaining InputDelivery.route branches |
+| `browser/workbench.zig` | 335 | Strict instantiation, registry startup, context-key handler, lifecycle listeners, part construction, notifications, layout and restore | Separate the cell geometry and editor listener dependencies still reached through Layout |
+| `electron-browser/desktop.main.zig` | 1417 | DesktopMain.open, launch setup, restore and reload, extension startup, input delivery | Transfer launch-only service setup and the remaining InputDelivery.route branches |
 | `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
-| `electron-browser/terminalHost.zig` | 761 | Readiness, decoding, resize, presentation and native hit testing | Transfer remaining key and mouse forwarding to the focused or hit-tested owners |
-| `electron-browser/terminalWorkbench.zig` | 6478 | Concrete storage, service and context bindings, part wiring and feature adapters | Split configuration and context initialization, provider attachment, view preparation and feature callbacks |
+| `electron-browser/terminalHost.zig` | 739 | Readiness, decoding, resize, presentation and native hit testing | Transfer remaining key and mouse forwarding to the focused or hit-tested owners |
+| `electron-browser/terminalWorkbench.zig` | 6502 | Concrete storage, service and context bindings, part wiring and feature adapters | Split configuration and context initialization, provider attachment, view preparation and feature callbacks |
 
 The production import graph has no `src/tui/` exceptions. The earlier
 `terminalServices.zig` adapter and `browser/workbenchHost.zig` have been
@@ -43,18 +43,22 @@ entry and the generic workbench test fixture.
 | Previous entry point | Current owner and lifetime | Verification |
 | --- | --- | --- |
 | Host startup callbacks | DesktopMain supplies window-scoped registries. Workbench.startup starts contributions and serializers before context bindings and parts. NativeWindow is created after startup returns. | Startup ordering, duplicate startup, disposal before startup, restore and reload tests |
+| Settings and listener order | DesktopMain.initServices applies user settings and editor options before Ready. The window retains native subscriptions before Workbench.startup. Workbench creates and releases WorkbenchContextKeysHandler. Task, history and title menu consumers still bind on context resolution. | Startup probe checks settings and listeners before the context service is resolved, plus disposal and partial startup tests |
 | Host notification and restore callbacks | Notifications factory in `browser/parts/notifications/notificationsCommands.zig` and one-shot Restoration in `browser/parts/editor/editorRestoration.zig` | Notification, session and workspace restoration tests |
 | Window-owned language registrations | `vs/editor/editor.all.zig` owns provider registrations, marker navigation and semantic tokens. Window adapters still bind editors and language clients. | Language feature and extension-host tests |
 | Explorer, Outline and panel mounting | ExplorerViewPaneContainer, OutlineView and PaneCompositePart register, show and detach bodies. View owners release them on disposal. | Sidebar visibility, panel switching and Refactor Preview reopen tests |
 | Git activation dependencies | `extensions/git/src/main.zig` resolves services during registration. The desktop supplies launch options and native adapters. | SCM and Git pager scenarios |
 | Dialog and global keys | Dialog capture precedes focused controls and the window keybinding listener. Other native key paths still call the resolver directly. | Modal interception, bubbling and shortcut tests |
-| Global tab drag forwarding | EditorDropTarget and PanelPart capture the window pointer. Release, loss of capture, blur and disposal end gestures. | Tab transfer, copy, double-click and panel reorder tests |
+| Context menus | ContextMenuService attaches capture and blur listeners for the popup lifetime. Context and floating menus request labels at display time. | Open, Escape, pointer, blur and reopen. Shortcut display before first key and zero hidden menu lookups |
+| Global tab drag forwarding | EditorDropTarget and PanelPart capture the window pointer. Release, Escape, loss of capture, blur and disposal end gestures. | Tab transfer, copy, double-click and panel reorder tests |
 | Surface preparation | Layout owns background changes. ActivityBarPart, SidebarPart, EditorPart, PanelPart and StatusbarPart own presentation registrations and dispose them with the parts. The native frame entry renders the window. | Resize, focus, theme, retained tab, badge and workspace tests |
 | Editor and composite layout | EditorGroupView renders titles and panes. SidebarPart and PanelPart lay out active CompositeBody implementations. Editor hit testing still prepares visible panes. | Modal and split editors, extension trees and Refactor Preview reopen |
 | Problems badges | ActivityUpdater subscribes to marker changes after restoration. PanelPart displays the activity without querying diagnostics. | Initial and changed diagnostic counts, disposal |
 | Panel key forwarding | PanelPart targets the active mounted view. MarkersView handles its filter only on its own keydown path. | Problems filter history, switching to Debug Console, Escape and panel shortcuts |
 | Status keys | The window listener resolves navigation and Escape. StatusbarPart focuses its own container after clearing the entry. | Entry navigation, hover dismissal, two Escape presses and Ctrl-Alt-S |
 | Image keyboard and mouse | RegisteredPane binds the selected image input at creation. ImagePreviewPane disposes it after the view and reopens the bound input through IEditorService. | Zoom after activation, fallback with another group active, reload and session restore |
+| Pane input | EditorPane delivers to the mounted registered, Markdown or diff control. The preview delegate owns clipboard and link actions. Search Editor uses its focused header and mounted query form. | Preview links, selection copy, side-by-side navigation and inactive query rejection |
+| Terminal reports | TerminalEditor binds its instance element. TerminalTabbedView receives panel input. TerminalInstance encodes keys, paste and local mouse reports and releases button state on focus change. | Repaint, scroll without focus, resize, move between hosts and detached node |
 | Native wait and input loop | NativeWindow observes shutdown and owns WaitWindow. TerminalHostLoop drives readiness and joins handlers before returning. | Dirty close, external editor, streamed pager and installed PTY cases |
 
 Earlier extractions include task terminal hosting, focus hints, list search,

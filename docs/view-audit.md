@@ -13,13 +13,17 @@ fix (or the documented terminal exception), and the tests that cover it.
 
 | Interaction | Owner and evidence | Remaining work |
 | --- | --- | --- |
-| Tab gestures | `editorDropTarget.zig:414` and `panelPart.zig:678` take window pointer capture. `src/tui/workbench.test.zig:1947`, `:3653` and `:11465` cover copy, reorder and cancellation. | Initial tab targeting, Escape and window blur still involve native adapters. |
-| View lifetime | `paneCompositePart.zig:245` mounts the registered body. `sidebarPart.zig:308` and `panelPart.zig:418` delegate layout to it. `src/tui/workbench.test.zig:16083` verifies Refactor Preview button identity and interaction after reopen. | Some bodies still rebuild children on presentation. |
+| Tab gestures | `editorDropTarget.zig:415` and `panelPart.zig:678` take window pointer capture. `src/tui/workbench.test.zig:1946`, `:3653` and `:11515` cover copy, reorder and cancellation. | The native adapter still targets initial presses. The capture owner handles Escape and blur. |
+| View lifetime | `paneCompositePart.zig:245` mounts the registered body. `sidebarPart.zig:308` and `panelPart.zig:418` delegate layout to it. `src/tui/workbench.test.zig:16162` verifies Refactor Preview button identity and interaction after reopen. | Some bodies still rebuild children on presentation. |
 | Panel keyboard focus | `panelPart.zig:468` dispatches to the active body through `paneCompositePart.zig:269`. `src/tui/workbench.test.zig:3038` verifies that Debug Console input leaves the hidden Problems filter alone. | The desktop still chooses between the panel, sidebar and editor. |
-| Status bar keyboard focus | `statusbarPart.zig:578` focuses the bar after clearing a label. `src/tui/workbench.test.zig:7271` and `:7338` cover window dispatch, Escape and Ctrl-Alt-S. | `terminalWorkbench.zig:5160` still selects the initial DOM scope. |
-| Image input | `imagePreviewPane.zig:786` and `:832` bind input and run actions on the pane. `src/tui/workbench.test.zig:9340` and `:9388` cover group identity and focus before zoom. | Editor hit testing still translates coordinates centrally. |
-| Modal input | `dialog.web.contribution.zig:68` captures keys before `keybindingService.zig:171`. `src/tui/workbench.test.zig:15448` covers the modal shortcut. | The native entry still checks dialog visibility before dispatch. |
-| Diff focus | `desktop.main.zig:1439` and `builtinExtensionHost.zig:7` select the focused control. `scripts/e2e/cases/git-pager.e2e` exercises both sides in the installed application. | Modal extension selection still passes through desktop input delivery. |
+| Status bar keyboard focus | `statusbarPart.zig:578` focuses the bar after clearing a label. `src/tui/workbench.test.zig:7279` and `:7364` cover window dispatch, Escape and Ctrl-Alt-S. | `terminalWorkbench.zig:5183` still selects the initial DOM scope. |
+| Image input | `imagePreviewPane.zig:823` and `:828` bind input and run actions on the pane. `src/tui/workbench.test.zig:9374` and `:9422` cover group identity and focus before zoom. | Editor hit testing still translates coordinates centrally. |
+| Modal input | `dialog.web.contribution.zig:68` captures keys before `keybindingService.zig:171`. `src/tui/workbench.test.zig:15527` covers the modal shortcut. | The native entry still checks dialog visibility before dispatch. |
+| Diff focus | `desktop.main.zig:1403` and `builtinExtensionHost.zig:7` select the focused control. `scripts/e2e/cases/git-pager.e2e` exercises both sides in the installed application. | Modal extension selection still passes through desktop input delivery. |
+| Context menu | `contextMenuService.zig:96` installs popup listeners. `src/tui/workbench.test.zig:24324` checks key capture, pointer movement and listener count on dismissal. | The native entry still tests whether an overlay is open. |
+| Markdown preview | `editorPane.zig:561` and `:572` dispatch to the delegate in `previewTerminal.zig:246`. `src/tui/workbench.test.zig:925` covers relative links in both preview modes. | Webview messages use typed terminal callbacks. |
+| Terminal | `terminalEditor.zig:53` targets the mounted instance. `terminalInstance.zig:565` handles mouse reports. `src/tui/workbench.test.zig:12724` checks removal after a move. | Desktop still selects the terminal key path. |
+| Search Editor | `editorPane.zig:804` respects tab focus and `searchEditor.zig:189` handles form keydown. `src/tui/workbench.test.zig:6909` exercises the query and result controls. | The editor host still selects the header target. |
 
 ## Remediation status dashboard (2026-12-03)
 

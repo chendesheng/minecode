@@ -9,6 +9,27 @@ The reference is `vscode/src/vs/workbench/browser/workbench.ts` at
 The [shell inventory](workbench-shell-inventory.md) tracks the remaining
 desktop adapters, importers, tests and ownership gaps.
 
+## Startup and input ownership on 2026-12-16
+
+Following `desktop.main.ts` and `workbench.ts`, user settings and native
+listeners are available before Ready. Workbench instantiates the context
+handler after the contribution and editor factory registries start.
+The factory still binds history, tasks and title menus. Native listeners
+are individually disposable, including when startup fails.
+
+`ContextMenuHandler` in the pin registers blur and pointer listeners with
+the menu. The cell popup uses window capture and a host focus subscription
+for the same lifetime. Escape goes to a captured drag source unless a
+dialog owns input. A plain pointer capture does not consume Escape.
+
+`TerminalEditor._registerListeners` and `TerminalTabbedView` bind their
+own instance elements. The Zig equivalent keeps VT encoding on the live
+instance across moves and detaches the old editor listener on disposal.
+For Markdown, the preview delegate handles the equivalents of webview
+`openLink` and `didClick` messages. The desktop still decides when to
+offer a key to the terminal, editor or other parts. Header and pane
+pointer targeting still starts in the native adapter.
+
 ## Presentation ownership on 2026-12-16
 
 The activity bar, sidebar, editor, panel and status bar each own their window

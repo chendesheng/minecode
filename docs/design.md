@@ -1382,9 +1382,11 @@ in [terminal-ui.md](terminal-ui.md).
 
 ### Desktop startup and terminal input
 
-The desktop composition entry creates the window-scoped service collection.
+The desktop composition entry creates the window-scoped service collection,
+loads user settings and attaches native listeners before Ready.
 Workbench.startup resolves services, starts contributions and editor
-factories, creates parts and notifications, builds the layout and restores
+factories, creates the context-key handler, parts and notifications,
+builds the layout and restores
 editors. DesktopMain then creates NativeWindow through the returned
 instantiation service. NativeWindow observes completed shutdown and tracks
 wait files for external editing and paging. The terminal document is ready
@@ -1396,7 +1398,25 @@ Terminal tabs can explicitly unmount their native surface. Dialogs capture
 window events and the window keybinding service receives bubbling keydowns.
 Editor and panel tab drags use window pointer capture in place of browser
 drag events. The [shell inventory](workbench-shell-inventory.md) identifies
-the remaining central routing and view callbacks.
+the remaining central routing and view callbacks. The window queue
+delivers Escape cancellation to the captured drag owner and releases
+pointer capture on blur. An open context menu installs its own window
+capture and blur listeners and releases them before running its action.
+
+The retained terminal editor element and the panel tabbed view send input
+to the same live TerminalInstance. The VT encoder replaces browser xterm
+input handling and resets its held button on focus change. Markdown preview
+links and source clicks go through the current preview delegate, replacing
+the extension webview message transport. The preview receives clipboard
+access from its manager. Search Editor routes form events through the
+mounted header while result scrolling remains with the editor.
+
+Menu refresh evaluates visibility and enablement. The context menu and
+floating menu request accelerator labels when presenting an action. This
+follows `ContextMenuHandler` and `FloatingMenu` in the pin. The terminal
+adapts the global and active-editor resolvers into a single label lookup.
+The popup copies the label so a binding change cannot invalidate visible
+text.
 
 The panel sends keydown to the active mounted body. A hidden Problems
 filter retains its text while Debug Console owns input. Clearing a status
