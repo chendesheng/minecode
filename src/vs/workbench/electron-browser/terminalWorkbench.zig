@@ -1188,7 +1188,6 @@ pub const TerminalWorkbench = struct {
                         editor.attachKeybindingDispatch(.{ .context = host, .dispatch = dispatchEditorKeybinding, .lookup = lookupEditorKeybinding });
                         host.configured_languages.applyToEditor(editor);
                         if (host.language_catalog_api) |catalog| editor.applyLanguageCatalog(catalog) catch {};
-                        host.json_runtime.maybeStart(editor.languageId());
                     }
                 }.configure,
                 .apply_editor_override = struct {
@@ -1443,7 +1442,7 @@ pub const TerminalWorkbench = struct {
         });
         try self.editors.watchVisibleEditors(self.file_service_api, self.workspace);
         errdefer self.editors.disposeVisibleEditorWatches();
-        try self.json_runtime.attach(self.file_service_api);
+        try self.json_runtime.attach(self.file_service_api, &self.text_model_resolver);
         return self;
     }
 

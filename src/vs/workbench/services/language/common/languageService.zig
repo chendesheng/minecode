@@ -1,8 +1,8 @@
 // Port of the portable subset of
 // `src/vs/workbench/services/language/common/languageService.ts`.
 //
-// Terminal adaptations: contributions are registered explicitly (there is no
-// extension host or extension-point collector), most `isValidLanguageExtensionPoint`
+// Terminal adaptations: compiled contributions register explicitly. Most
+// `isValidLanguageExtensionPoint`
 // checks are enforced by the typed `ILanguageExtensionPoint`, and configuration
 // changes are delivered by the stable ConfigurationServiceBinding to each
 // document language service. `configuration` paths/icon URIs are carried through.
@@ -234,6 +234,57 @@ const EditorPart = @import("../../../browser/parts/editor/editorPart.zig").Edito
 const ConfigurationServiceBinding = @import("../../configuration/browser/configurationService.zig").ConfigurationServiceBinding;
 const SignalSubscription = @import("../../../../base/common/event.zig").SignalSubscription;
 const ILanguageAssociation = @import("../../../../editor/common/services/languagesAssociations.zig").ILanguageAssociation;
+
+/// WorkbenchLanguageService forwards rich language requests to extension
+/// activation. Each native document has its own LanguageService. Subscribe
+/// once per shared model and deliver its initial request, which ran during
+/// TextModel construction before the model was published.
+pub const LanguageActivation = struct {
+    const Document = @import("../../../../editor/common/services/editorDocument.zig").EditorDocument;
+    const Model = @import("../../../../editor/common/model/textModel.zig").TextModel;
+    const Resolver = @import("../../textmodelResolver/common/textModelResolverService.zig").TextModelResolverService;
+
+    allocator: Allocator,
+    context: *anyopaque,
+    on_language: *const fn (*anyopaque, []const u8) void,
+    added: ?SignalSubscription = null,
+    removed: ?SignalSubscription = null,
+    requests: std.AutoHashMapUnmanaged(*Model, SignalSubscription) = .empty,
+
+    pub fn attach(self: *LanguageActivation, resolver: *Resolver) !void {
+        errdefer self.deinit();
+        self.removed = try resolver.modelService().on_model_removed.listenDisposable(self, onModelRemoved);
+        self.added = try resolver.observeDocuments(self, onModelAdded);
+    }
+
+    fn onModelAdded(self: *LanguageActivation, document: *Document) void {
+        const slot = self.requests.getOrPut(self.allocator, document.model) catch return;
+        if (slot.found_existing) return;
+        slot.value_ptr.* = document.language_service.onDidRequestRichLanguageFeatures.listenDisposable(self, onDidRequestRichLanguageFeatures) catch {
+            _ = self.requests.remove(document.model);
+            return;
+        };
+        self.on_language(self.context, document.model.getLanguageId());
+    }
+
+    fn onDidRequestRichLanguageFeatures(language: []const u8, self: *LanguageActivation) !void {
+        self.on_language(self.context, language);
+    }
+
+    fn onModelRemoved(model: @import("../../../../editor/common/services/resolverService.zig").IResolvedTextEditorModel, self: *LanguageActivation) !void {
+        if (self.requests.fetchRemove(model.textEditorModel)) |entry| entry.value.dispose();
+    }
+
+    pub fn deinit(self: *LanguageActivation) void {
+        if (self.added) |listener| listener.dispose();
+        if (self.removed) |listener| listener.dispose();
+        self.added = null;
+        self.removed = null;
+        var listeners = self.requests.valueIterator();
+        while (listeners.next()) |listener| listener.dispose();
+        self.requests.clearAndFree(self.allocator);
+    }
+};
 
 /// The terminal currently keeps a language service per shared editor document,
 /// not one process-global registry. Broadcast the upstream updateMime event

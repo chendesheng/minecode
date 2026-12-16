@@ -10,6 +10,8 @@ const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
 const Subscription = @import("../../../../vs/base/common/event.zig").SignalSubscription;
+const Resolver = @import("../../../../vs/workbench/services/textmodelResolver/common/textModelResolverService.zig").TextModelResolverService;
+const LanguageActivation = @import("../../../../vs/workbench/services/language/common/languageService.zig").LanguageActivation;
 const files = @import("../../../../vs/platform/files/common/files.zig");
 const dispatch = @import("../../../../vs/base/common/windowDispatch.zig");
 const std_uri = @import("../../../../vs/base/common/stdUri.zig");
@@ -38,18 +40,22 @@ pub const JsonLanguageRuntime = struct {
     configuration_listener: ?Subscription = null,
     workspace_listener: ?Subscription = null,
 
-    pub fn attach(self: *JsonLanguageRuntime, service: files.IFileService) !void {
+    languages: ?LanguageActivation = null,
+
+    pub fn attach(self: *JsonLanguageRuntime, service: files.IFileService, resolver: *Resolver) !void {
         errdefer self.detach();
         self.file_listener = try service.on_did_files_change.listenDisposable(self, onDidFilesChange);
         self.configuration_listener = try self.configuration_binding.on_did_change_configuration.listenDisposable(self, onConfigurationChanged);
         self.workspace_listener = try self.workspace.on_did_change_workspace_folders.listenSignal(self, onWorkspaceFoldersChanged);
+        self.languages = .{ .allocator = self.allocator, .context = self, .on_language = onLanguage };
+        try self.languages.?.attach(resolver);
     }
 
     pub fn registerProviders(
         self: *JsonLanguageRuntime,
         language: *@import("../../../../vs/editor/common/services/languageFeaturesService.zig").LanguageFeaturesService,
         markers: *@import("../../../../vs/platform/markers/common/markerService.zig").MarkerService,
-        resolver: *@import("../../../../vs/workbench/services/textmodelResolver/common/textModelResolverService.zig").TextModelResolverService,
+        resolver: *Resolver,
     ) !void {
         const features = try json_features_mod.JsonLanguageFeatures.create(self.allocator, language, markers);
         errdefer features.deinit();
@@ -63,7 +69,13 @@ pub const JsonLanguageRuntime = struct {
         self.features = null;
     }
 
+    fn stopListeningForActivation(self: *JsonLanguageRuntime) void {
+        if (self.languages) |*languages| languages.deinit();
+        self.languages = null;
+    }
+
     pub fn detach(self: *JsonLanguageRuntime) void {
+        self.stopListeningForActivation();
         if (self.workspace_listener) |listener| listener.dispose();
         if (self.configuration_listener) |listener| listener.dispose();
         if (self.file_listener) |listener| listener.dispose();
@@ -155,7 +167,8 @@ pub const JsonLanguageRuntime = struct {
     /// Lazily activates the in-process JSON language service on the first
     /// `json`, `jsonc`, or `snippets` document, running initialization off the
     /// window thread via the window-dispatcher path.
-    pub fn maybeStart(self: *JsonLanguageRuntime, language_id: []const u8) void {
+    fn onLanguage(context: *anyopaque, language_id: []const u8) void {
+        const self: *JsonLanguageRuntime = @ptrCast(@alignCast(context));
         if (self.client != null or self.activation != null) return;
         if (!json_features_mod.isJsonLanguage(language_id)) return;
         const job = self.allocator.create(Activation) catch return;
@@ -209,6 +222,7 @@ pub const JsonLanguageRuntime = struct {
                     return false;
                 }
                 started.attachWindow(owner.window_events);
+                owner.stopListeningForActivation();
                 owner.client = started;
                 if (owner.features) |features| features.setClient(started);
                 owner.configure();

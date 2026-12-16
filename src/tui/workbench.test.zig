@@ -20659,6 +20659,31 @@ test "Workbench: closing a diff cancels its outstanding JSON hover" {
     return error.ExpectedPendingJsonHover;
 }
 
+test "Workbench: JSON activation follows a language change on an unmounted model" {
+    const io = std.testing.io;
+    const window = try TestWindow.init(std.testing.allocator, io, &.{}, 80, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.enableLanguageFeatures();
+    var reference = try wb.text_model_resolver.createResolvedModelReference(try std.Uri.parse("test-language:/activation.txt"), "activation.txt", "{}", true);
+    defer reference.dispose();
+    try std.testing.expectEqual(0, wb.tabCount());
+    try std.testing.expect(wb.json_runtime.activation == null and wb.json_runtime.client == null);
+    const document = @TypeOf(wb.text_model_resolver).documentOf(reference);
+    try document.setLanguage("jsonc");
+    try std.testing.expect(wb.json_runtime.activation != null);
+    const job = wb.json_runtime.activation;
+    try document.setLanguage("json");
+    try std.testing.expectEqual(job, wb.json_runtime.activation);
+    const deadline = time_compat.milliTimestamp(io) + 5000;
+    while (wb.json_runtime.client == null and time_compat.milliTimestamp(io) < deadline) {
+        _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+        time_compat.sleepMillis(io, 1);
+    }
+    try std.testing.expect(wb.json_runtime.client != null);
+    try std.testing.expectEqual(0, wb.tabCount());
+}
+
 test "Workbench: JSON lazy activation, completion, and formatting use the window dispatcher" {
     const a = std.testing.allocator;
     const io = std.testing.io;
