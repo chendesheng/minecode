@@ -350,7 +350,9 @@ Definitions/References peek tab/listener lifecycle moved into a
 local task service's terminal host moved out of TerminalWorkbench into
 `src/vs/workbench/contrib/tasks/browser/taskTerminalHost.zig`; its controller
 owns the task service, recent-task storage, task-to-terminal reuse map and
-terminal callbacks through a narrow Host surface.
+terminal callbacks through a narrow Host surface. The inlay-hint label
+context menu moved into `src/vs/editor/contrib/inlayHints/browser/inlayHintsMenu.zig`;
+the window now only supplies its narrow navigation/context-menu host.
 
 ### Phase 5 — Remove centralized frame preparation
 
