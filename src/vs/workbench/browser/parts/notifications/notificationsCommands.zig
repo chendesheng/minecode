@@ -86,7 +86,16 @@ pub const NotificationsController = struct {
         const status = try Status.create(allocator, service, statusbar, window, host.context, host.request_frame);
         errdefer status.deinit();
         self.* = .{ .allocator = allocator, .service = service, .center = center, .toasts = toasts, .status = status, .list = .init(allocator), .host = host, .center_key = try context_keys.createKey("notificationCenterVisible", .{ .boolean = false }), .toasts_key = undefined, .focus_key = undefined, .center_visibility = undefined, .toasts_visibility = undefined, .center_listener = undefined, .toasts_listener = undefined };
-        self.list.listener = .{ .context = self, .key_down = onKeyDown, .blur = onBlur };
+        self.list.listener = .{
+            .context = self,
+            .key_down = onKeyDown,
+            .blur = onBlur,
+            .mouse_move = onMouseMove,
+            .mouse_leave = onMouseLeave,
+            .mouse_down = onMouse,
+            .dblclick = onMouse,
+            .wheel = onMouse,
+        };
         errdefer self.center_key.dispose();
         self.toasts_key = try context_keys.createKey("notificationToastsVisible", .{ .boolean = false });
         errdefer self.toasts_key.dispose();
@@ -263,18 +272,26 @@ pub const NotificationsController = struct {
         }
         self.requestFrame();
     }
-    pub fn handleMouse(self: *NotificationsController, event: *const ui.MouseEvent) bool {
-        const hit = self.list.hitAt(event.x, event.y);
-        if (event.kind == .move) self.toasts.hovered = if (hit) |value| value.item else null;
-        if (hit == null) {
-            if (event.kind == .down and event.button == .left) {
-                if (self.list.dom_root) |root| root.blur();
-            }
-            return false;
-        }
+    fn onMouseMove(context: ?*anyopaque, event: *ui.MouseEvent) void {
+        const self: *NotificationsController = @ptrCast(@alignCast(context.?));
+        if (self.center.is_visible) return;
+        self.toasts.hovered = if (self.list.hitAt(event.x, event.y)) |hit| hit.item else null;
+    }
+
+    fn onMouseLeave(context: ?*anyopaque, _: *ui.MouseEvent) void {
+        const self: *NotificationsController = @ptrCast(@alignCast(context.?));
+        self.toasts.hovered = null;
+    }
+
+    fn onMouse(context: ?*anyopaque, event: *ui.MouseEvent) void {
+        const self: *NotificationsController = @ptrCast(@alignCast(context.?));
+        if (event.default_prevented) return;
+        const hit = self.list.hitAt(event.x, event.y) orelse return;
+        event.preventDefault();
+        event.stopPropagation();
         if (event.kind == .down and event.button == .left) {
             self.center_focus = self.center.is_visible;
-            if (hit.?.item) |item| {
+            if (hit.item) |item| {
                 if (self.center.is_visible) {
                     if (std.mem.indexOfScalar(*model.NotificationViewItem, self.service.model.notifications.items, item)) |index| self.center.focus_index = index;
                 } else {
@@ -288,11 +305,12 @@ pub const NotificationsController = struct {
             }
             self.focusList();
             self.list.keyboard_hit = null;
-            self.runHit(hit.?) catch {};
+            self.runHit(hit) catch {};
+        } else if (event.kind == .dblclick and hit.action == .row) {
+            if (hit.item) |item| item.toggle();
         } else if (event.kind == .wheel and self.center.is_visible) {
             if (event.delta_y > 0) self.center.focusNext() else self.center.focusPrevious();
         }
-        return true;
     }
     fn focusList(self: *NotificationsController) void {
         const parent = self.render_container orelse return;

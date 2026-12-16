@@ -15345,6 +15345,39 @@ test "line actions resolve the active code editor when focus leaves it and honor
     try std.testing.expect(!tab.editor.modelSelection().isEmpty());
 }
 
+test "Workbench: notification center and toast input use the mounted list" {
+    const window = try TestWindow.init(std.testing.allocator, std.testing.io, &.{}, 80, 24);
+    defer window.deinit();
+    const wb = window.workbench;
+    const controller = wb.core.notification_controller.?;
+    const doc = wb.ui_window.document();
+    try controller.toasts.start();
+    const handle = try wb.notification_service.model.addNotification(.{ .severity = .Info, .message = .{ .text = "Temporary notice" } });
+    defer handle.release();
+    _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io) + 1);
+    try controller.render(wb.layout.main_container.?, wb.theme_controller.theme_palette);
+    try std.testing.expect(controller.list.hits.items.len > 0);
+    const row = controller.list.hits.items[0];
+    try std.testing.expect(row.item != null);
+    try std.testing.expect(doc.focusedElement() != controller.list.dom_root);
+    var move = ui.MouseEvent{ .kind = .move, .x = row.rect.x.snap(), .y = row.rect.y.snap() };
+    try std.testing.expect(try terminal_workbench.handleOverlayMouse(wb, &move));
+    try std.testing.expect(controller.toasts.hovered == row.item);
+    var leave = ui.MouseEvent{ .kind = .move, .x = 0, .y = 0 };
+    _ = try wb.ui_window.dispatchMouseAt(&leave);
+    try std.testing.expect(controller.toasts.hovered == null);
+    const expanded = row.item.?.expanded;
+    var click = ui.MouseEvent{ .kind = .click, .button = .left, .detail = 2, .x = move.x, .y = move.y };
+    try std.testing.expect(try terminal_workbench.handleOverlayMouse(wb, &click));
+    try std.testing.expect(row.item.?.expanded != expanded);
+    try wb.commands.execute("notifications.focusToasts");
+    try std.testing.expect(doc.focusedElement() == controller.list.dom_root);
+    var escape: ui.KeyEvent = .{ .key = .escape };
+    try std.testing.expect(wb.dispatchFocusedDomKey(&escape));
+    try std.testing.expect(!controller.toasts.is_visible);
+    try std.testing.expect(doc.focusedElement() != controller.list.dom_root);
+}
+
 test "Workbench: notification center takes focus before painting and releases it on blur" {
     const window = try TestWindow.init(std.testing.allocator, std.testing.io, &.{}, 80, 24);
     defer window.deinit();
@@ -15393,7 +15426,9 @@ test "Workbench: notification center commands render an actionable notification 
         break;
     };
     const action = hit orelse return error.MissingNotificationAction;
-    try std.testing.expect(controller.handleMouse(&.{ .kind = .down, .button = .left, .x = action.rect.x.snap(), .y = action.rect.y.snap() }));
+    var press = ui.MouseEvent{ .kind = .down, .button = .left, .x = action.rect.x.snap(), .y = action.rect.y.snap() };
+    try std.testing.expect(try terminal_workbench.handleOverlayMouse(wb, &press));
+    try std.testing.expect(press.default_prevented);
     try std.testing.expectEqual(@as(usize, 1), count);
     try std.testing.expectEqual(@as(usize, 0), wb.notification_service.model.notifications.items.len);
     try std.testing.expect(!controller.center.is_visible);

@@ -118,6 +118,7 @@ pub const NotificationsList = struct {
     pub fn mount(self: *NotificationsList, parent: *ui.Node) !*ui.Node {
         const root = self.dom_root orelse create: {
             const node = try parent.ownerDocument().createElement(.div);
+            try node.setAttribute("data-overlay", "notifications");
             node.setPointerEvents(false);
             if (self.listener) |listener| {
                 node.setFocusable(true);

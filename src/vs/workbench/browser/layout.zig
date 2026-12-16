@@ -821,15 +821,16 @@ pub const Layout = struct {
         return binding.part.getContainer();
     }
 
-    /// Popups can be mounted beside the main container or inside it beside
-    /// the parts. Only part descendants need the part's native input adapter.
+    /// Viewport popups are siblings of the workbench. In the workbench
+    /// itself a pane can mount directly in main, so only explicit overlay
+    /// roots bypass the pane's native coordinate conversion.
     pub fn isOverlayTarget(self: *const Layout, target: *ui.Node) bool {
         const main = self.main_container orelse return false;
         var node = target;
         while (node != main) {
-            if (node.hasClass(@import("media/part_css.zig").Class.part)) return false;
             const parent = node.parent orelse return false;
-            if (parent == main or parent == main.parent) return true;
+            if (parent == main) return node.getAttribute("data-overlay") != null;
+            if (parent == main.parent) return true;
             node = parent;
         }
         return false;

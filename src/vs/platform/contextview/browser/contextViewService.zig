@@ -24,6 +24,7 @@ pub const ContextViewService = struct {
         hide(self);
         const view = self.element orelse blk: {
             const view = try parent.ownerDocument().createElement(.div);
+            try view.setAttribute("data-overlay", "context-view");
             _ = try parent.appendChild(view);
             self.element = view.retain();
             break :blk view;
