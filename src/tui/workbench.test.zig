@@ -5778,6 +5778,13 @@ test "Workbench: Diff Editor settings category and controls update a mounted com
     try std.testing.expect(try pane.handleKey(&.{ .key = .down }));
     try std.testing.expect(try pane.handleKey(&.{ .key = .enter }));
     try std.testing.expectEqual(.on, widget.currentOptions().diff_word_wrap);
+    try paintSettingsPane(wb, pane, 115, 36);
+    const updated = pane.enum_controls.get(0).?;
+    try std.testing.expectEqual(updated.currentElement().?, wb.ui_window.document().focusedElement().?);
+    try std.testing.expect(dispatchWindowKey(wb, &.{ .key = .enter }));
+    try std.testing.expect(updated.isOpen());
+    try std.testing.expect(dispatchWindowKey(wb, &.{ .key = .escape }));
+    try std.testing.expect(!updated.isOpen());
 
     pane.setOptions("@id:diffEditor.diffAlgorithm", .user);
     try paintSettingsPane(wb, pane, 115, 36);

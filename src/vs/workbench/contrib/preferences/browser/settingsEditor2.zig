@@ -551,6 +551,10 @@ pub const SettingsEditor2 = struct {
         defer if (field) |node| {
             if (node.parent == body) node.remove();
         };
+        // SelectBoxCustom.hideSelectDropDown(true) returns focus to the
+        // select. A terminal settings row is remounted on a value change,
+        // so preserve that focus across replacement of its DOM node.
+        const restore_select = if (doc.focusedElement()) |target| target.isSelect() and body.contains(target) else false;
         self.disposeRenderedControls();
         var child = body.firstChild();
         while (child) |node| {
@@ -580,6 +584,11 @@ pub const SettingsEditor2 = struct {
         }
         try self.renderHeader(doc, fg, dim);
         try self.renderBody(doc, fg, selection, accent);
+        if (restore_select and doc.focusedElement() == null) {
+            if (self.enum_controls.get(self.selected_row)) |control| {
+                if (control.currentElement()) |node| _ = node.focus();
+            }
+        }
         if (self.suggestion_visible) try self.renderSuggestions(fg, selection, dim);
         if (self.open_enum_on_paint) {
             self.open_enum_on_paint = false;
