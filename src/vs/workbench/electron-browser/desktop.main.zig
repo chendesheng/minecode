@@ -1052,8 +1052,6 @@ pub const InputDelivery = struct {
                 // including the window resolver and the browser defaults.
                 if (event.document != null) return;
 
-                if (workbench.focus == .editor and workbench.builtin_host.dispatchEditorKey(event)) return;
-
                 // Mounted editors deliver keydown through their edit context.
                 // A window without an editor still has a keybinding listener.
                 const current = workbench.activeTab() orelse return workbench.ui_window.document().dispatchEvent(event);

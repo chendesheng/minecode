@@ -15,6 +15,11 @@ fn tabDispatchEditorKey(context: *anyopaque, event: *const KeyInputEvent, fallba
     const tab: *Tab = @ptrCast(@alignCast(context));
     var key = event.*;
     const editor = textControl(tab) orelse return;
+    // The original key has already reached the editor contributions and
+    // ViewController. Apply its editing default without a second keydown.
+    if (event.document != null) {
+        return @import("../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminalInput.zig").dispatch(editor, fallback orelse event.*);
+    }
     tab.handleEditorKey(&key, time_compat.milliTimestamp(editor.clockIo()), fallback) catch |err| {
         editor.setMessage("edit failed: {s}", .{@errorName(err)});
     };
@@ -111,6 +116,7 @@ pub const BuiltinExtensionHost = struct {
     local_keys: key_input.KeyInputRegistry,
     window_keys: *key_input.KeyInputRegistry,
     key_editor_change: ?extension_api.IDisposable = null,
+    key_down: ?Subscription = null,
     key_mouse: ?Subscription = null,
     key_editor_dispose: ?Subscription = null,
     extensions: builtin_extension.BuiltinExtensionRegistry,
@@ -193,7 +199,17 @@ pub const BuiltinExtensionHost = struct {
 
     // The extension API observes the editor with text focus. A focused
     // widget keeps its keys, even when a modal extension is enabled.
-    pub fn dispatchEditorKey(self: *BuiltinExtensionHost, event: *KeyInputEvent) bool {
+    fn onEditorKey(event: *KeyInputEvent, self: *BuiltinExtensionHost) !void {
+        // A modal extension can issue an editing command while interpreting
+        // the original key. Do not feed that command back to the extension.
+        if (event.default_prevented or self.window_keys.delivery != null) return;
+        if (self.dispatchEditorKey(event)) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+    }
+
+    fn dispatchEditorKey(self: *BuiltinExtensionHost, event: *KeyInputEvent) bool {
         if (event.from_paste or event.key == .paste_start or event.key == .paste_end) return false;
         if (!self.hasKeyHandlers()) return false;
         const tab = self.services.editors.activeEditorPane() orelse return false;
@@ -243,6 +259,8 @@ pub const BuiltinExtensionHost = struct {
     }
 
     fn clearKeyEditor(self: *BuiltinExtensionHost) void {
+        if (self.key_down) |listener| listener.dispose();
+        self.key_down = null;
         if (self.key_mouse) |listener| listener.dispose();
         if (self.key_editor_dispose) |listener| listener.dispose();
         self.key_mouse = null;
@@ -255,7 +273,7 @@ pub const BuiltinExtensionHost = struct {
 
     fn onKeyEditorChanged(context: *anyopaque, active: ?ITextEditor) void {
         const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
-        self.bindKeyEditor(active) catch |err| self.setActiveMessage("mouse listener failed: {s}", .{@errorName(err)});
+        self.bindKeyEditor(active) catch |err| self.setActiveMessage("editor input listener failed: {s}", .{@errorName(err)});
     }
 
     fn bindKeyEditor(self: *BuiltinExtensionHost, active: ?ITextEditor) !void {
@@ -263,6 +281,7 @@ pub const BuiltinExtensionHost = struct {
         const editor = editorFrom((active orelse return).context);
         self.key_editor_dispose = try editor.on_will_dispose.listenSignal(self, onKeyEditorDisposed);
         errdefer self.clearKeyEditor();
+        self.key_down = try editor.on_did_key_down.listenDisposable(self, onEditorKey);
         self.key_mouse = try editor.on_did_mouse_event.listenDisposable(self, onEditorMouse);
     }
 
