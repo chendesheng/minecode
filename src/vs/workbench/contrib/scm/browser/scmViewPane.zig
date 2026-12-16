@@ -35,7 +35,9 @@ const keys = @import("../../../../platform/contextkey/common/contextkey.zig");
 const platformObservable = @import("../../../../platform/observable/common/platformObservableUtils.zig");
 const autorunModule = @import("../../../../base/common/observableInternal/reactions/autorun.zig");
 const OverlayContext = @import("../../../../platform/contextkey/browser/contextKeyService.zig").OverlayContext;
-const MenuService = @import("../../../../platform/actions/common/menuService.zig").MenuService;
+const menu_service = @import("../../../../platform/actions/common/menuService.zig");
+const MenuService = menu_service.MenuService;
+const MenuItemAction = menu_service.MenuItemAction;
 const Menu = @import("../../../../platform/contextview/browser/contextMenuService.zig").Menu;
 
 const IConfigurationService = @import("../../../../platform/configuration/common/configuration.zig").IConfigurationService;
@@ -96,14 +98,14 @@ pub fn appendSecondary(menu: *Menu, service: *MenuService, parent: keys.IContext
 }
 
 pub const ResourceAction = scm.ResourceAction;
-fn resourceActionGlyph(action: ResourceAction) u21 {
-    return switch (action) {
-        .open_file => '⇥',
-        .open_change => '▤',
-        .discard => '↶',
-        .stage => '+',
-        .unstage => '−',
-    };
+fn resourceActionGlyph(action: *const MenuItemAction) u21 {
+    const icon = action.item.icon orelse return '•';
+    if (std.mem.eql(u8, icon, "go-to-file")) return '⇥';
+    if (std.mem.eql(u8, icon, "compare-changes")) return '▤';
+    if (std.mem.eql(u8, icon, "discard")) return '↶';
+    if (std.mem.eql(u8, icon, "add")) return '+';
+    if (std.mem.eql(u8, icon, "remove")) return '−';
+    return '•';
 }
 
 pub const ISCMService = scm.ISCMService;
@@ -160,9 +162,10 @@ pub const Config = struct {
 };
 
 pub const Host = struct {
+    const Menus = struct { service: *MenuService, keys: keys.IContextKeyService };
     context: *anyopaque,
     open_change: *const fn (context: *anyopaque, resource: *ISCMResource) anyerror!void,
-    group_menus: ?struct { service: *MenuService, keys: keys.IContextKeyService } = null,
+    group_menus: ?Menus = null,
     editor_service: ?@import("../../../services/editor/common/editorService.zig").IEditorService = null,
     resource_action: ?*const fn (context: *anyopaque, action: ResourceAction, resource: *ISCMResource) anyerror!void = null,
     focus_editor: *const fn (context: *anyopaque) void,
@@ -178,6 +181,7 @@ const Row = struct {
     kind: RowKind,
     repository: ?*const ISCMRepository = null,
     group: ?*const ISCMResourceGroup = null,
+    resource_menu: ?*menu_service.Menu = null,
     /// View-owned identity used to preserve the selection across a refresh.
     /// Groups/folders include the repository id so multiple repositories do
     /// not share collapse state.
@@ -260,7 +264,6 @@ pub const SCMViewPane = struct {
     list_focused: bool = false,
     pane_focused: bool = false,
     list_focus: list_service.ListFocus,
-    fresh_repository: bool = false,
     visible_rows: usize = 0,
     /// Rows above the list: the section header plus its divider while the view
     /// paints them, zero when the side bar part paints the title.
@@ -389,6 +392,12 @@ pub const SCMViewPane = struct {
 
     pub fn setConfig(self: *SCMViewPane, config: Config) void {
         self.config = config;
+        var items = self.items.valueIterator();
+        while (items.next()) |item| {
+            for (item.*.listeners.values()) |entry| {
+                if (entry.actions) |actions| actions.refreshResourceMenus() catch {};
+            }
+        }
         self.applyConfiguredViewState();
         self.refresh();
     }
@@ -503,7 +512,7 @@ pub const SCMViewPane = struct {
             for (groups) |group| {
                 if (self.listeners.contains(group)) continue;
                 const actions = if (self.view.host.group_menus) |services|
-                    try @import("menus.zig").SCMMenusItem.create(self.view.allocator, services.service, services.keys, group)
+                    try @import("menus.zig").SCMMenusItem.create(self.view.allocator, services.service, services.keys, group, &self.view.config)
                 else
                     null;
                 errdefer if (actions) |item| item.destroy();
@@ -601,8 +610,6 @@ pub const SCMViewPane = struct {
     }
 
     pub fn activeChanged(self: *SCMViewPane) void {
-        const repository = self.activeRepository();
-        self.fresh_repository = if (repository) |entry| entry.provider.fresh_repository else false;
         self.input_rows = self.inputRowCount();
         self.syncInput();
     }
@@ -881,16 +888,16 @@ pub const SCMViewPane = struct {
             if (collapsed) continue;
 
             if (self.view_mode == .tree) {
-                try self.appendTreeGroup(repository.id, group, resources, depth + 1);
+                try self.appendTreeGroup(repository, group, resources, depth + 1);
             } else {
-                try self.appendListGroup(repository.id, group, resources, depth + 1);
+                try self.appendListGroup(repository, group, resources, depth + 1);
             }
         }
     }
 
     fn appendListGroup(
         self: *SCMViewPane,
-        repository_id: []const u8,
+        repository: *const ISCMRepository,
         group: *const ISCMResourceGroup,
         resources: []const ISCMResource,
         depth: usize,
@@ -898,13 +905,13 @@ pub const SCMViewPane = struct {
         const order = try self.sortedResourceIndices(resources);
         for (order) |resource_index| {
             const resource = &resources[resource_index];
-            try self.appendResourceRow(repository_id, group, resource, depth);
+            try self.appendResourceRow(repository, group, resource, depth);
         }
     }
 
     fn appendResourceRow(
         self: *SCMViewPane,
-        repository_id: []const u8,
+        repository: *const ISCMRepository,
         group: *const ISCMResourceGroup,
         resource: *const ISCMResource,
         depth: usize,
@@ -923,10 +930,15 @@ pub const SCMViewPane = struct {
                 null
         else
             null;
+        const actions = if (self.items.get(@constCast(repository))) |item|
+            if (item.listeners.get(@constCast(group))) |entry| entry.actions else null
+        else
+            null;
         try self.rows.append(.{
             .kind = .resource,
+            .resource_menu = if (actions) |group_actions| try group_actions.getResourceMenu(resource) else null,
             .group = group,
-            .key = try std.fmt.allocPrint(arena, "{s}\x00{s}", .{ repository_id, resource.source_path }),
+            .key = try std.fmt.allocPrint(arena, "{s}\x00{s}", .{ repository.id, resource.source_path }),
             .path = try arena.dupe(u8, resource.source_path),
             .label = try arena.dupe(u8, if (name.len > 0) name else relative),
             .description = description,
@@ -940,7 +952,7 @@ pub const SCMViewPane = struct {
 
     fn appendTreeGroup(
         self: *SCMViewPane,
-        repository_id: []const u8,
+        repository: *const ISCMRepository,
         group: *const ISCMResourceGroup,
         resources: []const ISCMResource,
         depth: usize,
@@ -953,12 +965,12 @@ pub const SCMViewPane = struct {
             if (relative.len == 0) continue;
             _ = tree.add(relative, index) catch continue;
         }
-        try self.appendTreeChildren(repository_id, group, resources, depth, tree.root, false);
+        try self.appendTreeChildren(repository, group, resources, depth, tree.root, false);
     }
 
     fn appendTreeChildren(
         self: *SCMViewPane,
-        repository_id: []const u8,
+        repository: *const ISCMRepository,
         group: *const ISCMResourceGroup,
         resources: []const ISCMResource,
         depth: usize,
@@ -978,7 +990,7 @@ pub const SCMViewPane = struct {
             if (!is_folder) {
                 if (child.element) |resource_index| {
                     if (resource_index < resources.len) {
-                        try self.appendResourceRow(repository_id, group, &resources[resource_index], depth);
+                        try self.appendResourceRow(repository, group, &resources[resource_index], depth);
                     }
                 }
                 continue;
@@ -997,7 +1009,7 @@ pub const SCMViewPane = struct {
                     current = only;
                 }
             }
-            const key = try std.fmt.allocPrint(arena, "{s}\x00{s}\x00{s}", .{ repository_id, group.id, current.relative_path });
+            const key = try std.fmt.allocPrint(arena, "{s}\x00{s}\x00{s}", .{ repository.id, group.id, current.relative_path });
             const collapsed = self.collapsed_folders.contains(key);
             try self.rows.append(.{
                 .kind = .folder,
@@ -1009,7 +1021,7 @@ pub const SCMViewPane = struct {
                 .collapsed = collapsed,
             });
             if (collapsed) continue;
-            try self.appendTreeChildren(repository_id, group, resources, depth + 1, current, true);
+            try self.appendTreeChildren(repository, group, resources, depth + 1, current, true);
         }
     }
 
@@ -1541,12 +1553,16 @@ pub const SCMViewPane = struct {
                 }
                 if (self.inlineActions(row_index, list_width).hit(col)) |action| {
                     if (resolveResource(&self.rows.items[row_index])) |resource| {
+                        if (!action.enabled) return true;
+                        // Selection can refresh the menu. Keep the invoked command
+                        // independently of the menu's action arena.
+                        const command = action.*;
                         self.selection = row_index;
                         self.multi_selection.clearRetainingCapacity();
                         self.focus_index = row_index;
                         self.notifySelectionChanged();
                         defer self.focusSelection();
-                        if (self.host.resource_action) |run| try run(self.host.context, action, resource);
+                        try command.runWithArgument(.from(ISCMResource, resource));
                         return true;
                     }
                 }
@@ -1630,11 +1646,11 @@ pub const SCMViewPane = struct {
     }
 
     const InlineActions = struct {
-        items: [3]ResourceAction = undefined,
+        items: [3]*const MenuItemAction = undefined,
         count: usize = 0,
         start: usize = 0,
 
-        fn hit(self: InlineActions, col: usize) ?ResourceAction {
+        fn hit(self: InlineActions, col: usize) ?*const MenuItemAction {
             if (col < self.start) return null;
             const slot = (col - self.start) / css.inline_action_width;
             return if (slot < self.count) self.items[slot] else null;
@@ -1644,28 +1660,25 @@ pub const SCMViewPane = struct {
     fn inlineActions(self: *const SCMViewPane, index: usize, width: usize) InlineActions {
         const row = self.rows.items[index];
         var actions = InlineActions{};
-        if (self.host.resource_action == null or row.kind != .resource) return actions;
+        const menu = row.resource_menu orelse return actions;
         if (!self.config.always_show_actions and self.hovered_row != index and
             !(self.list_focused and self.selection == index)) return actions;
-        const group = row.group orelse return actions;
-        const staged = std.mem.eql(u8, group.id, "index");
-        const working = std.mem.eql(u8, group.id, "working") or std.mem.eql(u8, group.id, "untracked");
-        if (self.config.inline_open_file_action) {
-            actions.items[actions.count] = if (self.config.open_diff_on_click) .open_file else .open_change;
-            actions.count += 1;
+        for (menu.getActions()) |section| {
+            if (!std.mem.eql(u8, section.id, "inline")) continue;
+            for (section.actions) |candidate| {
+                const action = MenuItemAction.from(candidate) orelse continue;
+                if (action.hidden) continue;
+                actions.items[actions.count] = action;
+                actions.count += 1;
+                if (actions.count == actions.items.len) break;
+            }
+            break;
         }
-        const untracked = if (row.letter) |letter| std.mem.eql(u8, letter, "U") else false;
-        if (working and !(self.fresh_repository and untracked)) {
-            actions.items[actions.count] = .discard;
-            actions.count += 1;
-        }
-        actions.items[actions.count] = if (staged) .unstage else .stage;
-        actions.count += 1;
         const end = self.resourceLabelEnd(row, width);
         const label_start = 3 + row.depth * 2;
         const fit = @min(actions.count, (end -| (label_start + 2)) / css.inline_action_width);
         if (fit < actions.count) {
-            std.mem.copyForwards(ResourceAction, actions.items[0..fit], actions.items[actions.count - fit .. actions.count]);
+            std.mem.copyForwards(*const MenuItemAction, actions.items[0..fit], actions.items[actions.count - fit .. actions.count]);
             actions.count = fit;
         }
         actions.start = end - actions.count * css.inline_action_width;
@@ -2676,7 +2689,7 @@ pub const SCMViewPane = struct {
             var buffer: [4]u8 = undefined;
             const len = std.unicode.utf8Encode(resourceActionGlyph(action), &buffer) catch 0;
             if (len > 0) try template.actions[slot].setTextContent(buffer[0..len]);
-            var style_value = scmRowTextStyle(start + css.inline_action_width / 2, 1, palette.icon_foreground);
+            var style_value = scmRowTextStyle(start + css.inline_action_width / 2, 1, if (action.enabled) palette.icon_foreground else palette.disabled_foreground);
             if (hovered) style_value.background = palette.toolbar_hover;
             try template.actions[slot].setStyle(style_value);
         }
@@ -2835,7 +2848,7 @@ const GroupSpec = struct {
 
 const TestHost = struct {
     opened: usize = 0,
-    last_action: ?ResourceAction = null,
+    action_path: ?[]const u8 = null,
     focused: usize = 0,
     committed: usize = 0,
     statuses: usize = 0,
@@ -2852,9 +2865,9 @@ const TestHost = struct {
         self.last_opened = resource.source_path;
     }
 
-    fn runAction(context: *anyopaque, action: ResourceAction, _: *ISCMResource) anyerror!void {
+    fn runAction(context: *anyopaque, argument: @import("../../../../platform/commands/common/commands.zig").CommandArgument) anyerror!void {
         const self: *TestHost = @ptrCast(@alignCast(context));
-        self.last_action = action;
+        self.action_path = (argument.as(ISCMResource) orelse return error.InvalidArgument).source_path;
     }
 
     fn focusEditor(context: *anyopaque) void {
@@ -3023,6 +3036,10 @@ const Fixture = struct {
     view: SCMViewPane = undefined,
 
     fn init(self: *Fixture, allocator: Allocator, specs: []const GroupSpec, config: Config) !void {
+        try self.initWithMenus(allocator, specs, config, null);
+    }
+
+    fn initWithMenus(self: *Fixture, allocator: Allocator, specs: []const GroupSpec, config: Config, services: ?Host.Menus) !void {
         self.allocator = allocator;
         self.window = try ui.Window.init(allocator, .{ .cols = 120, .rows = 40 });
         errdefer self.window.deinit();
@@ -3045,6 +3062,7 @@ const Fixture = struct {
         self.interface = self.service.interface();
         self.view = SCMViewPane.init(allocator, &self.interface, .{
             .context = &self.host,
+            .group_menus = services,
             .open_change = TestHost.openChange,
             .focus_editor = TestHost.focusEditor,
             .status = TestHost.status,
@@ -3089,15 +3107,37 @@ fn moveAt(view: *SCMViewPane, rect: ui.Rect, x: usize, y: usize) !bool {
 test "scmView: hover reveals ancestor guides and resource actions" {
     const allocator = testing.allocator;
     var fixture: Fixture = undefined;
-    try fixture.init(allocator, &.{
+    var registry = menus.MenuRegistry.init(allocator);
+    defer registry.deinit();
+    var commands = @import("../../../../platform/commands/common/commands.zig").CommandRegistry.init(allocator);
+    defer commands.deinit();
+    var context_keys = keys.ContextKeyService.init(allocator);
+    defer context_keys.deinit();
+    var menu_provider = MenuService.init(allocator, &registry, &commands);
+    defer menu_provider.deinit();
+    menu_provider.useContextService(&context_keys);
+    for ([_][]const u8{ "go-to-file", "discard", "add" }, 1..) |icon, order| {
+        try registry.appendMenuItem(menus.menu_ids.SCMResourceContext, .{
+            .command = .{ .id = icon, .title = icon, .icon = icon },
+            .group = "inline",
+            .order = @floatFromInt(order),
+        });
+    }
+    try commands.register(.{ .id = "add", .context = &fixture.host, .run = struct {
+        fn run(_: *anyopaque) !void {
+            return error.ExpectedResource;
+        }
+    }.run, .run_with_argument = TestHost.runAction });
+    try fixture.initWithMenus(allocator, &.{
         .{ .id = "working", .label = "Changes", .resources = &.{
             .{ .relative = "long-file-name-for-test.js", .letter = 'M', .tooltip = "Modified" },
             .{ .relative = "other.js", .letter = 'U', .tooltip = "Untracked" },
         } },
-    }, .{});
+    }, .{}, .{ .service = &menu_provider, .keys = context_keys.interface() });
     defer fixture.deinit();
     const view = &fixture.view;
-    view.host.resource_action = TestHost.runAction;
+    try testing.expect(view.rows.items[1].resource_menu != null);
+    try testing.expectEqual(view.rows.items[1].resource_menu, view.rows.items[2].resource_menu);
     const rect = ui.Rect.fromFloats(0, 0, 30, 5);
     try view.render(rect, false, .{ .show_header = false });
     try fixture.window.paintFrame();
@@ -3114,7 +3154,7 @@ test "scmView: hover reveals ancestor guides and resource actions" {
     try testing.expectEqual(@as(u32, '+'), fixture.window.grid().cluster[fixture.window.grid().index(actions.start + 2 * css.inline_action_width + 1, 1)]);
     try testing.expectEqual(@as(u32, 'M'), fixture.window.grid().cluster[fixture.window.grid().index(27, 1)]);
     try testing.expect(try clickAt(view, rect, actions.start + 2 * css.inline_action_width, 1));
-    try testing.expectEqual(ResourceAction.stage, fixture.host.last_action.?);
+    try testing.expectEqualStrings(view.rows.items[1].path, fixture.host.action_path.?);
     try testing.expectEqual(@as(usize, 0), fixture.host.opened);
 
     view.config.indent_guides = .none;
