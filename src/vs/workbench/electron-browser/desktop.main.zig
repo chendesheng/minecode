@@ -1057,8 +1057,6 @@ const InputDelivery = struct {
                     self.needs_render.* = true;
                     return;
                 }
-                if (!workbench.quick_access.isOpen() and workbench.statusbar.main_part.activeInput() != null)
-                    return workbench.ui_window.document().dispatchEvent(event);
                 _ = try workbench.ensureGlobalService();
                 workbench.statusbar.main_part.clearHover();
                 if (workbench.dispatchFocusedDomKey(event)) return;

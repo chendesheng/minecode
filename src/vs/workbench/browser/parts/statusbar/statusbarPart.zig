@@ -17,6 +17,8 @@
 // parts and scoped services have no terminal counterpart.
 //
 // The hover tooltip mounts beside the status bar in the workbench document.
+// A terminal extension can lend its entry an InputBox. Mount the control
+// immediately so its focus does not depend on the next frame.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -353,6 +355,11 @@ pub const StatusbarPart = struct {
                 .box = value,
                 .previous_focus = if (previous) |target| target.retain() else null,
             };
+            if (self.base.getContainer()) |parent| {
+                // The entry may have no label yet. Its next layout adopts
+                // this same control in the flex field after the label.
+                mountInput(value, parent) catch value.releaseNode();
+            }
         }
         self.render_signature = null;
     }
@@ -361,11 +368,17 @@ pub const StatusbarPart = struct {
         return if (self.input) |input| input.box else null;
     }
 
-    fn renderInput(self: *StatusbarPart, window: *ui.Window) !void {
+    fn mountInput(box: *ui.InputBox, parent: *ui.Node) !void {
+        const node = try box.build(parent.ownerDocument(), 1);
+        _ = try parent.appendChild(node);
+        _ = node.focus();
+    }
+
+    fn renderInput(self: *StatusbarPart, window: *ui.Window, restore_focus: bool) !void {
         const box = self.activeInput() orelse return;
         const node = box.currentNode() orelse return;
         try window.ensureLayout();
-        _ = node.focus();
+        if (restore_focus) _ = node.focus();
         try box.render(node.boundingRect().w.snap());
     }
 
@@ -621,7 +634,7 @@ pub const StatusbarPart = struct {
         hasher.update(&flags);
         const signature = hasher.final();
         if (self.render_signature == signature) {
-            try self.renderInput(window);
+            try self.renderInput(window, false);
             try window.ensureLayout();
             return;
         }
@@ -654,7 +667,10 @@ pub const StatusbarPart = struct {
             break :blk node;
         };
         const bounds = self.base.bounds orelse ui.Rect{};
-        if (self.activeInput()) |box| box.releaseNode();
+        const restore_input_focus = if (self.activeInput()) |box|
+            box.currentNode() == null or box.currentNode() == doc.focusedElement()
+        else
+            false;
         root.clearChildren();
         try root.setStyle(.{
             .position = .absolute,
@@ -716,7 +732,7 @@ pub const StatusbarPart = struct {
             try self.appendItem(doc, right, entry, max_width_cells, &compact_left, &compact_right, self.isCompactHovered(entry.handle, &compact_left, &compact_right));
         }
 
-        try self.renderInput(window);
+        try self.renderInput(window, restore_input_focus);
         try window.ensureLayout();
         if (options.part_focused and self.input == null) self.focusLabel();
         try self.paintTooltip(window, parent.parent orelse parent);

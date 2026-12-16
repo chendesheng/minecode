@@ -453,14 +453,17 @@ test "app: Helix pattern prompts mount an editable status input and release focu
     for ("/?sS", [_][]const u8{ "NOR search:", "NOR search:", "NOR select:", "NOR split:" }) |key, label| {
         try std.testing.expect(host.dispatchKey(&.{ .key = .{ .char = key } }));
         const document = workbench.ui_window.document();
+        const before_paint = part.activeInput().?.currentNode() orelse return error.MissingPromptNode;
+        try std.testing.expectEqual(before_paint, document.focusedElement().?);
         // Paste can follow the opening key in the same read.
         var paste = ui.KeyEvent{ .key = .{ .text = "h猫" } };
-        document.dispatchEvent(&paste);
+        try std.testing.expect(workbench.dispatchFocusedDomKey(&paste));
         try std.testing.expect(paste.default_prevented and paste.propagation_stopped);
         try terminal_workbench.renderFrame(workbench, &out.writer);
         const box = part.activeInput() orelse return error.MissingPrompt;
         const node = box.currentNode() orelse return error.MissingPromptNode;
         try std.testing.expect(node.ownerDocument().focusedElement() == node);
+        try std.testing.expectEqual(before_paint, node);
         try std.testing.expectEqualStrings(label, part.model.findEntry("helix.status").?.item.text());
         try std.testing.expectEqualStrings("h猫", box.getValue());
         _ = document.dispatchKey(.left, .{});

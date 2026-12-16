@@ -318,7 +318,7 @@ pub const StatusbarItem = struct {
                 .min_width = .{ .cells = 0 },
                 .overflow = .hidden,
             });
-            _ = try field.appendChild(try box.build(doc, 1));
+            _ = try field.appendChild(box.currentNode() orelse try box.build(doc, 1));
             _ = try container.appendChild(field);
         }
 

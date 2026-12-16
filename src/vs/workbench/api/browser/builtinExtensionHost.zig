@@ -618,8 +618,7 @@ const StatusEntryState = struct {
     text_len: usize = 0,
 
     // Minecode's modal extensions lend their status entry a prompt. Listen
-    // after Quick Input and before the focused node, even when a second key
-    // arrives before presentation has mounted the borrowed InputBox.
+    // after Quick Input and before the focused InputBox edits the event.
     fn listeners(self: *StatusEntryState) ui.Listener {
         return .{ .context = self, .capture = true, .key_down = onKeyDown, .mouse_down = onMouseDown };
     }
