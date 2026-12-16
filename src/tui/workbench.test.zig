@@ -4513,6 +4513,7 @@ test "Workbench: list keybindings route to the focused sidebar" {
     }
     try std.testing.expect(old != workbench.user_keybindings.current);
     try std.testing.expect(workbench.window_keybindings.current == null);
+    try std.testing.expect(workbench.window_keybindings.editor_resolver == null);
     workbench.focusEditor();
     try std.testing.expect(dispatchWindowKey(workbench, &y));
     const second_y = try workbench.activeTab().?.editor.model.getLineContent(1);
@@ -23232,7 +23233,7 @@ test "Workbench: default editor keybindings resolve through the ported registry"
     };
 
     // Upstream editor defaults: core commands and contribution kgOpts.
-    const editor = try wb.ensureEditorService();
+    const editor = try wb.window_keybindings.getEditorResolver();
     try Expect.binding(editor, allocator, "editor.action.clipboardCopyAction", "ctrl+c");
     try Expect.binding(editor, allocator, "editor.action.clipboardCutAction", "ctrl+x");
     try Expect.binding(editor, allocator, "editor.action.clipboardPasteAction", "ctrl+v");

@@ -14,6 +14,10 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ui = @import("ui");
 const input = ui.input;
+const Editor = @import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
+const KeybindingDispatch = @import("../../../../editor/browser/services/keybindingDispatch.zig").KeybindingDispatch;
+const CodeEditors = @import("../../../../editor/browser/services/codeEditorService.zig").ICodeEditorService;
+const UserKeybindingsLoader = @import("userKeybindings.zig").UserKeybindingsLoader;
 const keyboard_event = @import("../../../../base/browser/keyboardEvent.zig");
 const platform = @import("../../../../base/common/platform.zig");
 const key_codes = @import("../../../../base/common/keyCodes.zig");
@@ -68,6 +72,14 @@ pub const WindowKeybindings = struct {
     create: *const fn (*anyopaque) anyerror!*KeybindingService,
     report_failure: *const fn (*anyopaque, anyerror) void,
     current: ?*KeybindingService = null,
+    allocator: Allocator,
+    users: *UserKeybindingsLoader,
+    context_keys: *const fn (*anyopaque) anyerror!*contextkey.ContextKeyService,
+    commands: *@import("../../../browser/commands.zig").CommandRegistry,
+    editors: *const CodeEditors,
+    editor_defaults: registry_module.KeybindingsRegistry,
+    editor_resolver: ?*KeybindingService = null,
+    target: ?*Editor = null,
 
     pub fn registerKeyListeners(self: *WindowKeybindings) !void {
         try self.window.addEventListener(.{ .context = self, .key_down = onKeyDown });
@@ -76,11 +88,60 @@ pub const WindowKeybindings = struct {
     pub fn deinit(self: *WindowKeybindings) void {
         _ = self.window.removeEventListener(.{ .context = self, .key_down = onKeyDown });
         self.updateResolver();
+        self.editor_defaults.deinit();
     }
 
     pub fn updateResolver(self: *WindowKeybindings) void {
         if (self.current) |service| service.deinit();
         self.current = null;
+        if (self.editor_resolver) |service| service.deinit();
+        self.editor_resolver = null;
+    }
+
+    /// Editor defaults execute against the event target after focused widgets
+    /// have had their chance. User additions participate in window dispatch.
+    /// Removals also suppress editor defaults in this terminal-specific scope.
+    pub fn getEditorResolver(self: *WindowKeybindings) !*KeybindingService {
+        if (self.editor_resolver) |service| return service;
+        self.users.ensureLoaded() catch {};
+        const service = try KeybindingService.initWithOptions(self.allocator, .{
+            .rules = &.{},
+            .contributions = &self.editor_defaults,
+            .context = try self.context_keys(self.context),
+            .executor = .{ .context = self, .execute = executeEditorCommand },
+            .overrides = self.users.removals(),
+        });
+        self.editor_resolver = service;
+        return service;
+    }
+
+    pub fn interface(self: *WindowKeybindings) KeybindingDispatch {
+        return .{ .context = self, .dispatch = dispatchEditor, .soft_dispatch = softDispatch, .lookup = lookupEditor };
+    }
+
+    fn executeEditorCommand(ctx: *anyopaque, command_id: []const u8) !void {
+        const self: *WindowKeybindings = @ptrCast(@alignCast(ctx));
+        const editor = self.target orelse Editor.fromInterface(self.editors.getFocusedCodeEditor()) orelse return;
+        if (try editor.executeShortcutCommand(command_id)) return;
+        try self.commands.execute(command_id);
+    }
+
+    fn dispatchEditor(ctx: *anyopaque, target: *anyopaque, event: input.KeyEvent) !bool {
+        const self: *WindowKeybindings = @ptrCast(@alignCast(ctx));
+        const previous = self.target;
+        self.target = @ptrCast(@alignCast(target));
+        defer self.target = previous;
+        return (try self.getEditorResolver()).dispatch(event);
+    }
+
+    fn lookupEditor(ctx: *anyopaque, allocator: Allocator, command_id: []const u8) !?key_bindings.ResolvedKeybinding {
+        const self: *WindowKeybindings = @ptrCast(@alignCast(ctx));
+        return (try self.getEditorResolver()).service.lookupKeybinding(allocator, command_id, false);
+    }
+
+    fn softDispatch(ctx: *anyopaque, event: input.KeyEvent) ?resolver_module.ResolutionResult {
+        const self: *WindowKeybindings = @ptrCast(@alignCast(ctx));
+        return (self.get() catch return null).softDispatch(event);
     }
 
     pub fn get(self: *WindowKeybindings) !*KeybindingService {

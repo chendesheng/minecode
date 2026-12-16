@@ -383,21 +383,11 @@ pub const TerminalWorkbench = struct {
     files_configuration: @import("../services/filesConfiguration/common/filesConfigurationService.zig").FilesConfigurationService,
     sidebar_view_state: sidebar_view_state_mod.State,
     commands: CommandRegistry,
-    /// Editor-owned default keybindings (core commands, contribution
-    /// shortcuts and clip chords). The editor host resolves them after focused
-    /// widgets had their chance, preserving the terminal dispatch order.
-    editor_bindings: @import("../../platform/keybinding/common/keybindingsRegistry.zig").KeybindingsRegistry,
     working_copy_service: WorkingCopyService,
     working_copy_api: working_copy_service_mod.IWorkingCopyService,
     /// Port of the native working-copy backup tracker's shutdown veto.
     shutdown_tracker: ?*WorkingCopyBackupTracker = null,
     working_copy_backups: ?*@import("../services/workingCopy/common/workingCopyBackupService.zig").WorkingCopyBackupService = null,
-    /// Workbench-created service for the editor action table. The widget no
-    /// longer creates one; it dispatches through the editor-owned contract.
-    editor_service: ?*keybinding_service.KeybindingService = null,
-    /// Editor that owns the key event currently being dispatched through the
-    /// editor keybinding service.
-    editor_keybinding_target: ?*Editor = null,
     window_keybindings: keybinding_service.WindowKeybindings,
     context_keys: ?*context_key_mod.ContextKeyService,
     tab_focus: @import("../../editor/browser/config/tabFocus.zig").TabFocus,
@@ -544,14 +534,6 @@ pub const TerminalWorkbench = struct {
         self.cols = surface.document().cols;
         self.input_failure = null;
         self.focus_hints = .{ .allocator = allocator, .host = focusHintsHost(self) };
-        self.editor_service = null;
-        self.editor_keybinding_target = null;
-        self.window_keybindings = .{
-            .window = surface,
-            .context = self,
-            .create = createGlobalService,
-            .report_failure = reportInputFailure,
-        };
         self.context_keys = null;
         self.secret_backend = null;
         self.history_initialized = false;
@@ -636,8 +618,21 @@ pub const TerminalWorkbench = struct {
         self.user_keybindings = try user_keybindings_mod.UserKeybindingsLoader.create(allocator, io, self.async_io, &self.window_events);
         errdefer self.user_keybindings.destroy();
         _ = try self.user_keybindings.on_did_change.listen(self, onUserKeybindingsChanged);
+        self.window_keybindings = .{
+            .window = surface,
+            .context = self,
+            .create = createGlobalService,
+            .report_failure = reportInputFailure,
+            .allocator = allocator,
+            .users = self.user_keybindings,
+            .commands = &self.commands,
+            .editors = &self.code_editor_api,
+            .context_keys = keybindingContext,
+            .editor_defaults = .init(allocator),
+        };
         try self.window_keybindings.registerKeyListeners();
         errdefer self.window_keybindings.deinit();
+        try @import("../workbench.common.main.zig").registerEditorShortcutKeybindings(&self.window_keybindings.editor_defaults);
         self.search_window = undefined;
         self.search_window.view = null;
         self.search_window.service = null;
@@ -1152,7 +1147,7 @@ pub const TerminalWorkbench = struct {
                         // document is registered.
                         editor.document.label_service = host.label_api;
                         editor.attachCodeEditorService(host.code_editor_api, host.instantiation) catch {};
-                        editor.attachKeybindingDispatch(.{ .context = host, .dispatch = dispatchEditorKeybinding, .soft_dispatch = softDispatchEditorKeybinding, .lookup = lookupEditorKeybinding });
+                        editor.attachKeybindingDispatch(host.window_keybindings.interface());
                         host.configured_languages.applyToEditor(editor);
                         if (host.language_catalog_api) |catalog| editor.applyLanguageCatalog(catalog) catch {};
                     }
@@ -1961,13 +1956,6 @@ pub const TerminalWorkbench = struct {
 
         self.commands = CommandRegistry.init(self.allocator);
         errdefer self.commands.deinit();
-        self.editor_bindings = @import("../../platform/keybinding/common/keybindingsRegistry.zig").KeybindingsRegistry.init(self.allocator);
-        errdefer self.editor_bindings.deinit();
-        // Upstream registers every `kbOpts` with the KeybindingsRegistry when
-        // its command registers. The terminal's built-in editor commands are
-        // static, so register their declarations here, before any keybinding
-        // service or menu label lookup can capture a snapshot.
-        try @import("../workbench.common.main.zig").registerEditorShortcutKeybindings(&self.editor_bindings);
         self.working_copy_service = WorkingCopyService.init(self.allocator);
         errdefer self.working_copy_service.deinit();
         self.menu_service = .initWithKeybindings(self.allocator, &self.commands.menus, &self.commands.platform, .{ .context = self, .lookup = menuKeybindingLabel });
@@ -2410,7 +2398,6 @@ pub const TerminalWorkbench = struct {
         if (self.sidebar) |sidebar| sidebar.deinit();
         self.sidebar = null;
         self.deinitShellModels();
-        if (self.editor_service) |service| service.deinit();
         self.window_keybindings.deinit();
         self.user_keybindings.destroy();
         self.icon_registry.deinit();
@@ -2444,7 +2431,6 @@ pub const TerminalWorkbench = struct {
         // Per-editor menus unsubscribe from the menu registry and context
         // keys when their owning editor contributions are disposed.
         self.menu_service.deinit();
-        self.editor_bindings.deinit();
         self.commands.deinit();
         if (self.context_keys) |service| {
             self.configuration_context.deinit();
@@ -4307,17 +4293,9 @@ pub const TerminalWorkbench = struct {
     }
 
     fn onUserKeybindingsChanged(_: void, self: *TerminalWorkbench) !void {
-        self.disposeKeybindingServices();
+        self.window_keybindings.updateResolver();
         self.applyKeybindingConsumers();
         self.requestFrame();
-    }
-
-    fn disposeKeybindingServices(self: *TerminalWorkbench) void {
-        self.window_keybindings.updateResolver();
-        if (self.editor_service) |service| {
-            service.deinit();
-            self.editor_service = null;
-        }
     }
 
     fn applyKeybindingConsumers(self: *TerminalWorkbench) void {
@@ -4428,22 +4406,9 @@ pub const TerminalWorkbench = struct {
         return service;
     }
 
-    pub fn ensureEditorService(self: *TerminalWorkbench) !*keybinding_service.KeybindingService {
-        if (self.editor_service) |service| return service;
-        self.user_keybindings.ensureLoaded() catch {};
-        // The editor-owned registry resolves with the shared window context so
-        // `when` clauses see the focus keys. The executor runs core editor
-        // commands on the focused editor and falls back to workbench commands.
-        const context = try self.ensureContextKeys();
-        const service = try keybinding_service.KeybindingService.initWithOptions(self.allocator, .{
-            .rules = &.{},
-            .contributions = &self.editor_bindings,
-            .context = context,
-            .executor = .{ .context = self, .execute = executeEditorCommand },
-            .overrides = self.userRemovalOverrides(),
-        });
-        self.editor_service = service;
-        return service;
+    fn keybindingContext(ctx: *anyopaque) anyerror!*context_key_mod.ContextKeyService {
+        const self: *TerminalWorkbench = @ptrCast(@alignCast(ctx));
+        return self.ensureContextKeys();
     }
 
     /// Port of the window close request: start the lifecycle shutdown. The
@@ -4947,7 +4912,7 @@ fn hasActiveEditor(context: *anyopaque) bool {
 fn defaultKeybindingsContent(context: *anyopaque, allocator: std.mem.Allocator) ![]u8 {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     const global = try self.ensureGlobalService();
-    const editor = try self.ensureEditorService();
+    const editor = try self.window_keybindings.getEditorResolver();
     var items: std.ArrayList(*resolved_keybinding_item.ResolvedKeybindingItem) = .empty;
     defer items.deinit(allocator);
     try items.appendSlice(allocator, global.items.items);
@@ -5221,27 +5186,6 @@ fn stopListSearch(self: *TerminalWorkbench, restore: bool) void {
     self.list_search_controller.stopListSearch(restore);
 }
 
-fn executeEditorCommand(context: *anyopaque, command_id: []const u8) anyerror!void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    const editor = self.editor_keybinding_target orelse Editor.fromInterface(self.code_editor_api.getFocusedCodeEditor()) orelse return;
-    if (try editor.executeShortcutCommand(command_id)) return;
-    try self.commands.execute(command_id);
-}
-
-fn dispatchEditorKeybinding(context: *anyopaque, target: *anyopaque, event: @import("ui").KeyEvent) anyerror!bool {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    self.editor_keybinding_target = @ptrCast(@alignCast(target));
-    defer self.editor_keybinding_target = null;
-    const service = try self.ensureEditorService();
-    return service.dispatch(event);
-}
-
-fn lookupEditorKeybinding(context: *anyopaque, allocator: std.mem.Allocator, command_id: []const u8) anyerror!?@import("../../base/common/keybindings.zig").ResolvedKeybinding {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    const service = try self.ensureEditorService();
-    return service.service.lookupKeybinding(allocator, command_id, false);
-}
-
 fn executeGlobalCommand(context: *anyopaque, command_id: []const u8) anyerror!void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     try self.commands.execute(command_id);
@@ -5345,14 +5289,9 @@ fn listSearchStartService(context: *anyopaque, widget: list_service.WorkbenchLis
     try self.list_search_api.start(widget);
 }
 
-fn softDispatchEditorKeybinding(context: *anyopaque, event: ui.KeyEvent) ?keybinding_resolver.ResolutionResult {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    const service = self.ensureGlobalService() catch return null;
-    return service.softDispatch(event);
-}
-
 fn resolveWindowKey(context: *anyopaque, event: ui.KeyEvent) ?keybinding_resolver.ResultKind {
-    return (softDispatchEditorKeybinding(context, event) orelse return null).kind;
+    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    return (self.ensureGlobalService() catch return null).softDispatch(event).kind;
 }
 
 fn listSearchHost(workbench: *TerminalWorkbench) list_search_mod.Host {
