@@ -267,3 +267,27 @@ test "paneCompositePart: preserve focus across reveals until blur or deregistrat
     try std.testing.expect(part.focused_id == null);
     try std.testing.expect(!part.activeCompositeFocused());
 }
+
+test "paneCompositePart: hideIfEmpty observes active descriptors and disposes with its container" {
+    const allocator = std.testing.allocator;
+    var part = PaneCompositePart.init(allocator, "panel", "panel", .panel);
+    defer part.deinit();
+    try part.addPaneComposite(.{ .id = "test", .name = "Test", .order = 0 });
+    var model = @import("../../../services/views/common/viewContainerModel.zig").ViewContainerModel.init(allocator, .{ .id = "test", .title = "Test", .icon = "" });
+    defer model.deinit();
+    var bar = @import("../../../browser/parts/paneCompositeBar.zig").PaneCompositeBar{};
+    defer bar.deinit(allocator);
+    try bar.onDidRegisterViewContainer(&part, &model);
+    try std.testing.expect(!part.bar.findItem("test").?.visible);
+    try model.addView(.{ .id = "hidden", .name = "Hidden", .visible = false });
+    try std.testing.expect(part.bar.findItem("test").?.visible);
+    model.setAvailable("hidden", false);
+    try std.testing.expect(!part.bar.findItem("test").?.visible);
+    _ = try part.openPaneComposite("test", false);
+    try std.testing.expect(part.bar.findItem("test").?.visible);
+    try part.hideActivePaneComposite();
+    try std.testing.expect(!part.bar.findItem("test").?.visible);
+    bar.onDidDeregisterViewContainer("test");
+    model.setAvailable("hidden", true);
+    try std.testing.expect(!part.bar.findItem("test").?.visible);
+}

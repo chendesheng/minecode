@@ -1910,8 +1910,8 @@ pub const TerminalWorkbench = struct {
         if (self.secret_backend) |*backend| backend.deinit();
         self.testing_service.deinit();
         self.debug_service.deinit();
-        self.panel_part.deinit();
         self.window_views.deinit();
+        self.panel_part.deinit();
         self.sidebar_part.deinit();
         self.view_descriptor_service.deinit();
         self.views_registry.deinit();

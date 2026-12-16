@@ -85,6 +85,7 @@ pub const PanelPart = struct {
     layout_service: ?*layout_mod.Layout = null,
     palette: ?*const ?*theme_colors_mod.ThemeColors = null,
     show_labels: bool = true,
+    composite_bar: @import("../paneCompositeBar.zig").PaneCompositeBar = .{},
     view_pane_containers: std.StringHashMapUnmanaged(ContainerRegistration) = .empty,
     /// Terminal cells. Upstream stores pixels in the layout service.
     size: usize = 10,
@@ -126,7 +127,7 @@ pub const PanelPart = struct {
     /// coordinates as the tab boxes (the panel frame may be inset by a border).
     title_rect: ?ui.Rect = null,
 
-    const ContainerRegistration = struct { container: *ViewPaneContainer, title_listener: SignalSubscription, hide_if_empty: bool };
+    const ContainerRegistration = struct { container: *ViewPaneContainer, title_listener: SignalSubscription };
 
     pub const TitleNode = struct {
         id: []const u8,
@@ -291,6 +292,7 @@ pub const PanelPart = struct {
         var registrations = self.view_pane_containers.valueIterator();
         while (registrations.next()) |entry| entry.title_listener.dispose();
         self.view_pane_containers.deinit(self.allocator);
+        self.composite_bar.deinit(self.allocator);
         self.base.deinit();
         if (self.base.title_area) |node| {
             node.remove();
@@ -388,31 +390,20 @@ pub const PanelPart = struct {
     /// ViewPaneContainers registered by contributions to the panel use the
     /// same visibility and focus lifecycle as sidebar containers.
     pub fn registerViewPaneContainer(self: *PanelPart, container: *ViewPaneContainer, hide_if_empty: bool) !void {
-        const listener = try container.on_title_area_update.listenSignal(self, onContributedContainerChanged);
+        const listener = try container.on_title_area_update.listenSignal(self, onTitleMenuChanged);
         errdefer listener.dispose();
-        try self.view_pane_containers.putNoClobber(self.allocator, container.model.container.id, .{ .container = container, .title_listener = listener, .hide_if_empty = hide_if_empty });
+        try self.view_pane_containers.putNoClobber(self.allocator, container.model.container.id, .{ .container = container, .title_listener = listener });
         errdefer _ = self.view_pane_containers.remove(container.model.container.id);
         try self.pane.registerViewPaneContainer(container);
         errdefer self.pane.unregisterBody(container.model.container.id);
         container.setVisible(self.visible and self.pane.active_id != null and std.mem.eql(u8, self.pane.active_id.?, container.model.container.id));
-        try self.onContributedContainerChanged();
-    }
-
-    fn onContributedContainerChanged(self: *PanelPart) !void {
-        var registrations = self.view_pane_containers.iterator();
-        while (registrations.next()) |entry| {
-            const registration = entry.value_ptr;
-            if (!registration.hide_if_empty) continue;
-            const active = self.pane.active_id != null and std.mem.eql(u8, self.pane.active_id.?, entry.key_ptr.*);
-            const has_views = for (registration.container.model.views.items) |view| {
-                if (view.available and view.in_container and view.visible) break true;
-            } else false;
-            _ = try self.pane.setPaneCompositeVisible(entry.key_ptr.*, active or has_views);
-        }
+        if (hide_if_empty) try self.composite_bar.onDidRegisterViewContainer(&self.pane, container.model);
+        errdefer self.composite_bar.onDidDeregisterViewContainer(container.model.container.id);
         try self.onTitleMenuChanged();
     }
 
     pub fn unregisterViewPaneContainer(self: *PanelPart, container: *ViewPaneContainer) void {
+        self.composite_bar.onDidDeregisterViewContainer(container.model.container.id);
         self.pane.unregisterBody(container.model.container.id);
         container.setVisible(false);
         container.setFocused(false);
@@ -447,6 +438,7 @@ pub const PanelPart = struct {
 
     pub fn attachPresentation(self: *PanelPart, window: *ui.Window, activity_service: *ActivityService, services: anytype) !void {
         try self.bindActivities(activity_service);
+        _ = try self.pane.on_did_change.listenSignal(self, onTitleMenuChanged);
         try self.base.bindPresentation(window, self, services, 50, beforePaint);
         self.layout_service = services.layout_service;
         self.palette = services.palette;
