@@ -2413,7 +2413,14 @@ pub const Editor = struct {
     }
 
     pub fn bindViewUserInputEvents(self: *Editor, events: *view_input.ViewUserInputEvents) void {
+        events.onKeyDown = .{ .context = self, .call = onKeyDown };
         events.onMouseLeave = .{ .context = self, .call = onMouseLeave };
+    }
+
+    fn onKeyDown(context: *anyopaque, event: *input.KeyEvent) void {
+        const self: *Editor = @ptrCast(@alignCast(context));
+        self.onBeforeInteractionEvent();
+        self.on_did_key_down.fire(event) catch {};
     }
 
     fn onMouseLeave(context: *anyopaque, event: view_input.IEditorMouseEvent) void {

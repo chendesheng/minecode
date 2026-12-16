@@ -977,10 +977,7 @@ pub const View = struct {
     pub fn dispatchKey(self: *View, event: *ui.KeyEvent) bool {
         if (self.dispatchSelectionCopy(event)) return true;
         self.ensureRendered() catch return false;
-        if (self.editor.on_did_key_down.hasListeners()) {
-            self.editor.on_did_key_down.fire(event) catch {};
-            if (event.default_prevented or event.propagation_stopped) return true;
-        }
+        if (self.emitKeyDown(event)) return true;
         const target = self.focusedElement() orelse return false;
         // In editing mode the editor keybinding handles Tab. Sequential focus
         // traversal goes through dispatchTabFocus when Tab Moves Focus is on.
@@ -998,10 +995,7 @@ pub const View = struct {
         const root = self.root_node orelse return false;
         const doc = self.renderSurface().document();
         if (self.focusedElement() != null) {
-            if (self.editor.on_did_key_down.hasListeners()) {
-                self.editor.on_did_key_down.fire(event) catch {};
-                if (event.default_prevented or event.propagation_stopped) return true;
-            }
+            if (self.emitKeyDown(event)) return true;
             return doc.dispatchEventInFocusScope(event, root);
         }
         return direction == .forward and doc.focusScopeEdge(root, .forward);
@@ -1944,6 +1938,26 @@ pub const View = struct {
         if (local.immediate_stopped) event.stopImmediatePropagation() else if (local.propagation_stopped) event.stopPropagation();
     }
 
+    const InputCommands = @import("../../browser/coreCommands.zig").NavigationCommands;
+    const InputController = @import("../../browser/view/viewController.zig").ViewController;
+
+    fn inputController(self: *View, commands: *InputCommands) InputController {
+        commands.* = .{ .editor = self.editor, .reveal_type = .none };
+        var controller = InputController.init(self.terminal_view_host.context.configuration, self.terminal_view_host.viewModelInterface(), self.editor.model, commands.interface());
+        self.editor.bindViewUserInputEvents(&controller.user_input_events);
+        return controller;
+    }
+
+    // The terminal has no TextAreaEditContext. Relay its decoded keydown
+    // through the same view and widget events before running DOM defaults.
+    fn emitKeyDown(self: *View, event: *ui.KeyEvent) bool {
+        event.prepareForDispatch(null, null);
+        var commands: InputCommands = undefined;
+        var controller = self.inputController(&commands);
+        controller.emitKeyDown(event);
+        return event.default_prevented or event.propagation_stopped;
+    }
+
     fn onMouseLeave(context: ?*anyopaque, event: *ui.MouseEvent) void {
         const self: *View = @ptrCast(@alignCast(context.?));
         // MouseHandler._onMouseLeave emits a partial event without a text
@@ -1953,9 +1967,8 @@ pub const View = struct {
             local.x -|= mount.x;
             local.y -|= mount.y;
         }
-        var commands = @import("../../browser/coreCommands.zig").NavigationCommands{ .editor = self.editor, .reveal_type = .none };
-        var controller = @import("../../browser/view/viewController.zig").ViewController.init(self.terminal_view_host.context.configuration, self.terminal_view_host.viewModelInterface(), self.editor.model, commands.interface());
-        self.editor.bindViewUserInputEvents(&controller.user_input_events);
+        var commands: InputCommands = undefined;
+        var controller = self.inputController(&commands);
         controller.emitMouseLeave(.{ .event = &local });
     }
 

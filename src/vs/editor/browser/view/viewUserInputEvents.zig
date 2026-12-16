@@ -1,8 +1,9 @@
 // Port of `src/vs/editor/browser/view/viewUserInputEvents.ts`.
 //
 // Terminal adaptations: the raw browser event is an opaque pointer (only
-// forwarded), the keyboard event reuses the platform keybinding event shape,
-// and the wheel event is a plain delta struct.
+// forwarded). Keydown carries the borrowed terminal event so that editor
+// listeners can cancel the original default action. The terminal has no
+// keyup source. Wheel input uses a plain delta struct.
 const std = @import("std");
 const editor_browser = @import("../editorBrowser.zig");
 const coordinates = @import("../../common/coordinatesConverter.zig");
@@ -35,7 +36,7 @@ pub const MouseWheelEvent = struct {
 pub const ViewUserInputEvents = struct {
     coordinates_converter: ICoordinatesConverter,
 
-    onKeyDown: ?Callback(IKeyboardEvent) = null,
+    onKeyDown: ?Callback(*@import("ui").KeyEvent) = null,
     onKeyUp: ?Callback(IKeyboardEvent) = null,
     onContextMenu: ?Callback(IEditorMouseEvent) = null,
     onMouseMove: ?Callback(IEditorMouseEvent) = null,
@@ -51,7 +52,7 @@ pub const ViewUserInputEvents = struct {
         return .{ .coordinates_converter = converter };
     }
 
-    pub fn emitKeyDown(self: *ViewUserInputEvents, event: IKeyboardEvent) void {
+    pub fn emitKeyDown(self: *ViewUserInputEvents, event: *@import("ui").KeyEvent) void {
         if (self.onKeyDown) |callback| callback.call(callback.context, event);
     }
 

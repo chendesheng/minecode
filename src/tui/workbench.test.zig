@@ -7698,6 +7698,43 @@ test "Workbench: EOL and language pickers update the editor" {
     );
 }
 
+test "Workbench: editor keydown can cancel the original key and Tab before defaults" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, std.testing.io, &tmp, "keydown.txt", "alpha");
+    defer allocator.free(path);
+    const window = try TestWindow.init(allocator, std.testing.io, &.{path}, 70, 14);
+    defer window.deinit();
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try renderFrame(window.workbench, &out.writer);
+    const tab = window.workbench.activeTab().?;
+    const observer = struct {
+        fn cancel(event: *ui.KeyEvent, calls: *usize) !void {
+            if (event.default_prevented or event.propagation_stopped) return;
+            calls.* += 1;
+            event.preventDefault();
+        }
+    };
+    var count: usize = 0;
+    const listener = try tab.editor.on_did_key_down.listen(&count, observer.cancel);
+    defer tab.editor.on_did_key_down.unlisten(listener);
+    var key = ui.KeyEvent{ .key = .{ .char = 'p' }, .mods = .{ .ctrl = true } };
+    try std.testing.expect(tab.view.dispatchKey(&key));
+    try std.testing.expect(key.default_prevented);
+    try std.testing.expect(!window.workbench.quick_access.isOpen());
+    try std.testing.expectEqual(1, count);
+    const doc = window.workbench.ui_window.document();
+    const focused = doc.focusedElement() orelse return error.ExpectedFocusedEditor;
+    key.key = .tab;
+    key.mods = .{};
+    try std.testing.expect(tab.view.dispatchTabFocus(&key, .forward));
+    try std.testing.expect(key.default_prevented);
+    try std.testing.expectEqual(focused, doc.focusedElement().?);
+    try std.testing.expectEqual(2, count);
+}
+
 test "workbench: unhandled keydown bubbles from a child to the window keybinding listener" {
     const window = try TestWindow.init(std.testing.allocator, std.testing.io, &.{}, 70, 14);
     defer window.deinit();

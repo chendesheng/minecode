@@ -125,6 +125,10 @@ pub const ViewController = struct {
     commands: INavigationCommands,
     user_input_events: @import("viewUserInputEvents.zig").ViewUserInputEvents,
 
+    pub fn emitKeyDown(self: *ViewController, event: *@import("ui").KeyEvent) void {
+        self.user_input_events.emitKeyDown(event);
+    }
+
     pub fn emitMouseLeave(self: *ViewController, event: @import("viewUserInputEvents.zig").IEditorMouseEvent) void {
         self.user_input_events.emitMouseLeave(event);
     }

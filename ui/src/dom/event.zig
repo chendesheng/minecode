@@ -328,6 +328,18 @@ pub const KeyEvent = struct {
     /// padding so decoding a mouse stream allocates the same bytes as before.
     selection_flags: u5 = 0,
 
+    /// Start delivery of a decoded sample. The same storage may have been
+    /// used for a previous keydown. Keep the payload and custom properties.
+    pub fn prepareForDispatch(self: *KeyEvent, document: ?*dom.Document, receiver: ?*dom.Node) void {
+        self.target = receiver;
+        self.document = document;
+        self.current_target = null;
+        self.phase = .target;
+        self.default_prevented = false;
+        self.propagation_stopped = false;
+        self.immediate_stopped = false;
+    }
+
     fn encodeSelectionOptionalBool(value: ?bool) u2 {
         return if (value) |present| if (present) 2 else 1 else 0;
     }
@@ -854,13 +866,7 @@ fn invokeKeyListenerEntries(entries: *const std.ArrayListUnmanaged(ListenerEntry
 }
 
 fn dispatchKeyAt(document: *dom.Document, receiver: ?*dom.Node, event: *KeyEvent, scope: ?*dom.Node, native: bool) bool {
-    event.target = receiver;
-    event.document = document;
-    event.current_target = null;
-    event.phase = .target;
-    event.default_prevented = false;
-    event.propagation_stopped = false;
-    event.immediate_stopped = false;
+    event.prepareForDispatch(document, receiver);
 
     const target = event.target orelse return false;
     const lifetime = target.ownerDocument().currentGeneration();
