@@ -23,6 +23,7 @@ pub const SnippetsService = struct {
     installed_files: ?[]const registry.Snippet = null,
     handler: @import("../../../../base/common/lifecycle.zig").IDisposable = .none,
     catalog: ?*const registry.Registry = null,
+    catalog_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     languages: std.StringHashMapUnmanaged([]const completion.CompletionItem) = .empty,
 
     pub fn init(allocator: Allocator, io: std.Io) SnippetsService {
@@ -42,6 +43,7 @@ pub const SnippetsService = struct {
         if (self.lifecycle) |service| service.cancelWhen(.Restored, self.whenRestored());
         self.clearSnippetSuggestSupport();
         self.handler.dispose();
+        if (self.catalog_listener) |listener| listener.dispose();
         self.contributions.deinit();
         self.arena.deinit();
     }
@@ -49,6 +51,8 @@ pub const SnippetsService = struct {
     pub fn registerExtensionPoint(self: *SnippetsService, points: *registry.ExtensionsRegistry, lifecycle: lifecycle_mod.ILifecycleService) !void {
         self.provider = .{ .service = self.interface() };
         self.point = try points.registerExtensionPoint("snippets");
+        self.catalog = points.catalog;
+        self.catalog_listener = try points.on_did_change_catalog.listenDisposable(self, onDidChangeCatalog);
         self.lifecycle = lifecycle;
         try lifecycle.when(.Restored, self.whenRestored());
     }
@@ -94,7 +98,7 @@ pub const SnippetsService = struct {
         self.languages = .empty;
     }
 
-    pub fn setCatalog(self: *SnippetsService, catalog: *const registry.Registry) void {
+    fn onDidChangeCatalog(catalog: *const registry.Registry, self: *SnippetsService) !void {
         if (self.catalog == catalog) return;
         _ = self.arena.reset(.free_all);
         self.languages = .empty;
@@ -143,7 +147,7 @@ test "snippet completion: scoped upstream array prefixes and multiline bodies" {
     defer catalog.deinit();
     var provider = SnippetsService.init(std.testing.allocator, io);
     defer provider.deinit();
-    provider.setCatalog(&catalog);
+    try SnippetsService.onDidChangeCatalog(&catalog, &provider);
     const service = provider.interface();
     try std.testing.expectEqual(@as(usize, 0), (try service.getSnippets("go")).len);
     const items = try service.getSnippets("markdown");

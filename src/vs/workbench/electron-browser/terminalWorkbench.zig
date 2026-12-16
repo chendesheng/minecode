@@ -439,8 +439,6 @@ pub const TerminalWorkbench = struct {
     editor_tab_menus: @import("../browser/parts/editor/editorTabsControl.zig").EditorTabsControl,
     menu_service: @import("../../platform/actions/common/menuService.zig").MenuService,
     tabs_input: @import("../browser/parts/editor/multiEditorTabsControl.zig").MultiEditorTabsControl,
-    /// Pointer capture for the side-bar divider drag.
-    declarative: ?*const extensions_registry.Registry = null,
     extension_points: extensions_registry.ExtensionsRegistry,
     configuration_point_handlers: [2]IDisposable = .{ .none, .none },
     /// Workbench-owned bundled/contributed language catalog consumed by every
@@ -660,14 +658,14 @@ pub const TerminalWorkbench = struct {
         };
         self.ui_window.document().copy_support = &self.copy_support;
         errdefer self.detachSelectionDocument();
-        self.declarative = options.initial_declarative;
         self.extension_points = .init(allocator);
+        self.extension_points.catalog = options.initial_declarative;
         self.configuration_point_handlers = .{ .none, .none };
         errdefer self.extension_points.deinit();
         self.language_catalog = try @import("../services/language/common/languageCatalog.zig").WorkbenchLanguageCatalog.create(allocator, io);
         errdefer if (self.language_catalog) |catalog| catalog.deinit();
         try self.language_catalog.?.registerExtensionPoints(&self.extension_points);
-        if (self.declarative) |registry| self.language_catalog.?.setDeclarative(registry) catch {};
+        if (self.extension_points.catalog) |registry| self.language_catalog.?.setDeclarative(registry) catch {};
         self.language_catalog_api = self.language_catalog.?.interface();
         self.text_model_resolver.language_catalog = self.language_catalog_api;
         self.markdown = null;
@@ -724,7 +722,6 @@ pub const TerminalWorkbench = struct {
         self.snippets = SnippetsService.init(allocator, io);
         errdefer self.snippets.deinit();
         try self.snippets.registerExtensionPoint(&self.extension_points, self.lifecycle.interface());
-        if (self.declarative) |catalog| self.snippets.setCatalog(catalog);
         self.contributions.attachWindow(&self.window_events);
         try self.contributions.register(.eventually, &self.configuration_migrations, @TypeOf(self.configuration_migrations).start);
         self.user_settings_paths = try dupeOwnedPaths(allocator, options.initial_user_settings_paths);
@@ -1734,6 +1731,7 @@ pub const TerminalWorkbench = struct {
         };
         _ = try self.services.set(terminal_actions.terminal_action_services_id, &self.terminal_controller.action_services);
         _ = try self.services.set(lifecycle_mod.lifecycle_service_id, &self.lifecycle_api);
+        _ = try self.services.set(extensions_registry.extensions_registry_id, &self.extension_points);
         _ = try self.services.set(@import("../../platform/notification/common/notification.zig").notification_service_id, &self.notification_api);
     }
 
@@ -2718,8 +2716,8 @@ pub const TerminalWorkbench = struct {
                     zen_mode_contribution.defaults_json,
                     @import("../contrib/accessibility/browser/accessibilityConfiguration.zig").defaults_json,
                 },
-                .extra_register_context = if (self.declarative) |catalog| catalog else null,
-                .extra_register = if (self.declarative != null) registerDeclarativeDefaults else null,
+                .extra_register_context = if (self.extension_points.catalog) |catalog| catalog else null,
+                .extra_register = if (self.extension_points.catalog != null) registerDeclarativeDefaults else null,
             },
         );
         if (self.configuration_registry == null) {
@@ -3476,9 +3474,8 @@ pub const TerminalWorkbench = struct {
     /// Applies declarative language/grammar contributions to the open tabs and
     /// to tabs opened later.
     pub fn setDeclarativeExtensions(self: *TerminalWorkbench, registry: *const extensions_registry.Registry) void {
-        if (self.declarative == registry) return;
-        self.snippets.setCatalog(registry);
-        self.declarative = registry;
+        if (self.extension_points.catalog == registry) return;
+        self.extension_points.setCatalog(registry);
         if (self.language_catalog) |catalog| catalog.setDeclarative(registry) catch {};
         if (self.ensureThemeService()) |service| service.setFileIconThemeRegistry(registry) else |_| {}
         self.applyExtensionDefaults(registry) catch {};
@@ -5115,7 +5112,7 @@ fn themePrepareService(context: *anyopaque, service: *theme_service_mod.ThemeSer
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     try @import("../contrib/preferences/common/settingsEditorColorRegistry.zig").register(service.colors);
     try service.registerExtensionPoints(&self.extension_points);
-    service.setFileIconThemeRegistry(self.declarative);
+    service.setFileIconThemeRegistry(self.extension_points.catalog);
 }
 
 fn themeAttachService(context: *anyopaque, service: *theme_service_mod.ThemeService) anyerror!void {

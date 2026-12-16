@@ -135,6 +135,8 @@ pub const ExtensionPoint = struct {
     }
 };
 
+pub const extensions_registry_id = @import("../../../../platform/instantiation/common/instantiation.zig").ServiceIdentifier(ExtensionsRegistry, "ExtensionsRegistry");
+
 /// Window/host-owned instance of upstream ExtensionsRegistryImpl. Explicit
 /// ownership replaces the process-global browser registry. Registration order
 /// is significant (e.g. configurationDefaults before configuration).
@@ -142,11 +144,24 @@ pub const ExtensionsRegistry = struct {
     allocator: Allocator,
     extension_points: std.ArrayList(*ExtensionPoint) = .empty,
 
+    // Native workspace manifests can be supplied before the extension host
+    // exists. Expose their borrowed catalog to late consumers alongside the
+    // live description snapshots retained by each point.
+    catalog: ?*const Registry = null,
+    on_did_change_catalog: @import("../../../../base/common/event.zig").Emitter(*const Registry),
+
     pub fn init(allocator: Allocator) ExtensionsRegistry {
-        return .{ .allocator = allocator };
+        return .{ .allocator = allocator, .on_did_change_catalog = .init(allocator) };
+    }
+
+    pub fn setCatalog(self: *ExtensionsRegistry, catalog: *const Registry) void {
+        if (self.catalog == catalog) return;
+        self.catalog = catalog;
+        self.on_did_change_catalog.fire(catalog) catch |err| std.log.err("Extension catalog update failed: {s}", .{@errorName(err)});
     }
 
     pub fn deinit(self: *ExtensionsRegistry) void {
+        self.on_did_change_catalog.deinit();
         for (self.extension_points.items) |point| point.deinit();
         self.extension_points.deinit(self.allocator);
     }
