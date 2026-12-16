@@ -1817,6 +1817,42 @@ desktop startup test covers a model opened before JSON activation and
 disposal of the trust listener. These runs precede the Search sidebar
 form changes.
 
+### Search form checkpoint on 2026-12-17
+
+At `6aa80dce3` on macOS arm64 with Zig 0.17.1, the combined Debug
+command above with `-j2` passed 218/218 steps. Uncached results were
+2,770 workbench passes and eight skips, 2,393 TUI passes and 96 skips,
+and 43 extension host passes and two skips. The command reported 5,209
+passes and 106 skips in total. The default build passed 392/392 steps.
+All 178 scripts validated and the fresh installation passed 86/86 offline
+cases including Git pager. Separate PTYs verified empty input, exact
+redirection, early display, subsequent chunks, split UTF-8, cancellation
+during a pending read, EOF and both saved merge choices with untouched
+source files.
+
+The startup run alternated six Debug samples per revision with the same
+1,507-line baseline input and seed `0x42`. The installed comparison
+alternated eight fresh profiles per revision in a 120×28 PTY with
+identical `share` and `lib` trees and 512 paced arrow inputs per revision.
+
+| Metric | `77bfe5bd2` | `6aa80dce3` |
+| --- | ---: | ---: |
+| Median through first frame | 117.73 ms | 96.22 ms |
+| Median first frame alone | 31.30 ms | 29.84 ms |
+| First frame allocation calls | 2,275 | 1,460 |
+| First frame bytes requested | 3,112,319 | 2,898,108 |
+| Live bytes after first frame | 15,221,337 | 15,465,763 |
+| Live bytes after disposal | 0 | 0 |
+| Median installed launch to first source | 437.62 ms | 412.39 ms |
+| Median arrow to cursor show | 15.32 ms | 15.33 ms |
+| p95 arrow to cursor show | 18.52 ms | 18.98 ms |
+| Maximum arrow to cursor show | 25.87 ms | 30.00 ms |
+
+Live memory after paint increased by 244,426 bytes. Median CPU time
+during the first four seconds went from 0.285 to 0.255 seconds. Both
+builds emitted zero bytes and used 0–0.01 CPU seconds during settled
+four-second intervals. This comparison predates the Problems changes.
+
 **Done** means all seven baseline production files are retired, the pager and
 Git patch parser remain separately testable, and the executable uses
 the same startup and event paths as integration tests. The final review must
