@@ -181,6 +181,7 @@ pub const View = struct {
     /// only their containers are replaced and re-added to the box tree.
     pub const DocumentPartsOptions = struct {
         doc: *ui.Document,
+        tree: *ui.BoxTree,
         gutter_root: *ui.Node,
         zone_content_root: *ui.Node,
         zone_margin_root: *ui.Node,
@@ -242,6 +243,7 @@ pub const View = struct {
 
         try self.content_widgets.render(
             options.doc,
+            options.tree,
             options.content_widgets_root,
             options.overflowing_content_widgets_root,
             options.allow_overflow,

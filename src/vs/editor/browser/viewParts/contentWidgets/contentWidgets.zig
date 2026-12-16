@@ -7,7 +7,8 @@
 // reduction and off-viewport focus preservation. The widget registry, anchor
 // affinity, retained containers and hit-test rectangles stay view-part
 // behavior. `allowEditorOverflow` renders into the host-provided overflowing
-// root instead of clamping to the text area.
+// root instead of clamping to the text area. The retained box tree must
+// drop the container before DOM removal, including between render passes.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -57,6 +58,7 @@ pub const ViewContentWidgets = struct {
     entries: std.ArrayList(ContentWidgetEntry),
     next_entries: std.ArrayList(ContentWidgetEntry),
     doc: ?*ui.Document = null,
+    tree: ?*ui.BoxTree = null,
 
     pub fn init(allocator: Allocator) ViewContentWidgets {
         return .{
@@ -83,6 +85,7 @@ pub const ViewContentWidgets = struct {
         self.entries.clearRetainingCapacity();
         self.next_entries.clearRetainingCapacity();
         self.doc = null;
+        self.tree = null;
     }
 
     pub fn add(self: *ViewContentWidgets, widget: IContentWidget) !void {
@@ -96,7 +99,7 @@ pub const ViewContentWidgets = struct {
             for (self.entries.items, 0..) |entry, entry_index| {
                 if (entry.widget.context != widget.context) continue;
                 _ = self.entries.orderedRemove(entry_index);
-                removeEntry(entry);
+                self.removeEntry(entry);
                 break;
             }
             return true;
@@ -109,6 +112,7 @@ pub const ViewContentWidgets = struct {
     pub fn render(
         self: *ViewContentWidgets,
         doc: *ui.Document,
+        tree: *ui.BoxTree,
         root: *ui.Node,
         overflowing_root: ?*ui.Node,
         allow_overflow: bool,
@@ -121,6 +125,7 @@ pub const ViewContentWidgets = struct {
         scroll_left: usize,
     ) !void {
         self.doc = doc;
+        self.tree = tree;
         self.next_entries.clearRetainingCapacity();
         if (text_right == 0) {
             self.removeAllEntries();
@@ -161,7 +166,7 @@ pub const ViewContentWidgets = struct {
 
         for (self.entries.items, 0..) |entry, index| {
             if (used[index]) continue;
-            removeEntry(entry);
+            self.removeEntry(entry);
         }
         std.mem.swap(std.ArrayList(ContentWidgetEntry), &self.entries, &self.next_entries);
     }
@@ -246,13 +251,14 @@ pub const ViewContentWidgets = struct {
         return entry;
     }
 
-    fn removeEntry(entry: ContentWidgetEntry) void {
+    fn removeEntry(self: *ViewContentWidgets, entry: ContentWidgetEntry) void {
         if (entry.widget.on_before_node_removed) |notify| notify(entry.widget.context);
+        if (self.tree) |tree| tree.removeSubtree(entry.container);
         entry.container.remove();
     }
 
     fn removeAllEntries(self: *ViewContentWidgets) void {
-        for (self.entries.items) |entry| removeEntry(entry);
+        for (self.entries.items) |entry| self.removeEntry(entry);
         self.entries.clearRetainingCapacity();
     }
 

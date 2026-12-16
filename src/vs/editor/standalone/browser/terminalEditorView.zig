@@ -2764,6 +2764,7 @@ pub const View = struct {
         });
 
         try self.terminal_view_host.viewRef().renderDocumentParts(.{
+            .tree = tree,
             .doc = doc,
             .gutter_root = gutter_root,
             .zone_content_root = self.zone_content_root orelse return error.DocumentRootMissing,

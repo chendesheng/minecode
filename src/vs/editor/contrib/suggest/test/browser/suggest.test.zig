@@ -852,6 +852,10 @@ pub fn Tests(comptime ViewType: type) type {
             try std.testing.expect(std.mem.indexOf(u8, row, "beta") != null);
             try view.removeContentWidget(widget.get_id(widget.context));
             try std.testing.expect(widget.focus_node(widget.context) == null);
+            try window.paintFrame();
+            const removed = try window.grid().rowText(allocator, 2);
+            defer allocator.free(removed);
+            try std.testing.expect(std.mem.indexOf(u8, removed, "beta") == null);
         }
 
         test "SuggestController: dot triggers only member providers and typing refocuses the best match" {
