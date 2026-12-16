@@ -1,5 +1,7 @@
 // Port of `src/vs/editor/contrib/find/browser/findWidget.ts`.
 //
+// The terminal overlay mounts on first reveal. FindController flushes the
+// view for focus if the requested field does not yet have a connected node.
 // Terminal adaptation. The browser widget is an overlay with two input boxes,
 // a replace toggle, match count, previous/next/close buttons, find options and
 // replace buttons. Here it is a one- or two-row bar in the top-right corner
@@ -301,6 +303,23 @@ pub const FindWidget = struct {
             .is_focused = isFocused,
             .on_before_node_removed = prepareNodeReset,
         };
+    }
+
+    pub fn focusFindInput(self: *FindWidget) bool {
+        return self.selectAndFocus(&self.find_input);
+    }
+
+    pub fn focusReplaceInput(self: *FindWidget) bool {
+        return self.selectAndFocus(&self.replace_input);
+    }
+
+    fn selectAndFocus(self: *FindWidget, input: *ui.InputBox) bool {
+        self.focused = true;
+        self.focus_field = if (input == &self.replace_input) .replace else .find;
+        input.selectAll();
+        const node = input.currentNode() orelse return false;
+        self.focus_node_value = node;
+        return node.focus();
     }
 
     pub fn open(self: *FindWidget) void {

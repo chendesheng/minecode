@@ -269,21 +269,24 @@ pub const FindController = struct {
 
     pub fn startFind(self: *FindController) !void {
         if (!self.model_attached) return;
-        if (self.state.is_revealed) {
-            self.find_widget.open();
-            return;
-        }
         try self.open(false);
+        try self.focusInput(false);
     }
 
     pub fn startReplace(self: *FindController) !void {
         if (!self.model_attached) return;
         if (self.editor.isReadOnly()) return self.startFind();
-        if (!self.state.is_revealed) {
-            try self.open(true);
-        } else {
-            self.find_widget.toggleReplace();
-        }
+        try self.open(true);
+        try self.focusInput(self.state.is_replace_revealed);
+    }
+
+    // FindController._start transfers focus after seeding the query. The
+    // next key can arrive in the same terminal read, before presentation.
+    fn focusInput(self: *FindController, replace: bool) !void {
+        const focused = if (replace) self.find_widget.focusReplaceInput() else self.find_widget.focusFindInput();
+        if (focused) return;
+        const view = self.mounted_view orelse return;
+        if (view.isMounted()) try view.refresh();
     }
 
     pub fn setSeedSearchStringFromSelection(self: *FindController, mode: SeedSearchString) void {
@@ -620,6 +623,7 @@ const find_with_args_action: platform_actions.Action2 = .{
             controller.state.change(change, false, true);
             controller.find_widget.open();
             try controller.model.research(false, .unset);
+            try controller.focusInput(false);
         }
     }.run,
 };

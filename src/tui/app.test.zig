@@ -262,6 +262,35 @@ test "app: quick input owns keyboard focus with an empty editor and extension ho
     try std.testing.expect(!probe.pending);
 }
 
+test "app: Find takes focus before the next decoded key in a batch" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "find.txt", .data = "alpha needle\nbravo needle" });
+    var path: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const n = try tmp.dir.realPathFile(io, "find.txt", &path);
+    const window = try TestWindow.init(allocator, io, &.{path[0..n]}, 96, 18);
+    defer window.deinit();
+    const wb = window.workbench;
+    const editor = wb.activeTab().?.editor;
+    var render = false;
+    var failure: ?anyerror = null;
+    var delivery = app.InputDelivery{ .workbench = wb, .needs_render = &render, .failure = &failure };
+    var keys = try input.decodeKeys(allocator, "\x06\x01needle");
+    defer keys.deinit(allocator);
+    for (keys.items) |key| {
+        try delivery.dispatch(.{ .key = key }, 0);
+        if (failure) |err| return err;
+    }
+    const find = editor.getContribution(@import("../vs/editor/contrib/find/browser/findController.zig").FindController).?;
+    try std.testing.expectEqualStrings("needle", find.state.search_string);
+    try std.testing.expectEqual(2, find.state.matches_count);
+    const line = try editor.model.getLineContent(1);
+    defer line.deinit();
+    try std.testing.expectEqualStrings("alpha needle", line.items);
+}
+
 test "app: decoded editor keydown can cancel a window shortcut before dispatch" {
     const a = std.testing.allocator;
     const io = std.testing.io;
