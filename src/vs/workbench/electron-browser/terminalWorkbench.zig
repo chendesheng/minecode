@@ -689,7 +689,6 @@ pub const TerminalWorkbench = struct {
         self.outline_service = OutlineService.init(allocator);
         errdefer self.outline_service.deinit();
         self.context_menu_service = .init(allocator, self, reportMenuError);
-        self.context_menu_service.attachWindow(surface);
         errdefer self.context_menu_service.deinit();
         self.context_menu_api = self.context_menu_service.interface();
         self.manage_action = .{ .allocator = allocator, .commands = &self.commands, .menus = self.context_menu_api };
@@ -1549,6 +1548,7 @@ pub const TerminalWorkbench = struct {
     pub fn registerNativeListeners(self: *TerminalWorkbench) !void {
         const listeners = &self.native_listeners;
         errdefer listeners.dispose();
+        try self.context_menu_service.attachWindow(self.ui_window, self.host_api.on_did_change_focus);
         try self.activity_bar_part.attachWindow(self.ui_window, &self.activity_service);
         try self.statusbar.main_part.bindWorkspace(self.workspace);
         listeners.will_show_dialog = try self.dialog_api.on_will_show_dialog.listenSignal(self, onDialogStateChanged);
@@ -5273,10 +5273,6 @@ pub const TerminalWorkbench = struct {
         if (focused) return;
         self.window_events.fireWindowEvent(.pointer_up);
         var changed = false;
-        if (self.context_menu_service.current != null) {
-            self.context_menu_service.hideContextMenu();
-            changed = true;
-        }
         if (self.window_events.cancelPointerCapture()) changed = true;
         self.terminal_controller.tabbed_view.cancelDrag();
         if (self.cancelSashDrag()) changed = true;

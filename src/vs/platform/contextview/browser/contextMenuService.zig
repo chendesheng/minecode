@@ -1,5 +1,6 @@
 // Port of src/vs/platform/contextview/browser/contextMenuService.ts.
-// Terminal mouse and key dispatch replace browser context-view listeners.
+// ContextMenuHandler's per-menu window listeners use ui capture for the
+// cell popup and the host focus event for browser window blur.
 const std = @import("std");
 const ui = @import("ui");
 const Emitter = @import("../../../base/common/event.zig").Emitter;
@@ -36,6 +37,8 @@ pub const ContextMenuService = struct {
     disposed: bool = false,
     current: ?*Menu = null,
     window: ?*ui.Window = null,
+    focus: ?*Emitter(bool) = null,
+    blur: ?@import("../../../base/common/event.zig").SignalSubscription = null,
     overlay: ?ui.Window.OverlayRegistration = null,
     cursor_provider: ?ui.Window.CursorRegistration = null,
     theme: ui.ContextMenuTheme = .{},
@@ -47,32 +50,74 @@ pub const ContextMenuService = struct {
         return .{ .errors = .{ .context = context, .report = report }, .on_did_show_context_menu = .init(allocator), .on_did_hide_context_menu = .init(allocator) };
     }
 
-    pub fn attachWindow(self: *ContextMenuService, window: ?*ui.Window) void {
-        if (self.window == window) return;
+    pub fn attachWindow(self: *ContextMenuService, window: *ui.Window, focus: *Emitter(bool)) !void {
+        if (self.window == window and self.focus == focus) return;
         self.detachOverlay();
         self.window = window;
-        if (self.current != null) self.mountOverlay();
+        self.focus = focus;
+        if (self.current != null) try self.mountOverlay();
     }
 
-    fn mountOverlay(self: *ContextMenuService) void {
+    fn listeners(self: *ContextMenuService) ui.Listener {
+        return .{
+            .context = self,
+            .capture = true,
+            .key_down = onKeyDown,
+            .mouse_down = onMouse,
+            .mouse_move = onMouse,
+            .mouse_up = onMouse,
+            .click = onMouse,
+            .dblclick = onMouse,
+            .wheel = onMouse,
+        };
+    }
+
+    fn onKeyDown(context: ?*anyopaque, event: *ui.KeyEvent) void {
+        const self: *ContextMenuService = @ptrCast(@alignCast(context.?));
+        if (self.current == null or event.default_prevented) return;
+        event.stopImmediatePropagation();
+        event.preventDefault();
+        _ = self.handleKey(event);
+    }
+
+    fn onMouse(context: ?*anyopaque, event: *ui.MouseEvent) void {
+        const self: *ContextMenuService = @ptrCast(@alignCast(context.?));
+        if (self.current == null or event.default_prevented) return;
         const window = self.window orelse return;
+        event.stopImmediatePropagation();
+        event.preventDefault();
+        _ = self.handleMouse(event, &window.pointer);
+    }
+
+    fn onFocusChanged(focused: bool, self: *ContextMenuService) !void {
+        if (!focused) self.hideContextMenu();
+    }
+
+    fn mountOverlay(self: *ContextMenuService) !void {
+        const window = self.window orelse return;
+        try window.addEventListener(self.listeners());
+        errdefer self.detachOverlay();
+        if (self.focus) |focus| self.blur = try focus.listenDisposable(self, onFocusChanged);
         if (self.overlay == null) {
-            self.overlay = window.addOverlay(.{
+            self.overlay = try window.addOverlay(.{
                 .context = self,
                 .paint = paintOverlay,
                 .z_index = overlay_z_index,
-            }) catch null;
+            });
         }
         if (self.cursor_provider == null) {
-            self.cursor_provider = window.addCursorProvider(.{
+            self.cursor_provider = try window.addCursorProvider(.{
                 .context = self,
                 .resolve = resolveCursor,
                 .priority = cursor_priority,
-            }) catch null;
+            });
         }
     }
 
     fn detachOverlay(self: *ContextMenuService) void {
+        if (self.blur) |listener| listener.dispose();
+        self.blur = null;
+        if (self.window) |window| _ = window.removeEventListener(self.listeners());
         if (self.overlay) |reg| {
             self.overlay = null;
             if (self.window) |window| window.removeOverlay(reg);
@@ -126,6 +171,7 @@ pub const ContextMenuService = struct {
         self.hideContextMenu();
         self.detachOverlay();
         self.window = null;
+        self.focus = null;
         self.on_did_show_context_menu.deinit();
         self.on_did_hide_context_menu.deinit();
     }
@@ -145,8 +191,8 @@ pub const ContextMenuService = struct {
             menu.deinit();
             return;
         }
+        try self.mountOverlay();
         self.current = menu;
-        self.mountOverlay();
         menu.notifyFocus();
         if (self.current != menu) return;
         self.on_did_show_context_menu.fire({}) catch |err| self.errors.report(self.errors.context, err);
@@ -160,6 +206,7 @@ pub const ContextMenuService = struct {
         const menu = self.current orelse return;
         self.current = null;
         self.detachOverlay();
+        if (self.window) |window| window.requestPresentation();
         defer menu.deinit();
         self.on_did_hide_context_menu.fire({}) catch |err| self.errors.report(self.errors.context, err);
         if (menu.on_hide) |on_hide| on_hide(menu.context);

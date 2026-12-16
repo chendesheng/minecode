@@ -1210,7 +1210,7 @@ const InputDelivery = struct {
                         return;
                     }
                 }
-                if (workbench.context_menu_service.handleKey(event)) return;
+                if (workbench.context_menu_service.current != null) return workbench.ui_window.document().dispatchEvent(event);
                 if (try terminal_workbench.handleBreadcrumbPopupKey(workbench, event)) return;
                 if (workbench.accessible_view.visible() and !workbench.quick_access.isOpen()) {
                     if (event.key != .escape and try terminal_workbench.handleGlobalKey(workbench, event)) return;
@@ -1310,11 +1310,10 @@ const InputDelivery = struct {
                 };
                 if (event.kind == .move) terminal_workbench.beginMousePointer(workbench);
                 if (terminal_workbench.handleCapturedMouse(workbench, event)) return;
-                if (workbench.isDialogOpen()) {
+                if (workbench.isDialogOpen() or workbench.context_menu_service.current != null) {
                     const doc = workbench.ui_window.document();
                     return doc.dispatchMouse(doc.root.?, event);
                 }
-                if (workbench.context_menu_service.handleMouse(event, &workbench.ui_window.pointer)) return;
                 if (terminal_workbench.handleBreadcrumbPopupMouse(workbench, event)) return;
                 if (!workbench.quick_access.isOpen() and try workbench.accessible_view.handleMouse(event, &workbench.ui_window.pointer)) return;
                 const statusbar = workbench.statusbar.main_part;

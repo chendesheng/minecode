@@ -24296,13 +24296,25 @@ test "Workbench: host blur hides context menu and cancels active drags via focus
     defer window.deinit();
     const wb = window.workbench;
 
+    const focus = wb.host_api.on_did_change_focus;
+    const before = focus.listenerCount();
+    const doc = wb.ui_window.document();
     try wb.commands.execute("editor.action.showContextMenu");
-    try std.testing.expect(wb.context_menu_service.current != null);
+    try std.testing.expectEqual(before + 1, focus.listenerCount());
+    var escape = ui.KeyEvent{ .key = .escape };
+    doc.dispatchEvent(&escape);
+    try std.testing.expect(escape.default_prevented and escape.propagation_stopped);
+    try std.testing.expect(wb.context_menu_service.current == null);
+    try std.testing.expectEqual(before, focus.listenerCount());
 
-    // Focus loss on the host service must trigger blur cleanup directly through
-    // the window listener, without depending on desktop.main InputDelivery.
+    try wb.commands.execute("editor.action.showContextMenu");
+    var move = ui.MouseEvent{ .kind = .move, .x = 1, .y = 1 };
+    doc.dispatchMouse(doc.root.?, &move);
+    try std.testing.expect(move.default_prevented and move.propagation_stopped);
+    try std.testing.expect(wb.context_menu_service.current != null);
     try wb.host_service.setFocus(false);
     try std.testing.expect(wb.context_menu_service.current == null);
+    try std.testing.expectEqual(before, focus.listenerCount());
 
     // A tab drag must release capture even if no button-up arrives.
     try wb.host_service.setFocus(true);
