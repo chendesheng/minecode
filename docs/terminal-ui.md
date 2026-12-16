@@ -3410,6 +3410,15 @@ terminal marker/control sequences. Full ANSI styling, marked-range selection,
 rich diff/Markdown and stack-frame navigation remain unported.
 
 
+## Input box submission
+
+An InputBox can accept Enter according to the event modifiers. By default
+all Enter combinations submit. A declined Enter leaves the edit group
+intact and the event available to ancestor listeners. Search uses this for
+Alt+Enter and Ctrl+Alt+Enter. The UI package has no command or context
+registry. The browser adapter maps element identity to a context scope
+and follows the target's parent chain during keybinding resolution.
+
 ## Paste and drop options
 
 A retained content widget anchors the insert button below the edit range.

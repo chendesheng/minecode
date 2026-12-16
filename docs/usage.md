@@ -879,6 +879,15 @@ in the terminal are ignored with a log entry rather than swallowing the key.
 Extension-contributed keybindings and the Keyboard Shortcuts editor are not
 ported.
 
+In Search, **Ctrl+R** toggles Replace. **Alt+C**, **Alt+W**, **Alt+R** and
+**Alt+P** toggle Match Case, Whole Word, Regular Expression and Preserve
+Case. **Ctrl+Shift+J** or **Alt+D** toggles query details. **Alt+Enter**
+opens results in an editor or replaces the selected result when the result
+list has focus and replacement is active. **Ctrl+Alt+Enter** requests
+Replace All. Use `searchViewletFocus` in a `when` clause to scope a binding
+to Search. The terminal's **Alt+P** Command Palette shortcut applies
+outside Search.
+
 The full configuration, theming and keybinding implementation record is in
 [design.md](design.md#settings-themes-and-keybindings).
 

@@ -1724,6 +1724,23 @@ CPU medians were 0.315 and 0.300 seconds. Settled four-second samples
 used 0–0.01 CPU seconds and emitted zero bytes. These measurements precede
 the keybinding service changes. Online, Linux and Windows checks remain open.
 
+### Scoped shortcut migration on 2026-12-17
+
+The platform tests cover matching a descendant, changing a target and
+disposing a scope. Soft and real dispatch use the original event target.
+The mounted Search tests reproduce an ignored shortcut removal, Alt+P
+opening the palette inside Search, and Replace missing focus until paint.
+The fixes remove the Search resolver and its duplicate key switches.
+Two command registrations remain hidden from the palette. The empty
+window still shows Ctrl+Shift+P. The watermark replaces its rows on the
+keybinding service event and unsubscribes when disabled.
+
+At `08c179589`, `zig build check check-tests check-workbench test-tui
+test-workbench -Dfast-dev -j4 -Dtest-workers=4 --summary all` passed
+138/138 steps with 5,157 tests passing and 104 skipped. The standalone
+`ui-test` run for InputBox passed 609 tests and skipped one. These
+figures exclude cached suites.
+
 **Done** means all seven baseline production files are retired, the pager and
 Git patch parser remain separately testable, and the executable uses
 the same startup and event paths as integration tests. The final review must

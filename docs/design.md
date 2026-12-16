@@ -4208,10 +4208,21 @@ a palette item.
   its picker is open (Alt+F is the TUI binding for Find in Files, alongside
   Ctrl+Shift+F). Terminals never deliver Cmd, so the TUI resolves `CtrlCmd`
   rules as Ctrl on every host, macOS included; labels and chord hints say Ctrl
-  there too. Status-bar keyboard navigation (arrows/home/end/enter/space/
-  escape) dispatches through its own binding host while the bar owns focus. The
-  search view's Ctrl+R and Alt+C/W/R/P/D/Enter shortcuts resolve through its own
-  registry host as well. The editor's Ctrl/Alt character
+  there too. Status bar navigation uses the window keybinding service and
+  the `statusBarFocused` condition. Search binds `searchViewletFocus` to its
+  mounted container. Both dispatch and shortcut lookup for a key event use
+  the original target's nearest scope. The terminal uses node identity in
+  place of a numeric DOM context attribute. List focus still uses a separate
+  active scope. Nested service reparenting and parent change forwarding
+  remain open.
+  Search registers the four option toggles, query details, Replace and
+  Open in Editor with the shared resolver. The terminal also registers
+  Ctrl+R for Toggle Replace above development reload, shifted Alt aliases,
+  Alt+D for query details and Alt+Enter for opening or replacing results.
+  The Ctrl+Shift+J query details binding is scoped to the Search view.
+  Upstream also handles the Search Editor. Its context and the full set
+  of editable result preconditions are still open. The terminal keeps its
+  Ctrl-only modifier model on macOS. The editor's Ctrl/Alt character
   shortcuts (save, undo/redo, select all, comment, bracket
   jump/select/remove, in-place replace, reindent, occurrences, line selection,
   indent) and the cursor navigation/selection keys (arrows, word moves,

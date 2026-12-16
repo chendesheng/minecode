@@ -11,6 +11,23 @@ desktop adapters, importers, tests and ownership gaps.
 
 ## Startup and input ownership on 2026-12-17
 
+The window keybinding service follows `keybindingService.ts` for
+subscription lifetime, lazy resolution and update notifications. The
+terminal retains separate window and editor default tables. A widget
+dispatch saves its target until the command returns. Both real and soft
+dispatch resolve the original node through the port of `findContextAttr`.
+`editorGroupWatermark.ts` subscribes while showing tips. The Zig watermark
+now replaces its own shortcut rows on updates and disposes the listener
+before releasing the group.
+
+Following `searchView.ts`, Search scopes its keys to the mounted container
+and lays out newly visible fields on replace toggle or height change.
+`searchActionsNav.ts` and `searchWidget.ts` supply the command IDs and
+registrations. The terminal keeps the alternate shortcuts described in
+[usage](usage.md#settings-themes-and-keybindings). Full scoped parent
+change propagation, the Search Editor query-details binding and the
+browser's complete result command conditions remain open.
+
 The clipboard and drop contributions follow `editor.all.ts` and
 `clipboard.ts` for registration. `EditorFeatures` resolves services from the
 window's instantiation service and subscribes to code and diff editor
