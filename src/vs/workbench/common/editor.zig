@@ -176,6 +176,67 @@ pub const SideBySideEditor = enum(u3) {
     ANY = 4,
 };
 
+/// The typed editor overloads of EditorResourceAccessor. Document URIs
+/// borrow their model and path-only inputs borrow the original file path.
+pub const EditorResourceAccessor = struct {
+    const Input = @import("editor/editorInput.zig").EditorInput;
+    const Sides = struct { primary: *Input, secondary: *Input };
+    pub const Options = struct {
+        support_side_by_side: ?enum { PRIMARY, SECONDARY, ANY } = null,
+        filter_by_scheme: []const []const u8 = &.{},
+    };
+    pub const Pair = struct { primary: ?std.Uri, secondary: ?std.Uri };
+
+    fn getSideEditors(input: *Input) ?Sides {
+        if (@import("editor/sideBySideEditorInput.zig").is(input)) |side| return .{ .primary = side.primary, .secondary = side.secondary };
+        if (@import("editor/diffEditorInput.zig").is(input)) |diff| return .{ .primary = diff.modified, .secondary = diff.original };
+        return null;
+    }
+
+    // The browser's BOTH overload has a distinct return type.
+    pub fn getOriginalUris(input: *Input, schemes: []const []const u8) ?Pair {
+        const sides = getSideEditors(input) orelse return null;
+        return .{
+            .primary = getOriginalUri(sides.primary, .{ .filter_by_scheme = schemes }),
+            .secondary = getOriginalUri(sides.secondary, .{ .filter_by_scheme = schemes }),
+        };
+    }
+
+    pub fn getOriginalUri(editor: ?*Input, options: Options) ?std.Uri {
+        var input = editor orelse return null;
+        if (options.support_side_by_side) |side| {
+            if (getSideEditors(input)) |sides| {
+                input = switch (side) {
+                    .PRIMARY => sides.primary,
+                    .SECONDARY => sides.secondary,
+                    .ANY => return getOriginalUri(sides.primary, .{ .filter_by_scheme = options.filter_by_scheme }) orelse
+                        getOriginalUri(sides.secondary, .{ .filter_by_scheme = options.filter_by_scheme }),
+                };
+            }
+        }
+        const uri = original(input) orelse return null;
+        if (options.filter_by_scheme.len == 0) return uri;
+        for (options.filter_by_scheme) |scheme| if (std.mem.eql(u8, scheme, uri.scheme)) return uri;
+        return null;
+    }
+
+    fn original(input: *Input) ?std.Uri {
+        const FileInput = IFileEditorInput;
+        if (std.mem.eql(u8, input.type_id, FileInput.TYPE_ID) and input.impl != null) {
+            const file: *FileInput = @ptrCast(@alignCast(input.impl.?));
+            return file.document.model.uri();
+        }
+        const ResourceInput = @import("editor/textResourceEditorInput.zig").TextResourceEditorInput;
+        if (std.mem.eql(u8, input.type_id, ResourceInput.ID) and input.impl != null) {
+            const resource: *ResourceInput = @ptrCast(@alignCast(input.impl.?));
+            return resource.document.model.uri();
+        }
+        const path = input.resource orelse return null;
+        if (!std.fs.path.isAbsolute(path)) return null;
+        return .{ .scheme = "file", .path = .{ .raw = path } };
+    }
+};
+
 /// Mirrors upstream `EditorsOrder`.
 pub const EditorsOrder = enum {
     MOST_RECENTLY_ACTIVE,

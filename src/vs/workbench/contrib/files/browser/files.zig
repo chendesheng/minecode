@@ -11,21 +11,7 @@ const Sidebar = @import("views/explorerView.zig").Sidebar;
 const std_uri = @import("../../../../base/common/stdUri.zig");
 
 pub fn originalResource(input: *EditorInput) ?std.Uri {
-    if (@import("../../../common/editor/diffEditorInput.zig").is(input)) |diff| return originalResource(diff.modified);
-    if (@import("../../../common/editor/sideBySideEditorInput.zig").is(input)) |side| return originalResource(side.primary);
-    const FileInput = @import("editors/fileEditorInputTerminal.zig").FileEditorInput;
-    if (std.mem.eql(u8, input.type_id, FileInput.TYPE_ID) and input.impl != null) {
-        const file: *FileInput = @ptrCast(@alignCast(input.impl.?));
-        return file.document.model.uri();
-    }
-    const ResourceInput = @import("../../../common/editor/textResourceEditorInput.zig").TextResourceEditorInput;
-    if (std.mem.eql(u8, input.type_id, ResourceInput.ID) and input.impl != null) {
-        const resource: *ResourceInput = @ptrCast(@alignCast(input.impl.?));
-        return resource.document.model.uri();
-    }
-    const path = input.resource orelse return null;
-    if (!std.fs.path.isAbsolute(path)) return null;
-    return .{ .scheme = "file", .path = .{ .raw = path } };
+    return @import("../../../common/editor.zig").EditorResourceAccessor.getOriginalUri(input, .{ .support_side_by_side = .PRIMARY });
 }
 
 /// The Explorer's list-focus event identifies the currently focused tree,

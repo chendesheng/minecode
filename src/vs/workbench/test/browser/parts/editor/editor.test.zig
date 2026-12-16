@@ -11,6 +11,33 @@ const instantiation = @import("../../../../../platform/instantiation/common/inst
 const ServicesAccessor = @import("../../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
 const ServiceCollection = @import("../../../../../platform/instantiation/common/serviceCollection.zig").ServiceCollection;
 
+test "EditorResourceAccessor: original URI uses the requested side and scheme" {
+    const accessor = @import("../../../../common/editor.zig").EditorResourceAccessor;
+    const allocator = std.testing.allocator;
+    try std.testing.expect(accessor.getOriginalUri(null, .{}) == null);
+    var left = EditorInput.init(allocator, "left");
+    defer left.deinit();
+    var right = EditorInput.init(allocator, "right");
+    defer right.deinit();
+    left.resource = if (@import("builtin").os.tag == .windows) "C:\\left" else "/left";
+    right.resource = if (@import("builtin").os.tag == .windows) "C:\\right" else "/right";
+    const diff = try @import("../../../../common/editor/diffEditorInput.zig").DiffEditorInput.init(allocator, null, null, &left, &right);
+    defer diff.destroy();
+    const pair = try @import("../../../../common/editor/sideBySideEditorInput.zig").SideBySideEditorInput.init(allocator, null, null, &left, &right);
+    defer pair.destroy();
+    for ([_]*EditorInput{ &diff.base, &pair.base }) |input| {
+        try std.testing.expect(accessor.getOriginalUri(input, .{}) == null);
+        const primary = accessor.getOriginalUri(input, .{ .support_side_by_side = .PRIMARY, .filter_by_scheme = &.{"file"} }).?;
+        try std.testing.expectEqualStrings(right.resource.?, primary.path.raw);
+        const secondary = accessor.getOriginalUri(input, .{ .support_side_by_side = .SECONDARY }).?;
+        try std.testing.expectEqualStrings(left.resource.?, secondary.path.raw);
+        try std.testing.expect(accessor.getOriginalUri(input, .{ .support_side_by_side = .ANY, .filter_by_scheme = &.{"untitled"} }) == null);
+        const sides = accessor.getOriginalUris(input, &.{}).?;
+        try std.testing.expectEqualStrings(right.resource.?, sides.primary.?.path.raw);
+        try std.testing.expectEqualStrings(left.resource.?, sides.secondary.?.path.raw);
+    }
+}
+
 test "EditorFactoryRegistry rejects duplicate serializers" {
     const allocator = std.testing.allocator;
     var registry = EditorFactoryRegistry.init(allocator);
