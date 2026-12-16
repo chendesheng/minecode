@@ -355,7 +355,7 @@ pub fn attachExtensionsView(workbench: *TerminalWorkbench) !void {
             get(context).setStatusHint("{s}", .{message});
         }
         fn themePalette(context: *anyopaque) ?*const theme_colors_mod.ThemeColors {
-            return get(context).theme_palette;
+            return get(context).theme_controller.theme_palette;
         }
     };
     const contribution = try ExtensionsViewPaneContainer.attach(
@@ -395,6 +395,6 @@ pub fn openExtensionEditor(context: *anyopaque, identifier: []const u8) anyerror
     const workbench: *TerminalWorkbench = @ptrCast(@alignCast(context));
     const service = workbench.extensions_service orelse return;
     try @import("../contrib/extensions/browser/extensionEditor.zig").openExtension(&workbench.editor_opening, service, identifier);
-    if (workbench.activeTab()) |tab| tab.setThemeColors(workbench.theme_palette);
+    if (workbench.activeTab()) |tab| tab.setThemeColors(workbench.theme_controller.theme_palette);
     workbench.requestFrame();
 }

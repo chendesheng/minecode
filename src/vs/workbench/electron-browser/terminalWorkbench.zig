@@ -118,9 +118,9 @@ const keybinding_io = @import("../services/keybinding/common/keybindingIO.zig");
 const context_key_mod = @import("../../platform/contextkey/common/contextkey.zig");
 const user_keybindings_mod = @import("../services/keybinding/browser/userKeybindings.zig");
 const theme_service_mod = @import("../services/themes/browser/workbenchThemeService.zig");
+const theme_controller_mod = @import("../services/themes/browser/workbenchThemeController.zig");
 const theme_configuration_mod = @import("../services/themes/common/themeConfiguration.zig");
 const themes_contribution = @import("../contrib/themes/browser/themes.contribution.zig");
-const host_color_scheme_mod = @import("../services/themes/common/hostColorSchemeService.zig");
 const syntax_theme_mod = @import("../services/themes/browser/syntaxTheme.zig");
 const textmate_background_mod = @import("../services/textMate/browser/backgroundTokenization/threadedBackgroundTokenizerFactory.zig");
 const textmate_feature_mod = @import("../services/textMate/browser/textMateTokenizationFeature.zig");
@@ -251,32 +251,6 @@ pub const SplitDirection = grid_mod.Orientation;
 pub const GroupLocation = editor_groups.GroupLocation;
 pub const Focus = enum { editor, sidebar, statusbar, breadcrumbs, terminal, problems, bulk_edit, output, repl, panel };
 
-/// Handles for the context keys the workbench maintains. User keybindings use
-/// them in `when` clauses; keys the terminal cannot know stay undefined, which
-/// evaluates to false (e.g. `treeFindOpen`).
-/// Terminal host color scheme. The terminal has no portable OS color-scheme
-/// API, so the default is dark; `COLORFGBG`-style detection is left to the
-/// host application. High contrast is reported as false.
-const TerminalColorSchemeHost = struct {
-    dark: bool = true,
-    high_contrast: bool = false,
-
-    fn isDark(context: *anyopaque) bool {
-        return @as(*TerminalColorSchemeHost, @ptrCast(@alignCast(context))).dark;
-    }
-
-    fn isHighContrast(context: *anyopaque) bool {
-        return @as(*TerminalColorSchemeHost, @ptrCast(@alignCast(context))).high_contrast;
-    }
-
-    fn interface(self: *TerminalColorSchemeHost) host_color_scheme_mod.IHostColorSchemeService {
-        return .{
-            .context = self,
-            .is_dark = isDark,
-            .is_high_contrast = isHighContrast,
-        };
-    }
-};
 pub const DiffRef = git_mod.DiffRef;
 
 /// One editor group in the terminal editor part: the ported group view holds
@@ -490,7 +464,7 @@ pub const TerminalWorkbench = struct {
     terminal_context: @import("../contrib/terminal/browser/terminalContextKeys.zig").TerminalContextKeysHandler,
     terminal_action_services: terminal_actions.TerminalActionServices,
     user_keybindings: *user_keybindings_mod.UserKeybindingsLoader,
-    theme_service: ?*theme_service_mod.ThemeService,
+    theme_controller: theme_controller_mod.Controller,
     /// Installed-theme pickers and the theme commands. Initialized to an empty
     /// state so teardown after a failed startup is safe; `registerActions`
     /// installs the host and descriptors.
@@ -500,13 +474,9 @@ pub const TerminalWorkbench = struct {
     /// the presentation is pointed at the active product icon theme and mode.
     icon_registry: icon_registry_mod.IconRegistry,
     icon_presentation: icon_presentation_mod.IconPresentation,
-    syntax_theme: syntax_theme_mod.SyntaxTheme,
-    syntax_theme_ready: bool,
     /// Process-wide async TextMate tokenizer. Created lazily by
     /// `enableAsyncTokenization`, so tests keep the synchronous fallback.
     textmate_background: ?*textmate_background_mod.Factory = null,
-    theme_scheme_host: TerminalColorSchemeHost,
-    theme_palette: ?*theme_colors_mod.ThemeColors,
     quick_access: *QuickAccessService,
     quick_input_api: @import("../../platform/quickinput/common/quickInput.zig").IQuickInputService,
     simple_browser: SimpleBrowserManager,
@@ -684,16 +654,12 @@ pub const TerminalWorkbench = struct {
         self.sidebar_view_state = .{ .allocator = allocator, .io = io };
         self.tab_focus = .init(allocator);
         errdefer self.tab_focus.deinit();
-        self.theme_service = null;
         self.icon_registry = icon_registry_mod.IconRegistry.init(allocator);
         errdefer self.icon_registry.deinit();
         try self.icon_registry.seedCatalog();
         self.icon_presentation = .{ .registry = &self.icon_registry };
-        self.syntax_theme = .{};
-        self.syntax_theme_ready = false;
+        self.theme_controller = .{ .host = themeLifecycleHost(self) };
         self.textmate_background = null;
-        self.theme_scheme_host = .{};
-        self.theme_palette = null;
         self.rows = surface.document().rows;
         self.is_pasting = false;
         self.terminal_service = null;
@@ -805,7 +771,7 @@ pub const TerminalWorkbench = struct {
         self.clipboard_api = self.clipboard_service.interface();
         self.copy_support = .{
             .clipboard = .{ .context = self.clipboard_api.context, .write = self.clipboard_api.write_text },
-            .feedback = theme_colors_mod.ThemeColors.flashFeedback(self.theme_palette, &self.window_events),
+            .feedback = theme_colors_mod.ThemeColors.flashFeedback(self.theme_controller.theme_palette, &self.window_events),
         };
         self.ui_window.document().copy_support = &self.copy_support;
         errdefer self.detachSelectionDocument();
@@ -919,14 +885,14 @@ pub const TerminalWorkbench = struct {
         errdefer self.configured_languages.deinit();
         self.files_configuration = .{ .allocator = self.allocator, .configuration = &self.configuration_api, .workspace = self.workspace, .on_did_change_readonly = .init(self.allocator) };
         errdefer self.files_configuration.deinit();
-        self.editor_configuration = .{ .files_configuration = &self.files_configuration, .part = self.part, .io = self.io, .configuration = &self.configuration_binding, .theme = &self.theme_palette, .tab_focus = &self.tab_focus };
+        self.editor_configuration = .{ .files_configuration = &self.files_configuration, .part = self.part, .io = self.io, .configuration = &self.configuration_binding, .theme = &self.theme_controller.theme_palette, .tab_focus = &self.tab_focus };
         try self.editor_configuration.attach();
         errdefer self.editor_configuration.deinit();
         self.markdown_previews = .{
             .allocator = allocator,
             .part = self.part,
             .configuration = &self.configuration,
-            .theme_palette = &self.theme_palette,
+            .theme_palette = &self.theme_controller.theme_palette,
             .link_host = .{
                 .context = self,
                 .get_client = struct {
@@ -1066,7 +1032,7 @@ pub const TerminalWorkbench = struct {
             }.run,
         });
         errdefer self.breadcrumbs.deinit();
-        self.editor_drop_target.init(allocator, self.part, &self.window_events, &self.configuration, &self.theme_palette, &self.pointer, .{
+        self.editor_drop_target.init(allocator, self.part, &self.window_events, &self.configuration, &self.theme_controller.theme_palette, &self.pointer, .{
             .context = self,
             .overlay_document = struct {
                 fn run(context: *anyopaque) *ui.Document {
@@ -1219,7 +1185,7 @@ pub const TerminalWorkbench = struct {
         self.editor_opening = .{
             .copy_support = &self.copy_support,
             .configuration = &self.configuration_api,
-            .theme_palette = &self.theme_palette,
+            .theme_palette = &self.theme_controller.theme_palette,
             .external_opener = &self.external_opener,
             .allocator = allocator,
             .part = self.part,
@@ -1499,8 +1465,8 @@ pub const TerminalWorkbench = struct {
             .quick_diff = &self.quick_diff,
             .outline = .{ .service = &self.outline_service, .features = &self.language_features, .configuration = &self.configuration, .markers = &self.marker_decorations, .window = &self.window_events },
             .watcher = .{ .allocator = allocator, .report = .{ .context = self, .callback = reportWatcherMessage } },
-            .language_status = .{ .allocator = allocator, .statusbar = &self.statusbar, .editors = &self.editors, .theme = &self.theme_palette },
-            .markers = .{ .allocator = allocator, .statusbar = &self.statusbar, .markers = &self.marker_service, .theme = &self.theme_palette, .instance = &self.markers_status },
+            .language_status = .{ .allocator = allocator, .statusbar = &self.statusbar, .editors = &self.editors, .theme = &self.theme_controller.theme_palette },
+            .markers = .{ .allocator = allocator, .statusbar = &self.statusbar, .markers = &self.marker_service, .theme = &self.theme_controller.theme_palette, .instance = &self.markers_status },
             .media_status = .{ .allocator = allocator, .statusbar = &self.statusbar },
             .tasks = .{ .allocator = allocator, .service = self.task_host.?.service.?, .statusbar = &self.statusbar, .progress = &self.progress_service },
             .scm_activity = .{ .scm_owner = &self.scm, .activity_service = &self.activity_service, .statusbar_service = &self.statusbar, .configuration = &self.configuration },
@@ -2580,11 +2546,9 @@ pub const TerminalWorkbench = struct {
             service.deinit();
         }
         self.user_keybindings.destroy();
-        if (self.theme_palette) |palette| self.allocator.destroy(palette);
         self.icon_registry.deinit();
         if (self.document_semantic_tokens) |feature| feature.shutdown();
-        if (self.syntax_theme_ready) syntax_theme_mod.deinit(&self.syntax_theme);
-        if (self.theme_service) |service| service.deinit();
+        self.theme_controller.deinit();
         if (self.markdown_registration) |*registration| registration.deinit();
         self.markdown_registration = null;
         self.quick_access.deinit();
@@ -2827,7 +2791,7 @@ pub const TerminalWorkbench = struct {
             if (self.search_window.view) |view| view.detachConfiguration();
             self.git_model.detachConfiguration();
             self.scm.detachConfiguration();
-            if (self.theme_service) |service| service.detachConfiguration();
+            if (self.theme_controller.theme_service) |service| service.detachConfiguration();
             if (self.core.notification_controller) |controller| try controller.attachConfiguration(null);
             try self.configuration_migrations.bind(null);
             try self.configuration_binding.bind(null);
@@ -2889,7 +2853,7 @@ pub const TerminalWorkbench = struct {
             if (self.search_window.view) |view| view.detachConfiguration();
             self.git_model.detachConfiguration();
             self.scm.detachConfiguration();
-            if (self.theme_service) |service| service.detachConfiguration();
+            if (self.theme_controller.theme_service) |service| service.detachConfiguration();
             if (self.core.notification_controller) |controller| try controller.attachConfiguration(null);
             try self.configuration_migrations.bind(null);
             try self.configuration_binding.bind(null);
@@ -3145,10 +3109,10 @@ pub const TerminalWorkbench = struct {
             );
             try self.sidebar.?.registerList(&self.lists, &self.editor_api);
             try self.sidebar.?.attachEditorService(&self.editor_api, self.configuration_api);
-            self.sidebar.?.setThemeColors(self.theme_palette);
+            self.sidebar.?.setThemeColors(self.theme_controller.theme_palette);
         }
         if (self.search_window.view == null) try self.search_window.initFromWorkspace();
-        self.sidebar.?.theme_service = self.theme_service;
+        self.sidebar.?.theme_service = self.theme_controller.theme_service;
         self.sidebar.?.setOpenEditorQuery(.{ .context = self, .is_open = isPathOpen });
         try workbench_services.attachExtensionsView(self);
         self.layoutAll();
@@ -3768,7 +3732,7 @@ pub const TerminalWorkbench = struct {
         view.layoutInstances(rect, service);
 
         const parent = self.panel_part.pane.activeContainer() orelse return;
-        view.layoutDom(parent, service, rect, panel_part_mod.titleContentEnd(&self.panel_part, rect), panel_part_mod.titleActionsStart(&self.panel_part, rect), self.theme_palette, false) catch return;
+        view.layoutDom(parent, service, rect, panel_part_mod.titleContentEnd(&self.panel_part, rect), panel_part_mod.titleActionsStart(&self.panel_part, rect), self.theme_controller.theme_palette, false) catch return;
         self.layout.layoutSashes(view.toolbarWidth(rect, service)) catch {};
     }
 
@@ -3892,7 +3856,7 @@ pub const TerminalWorkbench = struct {
         errdefer self.markdown_adapter = null;
         self.markdown_adapter.?.attach();
         const DocumentSemanticTokensFeature = @import("../../editor/contrib/semanticTokens/browser/documentSemanticTokens.zig").DocumentSemanticTokensFeature;
-        self.document_semantic_tokens = try DocumentSemanticTokensFeature.create(self.allocator, self.model_service_api, &features.document_semantic_tokens_provider, &self.window_events, self.textResourceConfiguration(), self.configuration_api.on_did_change_configuration, if (self.theme_service) |service| service.getActiveTheme().interface() else null);
+        self.document_semantic_tokens = try DocumentSemanticTokensFeature.create(self.allocator, self.model_service_api, &features.document_semantic_tokens_provider, &self.window_events, self.textResourceConfiguration(), self.configuration_api.on_did_change_configuration, if (self.theme_controller.theme_service) |service| service.getActiveTheme().interface() else null);
         self.language_features_api = features.interface();
         _ = try self.services.set(@import("../../editor/common/services/languageFeatures.zig").language_features_service_id, &self.language_features_api);
         _ = try self.services.set(@import("../../editor/contrib/semanticTokens/browser/documentSemanticTokens.zig").document_semantic_tokens_id, self.document_semantic_tokens.?);
@@ -4260,12 +4224,12 @@ pub const TerminalWorkbench = struct {
             },
         });
         self.scm.view_service.?.attachWindow(&self.window_events);
-        if (self.theme_palette) |theme| self.scm.history.?.setThemeColors(theme);
+        if (self.theme_controller.theme_palette) |theme| self.scm.history.?.setThemeColors(theme);
         if (self.scm.changes) |view| {
             view.input_box.copy_support = &self.copy_support;
             try view.registerList(&self.lists);
             view.file_icons = file_icons;
-            view.setThemeColors(self.theme_palette);
+            view.setThemeColors(self.theme_controller.theme_palette);
         }
         if (self.scm.history) |view| {
             view.file_icons = file_icons;
@@ -4592,7 +4556,7 @@ pub const TerminalWorkbench = struct {
     fn cancelAsyncJobs(self: *TerminalWorkbench) void {
         self.external_opener.cancel();
         self.editor_opening.cancel();
-        if (self.theme_service) |service| service.cancelColorThemeLoad();
+        if (self.theme_controller.theme_service) |service| service.cancelColorThemeLoad();
         self.user_keybindings.cancelReload();
         if (self.settings_watcher) |watcher| watcher.cancelReload();
         if (self.sidebar) |sidebar| sidebar.cancelLoad();
@@ -5272,11 +5236,11 @@ pub const TerminalWorkbench = struct {
     }
 
     fn getFileIconTheme(self: *const TerminalWorkbench) file_icon.FileIconThemeData {
-        return if (self.theme_service) |service| service.getFileIconTheme() else .{};
+        return if (self.theme_controller.theme_service) |service| service.getFileIconTheme() else .{};
     }
 
     pub fn themeColor(self: *const TerminalWorkbench, id: []const u8, fallback: [3]u8) ui.Color {
-        const palette = self.theme_palette orelse return .{ .r = fallback[0], .g = fallback[1], .b = fallback[2] };
+        const palette = self.theme_controller.theme_palette orelse return .{ .r = fallback[0], .g = fallback[1], .b = fallback[2] };
         return palette.color(id, fallback);
     }
 
@@ -5323,51 +5287,21 @@ pub const TerminalWorkbench = struct {
     }
 
     fn ensureThemeService(self: *TerminalWorkbench) !*theme_service_mod.ThemeService {
-        if (self.theme_service) |service| return service;
-        const service = try theme_service_mod.ThemeService.createDefault(self.allocator, self.worker_io, null);
-        errdefer service.deinit();
-        try @import("../contrib/preferences/common/settingsEditorColorRegistry.zig").register(service.colors);
-        service.attachWindow(.{ .io = self.async_io, .window = &self.window_events, .scheme = self.theme_scheme_host.interface() });
-        try service.registerExtensionPoints(&self.extension_points);
-        service.setFileIconThemeRegistry(self.declarative);
-        _ = try service.onDidColorThemeChange.listen(self, onColorThemeChanged);
-        _ = try service.onDidFileIconThemeChange.listenSignal(self, onFileIconThemeChanged);
-        _ = try service.onDidProductIconThemeChange.listenSignal(self, onProductIconThemeChanged);
-        self.theme_service = service;
-        self.search_window.file_icons = &service.current_file_icon_theme;
-        self.multi_diff_opening.services.file_icons = &service.current_file_icon_theme;
-        if (self.language_catalog) |catalog| service.attachLanguageCatalog(catalog) catch {};
-        self.syncIconPresentation();
-        return service;
+        return self.theme_controller.ensureThemeService();
     }
 
     pub fn registerThemeSources(self: *TerminalWorkbench, themes: []const extensions_registry.Theme) !void {
-        try (try self.ensureThemeService()).registerThemeSources(themes);
+        try self.theme_controller.registerThemeSources(themes);
     }
 
     pub fn applyThemeSettings(self: *TerminalWorkbench) void {
-        self.ensureConfiguration() catch {};
-        const service = self.ensureThemeService() catch return;
-        service.restoreColorTheme();
+        self.theme_controller.applyThemeSettings();
     }
 
     /// Ensures the configuration service (and its attached theme service)
     /// exists before a theme picker reads or writes theme settings.
     pub fn ensureThemesForPicker(self: *TerminalWorkbench) !*theme_service_mod.ThemeService {
-        try self.ensureConfiguration();
-        return self.ensureThemeService();
-    }
-
-    fn onFileIconThemeChanged(self: *TerminalWorkbench) !void {
-        defer self.requestFrame();
-        self.quick_access.onFileIconThemeChanged();
-        if (self.scm.history) |view| view.onFileIconThemeChanged();
-        try self.breadcrumbs.onFileIconThemeChanged();
-    }
-
-    fn onProductIconThemeChanged(self: *TerminalWorkbench) !void {
-        self.syncIconPresentation();
-        self.requestFrame();
+        return self.theme_controller.ensureThemesForPicker();
     }
 
     /// Points the presentation at the active product icon theme and reads the
@@ -5375,10 +5309,10 @@ pub const TerminalWorkbench = struct {
     /// pre-formatted icon status entries so a mode or product-icon-theme change
     /// repaints immediately.
     fn syncIconPresentation(self: *TerminalWorkbench) void {
-        self.icon_presentation.product_theme = if (self.theme_service) |service| service.getProductIconTheme() else null;
+        self.icon_presentation.product_theme = if (self.theme_controller.theme_service) |service| service.getProductIconTheme() else null;
         self.icon_presentation.font_mode = self.iconFontMode();
         self.statusbar.main_part.invalidate();
-        if (self.theme_palette) |palette| {
+        if (self.theme_controller.theme_palette) |palette| {
             const icon_presenter = palette.icons;
             if (self.core.notification_controller) |controller| controller.setIconPresenter(icon_presenter);
             if (self.markers_status) |status| status.setIconPresenter(icon_presenter);
@@ -5393,22 +5327,6 @@ pub const TerminalWorkbench = struct {
             .string => |text| if (std.mem.eql(u8, text, "plain")) .plain else .nerd,
             else => .nerd,
         };
-    }
-
-    fn onColorThemeChanged(_: void, self: *TerminalWorkbench) !void {
-        const service = self.theme_service orelse return;
-        self.refreshSyntaxTheme(true);
-        if (self.document_semantic_tokens) |feature| feature.setTheme(service.getActiveTheme().interface());
-        self.syncIconPresentation();
-        const palette = try self.allocator.create(theme_colors_mod.ThemeColors);
-        palette.* = theme_colors_mod.ThemeColors.init(service.getActiveTheme());
-        palette.icons = self.icon_presentation.interface();
-        const previous = self.theme_palette;
-        self.theme_palette = palette;
-        self.applyThemeToParts(palette);
-        if (previous) |old| self.allocator.destroy(old);
-        self.refreshOpenViews();
-        self.requestFrame();
     }
 
     fn applyThemeToParts(self: *TerminalWorkbench, palette: ?*const theme_colors_mod.ThemeColors) void {
@@ -5441,23 +5359,6 @@ pub const TerminalWorkbench = struct {
                 if (terminal_markdown_preview.fromTab(tab)) |preview| preview.setThemeColors(palette);
                 if (tab.image_preview) |image_pane| image_pane.theme(image_pane.context, palette);
             }
-        }
-    }
-
-    fn refreshSyntaxTheme(self: *TerminalWorkbench, loaded: bool) void {
-        const service = self.theme_service orelse return;
-        if (self.syntax_theme_ready) {
-            syntax_theme_mod.deinit(&self.syntax_theme);
-            self.syntax_theme_ready = false;
-        }
-        if (loaded and service.getActiveTheme().is_loaded) {
-            if (self.syntax_theme.initFromColorThemeData(self.allocator, self.worker_io, service.getActiveTheme())) |_| {
-                self.syntax_theme_ready = true;
-            } else |_| {}
-        }
-        if (!self.syntax_theme_ready) {
-            self.syntax_theme.init(self.allocator, self.worker_io) catch return;
-            self.syntax_theme_ready = true;
         }
     }
 
@@ -5995,7 +5896,7 @@ pub const TerminalWorkbench = struct {
         errdefer view.deinit();
         try view.registerList(&self.lists);
         try view.attachMarkerService(self.marker_service);
-        view.setThemeColors(self.theme_palette);
+        view.setThemeColors(self.theme_controller.theme_palette);
         view.setBorderRendering(self.part.cell_borders);
         self.outline_view = view;
         return view;
@@ -6643,6 +6544,82 @@ fn executeGlobalCommand(context: *anyopaque, command_id: []const u8) anyerror!vo
     try self.commands.execute(command_id);
 }
 
+fn themePrepareService(context: *anyopaque, service: *theme_service_mod.ThemeService) anyerror!void {
+    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    try @import("../contrib/preferences/common/settingsEditorColorRegistry.zig").register(service.colors);
+    try service.registerExtensionPoints(&self.extension_points);
+    service.setFileIconThemeRegistry(self.declarative);
+}
+
+fn themeAttachService(context: *anyopaque, service: *theme_service_mod.ThemeService) void {
+    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    self.search_window.file_icons = &service.current_file_icon_theme;
+    self.multi_diff_opening.services.file_icons = &service.current_file_icon_theme;
+    if (self.language_catalog) |catalog| service.attachLanguageCatalog(catalog) catch {};
+}
+
+fn themeEnsureConfiguration(context: *anyopaque) void {
+    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    self.ensureConfiguration() catch {};
+}
+
+fn themeUpdateSemantic(context: *anyopaque, service: *theme_service_mod.ThemeService) void {
+    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    if (self.document_semantic_tokens) |feature| feature.setTheme(service.getActiveTheme().interface());
+}
+
+fn themeSyncIconPresentation(context: *anyopaque) void {
+    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    self.syncIconPresentation();
+}
+
+fn themeDecoratePalette(context: *anyopaque, palette: *theme_colors_mod.ThemeColors) void {
+    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    palette.icons = self.icon_presentation.interface();
+}
+
+fn themeApplyToParts(context: *anyopaque, palette: ?*const theme_colors_mod.ThemeColors) void {
+    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    self.applyThemeToParts(palette);
+}
+
+fn themeRefreshOpenViews(context: *anyopaque) void {
+    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    self.refreshOpenViews();
+}
+
+fn themeOnFileIconThemeChanged(context: *anyopaque) anyerror!void {
+    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    self.quick_access.onFileIconThemeChanged();
+    if (self.scm.history) |view| view.onFileIconThemeChanged();
+    try self.breadcrumbs.onFileIconThemeChanged();
+}
+
+fn themeRequestFrame(context: *anyopaque) void {
+    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    self.requestFrame();
+}
+
+fn themeLifecycleHost(workbench: *TerminalWorkbench) theme_controller_mod.Host {
+    return .{
+        .context = workbench,
+        .allocator = workbench.allocator,
+        .worker_io = &workbench.worker_io,
+        .async_io = &workbench.async_io,
+        .window_events = &workbench.window_events,
+        .prepare_theme_service = themePrepareService,
+        .attach_theme_service = themeAttachService,
+        .ensure_configuration = themeEnsureConfiguration,
+        .update_semantic_theme = themeUpdateSemantic,
+        .sync_icon_presentation = themeSyncIconPresentation,
+        .decorate_palette = themeDecoratePalette,
+        .apply_theme_to_parts = themeApplyToParts,
+        .refresh_open_views = themeRefreshOpenViews,
+        .on_file_icon_theme_changed = themeOnFileIconThemeChanged,
+        .request_frame = themeRequestFrame,
+    };
+}
+
 fn listSearchContextKeys(context: *anyopaque) ?*context_key_mod.ContextKeyService {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     return self.context_keys;
@@ -6687,7 +6664,7 @@ fn focusHintsBlocked(context: *anyopaque) bool {
 
 fn focusHintsThemeColors(context: *anyopaque, foreground: *ui.Color, background: *ui.Color) void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    const palette = self.theme_palette;
+    const palette = self.theme_controller.theme_palette;
     foreground.* = if (palette) |colors| colors.colorOr("badge.foreground", .{ .r = 0, .g = 0, .b = 0 }) else ui.Color{ .r = 0, .g = 0, .b = 0 };
     background.* = if (palette) |colors| colors.colorOr("badge.background", .{ .r = 245, .g = 197, .b = 66 }) else ui.Color{ .r = 245, .g = 197, .b = 66 };
 }

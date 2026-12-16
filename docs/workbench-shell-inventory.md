@@ -6,7 +6,7 @@ completion criteria. No production source imports `src/tui/`.
 
 | File | Lines | Role |
 | --- | ---: | --- |
-| `src/vs/workbench/electron-browser/terminalWorkbench.zig` | 6819 | Concrete native TerminalWorkbench window, service storage, remaining feature state and callbacks |
+| `src/vs/workbench/electron-browser/terminalWorkbench.zig` | 6796 | Concrete native TerminalWorkbench window, service storage, remaining feature state and callbacks |
 | `src/vs/workbench/electron-browser/terminalHost.zig` | 1564 | Terminal readiness loop, frame preparation, caret resolution and input routing |
 | `src/vs/workbench/electron-browser/terminalServices.zig` | 400 | Terminal/theme/extension runtime adapters over the concrete window |
 | `src/vs/workbench/electron-browser/desktopBootstrap.zig` | 1136 | Renderer bootstrap (`DesktopMain.open` work-in-progress): window startup, extension launch, session lifetime and input delivery |
@@ -55,4 +55,6 @@ their VS Code owners. The local task service's terminal host now lives in
 the focus-hints overlay lifecycle lives in
 `src/vs/workbench/contrib/hints/browser/focusHintsController.zig` (152 lines);
 list type-navigation/tree-find state lives in the platform list owner
-`src/vs/platform/list/browser/listSearch.zig` (366 lines).
+`src/vs/platform/list/browser/listSearch.zig` (366 lines); the window theme
+service lifecycle is in `src/vs/workbench/services/themes/browser/workbenchThemeController.zig`
+(151 lines).

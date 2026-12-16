@@ -4762,7 +4762,7 @@ test "Workbench: color theme settings load a registered theme palette" {
     try workbench.setUserSettingsPaths(&.{settings_path});
     workbench.applyThemeSettings();
 
-    const service = workbench.theme_service.?;
+    const service = workbench.theme_controller.theme_service.?;
     try std.testing.expectEqualStrings("Test Theme", service.getActiveThemeId());
     try std.testing.expect(service.getFileIconTheme().disabled);
     var changes: usize = 0;
@@ -4777,7 +4777,7 @@ test "Workbench: color theme settings load a registered theme palette" {
     try std.testing.expect(!service.getFileIconTheme().disabled);
     try std.testing.expectEqual(@as(usize, 1), changes);
     try std.testing.expectEqualStrings("light", service.getFileIconTheme().variant);
-    const palette = workbench.theme_palette.?;
+    const palette = workbench.theme_controller.theme_palette.?;
     try std.testing.expectEqual(@as(u8, 0xff), palette.background.r);
     try std.testing.expectEqual(@as(u8, 0x10), palette.foreground.g);
     const status = palette.color("statusBar.background", .{ 0, 0, 0 });
@@ -4789,9 +4789,9 @@ test "Workbench: color theme settings load a registered theme palette" {
     defer colors.deinit(allocator);
     try colors.put(allocator, "editor.background", .{ .string = "#123456" });
     try workbench.setUserConfigurationValue("workbench.colorCustomizations", .{ .object = colors });
-    try std.testing.expectEqual(@as(u8, 0x12), workbench.theme_palette.?.background.r);
+    try std.testing.expectEqual(@as(u8, 0x12), workbench.theme_controller.theme_palette.?.background.r);
     try workbench.setUserConfigurationValue("workbench.colorCustomizations", null);
-    try std.testing.expectEqual(@as(u8, 0xff), workbench.theme_palette.?.background.r);
+    try std.testing.expectEqual(@as(u8, 0xff), workbench.theme_controller.theme_palette.?.background.r);
 }
 
 test "Workbench: opening a themed file initializes the editor controllers" {
@@ -4836,7 +4836,7 @@ test "Workbench: opening a themed file initializes the editor controllers" {
     });
     try workbench.setUserSettingsPaths(&.{settings_path});
     workbench.applyThemeSettings();
-    try std.testing.expect(workbench.theme_palette != null);
+    try std.testing.expect(workbench.theme_controller.theme_palette != null);
 
     // `openPath` applies the palette to the new view and then initializes its
     // controllers; the suggest/hover widgets must already exist by that point.
@@ -4915,7 +4915,7 @@ test "Workbench: color theme picker previews, restores and persists" {
     defer workbench_window.deinit();
     try workbench.registerThemeSources(&fixture.themes);
     workbench.applyThemeSettings();
-    try std.testing.expectEqual(@as(u8, 0x11), workbench.theme_palette.?.background.r);
+    try std.testing.expectEqual(@as(u8, 0x11), workbench.theme_controller.theme_palette.?.background.r);
 
     try workbench.commands.execute("workbench.action.selectTheme");
     try std.testing.expect(workbench.quick_access.isPickOpen());
@@ -4928,7 +4928,7 @@ test "Workbench: color theme picker previews, restores and persists" {
     _ = try terminal_workbench.handleQuickAccessKey(workbench, &down);
     try std.testing.expectEqualStrings("Test HC", picker.activeItem().?.id);
     runThemePreviewDeadline(workbench, io);
-    try std.testing.expectEqual(@as(u8, 0x00), workbench.theme_palette.?.background.r);
+    try std.testing.expectEqual(@as(u8, 0x00), workbench.theme_controller.theme_palette.?.background.r);
     {
         const settings = try readSettingsFile(allocator, io, fixture.settings_path);
         defer allocator.free(settings);
@@ -4939,14 +4939,14 @@ test "Workbench: color theme picker previews, restores and persists" {
     var escape = ui.KeyEvent{ .key = .escape };
     _ = try terminal_workbench.handleQuickAccessKey(workbench, &escape);
     try std.testing.expect(!workbench.quick_access.isOpen());
-    try std.testing.expectEqual(@as(u8, 0x11), workbench.theme_palette.?.background.r);
+    try std.testing.expectEqual(@as(u8, 0x11), workbench.theme_controller.theme_palette.?.background.r);
 
     try workbench.commands.execute("workbench.action.selectTheme");
     _ = try terminal_workbench.handleQuickAccessKey(workbench, &down);
     var enter = ui.KeyEvent{ .key = .enter };
     _ = try terminal_workbench.handleQuickAccessKey(workbench, &enter);
     try std.testing.expect(!workbench.quick_access.isOpen());
-    try std.testing.expectEqual(@as(u8, 0x00), workbench.theme_palette.?.background.r);
+    try std.testing.expectEqual(@as(u8, 0x00), workbench.theme_controller.theme_palette.?.background.r);
     const accepted = try readSettingsFile(allocator, io, fixture.settings_path);
     defer allocator.free(accepted);
     try std.testing.expect(std.mem.indexOf(u8, accepted, "Test HC") != null);
@@ -4969,7 +4969,7 @@ test "Workbench: color theme picker writes the preferred setting when detection 
     defer workbench_window.deinit();
     try workbench.registerThemeSources(&fixture.themes);
     workbench.applyThemeSettings();
-    try std.testing.expectEqualStrings("Test Dark", workbench.theme_service.?.getActiveThemeId());
+    try std.testing.expectEqualStrings("Test Dark", workbench.theme_controller.theme_service.?.getActiveThemeId());
 
     try workbench.commands.execute("workbench.action.selectTheme");
     const picker = workbench.quick_access.inputService().pickerRef();
@@ -4982,7 +4982,7 @@ test "Workbench: color theme picker writes the preferred setting when detection 
     var enter = ui.KeyEvent{ .key = .enter };
     _ = try terminal_workbench.handleQuickAccessKey(workbench, &enter);
     try std.testing.expect(!workbench.quick_access.isOpen());
-    try std.testing.expectEqualStrings("Test Light", workbench.theme_service.?.getActiveThemeId());
+    try std.testing.expectEqualStrings("Test Light", workbench.theme_controller.theme_service.?.getActiveThemeId());
     const settings = try readSettingsFile(allocator, io, fixture.settings_path);
     defer allocator.free(settings);
     try std.testing.expect(std.mem.indexOf(u8, settings, "workbench.preferredDarkColorTheme") != null);
@@ -5039,7 +5039,7 @@ test "Workbench: file icon theme picker previews, persists and None writes null"
     defer workbench_window.deinit();
     workbench.setDeclarativeExtensions(&registry);
     workbench.applyThemeSettings();
-    const service = workbench.theme_service.?;
+    const service = workbench.theme_controller.theme_service.?;
     try std.testing.expectEqualStrings("alpha-icons", service.getFileIconTheme().settings_id.?);
     const alpha_glyph = service.getFileIconTheme().forFile("a.txt", "plaintext").?.glyph;
     try std.testing.expectEqual(@as(u21, 0xE60C), alpha_glyph);
@@ -5133,7 +5133,7 @@ test "Workbench: toggle light/dark themes follows the preferred setting" {
     workbench.applyThemeSettings();
 
     try workbench.commands.execute("workbench.action.toggleLightDarkThemes");
-    try std.testing.expectEqualStrings("Test Light", workbench.theme_service.?.getActiveThemeId());
+    try std.testing.expectEqualStrings("Test Light", workbench.theme_controller.theme_service.?.getActiveThemeId());
     {
         const settings = try readSettingsFile(allocator, io, fixture.settings_path);
         defer allocator.free(settings);
@@ -5142,12 +5142,12 @@ test "Workbench: toggle light/dark themes follows the preferred setting" {
 
     // With system color mode detection the command explains instead of toggling.
     try workbench.setUserConfigurationValue("window.autoDetectColorScheme", .{ .bool = true });
-    const active_before = try allocator.dupe(u8, workbench.theme_service.?.getActiveThemeId());
+    const active_before = try allocator.dupe(u8, workbench.theme_controller.theme_service.?.getActiveThemeId());
     defer allocator.free(active_before);
     const notifications_before = workbench.notification_service.model.notifications.items.len;
     try workbench.commands.execute("workbench.action.toggleLightDarkThemes");
     try std.testing.expectEqual(notifications_before + 1, workbench.notification_service.model.notifications.items.len);
-    try std.testing.expectEqualStrings(active_before, workbench.theme_service.?.getActiveThemeId());
+    try std.testing.expectEqualStrings(active_before, workbench.theme_controller.theme_service.?.getActiveThemeId());
 }
 
 test "Workbench: try new default themes previews and persists defaults" {
@@ -5171,7 +5171,7 @@ test "Workbench: try new default themes previews and persists defaults" {
     defer workbench_window.deinit();
     try workbench.registerThemeSources(&default_themes);
     workbench.applyThemeSettings();
-    try std.testing.expectEqualStrings("Dark 2026", workbench.theme_service.?.getActiveThemeId());
+    try std.testing.expectEqualStrings("Dark 2026", workbench.theme_controller.theme_service.?.getActiveThemeId());
 
     try workbench.commands.execute("workbench.action.tryNewDefaultThemes");
     try std.testing.expect(workbench.quick_access.isPickOpen());
@@ -5184,7 +5184,7 @@ test "Workbench: try new default themes previews and persists defaults" {
     var enter = ui.KeyEvent{ .key = .enter };
     _ = try terminal_workbench.handleQuickAccessKey(workbench, &enter);
     try std.testing.expect(!workbench.quick_access.isOpen());
-    try std.testing.expectEqualStrings("Light 2026", workbench.theme_service.?.getActiveThemeId());
+    try std.testing.expectEqualStrings("Light 2026", workbench.theme_controller.theme_service.?.getActiveThemeId());
     const settings = try readSettingsFile(allocator, io, fixture.settings_path);
     defer allocator.free(settings);
     try std.testing.expect(std.mem.indexOf(u8, settings, "workbench.preferredLightColorTheme") != null);
@@ -5674,8 +5674,8 @@ test "Workbench: Settings category selection preserves the navigator and filters
     const path = try seedFile(allocator, std.testing.io, &tmp, "settings.json", "{}");
     defer allocator.free(path);
     try wb.setUserSettingsPaths(&.{path});
-    wb.theme_palette = try allocator.create(theme_colors_mod.ThemeColors);
-    wb.theme_palette.?.* = theme_colors_mod.ThemeColors.init(theme).withIcons(wb.icon_presentation.interface());
+    wb.theme_controller.theme_palette = try allocator.create(theme_colors_mod.ThemeColors);
+    wb.theme_controller.theme_palette.?.* = theme_colors_mod.ThemeColors.init(theme).withIcons(wb.icon_presentation.interface());
     wb.icon_presentation.font_mode = .nerd;
     try wb.commands.execute("workbench.action.openSettings");
     const pane = @import("../vs/workbench/contrib/preferences/browser/settingsEditor2.zig").fromTab(wb.activeTab().?).?;
@@ -6267,8 +6267,8 @@ test "Workbench: settings search actions clear pending input, preserve words and
     defer window.deinit();
     const wb = window.workbench;
     try wb.setUserSettingsPaths(&.{});
-    wb.theme_palette = try a.create(theme_colors_mod.ThemeColors);
-    wb.theme_palette.?.* = theme_colors_mod.ThemeColors.init(theme).withIcons(wb.icon_presentation.interface());
+    wb.theme_controller.theme_palette = try a.create(theme_colors_mod.ThemeColors);
+    wb.theme_controller.theme_palette.?.* = theme_colors_mod.ThemeColors.init(theme).withIcons(wb.icon_presentation.interface());
     wb.icon_presentation.font_mode = .nerd;
     try wb.commands.execute("workbench.action.openSettings");
     const pane = @import("../vs/workbench/contrib/preferences/browser/settingsEditor2.zig").fromTab(wb.activeTab().?).?;
@@ -7997,7 +7997,7 @@ test "Workbench: breadcrumb row shows the workspace-relative path" {
     try host.render();
 
     // The tab header and the breadcrumb file segment use the Explorer's icon.
-    const expected_icon = workbench.theme_service.?.getFileIconTheme().forFile("http-proxy.js", "javascript").?;
+    const expected_icon = workbench.theme_controller.theme_service.?.getFileIconTheme().forFile("http-proxy.js", "javascript").?;
     const tab_row = pane.rect.y.snap();
     const tab_icon_cell = pane.hits.items[0].start + 1;
     try std.testing.expectEqual(
@@ -11200,8 +11200,8 @@ test "Workbench: stacked editor dividers use the editor background and sash colo
     const workbench_window = try TestWindow.init(allocator, io, &.{path}, 60, 24);
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
-    workbench.theme_palette = try allocator.create(theme_colors_mod.ThemeColors);
-    workbench.theme_palette.?.* = theme_colors_mod.ThemeColors.init(theme);
+    workbench.theme_controller.theme_palette = try allocator.create(theme_colors_mod.ThemeColors);
+    workbench.theme_controller.theme_palette.?.* = theme_colors_mod.ThemeColors.init(theme);
     try workbench.splitActive(.vertical);
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
@@ -12701,7 +12701,7 @@ test "Workbench: sidebar and single editor have outlines with and without cell b
             try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &.{ .kind = .move, .x = x, .y = 3 }));
             try std.testing.expectEqual(ui.Pointer.ew_resize, workbench.pointerShape());
             try renderFrame(workbench, &out.writer);
-            const highlight = ui.cell.packColor(sash_css.hoverStyle(if (workbench.theme_palette) |theme| theme.sashHoverBorder() else null).background.?);
+            const highlight = ui.cell.packColor(sash_css.hoverStyle(if (workbench.theme_controller.theme_palette) |theme| theme.sashHoverBorder() else null).background.?);
             try std.testing.expectEqual(highlight, grid_cells.bg[background_at]);
             if (native) {
                 const stroke = grid_cells.borderSetAt(border_x, 3).strokeAt(ui.cell_border.Segment.right) orelse return error.MissingSashStroke;
@@ -12780,7 +12780,7 @@ test "Workbench: dragging the sash above the bottom panel resizes it" {
             try std.testing.expectEqual(ui.Pointer.ns_resize, workbench.pointer);
             try renderFrame(workbench, &output.writer);
             const grid = workbench.ui_window.grid();
-            try std.testing.expectEqual(ui.cell.packColor(sash_css.hoverStyle(if (workbench.theme_palette) |theme| theme.sashHoverBorder() else null).background.?), grid.bg[grid.index(x, panel.y.snap())]);
+            try std.testing.expectEqual(ui.cell.packColor(sash_css.hoverStyle(if (workbench.theme_controller.theme_palette) |theme| theme.sashHoverBorder() else null).background.?), grid.bg[grid.index(x, panel.y.snap())]);
 
             event.kind = .down;
             event.button = .left;
@@ -15038,7 +15038,7 @@ test "Workbench: notification center commands render an actionable notification 
     try wb.commands.execute("notifications.showList");
     try std.testing.expect(controller.center.is_visible);
     try std.testing.expectEqual(true, handle.visible().?);
-    try controller.render(wb.layout.main_container.?, wb.theme_palette);
+    try controller.render(wb.layout.main_container.?, wb.theme_controller.theme_palette);
     var hit: ?@import("../vs/workbench/browser/parts/notifications/notificationsList.zig").NotificationsList.Hit = null;
     for (controller.list.hits.items) |candidate| if (candidate.action == .primary) {
         hit = candidate;
@@ -20578,9 +20578,9 @@ test "Workbench: Refactor Preview panel uses labels by default and registered ic
     defer registry.deinit();
     const theme = try theme_data.ColorThemeData.createUnloadedTheme(allocator, &registry, "vs-dark", &.{});
     defer theme.deinit();
-    workbench.theme_palette = try allocator.create(theme_colors_mod.ThemeColors);
-    workbench.theme_palette.?.* = theme_colors_mod.ThemeColors.init(theme);
-    workbench.theme_palette.?.icons = workbench.icon_presentation.interface();
+    workbench.theme_controller.theme_palette = try allocator.create(theme_colors_mod.ThemeColors);
+    workbench.theme_controller.theme_palette.?.* = theme_colors_mod.ThemeColors.init(theme);
+    workbench.theme_controller.theme_palette.?.icons = workbench.icon_presentation.interface();
 
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();

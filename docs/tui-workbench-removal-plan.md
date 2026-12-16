@@ -364,7 +364,12 @@ entry points, action dispatch, cancellation and close-focus restoration are
 owned there through a small host interface. The `/` list type-navigation and
 tree find inputs, automatic type-ahead acceptance and context-key/frame
 notifications now live in a `listSearch.Controller` in the platform list
-owner; the window retains only thin callbacks.
+owner; the window retains only thin callbacks. Theme service lifetime,
+palette/syntax-theme state, color/file/product icon theme listeners and
+palette change notifications moved to a theme controller in the themes service
+owner (`services/themes/browser/workbenchThemeController.zig`); the window
+supplies a narrow host for part palette application, view refresh and semantic
+token theme updates.
 
 ### Phase 5 — Remove centralized frame preparation
 

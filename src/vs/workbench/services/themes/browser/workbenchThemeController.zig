@@ -1,0 +1,151 @@
+// Terminal window lifecycle for the workbench theme service. Theme service
+// creation/listeners, palette ownership, syntax theme lifetime and icon-theme
+// updates live here; the concrete window supplies a narrow host surface for
+// its parts, views and document services.
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const Io = std.Io;
+const dispatch = @import("../../../../base/common/windowDispatch.zig");
+const theme_service_mod = @import("workbenchThemeService.zig");
+const ThemeService = theme_service_mod.ThemeService;
+const syntax_theme_mod = @import("syntaxTheme.zig");
+const SyntaxTheme = syntax_theme_mod.SyntaxTheme;
+const theme_colors_mod = @import("../../../browser/themeColors.zig");
+const ThemeColors = theme_colors_mod.ThemeColors;
+const extensions_registry = @import("../../extensions/common/extensionsRegistry.zig");
+const host_color_scheme_mod = @import("../common/hostColorSchemeService.zig");
+
+/// Terminal host color scheme. The terminal has no portable OS color-scheme
+/// API, so the default is dark; `COLORFGBG`-style detection is left to the
+/// host application. High contrast is reported as false.
+const ColorSchemeHost = struct {
+    dark: bool = true,
+    high_contrast: bool = false,
+
+    fn isDark(context: *anyopaque) bool {
+        return @as(*ColorSchemeHost, @ptrCast(@alignCast(context))).dark;
+    }
+
+    fn isHighContrast(context: *anyopaque) bool {
+        return @as(*ColorSchemeHost, @ptrCast(@alignCast(context))).high_contrast;
+    }
+
+    fn interface(self: *ColorSchemeHost) host_color_scheme_mod.IHostColorSchemeService {
+        return .{
+            .context = self,
+            .is_dark = isDark,
+            .is_high_contrast = isHighContrast,
+        };
+    }
+};
+
+pub const Host = struct {
+    context: *anyopaque,
+    allocator: Allocator,
+    worker_io: *const Io,
+    async_io: *const Io,
+    window_events: *dispatch.Queue,
+    prepare_theme_service: *const fn (*anyopaque, *ThemeService) anyerror!void,
+    attach_theme_service: *const fn (*anyopaque, *ThemeService) void,
+    ensure_configuration: *const fn (*anyopaque) void,
+    update_semantic_theme: *const fn (*anyopaque, *ThemeService) void,
+    sync_icon_presentation: *const fn (*anyopaque) void,
+    decorate_palette: *const fn (*anyopaque, *ThemeColors) void,
+    apply_theme_to_parts: *const fn (*anyopaque, ?*const ThemeColors) void,
+    refresh_open_views: *const fn (*anyopaque) void,
+    on_file_icon_theme_changed: *const fn (*anyopaque) anyerror!void,
+    request_frame: *const fn (*anyopaque) void,
+};
+
+pub const Controller = struct {
+    host: Host,
+    theme_service: ?*ThemeService = null,
+    syntax_theme: SyntaxTheme = .{},
+    syntax_theme_ready: bool = false,
+    scheme_host: ColorSchemeHost = .{},
+    theme_palette: ?*ThemeColors = null,
+
+    pub fn deinit(self: *Controller) void {
+        if (self.theme_palette) |palette| self.host.allocator.destroy(palette);
+        self.theme_palette = null;
+        if (self.syntax_theme_ready) syntax_theme_mod.deinit(&self.syntax_theme);
+        self.syntax_theme_ready = false;
+        if (self.theme_service) |service| service.deinit();
+        self.theme_service = null;
+    }
+
+    pub fn ensureThemeService(self: *Controller) !*ThemeService {
+        if (self.theme_service) |service| return service;
+        const service = try ThemeService.createDefault(self.host.allocator, self.host.worker_io.*, null);
+        errdefer service.deinit();
+        try self.host.prepare_theme_service(self.host.context, service);
+        service.attachWindow(.{ .io = self.host.async_io.*, .window = self.host.window_events, .scheme = self.scheme_host.interface() });
+        _ = try service.onDidColorThemeChange.listen(self, onColorThemeChanged);
+        _ = try service.onDidFileIconThemeChange.listenSignal(self, onFileIconThemeChanged);
+        _ = try service.onDidProductIconThemeChange.listenSignal(self, onProductIconThemeChanged);
+        self.theme_service = service;
+        self.host.attach_theme_service(self.host.context, service);
+        self.host.sync_icon_presentation(self.host.context);
+        return service;
+    }
+
+    pub fn registerThemeSources(self: *Controller, themes: []const extensions_registry.Theme) !void {
+        try (try self.ensureThemeService()).registerThemeSources(themes);
+    }
+
+    pub fn applyThemeSettings(self: *Controller) void {
+        self.host.ensure_configuration(self.host.context);
+        const service = self.ensureThemeService() catch return;
+        service.restoreColorTheme();
+    }
+
+    /// Ensures the configuration service (and its attached theme service)
+    /// exists before a theme picker reads or writes theme settings.
+    pub fn ensureThemesForPicker(self: *Controller) !*ThemeService {
+        self.host.ensure_configuration(self.host.context);
+        return self.ensureThemeService();
+    }
+
+    fn onFileIconThemeChanged(self: *Controller) !void {
+        defer self.host.request_frame(self.host.context);
+        try self.host.on_file_icon_theme_changed(self.host.context);
+    }
+
+    fn onProductIconThemeChanged(self: *Controller) !void {
+        self.host.sync_icon_presentation(self.host.context);
+        self.host.request_frame(self.host.context);
+    }
+
+    fn onColorThemeChanged(_: void, self: *Controller) !void {
+        const service = self.theme_service orelse return;
+        self.refreshSyntaxTheme(true);
+        self.host.update_semantic_theme(self.host.context, service);
+        self.host.sync_icon_presentation(self.host.context);
+        const palette = try self.host.allocator.create(ThemeColors);
+        palette.* = ThemeColors.init(service.getActiveTheme());
+        self.host.decorate_palette(self.host.context, palette);
+        const previous = self.theme_palette;
+        self.theme_palette = palette;
+        self.host.apply_theme_to_parts(self.host.context, palette);
+        if (previous) |old| self.host.allocator.destroy(old);
+        self.host.refresh_open_views(self.host.context);
+        self.host.request_frame(self.host.context);
+    }
+
+    fn refreshSyntaxTheme(self: *Controller, loaded: bool) void {
+        const service = self.theme_service orelse return;
+        if (self.syntax_theme_ready) {
+            syntax_theme_mod.deinit(&self.syntax_theme);
+            self.syntax_theme_ready = false;
+        }
+        if (loaded and service.getActiveTheme().is_loaded) {
+            if (self.syntax_theme.initFromColorThemeData(self.host.allocator, self.host.worker_io.*, service.getActiveTheme())) |_| {
+                self.syntax_theme_ready = true;
+            } else |_| {}
+        }
+        if (!self.syntax_theme_ready) {
+            self.syntax_theme.init(self.host.allocator, self.host.worker_io.*) catch return;
+            self.syntax_theme_ready = true;
+        }
+    }
+};

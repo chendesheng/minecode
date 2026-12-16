@@ -278,7 +278,7 @@ pub fn renderFrame(workbench: *Workbench, writer: *std.Io.Writer) !void {
     _ = ui_window.setPointer(workbench.pointer);
     const main = workbench.layout.main_container.?;
     var style = main.style();
-    style.background = if (workbench.theme_palette) |palette| palette.background else null;
+    style.background = if (workbench.theme_controller.theme_palette) |palette| palette.background else null;
     if (!std.meta.eql(style, main.style())) try main.setStyle(style);
     workbench.removeHostLabels();
     // The activity bar is a part of its own: it stays visible when the
@@ -292,14 +292,14 @@ pub fn renderFrame(workbench: *Workbench, writer: *std.Io.Writer) !void {
             workbench.geometry().workbenchGridLayout().activity_bar,
             workbench.activeActivity(),
             workbench.focus == .sidebar,
-            workbench.theme_palette,
+            workbench.theme_controller.theme_palette,
         );
     }
     if (workbench.geometry().sidebarShown()) try renderSidebarContents(workbench);
     if (workbench.layout.isVisible(.editor)) try renderEditorGroups(workbench);
     if (workbench.geometry().panelShown()) try renderPanel(workbench);
     try renderPartDecorations(workbench);
-    try workbench.titlebar_part.render(workbench.theme_palette);
+    try workbench.titlebar_part.render(workbench.theme_controller.theme_palette);
     try renderOverlaysAndStatus(workbench);
     try ui_window.render(writer, .{
         .cursor = .{ .context = workbench, .resolve = resolveCursor },
@@ -539,7 +539,7 @@ fn renderSidebarContents(self: *Workbench) !void {
     try sidebar_part_mod.render(
         &self.sidebar_part,
         rect,
-        self.theme_palette,
+        self.theme_controller.theme_palette,
         sidebarBadges(self, &badge_texts, &badges),
     );
     if (self.list_search_controller.tree_find.active) {
@@ -555,7 +555,7 @@ fn renderSidebarContents(self: *Workbench) !void {
             container.native_outline = self.part.cell_borders and self.part.cell_border_capabilities.has(.rect);
             container.always_show_header_actions = if (self.configuration) |config| config.getBool("workbench.view.alwaysShowHeaderActions", false) else false;
             try container.create(parent);
-            try container.render(content, focused, self.theme_palette);
+            try container.render(content, focused, self.theme_controller.theme_palette);
         } else if (self.sidebar) |sidebar| {
             try sidebar.mount(parent);
             try sidebar.render(content, focused, .{
@@ -581,7 +581,7 @@ fn renderSidebarContents(self: *Workbench) !void {
         container.native_outline = self.part.cell_borders and self.part.cell_border_capabilities.has(.rect);
         container.always_show_header_actions = if (self.configuration) |config| config.getBool("workbench.view.alwaysShowHeaderActions", false) else false;
         try container.create(parent);
-        try container.render(content, focused, self.theme_palette);
+        try container.render(content, focused, self.theme_controller.theme_palette);
     } else {
         try renderPlaceholder(self, .sidebar, content);
     }
@@ -607,10 +607,10 @@ fn renderOverlaysAndStatus(self: *Workbench) !void {
         });
     }
     if (self.part.modal.view) |view| {
-        try self.part.modal.render(self.ui_window, self.theme_palette);
+        try self.part.modal.render(self.ui_window, self.theme_controller.theme_palette);
         try renderPane(self, view);
     }
-    if (self.core.notification_controller) |controller| try controller.render(self.layout.main_container.?, self.theme_palette);
+    if (self.core.notification_controller) |controller| try controller.render(self.layout.main_container.?, self.theme_controller.theme_palette);
     if (self.scm.history) |graph| try graph.renderHover(self.layout.main_container.?, self.geometry().workbenchGridLayout().editor_column, self.layout_api.getSideBarPosition());
     if (self.layout.main_container) |container| try self.accessible_view.render(container);
     if (self.quick_access.isOpen()) {
@@ -649,7 +649,7 @@ fn renderPanel(self: *Workbench) !void {
         &self.panel_part,
         rect,
         focused,
-        self.theme_palette,
+        self.theme_controller.theme_palette,
         badge_slice,
         toolbar_width,
     );
@@ -659,24 +659,24 @@ fn renderPanel(self: *Workbench) !void {
     const content = panel_part_mod.contentRect(rect);
     if (terminal_active) {
         if (self.terminal_service) |service| {
-            try self.terminal_tabbed_view.render(panel_container, service, rect, panel_part_mod.titleContentEnd(&self.panel_part, rect), panel_part_mod.titleActionsStart(&self.panel_part, rect), self.theme_palette);
+            try self.terminal_tabbed_view.render(panel_container, service, rect, panel_part_mod.titleContentEnd(&self.panel_part, rect), panel_part_mod.titleActionsStart(&self.panel_part, rect), self.theme_controller.theme_palette);
         } else {
             try renderPlaceholder(self, .panel, content);
         }
     } else if (std.mem.eql(u8, active_id, @import("../services/output/common/output.zig").OUTPUT_VIEW_ID)) {
         if (self.output_view) |*view| {
             try view.mount(panel_container);
-            view.render(content, self.focus == .output, self.theme_palette);
+            view.render(content, self.focus == .output, self.theme_controller.theme_palette);
         }
     } else if (std.mem.eql(u8, active_id, DEBUG_PANEL_ID)) {
         if (self.repl_view) |*view| {
             try view.mount(panel_container);
-            view.render(content, self.focus == .repl, self.theme_palette);
+            view.render(content, self.focus == .repl, self.theme_controller.theme_palette);
         } else try renderPlaceholder(self, .panel, content);
     } else if (std.mem.eql(u8, active_id, BulkEditPane.ID)) {
         if (self.bulk_edit_preview) |*view| {
             try view.mount(panel_container);
-            view.render(content, self.focus == .bulk_edit, self.theme_palette);
+            view.render(content, self.focus == .bulk_edit, self.theme_controller.theme_palette);
         } else try renderPlaceholder(self, .panel, content);
     } else if (std.mem.eql(u8, active_id, PROBLEMS_CONTAINER_ID)) {
         if (self.problems_view) |*view| {
@@ -688,7 +688,7 @@ fn renderPanel(self: *Workbench) !void {
         }
     } else if (self.panel_part.getViewPaneContainer(active_id)) |container| {
         try container.create(panel_container);
-        try container.render(content, self.focus == .panel, self.theme_palette);
+        try container.render(content, self.focus == .panel, self.theme_controller.theme_palette);
     } else {
         try renderPlaceholder(self, .panel, content);
     }
@@ -720,7 +720,7 @@ fn renderMarkersFilter(self: *Workbench, content: ui.Rect) !void {
 }
 
 fn renderSearchEditorQueries(self: *Workbench) !void {
-    const palette = self.theme_palette;
+    const palette = self.theme_controller.theme_palette;
     const bg = self.themeColor("editor.background", .{ 30, 30, 33 });
     const fg = self.themeColor("editor.foreground", .{ 210, 210, 210 });
     for (self.part.group_views.items) |pane| {
@@ -758,8 +758,8 @@ fn renderPane(self: *Workbench, pane: *shell.GroupPane) !void {
         .input = &self.tabs_input,
         .configuration = self.configuration,
         .workspace = self.workspace.getWorkspace(),
-        .theme_service = self.theme_service,
-        .palette = self.theme_palette,
+        .theme_service = self.theme_controller.theme_service,
+        .palette = self.theme_controller.theme_palette,
         .group_active = active_group,
         .hovered_tab = if (hover.hovered_pane == pane) hover.hovered_tab else null,
         .title_hovered = hover.hovered_pane == pane and hover.hovered_title,
@@ -834,7 +834,7 @@ fn panelBadges(self: *Workbench, buf: *[48]u8, badges: *[1]panel_part_mod.Badge)
 }
 
 fn sashHoverStyle(workbench: *const Workbench) ui.HoverStyle {
-    return sash_css.hoverStyle(if (workbench.theme_palette) |palette| palette.sashHoverBorder() else null);
+    return sash_css.hoverStyle(if (workbench.theme_controller.theme_palette) |palette| palette.sashHoverBorder() else null);
 }
 
 fn renderPartDecorations(w: *Workbench) !void {
@@ -878,7 +878,7 @@ fn renderPartDecorations(w: *Workbench) !void {
             .highlighted = highlighted,
             .preserve_text = framed,
         } });
-        if (w.activeSidebarViewContainer()) |container| if (container.drop_activity) |rect| try side.decorate(rect, ViewPaneContainer.dropDecoration(w.theme_palette));
+        if (w.activeSidebarViewContainer()) |container| if (container.drop_activity) |rect| try side.decorate(rect, ViewPaneContainer.dropDecoration(w.theme_controller.theme_palette));
     }
     const panel = &w.panel_part.base;
     try panel.beginDecorations();
@@ -1557,7 +1557,7 @@ fn synchronizeEditorDom(self: *Workbench) !*ui.Window {
     try surface.resize(self.cols, self.rows);
     surface.border_capabilities = self.part.cell_border_capabilities;
     const watermark = @import("../browser/parts/editor/editorGroupWatermark.zig");
-    const colors = watermark.Colors.fromTheme(self.theme_palette);
+    const colors = watermark.Colors.fromTheme(self.theme_controller.theme_palette);
     const show_tips = self.part.count() == 1 and (if (self.configuration) |config| config.getBool(watermark.settings_key, true) else true);
     try self.part.layoutEditorArea(show_tips, colors, self.watermarkShortcuts());
     return surface;
