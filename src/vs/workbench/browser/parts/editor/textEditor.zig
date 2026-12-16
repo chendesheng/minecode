@@ -185,7 +185,7 @@ pub const TextEditorConfiguration = struct {
         }
         if (self.theme.*) |palette| {
             tab.view.setThemeColors(palette.interface());
-            if (tab.image_preview) |pane| pane.theme(pane.context, palette);
+            if (tab.isImage()) tab.setThemeColors(palette);
         }
     }
 

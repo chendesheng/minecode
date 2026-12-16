@@ -156,20 +156,6 @@ pub const EditorMemento = struct {
 
 pub const ResourceInput = @import("editor.zig").ResourceInput;
 
-pub const ImageControl = struct {
-    context: *anyopaque,
-    mount: *const fn (*anyopaque, *ui.Node) anyerror!void,
-    paint: *const fn (*anyopaque, usize, usize, usize, usize) anyerror!void,
-    pointer: *const fn (*anyopaque, usize, usize) anyerror!?ui.Pointer,
-    layout: *const fn (*anyopaque, usize, usize) anyerror!void,
-    theme: *const fn (*anyopaque, ?*const theme_colors_mod.ThemeColors) void,
-    focus: *const fn (*anyopaque) void,
-    redraw: *const fn (*anyopaque) void,
-    reload: *const fn (*anyopaque) void,
-    invalidate: *const fn (*anyopaque) void,
-    destroy: *const fn (*anyopaque) void,
-};
-
 /// Native rendering and invalidation hooks for the Markdown preview.
 pub const PreviewSurface = struct {
     context: *anyopaque,
@@ -197,7 +183,11 @@ pub const RegisteredPane = struct {
     focus: ?*const fn (*anyopaque) void = null,
     set_input_options: ?*const fn (*anyopaque, *EditorInput) void = null,
     key: *const fn (*anyopaque, *const ui.KeyEvent) anyerror!bool,
-    mouse: *const fn (*anyopaque, *const ui.MouseEvent) anyerror!bool,
+    /// Whether the press had to activate the editor before delivery.
+    mouse: *const fn (*anyopaque, *const ui.MouseEvent, bool) anyerror!bool,
+    layout: ?*const fn (*anyopaque, usize, usize) anyerror!void = null,
+    redraw: ?*const fn (*anyopaque) void = null,
+    reload: ?*const fn (*anyopaque) void = null,
 
     mount: ?*const fn (*anyopaque, *ui.Node) anyerror!void = null,
     /// Drops terminal image data after a protocol or cell-size change. Only
@@ -228,7 +218,7 @@ pub const RegisteredPane = struct {
             fn mount(context: *anyopaque, parent: *ui.Node) !void {
                 try get(context).mount(parent);
             }
-            fn mouse(context: *anyopaque, event: *const ui.MouseEvent) !bool {
+            fn mouse(context: *anyopaque, event: *const ui.MouseEvent, _: bool) !bool {
                 return get(context).handleMouse(event);
             }
             fn invalidateImages(context: *anyopaque) void {
@@ -281,8 +271,6 @@ pub const Tab = struct {
         source: *FileEditorInput,
         source_group: u32,
     } = null,
-    /// Image preview pane; also marks this as an image tab.
-    image_preview: ?ImageControl = null,
     image_input: ?ResourceInput = null,
     registered_pane: ?RegisteredPane = null,
     terminal_control: ?TerminalControl = null,
@@ -510,13 +498,13 @@ pub const Tab = struct {
     }
 
     pub fn attachStickyDefinitionHost(self: *Tab, host: StickyDefinitionHost) void {
-        if (self.hasCustomControl() or self.image_preview != null or self.terminal_control != null or self.markdown_panel != null or self.multi_diff != null) return;
+        if (self.hasCustomControl() or self.terminal_control != null or self.markdown_panel != null or self.multi_diff != null) return;
         self.sticky_definition_host = host;
         if (self.controllers) |controllers| controllers.attachStickyDefinitionHost(host);
     }
 
     pub fn attachStickyMenuServices(self: *Tab, services: StickyMenuServices) void {
-        if (self.hasCustomControl() or self.image_preview != null or self.terminal_control != null or self.markdown_panel != null or self.multi_diff != null) return;
+        if (self.hasCustomControl() or self.terminal_control != null or self.markdown_panel != null or self.multi_diff != null) return;
         self.sticky_menu_services = services;
         if (self.controllers) |controllers| controllers.attachStickyMenuServices(services);
     }
@@ -542,7 +530,7 @@ pub const Tab = struct {
     }
 
     pub fn ensureControllers(self: *Tab) !void {
-        if (self.hasCustomControl() or self.markdown_preview != null or self.image_preview != null or self.terminal_control != null or self.multi_diff != null) return;
+        if (self.hasCustomControl() or self.markdown_preview != null or self.terminal_control != null or self.multi_diff != null) return;
         if (self.controllers == null) {
             self.controllers = try self.createControllers(self.editor, self.view);
         }
@@ -587,13 +575,12 @@ pub const Tab = struct {
 
     pub fn refresh(self: *Tab) !void {
         // A registered pane paints its own surface on the next workbench frame.
-        if (self.registered_pane != null) return;
-        if (self.markdown_preview != null) return;
-        if (self.terminal_control != null) return;
-        if (self.image_preview) |pane| {
-            pane.redraw(pane.context);
+        if (self.registered_pane) |pane| {
+            if (pane.redraw) |redraw| redraw(pane.context);
             return;
         }
+        if (self.markdown_preview != null) return;
+        if (self.terminal_control != null) return;
         if (self.multi_diff) |multi| {
             for (multi.widget.impl.manager.items) |managed| if (managed.binding()) |binding| if (binding.editor) |widget| {
                 widget.original_view.invalidate();
@@ -655,7 +642,7 @@ pub const Tab = struct {
     }
 
     pub fn isImage(self: *const Tab) bool {
-        return self.image_preview != null;
+        return self.image_input != null;
     }
 
     pub fn setImageRuntime(self: *Tab, runtime: *ui.image.Runtime) void {
@@ -731,7 +718,6 @@ pub const Tab = struct {
             if (pane.mount) |mount_pane| try mount_pane(pane.context, element);
             return;
         }
-        if (self.image_preview) |preview| return preview.mount(preview.context, element);
         if (self.markdown_preview) |preview| return preview.mount(preview.context, element);
         if (self.terminal_control != null or self.multi_diff != null) return;
         if (self.last_width != w or self.last_height != h) self.layoutCells(w, h);
@@ -744,16 +730,20 @@ pub const Tab = struct {
 
     /// Prepares shared editor elements and paints preview and terminal cells.
     pub fn paint(self: *Tab, x: usize, y: usize, w: usize, h: usize) !void {
-        if (self.registered_pane) |pane| return pane.paint(pane.context, x, y, w, h);
+        if (self.registered_pane) |pane| {
+            if (pane.layout) |layout| {
+                if (self.last_width != w or self.last_height != h) {
+                    try layout(pane.context, w, h);
+                    self.last_width = w;
+                    self.last_height = h;
+                }
+            }
+            return pane.paint(pane.context, x, y, w, h);
+        }
         if (self.terminal_control) |control| return control.render(control.instance, self.element.?, w, h);
         const zone_rows = self.editorTopInset();
         if (zone_rows != self.top_view_zone_rows and self.last_width > 0 and self.last_height > 0) {
             self.layoutCells(self.last_width, self.last_height);
-        }
-        if (self.image_preview) |pane| {
-            if (self.last_width != w or self.last_height != h) try self.layoutImage(w, h);
-            try pane.paint(pane.context, x, y, w, h);
-            return;
         }
         if (self.multi_diff) |multi| {
             try multi.vtable.paint(multi.context, x, y, w, h);
@@ -800,9 +790,6 @@ pub const Tab = struct {
     pub fn pointerAt(self: *Tab, x: usize, y: usize) !ui.Pointer {
         if (self.registered_pane) |pane| return pane.pointer(pane.context, x, y);
         if (self.terminal_control != null) return .text;
-        if (self.image_preview) |pane| {
-            return (try pane.pointer(pane.context, x, y)) orelse .default;
-        }
         if (self.multi_diff) |multi| return multi.vtable.pointer_at(multi.context, x, y);
         if (self.diff) |diff| return diff.widget.pointerAt(x, y);
         if (self.markdown_preview) |preview| return (try preview.pointer_at(preview.context, x, y)) orelse .default;
@@ -811,7 +798,7 @@ pub const Tab = struct {
 
     pub fn cursorCell(self: *Tab) ?Cell {
         if (self.terminal_control) |control| return control.cursor(control.instance, self.last_width, self.last_height);
-        if (self.hasCustomControl() or self.image_preview != null or self.markdown_preview != null) return null;
+        if (self.hasCustomControl() or self.markdown_preview != null) return null;
         if (self.multi_diff) |multi| {
             const cell = multi.vtable.cursor(multi.context) orelse return null;
             return .{ .row = cell.row, .col = cell.col };
@@ -830,10 +817,6 @@ pub const Tab = struct {
         }
         if (self.markdown_preview != null) return;
         if (self.terminal_control != null) return;
-        if (self.image_preview) |pane| {
-            pane.focus(pane.context);
-            return;
-        }
         if (self.multi_diff) |multi| {
             multi.vtable.focus(multi.context) catch {};
             return;
@@ -939,7 +922,7 @@ pub const Tab = struct {
     }
 
     pub fn setEditorFocused(self: *Tab, focused: bool) void {
-        if (self.hasCustomControl() or self.isImage() or self.terminal_control != null or self.markdown_preview != null) return;
+        if (self.hasCustomControl() or self.terminal_control != null or self.markdown_preview != null) return;
         if (self.multi_diff) |multi| {
             multi.vtable.set_focused(multi.context, focused) catch {};
         } else if (self.diff) |diff| diff.widget.setEditorFocused(focused) else _ = self.view.setFocused(focused);
@@ -962,7 +945,6 @@ pub const Tab = struct {
                 fn get(context: *anyopaque) ?*anyopaque {
                     const tab: *Tab = @ptrCast(@alignCast(context));
                     if (tab.registered_pane) |pane| return pane.editor_control;
-                    if (tab.image_preview) |pane| return pane.context;
                     if (tab.markdown_preview) |pane| return pane.context;
                     if (tab.multi_diff) |multi| return multi.widget;
                     if (tab.diff) |diff| return diff.widget;
@@ -994,7 +976,7 @@ pub const Tab = struct {
     /// is the shared pane implementation, so the concrete control is selected
     /// here instead of by subclasses.
     fn setEditorVisible(self: *Tab, visible: bool) void {
-        if (self.hasCustomControl() or self.isImage() or self.terminal_control != null or self.markdown_preview != null or self.multi_diff != null) return;
+        if (self.hasCustomControl() or self.terminal_control != null or self.markdown_preview != null or self.multi_diff != null) return;
         if (self.diff) |diff| {
             if (visible) diff.widget.onVisible() else diff.widget.onHide();
             return;
@@ -1007,14 +989,6 @@ pub const Tab = struct {
         self.boundary_sashes = sashes;
     }
 
-    /// Lays the editor view out in the group pane. The height is the editor
-    /// content height; the tab strip row is owned by the workbench.
-    fn layoutImage(self: *Tab, width: usize, height: usize) !void {
-        self.last_width = width;
-        self.last_height = height;
-        if (self.image_preview) |pane| try pane.layout(pane.context, @max(width, 1), @max(height, 1));
-    }
-
     /// Type-erased multi-diff state for the editor title control. The title
     /// bar lives in `workbench/browser` and must not name the contribution's
     /// pane, widget, file-list or context-key types.
@@ -1025,18 +999,17 @@ pub const Tab = struct {
     /// getCodeEditor(activeEditorPane.getControl()) in the single-window
     /// terminal. A diff exposes its modified text control.
     pub fn codeEditorControl(self: *Tab) ?*Editor {
-        if (self.hasCustomControl() or self.isImage() or self.terminal_control != null or self.markdown_preview != null) return null;
+        if (self.hasCustomControl() or self.terminal_control != null or self.markdown_preview != null) return null;
         if (self.multi_diff) |multi| return if (multi.widget.activeControl()) |editor| editor.modified_editor else null;
         if (self.diff) |diff| return diff.widget.modified_editor;
         return self.editor;
     }
 
     pub fn reloadImage(self: *Tab) void {
-        if (self.image_preview) |pane| pane.reload(pane.context);
+        if (self.registered_pane) |pane| if (pane.reload) |reload| reload(pane.context);
     }
 
     pub fn invalidateImages(self: *Tab) void {
-        if (self.image_preview) |pane| pane.invalidate(pane.context);
         if (self.markdown_preview) |preview| preview.invalidate_images(preview.context);
         if (self.registered_pane) |pane| if (pane.invalidate_images) |invalidate| invalidate(pane.context);
     }
@@ -1055,9 +1028,11 @@ pub const Tab = struct {
         self.last_width = width;
         self.last_height = height;
         if (self.terminal_control) |control| return control.layout(control.instance, width, height);
-        if (self.image_preview) |pane| {
-            pane.layout(pane.context, @max(width, 1), @max(height, 1)) catch {};
-            return;
+        if (self.registered_pane) |pane| {
+            if (pane.layout) |layout| {
+                layout(pane.context, width, height) catch {};
+                return;
+            }
         }
         if (self.multi_diff) |multi| {
             multi.vtable.layout(multi.context, width, height);
@@ -1169,7 +1144,7 @@ pub const Tab = struct {
     }
 
     pub fn getSelection(self: *Tab, allocator: Allocator) !?editor_common.IEditorPaneSelection {
-        if (self.hasCustomControl() or self.isImage()) return null;
+        if (self.hasCustomControl()) return null;
         return self.getTextSelection(allocator);
     }
 
@@ -1252,10 +1227,6 @@ pub const Tab = struct {
         if (self.registered_pane) |pane| {
             pane.destroy(pane.context);
         }
-        if (self.image_preview) |pane| {
-            pane.destroy(pane.context);
-            self.image_preview = null;
-        }
         if (self.markdown_preview) |preview| {
             preview.destroy(preview.context);
             self.markdown_preview = null;
@@ -1284,10 +1255,6 @@ pub const Tab = struct {
             self.editor.deinit();
             self.allocator.destroy(self.editor);
             if (pane.release_input) |release| release(self.input);
-        } else if (self.image_input) |input| {
-            self.editor.deinit();
-            self.allocator.destroy(self.editor);
-            input.dispose(input.context);
         } else if (self.markdown_panel) |panel| {
             panel.dispose(panel.context);
             panel.source.deinit();
@@ -1434,7 +1401,7 @@ test "Tab: options, visibility and boundary sashes clear on dispose" {
         fn key(_: *anyopaque, _: *const ui.KeyEvent) anyerror!bool {
             return false;
         }
-        fn mouse(_: *anyopaque, _: *const ui.MouseEvent) anyerror!bool {
+        fn mouse(_: *anyopaque, _: *const ui.MouseEvent, _: bool) anyerror!bool {
             return false;
         }
     };

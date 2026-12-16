@@ -332,6 +332,7 @@ pub const TerminalWorkbench = struct {
     editor_panes: editor_pane_registry.Registry,
     editor_pane_api: @import("../services/editor/common/editorPaneService.zig").IEditorPaneService,
     settings_editor_factory: @import("../contrib/preferences/browser/settingsEditor2.zig").PaneFactory,
+    image_editor_factory: @import("../contrib/mediaPreview/browser/imagePreviewPane.zig").PaneFactory,
     extension_editor_factory: @import("../contrib/extensions/browser/extensionEditor.zig").PaneFactory,
     /// Native file opening and event-driven reload owner.
     editor_opening: editor_service_mod.EditorOpening,
@@ -1669,7 +1670,9 @@ pub const TerminalWorkbench = struct {
         self.editor_opening.panes = &self.editor_panes;
         self.part.attachPaneRegistry(&self.editor_panes);
         try self.editor_panes.registerEditorPane(self.multi_diff_opening.descriptor());
-        try self.editor_panes.registerEditorPane(@import("../contrib/mediaPreview/browser/imagePreviewPane.zig").descriptor(&self.editor_opening));
+        self.editor_api = self.editors.interface();
+        self.image_editor_factory = .{ .opening = &self.editor_opening, .editors = self.editor_api };
+        try self.editor_panes.registerEditorPane(self.image_editor_factory.descriptor());
         try self.editor_panes.registerEditorPane(@import("../contrib/terminal/browser/terminalEditor.zig").descriptor(&self.editor_opening));
         try @import("../contrib/searchEditor/browser/searchEditor.contribution.zig").registerPane(&self.editor_opening, &self.editor_panes, &self.icon_registry);
         self.extension_editor_factory = .{ .opening = &self.editor_opening, .service = &self.extensions_controller.service, .clipboard = self.clipboard_api };
@@ -1684,7 +1687,6 @@ pub const TerminalWorkbench = struct {
             }.changed,
         };
         try self.settings_editor_factory.register(&self.editor_panes, &self.icon_registry);
-        self.editor_api = self.editors.interface();
         self.language_status_api = self.language_status.interface();
         _ = try self.services.set(@import("../services/languageStatus/common/languageStatusService.zig").language_status_service_id, &self.language_status_api);
         _ = try self.services.set(@import("../services/editor/common/editorService.zig").editor_service_id, &self.editor_api);
@@ -4924,7 +4926,6 @@ pub const TerminalWorkbench = struct {
             for (pane.tabs.items) |tab| {
                 tab.setThemeColors(palette);
                 if (terminal_markdown_preview.fromTab(tab)) |preview| preview.setThemeColors(palette);
-                if (tab.image_preview) |image_pane| image_pane.theme(image_pane.context, palette);
             }
         }
     }

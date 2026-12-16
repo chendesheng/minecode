@@ -672,7 +672,7 @@ pub const EditorService = struct {
         errdefer result.deinit(allocator);
         var panes = self.visibleEditorPanes();
         while (panes.next()) |tab| {
-            if (tab.image_preview != null or tab.markdown_preview != null or tab.terminalInstance() != null) continue;
+            if (tab.isImage() or tab.markdown_preview != null or tab.terminalInstance() != null) continue;
             if (tab.multi_diff) |multi| {
                 try multi.widget.collectVisibleTextResources(allocator, &result);
             } else if (tab.diff) |diff| {

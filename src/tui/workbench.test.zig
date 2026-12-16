@@ -5669,18 +5669,18 @@ test "Workbench: Settings paints section headings and hovers the entire setting 
     try std.testing.expect(grid.fg[grid.index(1, 2)] != grid.fg[title_cell]);
     const normal = grid.bg[padding_cell];
     const selected_before = pane.selected_row;
-    try std.testing.expect(try registered.mouse(registered.context, &.{ .kind = .move, .x = 1, .y = title_y }));
+    try std.testing.expect(try registered.mouse(registered.context, &.{ .kind = .move, .x = 1, .y = title_y }, false));
     try paintSettingsPane(wb, pane, 80, 32);
     const hovered = grid.bg[padding_cell];
     try std.testing.expect(hovered != normal);
     try std.testing.expectEqual(hovered, grid.bg[title_cell]);
     try std.testing.expectEqual(normal, grid.bg[next_cell]);
     try std.testing.expectEqual(selected_before, pane.selected_row);
-    _ = try registered.mouse(registered.context, &.{ .kind = .down, .button = .left, .x = 1, .y = title_y });
+    _ = try registered.mouse(registered.context, &.{ .kind = .down, .button = .left, .x = 1, .y = title_y }, false);
     try paintSettingsPane(wb, pane, 80, 32);
     const focused = grid.bg[padding_cell];
     try std.testing.expect(focused != hovered);
-    _ = try registered.mouse(registered.context, &.{ .kind = .move, .x = 1, .y = title_y + setting.height });
+    _ = try registered.mouse(registered.context, &.{ .kind = .move, .x = 1, .y = title_y + setting.height }, false);
     try paintSettingsPane(wb, pane, 80, 32);
     try std.testing.expectEqual(focused, grid.bg[padding_cell]);
     try std.testing.expectEqual(hovered, grid.bg[next_cell]);
@@ -5807,7 +5807,7 @@ test "Workbench: Settings wraps linked descriptions, reveals the target and comm
         var col: usize = 1;
         for (line) |span| {
             if (std.mem.eql(u8, span.link orelse "", "#editor.detectIndentation")) {
-                try std.testing.expect(try registered.mouse(registered.context, &.{ .kind = .down, .x = col, .y = 2 + row.title.len + i }));
+                try std.testing.expect(try registered.mouse(registered.context, &.{ .kind = .down, .x = col, .y = 2 + row.title.len + i }, false));
                 break :outer;
             }
             col += @import("../vs/editor/common/markdown/markdownTerminalRenderer.zig").textWidth(span.text);
@@ -5817,7 +5817,7 @@ test "Workbench: Settings wraps linked descriptions, reveals the target and comm
     pane.setOptions("@id:editor.renderWhitespace", .user);
     try paintSettingsPane(wb, pane, 46, 36);
     const ctrl = pane.rows.items[0].control_line;
-    try std.testing.expect(try registered.mouse(registered.context, &.{ .kind = .down, .button = .left, .x = 5, .y = 2 + ctrl }));
+    try std.testing.expect(try registered.mouse(registered.context, &.{ .kind = .down, .button = .left, .x = 5, .y = 2 + ctrl }, false));
     // The terminal read loop refreshes the active tab after each input batch.
     try wb.activeTab().?.refresh();
     const select = pane.enum_controls.get(pane.selected_row) orelse return error.TestUnexpectedResult;
@@ -5861,7 +5861,7 @@ test "Workbench: Settings wraps linked descriptions, reveals the target and comm
 
     try paintSettingsPane(wb, pane, 46, 36);
     const press = ui.MouseEvent{ .kind = .down, .button = .left, .x = 5, .y = 2 + pane.rows.items[0].control_line };
-    try std.testing.expect(try registered.mouse(registered.context, &press));
+    try std.testing.expect(try registered.mouse(registered.context, &press, false));
     const reopened = pane.enum_controls.get(pane.selected_row).?;
     try std.testing.expect(reopened.isOpen());
     try paintSettingsPane(wb, pane, 46, 36);
@@ -5998,10 +5998,10 @@ test "Workbench: Settings Boolean checkbox toggles from description and keyboard
     try std.testing.expect(grid.cluster[grid.index(x + 1, y)] <= ' ');
     try std.testing.expectEqual(@as(u32, pane.rows.items[0].description[0][0].text[0]), grid.cluster[grid.index(x + 2, y)]);
     const registered = wb.activeTab().?.registered_pane.?;
-    try std.testing.expect(try registered.mouse(registered.context, &.{ .kind = .down, .button = .left, .x = x, .y = y }));
+    try std.testing.expect(try registered.mouse(registered.context, &.{ .kind = .down, .button = .left, .x = x, .y = y }, false));
     try std.testing.expect(wb.configuration_api.getBool("editor.insertSpaces", false));
     try paintSettingsPane(wb, pane, 80, 24);
-    try std.testing.expect(try registered.mouse(registered.context, &.{ .kind = .up, .button = .left, .x = x, .y = y }));
+    try std.testing.expect(try registered.mouse(registered.context, &.{ .kind = .up, .button = .left, .x = x, .y = y }, false));
     try std.testing.expect(!wb.configuration_api.getBool("editor.insertSpaces", true));
     try paintSettingsPane(wb, pane, 80, 24);
     try std.testing.expect(try pane.handleKey(&.{ .key = .enter }));
@@ -6152,10 +6152,10 @@ test "Workbench: Settings object edits a pattern inline at the clicked row" {
     const surface = workbench.ui_window;
     const hit_button = (try surface.elementFromPoint(add.x, add.y)).?;
     try std.testing.expectEqual(ui.dom.Tag.button, hit_button.tag());
-    try std.testing.expect(try registered.mouse(registered.context, &add));
+    try std.testing.expect(try registered.mouse(registered.context, &add, false));
     try paintSettingsPane(workbench, pane, 105, 30);
     add.kind = .up;
-    try std.testing.expect(try registered.mouse(registered.context, &add));
+    try std.testing.expect(try registered.mouse(registered.context, &add, false));
     try std.testing.expectEqual(.key, pane.list_widget.?.field);
     key = .{ .key = .{ .text = "**/dist" } };
     _ = try pane.handleKey(&key);
@@ -9369,6 +9369,20 @@ test "Workbench: image files open in an image preview tab without touching the f
     const bytes = try Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(4096));
     defer allocator.free(bytes);
     try std.testing.expectEqualSlices(u8, &test_png_1x1, bytes);
+
+    // The message button acts on the pane's input even when another group
+    // becomes active before the action finishes.
+    const source = workbench.activePane().?;
+    const registered = tab.registered_pane.?;
+    _ = try workbench.group_actions.newEmptyGroup(.RIGHT);
+    const other_path = try seedBinary(allocator, io, &tmp, "other.png", &test_png_1x1);
+    defer allocator.free(other_path);
+    try workbench.openPath(other_path);
+    const other = workbench.activePane().?;
+    try std.testing.expect(try registered.key(registered.context, &.{ .key = .enter }));
+    try std.testing.expect(!source.activeTab().?.isImage());
+    try std.testing.expectEqualStrings("logo.png", source.activeTab().?.input.getName());
+    try std.testing.expect(other.activeTab().?.isImage());
 }
 
 test "Workbench: a capable terminal uploads and paints the image" {
@@ -9427,12 +9441,14 @@ test "Workbench: a capable terminal uploads and paints the image" {
     picker.accept();
     try std.testing.expectEqual(@as(f64, 2), tagScale(@import("../vs/workbench/contrib/mediaPreview/browser/imagePreviewPane.zig").fromTab(tab).?.currentScale()));
 
-    // Zoomed clicks change the pane's scale too.
-    var click = ui.MouseEvent{ .kind = .down, .button = .left, .x = 2, .y = 2 };
-    try std.testing.expectEqual(
-        @import("../vs/workbench/contrib/mediaPreview/browser/imagePreviewPane.zig").Action.changed,
-        @import("../vs/workbench/contrib/mediaPreview/browser/imagePreviewPane.zig").fromTab(tab).?.handleMouse(&click, false),
-    );
+    // Activating the pane must not zoom it until the next click.
+    const click = ui.MouseEvent{ .kind = .down, .button = .left, .x = 2, .y = 2 };
+    const registered = tab.registered_pane.?;
+    const image = @import("../vs/workbench/contrib/mediaPreview/browser/imagePreviewPane.zig").fromTab(tab).?;
+    try std.testing.expect(try registered.mouse(registered.context, &click, true));
+    try std.testing.expectEqual(@as(f64, 2), tagScale(image.currentScale()));
+    try std.testing.expect(try registered.mouse(registered.context, &click, false));
+    try std.testing.expect(tagScale(image.currentScale()) > 2);
 }
 
 test "Workbench: image files reload on change and open in a text editor" {

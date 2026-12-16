@@ -1276,19 +1276,6 @@ const InputDelivery = struct {
                     try preview.handleKey(event, workbench.clipboard_api);
                     return;
                 }
-                if (current.isImage()) {
-                    switch (@import("../contrib/mediaPreview/browser/imagePreviewPane.zig").fromTab(current).?.handleKey(event)) {
-                        .changed => {
-                            self.needs_render.* = true;
-                        },
-                        .open_text => {
-                            try @import("../contrib/mediaPreview/browser/mediaPreviewActions.zig").reopenActiveImageAsText(workbench.editor_api);
-                            self.needs_render.* = true;
-                        },
-                        .none => {},
-                    }
-                    return;
-                }
                 if (current.isDiff() or current.isMultiDiff()) {
                     if (current.handleDiffKey(event)) self.needs_render.* = true;
                     return;
@@ -1367,23 +1354,9 @@ const InputDelivery = struct {
                 const current = target.tab;
                 const adjusted = &target.event;
                 if (current.registered_pane) |pane| {
+                    const focus_gained = event.kind == .down and workbench.focus != .editor;
                     if (event.kind == .down) workbench.focusEditor();
-                    if (try pane.mouse(pane.context, adjusted)) self.needs_render.* = true;
-                    return;
-                }
-                if (current.isImage()) {
-                    const focus_gained = workbench.focus != .editor;
-                    if (event.kind == .down) workbench.focusEditor();
-                    switch (@import("../contrib/mediaPreview/browser/imagePreviewPane.zig").fromTab(current).?.handleMouse(adjusted, focus_gained)) {
-                        .changed => {
-                            self.needs_render.* = true;
-                        },
-                        .open_text => {
-                            try @import("../contrib/mediaPreview/browser/mediaPreviewActions.zig").reopenActiveImageAsText(workbench.editor_api);
-                            self.needs_render.* = true;
-                        },
-                        .none => {},
-                    }
+                    if (try pane.mouse(pane.context, adjusted, focus_gained)) self.needs_render.* = true;
                     return;
                 }
                 if (event.kind == .down) {
