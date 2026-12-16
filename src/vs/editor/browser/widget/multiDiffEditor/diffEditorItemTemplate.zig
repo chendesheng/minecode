@@ -122,7 +122,10 @@ pub const DiffEditorItemTemplate = struct {
     secondary_path: *ui.Node = undefined,
     status: *ui.Node = undefined,
     actions: *ui.Node = undefined,
-    pending_action: ?ItemAction = null,
+    // Virtualized headers outlive their model. Detach the current item
+    // before this template returns to the pool.
+    bound_item: ?*model.DocumentDiffItemViewModel = null,
+    pending_mouse_action: ?ItemAction = null,
 
     pub const Binding = struct {
         item: *model.DocumentDiffItemViewModel,
@@ -436,7 +439,7 @@ pub const DiffEditorItemTemplate = struct {
             if (button.enabled) {
                 _ = button.node.focus();
                 button.binding.pending_toolbar_index = button.index;
-                button.binding.template.pending_action = .toolbar_action;
+                button.binding.template.pending_mouse_action = .toolbar_action;
             }
             event.preventDefault();
             event.stopPropagation();
@@ -451,7 +454,12 @@ pub const DiffEditorItemTemplate = struct {
             if (isActivationKey(event)) {
                 if (button.enabled) {
                     binding.pending_toolbar_index = button.index;
-                    binding.template.pending_action = .toolbar_action;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    binding.runToolbarAction(binding.keyboardToolbarAnchor()) catch |err| {
+                        std.log.warn("Multi Diff toolbar action failed: {s}", .{@errorName(err)});
+                    };
+                    return;
                 }
             } else switch (event.key) {
                 .left, .right, .home, .end => {
@@ -602,7 +610,8 @@ pub const DiffEditorItemTemplate = struct {
             }
             self.blurHeader();
             self.hide();
-            self.template.pending_action = null;
+            self.template.bound_item = null;
+            self.template.pending_mouse_action = null;
             self.template.allocator.destroy(self);
         }
         pub fn setScrollLeft(self: *Binding, left: usize) void {
@@ -676,7 +685,6 @@ pub const DiffEditorItemTemplate = struct {
         }
         pub const HeaderKeyResult = struct {
             handled: bool = false,
-            action: ?ItemAction = null,
             leave: ?ui.dom.FocusDirection = null,
         };
         pub fn dispatchHeaderKey(self: *Binding, event: *ui.KeyEvent) HeaderKeyResult {
@@ -691,9 +699,7 @@ pub const DiffEditorItemTemplate = struct {
                 if (!backward and focused == self.lastHeaderStop()) return .{ .leave = .forward };
             }
             template.root.ownerDocument().dispatchEvent(event);
-            const action = template.pending_action;
-            template.pending_action = null;
-            return .{ .handled = event.default_prevented or tab, .action = action };
+            return .{ .handled = event.default_prevented or tab };
         }
         pub fn keyboardToolbarAnchor(self: *Binding) context_menu.Anchor {
             const node = self.template.root.ownerDocument().focusedElement() orelse self.template.actions;
@@ -710,8 +716,8 @@ pub const DiffEditorItemTemplate = struct {
             local.y = bounds.y.snap() + row;
             if (try window.elementFromPoint(local.x, local.y)) |target| template.root.ownerDocument().dispatchMouse(target, &local);
             if (local.default_prevented) event.preventDefault();
-            const action = template.pending_action;
-            template.pending_action = null;
+            const action = template.pending_mouse_action;
+            template.pending_mouse_action = null;
             return action;
         }
         /// The binary placeholder is focusable, but only its Open Diff
@@ -902,7 +908,7 @@ pub const DiffEditorItemTemplate = struct {
         const self: *Self = @ptrCast(@alignCast(context.?));
         if (event.button == .left) {
             _ = self.collapse_button.focus();
-            self.pending_action = .collapse;
+            self.pending_mouse_action = .collapse;
             event.preventDefault();
             event.stopPropagation();
         }
@@ -911,7 +917,7 @@ pub const DiffEditorItemTemplate = struct {
         const self: *Self = @ptrCast(@alignCast(context.?));
         if (event.button == .left) {
             _ = self.actions.focus();
-            self.pending_action = .open_file;
+            self.pending_mouse_action = .open_file;
             event.preventDefault();
             event.stopPropagation();
         }
@@ -920,7 +926,7 @@ pub const DiffEditorItemTemplate = struct {
         const self: *Self = @ptrCast(@alignCast(context.?));
         if (event.button == .left and self.config.variant.headerClickToCollapse) {
             _ = self.root.focus();
-            self.pending_action = .collapse;
+            self.pending_mouse_action = .collapse;
             event.preventDefault();
         }
     }
@@ -936,16 +942,25 @@ pub const DiffEditorItemTemplate = struct {
     fn collapseKey(context: ?*anyopaque, event: *ui.KeyEvent) void {
         if (!isActivationKey(event)) return;
         const self: *Self = @ptrCast(@alignCast(context.?));
-        self.pending_action = .collapse;
+        const item = self.bound_item orelse return;
         event.preventDefault();
         event.stopPropagation();
+        item.setActive() catch return;
+        item.setCollapsed(!item.collapsed()) catch |err| {
+            std.log.warn("Multi Diff collapse failed: {s}", .{@errorName(err)});
+        };
     }
     fn openFileKey(context: ?*anyopaque, event: *ui.KeyEvent) void {
         if (!isActivationKey(event)) return;
         const self: *Self = @ptrCast(@alignCast(context.?));
-        self.pending_action = .open_file;
+        const item = self.bound_item orelse return;
         event.preventDefault();
         event.stopPropagation();
+        const open = self.host.open_file orelse return;
+        const file = item.documentDiffItem;
+        open(self.host.context, (file.modified orelse file.original.?).uri) catch |err| {
+            std.log.warn("Multi Diff open failed: {s}", .{@errorName(err)});
+        };
     }
     fn headerKey(context: ?*anyopaque, event: *ui.KeyEvent) void {
         const self: *Self = @ptrCast(@alignCast(context.?));
@@ -1008,6 +1023,7 @@ pub const DiffEditorItemTemplate = struct {
             binding.flushHeight();
         }
         binding.options_listener = try @import("../../../../base/common/observableInternal/utils/runOnChange.zig").runOnChange(void, void, self.allocator, item.on_did_change_options.observable(), binding, Binding.onOptionsChangedSignal);
+        self.bound_item = item;
         try self.updateHeader(item);
         try binding.mountToolbar();
         try binding.updateToolbarVisibility();

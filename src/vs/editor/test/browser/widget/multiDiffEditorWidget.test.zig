@@ -522,13 +522,15 @@ pub fn Tests(comptime View: type) type {
             try testing.expect(vm_item.isFocused());
             try testing.expectEqual(button, binding.template.root.ownerDocument().focusedElement().?);
             var key: ui.KeyEvent = .{ .key = .enter };
-            try testing.expect(try f.widget.dispatchKey(&key));
+            f.window.document().dispatchEvent(&key);
+            try testing.expect(key.default_prevented);
             try testing.expect(!vm_item.collapsed());
             key = .{ .key = .tab };
             try testing.expect(try f.widget.dispatchKey(&key));
             try testing.expectEqual(binding.template.actions, binding.template.root.ownerDocument().focusedElement().?);
             key = .{ .key = .enter };
-            try testing.expect(try f.widget.dispatchKey(&key));
+            f.window.document().dispatchEvent(&key);
+            try testing.expect(key.default_prevented);
             try testing.expectEqual(@as(usize, 1), f.opened_file);
             key = .{ .key = .tab };
             try testing.expect(try f.widget.dispatchKey(&key));

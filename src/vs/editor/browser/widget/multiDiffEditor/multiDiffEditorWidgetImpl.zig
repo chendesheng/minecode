@@ -887,10 +887,6 @@ pub const MultiDiffEditorWidgetImpl = struct {
             if (binding.hasHeaderFocus()) {
                 const result = binding.dispatchHeaderKey(event);
                 if (result.leave) |direction| return self.moveHeaderTab(item, direction);
-                if (result.action) |action| {
-                    if (action == .toolbar_action) try binding.runToolbarAction(binding.keyboardToolbarAnchor()) else try self.runItemAction(item, action);
-                    return true;
-                }
                 return result.handled;
             }
             if (item.collapsed()) {
