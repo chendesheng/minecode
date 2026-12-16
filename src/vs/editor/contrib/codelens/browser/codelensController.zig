@@ -10,6 +10,8 @@ const model_mod = @import("./codelens.zig");
 const widget_mod = @import("./codelensWidget.zig");
 const CodeLensWidget = widget_mod.CodeLensWidget;
 const CodeLensCache = @import("./codeLensCache.zig").CodeLensCache;
+const cache_id = @import("./codeLensCache.zig").code_lens_cache_id;
+const CacheRef = @import("../../../../platform/instantiation/common/instantiationService.zig").DelayedService(cache_id);
 const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const View = @import("../../../browser/widget/codeEditor/terminalEditorView.zig").IEditorView;
 const ViewBinding = @import("../../../browser/widget/codeEditor/terminalEditorView.zig").ViewBinding;
@@ -126,12 +128,12 @@ pub const CodeLensContribution = struct {
 
     const IColorTheme = @import("../../../../platform/theme/common/themeService.zig").IColorTheme;
     const Accessor = @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
-    pub const Services = struct { features: features_mod.ILanguageFeaturesService, cache: *CodeLensCache, commands: languages.CommandHost };
+    pub const Services = struct { features: features_mod.ILanguageFeaturesService, cache: CacheRef, commands: languages.CommandHost };
 
     fn resolveServices(accessor: Accessor) !Services {
         return .{
             .features = (try accessor.get(features_mod.language_features_service_id)).*,
-            .cache = try accessor.get(@import("codeLensCache.zig").code_lens_cache_id),
+            .cache = try accessor.getDelayed(cache_id),
             .commands = (try accessor.get(languages.provider_command_host_id)).*,
         };
     }
@@ -207,7 +209,7 @@ pub const CodeLensContribution = struct {
     pub fn bindView(self: *CodeLensContribution, view: *View, services: Services, window: *dispatch.Queue) !void {
         if (self.view == view and self.fetch_task.queue == window and
             self.services.?.features.code_lens_provider == services.features.code_lens_provider and
-            self.services.?.cache == services.cache and std.meta.eql(self.services.?.commands, services.commands)) return;
+            std.meta.eql(self.services.?.cache, services.cache) and std.meta.eql(self.services.?.commands, services.commands)) return;
         self.unbindView();
         self.view = view;
         self.services = services;
@@ -321,7 +323,8 @@ pub const CodeLensContribution = struct {
         const has_provider = self.services.?.features.code_lens_provider.has(self.editor.model);
         self.editor.setHasCodeLensProvider(has_provider);
         if (!self.view.?.terminal_view_host.options.get(.codeLens) or self.editor.model.isTooLargeForTokenization()) return;
-        if (try self.services.?.cache.getWithIdentity(self.editor.model)) |cached| {
+        const cache = try self.services.?.cache.get();
+        if (try cache.getWithIdentity(self.editor.model)) |cached| {
             self.model = cached.model;
             errdefer cached.identity.release();
             try self.renderSymbols(cached.model);
@@ -354,7 +357,9 @@ pub const CodeLensContribution = struct {
         const identity = self.cached_identity orelse return false;
         self.cached_identity = null;
         defer identity.release();
-        if (self.view == null or !self.editor.hasModel() or !self.services.?.cache.deleteIfSame(self.editor.model, identity)) return false;
+        if (self.view == null or !self.editor.hasModel()) return false;
+        const cache = self.services.?.cache.get() catch return false;
+        if (!cache.deleteIfSame(self.editor.model, identity)) return false;
         self.onModelChange() catch {};
         return true;
     }
@@ -467,7 +472,7 @@ pub const CodeLensContribution = struct {
             return;
         };
         self.model = model;
-        self.services.?.cache.put(self.editor.model, model) catch {};
+        self.cacheModel(model);
         _ = self.provide_info.update(self.debounceRef(), @floatFromInt(@max(0, now(self.editor.clockIo()) - self.fetch_start))) catch 250;
         self.renderSymbols(model) catch {
             self.localDispose();
@@ -579,9 +584,14 @@ pub const CodeLensContribution = struct {
         self.allocator.destroy(slot);
         if (!self.resolving and self.pending_resolves.items.len == 0) self.didResolve();
     }
+    fn cacheModel(self: *CodeLensContribution, model: *model_mod.CodeLensModel) void {
+        const cache = self.services.?.cache.get() catch return;
+        cache.put(self.editor.model, model) catch {};
+    }
+
     fn didResolve(self: *CodeLensContribution) void {
         _ = self.resolve_info.update(self.debounceRef(), @floatFromInt(@max(0, now(self.editor.clockIo()) - self.resolve_start))) catch 250;
-        if (self.model) |model| self.services.?.cache.put(self.editor.model, model) catch {};
+        if (self.model) |model| self.cacheModel(model);
         self.clearOldModels();
         self.finishPendingPicker();
     }

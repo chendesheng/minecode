@@ -2502,7 +2502,7 @@ pub fn Tests(comptime View: type) type {
             win.document().setRoot(parent);
             const a = testing.allocator;
             const Features = @import("../../../common/services/languageFeaturesService.zig").LanguageFeaturesService;
-            const Cache = @import("../../../contrib/codelens/browser/codeLensCache.zig").CodeLensCache;
+            const lens_cache = @import("../../../contrib/codelens/browser/codeLensCache.zig");
             const Contribution = @import("../../../contrib/codelens/browser/codelensController.zig").CodeLensContribution;
 
             const Range = @import("../../../common/core/range.zig").Range;
@@ -2537,10 +2537,17 @@ pub fn Tests(comptime View: type) type {
             };
             var features = Features.init(a);
             defer features.deinit();
-            var cache: Cache = .{ .allocator = a };
-            defer cache.deinit();
             var queue: dispatch.Queue = .{ .io = testing.io };
             defer queue.deinitWindowEvents();
+            var registry = @import("../../../../platform/instantiation/common/extensions.zig").SingletonRegistry.init(a);
+            defer registry.deinit();
+            try lens_cache.registerSingleton(&registry);
+            var collection = @import("../../../../platform/instantiation/common/serviceCollection.zig").ServiceCollection.init(a);
+            defer collection.deinit();
+            try registry.apply(&collection);
+            var inst: @import("../../../../platform/instantiation/common/instantiationService.zig").InstantiationService = undefined;
+            try inst.initWithOptions(a, &collection, .{ .idle_queue = &queue });
+            defer inst.deinit();
             var provider: Provider = .{};
             const registration = try features.code_lens_provider.register(.{ .language = "*" }, .{ .context = &provider, .provide_code_lenses = Provider.provide, .resolve_code_lens = Provider.resolve });
             defer registration.dispose();
@@ -2559,16 +2566,18 @@ pub fn Tests(comptime View: type) type {
             const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, a, testing.io, "a.txt", "b.txt", original.items, modified.items, "Original", "Modified", 120, 10, .{ .use_inline_view_when_space_is_limited = false });
             defer widget.destroy();
             const commands = @import("../../../contrib/codelens/browser/codelensWidget.zig").CommandHost{ .context = &provider, .execute = Provider.execute };
-            const services = Contribution.Services{ .features = features.interface(), .cache = &cache, .commands = commands };
+            const services = Contribution.Services{ .features = features.interface(), .cache = try inst.getDelayed(lens_cache.code_lens_cache_id), .commands = commands };
             const left = widget.original_editor.getContribution(Contribution) orelse return error.MissingCodeLens;
             const right = widget.modified_editor.getContribution(Contribution) orelse return error.MissingCodeLens;
             try left.bindView(widget.original_view, services, &queue);
             try right.bindView(widget.modified_view, services, &queue);
             try testing.expect(!left.enabled and !right.enabled);
+            try testing.expect(collection.get(lens_cache.code_lens_cache_id).?.value == .descriptor);
             var options = widget.currentOptions();
             options.diff_code_lens = true;
             _ = try widget.updateOptions(options);
             try testing.expect(left.enabled and right.enabled);
+            try testing.expect(collection.get(lens_cache.code_lens_cache_id).?.value == .instance);
             for (0..12) |_| _ = queue.dispatch(std.math.maxInt(i64));
             try testing.expectEqual(2, provider.provided);
             try testing.expectEqual(2, provider.resolved);
