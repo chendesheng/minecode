@@ -9,10 +9,34 @@ sh <<SETUP
     git config user.name "E2E Fixture"
     git config user.email e2e@example.invalid
     git config core.autocrlf false
+    git config commit.gpgsign false
     git add -- alpha.txt beta.txt original.txt
     git commit -qm seed
 SETUP
 file alpha.txt "anchor\nalphaNew\nend\n"
+# With one file Git opens an ordinary comparison. The two sides must
+# share a row and the focused editor must receive the next motion.
+launch --git-pager diff --cols 160
+expect-all
+    expect screen(:2) "alpha.txt"
+    expect screen(on-row="alphaNew", ltrb=[,,80,]) "alphaOld"
+    expect screen(ltrb=[81,,,]) "alphaNew"
+    expect-not screen() "Multi Diff Editor"
+    expect-not screen() "diff --git"
+end
+click text="alphaNew"
+expect screen(text="alphaNew") has-cursor .block
+type "l"
+expect screen(text="lphaNew") has-cursor .block
+click text="alphaOld"
+expect screen(text="alphaOld") has-cursor .block
+type "l"
+expect screen(text="lphaOld") has-cursor .block
+expect-not screen() "Cannot edit in read-only editor"
+type Alt+Q
+expect app() stopped
+expect children() stopped
+
 file beta.txt "start\nbetaNew\nfinish\n"
 
 launch --git-pager diff --cols 160

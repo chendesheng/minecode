@@ -1255,8 +1255,8 @@ const InputDelivery = struct {
 
                 if (modal_host) |host| {
                     const editor_focused = workbench.focus == .editor;
-                    const normal_tab = if (workbench.activeTab()) |tab| !tab.isDiff() and !tab.isImage() and tab.registered_pane == null and tab.markdown_preview == null and tab.terminal_control == null else false;
-                    if (!workbench.is_pasting and editor_focused and normal_tab and
+                    const text_editor = if (workbench.activeTab()) |tab| tab.codeEditorControl() != null else false;
+                    if (!workbench.is_pasting and editor_focused and text_editor and
                         dispatchExtensionKey(workbench, host, event))
                     {
                         self.needs_render.* = true;
@@ -1465,7 +1465,7 @@ pub fn handleQuickInputOrInlineCompletionKey(workbench: *Workbench, inline_compl
 ///
 /// Returns true when the extension consumed the key.
 pub fn dispatchExtensionKey(workbench: *Workbench, host: anytype, event: *ui.KeyEvent) bool {
-    if (workbench.activeTab()) |tab| if (tab.multi_diff != null) {
+    if (workbench.activeTab()) |tab| if (tab.isDiff() or tab.isMultiDiff()) {
         const diff = tab.activeDiffWidget() orelse return false;
         const view = diff.focusedView();
         if (diff.accessible_viewer.visible() or !view.isFocused() or !view.hasEditorFocus()) return false;

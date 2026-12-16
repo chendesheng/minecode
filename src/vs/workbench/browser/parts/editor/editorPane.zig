@@ -561,7 +561,7 @@ pub const Tab = struct {
     }
 
     pub fn handleEditorKey(self: *Tab, event: *ui.KeyEvent, is_pasting: *bool, now_ms: i64, fallback: ?ui.KeyEvent) !bool {
-        if (self.multi_diff != null) {
+        if (self.isDiff() or self.isMultiDiff()) {
             const widget = self.activeDiffWidget() orelse return false;
             return editor_input_dispatch.handleViewKey(widget.focusedEditor(), widget.focusedView(), event, &widget.is_pasting, now_ms, fallback);
         }

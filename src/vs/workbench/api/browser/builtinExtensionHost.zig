@@ -5,7 +5,9 @@ fn editorFrom(context: *anyopaque) *Editor {
 }
 
 fn textControl(tab: *Tab) ?*Editor {
-    if (tab.isMultiDiff()) return (tab.activeDiffWidget() orelse return null).focusedEditor();
+    // MainThreadDocumentsAndEditors selects the editor with text focus.
+    // Either side of an ordinary diff or a Multi Diff can own the key.
+    if (tab.activeDiffWidget()) |diff| return diff.focusedEditor();
     return tab.codeEditorControl();
 }
 
