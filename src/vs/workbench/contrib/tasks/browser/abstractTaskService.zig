@@ -137,6 +137,7 @@ pub const AbstractTaskService = struct {
     recent_tasks: std.ArrayList(Value) = .empty,
     running_key: ?contextkey.IContextKey = null,
     tasks_available_key: ?contextkey.IContextKey = null,
+    commands_registered_key: ?contextkey.IContextKey = null,
     active_action: enum { terminate, show, restart } = .terminate,
     active_picks: []*ActiveTask = &.{},
     /// Set by the extension host while it is running. Cleared on host stop so
@@ -721,6 +722,7 @@ pub const AbstractTaskService = struct {
         self.active.deinit(self.allocator);
         if (self.running_key) |key| key.dispose();
         if (self.tasks_available_key) |key| key.dispose();
+        if (self.commands_registered_key) |key| key.dispose();
         self.on_did_state_change.deinit();
         self.on_did_change_task_config.deinit();
         self.on_did_change_task_providers.deinit();
@@ -731,8 +733,11 @@ pub const AbstractTaskService = struct {
     }
 
     pub fn bindContextKeys(self: *@This(), service: contextkey.IContextKeyService) !void {
+        try self.execution_context.bind(service);
         self.running_key = try service.createKey("taskRunning", .{ .boolean = false });
         self.tasks_available_key = try service.createKey("tasksAvailable", .{ .boolean = false });
+        self.commands_registered_key = try service.createKey("taskCommandsRegistered", .{ .boolean = false });
+        self.commands_registered_key.?.set(.{ .boolean = true });
     }
 
     fn setRunning(self: *@This(), running: bool) void {

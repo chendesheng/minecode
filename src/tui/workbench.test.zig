@@ -24381,7 +24381,7 @@ fn checkAutomaticTaskPermission(setting: ?[]const u8, expected_runs: usize, expe
     const window = try TestWindow.initWithOptions(a, io, &.{}, 100, 24, .{ .initial_workspace_folders = &.{root} }, null);
     defer window.deinit();
     const wb = window.workbench;
-    const service = wb.task_host.?.service.?;
+    const service = try wb.task_host.?.getService();
     const previous = service.on_did_state_change.listenerCount();
     try wb.setUserSettingsPaths(&.{settings});
     wb.ensureConfigurationReady();

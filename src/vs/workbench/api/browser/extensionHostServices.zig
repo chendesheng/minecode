@@ -23,7 +23,12 @@ pub const Services = struct {
     common: common.Services,
     window: *WindowQueue,
     output_service: *@import("../../contrib/output/browser/outputServices.zig").OutputService,
-    task_service: *@import("../../contrib/tasks/browser/abstractTaskService.zig").AbstractTaskService,
+    // Extension hooks attach on the window thread when the host is ready.
+    // Preparing the extension host does not instantiate the task service.
+    tasks: struct {
+        context: *anyopaque,
+        resolve: *const fn (*anyopaque) anyerror!*@import("../../contrib/tasks/browser/abstractTaskService.zig").AbstractTaskService,
+    },
     debug_service: *@import("../../contrib/debug/browser/debugService.zig").DebugService,
     testing_service: *@import("../../contrib/testing/common/testServiceImpl.zig").TestService,
     git_model: ?*@import("mainThreadGitExtensionService.zig").Model = null,

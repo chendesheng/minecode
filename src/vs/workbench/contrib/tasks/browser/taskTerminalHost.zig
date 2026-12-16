@@ -29,6 +29,9 @@ const key_codes = @import("../../../../base/common/keyCodes.zig");
 const keybinding_weight = @import("../../../../platform/keybinding/common/keybindingsRegistry.zig").KeybindingWeight;
 const configuration_mod = @import("../../../../platform/configuration/common/configuration.zig");
 const language_common = @import("../../../services/configuration/common/configuration.zig");
+const contracts = @import("../common/taskService.zig");
+const instantiation = @import("../../../../platform/instantiation/common/instantiation.zig");
+const descriptors = @import("../../../../platform/instantiation/common/descriptors.zig");
 const contextkey = @import("../../../../platform/contextkey/common/contextkey.zig");
 
 const task_recent_storage_key = "workbench.tasks.recent";
@@ -66,16 +69,43 @@ pub const Host = struct {
 
 pub const Controller = struct {
     host: Host,
+    instantiation_service: *@import("../../../../platform/instantiation/common/instantiationService.zig").InstantiationService,
     service: ?*task_service_mod.AbstractTaskService = null,
-    api: @import("../common/taskService.zig").ITaskService = undefined,
+    api: contracts.ITaskService = undefined,
     user_tasks_path: ?[]u8 = null,
     task_terminal_ids: std.StringHashMapUnmanaged(usize) = .empty,
 
     pub fn init(self: *Controller) !void {
         try task_service_mod.AbstractTaskService.registerCommands(self.host.commands, self, getService);
-        errdefer task_service_mod.AbstractTaskService.unregisterCommands(self.host.commands, self);
+        _ = self.host.commands.bindings.registerKeybindingRule(.{
+            .id = "workbench.action.tasks.build",
+            .weight = @backingInt(keybinding_weight.WorkbenchContrib),
+            .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.KeyB) },
+        }) catch {};
+    }
+
+    const controller_id = instantiation.ServiceIdentifier(Controller, "taskTerminalHost");
+
+    pub fn register(self: *Controller, services: *@import("../../../../platform/instantiation/common/serviceCollection.zig").ServiceCollection) !void {
+        _ = try services.set(controller_id, self);
+        _ = try services.setDescriptor(contracts.task_service_id, comptime .{
+            .create = create,
+            .dispose = release,
+            .supports_delayed_instantiation = true,
+            .dependencies = &.{ descriptors.dependency(controller_id), descriptors.dependency(contextkey.context_key_service_id) },
+        });
+    }
+
+    fn create(_: Allocator, accessor: instantiation.ServicesAccessor) !*contracts.ITaskService {
+        const self = try accessor.get(controller_id);
+        // A failed descriptor publication may retry after construction.
+        if (self.service != null) return &self.api;
+        const keys = try accessor.get(contextkey.context_key_service_id);
         self.user_tasks_path = userTasksPath(&self.host) catch null;
-        errdefer if (self.user_tasks_path) |path| self.host.allocator.free(path);
+        errdefer {
+            if (self.user_tasks_path) |path| self.host.allocator.free(path);
+            self.user_tasks_path = null;
+        }
         const service = try self.host.allocator.create(task_service_mod.AbstractTaskService);
         errdefer self.host.allocator.destroy(service);
         try service.initService(self.host.allocator, self.host.commands, self.host.quick_input, &.{}, .{
@@ -101,16 +131,20 @@ pub const Controller = struct {
             .is_quick_input_visible = taskQuickInputVisibleHost,
         });
         errdefer service.deinit();
+        try service.bindContextKeys(keys.*);
+        service.loadRecentTasks();
         self.service = service;
         self.api = service.interface();
-        _ = self.host.commands.bindings.registerKeybindingRule(.{
-            .id = "workbench.action.tasks.build",
-            .weight = @backingInt(keybinding_weight.WorkbenchContrib),
-            .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.KeyB) },
-        }) catch {};
+        return &self.api;
     }
 
+    // The window owns the terminal callbacks and must detach them before
+    // the terminal and command registries are destroyed.
+    fn release(_: Allocator, _: *contracts.ITaskService) void {}
+
     pub fn getService(self: *Controller) !*task_service_mod.AbstractTaskService {
+        const delayed = try self.instantiation_service.getDelayed(contracts.task_service_id);
+        _ = try delayed.get();
         return self.service orelse error.ServiceDisposed;
     }
 
@@ -130,15 +164,9 @@ pub const Controller = struct {
         self.task_terminal_ids.deinit(self.host.allocator);
     }
 
-    pub fn loadRecentTasks(self: *Controller) void {
-        if (self.service) |service| service.loadRecentTasks();
-    }
-
-    pub fn bindContextKeys(self: *Controller, keys: contextkey.IContextKeyService) void {
-        if (self.service) |service| {
-            service.execution_context.bind(keys) catch {};
-            service.bindContextKeys(keys) catch {};
-        }
+    pub fn resolve(context: *anyopaque) !*task_service_mod.AbstractTaskService {
+        const self: *Controller = @ptrCast(@alignCast(context));
+        return self.getService();
     }
 
     fn rememberTaskTerminal(self: *Controller, task: Value, terminal_id: usize) void {

@@ -173,7 +173,14 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
             const window = try TestWindow.initWithOptions(a, io, &.{}, 80, 24, .{}, null);
             defer window.deinit();
             const wb = window.workbench;
+            try std.testing.expect(wb.task_host.?.service == null);
+            try std.testing.expect(wb.commands.get("workbench.action.tasks.showLog") != null);
             try wb.commands.execute("workbench.action.tasks.showLog");
+            const service = wb.task_host.?.service.?;
+            try std.testing.expect(wb.core.context_keys.getContextKeyValue("taskCommandsRegistered").boolean);
+            try std.testing.expect(!wb.core.context_keys.getContextKeyValue("taskRunning").boolean);
+            try std.testing.expect(!wb.core.context_keys.getContextKeyValue("tasksAvailable").boolean);
+            try std.testing.expect(service == try wb.task_host.?.getService());
             try std.testing.expect(wb.output_service.active != null);
             try std.testing.expectEqualStrings("tasks", wb.output_service.active.?.descriptor.id);
             try std.testing.expect(wb.views_api.isViewVisible(@import("../../../../services/output/common/output.zig").OUTPUT_VIEW_ID));
@@ -280,7 +287,7 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
             const window = try TestWindow.initWithOptions(a, io, &.{}, 100, 30, .{ .initial_workspace_folders = &.{root} }, null);
             defer window.deinit();
             const wb = window.workbench;
-            const service = wb.task_host.?.service.?;
+            const service = try wb.task_host.?.getService();
             var task_arena = std.heap.ArenaAllocator.init(a);
             defer task_arena.deinit();
             const configured = try @import("../../common/taskConfiguration.zig").load(task_arena.allocator(), io, wb.workspace);

@@ -1544,9 +1544,6 @@ pub const TerminalWorkbench = struct {
     }
 
     fn bindContextConsumers(self: *TerminalWorkbench) !void {
-        if (self.task_host) |*tasks| {
-            if (self.context_keys) |keys| tasks.bindContextKeys(keys.interface());
-        }
         try self.history.registerListeners(.{
             .file_service = self.file_service_api,
             .cwd = self.environment_api.cwd,
@@ -1735,10 +1732,7 @@ pub const TerminalWorkbench = struct {
         _ = try self.services.set(@import("../services/history/browser/historyService.zig").history_service_id, &self.history);
         _ = try self.services.set(@import("../../platform/workspace/common/workspaceTrust.zig").workspace_trust_management_service_id, &self.trust_management_api);
         _ = try self.services.set(@import("../../platform/workspace/common/workspaceTrust.zig").workspace_trust_request_service_id, &self.trust_request_api);
-        if (self.task_host) |*tasks| {
-            tasks.loadRecentTasks();
-            _ = try self.services.set(@import("../contrib/tasks/common/taskService.zig").task_service_id, &tasks.api);
-        }
+        try self.task_host.?.register(&self.services);
         self.panel_part.attachWindow(&self.window_events, &self.ui_window.pointer);
         self.panel_part.attachStorage(self.storage_service.api);
         try self.panel_part.restoreCompositeBarOrder();
@@ -2158,7 +2152,7 @@ pub const TerminalWorkbench = struct {
             .progress_service = &self.progress_service,
             .logger_service = &self.extension_logger_service,
             .output_service = &self.output_service,
-            .task_service = self.task_host.?.service.?,
+            .tasks = .{ .context = &self.task_host.?, .resolve = task_terminal_host.Controller.resolve },
             .testing_service = &self.testing_service,
             .debug_service = &self.debug_service,
             .scm_service = self.scm.service_api.?.*,
@@ -3195,7 +3189,7 @@ pub const TerminalWorkbench = struct {
                 return window.quick_access.isOpen();
             }
         };
-        self.task_host = .{ .host = .{
+        self.task_host = .{ .instantiation_service = self.instantiation, .host = .{
             .context = self,
             .allocator = self.allocator,
             .io = self.io,
