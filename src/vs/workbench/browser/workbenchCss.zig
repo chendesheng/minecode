@@ -77,3 +77,69 @@ test "workbench css: editor and split layout rules register together" {
     const instance = doc.classStyle(@backingInt(editor_group.Class.editor_instance)).?;
     try std.testing.expectEqual(ui.Dimension{ .percent = 100 }, instance.height.?);
 }
+
+// The desktop shares a document between core editor parts and lazily
+// mounted views. A later sheet can silently overwrite an earlier range.
+// Keep this list in the order of the class table in docs/css.md.
+test "workbench css: shared class ranges are disjoint" {
+    const contrib = @import("../../editor/contrib/editorContribCss.zig");
+    const modules = .{
+        editor_css.block_decorations,
+        editor_css.view_lines,
+        editor_css.overlay_widgets,
+        @import("../../base/browser/ui/sash/sash_css.zig"),
+        editor_css.folding,
+        gridview,
+        splitview,
+        editor_group,
+        editor_css.code_editor,
+        @import("../contrib/search/browser/media/searchview_css.zig"),
+        @import("../contrib/searchEditor/browser/media/searchEditor_css.zig"),
+        @import("../contrib/scm/browser/media/scm_css.zig"),
+        workbench,
+        part,
+        editor_css.diff_editor,
+        contrib.codelens,
+        contrib.zone_widget,
+        contrib.peek_view,
+        editor_css.multi_diff_editor,
+        editor_css.hover_widget,
+        contrib.hover,
+        contrib.light_bulb,
+        contrib.message,
+        contrib.goto_error,
+        contrib.parameter_hints,
+        contrib.rename,
+        @import("../contrib/files/browser/media/explorerviewlet_css.zig"),
+        @import("../contrib/extensions/browser/media/extensionsViewlet_css.zig"),
+        @import("../../base/browser/ui/list/media/list_css.zig"),
+        @import("../../base/browser/ui/tree/media/tree_css.zig"),
+        @import("../../platform/quickinput/browser/media/quickInput_css.zig"),
+        @import("../contrib/preferences/browser/media/settingsEditor2_css.zig"),
+        modal_editor,
+        editor_css.accessible_diff_viewer,
+        contrib.suggest,
+        @import("../../editor/contrib/placeholderText/browser/placeholderText_css.zig"),
+        @import("../../editor/contrib/middleScroll/browser/middleScroll_css.zig"),
+        @import("../../editor/contrib/dnd/browser/dnd_css.zig"),
+        @import("../../editor/contrib/floatingMenu/browser/floatingMenu_css.zig"),
+        @import("../../editor/contrib/unicodeHighlighter/browser/bannerController_css.zig"),
+        @import("../../editor/contrib/colorPicker/browser/colorPicker_css.zig"),
+        pane_viewlet,
+        editor_drop_target,
+    };
+    var next: usize = 0;
+    inline for (modules) |module| {
+        const sheet = module.sheet;
+        const start = sheet.base.?;
+        if (start < next) {
+            std.debug.print("{s} starts at {x} before previous sheet ends at {x}\n", .{ @typeName(module), start, next });
+            return error.OverlappingClassRange;
+        }
+        try std.testing.expectEqual(sheet.styles.len, std.enums.values(module.Class).len);
+        for (std.enums.values(module.Class), 0..) |class, index| {
+            try std.testing.expectEqual(start + index, @backingInt(class));
+        }
+        next = start + sheet.styles.len;
+    }
+}

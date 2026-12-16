@@ -99,8 +99,8 @@ const panel = try doc.createElement(.div);
 try panel.setClasses(&.{ Class.panel, Class.selected });
 ```
 
-- `Document.class_styles` is a dense `ArrayListUnmanaged(Style)`; the class ID is
-  its index. Lookup is one bounds-checked array access.
+- `Document.class_styles` stores packed declarations and precomputed masks
+  in two dense arrays indexed by class ID.
 - `Document.registerSheet(Sheet)` copies a batch into the array. Without a
   `base` it appends; with a `base` it grows with empty declarations and
   overwrites that range in place (theme re-registration). `Document.addStyle`
@@ -149,8 +149,10 @@ Rules:
 
 - Class enum variants use Zig `snake_case`; the literal CSS class name belongs in
   a comment. Enum values must be `base + index`, matching the `styles` array.
-- `base` blocks are assigned by hand and must not overlap. Current blocks are
-  registered in `src/vs/editor/browser/editorCss.zig`:
+- The editor, editor contributions, workbench and lazy views share a
+  document. Assign disjoint blocks by hand. Add each sheet to the range
+  test in `src/vs/workbench/browser/workbenchCss.zig` in the order below.
+  The test checks every enum value and the full size of each sheet.
 
   | file | base | classes |
   | --- | --- | --- |
