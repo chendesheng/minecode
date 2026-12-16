@@ -305,8 +305,6 @@ const Fixture = struct {
     ls_config: markdown_service_config.LsConfiguration = .{},
     workspace_folder_calls: usize = 0,
     workspace_folders_calls: usize = 0,
-    status_shown: usize = 0,
-    status_hidden: usize = 0,
 
     fn init(allocator: Allocator) !*Fixture {
         const self = try allocator.create(Fixture);
@@ -319,8 +317,6 @@ const Fixture = struct {
         self.ls_config = .{};
         self.workspace_folder_calls = 0;
         self.workspace_folders_calls = 0;
-        self.status_shown = 0;
-        self.status_hidden = 0;
         self.features = language_features_service.init(allocator);
         errdefer self.features.deinit();
         self.clipboard = ClipboardService.init(allocator);
@@ -362,9 +358,6 @@ const Fixture = struct {
             .language_features = api,
             .bulk_edit = self.bulk.interface(),
             .quick_input = self.quickInputInterface(),
-            .status_context = self,
-            .show_status = hostShowStatus,
-            .hide_status = hostHideStatus,
         });
         return self;
     }
@@ -468,17 +461,6 @@ const Fixture = struct {
         return 0;
     }
 };
-
-fn hostShowStatus(context: *anyopaque, label: []const u8) void {
-    _ = label;
-    const self: *Fixture = @ptrCast(@alignCast(context));
-    self.status_shown += 1;
-}
-
-fn hostHideStatus(context: *anyopaque) void {
-    const self: *Fixture = @ptrCast(@alignCast(context));
-    self.status_hidden += 1;
-}
 
 fn quickInputShow(context: *anyopaque, picker: *@import("../../../platform/quickinput/browser/quickInput.zig").QuickPick) !void {
     _ = context;
@@ -826,8 +808,8 @@ test "paste/drop host: picker selects a non-default paste edit and cancel keeps 
     try editor.setPosition(Position.init(1, 1));
     try testing.expect(try fixture.host.paste(editor, "https://www.microsoft.com/"));
     try expectValue(editor, "[text](https://www.microsoft.com/)");
-    // The post-edit status hint advertises the variant picker.
-    try testing.expect(fixture.status_shown > 0);
+    const controller = editor.getContribution(@import("../../../editor/contrib/dropOrPasteInto/browser/copyPasteController.zig").CopyPasteController).?;
+    try testing.expect(controller.session.?.post_manager.current != null);
 
     // Open the post-paste picker and pick the custom, non-default edit.
     fixture.host.changePasteType(editor);
@@ -847,7 +829,7 @@ test "paste/drop host: picker selects a non-default paste edit and cancel keeps 
     picker.setActiveIndex(custom_row.?);
     picker.accept();
     try expectValue(editor, "custom");
-    try testing.expect(fixture.status_hidden > 0);
+    try testing.expect(!picker.isVisible());
 
     // Cancelling the picker keeps the already-applied default edit.
     try expectValue(editor, "custom");
@@ -855,6 +837,57 @@ test "paste/drop host: picker selects a non-default paste edit and cancel keeps 
     try testing.expect(fixture.quick_input.pickerRef().isVisible());
     fixture.quick_input.hide();
     try expectValue(editor, "custom");
+}
+
+test "paste/drop host: editor button opens options below the tracked edit" {
+    const ui = @import("ui");
+    const View = @import("../../../editor/standalone/browser/terminalEditorView.zig").View;
+    const ViewBinding = @import("../../../editor/browser/widget/codeEditor/terminalEditorView.zig").ViewBinding;
+    const css = @import("../../../editor/contrib/dropOrPasteInto/browser/postEditWidget_css.zig");
+    const fixture = try Fixture.init(testing.allocator);
+    defer fixture.deinit();
+    var custom = CustomPasteProvider{};
+    const registration = try registerCustomPaste(fixture, &custom);
+    defer registration.dispose();
+    const editor = try createEditor(fixture, "/workspace/docs/picker-button.md", "");
+    defer destroyEditor(fixture, editor);
+    const view = try View.createHandle(testing.allocator, editor);
+    defer view.deinit();
+    try ViewBinding.setView(editor, view);
+    defer ViewBinding.setView(editor, null) catch unreachable;
+    try view.paint();
+    view.focusEditor();
+    try testing.expect(try fixture.host.paste(editor, "https://www.microsoft.com/"));
+    try view.paint();
+
+    const window = &View.nativeView(view).surface;
+    const grid = window.grid();
+    const x = editor.gutterWidth() + "[text](https://www.microsoft.com/)".len;
+    const y = 1;
+    const hit = try window.elementFromPoint(x, y) orelse return error.MissingPasteButton;
+    const button = ui.Window.activationControl(hit) orelse return error.MissingPasteButton;
+    try testing.expect(button.hasClass(css.Class.post_edit_widget));
+    try testing.expectEqualStrings("Show paste options...", button.getAttribute("aria-label").?);
+    try testing.expectEqual(ui.cell.packColor((css.Colors{}).background), grid.bg[grid.index(x, y)]);
+    var move = ui.MouseEvent{ .kind = .move, .x = x, .y = y };
+    _ = try window.dispatchMouseAt(&move);
+    try testing.expect(button.hasClass(css.Class.hover));
+    try view.paint();
+    try testing.expectEqual(ui.cell.packColor((css.Colors{}).hover), grid.bg[grid.index(x, y)]);
+    try testing.expectEqual(button, ui.Window.activationControl((try window.elementFromPoint(x, y)).?).?);
+    var down = ui.MouseEvent{ .kind = .down, .button = .left, .x = x, .y = y };
+    _ = try window.dispatchMouseAt(&down);
+    var up = ui.MouseEvent{ .kind = .up, .button = .left, .x = x, .y = y };
+    _ = try window.dispatchMouseAt(&up);
+    const picker = fixture.quick_input.pickerRef();
+    try testing.expect(picker.isVisible());
+    try testing.expectEqualStrings("Insert Markdown Link", picker.activeItem().?.label);
+    fixture.quick_input.hide();
+    try editor.setPosition(Position.init(1, 3));
+    try view.paint();
+    const controller = editor.getContribution(@import("../../../editor/contrib/dropOrPasteInto/browser/copyPasteController.zig").CopyPasteController).?;
+    try testing.expect(controller.session.?.post_manager.current == null);
+    if (try window.elementFromPoint(x, y)) |node| try testing.expect(ui.Window.activationControl(node) == null);
 }
 
 test "paste/drop host: moving the cursor dismisses the selector and pending picker" {

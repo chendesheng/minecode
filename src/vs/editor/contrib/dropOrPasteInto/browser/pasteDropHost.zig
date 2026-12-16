@@ -71,10 +71,6 @@ pub const Services = struct {
     bulk_edit: bulk_edit.IBulkEditService,
     configuration: ?IConfigurationService = null,
     notifications: ?notification.INotificationService = null,
-    /// The post-edit widget's "Show paste/drop options..." affordance.
-    status_context: *anyopaque = undefined,
-    show_status: ?*const fn (context: *anyopaque, label: []const u8) void = null,
-    hide_status: ?*const fn (context: *anyopaque) void = null,
     /// Window quick-pick service used for the post-paste/drop variant picker.
     /// When absent (bare test host) the picker completes as "no selection".
     quick_input: ?quick_input_mod.IQuickInputService = null,
@@ -479,8 +475,6 @@ pub const Binding = struct {
             .decoration_owner_id = 0,
             .notification = .{ .context = self, .err = notifyErrorCallback },
             .picker = .{ .context = self, .show = pickerShowCallback, .hide = pickerHideCallback },
-            .show_selector = showSelectorCallback,
-            .hide_selector = hideSelectorCallback,
         };
     }
 
@@ -616,17 +610,6 @@ pub const Binding = struct {
         if (self.picker_session) |session| session.hide();
     }
 
-    fn showSelectorCallback(context: *anyopaque, command_id: []const u8, label: []const u8) void {
-        _ = command_id;
-        const self: *Binding = @ptrCast(@alignCast(context));
-        if (self.host.services.show_status) |show| show(self.host.services.status_context, label);
-    }
-
-    fn hideSelectorCallback(context: *anyopaque) void {
-        const self: *Binding = @ptrCast(@alignCast(context));
-        if (self.host.services.hide_status) |hide| hide(self.host.services.status_context);
-    }
-
     fn undoCallback(_: *anyopaque, model: *TextModel) anyerror!void {
         try model.undo();
     }
@@ -754,9 +737,6 @@ pub const CommandController = struct {
         allocator: Allocator,
         io: Io,
         language: features.ILanguageFeaturesService,
-        context: *anyopaque,
-        show_status: *const fn (*anyopaque, []const u8) void,
-        hide_status: *const fn (*anyopaque) void,
     };
 
     /// Bind restored controls first. Keep the host private until every
@@ -771,9 +751,6 @@ pub const CommandController = struct {
             .configuration = (try accessor.get(configuration.configuration_service_id)).*,
             .quick_input = (try accessor.get(quick_input_mod.quick_input_service_id)).*,
             .notifications = (try accessor.get(notification.notification_service_id)).*,
-            .status_context = options.context,
-            .show_status = options.show_status,
-            .hide_status = options.hide_status,
         });
         errdefer {
             host.deinit();

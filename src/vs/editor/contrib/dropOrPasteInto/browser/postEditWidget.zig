@@ -1,10 +1,14 @@
 // Port of `src/vs/editor/contrib/dropOrPasteInto/browser/postEditWidget.ts`.
 //
-// Terminal adaptation: the browser content widget and action widget are
-// replaced by a narrow picker callback. The manager still owns the same edit
-// session, undo-before-reapply flow, active-edit selection and disposal on
-// cursor/model/content changes. A terminal host can render the picker as a
-// quick pick and the `Show ... options` affordance as a notification.
+// A one-cell insert button is attached below the tracked edit range.
+// The terminal uses Quick Input for the list of edits. The widget keeps
+// the edit session while its editor changes views and releases it on
+// cursor movement, model change or disposal.
+const ui = @import("ui");
+const css = @import("postEditWidget_css.zig");
+const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
+const views = @import("../../../browser/widget/codeEditor/terminalEditorView.zig");
+const browser = @import("../../../browser/editorBrowser.zig");
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
@@ -65,7 +69,7 @@ pub const ApplyEditFn = *const fn (
 ) anyerror!?IDisposable;
 
 pub const Host = struct {
-    editor: ?*@import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor = null,
+    editor: ?*Editor = null,
     context: *anyopaque,
     get_model: *const fn (context: *anyopaque) ?*TextModel,
     focus: *const fn (context: *anyopaque) void,
@@ -76,8 +80,6 @@ pub const Host = struct {
     decoration_owner_id: usize = 0,
     notification: Notification,
     picker: Picker,
-    show_selector: *const fn (context: *anyopaque, command_id: []const u8, label: []const u8) void,
-    hide_selector: *const fn (context: *anyopaque) void,
 };
 
 pub fn EditSet(comptime T: type) type {
@@ -141,12 +143,118 @@ pub fn PostEditWidgetManager(
             cursor_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
             picker_open: bool = false,
 
+            view: ?*views.IEditorView = null,
+            view_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
+
+            fn attach(self: *Widget, editor: *Editor) !void {
+                const binding = try views.ViewBinding.ensure(editor);
+                self.view_listener = try binding.changed.listenDisposable(self, onView);
+                self.cursor_listener = try editor.on_did_change_cursor_position.listenDisposable(self, cursorChanged);
+                try onView(binding.view, self);
+            }
+
+            fn onView(view: ?*views.IEditorView, self: *Widget) !void {
+                if (view == self.view) return;
+                if (self.view) |old| try old.removeContentWidget(getId(self));
+                self.view = null;
+                if (view) |next| try next.addContentWidget(self.interface());
+                self.view = view;
+            }
+
+            fn interface(self: *Widget) browser.IContentWidget {
+                return .{
+                    .context = self,
+                    .get_id = getId,
+                    .get_position = getPosition,
+                    .width = width,
+                    .height = height,
+                    .build = build,
+                    .update = update,
+                    .allow_editor_overflow = true,
+                    .suppress_mouse_down = true,
+                    .focus_node = focusNode,
+                    .is_focused = isFocused,
+                };
+            }
+
+            fn getId(context: *anyopaque) []const u8 {
+                const self: *Widget = @ptrCast(@alignCast(context));
+                return self.manager.id;
+            }
+
+            fn getPosition(context: *anyopaque) ?browser.IContentWidgetPosition {
+                const self: *Widget = @ptrCast(@alignCast(context));
+                return .{ .position = self.range.getEndPosition(), .preference = &.{.below} };
+            }
+
+            fn width(_: *anyopaque, _: usize) usize {
+                return 1;
+            }
+            fn height(_: *anyopaque) usize {
+                return 1;
+            }
+            fn focusNode(_: *anyopaque) ?*ui.Node {
+                return null;
+            }
+            fn isFocused(_: *anyopaque) bool {
+                return false;
+            }
+
+            fn build(context: *anyopaque, doc: *ui.Document) !*ui.Node {
+                const self: *Widget = @ptrCast(@alignCast(context));
+                const button = try doc.createElement(.button);
+                try button.addClass(css.Class.post_edit_widget);
+                try button.setAttribute("role", "button");
+                try button.setAttribute("aria-label", self.manager.show_command.label);
+                try button.setAttribute("title", self.manager.show_command.label);
+                _ = try button.appendChild(try doc.createText(self.glyph()));
+                try button.addEventListener(.{ .context = self, .mouse_down = onDown, .click = onClick, .mouse_enter = onEnter, .mouse_leave = onLeave });
+                return button;
+            }
+
+            fn glyph(self: *Widget) []const u8 {
+                const icon = @import("../../../../platform/theme/common/iconPresentation.zig").codicon(@import("../../../../base/common/codicons.zig").Codicon.insert, "+");
+                return if (self.view.?.themeColors()) |theme| theme.icon(icon) else icon.fallback;
+            }
+
+            fn update(context: *anyopaque, _: *ui.Document, button: *ui.Node) !bool {
+                const self: *Widget = @ptrCast(@alignCast(context));
+                const text = button.firstChild().?;
+                const value = self.glyph();
+                if (std.mem.eql(u8, text.textData(), value)) return false;
+                try text.setTextContent(value);
+                return true;
+            }
+
+            fn onDown(_: ?*anyopaque, event: *ui.MouseEvent) void {
+                event.preventDefault();
+                event.stopPropagation();
+            }
+            fn onClick(context: ?*anyopaque, event: *ui.MouseEvent) void {
+                const self: *Widget = @ptrCast(@alignCast(context orelse return));
+                event.preventDefault();
+                event.stopPropagation();
+                self.showSelector();
+            }
+            fn onEnter(context: ?*anyopaque, event: *ui.MouseEvent) void {
+                const self: *Widget = @ptrCast(@alignCast(context orelse return));
+                if (self.view) |view| view.invalidate();
+                if (event.current_target) |node| node.addClass(css.Class.hover) catch {};
+            }
+            fn onLeave(context: ?*anyopaque, event: *ui.MouseEvent) void {
+                const self: *Widget = @ptrCast(@alignCast(context orelse return));
+                if (self.view) |view| view.invalidate();
+                if (event.current_target) |node| node.removeClass(css.Class.hover);
+            }
+
             fn cursorChanged(_: @import("../../../common/cursorEvents.zig").ICursorPositionChangedEvent, self: *Widget) !void {
                 self.manager.clear();
             }
 
             fn deinit(self: *Widget) void {
                 if (self.cursor_listener) |listener| listener.dispose();
+                if (self.view_listener) |listener| listener.dispose();
+                if (self.view) |view| view.removeContentWidget(getId(self)) catch {};
                 if (self.picker_open) {
                     const picker = self.manager.host.picker;
                     if (picker.hide) |hide| hide(picker.context);
@@ -407,10 +515,10 @@ pub fn PostEditWidgetManager(
         model_watch: ?IDisposable = null,
         retired_requests: std.array_list.Managed(*Request),
 
-        pub fn init(allocator: Allocator, id: []const u8, host: Host, show_command: ShowCommand) Self {
+        pub fn init(allocator: Allocator, comptime id: []const u8, host: Host, show_command: ShowCommand) Self {
             return .{
                 .allocator = allocator,
-                .id = id,
+                .id = "editor.widget.postEditWidget." ++ id,
                 .host = host,
                 .show_command = show_command,
                 .retired_requests = std.array_list.Managed(*Request).init(allocator),
@@ -532,13 +640,12 @@ pub fn PostEditWidgetManager(
                 .session = session,
             };
             if (self.host.editor) |editor| {
-                widget.cursor_listener = editor.on_did_change_cursor_position.listenDisposable(widget, Widget.cursorChanged) catch {
+                widget.attach(editor) catch {
                     widget.deinit();
                     return;
                 };
             }
             self.current = widget;
-            self.host.show_selector(self.host.context, self.show_command.id, self.show_command.label);
         }
 
         pub fn tryShowSelector(self: *Self) void {
@@ -550,7 +657,6 @@ pub fn PostEditWidgetManager(
             if (self.current) |widget| {
                 self.current = null;
                 widget.deinit();
-                self.host.hide_selector(self.host.context);
             }
         }
 

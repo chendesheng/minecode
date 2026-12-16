@@ -13,8 +13,8 @@
 //  * `finishedPaste()` is synchronous: it returns `null` while a paste is
 //    pending and the applied result once the asynchronous provider chain has
 //    completed. Tests drive provider continuations explicitly.
-//  * The inline progress manager is browser UI only. The post-edit widget is
-//    represented by `postEditWidget.zig`'s picker/notification callbacks.
+//  * Inline progress remains unported. PostEditWidget mounts an insert
+//    button in the editor and opens the terminal quick pick.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 

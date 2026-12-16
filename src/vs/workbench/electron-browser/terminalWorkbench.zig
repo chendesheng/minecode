@@ -3368,9 +3368,6 @@ pub const TerminalWorkbench = struct {
             .allocator = self.allocator,
             .io = self.io,
             .language = providers.api,
-            .context = self,
-            .show_status = showPasteDropSelector,
-            .hide_status = hidePasteDropSelector,
         } });
         errdefer self.paste_drop_controller.deinit();
         try self.snippets.setSnippetSuggestSupport(features.interface());
@@ -5268,18 +5265,6 @@ fn executeEditorCommand(context: *anyopaque, command_id: []const u8) anyerror!vo
     if (try self.paste_drop_controller.tryExecuteEditorCommand(editor, command_id)) return;
     if (try editor.executeShortcutCommand(command_id)) return;
     try self.commands.execute(command_id);
-}
-
-fn showPasteDropSelector(context: *anyopaque, label: []const u8) void {
-    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    host.setStatusHint("{s}", .{label});
-}
-
-fn hidePasteDropSelector(context: *anyopaque) void {
-    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    // Empty status entries are skipped by the status bar, so this hides the
-    // "Show paste/drop options..." hint when the pending widget is cleared.
-    host.setStatusHint("", .{});
 }
 
 fn dispatchEditorKeybinding(context: *anyopaque, target: *anyopaque, event: @import("ui").KeyEvent) anyerror!bool {

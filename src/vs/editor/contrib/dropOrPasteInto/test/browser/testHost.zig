@@ -40,8 +40,6 @@ pub const TestHost = struct {
     picker_completion: ?post_edit.PickCompletion = null,
     picker_show_count: usize = 0,
     picker_hide_count: usize = 0,
-    selector_show_count: usize = 0,
-    selector_visible: bool = false,
     notification_count: usize = 0,
     last_error: ?[]u8 = null,
     clipboard_metadata: ?[]u8 = null,
@@ -203,19 +201,6 @@ pub const TestHost = struct {
         completion.complete(completion.context, index);
     }
 
-    pub fn showSelector(context: *anyopaque, command_id: []const u8, label: []const u8) void {
-        const self: *TestHost = @ptrCast(@alignCast(context));
-        _ = command_id;
-        _ = label;
-        self.selector_show_count += 1;
-        self.selector_visible = true;
-    }
-
-    pub fn hideSelector(context: *anyopaque) void {
-        const self: *TestHost = @ptrCast(@alignCast(context));
-        self.selector_visible = false;
-    }
-
     pub fn writeClipboardMetadata(context: *anyopaque, mime_type: []const u8, value: []const u8) anyerror!void {
         const self: *TestHost = @ptrCast(@alignCast(context));
         if (self.clipboard_metadata) |old| self.allocator.free(old);
@@ -265,8 +250,6 @@ pub const TestHost = struct {
             .decoration_owner_id = 0,
             .notification = .{ .context = self, .err = notifyError },
             .picker = .{ .context = self, .show = pickerShow, .hide = pickerHide },
-            .show_selector = showSelector,
-            .hide_selector = hideSelector,
         };
     }
 
