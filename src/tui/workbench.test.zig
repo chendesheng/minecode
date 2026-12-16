@@ -302,24 +302,33 @@ test "Workbench: empty editor renders the watermark and runs its shortcuts" {
     const label_x = commands_row.firstChild().?.next.?.boundingRect().floatX();
     try std.testing.expectEqual(label_x, terminal_row.firstChild().?.next.?.boundingRect().floatX());
     try std.testing.expectEqual(label_x, search_row.firstChild().?.next.?.boundingRect().floatX());
-    try std.testing.expect(terminal_workbench.handleWatermarkKey(workbench, &.{ .key = .tab }));
+    const doc = workbench.ui_window.document();
+    var tab_key = ui.KeyEvent{ .key = .tab };
+    doc.dispatchEvent(&tab_key);
     try std.testing.expectEqual(commands_row, watermark.root.ownerDocument().focusedElement().?);
-    try std.testing.expect(terminal_workbench.handleWatermarkKey(workbench, &.{ .key = .down }));
+    var down_key = ui.KeyEvent{ .key = .down };
+    doc.dispatchEvent(&down_key);
+    try std.testing.expect(down_key.default_prevented);
     try std.testing.expectEqual(terminal_row, watermark.root.ownerDocument().focusedElement().?);
-    try std.testing.expect(terminal_workbench.handleWatermarkKey(workbench, &.{ .key = .up }));
+    var up_key = ui.KeyEvent{ .key = .up };
+    doc.dispatchEvent(&up_key);
+    try std.testing.expect(up_key.default_prevented);
     try std.testing.expectEqual(commands_row, watermark.root.ownerDocument().focusedElement().?);
-    try std.testing.expect(terminal_workbench.handleWatermarkKey(workbench, &.{ .key = .enter }));
+    var enter_key = ui.KeyEvent{ .key = .enter };
+    doc.dispatchEvent(&enter_key);
+    try std.testing.expect(enter_key.default_prevented);
     try std.testing.expect(workbench.quick_access.isOpen());
     var escape = ui.KeyEvent{ .key = .escape };
     workbench.ui_window.document().dispatchEvent(&escape);
 
     const hit = search_row.firstChild().?.prev.?.boundingRect();
     var mouse = ui.MouseEvent{ .kind = .move, .x = hit.x.snap(), .y = hit.y.snap() };
-    try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &mouse));
-    try std.testing.expectEqual(ui.Pointer.pointer, workbench.ui_window.pointer);
+    _ = try workbench.ui_window.dispatchMouseAt(&mouse);
+    try std.testing.expectEqual(ui.Pointer.pointer, (try workbench.ui_window.pointerAt(mouse.x, mouse.y)).?);
     mouse.kind = .down;
     mouse.button = .left;
-    try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &mouse));
+    _ = try workbench.ui_window.dispatchMouseAt(&mouse);
+    try std.testing.expect(mouse.default_prevented);
     try std.testing.expectEqualStrings("search", workbench.activity_bar_part.active_id.?);
 
     try workbench.openPath(path);
@@ -371,7 +380,10 @@ test "Workbench: watermark tips respond to resized panes, settings, and keybindi
     defer allocator.free(inactive);
     try std.testing.expect(std.mem.indexOf(u8, inactive, "▗▄██▙▄▖") != null);
     try std.testing.expect(std.mem.indexOf(u8, inactive, "Show All Commands") == null);
-    try std.testing.expect(!terminal_workbench.handleWatermarkKey(workbench, &.{ .key = .tab }));
+    const doc = workbench.ui_window.document();
+    var tab_key = ui.KeyEvent{ .key = .tab };
+    doc.dispatchEvent(&tab_key);
+    try std.testing.expect(workbench.activePane().?.watermark.?.rowAt(doc.focusedElement()) == null);
 }
 
 test "Workbench: threaded tokenizer shuts down after tabs" {

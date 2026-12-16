@@ -317,13 +317,12 @@ pub fn handleTabMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
     };
     if (pane.isEmpty()) {
         self.clearTabHover();
-        if (handleWatermarkMouse(self, pane, event)) return true;
         if (event.kind == .down) {
             pane.focus();
             self.focusEditor();
-            if (pane.watermark) |*watermark| watermark.blur();
         }
-        return false;
+        const dom = pane.dom orelse return false;
+        return dispatchPartMouse(self, dom.group, event);
     }
     const pane_y = pane.rect.y.snap();
     const breadcrumb_y = pane_y + pane.titleHeight();
@@ -355,23 +354,6 @@ pub fn handleTabMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
     var mouse = event.*;
     _ = self.ui_window.dispatchMouseAt(&mouse) catch return false;
     if (!mouse.default_prevented) self.ui_window.pointer = (self.ui_window.pointerAt(mouse.x, mouse.y) catch null) orelse .default;
-    return true;
-}
-
-fn handleWatermarkMouse(self: *Workbench, pane: *shell.GroupPane, event: *const ui.MouseEvent) bool {
-    switch (event.kind) {
-        .move => {},
-        .down, .up => if (event.button != .left) return false,
-        else => return false,
-    }
-    const watermark = if (pane.watermark) |*view| view else return false;
-    const surface = self.ui_window;
-    const target = (surface.elementFromPoint(event.x, event.y) catch null) orelse return false;
-    if (watermark.rowAt(target) == null) return false;
-    if (event.kind == .down) self.focusEditor();
-    self.ui_window.pointer = .pointer;
-    var mouse = event.*;
-    surface.document().dispatchMouse(target, &mouse);
     return true;
 }
 
@@ -624,14 +606,6 @@ pub fn editorMouseEvent(self: *Workbench, event: ui.MouseEvent) ?struct { tab: *
     adjusted.x -|= pane.rect.x.snap();
     adjusted.y -|= y + chrome;
     return .{ .tab = tab, .event = adjusted };
-}
-
-pub fn handleWatermarkKey(self: *Workbench, event: *const ui.KeyEvent) bool {
-    if (self.focus != .editor or self.quick_access.isOpen()) return false;
-    const pane = self.activePane() orelse return false;
-    if (!pane.isEmpty()) return false;
-    const watermark = if (pane.watermark) |*view| view else return false;
-    return watermark.handleKey(event);
 }
 
 /// Native terminal state for the POSIX job-control stop behind

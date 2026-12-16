@@ -213,23 +213,6 @@ pub const EditorGroupWatermark = struct {
         }
         return null;
     }
-
-    pub fn handleKey(self: *const EditorGroupWatermark, event: *const ui.KeyEvent) bool {
-        const shortcuts = self.shortcuts orelse return false;
-        if (self.root.declaredDisplay() == .none or shortcuts.declaredDisplay() == .none) return false;
-        const doc = self.root.ownerDocument();
-        if (self.rowAt(doc.focusedElement()) == null) {
-            if (event.mods.ctrl or event.mods.alt) return false;
-            return switch (event.key) {
-                .tab => doc.moveFocus(if (event.mods.shift) .backward else .forward),
-                .backtab => doc.moveFocus(.backward),
-                else => false,
-            };
-        }
-        var key = event.*;
-        doc.dispatchEvent(&key);
-        return key.default_prevented or (!key.mods.ctrl and !key.mods.alt and (key.key == .tab or key.key == .backtab));
-    }
 };
 
 fn Handlers(comptime execute: fn (*anyopaque, []const u8) void) type {
