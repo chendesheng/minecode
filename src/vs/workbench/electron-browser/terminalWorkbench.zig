@@ -2294,7 +2294,7 @@ pub const TerminalWorkbench = struct {
             .markdown = &self.markdown_previews.actionDescriptors(),
             .themes = &theme_actions,
         });
-        try workbench_desktop_main.registerDesktopActions(&self.commands, self.instantiation);
+        try workbench_desktop_main.registerDesktopActions(&self.commands, self.instantiation, &self.focus_hints.?);
         self.tunnel_view = .{
             .commands = &self.commands.platform,
             .message_context = self,
@@ -4839,11 +4839,6 @@ pub const TerminalWorkbench = struct {
 
     pub fn watermarkShortcuts(self: *TerminalWorkbench) editor_group_view.WatermarkShortcuts {
         return .{ .context = self, .render = renderWatermarkShortcuts };
-    }
-
-    pub fn handleFocusHintsShortcut(self: *TerminalWorkbench, event: *const ui.KeyEvent) !bool {
-        if (self.focus_hints) |*controller| return controller.handleFocusHintsShortcut(event);
-        return false;
     }
 
     pub fn startWordHints(self: *TerminalWorkbench) !void {

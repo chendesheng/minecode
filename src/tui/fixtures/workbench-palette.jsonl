@@ -724,6 +724,7 @@
 ["editor.action.wordHighlight.next","Go to Next Symbol Highlight","","",true,true,true,false,false]
 ["editor.action.wordHighlight.prev","Go to Previous Symbol Highlight","","",true,true,true,false,false]
 ["workbench.action.quit","Quit Minecode","","",true,false,false,true,true]
+["minecode.action.focusHints","Show Focus Hints","","",false,false,false,false,false]
 ["workbench.action.suspend","Suspend","","",true,false,false,true,true]
 ["remote.tunnel.forwardCommandPalette","Forward a Port","Ports","",true,false,false,true,true]
 ["remote.tunnel.closeCommandPalette","Stop Forwarding Port","Ports","",true,false,false,true,true]

@@ -1390,9 +1390,10 @@ Bracket matching and bracket text objects in both engines use the ported VS
 Code bracket-pair AST, so they honor the language's configured bracket pairs
 and skip brackets inside comments and strings; `< >` text objects require a
 language configuration that declares them.
-Press `F4` for TUI-specific focus hints across the whole workbench: every
-visible focusable/interactive control is labelled at once with a two-character
-label. Typing it focuses or activates the control. In a diff, use the label
+Press `F4` to show focus hints across the workbench. To remap this
+terminal-only shortcut, bind `minecode.action.focusHints` in `keybindings.json`.
+Each visible interactive control gets a two-character label.
+Typing it focuses or activates the control. In a diff, use the label
 on the gutter triangle to fold an expanded unchanged region. Escape, Tab
 or scrolling exits hint mode.
 See [helix.md](helix.md) for the supported surface and deliberate gaps.

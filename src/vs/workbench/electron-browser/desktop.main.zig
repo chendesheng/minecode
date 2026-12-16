@@ -1089,10 +1089,6 @@ const InputDelivery = struct {
                 if (try terminal_workbench.dispatchPriorityKeybinding(workbench, event)) return;
                 workbench.statusbar.main_part.clearHover();
                 if (workbench.dispatchFocusedDomKey(event)) return;
-                if (try workbench.handleFocusHintsShortcut(event)) {
-                    self.needs_render.* = true;
-                    return;
-                }
                 if (workbench.handleTabFocus(event)) return;
                 if (try workbench.terminal_controller.handleKey(event)) return;
                 if (workbench.panel_part.dispatchKey(event)) return;

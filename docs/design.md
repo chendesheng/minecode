@@ -500,7 +500,11 @@ focus-hint overlay over visible DOM focusable/interactive elements and the
 workbench's hit-tested tabs, tree rows and status entries. F4 recognizes
 pointer declarations from both class and inline styles, so a fold glyph in
 a diff has its own target. Descendants that only inherit the pointer do
-not get extra labels. The overlay is specific to the terminal workbench.
+not get extra labels. The desktop registers `minecode.action.focusHints`
+as an Action2 with a default F4 binding and no palette entry. The overlay
+consumes the wheel and restores focus on close. The hints controller then
+applies a committed word selection or activates the target. Simulated
+press and release follow the same window capture path as pointer input.
 
 Native and cross builds use the `third_party/oniguruma` git submodule by default,
 pinned to Oniguruma **6.9.10** at commit

@@ -5,6 +5,10 @@
 const std = @import("std");
 const ui = @import("ui");
 const hints = @import("focusHints.zig");
+const actions = @import("../../../../platform/actions/common/actions.zig");
+const keys = @import("../../../../base/common/keyCodes.zig");
+const bindings = @import("../../../../platform/keybinding/common/keybindingsRegistry.zig");
+const ServicesAccessor = @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
 const Range = @import("../../../../editor/common/core/range.zig").Range;
 const IEditorView = @import("../../../../editor/browser/widget/codeEditor/terminalEditorView.zig").IEditorView;
 
@@ -66,10 +70,24 @@ pub const Controller = struct {
         try self.host.click(self.host.context, x, y);
     }
 
-    pub fn handleFocusHintsShortcut(self: *Controller, event: *const ui.KeyEvent) !bool {
-        if (event.key != .f4 or event.mods.ctrl or event.mods.alt or event.mods.shift) return false;
+    // Minecode-only shortcut. Keep the command out of the palette.
+    pub fn focusHintsAction(self: *Controller) actions.Action2 {
+        const id = "minecode.action.focusHints";
+        return .{
+            .command = .{ .id = id, .title = "Show Focus Hints" },
+            .keybindings = &.{.{
+                .id = id,
+                .weight = @backingInt(bindings.KeybindingWeight.WorkbenchContrib),
+                .bindings = .{ .primary = @backingInt(keys.KeyCode.F4) },
+            }},
+            .context = self,
+            .run_fn = showFocusHints,
+        };
+    }
+
+    fn showFocusHints(context: *anyopaque, _: ServicesAccessor) !void {
+        const self: *Controller = @ptrCast(@alignCast(context));
         try self.startFocusHints();
-        return true;
     }
 
     fn beginOverlay(self: *Controller) !*hints.Overlay {

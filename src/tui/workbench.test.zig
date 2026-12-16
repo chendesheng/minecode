@@ -24694,6 +24694,34 @@ test "Workbench: gw word hints select an editor word" {
     try std.testing.expectEqual(@as(usize, 5), selection.endColumn);
 }
 
+test "Workbench: focus hints respect shortcut removal and reassignment" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, io, &tmp, "keybindings.json",
+        \\[
+        \\  { "key": "f4", "command": "-minecode.action.focusHints" },
+        \\  { "key": "shift+f4", "command": "minecode.action.focusHints" }
+        \\]
+    );
+    defer allocator.free(path);
+    const window = try TestWindow.init(allocator, io, &.{}, 80, 20);
+    defer window.deinit();
+    const workbench = window.workbench;
+    try workbench.setKeybindingsPaths(&.{path});
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try renderFrame(workbench, &out.writer);
+    try std.testing.expect(!try terminal_workbench.handleGlobalKey(workbench, &.{ .key = .f4 }));
+    try std.testing.expect(!workbench.hintOverlayActive());
+    try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &.{ .key = .f4, .mods = .{ .shift = true } }));
+    try std.testing.expect(workbench.hintOverlayActive());
+    var dismiss = ui.KeyEvent{ .key = .f4 };
+    try std.testing.expect(workbench.dispatchFocusedDomKey(&dismiss));
+    try std.testing.expect(!workbench.hintOverlayActive());
+}
+
 test "Workbench: F4 labels all visible focusable targets at once" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
