@@ -175,23 +175,6 @@ pub const SidebarPart = struct {
         if (self.layout_service_api) |service| service.focusPart(.sidebar);
     }
 
-    /// The mounted body receives keydown first. A canceled event has no
-    /// Escape default. Unbound text stays in this focus scope.
-    pub fn dispatchKey(self: *SidebarPart, event: *const ui.KeyEvent) bool {
-        if (!self.focused or !self.visible) return false;
-        const layout_api = self.layout_service_api orelse return false;
-        if (event.key == .escape and layout_api.is_zen_mode_active(layout_api.context)) {
-            // Escape closes the active query before leaving Zen Mode.
-            const controller = self.list_search orelse return false;
-            if (!controller.listSearchActive() and !controller.treeFindInputActive()) return false;
-        }
-        const handled = self.pane.dispatchKey(event);
-        if (!handled and event.key == .escape) layout_api.focusPart(.editor);
-        // Sticky scroll can move focus without a list selection event.
-        if (self.list_search) |controller| controller.host.update_context_keys(controller.host.context);
-        return true;
-    }
-
     // Terminal aliases for opening the numbered activities. Capture before
     // an input in the active view can interpret the digit as text.
     fn onContentKey(ctx: ?*anyopaque, event: *ui.KeyEvent) void {
@@ -412,6 +395,7 @@ pub const SidebarPart = struct {
     fn focusActiveContainer(self: *SidebarPart, focused: bool) void {
         const id = self.pane.active_id orelse return;
         if (self.getViewPaneContainer(id)) |container| container.setFocused(focused);
+        if (focused) self.pane.focusBody();
     }
 
     pub fn setFocused(self: *SidebarPart, focused: bool) void {

@@ -246,7 +246,7 @@ pub const PaneCompositePart = struct {
     pub fn focusBody(self: *const PaneCompositePart) void {
         const parent = self.activeContainer() orelse return;
         if (parent.contains(parent.ownerDocument().focusedElement())) return;
-        const target = parent.firstChild() orelse return;
+        const target = parent.firstChild() orelse parent;
         _ = @import("../../../base/browser/ui/viewBody.zig").ViewBody.focusElement(target);
     }
 

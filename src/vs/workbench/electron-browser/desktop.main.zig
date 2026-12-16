@@ -1063,14 +1063,14 @@ const InputDelivery = struct {
                 workbench.statusbar.main_part.clearHover();
                 if (workbench.dispatchFocusedDomKey(event)) return;
                 if (workbench.handleTabFocus(event)) return;
+                // A focused DOM control has already received this event,
+                // including the window resolver and the browser defaults.
+                if (event.document != null) return;
                 if (try workbench.terminal_controller.handleKey(event)) return;
                 if (workbench.panel_part.dispatchKey(event)) return;
-                if (workbench.sidebar_part.dispatchKey(event)) return;
 
                 if (!workbench.is_pasting and workbench.focus == .editor and workbench.builtin_host.dispatchEditorKey(event)) return;
-                // A key that bubbled through the document has already run
-                // the window resolver, including in empty groups.
-                if (event.document == null and try terminal_workbench.handleGlobalKey(workbench, event)) return;
+                if (try terminal_workbench.handleGlobalKey(workbench, event)) return;
 
                 const current = workbench.activeTab() orelse return;
                 if (try current.dispatchPaneKey(event)) return;
