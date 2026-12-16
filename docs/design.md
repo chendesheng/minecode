@@ -1691,7 +1691,13 @@ remains separate from the service's optional delegate.
   hierarchy indentation and twisties, selection and Enter-to-reveal,
   Collapse All / Expand All, Follow Cursor, Filter on Type, Sort By
   Position/Name/Category title actions, and problem count/rollup badges from
-  the marker service. The pane follows the active editor service and
+  the marker service. The shared registrations provide a delayed
+  `IOutlineService` for creator registration and a separate
+  `OutlineModelService` for the document symbol cache and deadlines.
+  A breadcrumb row can mount before startup and resolves its registry
+  when creating the model. The desktop model factory takes the owner’s
+  window queue. Standalone fixtures supply their own clock.
+  The pane follows the active editor service and
   control changes. A text diff supplies its modified editor. Multi Diff
   and custom navigation adapters remain separate gaps. The pane detaches
   on hide and on pane or control disposal. DocumentSymbolsOutline uses

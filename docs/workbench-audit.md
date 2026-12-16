@@ -232,7 +232,8 @@ declarations, `registerSingleton`, `getSingletonServiceDescriptors` and typed
 `createInstance`. The singleton registry is owned by the composition root for
 each window instead of a module-level array, so two windows get independent
 service instances while a window's action and contribution share one. Eager
-dependencies are constructed before the consumer. `OutlineModelService`,
+dependencies are constructed before the consumer. `IOutlineService`,
+`OutlineModelService`,
 `CodeLensCache`, `LanguageFeatureDebounceService`,
 `TextResourceConfigurationService` and `GitService` register as delayed
 singletons. Declared delayed dependencies and `getDelayed` queue one idle

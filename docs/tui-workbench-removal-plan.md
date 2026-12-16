@@ -394,7 +394,11 @@ starts its worker on the first matching request and removes its activation
 listeners after startup. The Markdown extension owns its registrations,
 file references command and workspace and settings listeners.
 ExplorerViewPaneContainer owns the model and movable pane descriptors,
-OutlineView creates the lazy outline, and the sidebar and panel register
+OutlineView resolves the shared Outline registry on first use. Empty
+breadcrumb controls defer the same lookup until a model is needed.
+DocumentSymbolsOutlineCreator resolves the registry, configuration and
+symbol model service at Eventually. The model service binds its timers
+during construction. The sidebar and panel register
 their bodies with PaneCompositePart. Switching composites detaches retained
 content. Reopening Refactor Preview reuses its original button listeners.
 SCMContribution mounts and unregisters Changes and Graph independently
@@ -1645,6 +1649,40 @@ early display, later chunks, a split UTF-8 sequence, EOF and cancellation
 during a pending read. Both merge choices saved the expected result and
 left the input files unchanged. The performance comparison above predates
 the handshake change.
+
+### Outline and language service checkpoint on 2026-12-17
+
+The same combined Debug command as the query layout checkpoint passed
+218/218 steps at `ee4bed34f` on macOS arm64 with Zig 0.17.1. Zig reported
+8,327 passes and 119 skips across overlapping suites, excluding cached
+results. The extension host ran 43 tests and skipped two. The default
+build passed 392/392 steps. All 178 scripts validated and a fresh install
+passed 86/86 offline cases. Independent PTYs checked byte-exact redirected
+and empty input, display before EOF, later chunks, split UTF-8, cancellation,
+normal EOF and both merge choices with unchanged source files.
+
+The same interleaved protocol used six Debug profiles and eight installed
+profiles per revision. The installed trees matched under `share` and `lib`.
+Each revision received 512 paced arrow keys in a 120×28 PTY.
+
+| Metric | `77bfe5bd2` | `ee4bed34f` |
+| --- | ---: | ---: |
+| Median through first frame | 111.25 ms | 91.56 ms |
+| Median first frame alone | 29.42 ms | 28.22 ms |
+| First frame allocation calls | 2,275 | 1,460 |
+| First frame bytes requested | 3,112,319 | 2,898,108 |
+| Live bytes after first frame | 15,221,337 | 15,458,195 |
+| Live bytes after disposal | 0 | 0 |
+| Median installed launch to first source | 438.78 ms | 411.28 ms |
+| Median arrow to cursor show | 15.84 ms | 16.22 ms |
+| p95 arrow to cursor show | 19.06 ms | 19.05 ms |
+| Maximum arrow to cursor show | 24.85 ms | 24.03 ms |
+
+Startup medians fell and the installed launch ranges overlapped. First-frame
+live memory increased by 236,858 bytes. Median arrow latency increased by
+0.38 ms with similar p95 latency. Early four-second CPU medians were 0.325
+and 0.270 seconds. Settled four-second intervals used 0–0.01 CPU seconds
+and emitted no bytes. Linux, Windows and online checks remain open.
 
 **Done** means all seven baseline production files are retired, the pager and
 Git patch parser remain separately testable, and the executable uses

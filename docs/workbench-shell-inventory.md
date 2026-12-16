@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `becd67b5f`.
+This snapshot covers the 2026-12-17 working tree based on `ee4bed34f`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -11,10 +11,10 @@ Paths are relative to `src/vs/workbench/`.
 | File | Lines | Responsibility | Remaining work |
 | --- | ---: | --- | --- |
 | `browser/workbench.zig` | 333 | Strict instantiation, registry startup, context-key handler, lifecycle listeners, part construction, notifications, layout and restore | Separate the cell geometry and editor listener dependencies still reached through Layout |
-| `electron-browser/desktop.main.zig` | 1060 | DesktopMain.open, launch setup, restore and reload, launch options, input delivery | Finish separating launch-only service setup from the renderer |
+| `electron-browser/desktop.main.zig` | 1058 | DesktopMain.open, launch setup, restore and reload, launch options, input delivery | Finish separating launch-only service setup from the renderer |
 | `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
 | `electron-browser/terminalHost.zig` | 243 | Readiness, decoding, resize, presentation and image reports | Keep terminal report normalization at the boundary |
-| `electron-browser/terminalWorkbench.zig` | 5818 | Concrete storage, service and context bindings, part wiring and feature adapters | Split configuration and context initialization, provider setup and remaining feature callbacks |
+| `electron-browser/terminalWorkbench.zig` | 5815 | Concrete storage, service and context bindings, part wiring and feature adapters | Split configuration and context initialization, provider setup and remaining feature callbacks |
 
 The production import graph has no `src/tui/` exceptions. The earlier
 `terminalServices.zig` adapter and `browser/workbenchHost.zig` have been
@@ -102,6 +102,7 @@ entry and the generic workbench test fixture.
 | Task lifetime | The delayed `ITaskService` descriptor owns construction. The terminal controller unregisters commands and releases the instance before the context service goes away. `TaskStatusBar` and `RunAutomaticTasks` consume the interface. The extension host still needs concrete attachment and cancellation hooks. | First command before Restored, shared status events, running and finished tasks, build progress, trust change, explicit opt-out, command replacement and shutdown |
 | Window-owned language registrations | `vs/editor/editor.all.zig` owns provider registrations, marker navigation and semantic tokens. CodeEditorService announces changes after updating its lists. PasteDropHost binds per control. The JSON and Markdown extensions own their clients and subscribe to file and settings changes. LanguageActivation follows rich language requests from shared models. The desktop still assembles editor services. | Late activation on file and diff, split paste, close, unshown models and last reference |
 | Semantic token themes | DocumentSemanticTokensFeature subscribes to IThemeService and releases previous results before a full request. EditorFeatures disconnects editor listeners and stops requests before theme teardown. | Editor theme switch, foreground change, release IDs, scroll and shutdown |
+| Outline service creation | `workbench.common.main` registers the delayed `IOutlineService`. The Eventually creator resolves it alongside configuration and OutlineModelService. The latter binds timers through the owner’s window queue, removing startup and post-frame attachment. | Pre-start descriptor, caller override, exact deadline, cancel on root disposal |
 | Outline inputs and lifetime | OutlineView owns the lazy pane. OutlinePane binds the active pane and control, including the modified side of a text diff. DocumentSymbolsOutline takes language and marker services from the selected editor and configuration from the accessor. | Shared symbol request, visibility settings, original-side focus, marker changes without replacement, control disposal |
 | Explorer, Outline and panel mounting | ExplorerViewPaneContainer, OutlineView and PaneCompositePart register, show and detach bodies. View owners release them on disposal. | Sidebar visibility, panel switching and Refactor Preview reopen tests |
 | Extension transport | HostManager signals its frame queue on complete payloads and EOF. Startup borrows the host during Ready, wakes on cancellation and detaches before teardown. The reader posts the RPC task after window attachment. | Legacy launcher, silent-peer timeout and cancellation, slow pinned Node startup and installed transport |
