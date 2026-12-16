@@ -133,7 +133,6 @@ const ServiceCollection = @import("../../platform/instantiation/common/serviceCo
 const InstantiationService = @import("../../platform/instantiation/common/instantiationService.zig").InstantiationService;
 const outline_pane_mod = @import("../contrib/outline/browser/outlinePane.zig");
 const OutlinePane = outline_pane_mod.OutlinePane;
-const outline_contrib = @import("../contrib/outline/browser/outline.zig");
 const quick_input_common = @import("../../platform/quickinput/common/quickInput.zig");
 const dialogs = @import("../../platform/dialogs/common/dialogs.zig");
 const markers_common = @import("../contrib/markers/common/markers.zig");
@@ -433,7 +432,6 @@ pub const TerminalWorkbench = struct {
     layout_api: layout_service_mod.IWorkbenchLayoutService,
     lifecycle_api: lifecycle_mod.ILifecycleService,
     /// Terminal Outline side panel (`outline` view container).
-    outline_view: ?*OutlinePane = null,
     breadcrumbs: breadcrumbs_control_mod.BreadcrumbsControlCollection,
     editor_resolver: editor_resolver_impl.EditorResolverService,
     editor_resolver_api: editor_resolver_common.IEditorResolverService,
@@ -696,7 +694,6 @@ pub const TerminalWorkbench = struct {
         self.marker_service = .init(allocator);
         errdefer self.marker_service.deinit();
         self.editor_features = null;
-        self.outline_view = null;
         self.workspace = if (options.initial_workspace_folders.len > 0)
             try WorkspaceContextService.initWithFolders(allocator, "workspace", options.initial_workspace_folders)
         else
@@ -769,7 +766,6 @@ pub const TerminalWorkbench = struct {
         }
         self.outline_pane = .{
             .allocator = self.allocator,
-            .view = &self.outline_view,
             .outlines = &self.outline_service,
             .editors = &self.editor_api,
             .lists = &self.lists,
@@ -779,8 +775,6 @@ pub const TerminalWorkbench = struct {
             .host = .{
                 .context = self,
                 .active_editor = outlineActiveEditor,
-                .active_resource = outlineActiveResource,
-                .current_position = outlineViewCurrentPosition,
                 .request_render = requestWorkbenchFrame,
                 .title_actions_changed = struct {
                     fn changed(context: *anyopaque) void {
@@ -788,8 +782,7 @@ pub const TerminalWorkbench = struct {
                         workbench.sidebar_part.updateTitleArea();
                     }
                 }.changed,
-                .focus_editor = outlineFocusEditor,
-                .is_symbol_visible = outlineSymbolVisible,
+                .focus_editor = focusActiveEditorFromView,
             },
         };
         self.explorer = .{ .view = &self.sidebar, .menus = &self.sidebar_menus, .cell_borders = &self.part.cell_borders, .sidebar = &self.sidebar_part, .descriptors = &self.view_descriptor_service };
@@ -940,7 +933,7 @@ pub const TerminalWorkbench = struct {
                 }
             }.run,
             .request_render = requestWorkbenchFrame,
-            .focus_editor = breadcrumbFocusEditor,
+            .focus_editor = focusActiveEditorFromView,
             .in_chord_mode = struct {
                 fn active(context: *anyopaque) bool {
                     const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
@@ -1603,7 +1596,7 @@ pub const TerminalWorkbench = struct {
             ViewRegistration.valueSlot(BulkEditPane, &self.bulk_edit_preview, .{ .container = BulkEditPane.ID }),
             ViewRegistration.pointerSlot(SearchView, &self.search_window.view, .{ .container = "search" }),
             ViewRegistration.pointerSlot(Sidebar, &self.sidebar, .{ .descriptor = "explorer" }),
-            ViewRegistration.pointerSlot(OutlinePane, &self.outline_view, .{ .descriptor = "outline" }),
+            ViewRegistration.pointerSlot(OutlinePane, &self.outline_pane.view, .{ .descriptor = "outline" }),
             ViewRegistration.pointerSlot(scm_view_mod.SCMViewPane, &self.scm.changes, .{ .descriptor = "changes" }),
             ViewRegistration.pointerSlot(scm_history_view_mod.SCMHistoryViewPane, &self.scm.history, .{ .descriptor = "graph" }),
             ViewRegistration.pointerSlot(extensions_views.ExtensionsListView, &self.extensions_controller.list, .{ .container = extensions_views.ExtensionsListView.ID }),
@@ -4448,7 +4441,7 @@ pub const TerminalWorkbench = struct {
         if (self.sidebar) |sidebar| sidebar.setThemeColors(palette);
         self.search_window.setThemeColors(palette);
         self.scm.setThemeColors(palette);
-        if (self.outline_view) |view| view.setThemeColors(palette);
+        if (self.outline_pane.view) |view| view.setThemeColors(palette);
         self.breadcrumbs.setThemeColors(palette);
         self.dialog_handler.setThemeColors(palette);
         self.accessible_view.setThemeColors(palette);
@@ -4925,7 +4918,7 @@ pub const TerminalWorkbench = struct {
     /// the split gutters from consuming a column/row; the fallback keeps them.
     pub fn setCellBorders(self: *TerminalWorkbench, enabled: bool) void {
         self.ui_window.setCellBorders(enabled);
-        if (self.outline_view) |view| view.setBorderRendering(enabled);
+        if (self.outline_pane.view) |view| view.setBorderRendering(enabled);
         if (self.part.cell_borders == enabled) return;
         self.part.setCellBorders(enabled);
         if (self.geometry().sidebarShown() or self.geometry().panelShown() or self.part.maximized_group != null) self.layoutAll();
@@ -4984,18 +4977,6 @@ fn outlineActiveEditor(context: *anyopaque) ?OutlineEditor {
     };
 }
 
-fn outlineActiveResource(context: *anyopaque) ?[]const u8 {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    const tab = self.activeTab() orelse return null;
-    return tab.editor.path;
-}
-
-fn outlineViewCurrentPosition(context: *anyopaque) ?Position {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    const tab = self.activeTab() orelse return null;
-    return tab.editor.modelSelection().getStartPosition();
-}
-
 fn openTestingLocation(context: *anyopaque, item: std.json.Value) !void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     if (item != .object) return;
@@ -5020,21 +5001,9 @@ fn requestWorkbenchFrame(context: *anyopaque) void {
     self.requestFrame();
 }
 
-fn outlineFocusEditor(context: *anyopaque) void {
+fn focusActiveEditorFromView(context: *anyopaque) void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    self.focusEditor();
-    if (self.activeTab()) |tab| tab.focusEditor();
-}
-
-fn outlineSymbolVisible(context: *anyopaque, kind: u32) bool {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    return self.boolSetting(outline_contrib.showConfigForKind(kind), true);
-}
-
-fn breadcrumbFocusEditor(context: *anyopaque) void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    self.focusEditor();
-    if (self.activeTab()) |tab| tab.focusEditor();
+    self.focusActiveEditor();
 }
 
 fn navigationActiveEditor(context: *anyopaque) ?*Editor {

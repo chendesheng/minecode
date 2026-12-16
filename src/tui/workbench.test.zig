@@ -13973,7 +13973,7 @@ test "Workbench: outline side panel shows provider symbols" {
     workbench.explorer.container.?.setActive("outline");
     try workbench.commands.execute("outline.focus");
 
-    const view = workbench.outline_view.?;
+    const view = workbench.outline_pane.view.?;
     try std.testing.expectEqual(@as(usize, 2), view.rowCount());
     try std.testing.expectEqualStrings("A", view.rowLabel(0).?);
     try std.testing.expectEqualStrings("b", view.rowLabel(1).?);
@@ -14092,7 +14092,7 @@ test "Workbench: closing the active tab detaches the outline editor handler" {
     workbench.explorer.container.?.model.setCollapsed("outline", false);
     try workbench.commands.execute("outline.focus");
 
-    const view = workbench.outline_view.?;
+    const view = workbench.outline_pane.view.?;
     const old_editor = workbench.activeTab().?.editor;
     try std.testing.expect(view.editor == old_editor);
 

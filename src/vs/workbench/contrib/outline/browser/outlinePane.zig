@@ -57,12 +57,9 @@ const markerSeverity = @import("../../../../platform/markers/common/markers.zig"
 pub const Host = struct {
     context: *anyopaque,
     active_editor: *const fn (context: *anyopaque) ?OutlineEditor,
-    active_resource: *const fn (context: *anyopaque) ?[]const u8,
-    current_position: *const fn (context: *anyopaque) ?@import("../../../../editor/common/core/position.zig").Position,
     request_render: *const fn (context: *anyopaque) void,
     title_actions_changed: ?*const fn (context: *anyopaque) void = null,
     focus_editor: *const fn (context: *anyopaque) void,
-    is_symbol_visible: *const fn (context: *anyopaque, kind: u32) bool,
 };
 
 const SortContext = struct {
@@ -1264,11 +1261,8 @@ test "OutlinePane: detach on control disposal even without an active editor even
     const pane = try OutlinePane.init(allocator, .{
         .context = @ptrCast(&service),
         .active_editor = fakeNoEditor,
-        .active_resource = fakeNoResource,
-        .current_position = fakeNoPosition,
         .request_render = fakeRequestRender,
         .focus_editor = fakeFocusEditor,
-        .is_symbol_visible = fakeSymbolVisible,
     }, &service);
     defer pane.deinit();
 
@@ -1332,11 +1326,8 @@ test "OutlinePane: tree rows, collapsing, filtering and sorting" {
     const pane = try OutlinePane.init(allocator, .{
         .context = @ptrCast(&service),
         .active_editor = fakeNoEditor,
-        .active_resource = fakeNoResource,
-        .current_position = fakeNoPosition,
         .request_render = fakeRequestRender,
         .focus_editor = fakeFocusEditor,
-        .is_symbol_visible = fakeSymbolVisible,
     }, &service);
     defer pane.deinit();
 
@@ -1438,17 +1429,8 @@ test "OutlinePane: tree rows, collapsing, filtering and sorting" {
 fn fakeNoEditor(_: *anyopaque) ?OutlineEditor {
     return null;
 }
-fn fakeNoResource(_: *anyopaque) ?[]const u8 {
-    return null;
-}
-fn fakeNoPosition(_: *anyopaque) ?@import("../../../../editor/common/core/position.zig").Position {
-    return null;
-}
 fn fakeRequestRender(_: *anyopaque) void {}
 fn fakeFocusEditor(_: *anyopaque) void {}
-fn fakeSymbolVisible(_: *anyopaque, _: u32) bool {
-    return true;
-}
 fn fakeBreadcrumbs(_: *anyopaque) []const outline_mod.BreadcrumbsOutlineElement {
     return &.{};
 }
@@ -1459,7 +1441,7 @@ pub const OutlineView = struct {
     const Pane = @import("../../../browser/parts/views/viewPaneContainer.zig").Pane;
     const Menu = @import("../../../../platform/contextview/browser/contextMenuHandler.zig").Menu;
     allocator: Allocator,
-    view: *?*OutlinePane,
+    view: ?*OutlinePane = null,
     host: Host,
     outlines: *OutlineService,
     editors: *const editor_service.IEditorService,
@@ -1469,24 +1451,24 @@ pub const OutlineView = struct {
     menus: *@import("../../../browser/parts/sidebar/sidebarPart.zig").SidebarViewMenus,
 
     fn ensureView(self: *@This()) !*OutlinePane {
-        if (self.view.*) |view| return view;
+        if (self.view) |view| return view;
         const view = try OutlinePane.init(self.allocator, self.host, self.outlines);
         errdefer view.deinit();
         try view.registerList(self.lists);
         view.setThemeColors(self.palette.*);
         view.setBorderRendering(self.cell_borders.*);
-        self.view.* = view;
+        self.view = view;
         return view;
     }
 
     pub fn deinit(self: *@This()) void {
-        if (self.view.*) |view| view.deinit();
-        self.view.* = null;
+        if (self.view) |view| view.deinit();
+        self.view = null;
     }
 
     const Input = Pane.Input(OutlinePane, get);
     fn get(context: *anyopaque) ?*OutlinePane {
-        return fromContext(context).view.*;
+        return fromContext(context).view;
     }
 
     fn fromContext(context: *anyopaque) *@This() {
@@ -1509,7 +1491,7 @@ pub const OutlineView = struct {
             .set_focused = struct {
                 fn run(context: *anyopaque, focused: bool) void {
                     const host = fromContext(context);
-                    if (host.view.*) |mounted| mounted.setPaneFocused(focused);
+                    if (host.view) |mounted| mounted.setPaneFocused(focused);
                 }
             }.run,
             .handle_mouse = Input.mouse,
@@ -1522,24 +1504,24 @@ pub const OutlineView = struct {
             .append_secondary_actions = struct {
                 fn run(context: *anyopaque, menu: *Menu, service: *@import("../../../../platform/actions/common/menuService.zig").MenuService, keys: @import("../../../../platform/contextkey/common/contextkey.zig").IContext) !void {
                     const host = fromContext(context);
-                    if (host.view.*) |view| try @import("outlineActions.zig").appendSecondary(menu, service, keys, &view.view_state);
+                    if (host.view) |view| try @import("outlineActions.zig").appendSecondary(menu, service, keys, &view.view_state);
                 }
             }.run,
         };
     }
     fn outlinePaneMount(context: *anyopaque, parent: *ui.Node) !void {
         const self = fromContext(context);
-        if (self.view.*) |view| try view.body.mount(parent);
+        if (self.view) |view| try view.body.mount(parent);
     }
 
     fn outlinePaneRenderBody(context: *anyopaque, rect: ui.Rect, focused: bool) !void {
         const self = fromContext(context);
-        if (self.view.*) |view| try view.render(rect, focused);
+        if (self.view) |view| try view.render(rect, focused);
     }
 
     fn outlinePaneTitleActions(context: *anyopaque) []const views.TitleAction {
         const self = fromContext(context);
-        if (self.view.*) |view| return view.titleActions();
+        if (self.view) |view| return view.titleActions();
         return OutlinePane.empty_title_actions;
     }
 
@@ -1551,7 +1533,7 @@ pub const OutlineView = struct {
 
     fn outlinePaneBodyVisible(context: *anyopaque, visible: bool) void {
         const self = fromContext(context);
-        const view = if (visible) self.ensureView() catch return else self.view.* orelse return;
+        const view = if (visible) self.ensureView() catch return else self.view orelse return;
         view.setBodyVisible(visible, self.editors.*) catch {};
     }
 };

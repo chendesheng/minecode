@@ -7189,8 +7189,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(workbench.quick_access.isOpen());
             workbench.quick_access.inputService().hide();
             try std.testing.expect(runLspCommand(workbench.extensionHostServices(), "outline.focus"));
-            try std.testing.expect(workbench.outline_view != null);
-            try std.testing.expect(workbench.outline_view.?.focused);
+            try std.testing.expect(workbench.outline_pane.view != null);
+            try std.testing.expect(workbench.outline_pane.view.?.focused);
             workbench.focusEditor();
             try std.testing.expect(runLspCommand(workbench.extensionHostServices(), "editor.action.showHover"));
             const hover_controller = workbench.activeTab().?.editor.getInstantiatedContribution(@import("../../../editor/contrib/hover/browser/contentHoverController.zig").ContentHoverController).?;
