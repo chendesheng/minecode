@@ -2224,6 +2224,38 @@ test "Workbench: serialize and restore multiple groups" {
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "part_b.txt") != null);
 }
 
+test "Workbench: API commands open resource components and compare files" {
+    const io = std.testing.io;
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try tmp.dir.writeFile(io, .{ .sub_path = "first #1.txt", .data = "original" });
+    const left = try tmp.dir.realPathFileAlloc(io, "first #1.txt", a);
+    try tmp.dir.writeFile(io, .{ .sub_path = "second.txt", .data = "modified" });
+    const right = try tmp.dir.realPathFileAlloc(io, "second.txt", a);
+    const window = try TestWindow.init(allocator, io, &.{}, 100, 24);
+    defer window.deinit();
+    const wb = window.workbench;
+    const host = wb.commands.commandHost();
+    var args = std.json.Array.init(a);
+    try args.append(try std_uri.jsonComponents(a, .{ .scheme = "file", .path = .{ .raw = left } }));
+    try host.execute(host.context, .{ .id = "_workbench.open", .arguments = .{ .array = args } });
+    pumpOpenForTests(wb);
+    try std.testing.expectEqualStrings(left, wb.activeTab().?.editor.path);
+    try std.testing.expectError(error.InvalidArgument, host.execute(host.context, .{ .id = "_workbench.diff" }));
+    try std.testing.expectError(error.InvalidArgument, host.execute(host.context, .{ .id = "_workbench.diff", .arguments = .{ .array = args } }));
+    try args.append(try std_uri.jsonComponents(a, .{ .scheme = "file", .path = .{ .raw = right } }));
+    try args.append(.{ .string = "Comparison" });
+    try host.execute(host.context, .{ .id = "_workbench.diff", .arguments = .{ .array = args } });
+    try pumpDiffForTests(wb);
+    const diff = wb.activeTab().?.diff orelse return error.ExpectedDiff;
+    try expectLine(diff.widget.original_editor.model, 1, "original");
+    try expectLine(diff.widget.modified_editor.model, 1, "modified");
+}
+
 test "Workbench: serialize and restore multiple editor inputs including a real file diff" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

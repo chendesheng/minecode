@@ -1,8 +1,69 @@
-// Port of registerEditorMoveCopyCommand from
+// Port of resource opening and registerEditorMoveCopyCommand from
 // src/vs/workbench/browser/parts/editor/editorCommands.ts.
 // The terminal has no separate auxiliary-window groups; tab and group
 // movement use the mounted EditorGroupView and its model/transfer contracts.
+// The resource commands handle editor URIs supplied by SCM providers in the
+// active group. The terminal currently displays the diff title on the modified
+// side and does not implement API column/options tuples or external opening here.
 const std = @import("std");
+const commands = @import("../../../../platform/commands/common/commands.zig");
+const InstantiationService = @import("../../../../platform/instantiation/common/instantiationService.zig").InstantiationService;
+const ServicesAccessor = @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
+const editor_service = @import("../../../services/editor/common/editorService.zig");
+
+pub const API_OPEN_EDITOR_COMMAND_ID = "_workbench.open";
+pub const API_OPEN_DIFF_EDITOR_COMMAND_ID = "_workbench.diff";
+
+pub fn registerApiEditorCommands(registry: *commands.CommandRegistry, instantiation: *InstantiationService) !void {
+    inline for (.{ API_OPEN_EDITOR_COMMAND_ID, API_OPEN_DIFF_EDITOR_COMMAND_ID }, 0..) |id, index| {
+        try registry.register(.{
+            .id = id,
+            .context = instantiation,
+            .run = missingResource,
+            .run_with_argument = struct {
+                fn run(context: *anyopaque, argument: commands.CommandArgument) !void {
+                    const service: *InstantiationService = @ptrCast(@alignCast(context));
+                    const args = argument.as(std.json.Value) orelse return error.InvalidArgument;
+                    if (args.* != .array or args.array.items.len <= index) return error.InvalidArgument;
+                    try service.invokeFunction(openResource, .{ service.allocator, args.array.items, index == 1 });
+                }
+            }.run,
+        });
+    }
+}
+
+fn missingResource(_: *anyopaque) !void {
+    return error.InvalidArgument;
+}
+
+fn resourceUri(allocator: std.mem.Allocator, value: std.json.Value) !std.Uri {
+    const encoded = switch (value) {
+        .string => |text| text,
+        .object => try @import("../../../../base/common/stdUri.zig").encodedResourceFromJson(allocator, value),
+        else => return error.InvalidArgument,
+    };
+    return std.Uri.parse(encoded);
+}
+
+fn openResource(accessor: ServicesAccessor, allocator: std.mem.Allocator, args: []const std.json.Value, diff: bool) !void {
+    const editors = try accessor.get(editor_service.editor_service_id);
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const resource = try resourceUri(a, args[0]);
+    const label_arg = if (args.len > 2) args[2] else std.json.Value.null;
+    const label: ?[]const u8 = switch (label_arg) {
+        .string => |text| text,
+        .object => |obj| if (obj.get("label")) |value| if (value == .string) value.string else null else null,
+        else => null,
+    };
+    if (!diff) return editors.requestOpenResourceUri(resource, label orelse std.fs.path.basename(try resource.path.toRawMaybeAlloc(a)));
+    const modified = try resourceUri(a, args[1]);
+    return editors.openDiff(.{ .resource = resource }, if (label) |title|
+        .{ .labeled_resource = .{ .resource = modified, .label = title } }
+    else
+        .{ .resource = modified });
+}
 const Tab = @import("editorPane.zig").Tab;
 const GroupView = @import("editorGroupView.zig").EditorGroupView(*Tab);
 const GroupActions = @import("editorActions.zig").GroupActions;
