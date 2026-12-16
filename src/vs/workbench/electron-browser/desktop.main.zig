@@ -1306,7 +1306,7 @@ const InputDelivery = struct {
                 }
                 if (workbench.quick_access.isOpen()) {
                     const doc = workbench.ui_window.document();
-                    return doc.dispatchMouse(doc.root.?, event);
+                    return doc.dispatchMouse(doc.elementFromPoint(event.x, event.y) orelse doc.root.?, event);
                 }
                 if (try terminal_workbench.handleOverlayMouse(workbench, event)) return;
                 if (workbench.core.notification_controller) |controller| if (controller.handleMouse(event)) return;

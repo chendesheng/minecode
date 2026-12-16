@@ -1289,12 +1289,10 @@ pub const QuickPickWidget = struct {
                 self.ok_focused = false;
             }
             self.syncInput(picker);
+            // The input box already has mouse listeners. Let this same
+            // event reach its target instead of starting another dispatch.
             if (self.controller.container) |container| {
-                const doc = container.ownerDocument();
-                if (doc.elementFromPoint(event.x, event.y)) |target| {
-                    var mouse = event.*;
-                    doc.dispatchMouse(target, &mouse);
-                }
+                if (event.target) |target| return !container.contains(target);
             }
             return true;
         }

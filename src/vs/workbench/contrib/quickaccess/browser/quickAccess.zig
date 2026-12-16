@@ -334,9 +334,10 @@ pub const QuickAccessService = struct {
     fn onMouse(context: ?*anyopaque, event: *ui.MouseEvent) void {
         const self: *QuickAccessService = @ptrCast(@alignCast(context.?));
         if (event.default_prevented or !self.isOpen()) return;
-        event.stopImmediatePropagation();
-        event.preventDefault();
-        _ = self.handleMouse(event);
+        if (self.handleMouse(event)) {
+            event.stopImmediatePropagation();
+            event.preventDefault();
+        }
         if (self.ui_window) |window| window.pointer = self.pointerAt(event.x, event.y);
     }
 
@@ -573,8 +574,7 @@ pub const QuickAccessService = struct {
             if (!picker.ignore_focus_out and (event.kind == .down or event.kind == .click)) picker.hide();
             return true;
         }
-        _ = self.widget.handleMouse(picker, event);
-        return true;
+        return self.widget.handleMouse(picker, event);
     }
 
     fn fileSearchReady(context: *anyopaque) void {
