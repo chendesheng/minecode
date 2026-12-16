@@ -1583,7 +1583,9 @@ pub const ContextKeyService = struct {
     allocator: Allocator,
     values: std.StringHashMap(ContextKeyValue),
     custom_values: std.StringHashMapUnmanaged(std.heap.ArenaAllocator) = .empty,
-    keys: std.array_list.Managed(*KeyHandle),
+    // JavaScript retains the key string. Dynamic names (including view
+    // visibility keys) and their handles share the root service lifetime.
+    key_storage: std.heap.ArenaAllocator,
     listeners: std.ArrayList(StoredListener),
     onDidChangeContext: Emitter(ContextKeyChangeEvent),
     configuration_context: ?IContext = null,
@@ -1603,15 +1605,14 @@ pub const ContextKeyService = struct {
         return .{
             .allocator = allocator,
             .values = std.StringHashMap(ContextKeyValue).init(allocator),
-            .keys = std.array_list.Managed(*KeyHandle).init(allocator),
+            .key_storage = .init(allocator),
             .listeners = .empty,
             .onDidChangeContext = Emitter(ContextKeyChangeEvent).init(allocator),
         };
     }
 
     pub fn deinit(self: *ContextKeyService) void {
-        for (self.keys.items) |key| self.allocator.destroy(key);
-        self.keys.deinit();
+        self.key_storage.deinit();
         for (self.listeners.items) |entry| self.allocator.destroy(entry.stored);
         self.listeners.deinit(self.allocator);
         self.values.deinit();
@@ -1639,17 +1640,18 @@ pub const ContextKeyService = struct {
     }
 
     pub fn createKey(self: *ContextKeyService, key: []const u8, default_value: ?ContextKeyValue) !IContextKey {
-        if (!self.values.contains(key)) {
-            _ = try self.values.put(key, default_value orelse .{ .undefined_value = {} });
-        }
-        const handle = try self.allocator.create(KeyHandle);
-        errdefer self.allocator.destroy(handle);
+        const storage = self.key_storage.allocator();
+        const handle = try storage.create(KeyHandle);
+        const name = self.values.getKey(key) orelse blk: {
+            const owned = try storage.dupe(u8, key);
+            try self.values.putNoClobber(owned, default_value orelse .{ .undefined_value = {} });
+            break :blk owned;
+        };
         handle.* = .{
             .service = self,
-            .key = key,
+            .key = name,
             .default_value = default_value orelse .{ .undefined_value = {} },
         };
-        try self.keys.append(handle);
         return .{
             .context = handle,
             .get_fn = keyGet,

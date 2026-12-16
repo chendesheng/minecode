@@ -55,6 +55,22 @@ test "ConfigAwareContextValuesContainer: caches configuration and invalidates af
     try std.testing.expect(service.getValue("config.other").boolean);
 }
 
+test "ContextKeyService: generated names survive reuse of both callers' buffers" {
+    var service = contextkey.ContextKeyService.init(std.testing.allocator);
+    defer service.deinit();
+    var first = "view.test.visible".*;
+    var second = first;
+    const key = try service.interface().createKey(&first, .{ .boolean = false });
+    const other = try service.interface().createKey(&second, .{ .boolean = false });
+    @memset(&first, 'a');
+    @memset(&second, 'b');
+    key.set(.{ .boolean = true });
+    try std.testing.expect(other.get().boolean);
+    try std.testing.expect(service.getValue("view.test.visible").boolean);
+    other.reset();
+    try std.testing.expect(!key.get().boolean);
+}
+
 test "ContextKeyService: target ancestry, remount and disposal" {
     const allocator = std.testing.allocator;
     const getContext = @import("../../browser/contextKeyService.zig").getContext;
