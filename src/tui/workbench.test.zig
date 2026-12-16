@@ -16041,6 +16041,31 @@ test "Workbench: merge commands follow the active result pane and release it on 
     try std.testing.expect(!std.mem.eql(u8, "merge.goToNextUnhandledConflict", resolver.softDispatch(.{ .key = .f8 }).commandId orelse ""));
 }
 
+test "Markdown client follows workspace and configuration events without an editor" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(a, std.testing.io, &tmp, "notes.md", "# Notes");
+    defer a.free(path);
+    const root = std.fs.path.dirname(path).?;
+    const window = try TestWindow.init(a, std.testing.io, &.{}, 80, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+    const settings = try seedFile(a, std.testing.io, &tmp, "settings.json", "{}");
+    defer a.free(settings);
+    try wb.setUserSettingsPaths(&.{settings});
+    try wb.enableLanguageFeatures();
+    const markdown = wb.markdown_features.?;
+    try std.testing.expectEqual(0, markdown.workspace_folders.len);
+    try wb.workspace.addFolder(root);
+    try std.testing.expectEqual(1, markdown.workspace_folders.len);
+    try std.testing.expectEqualStrings(root, markdown.workspace_folders[0]);
+    try wb.setWorkspaceFolders(&.{});
+    try std.testing.expectEqual(0, markdown.workspace_folders.len);
+    try wb.setUserConfigurationValue("markdown.preferredMdPathExtensionStyle", .{ .string = "removeExtension" });
+    try std.testing.expectEqual(.remove_extension, markdown.preferred_md_path_extension_style);
+}
+
 test "In-process language clients track shared models without an editor" {
     const window = try TestWindow.init(std.testing.allocator, std.testing.io, &.{}, 80, 20);
     defer window.deinit();

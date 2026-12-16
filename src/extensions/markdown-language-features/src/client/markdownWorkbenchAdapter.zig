@@ -1,6 +1,8 @@
 // Workbench adapter bridging `MarkdownLanguageFeatures` and the built-in
 // `markdown-language-features` paste/drop/copy-files providers to workspace,
 // configuration, file, marker, and command services.
+// The embedded client subscribes to workspace and configuration events
+// directly in place of the client synchronization in client/client.ts.
 //
 // Portable adaptation of the VS Code API callbacks that
 // `extensions/markdown-language-features/src/languageFeatures/...` reads from
@@ -33,6 +35,8 @@ const languages = @import("../../../../vs/editor/common/languages.zig");
 const go_to_commands = @import("../../../../vs/editor/contrib/gotoSymbol/browser/goToCommands.zig");
 const time_compat = @import("../../../../vs/base/common/timeCompat.zig");
 
+const Subscription = @import("../../../../vs/base/common/event.zig").SignalSubscription;
+
 pub const MarkdownWorkbenchAdapter = struct {
     allocator: Allocator,
     io: Io,
@@ -42,11 +46,20 @@ pub const MarkdownWorkbenchAdapter = struct {
     marker_service: ?*MarkerService,
     features: *markdown_features_mod.MarkdownLanguageFeatures,
     commands: *platform_commands.CommandRegistry,
+    workspace_listener: ?Subscription = null,
+    configuration_listener: ?Subscription = null,
 
     /// Wires workspace, configuration, paste/drop, diagnostics, and code-action
     /// callbacks into `self.features`. The caller must keep `self` at a stable
     /// address while `self.features` is active.
-    pub fn attach(self: *MarkdownWorkbenchAdapter) void {
+    pub fn attach(self: *MarkdownWorkbenchAdapter) !void {
+        errdefer self.detach();
+        self.workspace_listener = try self.workspace.on_did_change_workspace_folders.listenSignal(self, onWorkspaceFoldersChanged);
+        if (self.configuration_api.on_did_change_configuration) |event|
+            self.configuration_listener = try event.listenDisposable(self, onConfigurationChanged);
+        self.syncWorkspaceFolders();
+        self.syncConfiguration();
+
         self.features.setPasteDropWorkspace(.{
             .context = self,
             .get_workspace_folder = pasteDropGetWorkspaceFolder,
@@ -75,7 +88,26 @@ pub const MarkdownWorkbenchAdapter = struct {
         self.features.setCodeActionDiagnostics(self, collectCodeActionDiagnostics);
     }
 
-    pub fn syncWorkspaceFolders(self: *MarkdownWorkbenchAdapter) void {
+    pub fn detach(self: *MarkdownWorkbenchAdapter) void {
+        if (self.configuration_listener) |listener| listener.dispose();
+        if (self.workspace_listener) |listener| listener.dispose();
+        self.configuration_listener = null;
+        self.workspace_listener = null;
+    }
+
+    fn onWorkspaceFoldersChanged(self: *MarkdownWorkbenchAdapter) !void {
+        self.syncWorkspaceFolders();
+    }
+
+    fn onConfigurationChanged(change: configuration.Change, self: *MarkdownWorkbenchAdapter) !void {
+        // Rebinding the complete settings model emits an empty key list.
+        if ((change.keys.len != 0 or change.overrides.len != 0) and
+            !configuration.affectsConfiguration(change, "markdown")) return;
+        self.syncConfiguration();
+        self.features.refreshDiagnostics();
+    }
+
+    fn syncWorkspaceFolders(self: *MarkdownWorkbenchAdapter) void {
         const folders = self.workspace.getWorkspace().folders.items;
         if (folders.len == 0) {
             self.features.setWorkspaceFolders(&.{});
@@ -90,7 +122,7 @@ pub const MarkdownWorkbenchAdapter = struct {
         self.features.setWorkspaceFolders(paths);
     }
 
-    pub fn syncConfiguration(self: *MarkdownWorkbenchAdapter) void {
+    fn syncConfiguration(self: *MarkdownWorkbenchAdapter) void {
         const style: markdown_client.PreferredMdPathExtensionStyle = blk: {
             const text = self.configuration_api.getString("markdown.preferredMdPathExtensionStyle") orelse break :blk .include_extension;
             if (std.mem.eql(u8, text, "removeExtension")) break :blk .remove_extension;

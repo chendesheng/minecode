@@ -2543,6 +2543,7 @@ pub const TerminalWorkbench = struct {
         if (self.text_model_resolver.undo_store) |store| store.configuration_service = null;
         if (self.json_features) |features| features.deinit();
         self.json_features = null;
+        if (self.markdown_adapter) |*adapter| adapter.detach();
         if (self.markdown_features) |features| features.detach();
         // The part owns the group views; disposing it disposes the tab views.
         self.part.deinit();
@@ -2752,7 +2753,6 @@ pub const TerminalWorkbench = struct {
         // Keep the previous model alive in replacement until the event has
         // delivered both added and removed folder descriptors.
         self.workspace.swapWorkspace(replacement);
-        self.syncMarkdownWorkspaceFolders();
         self.multi_diff_opening.setMultiDiffWorkspace(self.workspace);
         self.search_window.setWorkspace(self.workspace);
         if (self.sidebar_view_state.storage != null) {
@@ -2902,14 +2902,6 @@ pub const TerminalWorkbench = struct {
             config.affectsConfiguration(change, "explorer.decorations") or config.affectsConfiguration(change, "workbench.tree.renderIndentGuides"))
         {
             self.requestFrame();
-        }
-        if (config.affectsConfiguration(change, "markdown.validate") or
-            config.affectsConfiguration(change, "markdown.occurrencesHighlight") or
-            config.affectsConfiguration(change, "markdown.suggest.paths") or
-            config.affectsConfiguration(change, "markdown.preferredMdPathExtensionStyle"))
-        {
-            self.syncMarkdownConfiguration();
-            if (self.markdown_features) |features| features.refreshDiagnostics();
         }
         if (config.affectsConfiguration(change, layout_service_mod.LayoutSettings.editor_centered_layout_auto_resize) or
             config.affectsConfiguration(change, "diffEditor.renderSideBySide"))
@@ -3602,7 +3594,6 @@ pub const TerminalWorkbench = struct {
             &self.window_events,
         );
         errdefer markdown_features.deinit();
-        markdown_features.setWorkspaceFolder(self.workspaceFolderPath());
         self.markdown_adapter = .{
             .allocator = self.allocator,
             .io = self.io,
@@ -3614,7 +3605,8 @@ pub const TerminalWorkbench = struct {
             .commands = &self.commands.platform,
         };
         errdefer self.markdown_adapter = null;
-        self.markdown_adapter.?.attach();
+        try self.markdown_adapter.?.attach();
+        errdefer self.markdown_adapter.?.detach();
         json_features.model_added = try self.text_model_resolver.observeDocuments(json_features, @TypeOf(json_features.*).attachDocument);
         markdown_features.model_added = try self.text_model_resolver.observeDocuments(markdown_features, @TypeOf(markdown_features.*).attachDocument);
         try providers.registerServices(&self.services, .{
@@ -3633,8 +3625,6 @@ pub const TerminalWorkbench = struct {
         self.outline_service.notifyOutlineChanged();
         self.json_features = json_features;
         self.markdown_features = markdown_features;
-        self.syncMarkdownWorkspaceFolders();
-        self.syncMarkdownConfiguration();
         self.paste_drop_controller.host = paste_drop;
     }
 
@@ -3661,14 +3651,6 @@ pub const TerminalWorkbench = struct {
     fn openInlayNavigationHost(context: *anyopaque, location: @import("../../editor/common/languages.zig").Location, kind: @import("../../editor/contrib/inlayHints/browser/inlayHintsMenu.zig").NavigationKind, force_peek: bool) anyerror!bool {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         return self.openInlayNavigation(location, kind, force_peek);
-    }
-
-    fn syncMarkdownWorkspaceFolders(self: *TerminalWorkbench) void {
-        if (self.markdown_adapter) |*adapter| adapter.syncWorkspaceFolders();
-    }
-
-    fn syncMarkdownConfiguration(self: *TerminalWorkbench) void {
-        if (self.markdown_adapter) |*adapter| adapter.syncConfiguration();
     }
 
     fn textResourceConfiguration(self: *TerminalWorkbench) ?@import("../../editor/common/services/textResourceConfiguration.zig").ITextResourceConfigurationService {
