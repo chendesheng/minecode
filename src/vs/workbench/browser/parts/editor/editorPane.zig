@@ -558,6 +558,28 @@ pub const Tab = struct {
         return controllers;
     }
 
+    /// A modal input handler can consume keydown before the normal editor
+    /// defaults. Notify the focused text control's contributions first.
+    pub fn prepareTextInput(self: *Tab, event: *ui.KeyEvent) bool {
+        if (self.codeEditorControl() == null) return false;
+        if (self.isDiff() or self.isMultiDiff()) {
+            const diff = self.activeDiffWidget() orelse return false;
+            const view = diff.focusedView();
+            if (diff.accessible_viewer.visible() or !view.isFocused() or !view.hasEditorFocus()) return false;
+            diff.focusedEditor().onBeforeInteractionEvent();
+            return true;
+        }
+        self.ensureControllers() catch return false;
+        const controllers = self.controllers orelse return false;
+        controllers.editor.onBeforeInteractionEvent();
+        if (ViewBinding.input(controllers.editor)) |input| input.before_key(controllers.editor, event);
+        return controllers.view.hasEditorFocus();
+    }
+
+    pub fn revealTextInput(self: *Tab) void {
+        if (self.multi_diff) |multi| multi.widget.impl.syncScrollAfterInput() catch {};
+    }
+
     /// Route to the mounted control. Only a text pane falls through to
     /// editor input. An unbound key in another pane must not edit its model.
     pub fn dispatchPaneKey(self: *Tab, event: *ui.KeyEvent) !bool {

@@ -123,7 +123,11 @@ pub fn hideHovers(editor: *Editor) void {
 }
 
 const View = @import("../browser/widget/codeEditor/terminalEditorView.zig").IEditorView;
-pub const view_input = ViewBinding.ContributionInput{ .key = onKey, .mouse = onMouse, .hide_hovers = hideHovers, .cancel_suggestions = cancelSuggestions };
+fn beforeKey(editor: *Editor, event: *input.KeyEvent) void {
+    if (editor.getInstantiatedContribution(ContentHoverController)) |hover| _ = hover.onKeyDown(event);
+}
+
+pub const view_input = ViewBinding.ContributionInput{ .before_key = beforeKey, .key = onKey, .mouse = onMouse, .hide_hovers = hideHovers, .cancel_suggestions = cancelSuggestions };
 fn onKey(view: *View, event: *input.KeyEvent, pasting: *bool, now_ms: i64, fallback: ?input.KeyEvent) !bool {
     return handleKeyEvent(view.interface(), null, null, null, view.editor, event, pasting, now_ms, fallback);
 }

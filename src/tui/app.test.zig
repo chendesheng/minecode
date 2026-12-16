@@ -40,7 +40,6 @@ const ReloadState = desktop_main.ReloadState;
 const SessionOnShutdown = desktop_main.SessionOnShutdown(std.meta.Child(@FieldType(Workbench, "part")));
 const appendDefaultPath = desktop_main.appendDefaultPath;
 const classifyPaths = desktop_main.classifyPaths;
-const dispatchExtensionKey = app.dispatchExtensionKey;
 
 test "app: a path-less command line opens the current directory" {
     var paths: std.ArrayList([]const u8) = .empty;
@@ -281,7 +280,8 @@ test "app: vim motions reach the hover before the extension key handler" {
     const FakeHost = struct {
         calls: usize = 0,
 
-        pub fn dispatchKey(self: *@This(), event: *ui.KeyEvent) bool {
+        fn handle(context_ptr: *anyopaque, event: *const ui.KeyEvent) !bool {
+            const self: *@This() = @ptrCast(@alignCast(context_ptr));
             self.calls += 1;
             return switch (event.key) {
                 .char => |char| char == 'j',
@@ -290,12 +290,14 @@ test "app: vim motions reach the hover before the extension key handler" {
         }
     };
     var host = FakeHost{};
+    const keys = try workbench.builtin_host.context.key_input.register(.{ .context = &host, .handle = FakeHost.handle });
+    defer keys.dispose();
     var motion = ui.KeyEvent{ .key = .{ .char = 'j' } };
 
     // `gh` opened this hover from the keyboard. The motion key reaches the
     // hover contribution before Vim, so the popup disappears while Vim still
     // receives the key and moves the cursor.
-    try std.testing.expect(dispatchExtensionKey(workbench, &host, &motion));
+    try std.testing.expect(workbench.builtin_host.dispatchEditorKey(&motion));
     try std.testing.expectEqual(@as(usize, 1), host.calls);
     try std.testing.expect(!tab.editor.getInstantiatedContribution(@import("../vs/editor/contrib/hover/browser/contentHoverController.zig").ContentHoverController).?.isVisible());
 
@@ -305,7 +307,7 @@ test "app: vim motions reach the hover before the extension key handler" {
     try std.testing.expect(try workbench.showHover());
     try std.testing.expect(tab.editor.getInstantiatedContribution(@import("../vs/editor/contrib/hover/browser/contentHoverController.zig").ContentHoverController).?.isFocused());
     host.calls = 0;
-    try std.testing.expect(!dispatchExtensionKey(workbench, &host, &motion));
+    try std.testing.expect(!workbench.builtin_host.dispatchEditorKey(&motion));
     try std.testing.expectEqual(@as(usize, 0), host.calls);
     try std.testing.expect(tab.editor.getInstantiatedContribution(@import("../vs/editor/contrib/hover/browser/contentHoverController.zig").ContentHoverController).?.isVisible());
 }
@@ -955,7 +957,7 @@ test "app: pager opens a focused read-only workbench editor with modal cursor mo
         const start = terminal_workbench.cursorCell(wb) orelse return error.ExpectedCursor;
         for ([_][]const u8{ "2", "j" }) |key| {
             var event = ui.KeyEvent{ .key = .{ .text = key } };
-            try std.testing.expect(dispatchExtensionKey(wb, runtime.host.?, &event));
+            try std.testing.expect(wb.builtin_host.dispatchEditorKey(&event));
         }
         try std.testing.expectEqual(3, tab.editor.modelCursorPosition().lineNumber);
         try std.testing.expectError(error.ReadOnly, tab.editor.insertText("X"));
@@ -1050,7 +1052,7 @@ test "app: pager opens streamed git diff and git show in the native read-only co
                 try runtime.enable();
                 try control.modified_editor.setCursorPosition(.{ .lineNumber = 1, .column = 1 });
                 var motion = ui.KeyEvent{ .key = .{ .text = "l" } };
-                try std.testing.expect(dispatchExtensionKey(wb, runtime.host.?, &motion));
+                try std.testing.expect(wb.builtin_host.dispatchEditorKey(&motion));
                 try loop.render();
                 const after = terminal_workbench.cursorCell(wb) orelse return error.ExpectedCursor;
                 try std.testing.expectEqual(start.col + 1, after.col);

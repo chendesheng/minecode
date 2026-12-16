@@ -192,6 +192,18 @@ pub const BuiltinExtensionHost = struct {
         return child;
     }
 
+    // The extension API observes the editor with text focus. A focused
+    // widget keeps its keys, even when a modal extension is enabled.
+    pub fn dispatchEditorKey(self: *BuiltinExtensionHost, event: *KeyInputEvent) bool {
+        if (!self.hasKeyHandlers()) return false;
+        const tab = self.services.editors.activeEditorPane() orelse return false;
+        if (!tab.prepareTextInput(event)) return false;
+        if (!self.dispatchKey(event)) return false;
+        // A command can synchronously close or replace its own pane.
+        if (self.services.editors.activeEditorPane() == tab) tab.revealTextInput();
+        return true;
+    }
+
     pub fn hasKeyHandlers(self: *const BuiltinExtensionHost) bool {
         return self.window_keys.hasHandlers();
     }

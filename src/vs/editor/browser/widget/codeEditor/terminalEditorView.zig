@@ -746,6 +746,7 @@ pub const ViewBinding = struct {
     /// Terminal event boundary. The editor composition installs contribution
     /// routing and the widget retains its ordinary key and pointer defaults.
     pub const ContributionInput = struct {
+        before_key: *const fn (*Editor, *@import("ui").KeyEvent) void,
         key: *const fn (*IEditorView, *@import("ui").KeyEvent, *bool, i64, ?@import("ui").KeyEvent) anyerror!bool,
         mouse: *const fn (*IEditorView, *@import("ui").MouseEvent) anyerror!bool,
         hide_hovers: *const fn (*Editor) void,

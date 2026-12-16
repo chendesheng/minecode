@@ -1122,16 +1122,7 @@ const InputDelivery = struct {
                 if (workbench.panel_part.dispatchKey(event)) return;
                 if (workbench.sidebar_part.dispatchKey(event)) return;
 
-                if (workbench.builtin_host.hasKeyHandlers()) {
-                    const editor_focused = workbench.focus == .editor;
-                    const text_editor = if (workbench.activeTab()) |tab| tab.codeEditorControl() != null else false;
-                    if (!workbench.is_pasting and editor_focused and text_editor and
-                        dispatchExtensionKey(workbench, workbench.builtin_host, event))
-                    {
-                        self.needs_render.* = true;
-                        return;
-                    }
-                }
+                if (!workbench.is_pasting and workbench.focus == .editor and workbench.builtin_host.dispatchEditorKey(event)) return;
                 // A key that bubbled through the document has already run
                 // the window resolver, including in empty groups.
                 if (event.document == null and try terminal_workbench.handleGlobalKey(workbench, event)) return;
@@ -1177,30 +1168,3 @@ const InputDelivery = struct {
         }
     }
 };
-
-/// Routes one editor keydown through the built-in extension key handler.
-///
-/// Upstream's text area fires `CodeEditorWidget.onKeyDown` to the editor
-/// contributions before keybinding dispatch. In the TUI the extension key
-/// handler is that dispatch step, so the hover contribution must observe the
-/// key first: a Vim cursor motion then dismisses a hover opened with `gh`
-/// instead of leaving it behind. A focused editor widget (hover, find, suggest,
-/// sticky scroll) owns the keyboard, so the extension handler is skipped and
-/// the key falls through to the view's focused-node dispatch.
-///
-/// Returns true when the extension consumed the key.
-pub fn dispatchExtensionKey(workbench: *Workbench, host: anytype, event: *ui.KeyEvent) bool {
-    if (workbench.activeTab()) |tab| if (tab.isDiff() or tab.isMultiDiff()) {
-        const diff = tab.activeDiffWidget() orelse return false;
-        const view = diff.focusedView();
-        if (diff.accessible_viewer.visible() or !view.isFocused() or !view.hasEditorFocus()) return false;
-        diff.focusedEditor().onBeforeInteractionEvent();
-        if (!host.dispatchKey(event)) return false;
-        if (workbench.activeTab() == tab) {
-            if (tab.multi_diff) |multi| multi.widget.impl.syncScrollAfterInput() catch {};
-        }
-        return true;
-    };
-    if (workbench.notifyEditorKeyDown(event)) return false;
-    return host.dispatchKey(event);
-}
