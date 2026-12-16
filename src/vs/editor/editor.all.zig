@@ -67,8 +67,8 @@ pub fn installContributions(editor: *Editor) !void {
     try editor.registerEditorContribution(in_place_replace.InPlaceReplaceController, .lazy);
     try editor.registerEditorContribution(@import("contrib/links/browser/links.zig").LinkDetector, .after_first_render);
     try editor.registerEditorContribution(snippet.SnippetController2, .lazy);
-    try editor.registerEditorContribution(@import("contrib/dropOrPasteInto/browser/copyPasteController.zig").CopyPasteController, .eager);
-    try editor.registerEditorContribution(@import("contrib/dropOrPasteInto/browser/dropIntoEditorController.zig").DropIntoEditorController, .before_first_interaction);
+    try @import("contrib/dropOrPasteInto/browser/copyPasteContribution.zig").registerEditorContribution(editor);
+    try @import("contrib/dropOrPasteInto/browser/dropIntoEditorContribution.zig").registerEditorContribution(editor);
     try editor.registerEditorContribution(@import("contrib/gotoError/browser/markerSelectionStatus.zig").MarkerSelectionStatus, .after_first_render);
     try editor.registerEditorContribution(@import("contrib/peekView/browser/peekView.zig").PeekContextController, .eager);
     try editor.registerEditorContribution(@import("contrib/format/browser/formatActions.zig").FormatOnPaste, .before_first_interaction);
@@ -298,6 +298,8 @@ pub fn registerPostExtensionEditorActions(registrar: ActionRegistrar, link_opene
     for (@import("contrib/parameterHints/browser/parameterHints.zig").editor_actions) |action| try registrar.registerEditorAction(action);
     for (@import("contrib/rename/browser/rename.zig").editor_actions) |action| try registrar.registerEditorAction(action);
     try registrar.registerEditorAction(@import("contrib/links/browser/links.zig").openLinkAction(link_opener));
+    try registrar.registerEditorAction(@import("contrib/dropOrPasteInto/browser/copyPasteContribution.zig").changePasteTypeAction);
+    try registrar.registerEditorAction(@import("contrib/dropOrPasteInto/browser/dropIntoEditorContribution.zig").changeDropTypeAction);
 }
 
 pub const SymbolNavigationActionHost = @import("contrib/gotoSymbol/browser/goToCommands.zig").SymbolNavigationActionHost;

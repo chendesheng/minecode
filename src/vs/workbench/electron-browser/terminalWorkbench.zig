@@ -2237,9 +2237,6 @@ pub const TerminalWorkbench = struct {
         self.references_view_registered = true;
         _ = try self.services.set(@TypeOf(self.symbol_navigation).service_id, &self.symbol_navigation);
         try main.registerEditorNavigationActions(&self.commands, self.instantiation, &self.symbol_navigation, &self.symbol_quick_access, &self.link_opener);
-        for (self.paste_drop_controller.actionDescriptors()) |descriptor| {
-            try self.commands.registerEditorAction(self.instantiation, descriptor);
-        }
         try self.commands.platform.register(.{
             .id = @import("../browser/parts/editor/editorCommands.zig").REOPEN_ACTIVE_EDITOR_WITH_COMMAND_ID,
             .context = self,

@@ -57,7 +57,6 @@ const action_widget = @import("../../../../platform/actionWidget/browser/actionW
 const post_edit = @import("./postEditWidget.zig");
 const quick_input_mod = @import("../../../../platform/quickinput/common/quickInput.zig");
 const ServicesAccessor = @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
-const Action2 = @import("../../../../platform/actions/common/actions.zig").Action2;
 
 /// Workbench services the host binds to. `bulk_edit` applies provider
 /// workspace edits; `configuration` supplies the `editor.pasteAs.*`,
@@ -725,10 +724,9 @@ pub const Binding = struct {
     }
 };
 
-/// Owns editor bindings and registers the two post-edit actions.
+/// Owns the window-scoped clipboard and provider bindings.
 pub const CommandController = struct {
     host: ?*PasteDropHost = null,
-    editors: ?code_editors.ICodeEditorService = null,
 
     pub const Options = struct {
         allocator: Allocator,
@@ -755,7 +753,6 @@ pub const CommandController = struct {
             options.allocator.destroy(host);
         }
         try host.bindEditors(editors.*);
-        self.editors = editors.*;
         self.host = host;
     }
 
@@ -763,50 +760,7 @@ pub const CommandController = struct {
         if (self.host) |paste_drop| {
             paste_drop.deinit();
             paste_drop.allocator.destroy(paste_drop);
-            self.editors = null;
             self.host = null;
         }
-    }
-
-    pub fn actionDescriptors(self: *CommandController) [2]Action2 {
-        return .{
-            .{
-                .command = .{ .id = controller_mod.changePasteTypeCommandId, .title = "Show Paste Options..." },
-                .f1 = true,
-                .context = self,
-                .run_fn = runChangePasteTypeAction,
-            },
-            .{
-                .command = .{ .id = drop_mod.changeDropTypeCommandId, .title = "Show Drop Options..." },
-                .f1 = true,
-                .context = self,
-                .run_fn = runChangeDropTypeAction,
-            },
-        };
-    }
-
-    fn focusedEditor(self: *const CommandController) ?*Editor {
-        const editors = self.editors orelse return null;
-        return Editor.fromInterface(editors.getFocusedCodeEditor());
-    }
-
-    // EditorCommand resolves the active control if a widget has focus.
-    fn targetEditor(self: *const CommandController) ?*Editor {
-        const editors = self.editors orelse return null;
-        return self.focusedEditor() orelse Editor.fromInterface(editors.getActiveCodeEditor());
-    }
-
-    fn runChangePasteTypeAction(context: *anyopaque, _: ServicesAccessor) anyerror!void {
-        const self: *CommandController = @ptrCast(@alignCast(context));
-        const paste_drop = self.host orelse return;
-        const editor = self.targetEditor() orelse return;
-        paste_drop.changePasteType(editor);
-    }
-
-    fn runChangeDropTypeAction(context: *anyopaque, _: ServicesAccessor) anyerror!void {
-        const self: *CommandController = @ptrCast(@alignCast(context));
-        const paste_drop = self.host orelse return;
-        const editor = self.targetEditor() orelse return;
-        paste_drop.changeDropType(editor);
     }
 };
