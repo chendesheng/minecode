@@ -62,6 +62,7 @@ pub const CompositeBody = struct {
     /// The remaining terminal rows still present on the window paint hook.
     layout: ?*const fn (*anyopaque, *ui.Node, CompositeLayout) anyerror!bool = null,
     focus: ?*const fn (*anyopaque) void = null,
+    set_focused: ?*const fn (*anyopaque, bool) void = null,
     toolbar_width: ?*const fn (*anyopaque, ui.Rect) usize = null,
     /// Native controls can have separate focus targets for tabs, panes and
     /// toolbar buttons. They choose which presses transfer keyboard focus.
@@ -94,6 +95,11 @@ pub const CompositeBody = struct {
 
     pub fn viewSlot(comptime T: type, slot: *?T) CompositeBody {
         const Adapter = struct {
+            fn setFocused(context: *anyopaque, focused: bool) void {
+                const value: *?T = @ptrCast(@alignCast(context));
+                if (value.*) |*view| view.setFocus(focused);
+            }
+
             fn show(context: *anyopaque, parent: *ui.Node) !void {
                 const value: *?T = @ptrCast(@alignCast(context));
                 if (value.*) |*view| try view.mount(parent);
@@ -110,6 +116,7 @@ pub const CompositeBody = struct {
             .context = slot,
             .mount = Adapter.show,
             .single_view = .from(T, slot),
+            .set_focused = if (@hasDecl(T, "setFocus")) Adapter.setFocused else null,
             .layout = Adapter.layout,
             .title_menu_id = if (@hasDecl(T, "title_menu_id")) T.title_menu_id else null,
         };
@@ -348,6 +355,11 @@ pub const PaneCompositePart = struct {
         return layout(body.context, self.activeContainer() orelse return false, options);
     }
 
+    pub fn setBodyFocused(self: *PaneCompositePart, focused: bool) void {
+        const body = self.activeBody() orelse return;
+        if (body.set_focused) |set| set(body.context, focused);
+    }
+
     pub fn setFocusTarget(self: *PaneCompositePart, focused: bool) void {
         self.focused_id = if (focused) self.active_id else null;
     }
@@ -562,6 +574,7 @@ pub const PaneCompositePart = struct {
     /// composite, empties the title actions and fires the close event.
     pub fn hideActiveComposite(self: *PaneCompositePart) !?[]const u8 {
         const current = self.active_id orelse return null;
+        self.setBodyFocused(false);
         if (self.bodies.get(current)) |body| if (body.unmount) |unmount| unmount(body.context);
         if (self.activeContainer()) |node| node.remove();
         self.active_id = null;

@@ -500,6 +500,7 @@ pub const PanelPart = struct {
 
     pub fn setFocused(self: *PanelPart, focused: bool) void {
         self.focused = focused;
+        self.pane.setBodyFocused(focused and self.visible);
         if (self.activeViewPaneContainer()) |container| container.setFocused(focused and self.visible);
         if (focused and self.visible) {
             const panel = self.base.getContainer() orelse return;
@@ -511,6 +512,7 @@ pub const PanelPart = struct {
         if (self.visible == visible) return;
         if (!visible) self.cancelDrag();
         self.visible = visible;
+        self.pane.setBodyFocused(self.focused and visible and self.pane.activeCompositeFocused());
         if (self.activeViewPaneContainer()) |container| {
             container.setVisible(visible);
             container.setFocused(self.focused and visible);

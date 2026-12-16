@@ -45,6 +45,7 @@ pub const Controller = struct {
             .title_menu_id = @import("../../../../platform/actions/common/actions.zig").menu_ids.ViewTitle,
             .mount = mountBody,
             .single_view = .from(MarkersView, &self.view),
+            .set_focused = setFocused,
             .layout_controls = layoutControls,
             .unmount = unmountBody,
             .layout = layoutBody,
@@ -55,6 +56,11 @@ pub const Controller = struct {
         const self: *Controller = @ptrCast(@alignCast(context));
         if (self.view == null) try self.factory.instantiation.invokeFunction(createView, .{self});
         try self.view.?.mount(parent);
+    }
+
+    fn setFocused(context: *anyopaque, focused: bool) void {
+        const self: *Controller = @ptrCast(@alignCast(context));
+        if (self.view) |*view| view.setListFocused(focused);
     }
 
     fn unmountBody(context: *anyopaque) void {

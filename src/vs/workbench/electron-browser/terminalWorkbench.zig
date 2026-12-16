@@ -4320,8 +4320,6 @@ pub const TerminalWorkbench = struct {
         const blocked = self.isDialogOpen() or self.quick_access.isOpen() or self.accessible_view.visible();
         self.part.setEditorFocus(!blocked and self.focus == .editor);
         self.panel_part.setFocused(!blocked and self.panel_part.pane.activeCompositeFocused());
-        if (self.markers_controller.view) |*view| view.setListFocused(!blocked and self.panel_part.hasCompositeFocus(PROBLEMS_CONTAINER_ID));
-        if (self.bulk_edit_preview) |*pane| pane.setFocus(!blocked and self.panel_part.hasCompositeFocus(BulkEditPane.ID));
         self.terminal_controller.syncFocusedInstance(blocked);
         self.updateContextKeys();
     }
