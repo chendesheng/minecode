@@ -242,7 +242,7 @@ pub fn renderFrame(workbench: *Workbench, writer: *std.Io.Writer) !void {
 pub fn cursorCell(workbench: *Workbench) ?@import("../../editor/standalone/browser/terminalEditorView.zig").Cell {
     if (workbench.list_search_controller.tree_find.active) return treeFindCursor(workbench);
     if (workbench.list_search_controller.list_search.active) return listSearchCursor(workbench);
-    if (workbench.problems_view) |*view| if (view.filter_editing) return markersFilterCursor(workbench);
+    if (workbench.markers_controller.view) |*view| if (view.filter_editing) return markersFilterCursor(workbench);
     if (workbench.core.notification_controller) |controller| if (controller.focusedItem() != null or (controller.center.is_visible and controller.center_focus)) return null;
     if (workbench.isDialogOpen() or workbench.context_menu_service.current != null) return null;
     if (workbench.breadcrumbs.pickerVisible()) return null;
@@ -307,7 +307,7 @@ fn treeFindCursor(workbench: *Workbench) ?@import("../../editor/standalone/brows
 
 /// Caret cell for the Problems filter overlay at the top of panel content.
 fn markersFilterCursor(workbench: *Workbench) ?@import("../../editor/standalone/browser/terminalEditorView.zig").Cell {
-    const view = if (workbench.problems_view) |*value| value else return null;
+    const view = if (workbench.markers_controller.view) |*value| value else return null;
     const content = panel_part_mod.contentRect(workbench.geometry().panelRect());
     const width = content.w.snap();
     if (width == 0) return null;
@@ -327,7 +327,7 @@ fn resolveCursor(context: *anyopaque) ?ui.screen.TextCursor {
     const cell = cursorCell(workbench) orelse return null;
     var caret = ui.screen.TextCursor{ .row = cell.row, .col = cell.col };
     if (workbench.list_search_controller.list_search.active or workbench.list_search_controller.tree_find.active or workbench.ui_window.textCursor() != null) return caret;
-    if (workbench.problems_view) |*view| if (view.filter_editing) return caret;
+    if (workbench.markers_controller.view) |*view| if (view.filter_editing) return caret;
     caret.shape = .block;
     if (workbench.focus == .editor) {
         // Read the style from the same pane that owns the caret. Multi-diff
@@ -630,7 +630,7 @@ fn renderPanel(self: *Workbench) !void {
             view.render(content, self.focus == .bulk_edit, self.theme_controller.theme_palette);
         } else try renderPlaceholder(self, .panel, content);
     } else if (std.mem.eql(u8, active_id, PROBLEMS_CONTAINER_ID)) {
-        if (self.problems_view) |*view| {
+        if (self.markers_controller.view) |*view| {
             try view.mount(panel_container);
             try view.render(content, self.focus == .problems, .{ .show_header = false });
             if (view.filter_editing) try renderMarkersFilter(self, content);
@@ -648,7 +648,7 @@ fn renderPanel(self: *Workbench) !void {
 fn renderMarkersFilter(self: *Workbench, content: ui.Rect) !void {
     const width = content.w.snap();
     if (width == 0) return;
-    const view = if (self.problems_view) |*value| value else return;
+    const view = if (self.markers_controller.view) |*value| value else return;
     const foreground = self.themeColor("input.foreground", .{ 204, 204, 204 });
     const background = self.themeColor("input.background", .{ 60, 60, 60 });
     const query = view.filter_text;
@@ -1320,7 +1320,7 @@ pub fn handlePanelKey(self: *Workbench, event: *const ui.KeyEvent) !bool {
         .bulk_edit, .output, .repl, .problems, .panel => {},
         else => return false,
     }
-    if (self.problems_view) |*view| {
+    if (self.markers_controller.view) |*view| {
         if (view.filter_editing and try view.filterInputKey(event)) return true;
     }
     if (event.key == .escape and self.layout.isZenModeActive()) return false;

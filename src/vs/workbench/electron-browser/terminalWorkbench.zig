@@ -166,7 +166,7 @@ const Repl = @import("../contrib/debug/browser/repl.zig").Repl;
 const OUTPUT_VIEW_ID = @import("../services/output/common/output.zig").OUTPUT_VIEW_ID;
 const MarkersView = @import("../contrib/markers/browser/markersView.zig").MarkersView;
 const markers_quickfix = @import("../contrib/markers/browser/markersQuickFix.zig");
-const markers_view_state = @import("../contrib/markers/browser/markersViewState.zig");
+const markers_window_controller = @import("../contrib/markers/browser/markersWindowController.zig");
 const panel_part_mod = @import("../browser/parts/panel/panelPart.zig");
 const PanelPart = panel_part_mod.PanelPart;
 const views_mod = @import("../common/views.zig");
@@ -402,9 +402,7 @@ pub const TerminalWorkbench = struct {
     status_hint_buf: [256]u8 = undefined,
     /// Branch-aware placeholder for the Source Control commit input.
     markers_status: ?*MarkersStatusBar = null,
-    problems_view: ?MarkersView = null,
-    markers_view_state: markers_view_state.State,
-    problems_quickfix: markers_quickfix.Controller,
+    markers_controller: markers_window_controller.Controller,
     bulk_edit_preview: ?BulkEditPane = null,
     marker_listener: ?Emitter(MarkerChangeEvent).ListenerId = null,
     range_highlights: ?*RangeHighlightDecorations = null,
@@ -616,8 +614,7 @@ pub const TerminalWorkbench = struct {
         self.definitions_peek = .{ .allocator = allocator, .navigate_context = self, .navigate_fn = definitionsPeekNavigate };
         self.list_search_label = null;
         self.markers_filter_label = null;
-        self.problems_quickfix = .{ .allocator = allocator };
-        self.markers_view_state = .{ .allocator = allocator };
+        self.markers_controller = markers_window_controller.Controller.init(allocator);
         self.sidebar_placeholder = null;
         self.panel_placeholder = null;
         self.allocator = allocator;
@@ -650,7 +647,6 @@ pub const TerminalWorkbench = struct {
         self.status_hint_accessor = null;
         self.tunnel_view = null;
         self.markers_status = null;
-        self.problems_view = null;
         self.bulk_edit_preview = null;
         self.marker_listener = null;
         self.sidebar_view_state = .{ .allocator = allocator, .io = io };
@@ -1677,7 +1673,7 @@ pub const TerminalWorkbench = struct {
         self.window_views.attach(self.pane_composite_api, self.layout_api);
         self.window_views.panel = &self.panel_part;
         for ([_]ViewRegistration{
-            ViewRegistration.valueSlot(MarkersView, &self.problems_view, .{ .container = PROBLEMS_CONTAINER_ID }),
+            ViewRegistration.valueSlot(MarkersView, &self.markers_controller.view, .{ .container = PROBLEMS_CONTAINER_ID }),
             ViewRegistration.valueSlot(@import("../contrib/output/browser/outputView.zig").OutputViewPane, &self.output_view, .{ .container = @import("../services/output/common/output.zig").OUTPUT_VIEW_ID }),
             ViewRegistration.valueSlot(Repl, &self.repl_view, .{ .container = DEBUG_PANEL_ID }),
             ViewRegistration.valueSlot(BulkEditPane, &self.bulk_edit_preview, .{ .container = BulkEditPane.ID }),
@@ -1862,7 +1858,6 @@ pub const TerminalWorkbench = struct {
         errdefer self.dialog_service.deinit();
         self.dialog_handler = try @import("../browser/parts/dialogs/dialog.web.contribution.zig").DialogHandlerContribution.create(self.allocator, &self.dialog_service.model);
         errdefer self.dialog_handler.destroy();
-        self.problems_view = null;
         self.bulk_edit_preview = null;
         self.marker_listener = null;
         self.markers_status = null;
@@ -2124,12 +2119,7 @@ pub const TerminalWorkbench = struct {
         }
         self.dialog_handler.destroy();
         self.dialog_service.deinit();
-        self.problems_quickfix.deinit();
-        self.markers_view_state.deinit();
-        if (self.problems_view) |*view| {
-            view.deinit();
-            self.problems_view = null;
-        }
+        self.markers_controller.deinit();
         if (self.range_highlights) |highlights| {
             highlights.destroy();
             self.range_highlights = null;
@@ -2998,7 +2988,7 @@ pub const TerminalWorkbench = struct {
             config.affectsConfiguration(change, "search.exclude"))
         {
             self.history.refreshExcludes();
-            if (self.problems_view) |*view| if (view.excluded_files) view.setFilter(view.filter_text) catch {};
+            if (self.markers_controller.view) |*view| if (view.excluded_files) view.setFilter(view.filter_text) catch {};
         }
         if (config.affectsConfiguration(change, "workbench.editor.navigationScope")) {
             self.history.setNavigationScope(historyNavigationScope(self.configuration.?));
@@ -3248,15 +3238,7 @@ pub const TerminalWorkbench = struct {
     }
 
     fn ensureProblemsView(self: *TerminalWorkbench) !void {
-        if (self.problems_view != null) return;
-        self.problems_view = MarkersView.init(self.allocator);
-        self.problems_quickfix.view = &self.problems_view.?;
-        errdefer {
-            self.problems_quickfix.view = null;
-            self.problems_view.?.deinit();
-            self.problems_view = null;
-        }
-        try self.problems_view.?.attach(self.marker_service, .{
+        try self.markers_controller.ensureView(self.marker_service, &self.lists, self.configuration_api, self.notification_storage, .{
             .context = self,
             .open_editor = problemsOpenEditor,
             .selection_changed = problemsSelectionChanged,
@@ -3269,14 +3251,6 @@ pub const TerminalWorkbench = struct {
             .has_sibling = problemsHasSibling,
             .show_quick_fixes = problemsShowQuickFixes,
         });
-        try self.problems_view.?.attachList(&self.lists);
-        self.markers_view_state.configuration = self.configuration_api;
-        self.markers_view_state.storage = self.notification_storage;
-        self.markers_view_state.view = &self.problems_view.?;
-        errdefer self.markers_view_state.view = null;
-        try self.markers_view_state.ensureMemento();
-        self.markers_view_state.restoreFilterState();
-        self.problems_view.?.setViewMode(self.markers_view_state.savedViewMode() orelse self.markers_view_state.viewModeFromConfiguration());
     }
 
     fn quickFixServices(self: *TerminalWorkbench) markers_quickfix.Services {
@@ -3290,8 +3264,7 @@ pub const TerminalWorkbench = struct {
     }
 
     fn requestProblemsQuickFixes(self: *TerminalWorkbench) void {
-        self.problems_quickfix.services = self.quickFixServices();
-        self.problems_quickfix.requestSelection();
+        self.markers_controller.requestQuickFixes(self.quickFixServices());
     }
 
     /// Upstream `workbench.actions.view.problems`: open the Problems container
@@ -3337,7 +3310,7 @@ pub const TerminalWorkbench = struct {
         const was_hidden = !self.layout.isVisible(.panel);
         if (self.output_view) |*view| if (!std.mem.eql(u8, id, OUTPUT_VIEW_ID)) view.body.deinit();
         if (self.repl_view) |*view| if (!std.mem.eql(u8, id, DEBUG_PANEL_ID)) view.body.deinit();
-        if (self.problems_view) |*view| if (!std.mem.eql(u8, id, PROBLEMS_CONTAINER_ID)) view.body.deinit();
+        if (self.markers_controller.view) |*view| if (!std.mem.eql(u8, id, PROBLEMS_CONTAINER_ID)) view.body.deinit();
         if (self.bulk_edit_preview) |*view| if (!std.mem.eql(u8, id, BulkEditPane.ID)) view.body.deinit();
         if (!std.mem.eql(u8, id, TERMINAL_CONTAINER_ID)) self.terminal_tabbed_view.unmount();
         if (!try self.panel_part.openPaneCompositeWithFocus(id, focus)) return false;
@@ -3359,7 +3332,7 @@ pub const TerminalWorkbench = struct {
         }
         if (self.panel_part.pane.activeContainer()) |parent| {
             if (std.mem.eql(u8, id, PROBLEMS_CONTAINER_ID)) {
-                if (self.problems_view) |*view| try view.mount(parent);
+                if (self.markers_controller.view) |*view| try view.mount(parent);
             } else if (std.mem.eql(u8, id, OUTPUT_VIEW_ID)) {
                 if (self.output_view) |*view| try view.mount(parent);
             } else if (std.mem.eql(u8, id, BulkEditPane.ID)) {
@@ -3420,7 +3393,7 @@ pub const TerminalWorkbench = struct {
     /// upstream `updateRangeHighlights` rule.
     pub fn updateProblemsHighlight(self: *TerminalWorkbench) void {
         const highlights = self.range_highlights orelse return;
-        const view = if (self.problems_view) |*value| value else return highlights.removeHighlightRange();
+        const view = if (self.markers_controller.view) |*value| value else return highlights.removeHighlightRange();
         view.updateRangeHighlights(self.problemsFocused(), if (self.activeTab()) |tab| tab.editor else null, highlights, self.io);
     }
 
@@ -3907,7 +3880,7 @@ pub const TerminalWorkbench = struct {
         self.default_color_feature = default_colors;
         self.marker_listener = listener;
         if (self.markers_status) |status| status.attach(marker_service);
-        if (self.problems_view) |*view| view.setService(marker_service);
+        if (self.markers_controller.view) |*view| view.setService(marker_service);
         if (self.outline_view) |view| try view.attachMarkerService(marker_service);
 
         for (self.part.group_views.items) |pane| {
@@ -5240,14 +5213,14 @@ pub const TerminalWorkbench = struct {
             .bulk_edit_preview_focused = self.focus == .bulk_edit,
             .repl_view_focused = self.focus == .repl,
             .active_panel = if (geometry_value.panelShown()) geometry_value.activePanelId() else "",
-            .problems_view_mode = if (self.problems_view) |*view| @tagName(view.view_mode) else "tree",
+            .problems_view_mode = if (self.markers_controller.view) |*view| @tagName(view.view_mode) else "tree",
             .problems_visible = self.problemsVisible(),
-            .problems_filter_focus = if (self.problems_view) |*view| view.filter_editing else false,
-            .problems_filter_errors = if (self.problems_view) |*view| view.show_errors else true,
-            .problems_filter_warnings = if (self.problems_view) |*view| view.show_warnings else true,
-            .problems_filter_info = if (self.problems_view) |*view| view.show_infos else true,
-            .problems_filter_active_file = if (self.problems_view) |*view| view.active_file else false,
-            .problems_filter_excluded_files = if (self.problems_view) |*view| view.excluded_files else false,
+            .problems_filter_focus = if (self.markers_controller.view) |*view| view.filter_editing else false,
+            .problems_filter_errors = if (self.markers_controller.view) |*view| view.show_errors else true,
+            .problems_filter_warnings = if (self.markers_controller.view) |*view| view.show_warnings else true,
+            .problems_filter_info = if (self.markers_controller.view) |*view| view.show_infos else true,
+            .problems_filter_active_file = if (self.markers_controller.view) |*view| view.active_file else false,
+            .problems_filter_excluded_files = if (self.markers_controller.view) |*view| view.excluded_files else false,
             .quick_access_open = self.quick_access.isOpen(),
             .files_picker_open = self.quick_access.isOpen() and !self.quick_access.isPickOpen(),
             .workspace_folder_count = self.workspace.getWorkspace().folders.items.len,
@@ -5256,7 +5229,7 @@ pub const TerminalWorkbench = struct {
             .editor_read_only = if (target) |editor| editor.isReadOnly() else false,
             .legacy_editor_read_only = if (target) |editor| editor.isReadOnly() else false,
         });
-        if (self.problems_view) |*view| {
+        if (self.markers_controller.view) |*view| {
             if (view.active_file) view.syncActiveFileFilter() catch {};
         }
     }
@@ -5374,7 +5347,7 @@ pub const TerminalWorkbench = struct {
         self.statusbar.main_part.setThemeColors(palette);
         if (self.core.notification_controller) |controller| controller.setIconPresenter(if (palette) |colors| colors.icons else null);
         const icon_presenter = if (palette) |colors| colors.icons else null;
-        if (self.problems_view) |*view| view.setIconPresenter(icon_presenter);
+        if (self.markers_controller.view) |*view| view.setIconPresenter(icon_presenter);
         if (self.markers_status) |status| status.setIconPresenter(icon_presenter);
         if (self.contributions.getIfCreated(LanguageStatusContribution)) |contribution| contribution.setIconPresenter(icon_presenter);
         self.testing_contribution.view.setIconPresenter(icon_presenter);
@@ -5719,7 +5692,7 @@ pub const TerminalWorkbench = struct {
         const blocked = self.isDialogOpen() or self.quick_access.isOpen() or self.accessible_view.visible();
         self.part.setEditorFocus(!blocked and self.focus == .editor);
         self.panel_part.setFocused(!blocked and self.focus == .panel);
-        if (self.problems_view) |*view| view.setListFocused(!blocked and self.problemsFocused());
+        if (self.markers_controller.view) |*view| view.setListFocused(!blocked and self.problemsFocused());
         if (self.bulk_edit_preview) |*pane| pane.setFocus(!blocked and self.focus == .bulk_edit);
         if (self.terminal_service) |service| {
             if (service.setFocusedInstance(if (blocked) null else self.focusedTerminal())) self.terminal_input.button_down = null;
@@ -6248,8 +6221,7 @@ fn quickCancelPopups(context: *anyopaque) void {
 
 fn problemsShowQuickFixes(context: *anyopaque, marker: *const markers_mod.Marker) void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    self.problems_quickfix.services = self.quickFixServices();
-    self.problems_quickfix.showQuickFixes(marker) catch {};
+    self.markers_controller.showQuickFixes(self.quickFixServices(), marker);
 }
 
 fn problemsWorkspaceRoot(context: *anyopaque) ?[]const u8 {
@@ -6324,7 +6296,7 @@ fn problemsSelectionChanged(context: *anyopaque) void {
 
 fn problemsViewModeChanged(context: *anyopaque, mode: markers_common.MarkersViewMode) void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    self.markers_view_state.saveViewMode(mode);
+    self.markers_controller.saveViewMode(mode);
 }
 
 fn problemsFocusEditor(context: *anyopaque) void {

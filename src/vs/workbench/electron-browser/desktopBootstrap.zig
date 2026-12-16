@@ -349,7 +349,7 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     var extension_host: ?*extensions.Extensions = null;
     defer workbench.deinit();
     defer if (extension_host) |ext| {
-        workbench.problems_quickfix.clear();
+        workbench.markers_controller.quickfix.clear();
         ext.deinit();
     };
 

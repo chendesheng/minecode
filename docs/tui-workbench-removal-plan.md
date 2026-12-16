@@ -376,7 +376,10 @@ palette/syntax-theme state, color/file/product icon theme listeners and
 palette change notifications moved to a theme controller in the themes service
 owner (`services/themes/browser/workbenchThemeController.zig`); the window
 supplies a narrow host for part palette application, view refresh and semantic
-token theme updates.
+token theme updates. The Problems view, its persisted filter/view-mode state
+and quick-fix controller now live in the markers-owned
+`markersWindowController.Controller`; the window passes its live view host when
+the panel first reveals the view.
 
 ### Phase 5 — Remove centralized frame preparation
 

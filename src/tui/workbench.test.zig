@@ -2991,7 +2991,7 @@ test "Workbench: Problems view mode setting, context and title actions persist" 
 
     try wb.setUserConfigurationValue(markers_common.MARKERS_VIEW_MODE_SETTING, .{ .string = "table" });
     try wb.showProblems();
-    const view = &wb.problems_view.?;
+    const view = &wb.markers_controller.view.?;
     try std.testing.expectEqual(markers_common.MarkersViewMode.table, view.view_mode);
     try std.testing.expectEqualStrings("table", keys.getContextKeyValue("problemsViewMode").string);
     var out: std.Io.Writer.Allocating = .init(allocator);
@@ -3051,7 +3051,7 @@ test "Workbench: Problems table mode renders rows and follows filter and tree sw
         .{ .severity = markers_mod.MarkerSeverity.Warning, .message = "second", .start_line_number = 3, .start_column = 1 },
     }, null);
     try workbench.showProblems();
-    const view = &workbench.problems_view.?;
+    const view = &workbench.markers_controller.view.?;
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     try renderFrame(workbench, &out.writer);
@@ -3271,7 +3271,7 @@ test "Workbench: Problems quick fixes discover, list and apply" {
     defer registration.dispose();
 
     try wb.showProblems();
-    const view = &wb.problems_view.?;
+    const view = &wb.markers_controller.view.?;
     const marker = view.selectedMarker() orelse return error.TestExpectedMarker;
     try std.testing.expectEqualStrings("boom", marker.message);
     try std.testing.expectEqual(@as(usize, 1), provider.calls);
@@ -3320,31 +3320,31 @@ test "Workbench: Problems view mode persists across a fresh window reload" {
         defer window.deinit();
         const wb = window.workbench;
         try wb.showProblems();
-        try std.testing.expectEqual(markers_common.MarkersViewMode.tree, wb.problems_view.?.view_mode);
+        try std.testing.expectEqual(markers_common.MarkersViewMode.tree, wb.markers_controller.view.?.view_mode);
         try wb.commands.execute(markers_common.Markers.MARKERS_VIEW_AS_TABLE_ACTION_ID);
-        try std.testing.expectEqual(markers_common.MarkersViewMode.table, wb.problems_view.?.view_mode);
-        try wb.problems_view.?.setFilter("boom");
-        try wb.problems_view.?.setSeverityFilters(false, true, false);
-        try wb.problems_view.?.setActiveFileFilter(true);
-        try wb.problems_view.?.setExcludedFilesFilter(true);
-        try wb.problems_view.?.addFilterHistory("boom");
-        try wb.problems_view.?.addFilterHistory("second");
+        try std.testing.expectEqual(markers_common.MarkersViewMode.table, wb.markers_controller.view.?.view_mode);
+        try wb.markers_controller.view.?.setFilter("boom");
+        try wb.markers_controller.view.?.setSeverityFilters(false, true, false);
+        try wb.markers_controller.view.?.setActiveFileFilter(true);
+        try wb.markers_controller.view.?.setExcludedFilesFilter(true);
+        try wb.markers_controller.view.?.addFilterHistory("boom");
+        try wb.markers_controller.view.?.addFilterHistory("second");
     }
     {
         const window = try TestWindow.initWithOptions(allocator, io, &.{}, 90, 16, options, null);
         defer window.deinit();
         const wb = window.workbench;
         try wb.showProblems();
-        try std.testing.expectEqual(markers_common.MarkersViewMode.table, wb.problems_view.?.view_mode);
-        try std.testing.expectEqualStrings("boom", wb.problems_view.?.filter_text);
-        try std.testing.expect(!wb.problems_view.?.show_errors);
-        try std.testing.expect(wb.problems_view.?.show_warnings);
-        try std.testing.expect(!wb.problems_view.?.show_infos);
-        try std.testing.expect(wb.problems_view.?.active_file);
-        try std.testing.expect(wb.problems_view.?.excluded_files);
-        try std.testing.expectEqual(@as(usize, 2), wb.problems_view.?.filter_history.items.len);
-        try std.testing.expectEqualStrings("boom", wb.problems_view.?.filter_history.items[0]);
-        try std.testing.expectEqualStrings("second", wb.problems_view.?.filter_history.items[1]);
+        try std.testing.expectEqual(markers_common.MarkersViewMode.table, wb.markers_controller.view.?.view_mode);
+        try std.testing.expectEqualStrings("boom", wb.markers_controller.view.?.filter_text);
+        try std.testing.expect(!wb.markers_controller.view.?.show_errors);
+        try std.testing.expect(wb.markers_controller.view.?.show_warnings);
+        try std.testing.expect(!wb.markers_controller.view.?.show_infos);
+        try std.testing.expect(wb.markers_controller.view.?.active_file);
+        try std.testing.expect(wb.markers_controller.view.?.excluded_files);
+        try std.testing.expectEqual(@as(usize, 2), wb.markers_controller.view.?.filter_history.items.len);
+        try std.testing.expectEqualStrings("boom", wb.markers_controller.view.?.filter_history.items[0]);
+        try std.testing.expectEqualStrings("second", wb.markers_controller.view.?.filter_history.items[1]);
         const keys = (try wb.ensureContextKeys()).interface();
         try std.testing.expectEqualStrings("table", keys.getContextKeyValue("problemsViewMode").string);
     }
