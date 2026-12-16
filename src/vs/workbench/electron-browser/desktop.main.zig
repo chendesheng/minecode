@@ -1069,26 +1069,12 @@ const InputDelivery = struct {
         self.needs_render.* = true;
     }
 
-    const HintClickContext = struct {
-        delivery: *InputDelivery,
-        now_ms: i64,
-    };
-
-    fn applyHintAction(self: *InputDelivery, action: @import("../contrib/hints/browser/focusHints.zig").Action, now_ms: i64) anyerror!void {
-        var context = HintClickContext{ .delivery = self, .now_ms = now_ms };
-        try self.workbench.applyHintAction(action, .{ .context = &context, .dispatch = dispatchHintClick });
-    }
-
     fn dispatchHintClick(context: *anyopaque, x: usize, y: usize) anyerror!void {
-        const click_context: *HintClickContext = @ptrCast(@alignCast(context));
-        try click_context.delivery.clickHintPoint(x, y, click_context.now_ms);
-    }
-
-    fn clickHintPoint(self: *InputDelivery, x: usize, y: usize, now_ms: i64) anyerror!void {
-        var down_item = input.Item{ .mouse = .{ .kind = .down, .x = x, .y = y, .button = .left } };
-        try self.route(&down_item, now_ms);
-        var up_item = input.Item{ .mouse = .{ .kind = .up, .x = x, .y = y, .button = .left } };
-        try self.route(&up_item, now_ms);
+        const workbench: *terminal_workbench.Workbench = @ptrCast(@alignCast(context));
+        inline for (.{ .down, .up }) |kind| {
+            var event = ui.MouseEvent{ .kind = kind, .x = x, .y = y, .button = .left };
+            _ = try terminal_workbench.dispatchPointerInput(workbench, &event);
+        }
     }
 
     fn route(self: *InputDelivery, item: *input.Item, now_ms: i64) !void {
@@ -1109,7 +1095,7 @@ const InputDelivery = struct {
                 if (try terminal_workbench.dispatchPriorityKeybinding(workbench, event)) return;
                 workbench.statusbar.main_part.clearHover();
                 if (workbench.dispatchFocusedDomKey(event)) {
-                    if (workbench.takeHintAction()) |action| try self.applyHintAction(action, now_ms);
+                    if (workbench.takeHintAction()) |action| try workbench.applyHintAction(action, .{ .context = workbench, .dispatch = dispatchHintClick });
                     self.needs_render.* = true;
                     return;
                 }
@@ -1131,36 +1117,7 @@ const InputDelivery = struct {
                 if (try current.dispatchPaneKey(event)) return;
                 if (try current.handleEditorKey(event, &workbench.is_pasting, now_ms, null)) return self.quit();
             },
-            .mouse => |*event| {
-                switch (event.kind) {
-                    .down => workbench.window_events.fireWindowEvent(.pointer_down),
-                    .up, .click, .dblclick => workbench.window_events.fireWindowEvent(.pointer_up),
-                    else => {},
-                }
-                // Deliver captured window gestures before any pane or
-                // overlay performs local hit testing. The owner consumes
-                // window coordinates just like a browser window listener.
-                const pointer_captured = workbench.window_events.beginPointerInput(.fromMouse(event.*));
-                defer workbench.window_events.endPointerInput();
-                if (pointer_captured) {
-                    self.needs_render.* = true;
-                    return;
-                }
-                if (event.kind == .move) terminal_workbench.beginMousePointer(workbench);
-                if (workbench.ui_window.document().pointer_capture != null) switch (event.kind) {
-                    .move, .up, .click, .dblclick => {
-                        if (event.kind != .move) event.kind = .up;
-                        _ = try workbench.ui_window.dispatchMouseAt(event);
-                        return;
-                    },
-                    else => {},
-                };
-                if (workbench.ui_window.hasModalOverlay()) {
-                    const doc = workbench.ui_window.document();
-                    return doc.dispatchMouse(doc.root.?, event);
-                }
-                try terminal_workbench.dispatchMouseAt(workbench, event);
-            },
+            .mouse => |*event| _ = try terminal_workbench.dispatchPointerInput(workbench, event),
         }
     }
 };

@@ -14894,9 +14894,8 @@ fn dispatchDomPointer(workbench: *Workbench, sample: *const ui.MouseEvent) bool 
 }
 
 fn dispatchTabPointer(workbench: *Workbench, mouse: *const ui.MouseEvent) bool {
-    defer workbench.window_events.endPointerInput();
-    if (workbench.window_events.beginPointerInput(.fromMouse(mouse.*))) return true;
-    return dispatchDomPointer(workbench, mouse);
+    var event = mouse.*;
+    return terminal_workbench.dispatchPointerInput(workbench, &event) catch false;
 }
 
 fn dispatchCapturedPointer(workbench: *Workbench, mouse: *const ui.MouseEvent) bool {
