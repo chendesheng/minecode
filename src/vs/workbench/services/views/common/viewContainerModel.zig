@@ -68,6 +68,11 @@ pub const ViewContainer = struct {
 };
 
 pub const ViewContainerModel = struct {
+    pub const ActiveChange = struct {
+        added: []const ViewDescriptor = &.{},
+        removed: []const ViewDescriptor = &.{},
+    };
+
     allocator: Allocator,
     container: ViewContainer,
     views: std.ArrayList(ViewDescriptor),
@@ -75,6 +80,7 @@ pub const ViewContainerModel = struct {
     // The terminal model owns the collapsed flag that upstream ViewPane
     // otherwise keeps in its DOM-backed Pane. Notify the mounted container
     // at mutation time, not on a later layout/render pass.
+    on_did_change_active_view_descriptors: Emitter(ActiveChange),
     on_did_add_visible_view_descriptors: Emitter(void),
     on_did_remove_visible_view_descriptors: Emitter(void),
     on_did_move_visible_view_descriptors: Emitter(void),
@@ -86,6 +92,7 @@ pub const ViewContainerModel = struct {
             .allocator = allocator,
             .container = container,
             .views = .empty,
+            .on_did_change_active_view_descriptors = .init(allocator),
             .on_did_add_visible_view_descriptors = .init(allocator),
             .on_did_remove_visible_view_descriptors = .init(allocator),
             .on_did_move_visible_view_descriptors = .init(allocator),
@@ -95,6 +102,7 @@ pub const ViewContainerModel = struct {
     }
 
     pub fn deinit(self: *ViewContainerModel) void {
+        self.on_did_change_active_view_descriptors.deinit();
         self.on_did_add_visible_view_descriptors.deinit();
         self.on_did_remove_visible_view_descriptors.deinit();
         self.on_did_move_visible_view_descriptors.deinit();
@@ -103,29 +111,51 @@ pub const ViewContainerModel = struct {
         self.views.deinit(self.allocator);
     }
 
-    fn descriptorVisible(view: ViewDescriptor) bool {
-        return view.in_container and view.available and view.visible;
+    fn descriptorActive(view: ViewDescriptor) bool {
+        return view.in_container and view.available;
     }
 
-    fn fireVisibilityChange(self: *ViewContainerModel, before: bool, after: bool) void {
-        if (before == after) return;
-        if (after) self.on_did_add_visible_view_descriptors.fire({}) catch {} else self.on_did_remove_visible_view_descriptors.fire({}) catch {};
+    pub fn hasActiveViewDescriptors(self: *const ViewContainerModel) bool {
+        for (self.views.items) |view| if (descriptorActive(view)) return true;
+        return false;
+    }
+
+    fn descriptorVisible(view: ViewDescriptor) bool {
+        return descriptorActive(view) and view.visible;
+    }
+
+    // Removal is broadcast before the active set changes are announced.
+    // An activation listener may show or hide the view synchronously.
+    fn descriptorChanged(self: *ViewContainerModel, previous: ?ViewDescriptor, current: ?ViewDescriptor) void {
+        const was_active = if (previous) |view| descriptorActive(view) else false;
+        const active = if (current) |view| descriptorActive(view) else false;
+        const was_visible = if (previous) |view| descriptorVisible(view) else false;
+        const visible = if (current) |view| descriptorVisible(view) else false;
+        if (was_visible and !visible) self.on_did_remove_visible_view_descriptors.fire({}) catch {};
+        if (was_active != active) {
+            self.on_did_change_active_view_descriptors.fire(if (active)
+                .{ .added = &.{current.?} }
+            else
+                .{ .removed = &.{previous.?} }) catch {};
+        }
+        if (!was_visible and visible and self.isVisible(current.?.id))
+            self.on_did_add_visible_view_descriptors.fire({}) catch {};
     }
 
     pub fn addView(self: *ViewContainerModel, view: ViewDescriptor) !void {
         for (self.views.items) |*existing| {
             if (std.mem.eql(u8, existing.id, view.id)) {
-                const before = descriptorVisible(existing.*);
+                const before = existing.*;
                 const collapsed_changed = existing.collapsed != view.collapsed;
                 existing.* = view;
-                self.fireVisibilityChange(before, descriptorVisible(view));
+                self.descriptorChanged(before, view);
                 if (collapsed_changed) self.on_did_change_collapsed.fire({}) catch {};
                 return;
             }
         }
         try self.views.append(self.allocator, view);
         if (self.active_view == null and descriptorVisible(view)) self.active_view = view.id;
-        self.fireVisibilityChange(false, descriptorVisible(view));
+        self.descriptorChanged(null, view);
     }
 
     pub fn removeView(self: *ViewContainerModel, id: []const u8) void {
@@ -133,7 +163,7 @@ pub const ViewContainerModel = struct {
             if (std.mem.eql(u8, view.id, id)) {
                 _ = self.views.orderedRemove(index);
                 if (self.active_view != null and std.mem.eql(u8, self.active_view.?, id)) self.active_view = null;
-                self.fireVisibilityChange(descriptorVisible(view), false);
+                self.descriptorChanged(view, null);
                 return;
             }
         }
@@ -143,9 +173,9 @@ pub const ViewContainerModel = struct {
         for (self.views.items) |*view| {
             if (std.mem.eql(u8, view.id, id)) {
                 if (view.visible == visible) return;
-                const before = descriptorVisible(view.*);
+                const before = view.*;
                 view.visible = visible;
-                self.fireVisibilityChange(before, descriptorVisible(view.*));
+                self.descriptorChanged(before, view.*);
                 return;
             }
         }
@@ -162,9 +192,9 @@ pub const ViewContainerModel = struct {
         for (self.views.items) |*view| {
             if (!std.mem.eql(u8, view.id, id)) continue;
             if (view.available == available) return;
-            const before = descriptorVisible(view.*);
+            const before = view.*;
             view.available = available;
-            self.fireVisibilityChange(before, descriptorVisible(view.*));
+            self.descriptorChanged(before, view.*);
             return;
         }
     }
@@ -272,16 +302,16 @@ pub const ViewContainerModel = struct {
             if (!std.mem.eql(u8, source.id, id)) continue;
             for (target.views.items) |*destination| {
                 if (!std.mem.eql(u8, destination.id, id)) continue;
-                const source_visible = descriptorVisible(source.*);
-                const target_visible = descriptorVisible(destination.*);
+                const before = source.*;
                 destination.* = source.*;
                 destination.visible = true;
                 destination.collapsed = false;
                 destination.order = order;
                 destination.size = null;
                 source.in_container = false;
-                self.fireVisibilityChange(source_visible, false);
-                target.fireVisibilityChange(target_visible, descriptorVisible(destination.*));
+                const moved = destination.*;
+                self.descriptorChanged(before, null);
+                target.descriptorChanged(null, moved);
                 return true;
             }
         }
