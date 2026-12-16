@@ -1857,3 +1857,104 @@ test "event: document listeners survive Document.clear" {
     _ = doc.dispatchKey(.enter, .{});
     try std.testing.expectEqual(@as(usize, 1), calls);
 }
+
+test "mouse boundary events use both paths, skip shared ancestors and precede motion" {
+    var window = try ui.Window.init(std.testing.allocator, .{ .cols = 30, .rows = 8 });
+    defer window.deinit();
+    const doc = window.document();
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+    const a = try root.appendChild(try doc.createElement(.div));
+    const b = try root.appendChild(try doc.createElement(.div));
+    const left = try a.appendChild(try doc.createElement(.div));
+    const right = try b.appendChild(try doc.createElement(.div));
+    const Log = struct {
+        calls: [32]u8 = undefined,
+        len: usize = 0,
+        related: ?*dom.Node = null,
+        fn log(ctx: ?*anyopaque, event: *MouseEvent) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx.?));
+            self.calls[self.len] = if (event.boundary) |kind| switch (kind) {
+                .out => if (event.phase == .bubble) 'O' else 'o',
+                .over => if (event.phase == .bubble) 'V' else 'v',
+                .leave => 'l',
+                .enter => 'e',
+            } else 'm';
+            self.len += 1;
+            if (event.boundary == .enter) self.related = event.related_target;
+        }
+    };
+    var log = Log{};
+    for ([_]*dom.Node{ root, a, b, left, right }) |node| {
+        try node.addEventListener(.{ .context = &log, .mouse_enter = Log.log, .mouse_leave = Log.log, .mouse_out = Log.log, .mouse_over = Log.log });
+    }
+    try root.addEventListener(.{ .context = &log, .mouse_move = Log.log });
+    var move: MouseEvent = .{ .kind = .move };
+    doc.dispatchMouse(left, &move);
+    try std.testing.expectEqualStrings("vVVeeem", log.calls[0..log.len]);
+    log.len = 0;
+    doc.dispatchMouse(right, &move);
+    try std.testing.expectEqualStrings("oOOllvVVeem", log.calls[0..log.len]);
+    try std.testing.expectEqual(left, log.related.?);
+    log.len = 0;
+    doc.dispatchMouse(right, &move);
+    try std.testing.expectEqualStrings("m", log.calls[0..log.len]);
+    log.len = 0;
+    move.x = 31;
+    try std.testing.expect(try window.dispatchMouseAt(&move));
+    try std.testing.expectEqualStrings("oOOlll", log.calls[0..log.len]);
+    try std.testing.expect(doc.hoverTarget() == null);
+}
+
+test "mouse boundary callbacks can remove the incoming target before motion" {
+    var window = try ui.Window.init(std.testing.allocator, .{ .cols = 30, .rows = 8 });
+    defer window.deinit();
+    const doc = window.document();
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+    const a = try root.appendChild(try doc.createElement(.div));
+    const b = try root.appendChild(try doc.createElement(.div));
+    const Actions = struct {
+        fn remove(_: ?*anyopaque, event: *MouseEvent) void {
+            event.related_target.?.remove();
+        }
+        fn moved(ctx: ?*anyopaque, _: *MouseEvent) void {
+            const seen: *bool = @ptrCast(@alignCast(ctx.?));
+            seen.* = true;
+        }
+    };
+    var seen = false;
+    try a.addEventListener(.{ .mouse_out = Actions.remove });
+    try b.addEventListener(.{ .context = &seen, .mouse_move = Actions.moved });
+    var move: MouseEvent = .{ .kind = .move };
+    doc.dispatchMouse(a, &move);
+    doc.dispatchMouse(b, &move);
+    try std.testing.expect(!seen);
+    try std.testing.expect(move.target == null);
+    try std.testing.expect(doc.hoverTarget() == null);
+}
+
+test "window captures mouse leave without a target listener and can reset the document" {
+    var window = try ui.Window.init(std.testing.allocator, .{ .cols = 12, .rows = 4 });
+    defer window.deinit();
+    const doc = window.document();
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+    const old = try root.appendChild(try doc.createElement(.div));
+    const next = try root.appendChild(try doc.createElement(.div));
+    const Actions = struct {
+        fn clear(ctx: ?*anyopaque, event: *MouseEvent) void {
+            const seen: *bool = @ptrCast(@alignCast(ctx.?));
+            seen.* = event.phase == .capture;
+            event.document.?.clear();
+        }
+    };
+    var seen = false;
+    try doc.addWindowEventListener(.{ .capture = true, .context = &seen, .mouse_leave = Actions.clear });
+    var move: MouseEvent = .{ .kind = .move };
+    doc.dispatchMouse(old, &move);
+    doc.dispatchMouse(next, &move);
+    try std.testing.expect(seen);
+    try std.testing.expect(move.target == null);
+    try std.testing.expect(doc.hoverTarget() == null);
+}

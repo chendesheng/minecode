@@ -339,7 +339,8 @@ Lightpanda's `EventTarget`/`EventManager` and TermDOM's browser layer:
 - Every node has a listener list (`addEventListener` /
   `removeEventListener`). A listener is a struct of optional callbacks
   (`key_down`, `mouse_down`, `mouse_move`, `mouse_up`, `click`, `dblclick`,
-  `wheel`, `focus`, `blur`, `focus_in`, `focus_out`, `input`, `change`) plus an
+  `wheel`, `mouse_out`, `mouse_leave`, `mouse_over`, `mouse_enter`,
+  `focus`, `blur`, `focus_in`, `focus_out`, `input`, `change`) plus an
   optional context. There is no `Event` inheritance tree and no per-type `on*`
   property; form controls use the small bubbling `UiEvent` for
   `input`/`change` (§4.5). Entries are stable and
@@ -358,6 +359,13 @@ Lightpanda's `EventTarget`/`EventManager` and TermDOM's browser layer:
   receives keys before any widget takes focus. `Document.focusedElement()`
   returns the focused element or null, which distinguishes "nothing focused"
   from "the root is focused".
+- On a change of pointer target, the document emits bubbling `mouse_out`,
+  then `mouse_leave` from the old target up to the common ancestor (excluded).
+  Bubbling `mouse_over` precedes `mouse_enter` from the outermost new
+  ancestor down to the target. Enter and leave support capture and do not
+  bubble. The pointer's other endpoint is `related_target`. These events
+  derive from one terminal motion sample. Paint-only hover updates do not
+  dispatch events, and there is no separate browser pointer-event stream.
 - Mouse events carry zero-based terminal-cell coordinates. `Window.elementFromPoint`
   solves pending layout, walks the box tree in reverse paint order and clips to
   `overflow: hidden`/`clip`; a text hit reports its parent element, like the DOM

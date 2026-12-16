@@ -633,8 +633,11 @@ pub const Window = struct {
             if (event.kind == .up) self.doc.pointer_capture = null;
             return changed;
         };
-        const changed = moving and try self.updateHoverAt(event.x, event.y);
-        const target = (if (moving) self.doc.hoverTarget() else try self.elementFromPoint(event.x, event.y)) orelse {
+        const hit_node = if (event.x < self.doc.cols and event.y < self.doc.rows) try self.elementFromPoint(event.x, event.y) else null;
+        const changed = moving and self.doc.hoverTarget() != hit_node;
+        if (moving) self.hover_cell = if (hit_node != null) .{ event.x, event.y } else null;
+        const target = hit_node orelse {
+            if (moving) @import("dom/event.zig").updateMouseTarget(&self.doc, null, event);
             self.setPressedControl(null);
             return changed;
         };

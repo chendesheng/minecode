@@ -22,9 +22,9 @@
 //! all-motion report a terminal sends in mode 1003: button-held motion drives
 //! drags, and idle motion updates the document's hover target. The painter
 //! applies `Element.hover_style` to that element and its ancestors. Style
-//! declarations do cascade, but there is no selector engine, no transition and
-//! no implicit enter/leave synthesis; the host decides what motion means
-//! beyond the hover chain.
+//! declarations cascade without selectors or transitions. On a change of
+//! target, mouse boundary events follow TermDOM resolvePendingHover and
+//! WebKit EventHandler. The terminal has a single pointer and document.
 //!
 //! Terminals report presses but no click count, so the host stamps
 //! `MouseEvent.detail` with `ClickTracker`. A left click whose count is even
@@ -434,11 +434,16 @@ pub const UiEvent = struct {
 /// released, not `none`, and motion names the button held during the drag.
 pub const MouseButton = enum { none, left, middle, right };
 
+pub const MouseBoundary = enum { out, leave, over, enter };
 pub const MouseKind = enum { down, move, up, click, dblclick, wheel };
 
 /// A mouse event in terminal-cell coordinates, both zero-based.
 pub const MouseEvent = struct {
     kind: MouseKind = .down,
+    /// Boundary events derive from motion. Keep them distinct from the
+    /// decoded sample so a terminal driver cannot inject a partial crossing.
+    boundary: ?MouseBoundary = null,
+    related_target: ?*dom.Node = null,
     x: usize = 0,
     y: usize = 0,
     button: MouseButton = .none,
@@ -547,6 +552,10 @@ pub const Listener = struct {
     key_down: ?*const fn (context: ?*anyopaque, event: *KeyEvent) void = null,
     mouse_down: ?*const fn (context: ?*anyopaque, event: *MouseEvent) void = null,
     mouse_move: ?*const fn (context: ?*anyopaque, event: *MouseEvent) void = null,
+    mouse_out: ?*const fn (context: ?*anyopaque, event: *MouseEvent) void = null,
+    mouse_leave: ?*const fn (context: ?*anyopaque, event: *MouseEvent) void = null,
+    mouse_over: ?*const fn (context: ?*anyopaque, event: *MouseEvent) void = null,
+    mouse_enter: ?*const fn (context: ?*anyopaque, event: *MouseEvent) void = null,
     mouse_up: ?*const fn (context: ?*anyopaque, event: *MouseEvent) void = null,
     click: ?*const fn (context: ?*anyopaque, event: *MouseEvent) void = null,
     dblclick: ?*const fn (context: ?*anyopaque, event: *MouseEvent) void = null,
@@ -566,6 +575,10 @@ pub const Listener = struct {
             a.key_down == b.key_down and
             a.mouse_down == b.mouse_down and
             a.mouse_move == b.mouse_move and
+            a.mouse_out == b.mouse_out and
+            a.mouse_leave == b.mouse_leave and
+            a.mouse_over == b.mouse_over and
+            a.mouse_enter == b.mouse_enter and
             a.mouse_up == b.mouse_up and
             a.click == b.click and
             a.dblclick == b.dblclick and
@@ -1020,6 +1033,101 @@ fn runDefaultAction(document: *dom.Document, event: *KeyEvent, scope: ?*dom.Node
     return if (scope) |root| moveFocusWithin(document, root, direction) else moveFocus(document, direction);
 }
 
+fn dispatchMousePath(document: *dom.Document, target: *dom.Node, event: *MouseEvent, lifetime: dom.Document.Generation) void {
+    if (!event.propagation_stopped) invokeMouseListenerEntries(&document.window_listeners, event, true);
+    if (!lifetime.isCurrent()) return;
+    if (!event.propagation_stopped) invokeMouseListenerEntries(&document.document_listeners, event, true);
+    if (!lifetime.isCurrent()) return;
+    if (document.active_capture_listeners != 0) {
+        dispatchMouseCapture(target, event, lifetime);
+        if (!lifetime.isCurrent()) return;
+    }
+    if (!event.propagation_stopped) dispatchMouseAtTarget(target, event);
+    if (!lifetime.isCurrent()) return;
+    if (event.boundary == .enter or event.boundary == .leave) return;
+    if (!event.propagation_stopped) dispatchMouseBubble(target, event, lifetime);
+    if (!lifetime.isCurrent()) return;
+    if (!event.propagation_stopped) invokeMouseListenerEntries(&document.document_listeners, event, false);
+    if (!lifetime.isCurrent()) return;
+    if (!event.propagation_stopped) invokeMouseListenerEntries(&document.window_listeners, event, false);
+    if (!lifetime.isCurrent()) return;
+}
+
+fn fireBoundary(document: *dom.Document, target: *dom.Node, related: ?*dom.Node, kind: MouseBoundary, sample: *const MouseEvent) void {
+    var event = MouseEvent{
+        .kind = .move,
+        .boundary = kind,
+        .target = target,
+        .related_target = related,
+        .document = document,
+        .x = sample.x,
+        .y = sample.y,
+        .mods = sample.mods,
+        .button = sample.button,
+    };
+    dispatchMousePath(document, target, &event, document.currentGeneration());
+}
+
+fn capturesBoundary(entries: []const ListenerEntry) bool {
+    for (entries) |entry| {
+        if (!entry.removed and entry.listener.capture and
+            (entry.listener.mouse_leave != null or entry.listener.mouse_enter != null)) return true;
+    }
+    return false;
+}
+
+/// Snapshot both chains before the first callback. A listener can replace
+/// either subtree or clear the document while the pointer is crossing it.
+pub fn updateMouseTarget(document: *dom.Document, next: ?*dom.Node, sample: *const MouseEvent) void {
+    const previous = document.hoverTarget();
+    if (!document.setHoverTarget(next)) return;
+    const lifetime = document.currentGeneration();
+    const shared = if (previous != null and next != null) commonInclusiveAncestor(previous.?, next.?) else null;
+    var storage: [max_stack_ancestors]*dom.Node = undefined;
+    var count: usize = 0;
+    for ([_]?*dom.Node{ previous, next }) |target| {
+        var cur = target;
+        while (cur != shared) : (cur = cur.?.parent) count += 1;
+    }
+    const nodes = if (count <= storage.len) storage[0..count] else document.allocator.alloc(*dom.Node, count) catch return;
+    defer if (count > storage.len) document.allocator.free(nodes);
+    var len: usize = 0;
+    var split: usize = 0;
+    for ([_]?*dom.Node{ previous, next }, 0..) |target, index| {
+        var cur = target;
+        while (cur != shared) : (cur = cur.?.parent) {
+            nodes[len] = cur.?.retain();
+            len += 1;
+        }
+        if (index == 0) split = len;
+    }
+    if (shared) |node| _ = node.retain();
+    defer if (lifetime.isCurrent()) {
+        for (nodes) |node| node.release();
+        if (shared) |node| node.release();
+    };
+    const capture = document.active_capture_listeners != 0 or capturesBoundary(document.document_listeners.items) or
+        capturesBoundary(document.window_listeners.items);
+    if (previous) |node| fireBoundary(document, node, next, .out, sample);
+    if (!lifetime.isCurrent()) return;
+    for (nodes[0..split]) |node| {
+        if (node.bits.has_listeners or capture)
+            fireBoundary(document, node, next, .leave, sample);
+        if (!lifetime.isCurrent()) return;
+    }
+    if (next) |node| {
+        if (document.hoverTarget() != node) return;
+        fireBoundary(document, node, previous, .over, sample);
+        while (len > split) {
+            if (!lifetime.isCurrent() or document.hoverTarget() != node) return;
+            len -= 1;
+            const entered = nodes[len];
+            if ((entered.bits.has_listeners or capture) and entered.contains(node))
+                fireBoundary(document, entered, previous, .enter, sample);
+        }
+    }
+}
+
 /// Dispatches a mouse event at `target`, the element hit-tested for the cell.
 /// The propagation flags are reset before the dispatch. A non-canceled press
 /// focuses the nearest focusable ancestor (or blurs), as TermDOM and browsers
@@ -1042,10 +1150,10 @@ pub fn dispatchMouse(document: *dom.Document, target: *dom.Node, event: *MouseEv
     event.propagation_stopped = false;
     event.immediate_stopped = false;
 
-    // Idle motion moves the pointer target; hover chains are derived from it
-    // by `Node.isHovered` and painted from `Element.hover_style`. This is
-    // paint state only and never invalidates layout.
-    if (event.kind == .move) _ = document.setHoverTarget(target);
+    if (event.kind == .move) {
+        updateMouseTarget(document, target, event);
+        if (!lifetime.isCurrent() or document.hoverTarget() != target) return;
+    }
 
     if (document.text_selection.beforeMouse(target, event)) return;
 
@@ -1057,21 +1165,7 @@ pub fn dispatchMouse(document: *dom.Document, target: *dom.Node, event: *MouseEv
         if (input.isDisabled()) return;
         input.setChecked(!previous);
     }
-    if (!event.propagation_stopped) invokeMouseListenerEntries(&document.window_listeners, event, true);
-    if (!lifetime.isCurrent()) return;
-    if (!event.propagation_stopped) invokeMouseListenerEntries(&document.document_listeners, event, true);
-    if (!lifetime.isCurrent()) return;
-    if (document.active_capture_listeners != 0) {
-        dispatchMouseCapture(target, event, lifetime);
-        if (!lifetime.isCurrent()) return;
-    }
-    if (!event.propagation_stopped) dispatchMouseAtTarget(target, event);
-    if (!lifetime.isCurrent()) return;
-    if (!event.propagation_stopped) dispatchMouseBubble(target, event, lifetime);
-    if (!lifetime.isCurrent()) return;
-    if (!event.propagation_stopped) invokeMouseListenerEntries(&document.document_listeners, event, false);
-    if (!lifetime.isCurrent()) return;
-    if (!event.propagation_stopped) invokeMouseListenerEntries(&document.window_listeners, event, false);
+    dispatchMousePath(document, target, event, lifetime);
     if (!lifetime.isCurrent()) return;
     if (checkbox) |input| {
         if (input.isCheckbox()) {
@@ -1222,18 +1316,26 @@ fn invokeMouseListenersRare(node: *dom.Node, rare: *const dom.NodeRareData, even
 }
 
 fn invokeMouseListener(listener: Listener, event: *MouseEvent) void {
-    const handler = switch (event.kind) {
+    const handler = (if (event.boundary) |kind| switch (kind) {
+        .out => listener.mouse_out,
+        .leave => listener.mouse_leave,
+        .over => listener.mouse_over,
+        .enter => listener.mouse_enter,
+    } else switch (event.kind) {
         .down => listener.mouse_down,
         .move => listener.mouse_move,
         .up => listener.mouse_up,
         .click => listener.click,
         .dblclick => listener.dblclick,
         .wheel => listener.wheel,
-    } orelse return;
+    }) orelse return;
     handler(listener.context, event);
 }
 
 fn invokeMouseListenerEntries(entries: *const std.ArrayListUnmanaged(ListenerEntry), event: *MouseEvent, capture: bool) void {
+    // Document and Window do not have a Node identity.
+    event.current_target = null;
+    event.phase = if (capture) .capture else .bubble;
     const end = entries.items.len;
     var index: usize = 0;
     while (index < end and index < entries.items.len) : (index += 1) {
