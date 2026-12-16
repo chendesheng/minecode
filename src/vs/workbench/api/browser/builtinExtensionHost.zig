@@ -197,6 +197,18 @@ pub const BuiltinExtensionHost = struct {
     pub fn dispatchEditorKey(self: *BuiltinExtensionHost, event: *KeyInputEvent) bool {
         if (!self.hasKeyHandlers()) return false;
         const tab = self.services.editors.activeEditorPane() orelse return false;
+        // The compiled modal handlers have no upstream browser equivalent.
+        // Yield reserved window bindings before the extension interprets raw
+        // keys. The window resolver owns execution and user remappings.
+        if (textControl(tab)) |editor| if (editor.keybinding_dispatch) |dispatch| {
+            if (dispatch.soft_dispatch) |resolve| if (resolve(dispatch.context, event.*)) |result| {
+                if (result.commandId) |id| {
+                    if (std.mem.eql(u8, id, "workbench.action.quit") or
+                        std.mem.eql(u8, id, "workbench.action.quickOpen") or
+                        std.mem.eql(u8, id, "workbench.action.showCommands")) return false;
+                }
+            };
+        };
         if (!tab.prepareTextInput(event)) return false;
         if (!self.dispatchKey(event)) return false;
         // A command can synchronously close or replace its own pane.

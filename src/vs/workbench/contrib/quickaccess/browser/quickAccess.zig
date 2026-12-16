@@ -153,6 +153,7 @@ pub const Host = struct {
     preferences: ?*const @import("../../../services/preferences/common/preferences.zig").IPreferencesService = null,
     code_editors: ?*const @import("../../../../editor/browser/services/codeEditorService.zig").ICodeEditorService = null,
     lookup_keycaps: ?platform_commands_quick_access.LookupKeycaps = null,
+    keybindings: ?*const ?*@import("../../../services/keybinding/browser/keybindingService.zig").KeybindingService = null,
     context: *anyopaque,
     open_file: ?*const fn (context: *anyopaque, path: []const u8) anyerror!void = null,
     report_error: *const fn (context: *anyopaque, message: []const u8) void,
@@ -328,6 +329,17 @@ pub const QuickAccessService = struct {
         if (event.default_prevented or !self.isOpen()) return;
         event.stopImmediatePropagation();
         event.preventDefault();
+        // The terminal InputBox consumes unknown chords at target. Offer the
+        // configured Quit binding to the resolver once during capture. Keep
+        // Ctrl+P and other picker navigation local.
+        if (self.host.keybindings) |slot| if (slot.*) |bindings| {
+            if (bindings.softDispatch(event.*).commandId) |id| {
+                if (std.mem.eql(u8, id, "workbench.action.quit")) {
+                    _ = bindings.dispatch(event.*);
+                    return;
+                }
+            }
+        };
         _ = self.handleKey(event);
     }
 

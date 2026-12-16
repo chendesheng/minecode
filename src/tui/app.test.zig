@@ -298,6 +298,11 @@ test "app: vim motions reach the hover before the extension key handler" {
     var host = FakeHost{};
     const keys = try workbench.builtin_host.context.key_input.register(.{ .context = &host, .handle = FakeHost.handle });
     defer keys.dispose();
+    var open = ui.KeyEvent{ .key = .{ .char = 'p' }, .mods = .{ .ctrl = true } };
+    try std.testing.expect(!workbench.builtin_host.dispatchEditorKey(&open));
+    var quit = ui.KeyEvent{ .key = .{ .char = 'q' }, .mods = .{ .alt = true } };
+    try std.testing.expect(!workbench.builtin_host.dispatchEditorKey(&quit));
+    try std.testing.expectEqual(@as(usize, 0), host.calls);
     var motion = ui.KeyEvent{ .key = .{ .char = 'j' } };
 
     // `gh` opened this hover from the keyboard. The motion key reaches the

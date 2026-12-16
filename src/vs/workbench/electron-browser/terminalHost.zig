@@ -290,20 +290,6 @@ fn invalidateImageParts(self: *Workbench) void {
     }
 }
 
-/// Resolve shortcuts that precede modal editor input. While the picker
-/// is open Ctrl+P navigates its list. Quit remains available above it.
-pub fn dispatchPriorityKeybinding(self: *Workbench, event: *const ui.KeyEvent) !bool {
-    const service = try self.ensureGlobalService();
-    // TerminalInstance owns shortcut resolution before bytes reach the PTY.
-    if (!self.quick_access.isOpen() and self.terminalFocused()) return false;
-    const command = service.softDispatch(event.*).commandId orelse return false;
-    if (std.mem.eql(u8, command, @import("./desktop.contribution.zig").quit_id)) return service.dispatch(event.*);
-    if (self.quick_access.isOpen()) return false;
-    if (!std.mem.eql(u8, command, "workbench.action.quickOpen") and
-        !std.mem.eql(u8, command, "workbench.action.showCommands")) return false;
-    return service.dispatch(event.*);
-}
-
 /// Workbench-global shortcuts through the abstract keybinding service.
 /// Skipped while quick access owns the keyboard so Ctrl+P keeps cycling
 /// the open picker.

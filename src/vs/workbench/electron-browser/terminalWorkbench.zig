@@ -2063,6 +2063,7 @@ pub const TerminalWorkbench = struct {
                 .preferences = &self.preferences_api,
                 .code_editors = &self.code_editor_api,
                 .lookup_keycaps = quickLookupKeycaps,
+                .keybindings = &self.global_service,
                 .report_error = quickReportError,
                 .cancel_popups = quickCancelPopups,
                 .active_container = quickActiveContainer,

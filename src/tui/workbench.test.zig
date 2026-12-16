@@ -8847,10 +8847,10 @@ test "Workbench: Alt-Q quits clean through the lifecycle" {
     _ = try workbench.core.on_did_shutdown.listen(&did_shutdown, Listener.onDidShutdown);
 
     const ctrl_q = ui.KeyEvent{ .key = .{ .char = 'q' }, .mods = .{ .ctrl = true } };
-    try std.testing.expect(!(try terminal_workbench.dispatchPriorityKeybinding(workbench, &ctrl_q)));
+    try std.testing.expect(!dispatchWindowKey(workbench, &ctrl_q));
     try std.testing.expect(!did_shutdown);
     const alt_q = ui.KeyEvent{ .key = .{ .char = 'q' }, .mods = .{ .alt = true } };
-    try std.testing.expect(try terminal_workbench.dispatchPriorityKeybinding(workbench, &alt_q));
+    try std.testing.expect(dispatchWindowKey(workbench, &alt_q));
     try std.testing.expect(!workbench.isDialogOpen());
     try std.testing.expect(workbench.lifecycle.will_shutdown);
     try std.testing.expect(did_shutdown);
@@ -8877,9 +8877,12 @@ test "Workbench: quit binding respects user overrides while quick access is open
     try workbench.commands.execute("workbench.action.showCommands");
     try std.testing.expect(workbench.isQuickAccessOpen());
     const alt_q = ui.KeyEvent{ .key = .{ .char = 'q' }, .mods = .{ .alt = true } };
-    try std.testing.expect(!(try terminal_workbench.dispatchPriorityKeybinding(workbench, &alt_q)));
+    // The picker consumes the former binding and stays open.
+    try std.testing.expect(dispatchWindowKey(workbench, &alt_q));
+    try std.testing.expect(!workbench.lifecycle.will_shutdown);
+    try std.testing.expect(workbench.isQuickAccessOpen());
     const alt_x = ui.KeyEvent{ .key = .{ .char = 'x' }, .mods = .{ .alt = true } };
-    try std.testing.expect(try terminal_workbench.dispatchPriorityKeybinding(workbench, &alt_x));
+    try std.testing.expect(dispatchWindowKey(workbench, &alt_x));
     try std.testing.expect(workbench.lifecycle.will_shutdown);
 }
 

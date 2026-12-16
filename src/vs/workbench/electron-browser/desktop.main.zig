@@ -1059,7 +1059,7 @@ const InputDelivery = struct {
                 }
                 if (!workbench.quick_access.isOpen() and workbench.statusbar.main_part.activeInput() != null)
                     return workbench.ui_window.document().dispatchEvent(event);
-                if (try terminal_workbench.dispatchPriorityKeybinding(workbench, event)) return;
+                _ = try workbench.ensureGlobalService();
                 workbench.statusbar.main_part.clearHover();
                 if (workbench.dispatchFocusedDomKey(event)) return;
                 if (workbench.handleTabFocus(event)) return;
