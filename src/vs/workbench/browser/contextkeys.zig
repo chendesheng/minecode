@@ -68,7 +68,6 @@ pub const WindowContextState = struct {
     tree_element_can_expand: bool = false,
     tree_element_has_child: bool = false,
     tree_sticky_scroll_focused: bool = false,
-    tree_find_open: bool = false,
     list_search_active: bool = false,
     /// The anchored breadcrumb picker tree owns the keyboard. This is the
     /// terminal stand-in for upstream's scoped `listFocus` on the picker's
@@ -196,7 +195,6 @@ const WindowContextKeys = struct {
     scm_view_focus: contextkeys.IContextKey,
     explorer_resource_is_root: contextkeys.IContextKey,
     explorer_resource_readonly: contextkeys.IContextKey,
-    tree_find_open: contextkeys.IContextKey,
     resource_scheme: contextkeys.IContextKey,
     editor_read_only: contextkeys.IContextKey,
     legacy_editor_read_only: contextkeys.IContextKey,
@@ -303,7 +301,6 @@ const WindowContextKeys = struct {
             .scm_view_focus = try service.createKey("scmViewFocus", .{ .boolean = false }),
             .explorer_resource_is_root = try service.createKey("explorerResourceIsRoot", .{ .boolean = false }),
             .explorer_resource_readonly = try service.createKey("explorerResourceReadonly", .{ .boolean = false }),
-            .tree_find_open = try service.createKey("treeFindOpen", .{ .boolean = false }),
             .resource_scheme = try service.createKey("resourceScheme", .{ .string = "file" }),
             .editor_read_only = try service.createKey("editorReadonly", .{ .boolean = false }),
             .legacy_editor_read_only = try service.createKey("editorReadOnly", .{ .boolean = false }),
@@ -490,7 +487,6 @@ pub const WorkbenchContextKeysHandler = struct {
         keys.tree_element_can_expand.set(.{ .boolean = state.tree_element_can_expand });
         keys.tree_element_has_child.set(.{ .boolean = state.tree_element_has_child });
         keys.tree_sticky_scroll_focused.set(.{ .boolean = state.tree_sticky_scroll_focused });
-        keys.tree_find_open.set(.{ .boolean = state.tree_find_open });
         keys.breadcrumbs_picker_focus.set(.{ .boolean = state.breadcrumbs_picker_focused });
         keys.focused_view.set(.{ .string = if (state.bulk_edit_preview_focused)
             "refactorPreview"

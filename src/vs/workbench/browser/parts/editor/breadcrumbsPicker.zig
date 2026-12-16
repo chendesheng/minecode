@@ -1000,6 +1000,9 @@ pub const Picker = struct {
     /// VSCodeVim list bindings need no separate key translation here.
     list_focus: list_service.ListFocus,
     list_service: ?*list_service.ListService = null,
+    find_open: @import("../../../../base/common/event.zig").Emitter(bool),
+    file_find: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
+    outline_find: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     file_sticky: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     outline_sticky: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
 
@@ -1011,11 +1014,14 @@ pub const Picker = struct {
             .file_host = file_host,
             .outline_host = outline_host,
             .list_focus = list_service.ListFocus.init(allocator),
+            .find_open = .init(allocator),
         };
         return self;
     }
 
     pub fn deinit(self: *Picker) void {
+        if (self.file_find) |listener| listener.dispose();
+        if (self.outline_find) |listener| listener.dispose();
         if (self.file_sticky) |listener| listener.dispose();
         if (self.outline_sticky) |listener| listener.dispose();
         if (self.file) |picker| picker.deinit();
@@ -1024,6 +1030,7 @@ pub const Picker = struct {
         self.outline = null;
         self.list_service = null;
         self.list_focus.deinit();
+        self.find_open.deinit();
         self.allocator.destroy(self);
     }
 
@@ -1079,6 +1086,7 @@ pub const Picker = struct {
         return .{
             .context = self,
             .is_open = treeFindIsOpen,
+            .on_did_change_find_open_state = &self.find_open,
             .open = treeFindOpen,
             .close = treeFindClose,
             .toggle_mode = treeFindToggleMode,
@@ -1433,11 +1441,16 @@ pub const Picker = struct {
         }
     }
 
+    fn onFindOpenChange(_: bool, self: *Picker) !void {
+        try self.find_open.fire(treeFindIsOpen(self));
+    }
+
     fn onStickyFocusChange(_: bool, self: *Picker) !void {
         if (self.list_focus.focused) try self.list_focus.on_did_change.fire({});
     }
 
     fn bindFileListHandle(self: *Picker) !void {
+        if (self.file_find == null) self.file_find = try self.file.?.tree.tree.view.on_did_change_find_open_state.listenDisposable(self, onFindOpenChange);
         if (self.file_sticky == null) self.file_sticky = try self.file.?.tree.tree.view.on_did_change_sticky_scroll_focused.listenDisposable(self, onStickyFocusChange);
         const list_widget = &self.file.?.tree.tree.view.widget;
         list_widget.multiple_selection_support = false;
@@ -1451,6 +1464,7 @@ pub const Picker = struct {
     }
 
     fn bindOutlineListHandle(self: *Picker) !void {
+        if (self.outline_find == null) self.outline_find = try self.outline.?.tree.tree.view.on_did_change_find_open_state.listenDisposable(self, onFindOpenChange);
         if (self.outline_sticky == null) self.outline_sticky = try self.outline.?.tree.tree.view.on_did_change_sticky_scroll_focused.listenDisposable(self, onStickyFocusChange);
         const list_widget = &self.outline.?.tree.tree.view.widget;
         list_widget.multiple_selection_support = false;

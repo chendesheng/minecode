@@ -642,6 +642,9 @@ pub const ListService = struct {
     configuration: ?configuration.IConfigurationService = null,
     configuration_listener: ?SignalSubscription = null,
     on_did_change_focus: Emitter(void),
+    /// The terminal shares one input between trees. A focus change switches
+    /// its owner even when the tree's own find controller stays open.
+    on_did_change_find_input: Emitter(void),
     on_did_change_selection: Emitter(void),
     on_did_change_scroll: Emitter(void),
 
@@ -653,6 +656,7 @@ pub const ListService = struct {
         selection_listener: usize,
         scroll_listener: usize,
         sticky_listener: ?SignalSubscription = null,
+        find_listener: ?SignalSubscription = null,
         dispose_listener: usize,
 
         fn onFocus(_: void, self: *Registration) !void {
@@ -672,7 +676,15 @@ pub const ListService = struct {
                     }
                 }
             }
+            self.service.on_did_change_find_input.fire({}) catch {};
             self.service.on_did_change_focus.fire({}) catch {};
+        }
+
+        fn onFindOpenChange(open: bool, self: *Registration) !void {
+            if (self.widget.context_scope) |scope| scope.setValue("treeFindOpen", .{ .boolean = open });
+            if (self.service.last_focused_widget == self and self.widget.focus.focused) {
+                try self.service.on_did_change_find_input.fire({});
+            }
         }
 
         fn onStickyFocusChange(_: bool, self: *Registration) !void {
@@ -699,6 +711,7 @@ pub const ListService = struct {
         return .{
             .allocator = allocator,
             .on_did_change_focus = .init(allocator),
+            .on_did_change_find_input = .init(allocator),
             .on_did_change_selection = .init(allocator),
             .on_did_change_scroll = .init(allocator),
         };
@@ -711,6 +724,7 @@ pub const ListService = struct {
         while (self.lists.items.len != 0) self.unregister(self.lists.items[self.lists.items.len - 1]);
         self.lists.deinit(self.allocator);
         self.on_did_change_focus.deinit();
+        self.on_did_change_find_input.deinit();
         self.on_did_change_selection.deinit();
         self.on_did_change_scroll.deinit();
         self.context_key_service = null;
@@ -736,7 +750,10 @@ pub const ListService = struct {
     fn ensureContextScope(self: *ListService, entry: *Registration) !void {
         if (entry.widget.context_scope != null) return;
         const keys = self.context_key_service orelse return;
-        entry.widget.context_scope = try keys.createScoped();
+        const scope = try keys.createScoped();
+        entry.widget.context_scope = scope;
+        const widget = entry.widget;
+        scope.setValue("treeFindOpen", .{ .boolean = if (widget.tree_find) |tree_find| tree_find.is_open(tree_find.context) else false });
         if (entry.widget.on_context_scope) |changed| changed(entry.widget.context, entry.widget.context_scope);
     }
 
@@ -775,7 +792,6 @@ pub const ListService = struct {
         scope.setValue("treeElementCanExpand", .{ .boolean = can_expand });
         scope.setValue("treeElementHasChild", .{ .boolean = has_child });
         scope.setValue("treestickyScrollFocused", .{ .boolean = sticky });
-        scope.setValue("treeFindOpen", .{ .boolean = if (widget.tree_find) |tree_find| tree_find.is_open(tree_find.context) else false });
     }
 
     /// Public refresh hook for owners/tests that mutate registration options
@@ -1375,6 +1391,10 @@ pub const ListService = struct {
             entry.sticky_listener = try changes.listenDisposable(entry, Registration.onStickyFocusChange);
         }
         errdefer if (entry.sticky_listener) |listener| listener.dispose();
+        if (widget.tree_find) |find| {
+            entry.find_listener = try find.on_did_change_find_open_state.listenDisposable(entry, Registration.onFindOpenChange);
+        }
+        errdefer if (entry.find_listener) |listener| listener.dispose();
         entry.dispose_listener = try widget.focus.on_did_dispose.listen(entry, Registration.onDispose);
         errdefer widget.focus.on_did_dispose.unlisten(entry.dispose_listener);
         if (widget.list_widget) |list_widget| {
@@ -1394,18 +1414,21 @@ pub const ListService = struct {
             if (self.context_key_service) |keys| {
                 if (entry.widget.context_scope) |scope| keys.setActiveScope(scope);
             }
+            self.on_did_change_find_input.fire({}) catch {};
         }
     }
 
     fn unregister(self: *ListService, entry: *Registration) void {
         const index = std.mem.indexOfScalar(*Registration, self.lists.items, entry) orelse return;
         _ = self.lists.orderedRemove(index);
-        if (self.last_focused_widget == entry) self.last_focused_widget = null;
+        const was_last = self.last_focused_widget == entry;
+        if (was_last) self.last_focused_widget = null;
         entry.widget.focus.on_did_focus.unlisten(entry.focus_listener);
         entry.widget.focus.on_did_change.unlisten(entry.focus_change_listener);
         entry.widget.focus.on_did_change_selection.unlisten(entry.selection_listener);
         entry.widget.focus.on_did_change_scroll.unlisten(entry.scroll_listener);
         if (entry.sticky_listener) |listener| listener.dispose();
+        if (entry.find_listener) |listener| listener.dispose();
         entry.widget.focus.on_did_dispose.unlisten(entry.dispose_listener);
         if (entry.widget.context_scope) |scope| {
             scope.deinit();
@@ -1413,6 +1436,7 @@ pub const ListService = struct {
             if (entry.widget.on_context_scope) |changed| changed(entry.widget.context, null);
         }
         self.allocator.destroy(entry);
+        if (was_last) self.on_did_change_find_input.fire({}) catch {};
     }
 };
 

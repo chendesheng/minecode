@@ -25192,6 +25192,18 @@ test "Workbench: interactive tree find input drives pattern, navigation and high
     const tree = explorer.tree.tree.view;
     const initial_count = tree.count();
 
+    // The tree can open independently of a command or a window key event.
+    tree.openFind();
+    try std.testing.expect(shell.treeFindInputActive(wb));
+    try std.testing.expect(wb.context_keys.?.interface().getContextKeyValue("treeFindOpen").boolean);
+    wb.focusEditor();
+    try std.testing.expect(!shell.treeFindInputActive(wb));
+    wb.focusSidebar();
+    try std.testing.expect(shell.treeFindInputActive(wb));
+    tree.closeFind();
+    try std.testing.expect(!shell.treeFindInputActive(wb));
+    try std.testing.expect(!wb.context_keys.?.interface().getContextKeyValue("treeFindOpen").boolean);
+
     try wb.commands.execute("list.find");
     try std.testing.expect(tree.isFindOpen());
     try std.testing.expect(shell.treeFindInputActive(wb));
@@ -25244,6 +25256,12 @@ test "Workbench: interactive tree find input drives pattern, navigation and high
     try wb.commands.execute("list.closeFind");
     try std.testing.expect(!tree.isFindOpen());
     try std.testing.expect(!shell.treeFindInputActive(wb));
+
+    tree.openFind();
+    try std.testing.expect(shell.treeFindInputActive(wb));
+    try wb.setWorkspaceFolders(&.{});
+    try std.testing.expect(!shell.treeFindInputActive(wb));
+    try std.testing.expect(wb.list_search_controller.tree_find.widget == null);
 }
 
 test "Workbench: host blur hides context menu and cancels active drags via focus listener" {

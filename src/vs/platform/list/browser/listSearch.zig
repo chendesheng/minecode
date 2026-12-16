@@ -163,7 +163,6 @@ pub const TreeFindInput = struct {
         switch (event.key) {
             .escape => {
                 tree_find.close(tree_find.context);
-                self.stop();
                 return .closed;
             },
             .enter => {
@@ -265,11 +264,30 @@ pub const Controller = struct {
     host: Host,
     list_search: ListSearch = .{},
     tree_find: TreeFindInput = .{},
+    find_input_listener: ?@import("../../../base/common/event.zig").SignalSubscription = null,
     label: dom_text.RetainedOverlayLabel = .{},
     ui_window: ?*ui.Window = null,
     cursor_provider: ?ui.Window.CursorRegistration = null,
     title_rect_ctx: ?*anyopaque = null,
     title_rect_fn: ?*const fn (*anyopaque) ui.Rect = null,
+
+    pub fn registerListeners(self: *Controller) !void {
+        self.find_input_listener = try self.host.lists.on_did_change_find_input.listenSignal(self, onFindInputChanged);
+        try self.onFindInputChanged();
+    }
+
+    fn onFindInputChanged(self: *Controller) !void {
+        const widget = self.host.lists.lastFocusedList();
+        const open = widget != null and widget.?.focus.focused and self.host.lists.treeFindOpen();
+        if (self.tree_find.widget) |current| {
+            if (open and current.focus == widget.?.focus) return;
+            self.tree_find.stop();
+            self.label.hide();
+        } else if (!open) return;
+        if (open) _ = self.tree_find.start(widget.?);
+        self.host.update_context_keys(self.host.context);
+        self.host.request_frame(self.host.context);
+    }
 
     pub fn attachWindow(
         self: *Controller,
@@ -303,6 +321,9 @@ pub const Controller = struct {
     }
 
     pub fn deinit(self: *Controller) void {
+        if (self.find_input_listener) |listener| listener.dispose();
+        self.find_input_listener = null;
+        self.tree_find.stop();
         self.attachWindow(null, null, null);
         self.label.deinit();
     }
@@ -487,12 +508,8 @@ pub const Controller = struct {
                 self.host.request_frame(self.host.context);
                 return true;
             },
-            .closed => {
-                self.label.hide();
-                self.host.update_context_keys(self.host.context);
-                self.host.request_frame(self.host.context);
-                return true;
-            },
+            // The tree's close event already released the input.
+            .closed => return true,
         }
     }
 

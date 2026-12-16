@@ -102,6 +102,7 @@ pub const TreeFindMatchType = enum { fuzzy, contiguous };
 /// Type-erased controller surface registered by every AbstractTree-backed
 /// workbench owner with ListService.
 pub const TreeFindAccess = struct {
+    on_did_change_find_open_state: *@import("../../../common/event.zig").Emitter(bool),
     context: *anyopaque,
     is_open: *const fn (context: *anyopaque) bool,
     open: *const fn (context: *anyopaque) void,
@@ -276,8 +277,7 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
         find_match_rows: std.ArrayList(usize),
         find_label_context: ?*anyopaque = null,
         find_label_provider: ?*const fn (context: *anyopaque, element: *const anyopaque) []const u8 = null,
-        find_open_listener_context: ?*anyopaque = null,
-        find_open_listener: ?*const fn (context: *anyopaque, open: bool) void = null,
+        on_did_change_find_open_state: @import("../../../common/event.zig").Emitter(bool),
 
         pub fn init(
             allocator: std.mem.Allocator,
@@ -309,6 +309,7 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
                 .find_pattern = std.array_list.Managed(u8).init(allocator),
                 .find_previous_pattern = std.array_list.Managed(u8).init(allocator),
                 .find_match_rows = .empty,
+                .on_did_change_find_open_state = .init(allocator),
             };
             self.widget.view.delegate.context = @ptrCast(self);
             self.widget.multiple_selection_support = validated_options.multiple_selection_support;
@@ -320,6 +321,7 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             self.invalidateStickyScroll();
             self.sticky_constrained.deinit(self.allocator);
             self.on_did_change_sticky_scroll_focused.deinit();
+            self.on_did_change_find_open_state.deinit();
             self.sticky_nodes.deinit(self.allocator);
             self.rendered.deinit();
             self.selection_traits.deinit();
@@ -1307,15 +1309,6 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             self.refresh() catch {};
         }
 
-        pub fn setFindOpenListener(
-            self: *AbstractTreeForModel(T, Model),
-            context: *anyopaque,
-            listener: *const fn (context: *anyopaque, open: bool) void,
-        ) void {
-            self.find_open_listener_context = context;
-            self.find_open_listener = listener;
-        }
-
         pub fn findWidgetEnabled(self: *const AbstractTreeForModel(T, Model)) bool {
             return self.find_label_provider != null;
         }
@@ -1515,19 +1508,13 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             self.setFindMatchType(if (self.find_match_type == .contiguous) .fuzzy else .contiguous);
         }
 
-        fn notifyFindOpen(self: *AbstractTreeForModel(T, Model)) void {
-            if (self.find_open_listener) |listener| {
-                listener(self.find_open_listener_context.?, self.find_open);
-            }
-        }
-
         pub fn openFind(self: *AbstractTreeForModel(T, Model)) void {
             if (self.find_open or !self.findWidgetEnabled()) return;
             self.find_open = true;
             if (self.find_previous_pattern.items.len > 0) {
                 self.setFindPattern(self.find_previous_pattern.items) catch {};
             }
-            self.notifyFindOpen();
+            self.on_did_change_find_open_state.fire(self.find_open) catch {};
         }
 
         pub fn closeFind(self: *AbstractTreeForModel(T, Model)) void {
@@ -1536,7 +1523,7 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             self.find_previous_pattern.appendSlice(self.find_pattern.items) catch {};
             self.setFindPattern("") catch {};
             self.find_open = false;
-            self.notifyFindOpen();
+            self.on_did_change_find_open_state.fire(self.find_open) catch {};
         }
 
         fn findAccessIsOpen(context: *anyopaque) bool {
@@ -1618,6 +1605,7 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             return .{
                 .context = self,
                 .is_open = findAccessIsOpen,
+                .on_did_change_find_open_state = &self.on_did_change_find_open_state,
                 .open = findAccessOpen,
                 .close = findAccessClose,
                 .toggle_mode = findAccessToggleMode,

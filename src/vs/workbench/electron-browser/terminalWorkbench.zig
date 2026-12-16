@@ -658,6 +658,7 @@ pub const TerminalWorkbench = struct {
         errdefer self.notification_storage.deinit();
         errdefer self.core.deinit();
         errdefer self.deinitShellModels();
+        errdefer self.list_search_controller.deinit();
         self.outline_service = OutlineService.init(allocator);
         errdefer self.outline_service.deinit();
         self.context_menu_service = .init(allocator, self, reportMenuError);
@@ -1817,6 +1818,7 @@ pub const TerminalWorkbench = struct {
         self.list_search_controller = .{ .host = listSearchHost(self) };
         self.list_search_controller.attachWindow(self.ui_window, self, sidebarTitleRect);
         errdefer self.list_search_controller.deinit();
+        try self.list_search_controller.registerListeners();
         self.host_service = .init(self.allocator, .{ .context = self, .run = requestQuit });
         errdefer self.host_service.deinit();
         self.dialog_service = .init(self.allocator);
@@ -4331,34 +4333,9 @@ pub const TerminalWorkbench = struct {
         return service;
     }
 
-    /// Connect the terminal find input to the tree's find state. The tree
-    /// remains the owner of open/pattern/matches; the input is shown whenever
-    /// the focused widget has an open find controller and closes when that
-    /// controller is closed by a command or focus moves elsewhere.
-    fn syncTreeFindInput(self: *TerminalWorkbench) void {
-        const focused_widget = self.lists.lastFocusedList();
-        if (self.list_search_controller.tree_find.active) {
-            const active_widget = self.list_search_controller.tree_find.widget orelse {
-                self.list_search_controller.tree_find.stop();
-                return;
-            };
-            const same_widget = focused_widget != null and focused_widget.?.focus == active_widget.focus;
-            const is_open = if (active_widget.tree_find) |tree_find| tree_find.is_open(tree_find.context) else false;
-            if (!same_widget or !active_widget.focus.focused or !is_open) self.list_search_controller.tree_find.stop();
-        }
-        if (!self.list_search_controller.tree_find.active) {
-            if (focused_widget) |widget| {
-                if (widget.focus.focused) if (widget.tree_find) |tree_find| {
-                    if (tree_find.is_open(tree_find.context)) _ = self.list_search_controller.tree_find.start(widget);
-                };
-            }
-        }
-    }
-
     fn updateContextKeys(self: *TerminalWorkbench) void {
         const handler = self.core.context_handler orelse return;
         self.lists.refreshContextKeyScopes();
-        self.syncTreeFindInput();
         const active = self.activeTab();
         const terminal_editor = if (active) |tab| tab.terminal_control != null else false;
         const markdown_preview = if (active) |tab| tab.markdown_preview != null else false;
@@ -4420,7 +4397,6 @@ pub const TerminalWorkbench = struct {
             .tree_element_can_expand = if (tree_element) |state| state.can_expand else false,
             .tree_element_has_child = if (tree_element) |state| state.has_child else false,
             .tree_sticky_scroll_focused = sticky_scroll_focused,
-            .tree_find_open = self.lists.treeFindOpen(),
             .list_search_active = self.list_search_controller.list_search.active or self.list_search_controller.tree_find.active,
             .breadcrumbs_picker_focused = self.breadcrumbs.pickerVisible(),
             .statusbar_focused = self.focus == .statusbar,
@@ -4794,7 +4770,6 @@ pub const TerminalWorkbench = struct {
         if (focus != .sidebar) {
             if (self.list_search_controller.list_search.active) stopListSearch(self, false);
             self.list_search_controller.list_search.in_chord = false;
-            if (self.list_search_controller.tree_find.active) self.list_search_controller.tree_find.stop();
         }
         const document = self.ui_window.document();
         if (self.activity_bar_part.dom_root) |root| {
