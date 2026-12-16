@@ -42,8 +42,8 @@ pub const Registration = struct {
 
     /// A shell without a known prompt still owns Ctrl-Space. Check the
     /// focused instance at dispatch, including terminals in editor groups.
-    pub fn skipsShell(self: *Registration, command_id: []const u8, configuration: ?*@import("../../../../services/configuration/browser/configurationService.zig").ConfigurationService) bool {
-        if (!std.mem.eql(u8, command_id, addon.command)) return false;
+    pub fn skipsShell(self: *Registration, command_id: []const u8, configuration: ?*@import("../../../../services/configuration/browser/configurationService.zig").ConfigurationService) ?bool {
+        if (!std.mem.eql(u8, command_id, addon.command)) return null;
         if (configuration) |config| if (!config.getBool("terminal.integrated.suggest.enabled", true)) return false;
         const instance = self.host.focused(self.host.context) orelse return false;
         return instance.shell_type != null and instance.emulator.isAtShellInput();

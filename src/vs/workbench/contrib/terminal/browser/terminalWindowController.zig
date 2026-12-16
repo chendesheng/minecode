@@ -244,7 +244,7 @@ pub const Controller = struct {
     }
 
     pub fn skipsShell(self: *Controller, command_id: []const u8) bool {
-        return terminal_common.skipsShell(command_id) or self.suggest.skipsShell(command_id, self.host.configuration.*);
+        return self.suggest.skipsShell(command_id, self.host.configuration.*) orelse terminal_common.skipsShell(command_id);
     }
 
     pub fn terminalVisible(self: *const Controller) bool {
