@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `c70c9b7ce`.
+This snapshot covers the 2026-12-17 working tree based on `19785c851`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -14,7 +14,7 @@ Paths are relative to `src/vs/workbench/`.
 | `electron-browser/desktop.main.zig` | 1060 | DesktopMain.open, launch setup, restore and reload, launch options, input delivery | Finish separating launch-only service setup from the renderer |
 | `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
 | `electron-browser/terminalHost.zig` | 243 | Readiness, decoding, resize, presentation and image reports | Keep terminal report normalization at the boundary |
-| `electron-browser/terminalWorkbench.zig` | 5895 | Concrete storage, service and context bindings, part wiring and feature adapters | Split configuration and context initialization, provider setup and remaining feature callbacks |
+| `electron-browser/terminalWorkbench.zig` | 5888 | Concrete storage, service and context bindings, part wiring and feature adapters | Split configuration and context initialization, provider setup and remaining feature callbacks |
 
 The production import graph has no `src/tui/` exceptions. The earlier
 `terminalServices.zig` adapter and `browser/workbenchHost.zig` have been
@@ -128,17 +128,17 @@ entry and the generic workbench test fixture.
 | Sidebar and panel mouse | SidebarPart and PanelPart focus mounted content on press. ViewPaneContainer, SearchView and TerminalTabbedView own target feedback. | Right sidebar, Search links, panel tabs, Refactor Preview and terminal input |
 | Split dividers | Sash and view containers update hover, capture and pointer shape from DOM events. The host no longer looks up separator classes. | Native and glyph borders, Alt resize, snap, collapse, double-click, out-of-window drags and wheel during capture |
 | Native file events | The disk provider emits native writes, watcher batches and Git restores. History, editor opening and both language clients subscribe to file service events. | Relative editor opens, public folder deletes, private watches, external reload, dirty conflicts, Markdown diagnostics |
-| Empty pane messages | `PaneCompositePart.layoutEmptyMessage` uses the active body on open, close, layout, theme and registration changes. Terminal attachment notifies the open panel. | Body registered after open, deregistration, lazy service attachment, retained node identity |
+| Empty pane messages | `PaneCompositePart.layoutComposite` uses the active body on open, close, layout, theme and registration changes. Terminal attachment notifies the open panel. | Body registered after open, deregistration, lazy service attachment, retained node identity |
 | Composite badges | ViewContainerActivityAction listens to the matching container. Sidebar, panel and activity bar detach on removal and read the action at paint. | Initial binding, reorder, remove and re-add, unrelated activities, ninth horizontal badge and Problems text |
 | Problems badges | ActivityUpdater and the status contribution resolve the shared marker service at restoration. PanelPart displays the activity without querying diagnostics. | Initial and changed diagnostic counts, disposal |
-| Panel key forwarding | PanelPart targets the active mounted view. MarkersView handles its filter only on its own keydown path. | Problems filter history, switching to Debug Console, Escape and panel shortcuts |
+| Panel key forwarding | PanelPart targets the active mounted view. The Problems filter receives mounted control layout on reveal, resize and theme changes. Its focused node owns keyboard input and the clipped caret. | Problems filter history, switching to Debug Console, Escape and panel shortcuts |
 | Status keys | The window listener resolves navigation and Escape. StatusbarPart focuses its own container after clearing the entry. | Entry navigation, hover dismissal, two Escape presses and Ctrl-Alt-S |
 | Image keyboard and mouse | RegisteredPane binds the selected image input at creation. ImagePreviewPane disposes it after the view and reopens the bound input through IEditorService. | Zoom after activation, fallback with another group active, reload and session restore |
 | Settings pointer input | SettingsEditor2 listens on the mounted body. The window owns click activation and default focus. Clear Search returns focus to the query. | Checkbox press and release across repaint, description click, category focus, hover and enum popup |
 | Group changes | EditorPart reports grid order changes to EditorGroupView. The mounted empty container receives focus before keyboard input. | Split, move, remove, restore and watermark shortcuts |
 | Extension input | BuiltinExtensionHost shares a window registry with its children. EditorPane selects the focused text control. The view relays keydown through ViewController. BuiltinExtensionHost listens on the active editor and detaches with its mouse subscription. | Registration removal during delivery, Vim, Helix, canceled keydown and Tab |
 | Focus hints | A desktop action binds F4. Closing the overlay restores focus and applies the chosen action. The controller applies word selection and closes on the window resize event. | Remapping, wheel dismissal, word selection and both Multi Diff fold glyphs |
-| Pane input | Registered panes and Markdown listen on their mounted bodies. Text and diff panes apply uncanceled keydown as a native default. EditorPart owns Tab traversal at the editor boundary. The receiving editor inserts each decoded paste as one edit. The editor selection listener sends the delta directly to the extension host. The preview delegate owns clipboard and link actions. Search Editor uses its focused header and mounted query form. | Preview links, selection copy, side-by-side navigation and inactive query rejection |
+| Pane input | Registered panes and Markdown listen on their mounted bodies. Text and diff panes apply uncanceled keydown as a native default. EditorPart owns Tab traversal at the editor boundary. The receiving editor inserts each decoded paste as one edit. The editor selection listener sends the delta directly to the extension host. The preview delegate owns clipboard and link actions. Search Editor lays out the query form on mount, resize, height and theme changes. Its focused inputs update before paint. | Preview links, selection copy, side-by-side navigation and inactive query rejection |
 | Terminal reports | TerminalEditor binds its instance element. TerminalTabbedView receives panel input. TerminalInstance resolves shortcuts before encoding keys, ordered paste and local mouse reports. TerminalConfigurationService detaches its settings listener before replacement. | Repaint, scroll without focus, resize, move between hosts and detached node |
 | Native wait and input loop | NativeWindow observes shutdown and owns WaitWindow. TerminalHostLoop drives readiness and joins handlers before returning. | Dirty close, external editor, streamed pager and installed PTY cases |
 

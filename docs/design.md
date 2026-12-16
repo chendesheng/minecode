@@ -1557,8 +1557,15 @@ input handling and resets its held button on focus change. Markdown preview
 links and source clicks go through the current preview delegate, replacing
 the extension webview message transport. The preview receives clipboard
 access from its manager. Search Editor focuses the query on opening and
-receives events through the mounted form before the next paint. Result
-scrolling remains with the editor.
+receives events through the mounted form before the next paint. Expanding
+the pattern inputs emits a height change and updates the results inset
+immediately. Resize and theme changes lay out the form. Result scrolling
+remains with the editor. The sidebar still uses a render signature.
+
+The Problems filter uses a focused, single-row terminal label inside the
+retained composite. Layout, reveal and theme events place the control.
+The document clips its caret to the field. Changes apply immediately.
+The browser filter's delayed projection and count badge are still open.
 
 The window hit-tests native mouse input. Each mounted editor container
 adapts coordinates for embedded surfaces such as Multi Diff. Events

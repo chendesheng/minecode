@@ -8,7 +8,7 @@ adapters, their direct importers and the tests covering each extraction.
 | Area | Implemented | Still open |
 | --- | --- | --- |
 | Browser and services | UI queue, timers, capture, window listeners, presentation hooks, descriptors, singleton registry and strict startup | Remove application-specific native forwarding and finish extension transport readiness |
-| Desktop startup | DesktopMain.open, typed Workbench.startup, editor restoration and NativeWindow creation. IWorkbenchHost and workbenchHost.zig have been removed. | Split context consumers, remaining service construction and launch setup |
+| Desktop startup | DesktopMain.open, typed Workbench.startup, editor restoration and NativeWindow creation. IWorkbenchHost and workbenchHost.zig have been removed. | Split remaining service construction, feature callbacks and launch setup |
 | Feature owners | Editor and model subscriptions, Explorer and Outline construction, composite mounting, Git activation, merge actions | Client startup, native service bindings and other Phase 4 rows |
 | Rendering | Part-owned presentation hooks, registered overlays and cursor providers. The terminal frame entry delegates to ui.Window. | Finish event-driven updates to retained elements, editor hit testing and caret ownership |
 | Input | Dialog, menu and Quick Input capture, window keybindings, tab drag cancellation, pane input and terminal reports | Remove remaining pane coordinate adapters |
@@ -430,10 +430,19 @@ configuration and some feature consumers.
   The registered parts, views and controls own their labels. Integration
   tests cover retained list search, tree find, Problems filters and
   placeholder nodes over repeated presentation.
-- [ ] Finish updating labels, Problems filters and Search Editor queries
-  from the same events as upstream.
+- [x] Drive Problems filter placement from composite layout, theme and
+  reveal. Edits update the mounted field and caret before projection.
+  The terminal still applies filtering immediately. The upstream
+  `FilterWidget` delays the filter change and has an inline badge.
+- [x] Move Search Editor form layout out of pane paint. Query details
+  emit a height change. The pane updates the editor inset and lays out
+  the form on mount, resize, theme and height changes. Input, selection
+  and toggle changes update mounted controls. The sidebar still uses
+  a signature when presenting its copy of the widget.
+- [ ] Finish checking label changes against their upstream events and
+  port the remaining filter widget timing and controls.
 - [x] Move sidebar and panel placeholder updates out of paint.
-  `PaneCompositePart.layoutEmptyMessage` receives placement and colors
+  `PaneCompositePart.layoutComposite` receives placement and colors
   on layout and theme changes. The active body updates visibility when
   it mounts, closes or becomes unavailable. A terminal can also attach
   its service after the panel is already open.
@@ -1564,6 +1573,16 @@ workbench suites passed 146/146 steps. The history listener lifetime test
 passed at `0342e3ce7`. The startup change at `c70c9b7ce` passed check,
 check-tests, check-workbench and the TUI and workbench suites with
 5,140 tests passed and 104 skipped.
+
+### Retained query controls on 2026-12-17
+
+The first Search Editor run without header paint failed the context-lines
+hit test. The sidebar's result classes ended at `0x00a3`, overlapping
+the editor's `0x00a0`–`0x00a2`. The mounted number field measured zero
+rows when the sidebar registered last. At `728e9c2e1` the editor owns
+`0x00a8`–`0x00aa`. A regression registers both sheets in one document.
+At `19785c851` the checks, workbench and TUI tests passed 138/138 steps
+with 5,143 tests passed and 104 skipped. All 178 E2E scripts validated.
 
 **Done** means all seven baseline production files are retired, the pager and
 Git patch parser remain separately testable, and the executable uses

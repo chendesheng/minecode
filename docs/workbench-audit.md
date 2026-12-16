@@ -155,6 +155,16 @@ message on layout and color changes. Body registration, removal,
 activation and terminal attachment update it directly. The text for
 an unavailable view differs from the browser's drag target prompt.
 
+The same layout and reveal path supplies bounds to retained controls.
+The Problems filter follows `FilterViewPane.layoutBody` and
+`MarkersView.reInitialize` for positioning and input. Its one-row
+terminal label still filters synchronously and lacks the browser badge.
+Its DOM node owns the caret. Switching composites releases filter focus.
+The editor query uses the `SearchWidget.onDidHeightChange` and
+`SearchEditor.reLayout` sequence for details. Its input and option changes
+update the mounted controls without a paint-time hash. The separate
+sidebar form still computes a render signature.
+
 The composite bar subscribes to container activities through each
 `ViewContainerActivityAction`. Removal disposes the action's listener.
 The sidebar title gets its cell placement from `Part.layout` and listens to
