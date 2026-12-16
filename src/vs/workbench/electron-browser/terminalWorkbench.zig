@@ -225,7 +225,6 @@ const TreeFindInput = @import("../../platform/list/browser/listSearch.zig").Tree
 const scm_common = @import("../contrib/scm/common/scm.zig");
 const scm_view_mod = @import("../contrib/scm/browser/scmViewPane.zig");
 const scm_history_view_mod = @import("../contrib/scm/browser/scmHistoryViewPane.zig");
-const scm_common_history = @import("../contrib/scm/common/history.zig");
 const sidebar_view_state_mod = @import("../browser/parts/views/sidebarViewState.zig");
 const view_pane_container_mod = @import("../browser/parts/views/viewPaneContainer.zig");
 const storage_mod = @import("../../platform/storage/common/storage.zig");
@@ -3710,13 +3709,6 @@ pub const TerminalWorkbench = struct {
                 .status = scmViewStatus,
             },
             .quick_input = self.quick_access.inputService(),
-            .history_host = .{
-                .context = self,
-                .window = &self.window_events,
-                .open_change = historyOpenChange,
-                .status = scmViewStatus,
-                .focus_editor = scmFocusEditor,
-            },
         } });
         self.requestFrame();
     }
@@ -3767,12 +3759,6 @@ pub const TerminalWorkbench = struct {
     fn scmViewStatus(context: *anyopaque, message: []const u8) void {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         self.setStatusHint("{s}", .{message});
-    }
-
-    fn historyOpenChange(context: *anyopaque, item: *const scm_common_history.ISCMHistoryItem, change: *const scm_common_history.ISCMHistoryItemChange) !void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        const revision = if (self.scm.history) |view| view.itemRevision(item.*) else item.id;
-        try (try self.git_extension.commands.commands()).openHistoryChange(item, change, revision);
     }
 
     const ShowTabs = layout_service_mod.EditorTabsMode;

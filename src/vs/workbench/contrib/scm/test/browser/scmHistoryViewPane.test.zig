@@ -18,6 +18,7 @@ const list_service = @import("../../../../../platform/list/browser/listService.z
 
 const Emitter = @import("../../../../../base/common/event.zig").Emitter;
 
+const editor_service = @import("../../../../services/editor/common/editorService.zig");
 const command_api = @import("../../../../../platform/commands/common/commands.zig");
 
 const TestHost = struct {
@@ -25,10 +26,25 @@ const TestHost = struct {
     focused: usize = 0,
     opened_history: usize = 0,
 
-    fn openChange(context: *anyopaque, item: *const history.ISCMHistoryItem, change: *const history.ISCMHistoryItemChange) anyerror!void {
-        _ = item;
-        _ = change;
+    fn editors(self: *TestHost) editor_service.IEditorService {
+        var result: editor_service.IEditorService = undefined;
+        result.context = self;
+        result.request_open_resource_uri_fn = openResource;
+        result.open_diff_fn = openDiff;
+        return result;
+    }
+
+    fn openResource(context: *anyopaque, uri: std.Uri, label: []const u8) !void {
         const self: *TestHost = @ptrCast(@alignCast(context));
+        try testing.expectEqualStrings("test", uri.scheme);
+        try testing.expect(label.len > 0);
+        self.opened += 1;
+    }
+
+    fn openDiff(context: *anyopaque, lhs: editor_service.DiffOperand, rhs: editor_service.DiffOperand) !void {
+        const self: *TestHost = @ptrCast(@alignCast(context));
+        try testing.expectEqualStrings("old name.txt (1234)", lhs.labeled_resource.label);
+        try testing.expectEqualStrings("new.txt (abcd)", rhs.labeled_resource.label);
         self.opened += 1;
     }
 
@@ -189,12 +205,25 @@ fn testRect() ui.Rect {
 fn createView(allocator: Allocator, host: *TestHost, provider: *TestHistoryProvider) !*scm_history.SCMHistoryViewPane {
     const view = try scm_history.SCMHistoryViewPane.init(allocator, .{
         .context = host,
-        .open_change = TestHost.openChange,
+        .editors = host.editors(),
         .focus_editor = TestHost.focusEditor,
     }, null);
     view.setConfig(.{ .page_size = 2, .page_on_scroll = false });
     view.setProvider(provider.interface());
     return view;
+}
+
+test "SCM history view pane: renamed files keep both URI labels and abbreviated parent" {
+    var host = TestHost{};
+    const item = history.ISCMHistoryItem{ .id = "abcdef", .display_id = "abcd", .subject = "", .message = "", .parent_ids = &.{"123456"} };
+    try scm_history.openHistoryItemChange(testing.allocator, host.editors(), &item, &.{
+        .path = "new.txt",
+        .original_uri = "test:/old%20name.txt",
+        .modified_uri = "test:/new.txt",
+    });
+    try testing.expectEqual(1, host.opened);
+    try scm_history.openHistoryItemChange(testing.allocator, host.editors(), &item, &.{ .path = "absent.txt" });
+    try testing.expectEqual(1, host.opened);
 }
 
 test "SCM history view pane: Open Changes resolves graph comparisons and synthetic parents" {
@@ -487,7 +516,7 @@ test "SCM history view pane: expanded changes remain clickable during a history 
     defer provider.deinit();
     provider.base.provide_history_item_changes_fn = struct {
         fn changes(_: *anyopaque, arena: Allocator, _: []const u8, _: ?[]const u8) ![]history.ISCMHistoryItemChange {
-            return arena.dupe(history.ISCMHistoryItemChange, &.{ .{ .path = "hunks.txt" }, .{ .path = "whole.txt" } });
+            return arena.dupe(history.ISCMHistoryItemChange, &.{ .{ .path = "hunks.txt", .modified_uri = "test:/hunks.txt" }, .{ .path = "whole.txt", .original_uri = "test:/whole.txt" } });
         }
     }.changes;
     const view = try createView(allocator, &host, &provider);

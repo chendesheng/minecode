@@ -434,6 +434,11 @@ working-tree diff and click a changed line to reveal its **Stage Block**
 select the lines on the right, then right-click and choose **Unstage Selected
 Ranges**. A right-click on a single changed line selects that line for the action.
 
+In the Source Control Graph, use **Open Changes** on a commit with a
+parent to review its files in Multi Diff. Expand the commit to open an
+individual file. A modification or rename shows both revisions. An addition
+or deletion opens the one available revision read-only.
+
 Click **Auto** (or the current filter) in the Source Control Graph header
 to choose branches, remote branches and tags. Type to filter the list.
 Click a row or use Up/Down and Space to toggle it. The count includes checked

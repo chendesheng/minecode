@@ -175,7 +175,6 @@ pub const SCMContribution = struct {
         window: *WindowQueue,
         configuration: ?*ConfigurationService,
         changes_host: scm_view.Host,
-        history_host: scm_history.Host,
         quick_input: *@import("../../../../platform/quickinput/browser/quickInputService.zig").QuickInputService,
     };
 
@@ -231,7 +230,13 @@ pub const SCMContribution = struct {
         self.changes = view;
         try view.attachRepositories();
 
-        const history = try scm_history.SCMHistoryViewPane.init(allocator, options.history_host, self.storage);
+        const history = try scm_history.SCMHistoryViewPane.init(allocator, .{
+            .context = changes_host.context,
+            .editors = changes_host.editor_service.?,
+            .focus_editor = changes_host.focus_editor,
+            .status = changes_host.status,
+            .window = options.window,
+        }, self.storage);
         self.history = history;
         history.scm_view_service = scm_views.*;
         history.commands = menus.command_registry;

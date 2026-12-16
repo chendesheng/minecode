@@ -111,15 +111,52 @@ pub const Config = struct {
 
 pub const Host = struct {
     context: *anyopaque,
-    open_change: *const fn (
-        context: *anyopaque,
-        history_item: *const history.ISCMHistoryItem,
-        change: *const history.ISCMHistoryItemChange,
-    ) anyerror!void,
+    editors: @import("../../../services/editor/common/editorService.zig").IEditorService,
     focus_editor: *const fn (context: *anyopaque) void,
     status: ?*const fn (*anyopaque, []const u8) void = null,
     window: ?*dispatch.Queue = null,
 };
+
+/// SCMHistoryViewPane._onDidOpen. A single-sided change opens the
+/// provider's resource directly. URI labels and both sides of a comparison
+/// are borrowed only until the editor service starts the request.
+pub fn openHistoryItemChange(allocator: Allocator, editors: @import("../../../services/editor/common/editorService.zig").IEditorService, item: *const history.ISCMHistoryItem, change: *const history.ISCMHistoryItemChange) !void {
+    const display = if (std.mem.eql(u8, item.id, history.SCMIncomingHistoryItemId))
+        "Incoming Changes"
+    else if (std.mem.eql(u8, item.id, history.SCMOutgoingHistoryItemId))
+        "Outgoing Changes"
+    else
+        item.display_id orelse item.id;
+    const parent = if (item.parent_ids.len > 0) item.parent_ids[0] else "undefined";
+    const parent_display = if (item.parent_ids.len > 0 and item.display_id != null)
+        parent[0..@min(parent.len, item.display_id.?.len)]
+    else
+        parent;
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    if (change.original_uri) |original| {
+        const lhs = try std.Uri.parse(original);
+        const label = try resourceLabel(a, lhs, parent_display);
+        if (change.modified_uri) |modified| {
+            const rhs = try std.Uri.parse(modified);
+            return editors.openDiff(.{ .labeled_resource = .{ .resource = lhs, .label = label } }, .{ .labeled_resource = .{
+                .resource = rhs,
+                .label = try resourceLabel(a, rhs, display),
+            } });
+        }
+        return editors.requestOpenResourceUri(lhs, label);
+    }
+    if (change.modified_uri) |modified| {
+        const rhs = try std.Uri.parse(modified);
+        try editors.requestOpenResourceUri(rhs, try resourceLabel(a, rhs, display));
+    }
+}
+
+fn resourceLabel(allocator: Allocator, uri: std.Uri, version: []const u8) ![]u8 {
+    const path = try @import("../../../../base/common/stdUri.zig").path(uri, allocator);
+    return std.fmt.allocPrint(allocator, "{s} ({s})", .{ std.fs.path.basename(path), version });
+}
 
 const FilterKind = enum { auto, all, selected };
 
@@ -1136,7 +1173,7 @@ pub const SCMHistoryViewPane = struct {
                 self.revision += 1;
             },
             .load_more => try self.loadMoreFromRow(),
-            .change => |change| try self.host.open_change(self.host.context, &self.view_models[change.vm].history_item, change.change),
+            .change => |change| try openHistoryItemChange(self.allocator, self.host.editors, &self.view_models[change.vm].history_item, change.change),
             .welcome => {},
         }
     }
@@ -1450,16 +1487,15 @@ pub const SCMHistoryViewPane = struct {
             self.notifySelectionChanged();
             if (std.meta.activeTag(self.rows.items[row_index]) == .change) {
                 const change = self.rows.items[row_index].change;
-                try self.host.open_change(self.host.context, &self.view_models[change.vm].history_item, change.change);
+                try openHistoryItemChange(self.allocator, self.host.editors, &self.view_models[change.vm].history_item, change.change);
             }
         }
         self.ensureSelectionVisible();
         return true;
     }
 
-    // The native Graph opens a picker for multiple changes instead of the
-    // browser's multi-diff editor. Own the history item and revision until
-    // the picker is accepted or dismissed; the graph can refresh meanwhile.
+    // A host without a command registry can present a picker. Its copies
+    // must survive a graph refresh until the picker closes.
     const HistoryChangesPick = struct {
         host: Host,
         arena: std.heap.ArenaAllocator,
@@ -1472,7 +1508,7 @@ pub const SCMHistoryViewPane = struct {
             if (self.host.status) |status| status(self.host.context, "No file changes in this history item");
             return;
         }
-        if (changes.len == 1) return self.host.open_change(self.host.context, item, &changes[0]);
+        if (changes.len == 1) return openHistoryItemChange(self.allocator, self.host.editors, item, &changes[0]);
         const input = self.quick_input orelse return;
         const state = try self.allocator.create(HistoryChangesPick);
         errdefer self.allocator.destroy(state);
@@ -1485,12 +1521,7 @@ pub const SCMHistoryViewPane = struct {
             saved.* = try change.clone(allocator);
             entry.* = .{ .item = .{ .id = try std.fmt.allocPrint(allocator, "{d}", .{index}), .label = std.fs.path.basename(saved.path), .description = std.fs.path.dirname(saved.path) orelse "" } };
         }
-        var saved_item = try item.clone(allocator);
-        const revision = self.itemRevision(item.*);
-        if (!std.mem.eql(u8, revision, item.id)) {
-            saved_item.id = try allocator.dupe(u8, revision);
-            saved_item.display_id = saved_item.id[0..@min(saved_item.id.len, 7)];
-        }
+        const saved_item = try item.clone(allocator);
         state.* = .{ .host = self.host, .arena = arena, .item = saved_item, .changes = saved_changes };
         try input.showPick(items, .{ .placeholder = "Open Changes", .cleanup = freeHistoryChangesPick, .cleanup_context = state }, onHistoryChangesPick, state);
     }
@@ -1506,7 +1537,7 @@ pub const SCMHistoryViewPane = struct {
         const state: *HistoryChangesPick = @ptrCast(@alignCast(context));
         const item = picker.selectedItem() orelse picker.activeItem() orelse return;
         const index = try std.fmt.parseInt(usize, item.id, 10);
-        if (index < state.changes.len) try state.host.open_change(state.host.context, &state.item, &state.changes[index]);
+        if (index < state.changes.len) try openHistoryItemChange(state.arena.child_allocator, state.host.editors, &state.item, &state.changes[index]);
     }
 
     fn actionSlot(self: *const SCMHistoryViewPane, row_index: usize, width: usize) ?usize {

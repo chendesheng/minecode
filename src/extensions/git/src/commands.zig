@@ -24,7 +24,6 @@ const scm = @import("../../../vs/workbench/contrib/scm/common/scm.zig");
 const CommitAction = enum { commit, amend, push, sync };
 const dialogs = @import("../../../vs/platform/dialogs/common/dialogs.zig");
 const FileChange = @import("../../../vs/platform/files/common/files.zig").FileChange;
-const history = @import("../../../vs/workbench/contrib/scm/common/history.zig");
 
 pub const Commands = struct {
     allocator: Allocator,
@@ -75,17 +74,6 @@ pub const Commands = struct {
         if (resource.provider.diffRefsForResource(resource)) |refs| {
             try host.open_diff(self.host.context, resource.absolute_path, refs.left, refs.right);
         } else try host.open_path(self.host.context, resource.absolute_path);
-    }
-
-    pub fn openHistoryChange(self: Commands, item: *const history.ISCMHistoryItem, change: *const history.ISCMHistoryItemChange, revision: []const u8) !void {
-        const host = self.host.resources orelse return error.ResourceActionsUnavailable;
-        const display = if (std.mem.eql(u8, revision, item.id)) item.display_id orelse item.id else revision[0..@min(revision.len, 7)];
-        if (item.parent_ids.len > 0) {
-            const parent = item.parent_ids[0];
-            const parent_label = if (item.display_id) |id| parent[0..@min(parent.len, id.len)] else parent;
-            return host.open_ref_diff(self.host.context, change.path, change.original_path, parent, revision, parent_label, display);
-        }
-        return host.open_ref_diff(self.host.context, change.path, change.original_path, null, revision, "Empty", display);
     }
 
     /// Native Git commands own the resource-group and rename-path decisions.

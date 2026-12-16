@@ -57,7 +57,9 @@ focused row to open documentation.
 
 Git Source Control runs in Zig with the system Git executable. Open a
 folder and use **Show Source Control** to review diffs, stage changes,
-commit, merge, rebase and browse history. Commit messages can also open in an editor.
+commit, merge, rebase and browse history. The Graph opens changed files
+as revision comparisons and additions or deletions as read-only files.
+Commit messages can also open in an editor.
 Git username and password prompts use Quick Input. These workflows run
 without Node.js. When Git discovers a repository from an open file, Minecode
 remembers folder approvals across launches, including submodules whose Git

@@ -14591,8 +14591,8 @@ test "Workbench: git scm integration, shared working files and read-only revisio
     try std.testing.expectEqual(index_working_tab, workbench.activeTab().?);
     try std.testing.expectEqual(initial_tabs + 4, workbench.tabCount());
 
-    // Opening a changed file from the Graph uses the parent/commit snapshot
-    // diff; root commits compare against the empty tree.
+    // A root commit supplies only a modified URI. As in _onDidOpen,
+    // Graph opens that revision directly, even with a live working file.
     var change_row: ?usize = null;
     for (history_view.rows.items, 0..) |row, row_index| {
         if (std.meta.activeTag(row) == .change) {
@@ -14602,15 +14602,25 @@ test "Workbench: git scm integration, shared working files and read-only revisio
     }
     try std.testing.expect(change_row != null);
     history_view.selection = change_row.?;
+    const added_change = history_view.rows.items[change_row.?].change.change;
+    try std.testing.expect(added_change.original_uri == null);
+    const added_key = try std_uri.resourceKey(allocator, try std.Uri.parse(added_change.modified_uri.?));
+    defer allocator.free(added_key);
     _ = try history_view.handleKey(&.{ .key = .enter });
-    try pumpDiffForTests(workbench);
+    try std.testing.expect(workbench.editor_opening.pending_resource_open != null);
+    for (0..5000) |_| {
+        _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+        if (workbench.editor_opening.pending_resource_open == null) break;
+        try std.Io.sleep(workbench.async_io, .fromMilliseconds(1), .awake);
+    }
     const commit_tab = workbench.activeTab() orelse return error.TestExpectedTab;
-    try std.testing.expect(commit_tab.isDiff());
-    try std.testing.expect(std.mem.indexOf(u8, commit_tab.input.getName(), "\u{2194}") != null);
-    try std.testing.expect(std.mem.indexOf(u8, commit_tab.input.getName(), "Empty") != null);
+    try std.testing.expect(commit_tab.text_resource_input != null);
+    try std.testing.expect(commit_tab.editor.isReadOnly());
+    const opened_key = try std_uri.resourceKey(allocator, commit_tab.editor.model.uri());
+    defer allocator.free(opened_key);
+    try std.testing.expectEqualStrings(added_key, opened_key);
 
-    // Git resource inputs have no upstream text-resource serializer, so
-    // their composite diff input cannot be serialized.
+    // Git resource inputs have no upstream text-resource serializer.
     var registry = editor_factory.EditorFactoryRegistry.init(allocator);
     defer registry.deinit();
     var file_serializer = workbench.createFileSerializer();
@@ -14623,8 +14633,8 @@ test "Workbench: git scm integration, shared working files and read-only revisio
     defer serialized.deinit(allocator);
     var serialized_editors: usize = 0;
     for (serialized.groups) |group_data| serialized_editors += group_data.editors.len;
-    // Only the normal file tab is serialized; the three Git revision
-    // comparisons cannot serialize both resource sides.
+    // Only the normal file tab is serialized. Both the history resource
+    // and comparisons with virtual sides lack a serializer.
     try std.testing.expectEqual(initial_tabs, serialized_editors);
 
     // A working file that was first resolved by a comparison can be opened

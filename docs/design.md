@@ -2371,10 +2371,17 @@ remains separate from the service's optional delegate.
   swimlane column (`scmGraph.foreground1..5`), including the commit circles, so
   a column keeps one color even when swimlanes shift. Named refs and
   incoming/outgoing nodes use their reference color on the circle.
-  Commits start collapsed; expanding shows changed files in list or compressed tree mode;
-  the inline Open Changes action opens the file diff or a picker for multiple files.
-  `Enter` opens a parent↔commit diff and clicking the `Load More…` row pages
-  older commits in. Pagination keeps loaded commits and requests only the next
+  Commits start collapsed. Expanding shows changed files in list or compressed
+  tree mode. The inline `workbench.scm.action.graph.viewChanges` action
+  creates a repository and revision source URI for Multi Diff without
+  expanding the row. It requires a parent or resolved merge base. Minecode
+  passes this source to IEditorService in place of the internal browser
+  command. The graph supplies its existing merge base for synthetic rows.
+  Selecting a changed file opens the original and modified provider URIs.
+  DiffEditorInput joins pending model references before the worker compares
+  their text. A superseding request cancels both resolutions. Additions,
+  including in the first commit, and deletions open a single revision.
+  Clicking the `Load More…` row pages older commits in. Pagination keeps loaded commits and requests only the next
   page (`skip` and `limit`), using the existing WorkerIo executor for a detached
   Git read; completion publishes on the window. Growing the list preserves
   the current scroll offset independently of the selected commit, clamping it
