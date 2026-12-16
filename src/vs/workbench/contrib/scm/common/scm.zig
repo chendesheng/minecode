@@ -24,8 +24,6 @@ pub const ActionButton = struct {
     enabled: bool,
     secondary: []const []const Command,
 };
-pub const CommitButton = struct { title: []const u8, enabled: bool };
-pub const BranchAction = union(enum) { publish, sync: struct { ahead: usize, behind: usize } };
 pub const Selector = language_selector.Selector;
 
 pub const VIEWLET_ID = "workbench.view.scm";
@@ -121,9 +119,6 @@ pub const ISCMProvider = struct {
     accept_input_command: ?Command = null,
     execute_command: ?*const fn (*anyopaque, Command) anyerror!void = null,
     refresh_fn: ?*const fn (*anyopaque) void = null,
-    branch_action: ?BranchAction = null,
-    commit_button: ?CommitButton = null,
-    action_button_secondary_commands: []const []const Command = &.{},
     fresh_repository: bool = false,
     on_did_change: ?*Emitter(void) = null,
     /// Upstream `historyProvider` observable. Null when the provider does not

@@ -297,7 +297,7 @@ pub const GitExtension = struct {
     fn executeCommand(context: *anyopaque, command: scm_common.Command) !void {
         const provider: *Repository = @ptrCast(@alignCast(context));
         const self: *GitExtension = @ptrCast(@alignCast(provider.host.context));
-        try self.commands.executeInputCommand(provider, command);
+        try self.commands.executeProviderCommand(provider, command);
     }
 
     fn refresh(context: *anyopaque) void {

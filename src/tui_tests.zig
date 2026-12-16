@@ -7,6 +7,7 @@
 comptime {
     _ = @import("./extensions/git-base/src/test/foldingProvider.test.zig");
     _ = @import("./extensions/git/src/git.zig");
+    _ = @import("./extensions/git/src/actionButton.zig");
     _ = @import("./extensions/git/src/statusbar.zig");
     _ = @import("./extensions/git/src/commands.zig");
     _ = @import("./extensions/git/src/branchProtection.zig");

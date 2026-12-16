@@ -451,13 +451,6 @@ pub const CommandContribution = struct {
         target.runResourceAction(action, resource) catch |err| self.status("Source Control action failed: {s}", .{@errorName(err)});
     }
 
-    pub fn runBranchAction(self: *CommandContribution, action: scm.BranchAction) void {
-        switch (action) {
-            .publish => self.publish() catch |err| self.status("Publish failed: {s}", .{@errorName(err)}),
-            .sync => self.sync(),
-        }
-    }
-
     /// `git.sync`: reproduce the upstream confirmation before pulling and
     /// pushing. `OK, Don't Show Again` persists `git.confirmSync=false`.
     pub fn sync(self: *CommandContribution) void {
@@ -731,10 +724,15 @@ pub const CommandContribution = struct {
         return self.configuration.getString(key);
     }
 
-    /// Entry point for the SCM input box (upstream `CommandCenter.commit` and
-    /// `smartCommit`). Dialogs continue asynchronously; the commit itself runs
-    /// from the prompt result.
-    pub fn executeInputCommand(self: *CommandContribution, repository: *repository_mod.Repository, command: scm.Command) !void {
+    /// Provider commands retain the repository selected by the SCM view.
+    /// Commit dialogs and workers can outlive the original selection.
+    pub fn executeProviderCommand(self: *CommandContribution, repository: *repository_mod.Repository, command: scm.Command) !void {
+        if (std.mem.eql(u8, command.id, "git.publish") or std.mem.eql(u8, command.id, "git.sync")) {
+            if (self.model.repository != repository) return error.NoRepository;
+            if (std.mem.eql(u8, command.id, "git.sync")) return self.sync();
+            self.publish() catch |err| self.status("Publish failed: {s}", .{@errorName(err)});
+            return;
+        }
         const action: CommitAction = if (std.mem.eql(u8, command.id, "git.commitAmend"))
             .amend
         else if (std.mem.eql(u8, command.id, "git.commit")) blk: {

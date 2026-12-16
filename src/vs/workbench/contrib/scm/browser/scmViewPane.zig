@@ -17,9 +17,8 @@
 // Terminal adaptations:
 // - The commit message uses a single-line InputBox and scrolls with the Git
 //   action button and resource rows. Named branches have a split commit menu.
-// - The host commits the index when it has staged changes. With an empty
-//   index it uses the terminal smart-commit behavior and stages the selected
-//   working/untracked changes before committing.
+// - Both compiled and extension-host providers own the input command and
+//   action button. Codicon markup becomes cells in the button label.
 // - File and folder icons use the active workbench file icon theme. Rows and the tree
 //   scrollbar are one cell tall.
 // - Multiline messages, input validation/history, multi-selection, tree
@@ -106,7 +105,6 @@ fn resourceActionGlyph(action: ResourceAction) u21 {
         .unstage => '−',
     };
 }
-pub const BranchAction = scm.BranchAction;
 
 pub const ISCMService = scm.ISCMService;
 pub const ISCMRepository = scm.ISCMRepository;
@@ -127,9 +125,6 @@ pub const Config = struct {
     provider_count_badge: ProviderCountBadge = .hidden,
     compact_folders: bool = true,
     show_action_button: bool = true,
-    show_commit_action: bool = true,
-    show_publish_action: bool = true,
-    show_sync_action: bool = true,
     decoration_colors: bool = true,
     decoration_badges: bool = true,
     indent_guides: IndentGuides = .on_hover,
@@ -154,9 +149,6 @@ pub const Config = struct {
         config.compact_folders = service.getBool("scm.compactFolders", config.compact_folders);
         config.show_input_action_button = service.getBool("scm.showInputActionButton", config.show_input_action_button);
         config.show_action_button = service.getBool("scm.showActionButton", config.show_action_button);
-        config.show_commit_action = service.getBool("git.showActionButton.commit", config.show_commit_action);
-        config.show_publish_action = service.getBool("git.showActionButton.publish", config.show_publish_action);
-        config.show_sync_action = service.getBool("git.showActionButton.sync", config.show_sync_action);
         const decorations = service.getBool("git.decorations.enabled", true);
         config.decoration_colors = decorations and service.getBool("explorer.decorations.colors", config.decoration_colors);
         config.decoration_badges = decorations and service.getBool("explorer.decorations.badges", config.decoration_badges);
@@ -177,7 +169,6 @@ pub const Host = struct {
     focus_editor: *const fn (context: *anyopaque) void,
     context_menu: ?@import("../../../../platform/contextview/browser/contextMenuService.zig").IContextMenuService = null,
     views_service: ?@import("../../../services/views/common/viewsService.zig").IViewsService = null,
-    branch_action: ?*const fn (context: *anyopaque, action: BranchAction) void = null,
     /// Shows a one-line status hint, used for an empty commit message.
     status: *const fn (context: *anyopaque, message: []const u8) void,
 };
@@ -298,7 +289,6 @@ pub const SCMViewPane = struct {
     header_body: ViewBody = .{},
     input_focused: bool = false,
     input_rows: usize = 0,
-    branch_action: ?BranchAction = null,
     hovered_input_action: ?InputAction = null,
     collapsed_repositories: std.StringHashMap(void),
     collapsed_groups: std.StringHashMap(void),
@@ -562,7 +552,8 @@ pub const SCMViewPane = struct {
         errdefer item.destroy();
         if (repository.provider.action_button != null) {
             item.button_reaction = try autorunModule.autorun(self.allocator, item, RepositoryItem.buttonChanged, null);
-        } else if (repository.provider.on_did_change) |metadata| item.metadata_listener = try metadata.listenSignal(item, RepositoryItem.updateChildren);
+        }
+        if (repository.provider.on_did_change) |metadata| item.metadata_listener = try metadata.listenSignal(item, RepositoryItem.updateChildren);
         if (repository.input.on_did_change_visibility) |visibility| item.visibility_listener = try visibility.listenSignal(item, RepositoryItem.updateChildren);
         item.input_listener = try repository.input.on_did_change.listenSignal(item, RepositoryItem.inputChanged);
         item.groups_listener = try repository.provider.on_did_change_resource_groups.listenSignal(item, RepositoryItem.groupsChanged);
@@ -612,7 +603,6 @@ pub const SCMViewPane = struct {
 
     pub fn activeChanged(self: *SCMViewPane) void {
         const repository = self.activeRepository();
-        self.branch_action = if (repository) |entry| entry.provider.branch_action else null;
         self.fresh_repository = if (repository) |entry| entry.provider.fresh_repository else false;
         self.input_rows = self.inputRowCount();
         self.syncInput();
@@ -690,22 +680,11 @@ pub const SCMViewPane = struct {
     fn showActionButton(self: *const SCMViewPane) bool {
         const repository = self.activeRepository() orelse return false;
         if (repository.provider.action_button != null) return self.config.show_action_button and self.config.show_input_action_button and self.providerButton() != null;
-        return (repository.input.visible() or (self.host.context_menu != null and repository.provider.detail != null)) and
-            self.config.show_action_button and self.config.show_input_action_button and
-            (self.config.show_commit_action or self.activeBranchAction() != null);
-    }
-
-    fn activeBranchAction(self: *const SCMViewPane) ?BranchAction {
-        if (self.host.branch_action == null or (self.canCommit() and self.config.show_commit_action)) return null;
-        const action = self.branch_action orelse return null;
-        return switch (action) {
-            .publish => if (self.config.show_publish_action) action else null,
-            .sync => if (self.config.show_sync_action) action else null,
-        };
+        return repository.input.visible() and self.config.show_action_button and self.config.show_input_action_button and repository.provider.accept_input_command != null;
     }
 
     fn showCommitDropdown(self: *const SCMViewPane, width: usize) bool {
-        return self.secondaryCommands().len != 0 and self.activeBranchAction() == null and
+        return self.secondaryCommands().len != 0 and
             self.host.context_menu != null and self.host.views_service != null and width >= css.dropdown_width + 4;
     }
 
@@ -719,7 +698,13 @@ pub const SCMViewPane = struct {
     fn canCommit(self: *const SCMViewPane) bool {
         const repository = self.activeRepository() orelse return false;
         const input = repository.input;
-        return input.enabled() and if (repository.provider.commit_button) |button| button.enabled else repositoryHasChanges(repository);
+        if (!input.enabled()) return false;
+        if (self.providerButton()) |button| {
+            if (repository.provider.accept_input_command) |accept| {
+                if (std.mem.eql(u8, button.command.id, accept.id)) return button.enabled;
+            }
+        }
+        return repositoryHasChanges(repository);
     }
 
     fn syncInput(self: *SCMViewPane) void {
@@ -752,8 +737,7 @@ pub const SCMViewPane = struct {
 
     fn secondaryCommands(self: *const SCMViewPane) []const []const scm.Command {
         if (self.providerButton()) |button| return button.secondary;
-        const repository = self.activeRepository() orelse return &.{};
-        return repository.provider.action_button_secondary_commands;
+        return &.{};
     }
 
     /// SCMActionButton.setButton: group the provider's secondary commands and
@@ -1746,8 +1730,6 @@ pub const SCMViewPane = struct {
                             if (self.providerButton()) |button| {
                                 const provider = self.activeRepository().?.provider;
                                 if (button.enabled) if (provider.execute_command) |execute| try execute(provider.context, button.command);
-                            } else if (self.activeBranchAction()) |branch| {
-                                if (self.host.branch_action) |run| run(self.host.context, branch);
                             } else if (self.canCommit()) {
                                 _ = self.commitInput();
                             }
@@ -1799,11 +1781,19 @@ pub const SCMViewPane = struct {
     }
 
     fn buttonLabel(self: *const SCMViewPane, buffer: []u8, title: []const u8) []const u8 {
-        if (!std.mem.startsWith(u8, title, "$(")) return title;
-        const end = std.mem.indexOfScalar(u8, title, ')') orelse return title;
-        const name = std.mem.sliceTo(title[2..end], '~');
-        const fallback: []const u8 = if (std.mem.eql(u8, name, "check")) "✓" else if (std.mem.eql(u8, name, "sync")) "↻" else if (std.mem.eql(u8, name, "cloud-upload")) "⇧" else "";
-        return std.fmt.bufPrint(buffer, "{s}{s}", .{ self.iconText(icon_presentation.icon(name, fallback)), title[end + 1 ..] }) catch title[end + 1 ..];
+        var writer = std.Io.Writer.fixed(buffer);
+        var rest = title;
+        while (std.mem.indexOf(u8, rest, "$(")) |start| {
+            const suffix = rest[start + 2 ..];
+            const end = std.mem.indexOfScalar(u8, suffix, ')') orelse break;
+            const name = std.mem.sliceTo(suffix[0..end], '~');
+            const fallback: []const u8 = if (std.mem.eql(u8, name, "check")) "✓" else if (std.mem.eql(u8, name, "sync")) "↻" else if (std.mem.eql(u8, name, "cloud-upload")) "⇧" else if (std.mem.eql(u8, name, "arrow-up")) "↑" else if (std.mem.eql(u8, name, "arrow-down")) "↓" else "";
+            writer.writeAll(rest[0..start]) catch return title;
+            writer.writeAll(self.iconText(icon_presentation.icon(name, fallback))) catch return title;
+            rest = suffix[end + 1 ..];
+        }
+        writer.writeAll(rest) catch return title;
+        return writer.buffered();
     }
 
     fn iconText(self: *const SCMViewPane, value: icon_presentation.Icon) []const u8 {
@@ -2123,22 +2113,11 @@ pub const SCMViewPane = struct {
 
         const button_row = self.actionButtonRow();
         if (self.showActionButton() and button_row >= first_row and button_row - first_row < rows) {
-            const branch_action = self.activeBranchAction();
             const descriptor = self.providerButton();
-            const commit_title = if (self.activeRepository().?.provider.commit_button) |button| button.title else "Commit";
-            const enabled = if (descriptor) |button| button.enabled else branch_action != null or self.canCommit();
+            const enabled = if (descriptor) |button| button.enabled else self.canCommit();
             const background = if (enabled) palette.button_background else palette.button_secondary;
-            var label_buffer: [96]u8 = undefined;
-            const label = if (descriptor) |button| self.buttonLabel(&label_buffer, button.command.title) else if (branch_action) |action| switch (action) {
-                .publish => std.fmt.bufPrint(&label_buffer, "{s} Publish Branch", .{self.iconText(icon_presentation.codicon(codicons.Codicon.cloudUpload, "⇧"))}) catch "Publish Branch",
-                .sync => |counts| std.fmt.bufPrint(&label_buffer, "{s} Sync Changes {d}{s} {d}{s}", .{
-                    self.iconText(icon_presentation.codicon(codicons.Codicon.sync, "↻")),
-                    counts.behind,
-                    self.iconText(icon_presentation.codicon(codicons.Codicon.arrowDown, "↓")),
-                    counts.ahead,
-                    self.iconText(icon_presentation.codicon(codicons.Codicon.arrowUp, "↑")),
-                }) catch "Sync Changes",
-            } else std.fmt.bufPrint(&label_buffer, "{s} {s}", .{ self.iconText(icon_presentation.codicon(codicons.Codicon.check, "✓")), commit_title }) catch commit_title;
+            var label_buffer: [128]u8 = undefined;
+            const label = self.buttonLabel(&label_buffer, if (descriptor) |button| button.command.title else "$(check) Commit");
             const nodes = try self.ensureActionButton(root);
             try nodes.split.setStyle(.{
                 .position = .absolute,

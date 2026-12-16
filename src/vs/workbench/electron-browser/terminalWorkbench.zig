@@ -3852,7 +3852,6 @@ pub const TerminalWorkbench = struct {
                 .resource_action = scmViewResourceAction,
                 .refresh = scmRefresh,
                 .focus_editor = scmFocusEditor,
-                .branch_action = scmBranchAction,
                 .status = scmViewStatus,
             },
             .quick_input = self.quick_access.inputService(),
@@ -3919,11 +3918,6 @@ pub const TerminalWorkbench = struct {
     fn scmViewStatus(context: *anyopaque, message: []const u8) void {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         self.setStatusHint("{s}", .{message});
-    }
-
-    fn scmBranchAction(context: *anyopaque, action: scm_view_mod.BranchAction) void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        self.git_extension.commands.runBranchAction(action);
     }
 
     fn historyOpenChange(context: *anyopaque, item: *const scm_common_history.ISCMHistoryItem, change: *const scm_common_history.ISCMHistoryItemChange) !void {

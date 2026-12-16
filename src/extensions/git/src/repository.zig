@@ -547,6 +547,7 @@ pub const Repository = struct {
     count_observable: *observableModule.ObservableValue(?usize, void),
     active_repository_name_observable: *observableModule.ObservableValue(?[]const u8, void),
     context_value_observable: *observableModule.ObservableValue(?[]const u8, void),
+    action_button: @import("actionButton.zig").ActionButton,
     status_bar_commands_observable: *observableModule.ObservableValue([]const Command, void),
     history_provider_observable: *observableModule.ObservableValue(?*history_mod.ISCMHistoryProvider, void),
     on_resources: Emitter(void),
@@ -614,6 +615,7 @@ pub const Repository = struct {
             .count_observable = undefined,
             .active_repository_name_observable = undefined,
             .context_value_observable = undefined,
+            .action_button = undefined,
             .status_bar_commands_observable = undefined,
             .history_provider_observable = undefined,
             .groups = undefined,
@@ -670,6 +672,8 @@ pub const Repository = struct {
         self.context_value_observable = try observableModule.ObservableValue(?[]const u8, void).init(allocator, observableDebug.DebugNameData.init(null, "Git.provider.contextValue", null), null, optionalStringEquals, null);
         errdefer self.context_value_observable.destroy();
         self.context_value_observable.dispose_value = disposeOptionalString;
+        self.action_button = try .init(allocator);
+        errdefer self.action_button.value.destroy();
         self.status_bar_commands_observable = try observableModule.ObservableValue([]const Command, void).init(allocator, observableDebug.DebugNameData.init(null, "Git.provider.statusBarCommands", null), &.{}, observableDeps.strictEquals([]const Command), null);
         errdefer self.status_bar_commands_observable.destroy();
         self.history_provider_observable = try observableModule.ObservableValue(?*history_mod.ISCMHistoryProvider, void).init(allocator, observableDebug.DebugNameData.init(null, "Git.provider.historyProvider", null), null, historyProviderEquals, null);
@@ -716,6 +720,7 @@ pub const Repository = struct {
             .count = self.count_observable.observable(),
             .active_repository_name = self.active_repository_name_observable.observable(),
             .context_value = self.context_value_observable.observable(),
+            .action_button = self.action_button.value.observable(),
             .status_bar_commands = self.status_bar_commands_observable.observable(),
             .history_provider = self.history_provider_observable.observable(),
             .groups_fn = providerGroups,
@@ -925,8 +930,18 @@ pub const Repository = struct {
         return job.queued.operation.ref_label;
     }
 
+    fn updateActionButton(self: *Repository) void {
+        self.action_button.update(.{
+            .repository = self.repository.stateRef(),
+            .mixed = self.untrackedMode() == .mixed,
+            .committing = self.isCommitRunning(),
+            .checking_out = self.isCheckoutRunning(),
+            .syncing = self.isSyncRunning(),
+        });
+    }
+
     fn updateOperationUi(self: *Repository) void {
-        self.base.commit_button = @import("actionButton.zig").getCommitActionButton(self.repository.stateRef(), self.isCommitRunning());
+        self.updateActionButton();
         if (self.operation_observer) |observer| observer.notify(observer.context);
         self.updateStatusBarCommands();
         self.on_change.fire({}) catch {};
@@ -1057,6 +1072,7 @@ pub const Repository = struct {
         const allocator = self.allocator;
         self.history_provider_observable.destroy();
         self.status_bar_commands_observable.destroy();
+        self.action_button.value.destroy();
         self.context_value_observable.destroy();
         self.active_repository_name_observable.destroy();
         self.count_observable.destroy();
@@ -1156,7 +1172,11 @@ pub const Repository = struct {
 
     fn onDidChangeConfiguration(change: configuration.Change, self: *Repository) !void {
         if (configuration.affectsConfiguration(change, "git.untrackedChanges")) self.publishStatus(false);
-        if (configuration.affectsConfiguration(change, "git.showCommitInput") or
+        if (configuration.affectsConfiguration(change, "git.showActionButton") or
+            configuration.affectsConfiguration(change, "git.enableSmartCommit") or
+            configuration.affectsConfiguration(change, "git.suggestSmartCommit") or
+            configuration.affectsConfiguration(change, "git.smartCommitChanges") or
+            configuration.affectsConfiguration(change, "git.showCommitInput") or
             configuration.affectsConfiguration(change, "git.commitShortHashLength") or
             configuration.affectsConfiguration(change, "git.branchSortOrder") or
             configuration.affectsConfiguration(change, "git.enableStatusBarSync") or
@@ -1166,6 +1186,8 @@ pub const Repository = struct {
 
     fn applyConfiguration(self: *Repository) void {
         const config = self.configuration_service;
+        self.action_button.configure(config, self.root);
+        self.updateActionButton();
         self.base.input_box_visible = if (config) |service| service.getBool("git.showCommitInput", true) else true;
         var short_hash_length: usize = 7;
         if (config) |service| {
@@ -1367,9 +1389,7 @@ pub const Repository = struct {
             }
         }
         self.base.detail = self.branch;
-        self.base.commit_button = @import("actionButton.zig").getCommitActionButton(state, self.isCommitRunning());
-        self.base.branch_action = @import("actionButton.zig").branchAction(state);
-        self.base.action_button_secondary_commands = @import("actionButton.zig").getCommitActionButtonSecondaryCommands(state);
+        self.updateActionButton();
         self.base.fresh_repository = if (state.head) |head| head.ref.commit == null else true;
         // Upstream inserts the accept-command keybinding into the template.
         // This terminal input currently accepts Enter.

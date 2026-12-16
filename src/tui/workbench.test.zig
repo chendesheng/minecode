@@ -21588,9 +21588,8 @@ test "Workbench: git sync pushes commits created outside the workbench from both
 
     try std.testing.expect(try workbench.showActivityById("scm"));
     try renderFrame(workbench, &frame.writer);
-    const changes = workbench.scm.changes orelse return error.TestExpectedChangesView;
     const body = workbench.scm.container.?.bodyRect("changes") orelse return error.TestExpectedChangesBody;
-    try std.testing.expect(changes.branch_action != null);
+    try std.testing.expectEqualStrings("git.sync", provider.base.action_button.?.get().?.command.id);
 
     // Click the rendered action-button row, like a pointer press on the SCM
     // button; the button maps to the active branch action (sync here).
@@ -21605,6 +21604,9 @@ test "Workbench: git sync pushes commits created outside the workbench from both
     try dispatchWindowPointer(workbench, click);
     try pumpGitOperations(workbench);
 
+    const completed_button = provider.base.action_button.?.get().?;
+    try std.testing.expectEqualStrings("git.commit", completed_button.command.id);
+    try std.testing.expect(!completed_button.enabled);
     try std.testing.expectEqual(@as(usize, 0), provider.repository.stateRef().head.?.ahead.?);
     try expectRemoteAtHead(allocator, local_root, remote_root);
 }
