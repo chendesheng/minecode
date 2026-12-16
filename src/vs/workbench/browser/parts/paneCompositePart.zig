@@ -52,6 +52,7 @@ pub const CompositeLayout = struct {
 pub const CompositeBody = struct {
     context: *anyopaque,
     single_view: ?SingleView = null,
+    dispose: ?*const fn (*anyopaque) void = null,
     /// A single view can merge its title actions into the composite bar.
     title_menu_id: ?@import("../../../platform/actions/common/actions.zig").MenuId = null,
     mount: ?*const fn (*anyopaque, *ui.Node) anyerror!void = null,
@@ -224,6 +225,49 @@ pub const PaneCompositePart = struct {
         return content;
     }
 
+    /// Single-view equivalent of ViewPaneContainer.createView. The
+    /// contribution supplies typed constructor arguments. Keep the view
+    /// through switches and release it when the registration goes away.
+    pub fn registerSingleView(self: *PaneCompositePart, id: []const u8, comptime View: type, instantiation: *@import("../../../platform/instantiation/common/instantiationService.zig").InstantiationService, options: View.Options) !void {
+        const Factory = struct {
+            allocator: Allocator,
+            service: @TypeOf(instantiation),
+            options: View.Options,
+            slot: ?View = null,
+
+            fn fromSlot(context: *anyopaque) *@This() {
+                const slot: *?View = @ptrCast(@alignCast(context));
+                return @fieldParentPtr("slot", slot);
+            }
+
+            fn mount(context: *anyopaque, parent: *ui.Node) !void {
+                const factory = fromSlot(context);
+                if (factory.slot == null) {
+                    factory.slot = @as(View, undefined);
+                    errdefer factory.slot = null;
+                    try factory.service.invokeFunction(View.createView, .{ &factory.slot.?, factory.options });
+                    errdefer factory.slot.?.deinit();
+                    try factory.slot.?.mount(parent);
+                    return;
+                }
+                try factory.slot.?.mount(parent);
+            }
+
+            fn dispose(context: *anyopaque) void {
+                const factory = fromSlot(context);
+                if (factory.slot) |*view| view.deinit();
+                factory.allocator.destroy(factory);
+            }
+        };
+        const factory = try self.allocator.create(Factory);
+        factory.* = .{ .allocator = self.allocator, .service = instantiation, .options = options };
+        errdefer Factory.dispose(&factory.slot);
+        var body = CompositeBody.viewSlot(View, &factory.slot);
+        body.mount = Factory.mount;
+        body.dispose = Factory.dispose;
+        try self.registerBody(id, body);
+    }
+
     pub fn registerBody(self: *PaneCompositePart, id: []const u8, body: CompositeBody) !void {
         // View registrations may precede their activity descriptors.
         if (self.bodies.contains(id)) return error.DuplicateCompositeBody;
@@ -332,6 +376,7 @@ pub const PaneCompositePart = struct {
     pub fn unregisterBody(self: *PaneCompositePart, id: []const u8) void {
         const entry = self.bodies.fetchRemove(id) orelse return;
         if (entry.value.unmount) |unmount| unmount(entry.value.context);
+        if (entry.value.dispose) |dispose| dispose(entry.value.context);
         self.onBodyChanged(id);
     }
 
@@ -373,6 +418,8 @@ pub const PaneCompositePart = struct {
     }
 
     pub fn deinit(self: *PaneCompositePart) void {
+        var bodies = self.bodies.valueIterator();
+        while (bodies.next()) |body| if (body.dispose) |dispose| dispose(body.context);
         var containers = self.composite_containers.valueIterator();
         while (containers.next()) |node| {
             node.*.remove();

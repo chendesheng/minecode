@@ -29,6 +29,11 @@ pub const placeholder_text = "Please start a debug session to evaluate expressio
 
 pub const Repl = struct {
     pub const ID = repl_view_id;
+    pub const Options = struct {};
+
+    pub fn createView(_: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor, self: *Repl, _: Options) !void {
+        self.* = .{};
+    }
 
     body: ViewBody = .{},
 

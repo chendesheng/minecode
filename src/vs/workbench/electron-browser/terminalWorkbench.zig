@@ -268,7 +268,6 @@ pub const TerminalWorkbench = struct {
     debug_service: @import("../contrib/debug/browser/debugService.zig").DebugService,
     testing_service: @import("../contrib/testing/common/testServiceImpl.zig").TestService,
     output_view: ?@import("../contrib/output/browser/outputView.zig").OutputViewPane,
-    repl_view: ?@import("../contrib/debug/browser/repl.zig").Repl = null,
     file_service_api: @import("../../platform/files/common/files.zig").IFileService,
     working_copy_file_service: @import("../services/workingCopy/common/workingCopyFileService.zig").WorkingCopyFileService,
     working_copy_file_api: @import("../services/workingCopy/common/workingCopyFileService.zig").IWorkingCopyFileService,
@@ -581,7 +580,6 @@ pub const TerminalWorkbench = struct {
             .label = @import("../services/output/common/output.zig").TASKS_OUTPUT_CHANNEL_LABEL,
         });
         self.output_view = null;
-        self.repl_view = null;
         self.task_host = null;
         self.working_copy_file_service = .init(allocator, self.file_service_api, &self.working_copy_service);
         errdefer self.working_copy_file_service.deinit();
@@ -1556,7 +1554,6 @@ pub const TerminalWorkbench = struct {
             self.output_view = null;
         }
         try self.output_view.?.attach();
-        self.repl_view = .{};
         _ = try self.services.set(views_service.views_service_id, &self.views_api);
         self.editor_groups_api = self.part.interface();
         _ = try self.services.set(editor_groups.editor_groups_service_id, &self.editor_groups_api);
@@ -1680,7 +1677,7 @@ pub const TerminalWorkbench = struct {
         try self.markers_controller.bindContextKeys(self.core.context_keys);
         try self.sidebar_part.pane.registerBody("search", self.search_window.compositeBody());
         try self.panel_part.pane.registerBody(OUTPUT_VIEW_ID, Body.viewSlot(@import("../contrib/output/browser/outputView.zig").OutputViewPane, &self.output_view));
-        try self.panel_part.pane.registerBody(DEBUG_PANEL_ID, Body.viewSlot(Repl, &self.repl_view));
+        try self.panel_part.pane.registerSingleView(DEBUG_PANEL_ID, Repl, self.instantiation, .{});
         try self.panel_part.pane.registerBody(BulkEditPane.ID, Body.viewSlot(BulkEditPane, &self.bulk_edit_preview));
         try self.markers_controller.register(&self.panel_part.pane, .{
             .instantiation = self.instantiation,
@@ -1898,8 +1895,6 @@ pub const TerminalWorkbench = struct {
         }
         if (self.output_view) |*view| view.deinit();
         self.output_view = null;
-        if (self.repl_view) |*view| view.deinit();
-        self.repl_view = null;
         self.language_status.deinit();
         self.progress_service.deinit();
         self.statusbar.deinit();

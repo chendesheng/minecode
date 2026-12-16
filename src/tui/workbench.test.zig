@@ -4047,7 +4047,13 @@ test "Workbench: panel title hosts the four upstream panel tabs" {
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
 
+    const DebugView = @import("../vs/workbench/contrib/debug/browser/repl.zig").Repl;
+    try std.testing.expect(workbench.views_api.getViewWithId(DebugView) == null);
     try std.testing.expect(try workbench.openPanelContainer(DEBUG_CONTAINER_ID));
+    const debug = workbench.views_api.getActiveViewWithId(DebugView).?;
+    try std.testing.expect(try workbench.openPanelContainer(OUTPUT_CONTAINER_ID));
+    try std.testing.expect(workbench.views_api.getActiveViewWithId(DebugView) == null);
+    try std.testing.expectEqual(debug, try workbench.views_api.openView(DebugView, true));
     try std.testing.expect(workbench.geometry().panelShown());
     try std.testing.expectEqualStrings(DEBUG_CONTAINER_ID, workbench.geometry().activePanelId());
     try std.testing.expectEqual(Focus.panel, workbench.focus);
