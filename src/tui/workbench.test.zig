@@ -23732,7 +23732,7 @@ test "Workbench: hint overlay starts closed" {
     // Construction stores `undefined` before initializing fields. A missing
     // null initialization leaves allocator poison here on x86_64, and deinit
     // would then tear down an overlay that was never started.
-    try std.testing.expect(workbench_window.workbench.focus_hints == null);
+    try std.testing.expect(workbench_window.workbench.focus_hints.?.overlay == null);
 }
 
 test "Workbench: F4 hint overlay owns DOM focus and Tab exits" {
@@ -23750,8 +23750,8 @@ test "Workbench: F4 hint overlay owns DOM focus and Tab exits" {
     try renderFrame(workbench, &out.writer);
 
     try workbench.startFocusHints();
-    try std.testing.expect(workbench.focus_hints != null);
-    const overlay = &workbench.focus_hints.?;
+    try std.testing.expect(workbench.focus_hints.?.overlay != null);
+    const overlay = &workbench.focus_hints.?.overlay.?;
     try std.testing.expect(overlay.active);
     const doc = workbench.ui_window.document();
     try std.testing.expectEqual(overlay.root.?, doc.focusedElement().?);
@@ -23779,7 +23779,7 @@ test "Workbench: gw word hints select an editor word" {
     try renderFrame(workbench, &out.writer);
 
     try workbench.startWordHints();
-    const overlay = &(workbench.focus_hints orelse return error.TestUnexpectedResult);
+    const overlay = &(workbench.focus_hints.?.overlay orelse return error.TestUnexpectedResult);
     try std.testing.expect(overlay.active);
     try std.testing.expect(overlay.level.len > 0);
     const node = overlay.level[0];
@@ -23824,7 +23824,7 @@ test "Workbench: F4 labels all visible focusable targets at once" {
     try renderFrame(workbench, &out.writer);
 
     try workbench.startFocusHints();
-    const overlay = &(workbench.focus_hints orelse return error.TestUnexpectedResult);
+    const overlay = &(workbench.focus_hints.?.overlay orelse return error.TestUnexpectedResult);
     try std.testing.expect(overlay.active);
     try std.testing.expect(overlay.level.len > 1);
     const doc = workbench.ui_window.document();
@@ -23857,7 +23857,7 @@ test "Workbench: gw word hints handle non-ASCII text" {
     try renderFrame(workbench, &out.writer);
 
     try workbench.startWordHints();
-    const overlay = &(workbench.focus_hints orelse return error.TestUnexpectedResult);
+    const overlay = &(workbench.focus_hints.?.overlay orelse return error.TestUnexpectedResult);
     try std.testing.expect(overlay.active);
     try std.testing.expectEqual(@as(usize, 2), overlay.level.len);
     var tab = ui.KeyEvent{ .key = .tab };

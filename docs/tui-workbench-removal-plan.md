@@ -354,7 +354,11 @@ local task service's terminal host moved out of TerminalWorkbench into
 owns the task service, recent-task storage, task-to-terminal reuse map and
 terminal callbacks through a narrow Host surface. The inlay-hint label
 context menu moved into `src/vs/editor/contrib/inlayHints/browser/inlayHintsMenu.zig`;
-the window now only supplies its narrow navigation/context-menu host.
+the window now only supplies its narrow navigation/context-menu host. The
+Minecode focus-hints overlay lifecycle moved into
+`src/vs/workbench/contrib/hints/browser/focusHintsController.zig`; word/F4
+entry points, action dispatch, cancellation and close-focus restoration are
+owned there through a small host interface.
 
 ### Phase 5 — Remove centralized frame preparation
 

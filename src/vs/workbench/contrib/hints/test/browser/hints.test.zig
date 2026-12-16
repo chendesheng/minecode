@@ -70,7 +70,7 @@ pub fn Tests(comptime terminal: type, comptime createView: anytype) type {
             try std.testing.expect(runtime.host.?.dispatchKey(&g));
             try std.testing.expect(runtime.host.?.dispatchKey(&w));
 
-            const overlay = &(workbench.focus_hints orelse return error.TestUnexpectedResult);
+            const overlay = &(workbench.focus_hints.?.overlay orelse return error.TestUnexpectedResult);
             try std.testing.expect(overlay.active);
             try std.testing.expect(overlay.level.len >= 2);
             var tab = ui.KeyEvent{ .key = .tab };
@@ -157,7 +157,7 @@ pub fn Tests(comptime terminal: type, comptime createView: anytype) type {
                 try terminal.renderFrame(wb, &out.writer);
                 const grid = wb.ui_window.grid();
                 try std.testing.expect(try wb.handleFocusHintsShortcut(&.{ .key = .f4 }));
-                const overlay = &wb.focus_hints.?;
+                const overlay = &wb.focus_hints.?.overlay.?;
                 const label = for (overlay.level) |hint| {
                     const x = hint.rect.x.snap();
                     const y = hint.rect.y.snap();
