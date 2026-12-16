@@ -251,6 +251,12 @@ pub const DiffEditorWidget = struct {
         dispose: *const fn (*anyopaque) void,
     };
 
+    /// Match the native adapter before accessing terminal-only view parts.
+    pub fn fromInterface(editor: @import("../../editorBrowser.zig").IDiffEditor) ?*Self {
+        if (editor.get_original_editor != &getOriginalEditor) return null;
+        return @ptrCast(@alignCast(editor.context));
+    }
+
     pub fn interface(self: *Self) @import("../../editorBrowser.zig").IDiffEditor {
         return .{
             .context = self,

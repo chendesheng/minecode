@@ -1197,7 +1197,6 @@ pub const TerminalWorkbench = struct {
                         host.paste_drop_controller.attach(editor);
                         host.configured_languages.applyToEditor(editor);
                         if (host.language_catalog_api) |catalog| editor.applyLanguageCatalog(catalog) catch {};
-                        if (host.language_features) |features| editor.attachLanguageServices(features, host.marker_service, host.marker_decorations);
                         host.maybeStartJsonLanguageServer(editor);
                     }
                 }.configure,
@@ -1228,7 +1227,6 @@ pub const TerminalWorkbench = struct {
                         if (widget.native_input_services == null) {
                             widget.attachNativeInputServices(try @import("../browser/parts/editor/editorPane.zig").MultiDiffBindingServices.create(host.allocator, widget, &host.window_events));
                         }
-                        host.attachMultiDiffLanguageServices(widget);
                         try host.instantiation.invokeFunction(@import("../workbench.common.main.zig").attachDiffWidgetContributions, .{widget});
                         widget.attachActionServices(host.clipboard_api, host.context_menu_api);
                         try widget.attachGutterServices(&host.menu_service, host.core.context_keys.getContext(), host.context_menu_api);
@@ -2578,6 +2576,7 @@ pub const TerminalWorkbench = struct {
         self.language_catalog = null;
         self.language_catalog_api = null;
         self.word_highlight_session.deinit();
+        if (self.editor_features) |features| features.detachEditors();
         self.code_editors.deinit();
         // Disposing diff editors and their controllers can cancel pending JSON/Markdown requests.
         if (self.json_client) |client| client.deinit();
@@ -3543,9 +3542,7 @@ pub const TerminalWorkbench = struct {
         if (self.language_features != null) return;
         try self.ensureConfiguration();
         try self.createLanguageServices();
-        const features = self.language_features.?;
         const marker_service = self.marker_service.?;
-        const marker_decorations = self.marker_decorations.?;
         const paste_drop = self.paste_drop_controller.host.?;
         const json_features = self.json_features.?;
         const markdown_features = self.markdown_features.?;
@@ -3556,23 +3553,13 @@ pub const TerminalWorkbench = struct {
 
         for (self.part.group_views.items) |pane| {
             for (pane.tabs.items) |tab| {
-                if (multi_diff_editor_mod.fromTab(tab)) |multi| {
-                    for (multi.widget.impl.manager.items) |managed| if (managed.binding()) |binding| if (binding.editor) |widget| {
-                        self.attachMultiDiffLanguageServices(widget);
-                        self.instantiation.invokeFunction(@import("../workbench.common.main.zig").attachDiffBreadcrumbs, .{widget}) catch {};
-                    };
-                    continue;
-                }
-                tab.editor.attachLanguageServices(features, marker_service, marker_decorations);
+                if (tab.isMultiDiff()) continue;
                 paste_drop.attach(tab.editor) catch {};
                 json_features.attachDocument(tab.editor.document);
                 markdown_features.attachDocument(tab.editor.document);
                 if (tab.diff) |diff| {
-                    diff.widget.original_editor.attachLanguageServices(features, marker_service, marker_decorations);
-                    diff.widget.modified_editor.attachLanguageServices(features, marker_service, marker_decorations);
                     paste_drop.attach(diff.widget.original_editor) catch {};
                     paste_drop.attach(diff.widget.modified_editor) catch {};
-                    self.instantiation.invokeFunction(@import("../workbench.common.main.zig").attachDiffBreadcrumbs, .{diff.widget}) catch {};
                 }
                 self.attachLanguageContributionServices(tab);
             }
@@ -3645,6 +3632,8 @@ pub const TerminalWorkbench = struct {
         errdefer self.markdown_adapter = null;
         self.markdown_adapter.?.attach();
         try providers.registerServices(&self.services, .{
+            .editors = self.code_editor_api,
+            .outline = outline_models,
             .models = self.model_service_api,
             .window = &self.window_events,
             .resources = self.textResourceConfiguration(),
@@ -3793,12 +3782,6 @@ pub const TerminalWorkbench = struct {
     fn attachLanguageContributionServices(self: *TerminalWorkbench, tab: *Tab) void {
         tab.attachStickyMenuServices(.{ .menu = self.context_menu_api, .commands = self.commands.commandHost() });
         tab.attachStickyDefinitionHost(.{ .context = self, .go = stickyGoToDefinition, .has = stickyHasDefinition });
-    }
-
-    fn attachMultiDiffLanguageServices(self: *TerminalWorkbench, widget: *@import("../browser/parts/editor/editorPane.zig").DiffWidget) void {
-        const features = self.language_features orelse return;
-        widget.original_editor.attachLanguageServices(features, self.marker_service, self.marker_decorations);
-        widget.modified_editor.attachLanguageServices(features, self.marker_service, self.marker_decorations);
     }
 
     /// Applies declarative language/grammar contributions to the open tabs and

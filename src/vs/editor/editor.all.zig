@@ -322,6 +322,9 @@ pub fn attachDiffBreadcrumbs(accessor: @import("../platform/instantiation/common
 /// activate these after editors have opened. Keep the registries at a stable
 /// address until the last editor and its language providers have detached.
 pub const EditorFeatures = struct {
+    const browser = @import("browser/editorBrowser.zig");
+    const DiffWidget = @import("browser/widget/diffEditor/diffEditorWidget.zig").DiffEditorWidget;
+    const Subscription = @import("../base/common/event.zig").SignalSubscription;
     const Features = @import("common/services/languageFeaturesService.zig").LanguageFeaturesService;
     const language = @import("common/services/languageFeatures.zig");
     const Markers = @import("../platform/markers/common/markerService.zig").MarkerService;
@@ -345,6 +348,8 @@ pub const EditorFeatures = struct {
     highlights: *Highlights,
     colors: *Colors,
     tokens: ?*semantic.DocumentSemanticTokensFeature = null,
+    code_added: ?Subscription = null,
+    diff_added: ?Subscription = null,
 
     pub fn create(allocator: Allocator, config: configuration.IConfigurationService) !*EditorFeatures {
         const self = try allocator.create(EditorFeatures);
@@ -379,7 +384,9 @@ pub const EditorFeatures = struct {
         self.word_registration = try self.features.completion_provider.register(.{ .language = "*" }, self.words.interface());
     }
 
-    pub const TokenServices = struct {
+    pub const Services = struct {
+        editors: @import("browser/services/codeEditorService.zig").ICodeEditorService,
+        outline: *@import("contrib/documentSymbols/browser/outlineModel.zig").OutlineModelService,
         configuration: configuration.IConfigurationService,
         models: @import("common/services/modelService.zig").IModelService,
         window: *@import("../base/common/windowDispatch.zig").Queue,
@@ -387,8 +394,10 @@ pub const EditorFeatures = struct {
         theme: ?@import("../platform/theme/common/themeService.zig").IColorTheme,
     };
 
-    pub fn registerServices(self: *EditorFeatures, services: *@import("../platform/instantiation/common/serviceCollection.zig").ServiceCollection, deps: TokenServices) !void {
+    pub fn registerServices(self: *EditorFeatures, services: *@import("../platform/instantiation/common/serviceCollection.zig").ServiceCollection, deps: Services) !void {
         self.tokens = try semantic.DocumentSemanticTokensFeature.create(self.allocator, deps.models, &self.features.document_semantic_tokens_provider, deps.window, deps.resources, deps.configuration.on_did_change_configuration, deps.theme);
+        if (deps.editors.on_code_editor_add) |added| self.code_added = try added.listenDisposable(self, onCodeEditorAdd);
+        if (deps.editors.on_diff_editor_add) |added| self.diff_added = try added.listenDisposable(self, onDiffEditorAdd);
         // Publish the three borrowed instances together. A failed allocation
         // must leave no reference to this owner in the service collection.
         inline for (.{ language.language_features_service_id, semantic.document_semantic_tokens_id, navigation.marker_navigation_service_id }) |Id| {
@@ -400,6 +409,43 @@ pub const EditorFeatures = struct {
         _ = try services.set(language.language_features_service_id, &self.api);
         _ = try services.set(semantic.document_semantic_tokens_id, self.tokens.?);
         _ = try services.set(navigation.marker_navigation_service_id, &self.marker_api);
+
+        // Minecode can activate providers after restoring editors. The
+        // registry includes split controls and materialized Multi Diff items.
+        for (deps.editors.listCodeEditors()) |editor| self.attachEditor(editor);
+        for (deps.editors.listDiffEditors()) |diff| {
+            self.attachDiff(diff);
+            if (diff.is_embedded) continue;
+            const control = DiffWidget.fromInterface(diff) orelse continue;
+            if (control.breadcrumbs_factory != null) continue;
+            const factory = @import("contrib/diffEditorBreadcrumbs/browser/contribution.zig").Factory.create(control.allocator, self.api, deps.outline) catch continue;
+            control.attachBreadcrumbs(factory) catch {};
+        }
+    }
+
+    fn attachEditor(self: *EditorFeatures, control: browser.ICodeEditor) void {
+        const editor = Editor.fromInterface(control) orelse return;
+        editor.attachLanguageServices(&self.features, &self.markers, self.decorations);
+    }
+
+    fn attachDiff(self: *EditorFeatures, diff: browser.IDiffEditor) void {
+        if (diff.getOriginalEditor()) |original| self.attachEditor(original);
+        if (diff.getModifiedEditor()) |modified| self.attachEditor(modified);
+    }
+
+    fn onCodeEditorAdd(editor: browser.ICodeEditor, self: *EditorFeatures) !void {
+        self.attachEditor(editor);
+    }
+
+    fn onDiffEditorAdd(diff: browser.IDiffEditor, self: *EditorFeatures) !void {
+        self.attachDiff(diff);
+    }
+
+    pub fn detachEditors(self: *EditorFeatures) void {
+        if (self.code_added) |listener| listener.dispose();
+        self.code_added = null;
+        if (self.diff_added) |listener| listener.dispose();
+        self.diff_added = null;
     }
 
     pub fn disposeTokens(self: *EditorFeatures) void {
@@ -408,6 +454,7 @@ pub const EditorFeatures = struct {
     }
 
     pub fn deinit(self: *EditorFeatures) void {
+        self.detachEditors();
         self.disposeTokens();
         self.word_registration.dispose();
         self.highlights.dispose();

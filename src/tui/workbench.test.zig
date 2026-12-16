@@ -15879,9 +15879,18 @@ test "Code editor service publishes registration changes after updating live edi
     try std.testing.expectEqual(1, probe.added);
     try wb.editors.openSnapshotDiff(wb.view_factory, io, null, path, "one", "two", "original", "modified");
     try std.testing.expectEqual(1, probe.diff_added);
+    const widget = wb.activeTab().?.diff.?.widget;
+    try std.testing.expect(widget.breadcrumbs_factory == null);
+    try wb.enableLanguageFeatures();
+    try std.testing.expect(widget.breadcrumbs_factory != null);
+    try std.testing.expectEqual(wb.language_features, widget.original_editor.language_features);
+    try std.testing.expectEqual(wb.language_features, widget.modified_editor.language_features);
     try wb.commands.execute("workbench.action.closeAllEditors");
     try std.testing.expectEqual(1, probe.diff_removed);
     try std.testing.expectEqual(probe.added, probe.removed);
+    try wb.openPath(path);
+    try std.testing.expectEqual(wb.language_features, wb.activeTab().?.editor.language_features);
+    try std.testing.expectEqual(wb.marker_service, wb.activeTab().?.editor.marker_service);
 }
 
 test "Diff editor commands resolve the active snapshot pane through their service" {

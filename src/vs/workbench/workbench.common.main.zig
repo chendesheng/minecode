@@ -25,10 +25,6 @@ pub fn registerEditorShortcutKeybindings(registry: anytype) !void {
     }
 }
 
-pub fn attachDiffBreadcrumbs(accessor: @import("../platform/instantiation/common/instantiation.zig").ServicesAccessor, diff: *@import("../editor/browser/widget/diffEditor/diffEditorWidget.zig").DiffEditorWidget) !void {
-    return editor_all.attachDiffBreadcrumbs(accessor, diff);
-}
-
 pub fn createServices(allocator: std.mem.Allocator) !ServiceCollection {
     var services = ServiceCollection.init(allocator);
     errdefer services.deinit();
