@@ -1584,6 +1584,45 @@ rows when the sidebar registered last. At `728e9c2e1` the editor owns
 At `19785c851` the checks, workbench and TUI tests passed 138/138 steps
 with 5,143 tests passed and 104 skipped. All 178 E2E scripts validated.
 
+### Query layout release evidence on 2026-12-17
+
+The macOS arm64 Debug install at `19785c851` used Zig 0.17.1 and the
+pinned VS Code checkout. This checkpoint precedes the extension startup
+wait changes. The subsequent test-only change `35799a141` also checked all
+43 shared CSS ranges in the workbench suite.
+
+| Command or scenario | Result |
+| --- | --- |
+| `zig build check check-tests check-workbench ui-test test-e2e-runner test test-extension-host -Dtest-workers=4 -j2 --summary all` | 218/218 steps, 8,319 passed and 119 skipped across overlapping suites. Cached steps include UI, base and editor core. The extension host ran 43 tests with two skipped. |
+| `zig build -j2 --summary all` | 392/392 steps |
+| `zig build test-e2e -- --check --suite all` | 178 scripts validated |
+| `zig build test-e2e-local -Dtest-workers=4 --prefix "$prefix" -- --suite offline` | 86 passed, zero failed on a fresh install, including Search Editor, Git pager, SCM and merge |
+| Independent PTYs | Empty and redirected input were byte-exact. Text arrived before EOF and across subsequent chunks including split UTF-8. Cancel during a pending read and normal EOF both exited cleanly. Both merge choices saved the expected text and preserved the sources. |
+
+Six interleaved Debug profiles per revision used the baseline `app.zig`,
+the same working directory, assets and seed `0x42`. The installed PTY
+comparison used identical `share` and `lib` trees, eight interleaved fresh
+profiles per build, 120×28 cells and 64 paced arrows per profile.
+
+| Metric | `77bfe5bd2` | Query layout |
+| --- | ---: | ---: |
+| Median through first frame | 111.58 ms | 92.13 ms |
+| Median first frame alone | 29.43 ms | 28.25 ms |
+| First frame allocation calls | 2,275 | 1,460 |
+| First frame bytes requested | 3,112,319 | 2,898,108 |
+| Live bytes after first frame | 15,221,337 | 15,457,923 |
+| Live bytes after disposal | 0 | 0 |
+| Median installed launch to first source | 434.83 ms | 411.73 ms |
+| Median arrow to cursor show | 15.72 ms | 16.07 ms |
+| p95 arrow to cursor show | 19.39 ms | 19.86 ms |
+| Maximum arrow to cursor show | 23.67 ms | 26.47 ms |
+
+First-frame live memory rose by 236,586 bytes. Startup medians were
+lower and arrow median, p95 and maximum were higher in this sample.
+Installed launch ranges overlapped. Early four-second CPU medians were
+0.315 and 0.325 seconds. Settled four-second intervals used 0–0.01 CPU
+seconds and emitted zero bytes. These results cover macOS only.
+
 **Done** means all seven baseline production files are retired, the pager and
 Git patch parser remain separately testable, and the executable uses
 the same startup and event paths as integration tests. The final review must
