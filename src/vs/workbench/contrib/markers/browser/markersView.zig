@@ -3,8 +3,10 @@
 // The terminal renders resource and marker rows as reusable `ui` DOM templates
 // through the shared `ui.RowHost`; `MarkersView` keeps the row model, range
 // map, selection, scrolling, preview/opening and hit testing. The terminal
-// adapts FilterViewPane and viewFilter.ts to a focused one-row label. Input
-// still filters immediately rather than using the browser's delayed update.
+// mounts FilterWidget as one row on demand. Its InputBox owns focus and
+// editing, and the window queue delivers the delayed filter event.
+// Relative file arguments retain native path matching until a model has
+// an absolute URI. Resolved inputs use the marker model's comparison key.
 
 const std = @import("std");
 const offsetClamped = @import("../../../../base/common/numbers.zig").offsetClamped;
@@ -20,6 +22,9 @@ const Allocator = std.mem.Allocator;
 const ViewBody = @import("../../../../base/browser/ui/viewBody.zig").ViewBody;
 const markers = @import("../../../../platform/markers/common/markers.zig");
 const marker_service_mod = @import("../../../../platform/markers/common/markerService.zig");
+const EditorInput = @import("../../../common/editor/editorInput.zig").EditorInput;
+const EditorResourceAccessor = @import("../../../common/editor.zig").EditorResourceAccessor;
+const IEditorService = @import("../../../services/editor/common/editorService.zig").IEditorService;
 const MarkerService = marker_service_mod.MarkerService;
 const MarkerChangeEvent = marker_service_mod.MarkerChangeEvent;
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
@@ -72,7 +77,6 @@ pub const Host = struct {
     selection_changed: *const fn (context: *anyopaque) void,
     workspace_root: *const fn (context: *anyopaque) ?[]const u8,
     focus_editor: *const fn (context: *anyopaque) void,
-    active_resource: ?*const fn (context: *anyopaque) ?[]const u8 = null,
     has_sibling: ?*const fn (context: *anyopaque, path: []const u8, name: []const u8) bool = null,
     show_quick_fixes: ?*const fn (context: *anyopaque, marker: *const markers.Marker) void = null,
 };
@@ -127,7 +131,9 @@ pub const MarkersView = struct {
     table: ?*table_mod.MarkersTable = null,
     filter_options: filter_mod.FilterOptions,
     filters: MarkersFilters,
-    active_file_path: ?[]u8 = null,
+    active_editor_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
+    current_active_resource: ?[]u8 = null,
+    relative_file: ?[]u8 = null,
 
     pub fn setIconPresenter(self: *MarkersView, icons: ?icon_presentation.IIconPresenter) void {
         self.icons = icons;
@@ -269,9 +275,12 @@ pub const MarkersView = struct {
 
     fn filterResources(self: *MarkersView, buffer: *std.ArrayList(*ResourceMarkers)) ![]const *ResourceMarkers {
         if (!self.filters.get(.active_file)) return self.model.resourceMarkers();
-        if (self.active_file_path) |path| {
+        if (self.current_active_resource) |key| {
+            if (self.model.getResourceMarkers(key)) |group| try buffer.append(self.allocator, group);
+        } else if (self.relative_file) |path| {
             for (self.model.resourceMarkers()) |group| {
-                if (sameActiveResourcePath(group.resource.path, path)) try buffer.append(self.allocator, group);
+                if (std.mem.eql(u8, group.resource.scheme, "file") and sameActiveResourcePath(group.resource.path, path))
+                    try buffer.append(self.allocator, group);
             }
         }
         return buffer.items;
@@ -340,28 +349,43 @@ pub const MarkersView = struct {
     }
 
     fn onFiltersChanged(field: MarkersFilters.Change, self: *MarkersView) !void {
-        if (field == .active_file) {
-            const resource = if (self.host) |host| if (host.active_resource) |callback| callback(host.context) else null else null;
-            const owned = if (self.filters.get(.active_file) and resource != null) try self.allocator.dupe(u8, resource.?) else null;
-            if (self.active_file_path) |path| self.allocator.free(path);
-            self.active_file_path = owned;
-            return self.refreshFilterProjection();
-        }
+        if (field == .active_file) return self.refreshFilterProjection();
         try self.updateFilter();
     }
 
-    pub fn syncActiveFileFilter(self: *MarkersView) !void {
-        if (!self.filters.get(.active_file)) return;
-        const current = if (self.host) |host| if (host.active_resource) |callback| callback(host.context) else null else null;
-        const same = if (self.active_file_path) |path|
-            if (current) |value| sameActiveResourcePath(path, value) else false
-        else
-            current == null;
-        if (same) return;
-        const owned = if (current) |path| try self.allocator.dupe(u8, path) else null;
-        if (self.active_file_path) |path| self.allocator.free(path);
-        self.active_file_path = owned;
-        try self.refreshFilterProjection();
+    pub fn bindEditorService(self: *MarkersView, editors: IEditorService) !void {
+        const listener = try editors.on_did_active_editor_change.listenDisposable(self, onActiveEditorChanged);
+        errdefer listener.dispose();
+        try self.setCurrentActiveEditor(editors.activeEditor());
+        if (self.active_editor_listener) |old| old.dispose();
+        self.active_editor_listener = listener;
+    }
+
+    fn onActiveEditorChanged(input: ?*EditorInput, self: *MarkersView) !void {
+        try self.setCurrentActiveEditor(input);
+        if (self.filters.get(.active_file)) try self.refreshFilterProjection();
+    }
+
+    fn clearCurrentActiveEditor(self: *MarkersView) void {
+        if (self.current_active_resource) |key| self.allocator.free(key);
+        if (self.relative_file) |path| self.allocator.free(path);
+        self.current_active_resource = null;
+        self.relative_file = null;
+    }
+
+    fn setCurrentActiveEditor(self: *MarkersView, input: ?*EditorInput) !void {
+        self.clearCurrentActiveEditor();
+        const uri = EditorResourceAccessor.getOriginalUri(input, .{ .support_side_by_side = .PRIMARY }) orelse return;
+        var scratch = std.heap.ArenaAllocator.init(self.allocator);
+        defer scratch.deinit();
+        const resource = try markers.Resource.fromUri(scratch.allocator(), uri);
+        if (std.mem.eql(u8, resource.scheme, "file") and resource.authority.len == 0 and
+            resource.query.len == 0 and !std.fs.path.isAbsolute(resource.path))
+        {
+            if (resource.path.len > 0) self.relative_file = try self.allocator.dupe(u8, resource.path);
+            return;
+        }
+        self.current_active_resource = try resource.comparisonKey(self.allocator);
     }
 
     pub fn focusFilter(self: *MarkersView) void {
@@ -520,8 +544,8 @@ pub const MarkersView = struct {
         self.on_did_change.deinit();
         if (self.table) |table| table.deinit();
         self.table = null;
-        if (self.active_file_path) |path| self.allocator.free(path);
-        self.active_file_path = null;
+        if (self.active_editor_listener) |listener| listener.dispose();
+        self.clearCurrentActiveEditor();
         if (self.row_host) |*host| {
             // `ViewBody.deinit()` may already have dropped the mounted subtree.
             if (self.body.element != null and self.dom_root == self.body.element) host.destroy();

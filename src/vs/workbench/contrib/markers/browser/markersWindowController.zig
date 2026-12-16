@@ -122,6 +122,7 @@ pub const Controller = struct {
     pub fn ensureView(
         self: *Controller,
         window: *@import("../../../../base/common/windowDispatch.zig").Queue,
+        editors: @import("../../../services/editor/common/editorService.zig").IEditorService,
         marker_service: ?*MarkerService,
         lists: *ListService,
         workspace: *@import("../../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService,
@@ -143,6 +144,7 @@ pub const Controller = struct {
             self.view = null;
         }
         try self.view.?.bindConfiguration(workspace, configuration_api);
+        try self.view.?.bindEditorService(editors);
         try self.view.?.attach(marker_service, view_host);
         try self.view.?.attachList(lists);
         self.state.configuration = configuration_api;

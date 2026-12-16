@@ -2902,13 +2902,12 @@ pub const TerminalWorkbench = struct {
     }
 
     fn ensureProblemsView(self: *TerminalWorkbench) !void {
-        try self.markers_controller.ensureView(&self.window_events, &self.marker_service, &self.lists, self.workspace, self.configuration_api, self.storage_service, .{
+        try self.markers_controller.ensureView(&self.window_events, self.editor_api, &self.marker_service, &self.lists, self.workspace, self.configuration_api, self.storage_service, .{
             .context = self,
             .open_editor = problemsOpenEditor,
             .selection_changed = problemsSelectionChanged,
             .workspace_root = problemsWorkspaceRoot,
             .focus_editor = problemsFocusEditor,
-            .active_resource = problemsActiveResource,
             .has_sibling = problemsHasSibling,
             .show_quick_fixes = problemsShowQuickFixes,
         });
@@ -4183,9 +4182,6 @@ pub const TerminalWorkbench = struct {
             .editor_read_only = if (target) |editor| editor.isReadOnly() else false,
             .legacy_editor_read_only = if (target) |editor| editor.isReadOnly() else false,
         });
-        if (self.markers_controller.view) |*view| {
-            if (view.filters.get(.active_file)) view.syncActiveFileFilter() catch {};
-        }
     }
 
     fn getFileIconTheme(self: *const TerminalWorkbench) file_icon.FileIconThemeData {
@@ -4887,12 +4883,6 @@ fn problemsShowQuickFixes(context: *anyopaque, marker: *const markers_mod.Marker
 fn problemsWorkspaceRoot(context: *anyopaque) ?[]const u8 {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     return self.workspaceFolderPath();
-}
-
-fn problemsActiveResource(context: *anyopaque) ?[]const u8 {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    const tab = self.activeTab() orelse return null;
-    return tab.editor.path;
 }
 
 fn problemsHasSibling(context: *anyopaque, path: []const u8, name: []const u8) bool {

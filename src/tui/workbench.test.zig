@@ -3557,6 +3557,40 @@ test "Workbench: Problems table mode renders rows and follows filter and tree sw
     try std.testing.expectEqual(@as(usize, 3), view.filter_widget.history.items.len);
 }
 
+test "Workbench: Problems follows active editor events and excludes a same-path virtual resource" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const first = try seedFile(allocator, io, &tmp, "first.txt", "first");
+    defer allocator.free(first);
+    const second = try seedFile(allocator, io, &tmp, "second.txt", "second");
+    defer allocator.free(second);
+    const window = try TestWindow.init(allocator, io, &.{first}, 100, 18);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.showProblems();
+    const view = &wb.markers_controller.view.?;
+    try view.filters.set(.active_file, true);
+    const uri = wb.activeTab().?.editor.model.uri();
+    var resource = try markers_mod.Resource.fromUri(allocator, uri);
+    defer resource.deinit(allocator);
+    var other = resource;
+    other.scheme = "virtual";
+    for ([_]markers_mod.Resource{ resource, other }) |target| {
+        try wb.marker_service.changeOne("test", target, &.{
+            .{ .severity = markers_mod.MarkerSeverity.Error, .message = target.scheme, .start_line_number = 1, .start_column = 1 },
+        }, null);
+    }
+    try std.testing.expectEqual(1, view.markerCount());
+    try std.testing.expectEqualStrings("file", view.markerRows()[0].marker.message);
+    try wb.openPath(second);
+    try std.testing.expectEqual(0, view.markerCount());
+    try wb.switchTab(-1);
+    try std.testing.expectEqual(1, view.markerCount());
+    try std.testing.expectEqualStrings("file", view.markerRows()[0].marker.message);
+}
+
 test "Workbench: Problems quick fixes discover, list and apply" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
