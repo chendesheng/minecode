@@ -42,7 +42,6 @@ const terminal_configuration = @import("../common/terminalConfiguration.zig");
 const terminal_common = @import("../common/terminal.zig");
 const terminal_actions = @import("terminalActions.zig");
 const terminal_panel = @import("terminalTabbedView.zig");
-const terminal_input_mod = @import("terminalInput.zig");
 const terminal_renderer = @import("terminalRenderer.zig");
 const TerminalEditorInput = @import("terminalEditorInput.zig").TerminalEditorInput;
 const TerminalContextKeysHandler = @import("terminalContextKeys.zig").TerminalContextKeysHandler;
@@ -97,7 +96,6 @@ pub const Controller = struct {
     service: ?*TerminalService = null,
     pty_host: ?*PtyHostService = null,
     pty_host_enabled: bool = false,
-    input_encoder: terminal_input_mod.Encoder = .{},
     tabbed_view: terminal_panel.TerminalTabbedView = .{},
     action_services: terminal_actions.TerminalActionServices = undefined,
     context_keys: TerminalContextKeysHandler = undefined,
@@ -241,9 +239,7 @@ pub const Controller = struct {
 
     pub fn syncFocusedInstance(self: *Controller, blocked: bool) void {
         if (self.service) |service| {
-            if (service.setFocusedInstance(if (blocked) null else self.focusedTerminal())) {
-                self.input_encoder.button_down = null;
-            }
+            _ = service.setFocusedInstance(if (blocked) null else self.focusedTerminal());
         }
     }
 
@@ -527,43 +523,13 @@ pub const Controller = struct {
             self.host.suppress_global_command.* = false;
         } else if (try self.host.handle_global_key(self.host.context, event)) return true;
 
-        var out: std.ArrayList(u8) = .empty;
-        defer out.deinit(self.host.allocator);
-        self.input_encoder.key(self.host.allocator, &instance.emulator, event.*, &out) catch return true;
-        if (out.items.len > 0) {
-            instance.writeInput(out.items);
-            instance.scrollToBottom();
-        }
+        instance.sendKey(event);
         return true;
-    }
-
-    pub fn handleMouse(self: *Controller, ui_window: *ui.Window, event: *const ui.MouseEvent) bool {
-        if (self.service == null) return false;
-        const left_press = event.kind == .down and event.button == .left;
-        if (self.panelActive()) {
-            if (self.tabbed_view.dispatchMouse(ui_window, event)) |handled| return handled;
-        }
-        const pane = self.host.part(self.host.context).viewAt(event.x, event.y) orelse return false;
-        const tab = pane.activeTab() orelse return false;
-        const instance = TerminalEditorInput.instanceOf(tab.input) orelse return false;
-        const chrome: f64 = @floatFromInt(pane.chromeHeight());
-        const rect: ui.Rect = ui.Rect.fromFloats(pane.rect.floatX(), pane.rect.floatY() + chrome, pane.rect.floatW(), @max(0, pane.rect.floatH() - chrome));
-        if (!terminal_panel.contains(rect, event.x, event.y)) return false;
-        if (left_press) {
-            self.host.groups_service(self.host.context).activateGroup(pane.group);
-            self.host.focus_editor(self.host.context);
-        }
-        return self.routeMouse(instance, rect, event);
     }
 
     pub fn paste(self: *Controller, content: []const u8) !void {
         const instance = self.focusedTerminal() orelse return;
-        var out: std.ArrayList(u8) = .empty;
-        defer out.deinit(self.host.allocator);
-        try self.input_encoder.paste(&instance.emulator, self.host.allocator, content, &out);
-        if (out.items.len == 0) return;
-        instance.writeInput(out.items);
-        instance.scrollToBottom();
+        try instance.paste(content);
     }
 
     pub fn mouseHost(self: *Controller) terminal_panel.TerminalTabbedView.MouseHost {
@@ -582,37 +548,13 @@ pub const Controller = struct {
                 fn send(ctx: *anyopaque, index: usize, rect: ui.Rect, event: *const ui.MouseEvent) bool {
                     const controller: *Controller = @ptrCast(@alignCast(ctx));
                     const service = controller.service orelse return false;
-                    return controller.routeMouse(service.at(index) orelse return false, rect, event);
+                    const instance = service.at(index) orelse return false;
+                    controller.host.pointer.* = .text;
+                    instance.handleMouseEvent(rect, event);
+                    return true;
                 }
             }.send,
         };
-    }
-
-    fn routeMouse(self: *Controller, instance: *TerminalInstance, content: ui.Rect, event: *const ui.MouseEvent) bool {
-        self.host.pointer.* = .text;
-        var local = event.*;
-        local.x -= content.x.snap();
-        local.y -= content.y.snap();
-        if ((event.kind == .wheel or event.kind == .down or event.kind == .up or event.kind == .move) and
-            !instance.emulator.mouseReporting())
-        {
-            if (event.kind == .wheel) {
-                instance.scroll(event.delta_y);
-            }
-            return true;
-        }
-        var out: std.ArrayList(u8) = .empty;
-        defer out.deinit(self.host.allocator);
-        const written = self.input_encoder.mouse(
-            self.host.allocator,
-            &instance.emulator,
-            local,
-            instance.cols,
-            instance.rows,
-            &out,
-        ) catch false;
-        if (written) instance.writeInput(out.items);
-        return true;
     }
 
     fn buildActionServices(self: *Controller) terminal_actions.TerminalActionServices {

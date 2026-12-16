@@ -86,6 +86,7 @@ pub const TextEditorHeader = struct {
     trigger_action: ?*const fn (*anyopaque) void = null,
 };
 pub const TerminalControl = struct {
+    listener: ui.Listener,
     instance: *anyopaque,
     layout: *const fn (*anyopaque, usize, usize) void,
     render: *const fn (*anyopaque, *ui.Node, usize, usize) anyerror!void,
@@ -740,6 +741,8 @@ pub const Tab = struct {
         const doc = container.ownerDocument();
         const element = self.element orelse created: {
             const node = try createElement(doc);
+            errdefer node.release();
+            if (self.terminal_control) |control| try node.addEventListener(control.listener);
             self.element = node;
             break :created node;
         };
@@ -802,6 +805,12 @@ pub const Tab = struct {
         const header = self.text_editor_header orelse return false;
         const handle_key = header.handle_key orelse return false;
         return handle_key(header.context, event);
+    }
+
+    /// A pane that accepts window coordinates can receive pointer events
+    /// directly from the box tree without the editor cell conversion.
+    pub fn pointerElement(self: *const Tab) ?*ui.Node {
+        return if (self.terminal_control != null) self.element else null;
     }
 
     pub fn headerElement(self: *const Tab) ?*ui.Node {
@@ -1249,6 +1258,9 @@ pub const Tab = struct {
         if (self.on_did_change_control) |*event| event.deinit();
         self.on_did_change_control = null;
         const instance_element = self.element;
+        if (instance_element) |element| {
+            if (self.terminal_control) |control| _ = element.removeEventListener(control.listener);
+        }
         defer if (instance_element) |element| {
             element.remove();
             element.release();

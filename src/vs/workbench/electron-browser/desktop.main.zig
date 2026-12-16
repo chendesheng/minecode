@@ -1240,7 +1240,7 @@ const InputDelivery = struct {
                 }
                 if (workbench.core.notification_controller) |controller| if (controller.handleKey(event)) return;
                 if (workbench.handleTabFocus(event)) return;
-                if (try terminal_workbench.handleTerminalKey(workbench, event)) return;
+                if (try workbench.terminal_controller.handleKey(event)) return;
                 if (workbench.panel_part.dispatchKey(event)) return;
                 if (try terminal_workbench.handleSidebarKey(workbench, event)) {
                     refresh_editor = false;
@@ -1326,7 +1326,6 @@ const InputDelivery = struct {
                         return;
                     }
                     if (terminal_workbench.handleTabMouse(workbench, event)) return;
-                    if (terminal_workbench.handleTerminalMouse(workbench, event)) return;
                     if (terminal_workbench.handleSearchEditorMouse(workbench, event)) {
                         self.needs_render.* = true;
                         return;

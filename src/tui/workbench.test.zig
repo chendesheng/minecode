@@ -9249,11 +9249,13 @@ test "Workbench: new terminal creates one tab and hover does not act" {
         if (plus_x >= panel.right().snap()) return error.TestUnexpectedResult;
     }
     var move = ui.MouseEvent{ .kind = .move, .x = plus_x, .y = title_y };
-    try std.testing.expect(terminal_workbench.handleTerminalMouse(workbench, &move));
+    _ = try workbench.ui_window.dispatchMouseAt(&move);
+    try std.testing.expect(move.default_prevented);
     try std.testing.expectEqual(@as(usize, 1), workbench.terminalCount());
 
     var right = ui.MouseEvent{ .kind = .down, .button = .right, .x = plus_x, .y = title_y };
-    try std.testing.expect(terminal_workbench.handleTerminalMouse(workbench, &right));
+    _ = try workbench.ui_window.dispatchMouseAt(&right);
+    try std.testing.expect(right.default_prevented);
     try std.testing.expectEqual(@as(usize, 1), workbench.terminalCount());
 
     var click = ui.MouseEvent{ .kind = .down, .button = .left, .x = plus_x, .y = title_y };
@@ -9273,15 +9275,18 @@ test "Workbench: new terminal creates one tab and hover does not act" {
     // The tab strip switches on a left press only.
     try std.testing.expectEqual(@as(usize, 1), service.group.active);
     var tab_move = ui.MouseEvent{ .kind = .move, .x = ui.cell.snap(with_tabs.tabs.x) + 1, .y = ui.cell.snap(with_tabs.tabs.y) };
-    try std.testing.expect(terminal_workbench.handleTerminalMouse(workbench, &tab_move));
+    _ = try workbench.ui_window.dispatchMouseAt(&tab_move);
+    try std.testing.expect(tab_move.default_prevented);
     try std.testing.expectEqual(@as(usize, 1), service.group.active);
     var tab_right = ui.MouseEvent{ .kind = .down, .button = .right, .x = ui.cell.snap(with_tabs.tabs.x) + 1, .y = ui.cell.snap(with_tabs.tabs.y) };
-    try std.testing.expect(terminal_workbench.handleTerminalMouse(workbench, &tab_right));
+    _ = try workbench.ui_window.dispatchMouseAt(&tab_right);
+    try std.testing.expect(tab_right.default_prevented);
     try std.testing.expectEqual(@as(usize, 1), service.group.active);
     var escape: ui.KeyEvent = .{ .key = .escape };
     try std.testing.expect(workbench.context_menu_service.handleKey(&escape));
     var tab_click = ui.MouseEvent{ .kind = .down, .button = .left, .x = ui.cell.snap(with_tabs.tabs.x) + 1, .y = ui.cell.snap(with_tabs.tabs.y) };
-    try std.testing.expect(terminal_workbench.handleTerminalMouse(workbench, &tab_click));
+    _ = try workbench.ui_window.dispatchMouseAt(&tab_click);
+    try std.testing.expect(tab_click.default_prevented);
     try std.testing.expectEqual(@as(usize, 0), service.group.active);
 }
 
@@ -9328,7 +9333,8 @@ test "Workbench: wheel scrolls the terminal viewport without moving focus" {
         .y = content.y.snap() + 1,
         .delta_y = -3,
     };
-    try std.testing.expect(terminal_workbench.handleTerminalMouse(workbench, &wheel_up));
+    _ = try workbench.ui_window.dispatchMouseAt(&wheel_up);
+    try std.testing.expect(wheel_up.default_prevented);
     try std.testing.expect(workbench.focus == .editor);
     try terminal_view.paint(&instance.emulator, &terminal_window, local_rect);
     const scrolled_top = try terminal_window.grid().rowText(allocator, 0);
@@ -9342,7 +9348,8 @@ test "Workbench: wheel scrolls the terminal viewport without moving focus" {
         .y = content.y.snap() + 1,
         .delta_y = 3,
     };
-    try std.testing.expect(terminal_workbench.handleTerminalMouse(workbench, &wheel_down));
+    _ = try workbench.ui_window.dispatchMouseAt(&wheel_down);
+    try std.testing.expect(wheel_down.default_prevented);
     try terminal_view.paint(&instance.emulator, &terminal_window, local_rect);
     const returned_top = try terminal_window.grid().rowText(allocator, 0);
     defer allocator.free(returned_top);
@@ -9355,7 +9362,8 @@ test "Workbench: wheel scrolls the terminal viewport without moving focus" {
         .x = content.x.snap() + 1,
         .y = content.y.snap() + 1,
     };
-    try std.testing.expect(terminal_workbench.handleTerminalMouse(workbench, &click));
+    _ = try workbench.ui_window.dispatchMouseAt(&click);
+    try std.testing.expect(click.default_prevented);
     try std.testing.expect(workbench.focus == .terminal);
     try std.testing.expect(instance.view_focused);
 }
@@ -12591,10 +12599,16 @@ test "Workbench: terminal splits share one group and preserve panel geometry on 
     const divider = first.right().snap();
     const y = first.y.snap();
     const initial_capture_count = workbench.ui_window.document().active_capture_listeners;
-    try std.testing.expect(terminal_workbench.handleTerminalMouse(workbench, &.{ .kind = .down, .button = .left, .x = divider, .y = y }));
+    var divider_down: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = divider, .y = y };
+    _ = try workbench.ui_window.dispatchMouseAt(&divider_down);
+    try std.testing.expect(divider_down.default_prevented);
     try std.testing.expectEqual(initial_capture_count + 1, workbench.ui_window.document().active_capture_listeners);
-    try std.testing.expect(terminal_workbench.handleTerminalMouse(workbench, &.{ .kind = .move, .button = .left, .x = divider + 5, .y = y }));
-    try std.testing.expect(terminal_workbench.handleTerminalMouse(workbench, &.{ .kind = .up, .button = .left, .x = divider + 5, .y = y }));
+    var divider_move: ui.MouseEvent = .{ .kind = .move, .button = .left, .x = divider + 5, .y = y };
+    _ = try workbench.ui_window.dispatchMouseAt(&divider_move);
+    try std.testing.expect(divider_move.default_prevented);
+    var divider_up: ui.MouseEvent = .{ .kind = .up, .button = .left, .x = divider + 5, .y = y };
+    _ = try workbench.ui_window.dispatchMouseAt(&divider_up);
+    try std.testing.expect(divider_up.default_prevented);
     try std.testing.expectEqual(initial_capture_count, workbench.ui_window.document().active_capture_listeners);
     try std.testing.expect(service.at(0).?.cols > first.w.snap());
     try std.testing.expect(service.at(1).?.cols < second.w.snap());
@@ -12737,7 +12751,26 @@ test "Workbench: terminal editor moves the live instance between hosts and close
     defer allocator.free(line);
     try std.testing.expect(std.mem.indexOf(u8, line, "session state") != null);
 
+    // The same element receives reports after repaint. Moving back to
+    // the panel must detach the old listener even if its node is retained.
+    const element = tab.element.?.retain();
+    defer element.release();
+    try renderFrame(workbench, &out.writer);
+    try std.testing.expectEqual(element, tab.element.?);
+    instance.emulator.feed("\x1b[?1000h");
+    var press = ui.MouseEvent{ .kind = .down, .button = .left, .x = pane.rect.x.snap() + 1, .y = pane.rect.y.snap() + pane.chromeHeight() };
+    _ = try workbench.ui_window.dispatchMouseAt(&press);
+    try std.testing.expect(press.default_prevented);
+    try std.testing.expect(instance.input_encoder.button_down != null);
+    var release = ui.MouseEvent{ .kind = .up, .button = .left, .x = press.x, .y = press.y };
+    _ = try workbench.ui_window.dispatchMouseAt(&release);
+    try std.testing.expect(release.default_prevented);
+    try std.testing.expect(instance.input_encoder.button_down == null);
+
     try workbench.commands.execute(terminal_ids.move_to_panel);
+    var detached = ui.MouseEvent{ .kind = .down, .button = .left, .x = press.x, .y = press.y };
+    workbench.ui_window.document().dispatchMouse(element, &detached);
+    try std.testing.expect(!detached.default_prevented);
     try std.testing.expectEqual(@as(usize, 0), service.editor.instances.items.len);
     try std.testing.expectEqual(instance, service.active().?);
     try std.testing.expectEqual(@as(usize, 1), workbench.terminalCount());

@@ -362,7 +362,14 @@ pub fn handleTabMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
     // A body press gives focus to an inactive group. Widgets in the
     // already-active group retain their own focus handling.
     if (event.kind == .down and pane.group != self.service.activeGroup()) pane.focus();
-    return false;
+    const tab = pane.activeTab() orelse return false;
+    const body = tab.pointerElement() orelse return false;
+    const target = (self.ui_window.elementFromPoint(event.x, event.y) catch null) orelse return false;
+    if (!body.contains(target)) return false;
+    if (event.kind == .down and event.button == .left) self.focusEditor();
+    var mouse = event.*;
+    _ = self.ui_window.dispatchMouseAt(&mouse) catch return false;
+    return mouse.default_prevented;
 }
 
 fn handleWatermarkMouse(self: *Workbench, pane: *shell.GroupPane, event: *const ui.MouseEvent) bool {
@@ -456,16 +463,6 @@ fn invalidateImageParts(self: *Workbench) void {
             tab.invalidateImages();
         }
     }
-}
-
-// Terminal-only input routing. Portable actions and part state remain with
-// the workbench services and view contributions.
-pub fn handleTerminalKey(self: *Workbench, event: *const ui.KeyEvent) !bool {
-    return self.terminal_controller.handleKey(event);
-}
-
-pub fn handleTerminalMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
-    return self.terminal_controller.handleMouse(self.ui_window, event);
 }
 
 /// Resolve the window quit binding before a picker, shell, or modal editing
@@ -585,11 +582,9 @@ pub fn handleSidebarMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
     return true;
 }
 
-/// The panel title and the active panel view's input. Terminal content is
-/// left to `handleTerminalMouse` so the emulator keeps mouse reporting.
+/// Dispatch the title or the active panel view through its retained body.
 pub fn handlePanelMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
     if (!self.geometry().panelShown()) return false;
-    if (self.terminal_controller.tabbed_view.capture != null and handleCapturedMouse(self, event)) return true;
     const rect = self.geometry().panelRect();
     const rect_x = rect.x.snap();
     const rect_y = rect.y.snap();
@@ -605,8 +600,11 @@ pub fn handlePanelMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
         return false;
     }
 
+    if (self.terminalPanelActive() and (event.y != rect_y or !self.panel_part.hasTitleControlAt(event.x, event.y))) {
+        if (event.y != rect_y) self.panel_part.setHovered(null);
+        if (self.terminal_controller.tabbed_view.dispatchMouse(self.ui_window, event)) |handled| return handled;
+    }
     if (event.y == rect_y) {
-        if (!self.panel_part.hasTitleControlAt(event.x, event.y) and self.terminalPanelActive() and handleTerminalMouse(self, event)) return true;
         return dispatchPartMouse(self, self.panel_part.base.title_area, event);
     }
 

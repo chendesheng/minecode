@@ -29,8 +29,36 @@ fn createTab(context: *anyopaque, base: *EditorInput, _: @import("../../../brows
     const opening: *Opening = @ptrCast(@alignCast(context));
     const input = Input.get(base) orelse return error.InvalidEditorInput;
     const tab = try pane.Tab.initRegisteredPane(opening.view_factory, opening.allocator, opening.io, base, 1, 1, input.resource, false, null);
-    tab.terminal_control = .{ .instance = input.instance, .render = renderControl, .layout = layoutControl, .cursor = cursorControl, .release_input = releaseInput };
+    tab.terminal_control = .{
+        .instance = input.instance,
+        .listener = .{
+            .context = input.instance,
+            .mouse_down = onMouse,
+            .mouse_up = onMouse,
+            .mouse_move = onMouse,
+            .wheel = onMouse,
+            .click = onMouse,
+            .dblclick = onMouse,
+        },
+        .render = renderControl,
+        .layout = layoutControl,
+        .cursor = cursorControl,
+        .release_input = releaseInput,
+    };
     return tab;
+}
+
+// terminalEditor.ts _registerListeners. The retained instance element
+// survives renderer updates and is detached before the input is released.
+fn onMouse(context: ?*anyopaque, event: *ui.MouseEvent) void {
+    if (event.default_prevented) return;
+    const instance: *TerminalInstance = @ptrCast(@alignCast(context.?));
+    const element = event.current_target orelse return;
+    const window = element.ownerDocument().defaultView() orelse return;
+    window.pointer = .text;
+    event.preventDefault();
+    event.stopPropagation();
+    instance.handleMouseEvent(element.boundingRect(), event);
 }
 
 fn releaseInput(input: *EditorInput) void {

@@ -12,6 +12,7 @@
 // templating tests are ported in `test/browser/terminalInstance.test.zig`.
 
 const std = @import("std");
+const ui = @import("ui");
 const builtin = @import("builtin");
 const dispatch = @import("../../../../base/common/windowDispatch.zig");
 const Allocator = std.mem.Allocator;
@@ -72,6 +73,7 @@ const ExtensionProcess = extension_proxy_mod.TerminalProcessExtHostProxy;
 
 pub const TerminalInstance = struct {
     allocator: Allocator,
+    input_encoder: @import("terminalInput.zig").Encoder = .{},
     id: usize,
     /// Panel groups have contiguous entries in the terminal tab list.
     panel_group_id: usize = 0,
@@ -550,11 +552,46 @@ pub const TerminalInstance = struct {
     pub fn setFocused(self: *TerminalInstance, focused: bool) bool {
         if (self.view_focused == focused) return false;
         self.view_focused = focused;
+        self.input_encoder.button_down = null;
         var bytes: [32]u8 = undefined;
         var writer = Io.Writer.fixed(&bytes);
         self.emulator.encodeFocus(&writer, focused) catch return true;
         self.writeProcessInput(writer.buffered());
         return true;
+    }
+
+    /// The encoder stands in for xterm's input listeners. The held button
+    /// belongs to this emulator across editor and panel attachment changes.
+    pub fn handleMouseEvent(self: *TerminalInstance, content: ui.Rect, event: *const ui.MouseEvent) void {
+        if (!self.emulator.mouseReporting()) {
+            if (event.kind == .wheel) self.scroll(event.delta_y);
+            return;
+        }
+        var local = event.*;
+        local.x -|= content.x.snap();
+        local.y -|= content.y.snap();
+        var out: std.ArrayList(u8) = .empty;
+        defer out.deinit(self.allocator);
+        const written = self.input_encoder.mouse(self.allocator, &self.emulator, local, self.cols, self.rows, &out) catch false;
+        if (written) self.writeInput(out.items);
+    }
+
+    pub fn sendKey(self: *TerminalInstance, event: *const ui.KeyEvent) void {
+        var out: std.ArrayList(u8) = .empty;
+        defer out.deinit(self.allocator);
+        self.input_encoder.key(self.allocator, &self.emulator, event.*, &out) catch return;
+        if (out.items.len == 0) return;
+        self.writeInput(out.items);
+        self.scrollToBottom();
+    }
+
+    pub fn paste(self: *TerminalInstance, content: []const u8) !void {
+        var out: std.ArrayList(u8) = .empty;
+        defer out.deinit(self.allocator);
+        try self.input_encoder.paste(&self.emulator, self.allocator, content, &out);
+        if (out.items.len == 0) return;
+        self.writeInput(out.items);
+        self.scrollToBottom();
     }
 
     pub fn writeInput(self: *TerminalInstance, bytes: []const u8) void {
