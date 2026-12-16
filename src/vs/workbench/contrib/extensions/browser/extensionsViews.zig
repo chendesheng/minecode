@@ -744,6 +744,9 @@ pub const ExtensionsListView = struct {
                 _ = input.focus();
             } else input.blur();
         } else self.input_box.focused = focused and self.focused;
+        if (self.focused and !focused) {
+            if (self.list_body.element) |element| _ = ViewBody.focusElement(element);
+        }
         self.paged_list.?.setDomFocus(self.focused and !focused);
         self.requestFrame();
     }
