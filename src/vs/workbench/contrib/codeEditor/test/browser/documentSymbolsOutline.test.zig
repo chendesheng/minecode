@@ -25,6 +25,35 @@ const Provider = struct {
 pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
     const TestWindow = @import("../../../../test/browser/workbenchTestServices.zig").TestWindow(Workbench, createView);
     return struct {
+        test "DocumentSymbolsOutline: the pane uses the modified diff control even with original focus" {
+            const a = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            try tmp.dir.writeFile(io, .{ .sub_path = "sample.txt", .data = "original" });
+            const path = try tmp.dir.realPathFileAlloc(io, "sample.txt", a);
+            defer a.free(path);
+            const window = try TestWindow.init(a, io, &.{}, 120, 28);
+            defer window.deinit();
+            const wb = window.workbench;
+            try TestWindow.eventuallyContributions(wb);
+            try wb.enableLanguageFeatures();
+            try wb.editors.openSnapshotDiff(wb.view_factory, io, null, path, "original", "value", "Original", "Modified");
+            const diff = wb.activeTab().?.diff.?.widget;
+            var provider: Provider = .{};
+            const registration = try diff.modified_editor.language_features.?.document_symbol_provider.register(.{ .language = "*" }, .{ .context = &provider, .provide_document_symbols = Provider.symbols });
+            defer registration.dispose();
+            if (diff.focusedEditor() != diff.original_editor) try diff.switchSide();
+            _ = try wb.showActivityById("explorer");
+            wb.explorer.container.?.model.setCollapsed("outline", false);
+            wb.explorer.container.?.setActive("outline");
+            try wb.commands.execute("outline.focus");
+            const view = wb.outline_pane.view.?;
+            try std.testing.expect(view.editor == diff.modified_editor);
+            try std.testing.expectEqual(1, view.rowCount());
+            try std.testing.expectEqualStrings("value", view.rowLabel(0).?);
+        }
+
         test "DocumentSymbolsOutline: update shared markers and filters without requesting new symbols" {
             const a = std.testing.allocator;
             const io = std.testing.io;

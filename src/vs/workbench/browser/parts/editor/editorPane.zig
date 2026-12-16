@@ -1044,18 +1044,23 @@ pub const Tab = struct {
             .id = self.pane_id orelse self.input.editor_id orelse self.input.type_id,
             .merge_editor = self.merge_editor,
             .multi_diff_file_list_host = if (self.multi_diff) |multi| multi.file_list else null,
-            .get_control_fn = struct {
-                fn get(context: *anyopaque) ?*anyopaque {
-                    const tab: *Tab = @ptrCast(@alignCast(context));
-                    if (tab.registered_pane) |pane| return pane.editor_control;
-                    if (tab.markdown_preview) |pane| return pane.context;
-                    if (tab.multi_diff) |multi| return multi.widget;
-                    if (tab.diff) |diff| return diff.widget;
-                    if (tab.terminalInstance()) |instance| return instance;
-                    return tab.editor;
-                }
-            }.get,
+            .get_control_fn = getControl,
         };
+    }
+
+    pub fn fromInterface(pane: editor_common.IVisibleEditorPane) ?*Tab {
+        if (pane.get_control_fn != getControl) return null;
+        return @ptrCast(@alignCast(pane.context));
+    }
+
+    fn getControl(context: *anyopaque) ?*anyopaque {
+        const tab: *Tab = @ptrCast(@alignCast(context));
+        if (tab.registered_pane) |pane| return pane.editor_control;
+        if (tab.markdown_preview) |pane| return pane.context;
+        if (tab.multi_diff) |multi| return multi.widget;
+        if (tab.diff) |diff| return diff.widget;
+        if (tab.terminalInstance()) |instance| return instance;
+        return tab.editor;
     }
 
     pub fn editorInput(self: *Tab) *EditorInput {

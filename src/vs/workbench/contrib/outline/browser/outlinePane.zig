@@ -56,7 +56,6 @@ const markerSeverity = @import("../../../../platform/markers/common/markers.zig"
 
 pub const Host = struct {
     context: *anyopaque,
-    active_editor: *const fn (context: *anyopaque) ?OutlineEditor,
     request_render: *const fn (context: *anyopaque) void,
     title_actions_changed: ?*const fn (context: *anyopaque) void = null,
     focus_editor: *const fn (context: *anyopaque) void,
@@ -88,6 +87,10 @@ pub const OutlinePane = struct {
     tree_arena: std.heap.ArenaAllocator,
     editor: ?*Editor = null,
     body_visible: bool = false,
+    editors: ?editor_service.IEditorService = null,
+    active_pane: ?*@import("../../../browser/parts/editor/editorPane.zig").Tab = null,
+    control_listener: ?SignalSubscription = null,
+    pane_dispose: ?SignalSubscription = null,
     active_editor_listener: ?SignalSubscription = null,
     visible_editor_listener: ?SignalSubscription = null,
     outline_service_listener: ?SignalSubscription = null,
@@ -431,6 +434,7 @@ pub const OutlinePane = struct {
             self.detachEditor();
             self.disposeOutline();
         }
+        self.editors = editors;
         self.active_editor_listener = try editors.on_did_active_editor_change.listenSignal(self, handleEditorChanged);
         self.visible_editor_listener = try editors.on_did_visible_editors_change.listenSignal(self, handleEditorChanged);
         self.outline_service_listener = try self.outline_service.on_did_change.listenSignal(self, handleOutlineServiceChanged);
@@ -439,6 +443,8 @@ pub const OutlinePane = struct {
     }
 
     fn detachBodyListeners(self: *OutlinePane) void {
+        self.detachPane();
+        self.editors = null;
         if (self.active_editor_listener) |listener| listener.dispose();
         if (self.visible_editor_listener) |listener| listener.dispose();
         if (self.outline_service_listener) |listener| listener.dispose();
@@ -447,10 +453,46 @@ pub const OutlinePane = struct {
         self.outline_service_listener = null;
     }
 
+    fn detachPane(self: *OutlinePane) void {
+        if (self.control_listener) |listener| listener.dispose();
+        self.control_listener = null;
+        if (self.pane_dispose) |listener| listener.dispose();
+        self.pane_dispose = null;
+        self.active_pane = null;
+    }
+
+    fn onPaneDisposed(self: *OutlinePane) !void {
+        self.detachPane();
+        try self.onEditorDisposed();
+    }
+
     fn handleEditorChanged(self: *OutlinePane) !void {
-        const pane = self.host.active_editor(self.host.context);
-        try self.setEditor(if (pane) |value| value.control else null);
+        const Tab = @import("../../../browser/parts/editor/editorPane.zig").Tab;
+        const active = self.editors.?.activeEditorPane();
+        const pane = if (active) |value| Tab.fromInterface(value) else null;
+        if (self.active_pane != pane) {
+            self.detachPane();
+            if (pane != null) {
+                errdefer self.detachPane();
+                self.pane_dispose = try active.?.on_will_dispose.?.listenSignal(self, onPaneDisposed);
+                self.control_listener = try active.?.on_did_change_control.?.listenSignal(self, handleEditorControlChanged);
+                self.active_pane = pane;
+            }
+        }
+        try self.handleEditorControlChanged();
+    }
+
+    fn handleEditorControlChanged(self: *OutlinePane) !void {
+        try self.setEditor(self.codeEditor());
         self.host.request_render(self.host.context);
+    }
+
+    // The document symbol creator accepts a text or diff control. A
+    // composite Multi Diff is a separate pane even when a child has focus.
+    fn codeEditor(self: *OutlinePane) ?*Editor {
+        const pane = self.active_pane orelse return null;
+        if (pane.isMultiDiff() or pane.isImage() or pane.markdown_panel != null) return null;
+        return pane.codeEditorControl();
     }
 
     fn handleOutlineServiceChanged(self: *OutlinePane) !void {
@@ -497,19 +539,25 @@ pub const OutlinePane = struct {
         self.disposeOutline();
         self.message = null;
 
-        const editor = self.host.active_editor(self.host.context);
-        if (editor == null or self.editor == null) {
+        if (self.active_pane == null or self.editor == null) {
             self.message = "The active editor cannot provide outline information.";
             try self.rebuildInput();
             return;
         }
-        if (!self.outline_service.canCreateOutline(editor.?)) {
+        const control = self.editor.?;
+        const editor = OutlineEditor{
+            .context = self.active_pane.?,
+            .control = control,
+            .resource = control.path,
+            .language_id = control.languageId(),
+        };
+        if (!self.outline_service.canCreateOutline(editor)) {
             self.message = "The active editor cannot provide outline information.";
             try self.rebuildInput();
             return;
         }
 
-        const outline = self.outline_service.createOutline(editor.?, .OutlinePane) catch null;
+        const outline = self.outline_service.createOutline(editor, .OutlinePane) catch null;
         if (outline == null) {
             self.message = "The active editor cannot provide outline information.";
             try self.rebuildInput();
@@ -1260,7 +1308,6 @@ test "OutlinePane: detach on control disposal even without an active editor even
     defer service.deinit();
     const pane = try OutlinePane.init(allocator, .{
         .context = @ptrCast(&service),
-        .active_editor = fakeNoEditor,
         .request_render = fakeRequestRender,
         .focus_editor = fakeFocusEditor,
     }, &service);
@@ -1325,7 +1372,6 @@ test "OutlinePane: tree rows, collapsing, filtering and sorting" {
     ui_window.document().setRoot(parent);
     const pane = try OutlinePane.init(allocator, .{
         .context = @ptrCast(&service),
-        .active_editor = fakeNoEditor,
         .request_render = fakeRequestRender,
         .focus_editor = fakeFocusEditor,
     }, &service);
@@ -1426,9 +1472,6 @@ test "OutlinePane: tree rows, collapsing, filtering and sorting" {
     pane.outline = null;
 }
 
-fn fakeNoEditor(_: *anyopaque) ?OutlineEditor {
-    return null;
-}
 fn fakeRequestRender(_: *anyopaque) void {}
 fn fakeFocusEditor(_: *anyopaque) void {}
 fn fakeBreadcrumbs(_: *anyopaque) []const outline_mod.BreadcrumbsOutlineElement {

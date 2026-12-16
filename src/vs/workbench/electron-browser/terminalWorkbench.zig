@@ -125,8 +125,6 @@ const IDisposable = @import("../../base/common/lifecycle.zig").IDisposable;
 const breadcrumbs_control_mod = @import("../browser/parts/editor/breadcrumbsControl.zig");
 const outline_service_mod = @import("../services/outline/browser/outlineService.zig");
 const OutlineService = outline_service_mod.OutlineService;
-const outline_mod = @import("../services/outline/browser/outline.zig");
-const OutlineEditor = outline_mod.OutlineEditor;
 const outline_model = @import("../../editor/contrib/documentSymbols/browser/outlineModel.zig");
 const lifecycle_mod = @import("../services/lifecycle/common/lifecycle.zig");
 const ServiceCollection = @import("../../platform/instantiation/common/serviceCollection.zig").ServiceCollection;
@@ -774,7 +772,6 @@ pub const TerminalWorkbench = struct {
             .menus = &self.sidebar_menus,
             .host = .{
                 .context = self,
-                .active_editor = outlineActiveEditor,
                 .request_render = requestWorkbenchFrame,
                 .title_actions_changed = struct {
                     fn changed(context: *anyopaque) void {
@@ -4963,18 +4960,6 @@ pub const TerminalWorkbench = struct {
 fn runPaneTitleAction(context: *anyopaque, id: []const u8) void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     self.sidebar_menus.runTitleAction(id, null);
-}
-
-fn outlineActiveEditor(context: *anyopaque) ?OutlineEditor {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    const tab = self.activeTab() orelse return null;
-    if (tab.isImage() or tab.isDiff() or tab.isMultiDiff() or tab.markdown_panel != null or tab.terminal_control != null or tab.hasCustomControl()) return null;
-    return .{
-        .context = @ptrCast(tab),
-        .control = tab.editor,
-        .resource = tab.editor.path,
-        .language_id = tab.editor.languageId(),
-    };
 }
 
 fn openTestingLocation(context: *anyopaque, item: std.json.Value) !void {
