@@ -57,12 +57,28 @@ pub fn createWorkbench(
     previous: ?Window.PreviousState,
     options: anytype,
 ) !*Window {
+    return createWorkbenchWithFactory(Window, @import("../../editor/standalone/browser/terminalEditorView.zig").View.createWorkbenchHandle, allocator, io, surface, paths, previous, options);
+}
+
+/// Production workbench construction with an explicitly supplied editor-view
+/// factory. The test window uses this to inject its focused editor harness
+/// without reconstructing the service collection and startup sequence.
+pub fn createWorkbenchWithFactory(
+    comptime Window: type,
+    comptime factory: @import("../browser/parts/editor/editorPane.zig").EditorViewFactory,
+    allocator: Allocator,
+    io: Io,
+    surface: *@import("ui").Window,
+    paths: []const []const u8,
+    previous: ?Window.PreviousState,
+    options: anytype,
+) !*Window {
     var services = try @import("../workbench.desktop.main.zig").createServices(allocator);
     defer services.deinit();
     const workbench = try Window.init(
         allocator,
         io,
-        @import("../../editor/standalone/browser/terminalEditorView.zig").View.createWorkbenchHandle,
+        factory,
         surface,
         &services,
         options,

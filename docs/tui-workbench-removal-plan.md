@@ -571,6 +571,10 @@ Make each checker change in the same change as the corresponding migration.
   extension-host suites, Git fixtures, golden frames and benchmarks to the
   production bootstrap with injectable test services. Resolve services at
   the test boundary. Avoid a test facade that reconstructs the old window.
+  `TestWindow` now delegates to the production
+  `desktop.main.createWorkbenchWithFactory` (keeping its explicit editor-view
+  factory); three workbench tests still construct `TerminalWorkbench` directly
+  to exercise startup-failure paths.
 - [ ] Move owner-specific cases into their matching upstream test paths and
   register them in the owning layer roots. Preserve terminal integration
   scenarios and all existing behavior assertions.

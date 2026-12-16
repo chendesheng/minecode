@@ -22,12 +22,7 @@ pub fn TestWindow(comptime Window: type, comptime factory: @import("../../browse
             errdefer ui_window.deinit();
             const doc = ui_window.document();
             doc.setRoot(try doc.createElement(.div));
-            var services = try @import("../../workbench.desktop.main.zig").createServices(allocator);
-            defer services.deinit();
-            const workbench = try Window.init(allocator, io, factory, ui_window, &services, options, previous);
-            errdefer workbench.deinit();
-            _ = try workbench.startup();
-            for (paths) |path| try workbench.openPath(path);
+            const workbench = try @import("../../electron-browser/desktop.main.zig").createWorkbenchWithFactory(Window, factory, allocator, io, ui_window, paths, previous, options);
             return .{ .ui_window = ui_window, .workbench = workbench };
         }
 
