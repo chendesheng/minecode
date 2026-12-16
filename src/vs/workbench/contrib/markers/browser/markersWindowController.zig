@@ -111,6 +111,7 @@ pub const Controller = struct {
         self: *Controller,
         marker_service: ?*MarkerService,
         lists: *ListService,
+        workspace: *@import("../../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService,
         configuration_api: configuration.IConfigurationService,
         storage: *storage_mod.StorageService,
         view_host: MarkersViewHost,
@@ -123,6 +124,7 @@ pub const Controller = struct {
             self.view.?.deinit();
             self.view = null;
         }
+        try self.view.?.bindConfiguration(workspace, configuration_api);
         try self.view.?.attach(marker_service, view_host);
         try self.view.?.attachList(lists);
         self.state.configuration = configuration_api;

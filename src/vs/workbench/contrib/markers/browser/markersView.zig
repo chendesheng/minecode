@@ -11,6 +11,8 @@ const offsetClamped = @import("../../../../base/common/numbers.zig").offsetClamp
 const codicons = @import("../../../../base/common/codicons.zig");
 const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 const ui = @import("ui");
+const configuration = @import("../../../../platform/configuration/common/configuration.zig");
+const WorkspaceContextService = @import("../../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService;
 const dom_text = @import("../../../../base/browser/ui/domText.zig");
 const dom_list = @import("../../../../base/browser/ui/list/listView.zig");
 const list_service = @import("../../../../platform/list/browser/listService.zig");
@@ -70,8 +72,6 @@ pub const Host = struct {
     focus_editor: *const fn (context: *anyopaque) void,
     view_mode_changed: ?*const fn (context: *anyopaque, mode: MarkersViewMode) void = null,
     active_resource: ?*const fn (context: *anyopaque) ?[]const u8 = null,
-    files_exclude: ?*const fn (context: *anyopaque) ?*const std.json.Value = null,
-    files_exclude_roots: ?*const fn (context: *anyopaque, allocator: std.mem.Allocator) anyerror![]const filter_mod.FilesExcludeRoot = null,
     has_sibling: ?*const fn (context: *anyopaque, path: []const u8, name: []const u8) bool = null,
     show_quick_fixes: ?*const fn (context: *anyopaque, marker: *const markers.Marker) void = null,
 };
@@ -116,6 +116,9 @@ pub const MarkersView = struct {
     filter_label: dom_text.RetainedOverlayLabel = .{},
     filter_layout: ?FilterLayout = null,
     on_did_change: Emitter(void),
+    workspace: ?*WorkspaceContextService = null,
+    configuration_service: ?configuration.IConfigurationService = null,
+    configuration_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     listener: ?Emitter(MarkerChangeEvent).ListenerId = null,
     /// Terminal icon resolver supplied by the workbench theme palette.
     icons: ?icon_presentation.IIconPresenter = null,
@@ -211,29 +214,56 @@ pub const MarkersView = struct {
         return if (self.view_mode == .table) self.activeMarkerCount() else self.rows.items.len;
     }
 
+    pub fn bindConfiguration(self: *MarkersView, workspace: *WorkspaceContextService, service: configuration.IConfigurationService) !void {
+        const listener = if (service.on_did_change_configuration) |changes|
+            try changes.listenDisposable(self, onConfigurationChange)
+        else
+            null;
+        if (self.configuration_listener) |old| old.dispose();
+        self.configuration_listener = listener;
+        self.configuration_service = service;
+        self.workspace = workspace;
+    }
+
+    fn onConfigurationChange(change: configuration.Change, self: *MarkersView) !void {
+        if (self.excluded_files and configuration.affectsConfiguration(change, "files.exclude")) {
+            try self.refreshFilterProjection();
+        }
+    }
+
+    fn getFilesExcludeExpressions(self: *MarkersView) ![]const filter_mod.FilesExcludeRoot {
+        const service = self.configuration_service orelse return &.{};
+        const folders = (self.workspace orelse return &.{}).getWorkspace().folders.items;
+        const roots = try self.allocator.alloc(filter_mod.FilesExcludeRoot, folders.len);
+        for (folders, roots) |folder, *root| {
+            root.* = .{
+                .root = folder.resource,
+                .value = service.getValueWithOverrides("files.exclude", .{ .resource = folder.resource }),
+            };
+        }
+        return roots;
+    }
+
     fn makeFilterOptions(self: *MarkersView) !filter_mod.FilterOptions {
-        var files_exclude: ?*const std.json.Value = null;
-        var files_exclude_roots: []const filter_mod.FilesExcludeRoot = &.{};
+        const files_exclude_roots = if (self.excluded_files) try self.getFilesExcludeExpressions() else &.{};
+        defer self.allocator.free(files_exclude_roots);
+        const files_exclude = if (self.excluded_files and files_exclude_roots.len == 0 and self.configuration_service != null)
+            self.configuration_service.?.getValue("files.exclude")
+        else
+            null;
         var sibling_query: ?filter_mod.SiblingQuery = null;
         if (self.excluded_files) {
             if (self.host) |host| {
-                if (host.files_exclude_roots) |callback| {
-                    files_exclude_roots = try callback(host.context, self.allocator);
-                }
-                if (host.files_exclude) |callback| files_exclude = callback(host.context);
-                if (host.has_sibling) |callback| {
-                    sibling_query = .{ .context = host.context, .callback = callback };
-                }
+                if (host.has_sibling) |callback| sibling_query = .{ .context = host.context, .callback = callback };
             }
         }
-        defer if (files_exclude_roots.len > 0) self.allocator.free(files_exclude_roots);
         return filter_mod.FilterOptions.initWithFilesExcludeRoots(
             self.allocator,
             self.filter_text,
             self.show_warnings,
             self.show_errors,
             self.show_infos,
-            if (files_exclude_roots.len > 0) null else files_exclude,
+            files_exclude,
             files_exclude_roots,
             sibling_query,
         );
@@ -638,6 +668,7 @@ pub const MarkersView = struct {
     }
 
     pub fn deinit(self: *MarkersView) void {
+        if (self.configuration_listener) |listener| listener.dispose();
         self.filter_editing = false;
         self.unlisten();
         if (self.list_focus) |*focus| focus.deinit();

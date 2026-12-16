@@ -3461,6 +3461,11 @@ test "Workbench: Problems table mode renders rows and follows filter and tree sw
     try std.testing.expect(view.excluded_files);
     try std.testing.expect(keys.getContextKeyValue("problems.filter.excludedFiles").boolean);
     try std.testing.expectEqual(@as(usize, 1), view.table.?.length());
+    // Change the setting while the existing view is filtered.
+    try workbench.setUserConfigurationValue("files.exclude", null);
+    try std.testing.expectEqual(@as(usize, 3), view.table.?.length());
+    try workbench.setUserConfigurationValue("files.exclude", exclude_value.value);
+    try std.testing.expectEqual(@as(usize, 1), view.table.?.length());
     try std.testing.expectEqualStrings("external", view.table.?.items[0].marker.message);
     try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_TOGGLE_EXCLUDED_FILES_ACTION_ID);
     try std.testing.expect(!view.excluded_files);

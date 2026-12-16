@@ -126,7 +126,6 @@ const OutlinePane = outline_pane_mod.OutlinePane;
 const quick_input_common = @import("../../platform/quickinput/common/quickInput.zig");
 const dialogs = @import("../../platform/dialogs/common/dialogs.zig");
 const markers_common = @import("../contrib/markers/common/markers.zig");
-const markers_filter_options_mod = @import("../contrib/markers/browser/markersFilterOptions.zig");
 const markers_contribution = @import("../contrib/markers/browser/markers.contribution.zig");
 
 /// Upstream `Markers.MARKERS_CONTAINER_ID` and `TERMINAL_VIEW_ID`.
@@ -2752,7 +2751,6 @@ pub const TerminalWorkbench = struct {
             config.affectsConfiguration(change, "search.exclude"))
         {
             self.history.refreshExcludes();
-            if (self.markers_controller.view) |*view| if (view.excluded_files) view.setFilter(view.filter_text) catch {};
         }
         if (config.affectsConfiguration(change, "workbench.editor.navigationScope")) {
             self.history.setNavigationScope(historyNavigationScope(self.configuration.?));
@@ -2904,7 +2902,7 @@ pub const TerminalWorkbench = struct {
     }
 
     fn ensureProblemsView(self: *TerminalWorkbench) !void {
-        try self.markers_controller.ensureView(&self.marker_service, &self.lists, self.configuration_api, self.storage_service, .{
+        try self.markers_controller.ensureView(&self.marker_service, &self.lists, self.workspace, self.configuration_api, self.storage_service, .{
             .context = self,
             .open_editor = problemsOpenEditor,
             .selection_changed = problemsSelectionChanged,
@@ -2912,8 +2910,6 @@ pub const TerminalWorkbench = struct {
             .focus_editor = problemsFocusEditor,
             .view_mode_changed = problemsViewModeChanged,
             .active_resource = problemsActiveResource,
-            .files_exclude = problemsFilesExclude,
-            .files_exclude_roots = problemsFilesExcludeRoots,
             .has_sibling = problemsHasSibling,
             .show_quick_fixes = problemsShowQuickFixes,
         });
@@ -4904,27 +4900,6 @@ fn problemsActiveResource(context: *anyopaque) ?[]const u8 {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     const tab = self.activeTab() orelse return null;
     return tab.editor.path;
-}
-
-fn problemsFilesExclude(context: *anyopaque) ?*const std.json.Value {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    const configuration = self.configuration orelse return null;
-    return configuration.getValue("files.exclude", .{});
-}
-
-fn problemsFilesExcludeRoots(context: *anyopaque, allocator: Allocator) anyerror![]const markers_filter_options_mod.FilesExcludeRoot {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    const folders = self.workspace.getWorkspace().folders.items;
-    const roots = try allocator.alloc(markers_filter_options_mod.FilesExcludeRoot, folders.len);
-    errdefer allocator.free(roots);
-    for (folders, 0..) |folder, index| {
-        const value = if (self.configuration) |configuration|
-            configuration.getValue("files.exclude", .{ .resource = folder.resource })
-        else
-            null;
-        roots[index] = .{ .root = folder.resource, .value = value };
-    }
-    return roots;
 }
 
 fn problemsHasSibling(context: *anyopaque, path: []const u8, name: []const u8) bool {
