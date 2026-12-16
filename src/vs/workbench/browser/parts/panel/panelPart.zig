@@ -55,7 +55,6 @@ pub const Position = layout_mod.Position;
 const ActivityService = @import("../../../services/activity/browser/activityService.zig").ActivityService;
 const Part = @import("../../part.zig").Part;
 const ViewPaneContainer = @import("../views/viewPaneContainer.zig").ViewPaneContainer;
-const SignalSubscription = @import("../../../../base/common/event.zig").SignalSubscription;
 
 /// Upstream `pinnedViewContainersKey` for the panel part.
 pub const pinned_containers_key = "workbench.panel.pinnedPanels";
@@ -127,7 +126,7 @@ pub const PanelPart = struct {
     /// coordinates as the tab boxes (the panel frame may be inset by a border).
     title_rect: ?ui.Rect = null,
 
-    const ContainerRegistration = struct { container: *ViewPaneContainer, title_listener: SignalSubscription };
+    const ContainerRegistration = pane.ContainerRegistration;
 
     pub const TitleNode = struct {
         id: []const u8,
@@ -290,7 +289,7 @@ pub const PanelPart = struct {
         self.cancelDrag();
         self.activation_task.schedule(null);
         var registrations = self.view_pane_containers.valueIterator();
-        while (registrations.next()) |entry| entry.title_listener.dispose();
+        while (registrations.next()) |entry| entry.dispose();
         self.view_pane_containers.deinit(self.allocator);
         self.composite_bar.deinit(self.allocator);
         self.base.deinit();
@@ -390,9 +389,9 @@ pub const PanelPart = struct {
     /// ViewPaneContainers registered by contributions to the panel use the
     /// same visibility and focus lifecycle as sidebar containers.
     pub fn registerViewPaneContainer(self: *PanelPart, container: *ViewPaneContainer, hide_if_empty: bool) !void {
-        const listener = try container.on_title_area_update.listenSignal(self, onTitleMenuChanged);
-        errdefer listener.dispose();
-        try self.view_pane_containers.putNoClobber(self.allocator, container.model.container.id, .{ .container = container, .title_listener = listener });
+        const binding = try ContainerRegistration.init(&self.pane, container, self, onTitleMenuChanged);
+        errdefer binding.dispose();
+        try self.view_pane_containers.putNoClobber(self.allocator, container.model.container.id, binding);
         errdefer _ = self.view_pane_containers.remove(container.model.container.id);
         try self.pane.registerViewPaneContainer(container);
         errdefer self.pane.unregisterBody(container.model.container.id);
@@ -407,7 +406,7 @@ pub const PanelPart = struct {
         self.pane.unregisterBody(container.model.container.id);
         container.setVisible(false);
         container.setFocused(false);
-        if (self.view_pane_containers.fetchRemove(container.model.container.id)) |entry| entry.value.title_listener.dispose();
+        if (self.view_pane_containers.fetchRemove(container.model.container.id)) |entry| entry.value.dispose();
         self.onTitleMenuChanged() catch {};
     }
 

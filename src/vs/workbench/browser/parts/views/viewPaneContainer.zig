@@ -196,6 +196,7 @@ pub const ViewPaneContainer = struct {
     visibility: std.ArrayList(PaneVisibility),
     model_listeners: [5]?SignalSubscription = @splat(null),
     on_title_area_update: Emitter(void),
+    on_did_change_view_visibility: @import("../../../services/views/common/viewsService.zig").ViewVisibilityEmitter,
     on_did_change_expansion_state: Emitter(ExpansionStateChange),
     on_did_change: Emitter(PaneChange),
     boundary_sashes: ?sash_ui.IBoundarySashes = null,
@@ -245,6 +246,7 @@ pub const ViewPaneContainer = struct {
             .panes = .empty,
             .visibility = .empty,
             .on_title_area_update = .init(allocator),
+            .on_did_change_view_visibility = .init(allocator),
             .on_did_change_expansion_state = .init(allocator),
             .on_did_change = .init(allocator),
             .headers = .empty,
@@ -257,6 +259,7 @@ pub const ViewPaneContainer = struct {
             self.headers.deinit(self.allocator);
             self.sections.deinit(self.allocator);
             self.on_title_area_update.deinit();
+            self.on_did_change_view_visibility.deinit();
             self.on_did_change_expansion_state.deinit();
             self.on_did_change.deinit();
             for (self.model_listeners) |listener| if (listener) |value| value.dispose();
@@ -307,6 +310,7 @@ pub const ViewPaneContainer = struct {
         }
         for (self.model_listeners) |listener| if (listener) |value| value.dispose();
         self.on_title_area_update.deinit();
+        self.on_did_change_view_visibility.deinit();
         self.on_did_change_expansion_state.deinit();
         self.on_did_change.deinit();
         if (self.fixed_header_element) |element| {
@@ -371,7 +375,10 @@ pub const ViewPaneContainer = struct {
             element.remove();
             element.release();
         }
-        if (previous.body) if (pane.set_body_visible) |callback| callback(pane.context, false);
+        if (previous.body) {
+            self.visibility.items[index].body = false;
+            self.bodyVisibilityChanged(pane, false);
+        }
         if (previous.view) if (pane.set_visible) |callback| callback(pane.context, false);
         if (idEquals(self.focused_body, id)) {
             if (pane.set_focused) |callback| callback(pane.context, false);
@@ -460,8 +467,13 @@ pub const ViewPaneContainer = struct {
                 self.notifyPaneChange(pane, if (expanded) self.visibility.items[index].expanded_size else null);
             }
             if (previous.view != view_visible) if (pane.set_visible) |callback| callback(pane.context, view_visible);
-            if (previous.body != body_visible) if (pane.set_body_visible) |callback| callback(pane.context, body_visible);
+            if (previous.body != body_visible) self.bodyVisibilityChanged(pane, body_visible);
         }
+    }
+
+    fn bodyVisibilityChanged(self: *ViewPaneContainer, pane: Pane, visible: bool) void {
+        if (pane.set_body_visible) |callback| callback(pane.context, visible);
+        self.on_did_change_view_visibility.fire(.{ .id = pane.id, .visible = visible }) catch {};
     }
 
     pub fn isBodyVisible(self: *const ViewPaneContainer, id: []const u8) bool {

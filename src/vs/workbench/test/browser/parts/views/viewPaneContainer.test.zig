@@ -606,6 +606,26 @@ test "ViewPaneContainer: body visibility follows collapse, descriptor and compos
         container.deinit();
         allocator.destroy(container);
     }
+    const views_api = @import("../../../../services/views/common/viewsService.zig");
+    const Observer = struct {
+        second: *Probe,
+        count: usize = 0,
+        consistent: bool = true,
+
+        fn changed(change: views_api.ViewVisibilityChange, self: *@This()) !void {
+            if (!std.mem.eql(u8, change.id, "second")) return;
+            self.count += 1;
+            self.consistent = self.consistent and self.second.body == change.visible;
+        }
+    };
+    var events = views_api.ViewVisibilityEmitter.init(allocator);
+    defer events.deinit();
+    var observer = Observer{ .second = &second };
+    _ = try events.listen(&observer, Observer.changed);
+    var sidebar = @import("../../../../browser/parts/sidebar/sidebarPart.zig").SidebarPart.init(allocator, std.testing.io);
+    defer sidebar.deinit();
+    sidebar.pane.view_visibility = &events;
+    try sidebar.registerViewPaneContainer(container);
     container.setVisible(true);
     try testing.expect(first.visible and first.body);
     try testing.expect(second.visible and !second.body);
@@ -624,6 +644,12 @@ test "ViewPaneContainer: body visibility follows collapse, descriptor and compos
     try testing.expectEqual(changes, second.changes);
     container.setVisible(true);
     try testing.expect(second.visible and second.body);
+    sidebar.unregisterViewPaneContainer(container);
+    try testing.expectEqual(second.changes, observer.count);
+    try testing.expect(observer.consistent);
+    const count = observer.count;
+    container.setVisible(true);
+    try testing.expectEqual(count, observer.count);
 }
 
 test "ViewPaneContainer: merged title actions follow descriptor and title area events" {

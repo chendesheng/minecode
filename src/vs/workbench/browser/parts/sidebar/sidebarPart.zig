@@ -32,7 +32,6 @@ const ActivityService = @import("../../../services/activity/browser/activityServ
 const Allocator = std.mem.Allocator;
 const ListSearchController = @import("../../../../platform/list/browser/listSearch.zig").Controller;
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
-const SignalSubscription = @import("../../../../base/common/event.zig").SignalSubscription;
 const view_pane = @import("../views/viewPane.zig");
 const pane = @import("../paneCompositePart.zig");
 const activity_bar_mod = @import("../activitybar/activitybarPart.zig");
@@ -90,7 +89,7 @@ pub const SidebarPart = struct {
     title_signature: ?u64 = null,
     bar_signature: ?u64 = null,
 
-    const ContainerRegistration = struct { container: *ViewPaneContainer, title_listener: SignalSubscription };
+    const ContainerRegistration = pane.ContainerRegistration;
 
     /// A painted title element: a title action or a composite-bar item.
     pub const TitleNode = struct {
@@ -229,9 +228,9 @@ pub const SidebarPart = struct {
     }
 
     pub fn registerViewPaneContainer(self: *SidebarPart, container: *ViewPaneContainer) !void {
-        const listener = try container.on_title_area_update.listenSignal(self, onTitleAreaUpdate);
-        errdefer listener.dispose();
-        try self.view_pane_containers.putNoClobber(self.allocator, container.model.container.id, .{ .container = container, .title_listener = listener });
+        const binding = try ContainerRegistration.init(&self.pane, container, self, onTitleAreaUpdate);
+        errdefer binding.dispose();
+        try self.view_pane_containers.putNoClobber(self.allocator, container.model.container.id, binding);
         errdefer _ = self.view_pane_containers.remove(container.model.container.id);
         container.always_show_header_actions = self.always_show_header_actions;
         try self.pane.registerViewPaneContainer(container);
@@ -244,7 +243,7 @@ pub const SidebarPart = struct {
         self.pane.unregisterBody(container.model.container.id);
         container.setVisible(false);
         container.header_host = null;
-        if (self.view_pane_containers.fetchRemove(container.model.container.id)) |registration| registration.value.title_listener.dispose();
+        if (self.view_pane_containers.fetchRemove(container.model.container.id)) |registration| registration.value.dispose();
     }
 
     /// Mounts the view model and its native view-pane container together.
@@ -302,7 +301,7 @@ pub const SidebarPart = struct {
         if (self.list_search) |controller| controller.detachTitle();
         self.base.deinit();
         var registrations = self.view_pane_containers.valueIterator();
-        while (registrations.next()) |registration| registration.title_listener.dispose();
+        while (registrations.next()) |registration| registration.dispose();
         self.view_pane_containers.deinit(self.allocator);
         if (self.base.title_area) |node| {
             node.remove();

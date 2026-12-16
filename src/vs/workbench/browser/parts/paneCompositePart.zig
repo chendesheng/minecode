@@ -156,6 +156,33 @@ pub const OpenEvent = struct {
 
 /// Port of `IPaneCompositePart`. The generic parameter of the browser class is
 /// dropped: a composite is a registered container, painted by the TUI.
+/// Keep title and pane event subscriptions tied to the registered
+/// container, including containers moved between parts.
+pub const ContainerRegistration = struct {
+    container: *@import("views/viewPaneContainer.zig").ViewPaneContainer,
+    title_listener: @import("../../../base/common/event.zig").SignalSubscription,
+    visibility_listener: usize,
+
+    pub fn init(part: *PaneCompositePart, container: *@import("views/viewPaneContainer.zig").ViewPaneContainer, owner: anytype, comptime titleChanged: fn (@TypeOf(owner)) anyerror!void) !ContainerRegistration {
+        const title = try container.on_title_area_update.listenSignal(owner, titleChanged);
+        errdefer title.dispose();
+        return .{
+            .container = container,
+            .title_listener = title,
+            .visibility_listener = try container.on_did_change_view_visibility.listen(part, onVisibilityChanged),
+        };
+    }
+
+    fn onVisibilityChanged(change: @import("../../services/views/common/viewsService.zig").ViewVisibilityChange, part: *PaneCompositePart) !void {
+        if (part.view_visibility) |event| try event.fire(change);
+    }
+
+    pub fn dispose(self: ContainerRegistration) void {
+        self.container.on_did_change_view_visibility.unlisten(self.visibility_listener);
+        self.title_listener.dispose();
+    }
+};
+
 pub const PaneCompositePart = struct {
     allocator: Allocator,
     registry_id: []const u8,
