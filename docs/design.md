@@ -1587,7 +1587,11 @@ The Problems panel mounts a one-row `FilterWidget` on demand. Its retained
 Layout, reveal and theme changes place it. The window deadline queue
 delivers the last input after 300 ms. A marker refresh or a switch between
 tree and table uses the previous applied options until that event.
-`MarkersView` supplies the filtered count. The badge is hidden below
+`MarkersView` supplies the filtered count. Tree updates set
+`problemsVisibility` when at least one marker matches. The table leaves
+that key alone, as in `MarkersTable.toggleVisibility`. The terminal
+filter commands use `view.workbench.panel.markers.view.visible` so an
+empty result does not disable them. The badge is hidden below
 50 columns, when it would crowd the input or when all diagnostics match.
 The terminal keeps Enter to return to the list and Escape to clear and
 return. The inline filter toolbar and browser accessibility announcements
@@ -2401,7 +2405,7 @@ remains separate from the service's optional delegate.
   and shared containers. It sets `view.<id>.visible` before the public
   event and clears `focusedView` only when the corresponding view blurs.
   The context service retains generated names for the window lifetime.
-  Search still uses a standalone sidebar slot. Extensions uses shared
+  Search registers a merged single-view body. Extensions uses shared
   panes for its lists and a separate slot for the container-level lookup.
   `Ctrl-J`
   toggles the panel, `Ctrl-Shift-M` opens/focuses Problems, `Ctrl-Shift-U`
@@ -2840,7 +2844,13 @@ implementation and records remaining differences.
   `searchActionsBase.zig`, `searchActionsNav.zig`, `searchActionsTopBar.zig`
   and `searchActionsRemoveReplace.zig` hold the action helpers/runners; and
   `src/vs/workbench/services/search/common/queryBuilder.zig` builds the text
-  query. `Alt-F` opens the panel. Click the chevron or press `Ctrl-R` to
+  query. The Search descriptor mounts its body on first reveal.
+  Search Editor can use the workspace search service before the first
+  sidebar search. Switching composites keeps the form and results alive.
+  Workspace replacement releases both view and service. A later reveal
+  can reuse the active container. The terminal keeps the `search` alias
+  for stored activity state. Moving the view across locations remains
+  open. `Alt-F` opens the panel. Click the chevron or press `Ctrl-R` to
   toggle Replace. The ellipsis below the inputs opens the include/exclude
   fields (`Alt-D`). `Tab` moves through the fields and controls, and
   `Ctrl-Down` / `Ctrl-Up` move between inputs.

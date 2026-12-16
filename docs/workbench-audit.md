@@ -11,6 +11,21 @@ desktop adapters, importers, tests and ownership gaps.
 
 ## Startup and input ownership on 2026-12-17
 
+Search uses the descriptor and merged view from `search.contribution.ts`.
+The terminal retains its activity alias and separate SearchWindow body.
+A Search Editor query can create the workspace service without that
+body. The window no longer blurs Search when switching to breadcrumbs,
+editor, status bar or panel. Those transitions follow SidebarPart.
+A single merged pane follows the effective expansion in
+`ViewPaneContainer.updateViewHeaders` even when its stored state was
+collapsed. Removal clears its focus before listeners detach.
+
+The old panel check conflated the Problems view and its filtered tree.
+`MarkersTree.toggleVisibility` updates the tree key when markers or
+filters change. `MarkersTable.toggleVisibility` only changes its own
+container. The terminal's filter commands keep their palette entries
+and use the public view visibility key.
+
 The single-view panel factory adapts `ViewPaneContainer.createView`.
 The instantiation service supplies dependencies on first reveal.
 `CompositePart.dispose` clears registrations before releasing views.

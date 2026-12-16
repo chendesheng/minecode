@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `cefa91d33`.
+This snapshot covers the 2026-12-17 working tree based on `3bf73accc`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -14,7 +14,7 @@ Paths are relative to `src/vs/workbench/`.
 | `electron-browser/desktop.main.zig` | 1059 | DesktopMain.open, launch setup, restore and reload, launch options, input delivery | Finish separating launch-only service setup from the renderer |
 | `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
 | `electron-browser/terminalHost.zig` | 243 | Readiness, decoding, resize, presentation and image reports | Keep terminal report normalization at the boundary |
-| `electron-browser/terminalWorkbench.zig` | 5225 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
+| `electron-browser/terminalWorkbench.zig` | 5209 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
 
 The production import graph has no `src/tui/` exceptions. The earlier
 `terminalServices.zig` adapter and `browser/workbenchHost.zig` have been
@@ -118,6 +118,8 @@ entry and the generic workbench test fixture.
 | Git activation dependencies | `extensions/git/src/main.zig` owns the model, commands and filesystem provider. Model tracks SCMViewService selection while enabled. Desktop supplies native options. | Git activation, SCM and Git pager scenarios |
 | Dialog and global keys | The window identifies modal layers. Dialog capture precedes focused controls and the window keybinding listener. WindowKeybindings keeps the subscription when the user file changes and rebuilds its resolver on demand. | Modal interception, bubbling and shortcut tests |
 | Editor bindings and watermark | Editor defaults and clipboard shortcuts register in `editor.all`. WindowKeybindings owns the editor target, both resolver lifetimes and the change event. EditorGroupWatermark owns its subscription. | Both diff sides, scoped soft dispatch, unchanged reload, invalidation order, watermark label and release |
+| Search mounting | The Search descriptor resolves the registered body on first reveal. Search Editor shares the workspace service independently. The sidebar transfers body focus. | First Search Editor query, workspace replacement, repeated focus, switching away and reopening |
+| Problems visibility | ViewsService publishes the body key. MarkersView updates the tree key from applied filter results. | Empty panel, severity toggles and restoring a filter with no results |
 | Search form | Composite layout places the sidebar controls. Height and Replace events lay out newly visible inputs. The shared widget updates its toolbar, focus and input text directly. | Same-batch typing, option color before presentation, toolbar identity after presentation and Replace All enablement |
 | Search keyboard focus | SearchView scopes the form and results under its mounted element. The window resolves the original event target. Search actions register option, details and replace shortcuts. | User removals before mount and on reload, conflicting Alt+P, immediate Replace focus, confirmation and opening results |
 | Context menus | ContextMenuService attaches capture and blur listeners for the popup lifetime. Context and floating menus request labels at display time. | Open, Escape, pointer, blur and reopen. Shortcut display before first key and zero hidden menu lookups |

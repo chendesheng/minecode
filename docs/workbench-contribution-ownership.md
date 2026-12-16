@@ -92,6 +92,13 @@ publishes visibility and focus changes from those bodies and from
 The Output service follows the view event across panel switches. The
 window still supplies the Output path opener and concrete service storage.
 
+The Search contribution registers `workbench.view.search` in the
+terminal's `search` container. Its first mount creates the form, result
+model and list registration. Search Editor can start the shared
+workspace search service without a sidebar view. A workspace change
+releases that service and view. The active composite can mount a new
+view even when its container survives the change.
+
 The [shell inventory](workbench-shell-inventory.md) records remaining
 window bindings, including editor attachment and launch-time activation.
 

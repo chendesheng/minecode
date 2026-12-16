@@ -431,7 +431,10 @@ identifies Changes and Graph by their registered IDs in service events.
 The Output service observes its view directly. Tasks, extensions and
 channel selection use the same reveal path with caller-selected focus.
 Desktop composition still supplies factory options, sidebar slots and
-an Output link opener. Search still uses a standalone sidebar slot.
+an Output link opener. Search resolves its registered single view on
+first mount. Replacing the workspace releases that view and its service.
+Search Editor can run first and share the service on later reveal.
+The sidebar delivers Search focus and blur directly to the body.
 Extensions uses shared list panes. Its fixed search header and the
 container-level lookup are distinct from those list bodies.
 SCMContribution mounts and unregisters Changes and Graph independently
@@ -482,6 +485,10 @@ configuration and some feature consumers.
   emit a height change. The pane updates the editor inset and lays out
   the form on mount, resize, theme and height changes. Input, selection
   and toggle changes update mounted controls.
+- [x] Keep view visibility separate from filtered content. The Problems
+  tree sets `problemsVisibility` from the applied filter. The table leaves
+  the tree key unchanged. The terminal's palette uses the view key so
+  the filter can be cleared even when it hides every row.
 - [x] Move the Search sidebar form onto composite layout. Height and
   Replace events lay out the form before moving focus. The toolbar and
   InputBoxes update on input, option, selection and focus changes.
