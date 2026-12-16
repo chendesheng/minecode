@@ -24410,13 +24410,21 @@ test "Workbench: markdown selection in hover excludes controls and copies partia
             const self: *@This() = @ptrCast(@alignCast(context.?));
             self.count += 1;
         }
+        fn stop(_: ?*anyopaque, event: *ui.MouseEvent) void {
+            event.preventDefault();
+            event.stopPropagation();
+        }
     };
     var clicks = Clicks{};
+    // A widget can own the press and still act on click, as Sticky Scroll
+    // and the suggestion details affordance do.
+    try widget.root.?.addEventListener(.{ .mouse_down = Clicks.stop });
     try widget.root.?.addEventListener(.{ .context = &clicks, .capture = true, .click = Clicks.record });
     inline for (.{ .down, .up }) |kind| {
         try dispatchWindowPointer(wb, .{ .kind = kind, .button = .left, .x = x + 6, .y = y });
     }
     try std.testing.expectEqual(@as(usize, 1), clicks.count);
+    try std.testing.expect(widget.root.?.removeEventListener(.{ .mouse_down = Clicks.stop }));
     var down: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = x + 6, .y = y };
     row.ownerDocument().dispatchMouse(row, &down);
     // The default selection action must still see the original text row.

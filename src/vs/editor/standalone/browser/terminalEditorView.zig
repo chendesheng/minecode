@@ -1885,6 +1885,7 @@ pub const View = struct {
         try root.setAttribute("aria-multiline", "true");
         try root.setAttribute("aria-label", self.aria_label orelse "Editor content");
         root.setFocusable(true);
+        try root.addEventListener(.{ .context = self, .capture = true, .mouse_down = onWidgetPress });
         try root.addEventListener(.{
             .context = self,
             .mouse_down = onMouse,
@@ -1901,6 +1902,21 @@ pub const View = struct {
         } else doc.setRoot(root);
         self.root_node = root;
         return root;
+    }
+
+    // A terminal supplies press/release, but no independent browser click.
+    // Record widget presses before their target can stop propagation.
+    // Selection and other editor defaults still run only on bubble.
+    fn onWidgetPress(context: ?*anyopaque, event: *ui.MouseEvent) void {
+        const self: *View = @ptrCast(@alignCast(context.?));
+        if (event.button != .left or event == self.local_mouse) return;
+        const mount = self.mount orelse return;
+        const view = ViewBinding.currentView(self.editor) orelse return;
+        if (!view.dom_mouse or view.context != @as(*anyopaque, @ptrCast(self))) return;
+        if (mouse_target.widgetFromEvent(self, event) == null) return;
+        self.mouse_handler.reset();
+        if (ui.Window.activationControl(event.target orelse return) != null) return;
+        self.mouse_handler.press = .{ .x = event.x -| mount.x, .y = event.y -| mount.y };
     }
 
     // MouseHandler listens on the editor view node. Terminal cells are
