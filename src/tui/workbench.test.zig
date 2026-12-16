@@ -16191,7 +16191,7 @@ test "Close All Editors confirms all dirty editors together and records one reop
     try std.testing.expectEqual(@as(usize, 0), wb.tabCount());
     try std.testing.expect(!wb.isDialogOpen());
     try std.testing.expect(!wb.lifecycle.will_shutdown);
-    try std.testing.expect(wb.reopenLastClosedEditor());
+    try wb.commands.execute("workbench.action.reopenClosedEditor");
     try std.testing.expectEqual(@as(usize, 2), wb.tabCount());
 }
 
@@ -16276,7 +16276,8 @@ test "Editor close event records the actual sequential index for reopen history"
     try std.testing.expect(observer.correct_editor);
     const closed = wb.history.closed_editors.items[wb.history.closed_editors.items.len - 1];
     try std.testing.expectEqual(@as(usize, 2), closed.index);
-    try std.testing.expect(wb.reopenLastClosedEditor());
+    const reopen = ui.KeyEvent{ .key = .{ .char = 't' }, .mods = .{ .ctrl = true, .shift = true } };
+    try std.testing.expect(dispatchWindowShortcut(wb, &reopen));
     try std.testing.expectEqualStrings("a.txt", pane.group.model.getEditorByIndex(2).?.getName());
 }
 

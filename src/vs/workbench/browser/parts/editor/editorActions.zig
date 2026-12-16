@@ -124,6 +124,7 @@ const GroupView = @import("editorGroupView.zig").EditorGroupView(*Tab);
 const EditorPart = @import("editorPart.zig").EditorPart(GroupView);
 
 const HistoryService = @import("../../../services/history/browser/historyService.zig").HistoryService;
+const history_service_id = @import("../../../services/history/browser/historyService.zig").history_service_id;
 const Capabilities = @import("../../../common/editor.zig").EditorInputCapabilities;
 
 /// Port of AbstractCloseAllAction's default file-confirmation bucket,
@@ -625,15 +626,26 @@ pub const GroupActions = struct {
         try self.closeEditor(pane, tab);
     }
 
-    pub fn reopenLastClosedEditor(self: *GroupActions) !void {
-        _ = self.history.reopenLastClosedEditor();
+    fn reopenLastClosedEditor(_: *anyopaque, accessor: ServicesAccessor) !void {
+        const history = try accessor.get(history_service_id);
+        _ = history.reopenLastClosedEditor();
     }
 
     pub fn closeAndReopenActions(self: *GroupActions) [3]actions.Action2 {
         return .{
             self.action("workbench.action.closeActiveEditor", "Close Editor", closeActiveEditor, .{}),
             self.hiddenAction("workbench.action.closeEditorsAndGroup", "Close Editors and Group", closeEditorsAndGroup, .{}),
-            self.action("workbench.action.reopenClosedEditor", "Reopen Closed Editor", reopenLastClosedEditor, .{}),
+            .{
+                .command = .{ .id = "workbench.action.reopenClosedEditor", .title = "Reopen Closed Editor", .category = "View" },
+                .f1 = true,
+                .context = @constCast(&{}),
+                .run_fn = reopenLastClosedEditor,
+                .keybindings = &.{.{
+                    .id = "workbench.action.reopenClosedEditor",
+                    .weight = @backingInt(bindings.KeybindingWeight.WorkbenchContrib),
+                    .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.KeyT) },
+                }},
+            },
         };
     }
 
@@ -642,7 +654,7 @@ pub const GroupActions = struct {
     const navigate_back = nav_keys.Expr{ .Defined = "canNavigateBack" };
     const navigate_forward = nav_keys.Expr{ .Defined = "canNavigateForward" };
 
-    fn historyAction(self: *GroupActions, comptime id: []const u8, comptime title: []const u8, comptime direction: HistoryService.NavigationDirection, comptime filter: GoFilter) actions.Action2 {
+    fn historyAction(comptime id: []const u8, comptime title: []const u8, comptime direction: HistoryService.NavigationDirection, comptime filter: GoFilter) actions.Action2 {
         const binding: ?bindings.IKeybindings = comptime if (filter == .NONE and direction == .back) .{
             .win = .{ .primary = key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.LeftArrow), .secondary = &.{@backingInt(key_codes.KeyCode.BrowserBack)} },
             .mac = .{ .primary = key_codes.KeyMod.WinCtrl | @backingInt(key_codes.KeyCode.Minus), .secondary = &.{@backingInt(key_codes.KeyCode.BrowserBack)} },
@@ -661,27 +673,27 @@ pub const GroupActions = struct {
             .f1 = true,
             .menus = comptime if (filter == .NONE and (direction == .back or direction == .forward)) &.{.{ .id = actions.menu_ids.MenubarGoMenu, .group = "1_history_nav", .order = if (direction == .back) 1 else 2 }} else &.{},
             .keybindings = comptime if (binding) |value| &.{.{ .id = id, .weight = @backingInt(bindings.KeybindingWeight.WorkbenchContrib), .bindings = value }} else &.{},
-            .context = self.history,
+            .context = @constCast(&{}),
             .run_fn = struct {
-                fn run(context: *anyopaque, _: ServicesAccessor) !void {
-                    const history_service: *HistoryService = @ptrCast(@alignCast(context));
+                fn run(_: *anyopaque, accessor: ServicesAccessor) !void {
+                    const history_service = try accessor.get(history_service_id);
                     _ = history_service.navigate(direction, filter);
                 }
             }.run,
         };
     }
 
-    pub fn historyActions(self: *GroupActions) [9]actions.Action2 {
+    pub fn historyActions() [9]actions.Action2 {
         return .{
-            self.historyAction("workbench.action.navigateBack", "Go Back", .back, .NONE),
-            self.historyAction("workbench.action.navigateForward", "Go Forward", .forward, .NONE),
-            self.historyAction("workbench.action.navigateLast", "Go Previous", .previous, .NONE),
-            self.historyAction("workbench.action.navigateToLastEditLocation", "Go to Last Edit Location", .last, .EDITS),
-            self.historyAction("workbench.action.navigateBackInEditLocations", "Go Back in Edit Locations", .back, .EDITS),
-            self.historyAction("workbench.action.navigateForwardInEditLocations", "Go Forward in Edit Locations", .forward, .EDITS),
-            self.historyAction("workbench.action.navigatePreviousInEditLocations", "Go Previous in Edit Locations", .previous, .EDITS),
-            self.historyAction("workbench.action.navigateBackInNavigationLocations", "Go Back in Navigation Locations", .back, .NAVIGATION),
-            self.historyAction("workbench.action.navigateForwardInNavigationLocations", "Go Forward in Navigation Locations", .forward, .NAVIGATION),
+            historyAction("workbench.action.navigateBack", "Go Back", .back, .NONE),
+            historyAction("workbench.action.navigateForward", "Go Forward", .forward, .NONE),
+            historyAction("workbench.action.navigateLast", "Go Previous", .previous, .NONE),
+            historyAction("workbench.action.navigateToLastEditLocation", "Go to Last Edit Location", .last, .EDITS),
+            historyAction("workbench.action.navigateBackInEditLocations", "Go Back in Edit Locations", .back, .EDITS),
+            historyAction("workbench.action.navigateForwardInEditLocations", "Go Forward in Edit Locations", .forward, .EDITS),
+            historyAction("workbench.action.navigatePreviousInEditLocations", "Go Previous in Edit Locations", .previous, .EDITS),
+            historyAction("workbench.action.navigateBackInNavigationLocations", "Go Back in Navigation Locations", .back, .NAVIGATION),
+            historyAction("workbench.action.navigateForwardInNavigationLocations", "Go Forward in Navigation Locations", .forward, .NAVIGATION),
         };
     }
 

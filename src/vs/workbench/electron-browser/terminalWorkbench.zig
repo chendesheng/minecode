@@ -3717,24 +3717,6 @@ pub const TerminalWorkbench = struct {
         );
     }
 
-    /// Snapshots the active editor's pane selection into the ported editor
-    /// navigation history. Called before a jump or before an editor switch.
-    pub fn recordNavigation(self: *TerminalWorkbench) void {
-        self.recordNavigationWithReason(.USER);
-    }
-
-    pub fn recordNavigationWithReason(self: *TerminalWorkbench, reason: editor_mod.EditorPaneSelectionChangeReason) void {
-        self.history.recordActiveNavigation(reason);
-    }
-
-    pub fn goBackInHistory(self: *TerminalWorkbench) bool {
-        return self.history.goBackInHistory();
-    }
-
-    pub fn goForwardInHistory(self: *TerminalWorkbench) bool {
-        return self.history.goForwardInHistory();
-    }
-
     pub fn openPath(self: *TerminalWorkbench, path: []const u8) !void {
         return self.openPathWithOptions(path, .{});
     }
@@ -4252,10 +4234,6 @@ pub const TerminalWorkbench = struct {
     fn focusActiveEditor(self: *TerminalWorkbench) void {
         self.focusEditor();
         if (self.activeTab()) |tab| tab.focusEditor();
-    }
-
-    pub fn reopenLastClosedEditor(self: *TerminalWorkbench) bool {
-        return self.history.reopenLastClosedEditor();
     }
 
     /// Detaches raw editor view-event handlers before a tab destroys its

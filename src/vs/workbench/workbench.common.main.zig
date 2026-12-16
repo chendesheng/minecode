@@ -277,7 +277,7 @@ pub fn registerActions(commands: *CommandRegistry, instantiation: *Instantiation
     try commands.registerAction(instantiation, contributions.groups.unlockGroupAction());
     try commands.registerAction(instantiation, contributions.groups.joinAllAction());
     for (contributions.groups.navigationActions()) |action| try commands.registerAction(instantiation, action);
-    for (contributions.groups.historyActions()) |action| try commands.registerAction(instantiation, action);
+    for (editor_actions.GroupActions.historyActions()) |action| try commands.registerAction(instantiation, action);
     try commands.registerAction(instantiation, terminal_actions.editor_action);
     try commands.registerAction(instantiation, @import("contrib/files/browser/explorerViewlet.zig").show_explorer_action);
     try commands.registerAction(instantiation, scm_contribution.show_scm_action);
