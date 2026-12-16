@@ -1538,6 +1538,7 @@ pub const IContextKeyService = struct {
     context_matches_rules_fn: *const fn (context: *anyopaque, rules: ?*const Expr) bool,
     get_context_key_value_fn: *const fn (context: *anyopaque, key: []const u8) ContextKeyValue,
     get_context_fn: *const fn (context: *anyopaque) IContext,
+    create_scoped_fn: *const fn (*anyopaque, *const anyopaque) anyerror!*ScopedContextKeyService,
     listen_fn: *const fn (context: *anyopaque, listener: ContextListener) anyerror!usize,
     unlisten_fn: *const fn (context: *anyopaque, id: usize) void,
 
@@ -1549,6 +1550,9 @@ pub const IContextKeyService = struct {
     }
     pub fn getContextKeyValue(self: IContextKeyService, key: []const u8) ContextKeyValue {
         return self.get_context_key_value_fn(self.context, key);
+    }
+    pub fn createScoped(self: IContextKeyService, target: *const anyopaque) !*ScopedContextKeyService {
+        return self.create_scoped_fn(self.context, target);
     }
     pub fn getContext(self: IContextKeyService) IContext {
         return self.get_context_fn(self.context);
@@ -1568,9 +1572,8 @@ pub const ContextListener = struct {
     callback: *const fn (event: ContextKeyChangeEvent, context: *anyopaque) anyerror!void,
 };
 
-/// Terminal `ContextKeyService`: a flat key/value map with change events.
-/// Scoped services, DOM targets and overlay contexts are browser concepts and
-/// are not ported; `getContext` returns the same flat context.
+/// Root values and child contexts. The browser adapter walks the target's
+/// ancestors. A node pointer replaces the browser's numeric context attribute.
 pub const ContextKeyService = struct {
     const StoredListener = struct {
         id: usize,
@@ -1588,6 +1591,7 @@ pub const ContextKeyService = struct {
     /// by keybindings, commands and menu preconditions) transparently resolve
     /// through this scope while it has an override for the requested key.
     active_scope: ?*ScopedContextKeyService = null,
+    targets: std.AutoHashMapUnmanaged(*const anyopaque, *ScopedContextKeyService) = .empty,
 
     const KeyHandle = struct {
         service: *ContextKeyService,
@@ -1617,6 +1621,7 @@ pub const ContextKeyService = struct {
             entry.value_ptr.deinit();
         }
         self.custom_values.deinit(self.allocator);
+        self.targets.deinit(self.allocator);
         self.onDidChangeContext.deinit();
     }
 
@@ -1627,6 +1632,7 @@ pub const ContextKeyService = struct {
             .context_matches_rules_fn = contextMatchesRulesFn,
             .get_context_key_value_fn = getValueFn,
             .get_context_fn = getContextFn,
+            .create_scoped_fn = createScopedFn,
             .listen_fn = listenFn,
             .unlisten_fn = unlistenFn,
         };
@@ -1690,9 +1696,15 @@ pub const ContextKeyService = struct {
         return self.values.get(key) orelse .{ .undefined_value = {} };
     }
 
-    /// Port of `IContextKeyService.createScoped`. The terminal has no DOM
-    /// target to record; callers own the returned scope and dispose it with
-    /// the widget registration.
+    fn createScopedFn(context: *anyopaque, target: *const anyopaque) !*ScopedContextKeyService {
+        const self: *ContextKeyService = @ptrCast(@alignCast(context));
+        const scope = try self.createScoped();
+        errdefer scope.deinit();
+        try scope.attachTarget(target);
+        return scope;
+    }
+
+    /// List registrations also use scopes before their element is mounted.
     pub fn createScoped(self: *ContextKeyService) !*ScopedContextKeyService {
         return ScopedContextKeyService.init(self.allocator, self);
     }
@@ -1788,6 +1800,7 @@ pub const ContextKeyService = struct {
 pub const ScopedContextKeyService = struct {
     allocator: Allocator,
     parent: *ContextKeyService,
+    target: ?*const anyopaque = null,
     values: std.StringHashMap(ContextKeyValue),
 
     pub fn init(allocator: Allocator, parent: *ContextKeyService) !*ScopedContextKeyService {
@@ -1801,7 +1814,17 @@ pub const ScopedContextKeyService = struct {
         return self;
     }
 
+    pub fn attachTarget(self: *ScopedContextKeyService, target: *const anyopaque) !void {
+        if (self.target == target) return;
+        const entry = try self.parent.targets.getOrPut(self.parent.allocator, target);
+        if (entry.found_existing) return error.TargetAlreadyScoped;
+        entry.value_ptr.* = self;
+        if (self.target) |old| _ = self.parent.targets.remove(old);
+        self.target = target;
+    }
+
     pub fn deinit(self: *ScopedContextKeyService) void {
+        if (self.target) |target| _ = self.parent.targets.remove(target);
         if (self.parent.active_scope == self) self.parent.active_scope = null;
         self.values.deinit();
         self.allocator.destroy(self);
@@ -1809,6 +1832,8 @@ pub const ScopedContextKeyService = struct {
 
     pub fn getValue(self: *const ScopedContextKeyService, key: []const u8) ContextKeyValue {
         if (self.values.get(key)) |value| return value;
+        // A mounted view can contain a focused list with its own local keys.
+        if (self.target != null) return self.parent.getValue(key);
         return self.parent.getValueFallback(key);
     }
 

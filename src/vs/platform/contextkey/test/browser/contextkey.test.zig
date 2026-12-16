@@ -54,3 +54,34 @@ test "ConfigAwareContextValuesContainer: caches configuration and invalidates af
     try config.changes.fire(.{ .source = .DEFAULT, .keys = &.{} });
     try std.testing.expect(service.getValue("config.other").boolean);
 }
+
+test "ContextKeyService: target ancestry, remount and disposal" {
+    const allocator = std.testing.allocator;
+    const getContext = @import("../../browser/contextKeyService.zig").getContext;
+    var window = try @import("ui").Window.init(allocator, .{ .cols = 10, .rows = 2 });
+    defer window.deinit();
+    const doc = window.document();
+    const parent = try doc.createElement(.div);
+    const child = try parent.appendChild(try doc.createElement(.div));
+    const leaf = try child.appendChild(try doc.createElement(.div));
+    const other = try doc.createElement(.div);
+    var root = contextkey.ContextKeyService.init(allocator);
+    defer root.deinit();
+    _ = try root.createKey("testKey", .{ .number = 1 });
+    const outer = try root.interface().createScoped(parent);
+    defer outer.deinit();
+    outer.setValue("testKey", .{ .number = 2 });
+    try std.testing.expectEqual(2, getContext(&root, leaf).getValue("testKey").number);
+    try std.testing.expectEqual(1, getContext(&root, other).getValue("testKey").number);
+    {
+        const inner = try root.interface().createScoped(child);
+        defer inner.deinit();
+        inner.setValue("testKey", .{ .number = 3 });
+        try std.testing.expectEqual(3, getContext(&root, leaf).getValue("testKey").number);
+        try std.testing.expectError(error.TargetAlreadyScoped, inner.attachTarget(parent));
+        try inner.attachTarget(other);
+        try std.testing.expectEqual(2, getContext(&root, leaf).getValue("testKey").number);
+        try std.testing.expectEqual(3, getContext(&root, other).getValue("testKey").number);
+    }
+    try std.testing.expectEqual(1, getContext(&root, other).getValue("testKey").number);
+}

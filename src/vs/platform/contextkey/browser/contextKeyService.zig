@@ -2,6 +2,16 @@
 const std = @import("std");
 const keys = @import("../common/contextkey.zig");
 
+/// Port of getContext(target) and findContextAttr. Resolve the closest
+/// registered element without writing service data into the UI document.
+pub fn getContext(root: *keys.ContextKeyService, target: ?*const @import("ui").Node) keys.IContext {
+    var node = target;
+    while (node) |element| : (node = element.parent) {
+        if (root.targets.get(element)) |scope| return scope.asContext();
+    }
+    return root.asContext();
+}
+
 pub const OverlayContext = struct {
     parent: keys.IContext,
     overlay: []const keys.KeyValue,
