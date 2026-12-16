@@ -385,7 +385,7 @@ pub const TerminalWorkbench = struct {
     lifecycle: @import("../services/lifecycle/common/lifecycleService.zig").LifecycleService,
     user_settings_paths: []const []const u8,
     history: HistoryService,
-    history_api: history_common.IHistoryService,
+    history_registration: history_mod.Registration,
     files_configuration: @import("../services/filesConfiguration/common/filesConfigurationService.zig").FilesConfigurationService,
     sidebar_view_state: sidebar_view_state_mod.State,
     commands: CommandRegistry,
@@ -1436,8 +1436,7 @@ pub const TerminalWorkbench = struct {
         try self.json_runtime.attach(self.file_service_api, &self.text_model_resolver);
     }
 
-    /// Creating the scoped context also binds its consumers. The backing
-    /// storage belongs to the window, including on partial startup failure.
+    /// The scoped context belongs to the window, including on partial startup failure.
     const ContextBinding = struct {
         window: *TerminalWorkbench,
         const id = @import("../../platform/instantiation/common/instantiation.zig").ServiceIdentifier(ContextBinding, "desktopContextBinding");
@@ -1445,7 +1444,6 @@ pub const TerminalWorkbench = struct {
         fn create(_: Allocator, accessor: @import("../../platform/instantiation/common/instantiation.zig").ServicesAccessor) !*context_key_mod.IContextKeyService {
             const self = (try accessor.get(id)).window;
             self.core.context_keys = (try self.ensureContextKeys()).interface();
-            try self.bindContextConsumers();
             return &self.core.context_keys;
         }
 
@@ -1548,29 +1546,6 @@ pub const TerminalWorkbench = struct {
         }.run);
         const editor_service = @import("../services/editor/browser/editorService.zig").EditorService{ .part = self.part };
         if (self.editor_status) |status| try status.bindActiveEditor(editor_service);
-    }
-
-    fn bindContextConsumers(self: *TerminalWorkbench) !void {
-        try self.history.registerListeners(.{
-            .file_service = self.file_service_api,
-            .cwd = self.environment_api.cwd,
-            .context = self,
-            .context_keys = self.core.context_keys,
-            .navigation = self.part.navigationHost(),
-            .io = self.io,
-            .open_path = struct {
-                fn run(context: *anyopaque, path: []const u8) !void {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    try host.openPath(path);
-                }
-            }.run,
-            .focus_editor = struct {
-                fn run(context: *anyopaque) void {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    host.focusEditor();
-                }
-            }.run,
-        });
     }
 
     fn registerPartServices(self: *TerminalWorkbench) !void {
@@ -1735,8 +1710,26 @@ pub const TerminalWorkbench = struct {
         self.host_api.open_window_context = self;
         self.host_api.open_window_fn = openWindowTarget;
         _ = try self.services.set(@import("../services/filesConfiguration/common/filesConfigurationService.zig").service_id, &self.files_configuration);
-        self.history_api = self.history.interface();
-        _ = try self.services.set(history_common.history_service_id, &self.history_api);
+        self.history_registration = .{
+            .service = &self.history,
+            .cwd = self.environment_api.cwd,
+            .context = self,
+            .navigation = self.part.navigationHost(),
+            .io = self.io,
+            .open_path = struct {
+                fn run(context: *anyopaque, path: []const u8) !void {
+                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
+                    try host.openPath(path);
+                }
+            }.run,
+            .focus_editor = struct {
+                fn run(context: *anyopaque) void {
+                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
+                    host.focusEditor();
+                }
+            }.run,
+        };
+        try self.history_registration.register(&self.services);
         _ = try self.services.set(@import("../../platform/workspace/common/workspaceTrust.zig").workspace_trust_management_service_id, &self.trust_management_api);
         _ = try self.services.set(@import("../../platform/workspace/common/workspaceTrust.zig").workspace_trust_request_service_id, &self.trust_request_api);
         try self.task_host.?.register(&self.services);
@@ -1745,8 +1738,6 @@ pub const TerminalWorkbench = struct {
         try self.panel_part.restoreCompositeBarOrder();
         self.syncPanelContainerVisibility() catch {};
         _ = try self.services.set(@import("../../platform/workspaces/common/workspaces.zig").workspaces_service_id, &self.workspaces_api);
-        self.history.workspaces = self.workspaces_api;
-        try self.history.setStorageService(self.storage_service.api);
         for (self.workspace.getWorkspace().folders.items) |folder| try self.workspaces_api.addRecentlyOpened(.{ .kind = .folder, .path = folder.resource });
         _ = try self.services.set(@import("../services/host/browser/host.zig").host_service_id, &self.host_api);
         _ = try self.services.set(@import("../../platform/label/common/label.zig").label_service_id, &self.label_api);
@@ -1778,7 +1769,7 @@ pub const TerminalWorkbench = struct {
         _ = try self.services.set(@import("../../platform/notification/common/notification.zig").notification_service_id, &self.notification_api);
     }
 
-    fn restorationPanes(self: *TerminalWorkbench) @import("../browser/parts/editor/editorRestoration.zig").RestoredEditorPanes {
+    fn restorationPanes(self: *TerminalWorkbench) @import("../browser/parts/editor/editorRestoration.zig").PaneOptions {
         return .{
             .window = &self.window_events,
             .view_factory = self.view_factory,
@@ -1786,7 +1777,6 @@ pub const TerminalWorkbench = struct {
             .width = self.cols,
             .height = @max(self.rows -| 2, 1),
             .images = &self.images,
-            .history = self.history_api,
             .working_copies = &self.working_copy_service,
             .registry = &self.editor_panes,
             .on_restore = .{ .context = &self.editor_opening, .run = struct {

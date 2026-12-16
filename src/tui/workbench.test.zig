@@ -15545,6 +15545,7 @@ test "workbench starts contribution and editor factory registries before context
             try std.testing.expect(layout.getContainer(.editor) == null);
             try std.testing.expect(self.window.panel_part.title_menu == null);
             try std.testing.expect(self.window.context_keys == null);
+            try std.testing.expect(self.window.history.editor_host == null);
             try std.testing.expect(self.window.core.context_handler == null);
             try std.testing.expect(self.window.native_window == null);
             self.stage = 2;
@@ -15557,6 +15558,8 @@ test "workbench starts contribution and editor factory registries before context
     try std.testing.expectEqual(@as(usize, 0), probe.stage);
     _ = try DesktopMain.startup(wb);
     try std.testing.expectEqual(@as(usize, 2), probe.stage);
+    try std.testing.expect(wb.history.editor_host != null);
+    try std.testing.expect(wb.history.save_listener != null);
     try std.testing.expect(wb.panel_part.title_menu != null);
     try std.testing.expectEqual(0, wb.panel_part.view_title_menus.count());
     try std.testing.expect(wb.context_keys != null);

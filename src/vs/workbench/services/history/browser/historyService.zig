@@ -162,6 +162,67 @@ const EditorInput = @import("../../../common/editor/editorInput.zig").EditorInpu
 const text_files = @import("../../textfile/common/textFileService.zig");
 
 const recent = @import("../../../../platform/workspaces/common/workspaces.zig");
+const instantiation = @import("../../../../platform/instantiation/common/instantiation.zig");
+const dependency = @import("../../../../platform/instantiation/common/descriptors.zig").dependency;
+const contracts = @import("../common/history.zig");
+
+/// The terminal editor and Quick Access share stable window-owned storage.
+/// Resolve the service dependencies and start observing editor changes before
+/// either fresh or serialized groups cross their restoration barrier.
+pub const Registration = struct {
+    service: *HistoryService,
+    context: *anyopaque,
+    navigation: navigation.IEditorNavigationHost,
+    cwd: []const u8,
+    io: std.Io,
+    open_path: *const fn (*anyopaque, []const u8) anyerror!void,
+    focus_editor: *const fn (*anyopaque) void,
+    api: contracts.IHistoryService = undefined,
+
+    const id = instantiation.ServiceIdentifier(Registration, "historyRegistration");
+
+    pub fn register(self: *Registration, services: *@import("../../../../platform/instantiation/common/serviceCollection.zig").ServiceCollection) !void {
+        _ = try services.set(id, self);
+        _ = try services.setDescriptor(contracts.history_service_id, comptime .{
+            .create = create,
+            .dispose = release,
+            .dependencies = &.{
+                dependency(id),
+                dependency(keys.context_key_service_id),
+                dependency(files.file_service_id),
+                dependency(recent.workspaces_service_id),
+                dependency(storage_mod.storage_service_id),
+            },
+        });
+    }
+
+    fn create(_: Allocator, accessor: instantiation.ServicesAccessor) !*contracts.IHistoryService {
+        const self = try accessor.get(id);
+        const service = self.service;
+        if (service.editor_host != null) return &self.api;
+        const storage = try accessor.get(storage_mod.storage_service_id);
+        const workspaces = try accessor.get(recent.workspaces_service_id);
+        try service.registerListeners(.{
+            .context = self.context,
+            .navigation = self.navigation,
+            .cwd = self.cwd,
+            .io = self.io,
+            .open_path = self.open_path,
+            .focus_editor = self.focus_editor,
+            .context_keys = (try accessor.get(keys.context_key_service_id)).*,
+            .file_service = (try accessor.get(files.file_service_id)).*,
+        });
+        errdefer service.disposeEditorListeners();
+        try service.setStorageService(storage.*);
+        service.workspaces = workspaces.*;
+        self.api = service.interface();
+        return &self.api;
+    }
+
+    // The window releases the backing service before editor and storage teardown.
+    fn release(_: Allocator, _: *contracts.IHistoryService) void {}
+};
+
 pub const HistoryService = struct {
     /// Upstream `HISTORY_STORAGE_KEY`: the recently opened editors, stored in
     /// workspace-scoped storage.

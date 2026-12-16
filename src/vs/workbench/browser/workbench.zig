@@ -224,11 +224,8 @@ pub const Workbench = struct {
     fn restore(self: *Workbench, accessor: ServicesAccessor, has_previous_state: bool) !void {
         self.listeners[5] = try self.lifecycle_api.on_will_shutdown.listenDisposable(self, stopRestoration);
         const geometry = self.layout.terminal_geometry.?;
-        if (has_previous_state) {
-            const state = try accessor.get(restoration.restoration_id);
-            try state.restore(geometry.part, self.factories.?);
-            self.layout.layoutTerminal(geometry);
-        } else try geometry.part.when_restored.open(self.allocator);
+        try restoration.restoreEditors(accessor, geometry.part, self.factories.?, has_previous_state);
+        if (has_previous_state) self.layout.layoutTerminal(geometry);
         // Native storage/profile initialization completes asynchronously
         // after startup. Await that input before restoring layout parts.
         try self.restore_state_ready.wait(self.allocator, .{ .context = self, .run = onRestoreStateReady });
