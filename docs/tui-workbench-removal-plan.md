@@ -11,7 +11,7 @@ adapters, their direct importers and the tests covering each extraction.
 | Desktop startup | DesktopMain.open, typed Workbench.startup, editor restoration and NativeWindow creation. IWorkbenchHost and workbenchHost.zig have been removed. | Split context consumers, remaining service construction and launch setup |
 | Feature owners | Editor and model subscriptions, Explorer and Outline construction, composite mounting, Git activation, merge actions | Client startup, native service bindings and other Phase 4 rows |
 | Rendering | Part-owned presentation hooks, registered overlays and cursor providers. The terminal frame entry delegates to ui.Window. | Finish event-driven updates to retained elements, editor hit testing and caret ownership |
-| Input | Dialog, menu and Quick Input capture, window keybindings, tab drag cancellation, pane input and terminal reports | Remove InputDelivery.route and remaining handle*Key and handle*Mouse paths |
+| Input | Dialog, menu and Quick Input capture, window keybindings, tab drag cancellation, pane input and terminal reports | Remove the remaining keyboard decisions from `InputDelivery.route` and the pane adapters |
 | Launch and pager | CLI, reload loop, TerminalHostLoop.run, native wait-file lifetime, separate streaming and Git patch owners | Cross-platform verification and repeat performance checks |
 
 The source inventory uses Minecode `77bfe5bd2` and the pinned
@@ -498,8 +498,14 @@ straight to its DOM target. Settings receives bubbling input on the pane
 body and leaves button and checkbox activation to the window.
 Sidebar list search uses DOM capture. The mounted tab strip and breadcrumb
 row handle their own presses and leave events. ModalEditorPart captures
-header and edge drags and handles backdrop dismissal. Desktop dispatch
-still checks Quick Input and prompt visibility and selects keyboard targets.
+header and edge drags and handles backdrop dismissal. EditorPart updates group indices on grid changes. The empty group receives
+focus on its mounted container. Built-in extensions share the window key
+registry and the focused text pane handles modal preparation. The editor
+view sends keydown through ViewController. Hover consults the resolver
+for chord prefixes. The F4 action and wheel cancellation belong to focus
+hints. The overlay consumes its committed action on close. Generated
+clicks enter the same capture and targeting path as terminal reports.
+Desktop dispatch still checks Quick Input and prompt visibility and selects keyboard targets.
 Some shortcuts bypass the global listener. The remaining pane-local input
 adapters include diff, Multi Diff and Markdown preview.
 
@@ -1208,6 +1214,38 @@ and opening (23,708 to 25,997 calls). The reduction during the first frame
 offsets 815 of those calls. Requested bytes fell. Response distributions
 overlap and the new run had the slowest single event. These samples cannot
 establish a speedup or attribute the outlier to a particular change.
+
+### Window keyboard and focus hints checks on 2026-12-16
+
+The first keydown relay exposed two Find regressions. Reusing the event for
+the next Enter or arrow press retained the previous cancellation. At
+`9126f332e` both editor and DOM dispatch reset transient state. With
+`check check-tests check-workbench ui-test test-editor test-workbench
+test-tui -Dfast-dev -j4 -Dtest-workers=4` all 179 steps passed, with
+7,972 tests passed and 115 skipped.
+
+On macOS arm64 with Zig 0.17.1, application revision `22ae13a79` passed
+the following checks.
+
+- `zig build check check-tests check-workbench ui-test test-e2e-runner
+  test test-extension-host -Dtest-workers=4 -j4 --summary all` passed
+  218 of 218 steps, with 10,660 tests passed and 141 skipped.
+- `zig build -j3 --summary all` passed all 392 steps.
+- `zig build test-e2e -- --check --suite all` validated 177 scripts.
+  `zig build test-e2e-local -Dtest-workers=4 --prefix "$prefix" -- --suite
+  offline` passed all 85 cases against a fresh Debug install, including
+  Vim, Helix, Git pager and merge. The first run passed 84. The new
+  window-bars check used a pane locator that looks for frames on row
+  zero. This layout has the Manage button on that row. The recorded
+  caret was visible on the first character of the sample line. At
+  `3abff9a4f` the check targets that exact text after F4 and wheel
+  dismissal, then types and verifies the saved file.
+- Separate installed PTY probes passed for empty input, byte-exact
+  passthrough, early display, later chunks, split UTF-8, EOF and pending
+  read cancellation. Both merge choices saved the expected result,
+  preserved the input files and exited cleanly.
+
+These runs exclude online E2E and other operating systems.
 
 **Done** means all seven baseline production files are retired, the pager and
 Git patch parser remain separately testable, and the executable uses

@@ -69,6 +69,22 @@ The four merge actions follow `mergeEditor/browser/commands/commands.ts`.
 The terminal keeps the ordinary result editor and binds a merge session to
 that pane. Other tabs retain their normal bindings.
 
+The equivalents of `EditorPart.notifyGroupIndexChange` and
+`EditorGroupView.notifyIndexChanged` run on structural changes. A mounted
+empty group receives focus even before the watermark has painted. The
+terminal view uses the `ViewController.emitKeyDown` and `ViewUserInputEvents`
+path from `textAreaEditContext.ts`. A borrowed key carries cancellation
+back to the default handler. Redelivering a key value clears dispatch state.
+The terminal has no browser text area or key-up event.
+
+The built-in extension host shares a window registry with child hosts.
+Disabling an extension detaches its handlers, including during delivery.
+Raw extension keys and focus hints are Minecode-specific. The desktop
+still chooses when to offer the active text pane to modal extensions.
+Hover uses the resolver's chord result, but a separate pre-dispatch hook
+still runs before modal keys. Pointer delivery now has one native boundary
+for window gestures, document capture, the modal layer and hit testing.
+
 ## Service lifetimes on 2026-12-16
 
 As in `abstractCodeEditorService.ts`, add and remove listeners see the updated

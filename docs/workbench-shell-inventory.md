@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-16 working tree based on `6fe7fa111`.
+This snapshot covers the 2026-12-16 working tree based on `22ae13a79`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -11,10 +11,10 @@ Paths are relative to `src/vs/workbench/`.
 | File | Lines | Responsibility | Remaining work |
 | --- | ---: | --- | --- |
 | `browser/workbench.zig` | 335 | Strict instantiation, registry startup, context-key handler, lifecycle listeners, part construction, notifications, layout and restore | Separate the cell geometry and editor listener dependencies still reached through Layout |
-| `electron-browser/desktop.main.zig` | 1214 | DesktopMain.open, launch setup, restore and reload, launch options, input delivery | Transfer launch-only service setup and the remaining InputDelivery.route branches |
+| `electron-browser/desktop.main.zig` | 1109 | DesktopMain.open, launch setup, restore and reload, launch options, input delivery | Transfer launch-only service setup and the remaining InputDelivery.route branches |
 | `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
-| `electron-browser/terminalHost.zig` | 344 | Readiness, decoding, resize, presentation and native hit testing | Transfer remaining key and mouse forwarding to the focused or hit-tested owners |
-| `electron-browser/terminalWorkbench.zig` | 6199 | Concrete storage, service and context bindings, part wiring and feature adapters | Split configuration and context initialization, provider setup and remaining feature callbacks |
+| `electron-browser/terminalHost.zig` | 376 | Readiness, decoding, resize, presentation, pointer capture and hit testing | Replace direct keybinding dispatch with window listeners |
+| `electron-browser/terminalWorkbench.zig` | 6177 | Concrete storage, service and context bindings, part wiring and feature adapters | Split configuration and context initialization, provider setup and remaining feature callbacks |
 
 The production import graph has no `src/tui/` exceptions. The earlier
 `terminalServices.zig` adapter and `browser/workbenchHost.zig` have been
@@ -74,6 +74,9 @@ entry and the generic workbench test fixture.
 | Status keys | The window listener resolves navigation and Escape. StatusbarPart focuses its own container after clearing the entry. | Entry navigation, hover dismissal, two Escape presses and Ctrl-Alt-S |
 | Image keyboard and mouse | RegisteredPane binds the selected image input at creation. ImagePreviewPane disposes it after the view and reopens the bound input through IEditorService. | Zoom after activation, fallback with another group active, reload and session restore |
 | Settings pointer input | SettingsEditor2 listens on the mounted body. The window owns click activation and default focus. Clear Search returns focus to the query. | Checkbox press and release across repaint, description click, category focus, hover and enum popup |
+| Group changes | EditorPart reports grid order changes to EditorGroupView. The mounted empty container receives focus before keyboard input. | Split, move, remove, restore and watermark shortcuts |
+| Extension input | BuiltinExtensionHost shares a window registry with its children. EditorPane selects the focused text control. The view relays keydown through ViewController and the original event can cancel defaults. | Registration removal during delivery, Vim, Helix, canceled keydown and Tab |
+| Focus hints | A desktop action binds F4. Closing the overlay restores focus and applies the chosen action. The host delivers simulated press and release through the native pointer path. | Remapping, wheel dismissal, word selection and both Multi Diff fold glyphs |
 | Pane input | EditorPane delegates to the registered, Markdown, diff or text control. The editor selection listener sends the delta directly to the extension host. The preview delegate owns clipboard and link actions. Search Editor uses its focused header and mounted query form. | Preview links, selection copy, side-by-side navigation and inactive query rejection |
 | Terminal reports | TerminalEditor binds its instance element. TerminalTabbedView receives panel input. TerminalInstance encodes keys, paste and local mouse reports and releases button state on focus change. | Repaint, scroll without focus, resize, move between hosts and detached node |
 | Native wait and input loop | NativeWindow observes shutdown and owns WaitWindow. TerminalHostLoop drives readiness and joins handlers before returning. | Dirty close, external editor, streamed pager and installed PTY cases |

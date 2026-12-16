@@ -179,6 +179,13 @@ The part owns hover, focus and the context menu. Its navigation commands
 continue through the shared keybinding service. A status input uses the
 listeners on its own `InputBox`.
 
+EditorPart reports index changes to groups when the grid changes. The
+empty group accepts focus on its mounted container. Compiled extensions
+register key handlers in the parent window's registry. The focused text
+pane can be either side of a comparison. The terminal editor relays
+keydown through ViewController and ViewUserInputEvents before DOM defaults.
+A listener can cancel the original event, including Tab traversal.
+
 Each editor group mounts a tab list. Tab labels and close controls are
 descendants of their tab. `MultiEditorTabsControl` handles selection, menus,
 keyboard navigation and drag start. `EditorDropTarget` uses the element under
