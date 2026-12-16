@@ -31,10 +31,7 @@ const IndentGuides = @import("../../../../base/browser/ui/tree/abstractTree.zig"
 const search_editor = @import("../../searchEditor/browser/searchEditorSerialization.zig");
 const search_editor_view = @import("../../searchEditor/browser/searchEditor.zig");
 const theme_colors_mod = @import("../../../browser/themeColors.zig");
-const keybinding_service = @import("../../../services/keybinding/browser/keybindingService.zig");
-const resolved_keybinding_item = @import("../../../../platform/keybinding/common/resolvedKeybindingItem.zig");
-const key_codes = @import("../../../../base/common/keyCodes.zig");
-const keybinding_registry = @import("../../../../platform/keybinding/common/keybindingsRegistry.zig");
+const SearchContext = @import("../common/constants.zig").SearchContext;
 const search = @import("../../../services/search/common/search.zig");
 const search_model = @import("./searchTreeModel/searchModel.zig");
 const SearchModel = search_model.SearchModel;
@@ -208,11 +205,8 @@ pub const SearchView = struct {
     scope: ?*@import("../../../../platform/contextkey/common/contextkey.zig").ScopedContextKeyService = null,
     started_once: bool = false,
     replace_confirmation: ?controller_mod.ReplaceAllRequest = null,
-    keybindings: ?*keybinding_service.KeybindingService = null,
     theme: ?*const theme_colors_mod.ThemeColors = null,
     file_icons: *const file_icon.FileIconThemeData = &.{},
-    keybinding_removals: []const *const resolved_keybinding_item.ResolvedKeybindingItem = &.{},
-    pending_action: ?Action = null,
     activity_service: ?*ActivityService = null,
     activity_listener: ?usize = null,
     badge_buf: [32]u8 = undefined,
@@ -244,6 +238,7 @@ pub const SearchView = struct {
         errdefer allocator.destroy(self);
         const widget = try SearchWidget.init(allocator);
         errdefer widget.deinit();
+        for ([_]*ui.InputBox{ &widget.search, &widget.replace, &widget.includes, &widget.excludes }) |box| box.accepts_enter = acceptsEnter;
         self.* = .{
             .allocator = allocator,
             .on_did_change_focus = .init(allocator),
@@ -345,7 +340,6 @@ pub const SearchView = struct {
         self.depths.deinit(self.allocator);
         self.collapsed.deinit();
         self.collapse_seen.deinit();
-        if (self.keybindings) |service| service.deinit();
         self.on_did_change_focus.deinit();
         self.allocator.destroy(self);
     }
@@ -404,6 +398,7 @@ pub const SearchView = struct {
     fn setResultsFocused(self: *SearchView, focused: bool) void {
         if (self.results_focused == focused) return;
         self.results_focused = focused;
+        if (self.scope) |scope| scope.setValue(SearchContext.search_result_list_focused, .{ .boolean = focused });
         self.tree.setFocus(focused);
         self.list_focus.setFocused(focused);
         self.on_did_change_focus.fire({}) catch {};
@@ -680,6 +675,7 @@ pub const SearchView = struct {
     fn setReplaceAllActionState(self: *SearchView, enabled: bool) void {
         self.widget.replace_all_enabled = enabled;
         self.model.replace_active = self.widget.replace_visible and enabled;
+        if (self.scope) |scope| scope.setValue(SearchContext.replace_active, .{ .boolean = self.model.isReplaceActive() });
         self.render_generation +%= 1;
     }
 
@@ -688,55 +684,15 @@ pub const SearchView = struct {
         self.commandReplaceAll();
     }
 
-    fn ensureKeybindings(self: *SearchView) !void {
-        if (self.keybindings != null) return;
-        const service = try keybinding_service.KeybindingService.initWithOptions(self.allocator, .{
-            .rules = &search_keybinding_rules,
-            .executor = .{ .context = self, .execute = executeSearchCommand },
-            .overrides = self.keybinding_removals,
-        });
-        self.keybindings = service;
+    fn acceptsEnter(mods: ui.event.Modifiers) bool {
+        return !mods.alt;
     }
 
-    /// Rebuilds the search shortcut host after the user keymap changed. The
-    /// removals stay borrowed from the workbench's keymap owner.
-    pub fn reloadKeybindings(
-        self: *SearchView,
-        overrides: []const *const resolved_keybinding_item.ResolvedKeybindingItem,
-    ) void {
-        if (self.keybindings) |service| {
-            service.deinit();
-            self.keybindings = null;
-        }
-        self.keybinding_removals = overrides;
-    }
-
-    fn executeSearchCommand(context: *anyopaque, command: []const u8) anyerror!void {
-        const self: *SearchView = @ptrCast(@alignCast(context));
-        self.pending_action = self.runSearchCommand(command);
-    }
-
-    fn runSearchCommand(self: *SearchView, command: []const u8) ?Action {
-        if (std.mem.eql(u8, command, "search.action.toggleReplace")) {
-            self.setReplaceVisible(!self.widget.replace_visible);
-            self.focus_field = if (self.widget.replace_visible) .replace else .search;
-            self.widget.focusField(self.focus_field);
-            self.setControllerFocusFromField();
-            return .handled;
-        }
-        if (std.mem.eql(u8, command, "search.action.replace")) {
-            if (self.results_focused and self.model.isReplaceActive()) {
-                self.replaceSelected();
-            } else {
-                self.openInEditor() catch self.controller.reportOpenInEditorError();
-            }
-            return .handled;
-        }
-        if (std.mem.eql(u8, command, "search.action.replaceAll")) {
-            self.commandReplaceAll();
-            return .handled;
-        }
-        return null;
+    pub fn commandToggleReplace(self: *SearchView) void {
+        self.setReplaceVisible(!self.widget.replace_visible);
+        self.focus_field = if (self.widget.replace_visible) .replace else .search;
+        self.widget.focusField(self.focus_field);
+        self.setControllerFocusFromField();
     }
 
     fn toggleOption(self: *SearchView, option: Option) void {
@@ -1122,16 +1078,7 @@ pub const SearchView = struct {
     }
 
     pub fn handleKey(self: *SearchView, event: *const ui.KeyEvent) Action {
-        if (event.mods.ctrl or event.mods.alt) {
-            self.ensureKeybindings() catch {};
-            if (self.keybindings) |service| {
-                self.pending_action = null;
-                if (service.dispatch(event.*)) {
-                    if (self.pending_action) |action| return action;
-                    return .handled;
-                }
-            }
-        }
+        if (event.key == .enter and event.mods.alt) return .unhandled;
 
         if (event.key == .escape) {
             if (self.widget.replace_visible and self.focus_field == .replace and self.widget.focus_control == null) {
@@ -1166,31 +1113,6 @@ pub const SearchView = struct {
                 self.controller.focusPreviousInputBox();
             }
             self.syncFieldFromController();
-            return .handled;
-        }
-
-        if (event.mods.ctrl and !event.mods.alt) {
-            if (event.key == .char) {
-                const ch = event.key.char;
-                if (ch == 'r' or ch == 'R') {
-                    self.setReplaceVisible(!self.widget.replace_visible);
-                    self.focus_field = if (self.widget.replace_visible) .replace else .search;
-                    self.widget.focusField(self.focus_field);
-                    self.setControllerFocusFromField();
-                    return .handled;
-                }
-            }
-        }
-        if (event.mods.alt and event.key == .enter and !event.mods.ctrl) {
-            if (self.results_focused and self.model.isReplaceActive()) {
-                self.replaceSelected();
-            } else {
-                self.openInEditor() catch self.controller.reportOpenInEditorError();
-            }
-            return .handled;
-        }
-        if (event.mods.alt and event.mods.ctrl and event.key == .enter) {
-            self.commandReplaceAll();
             return .handled;
         }
 
@@ -1462,7 +1384,9 @@ pub const SearchView = struct {
     fn bindContext(self: *SearchView, service: @import("../../../../platform/contextkey/common/contextkey.zig").IContextKeyService, container: *ui.Node) !void {
         if (self.scope) |scope| return scope.attachTarget(container);
         const scope = try service.createScoped(container);
-        scope.setValue(@import("../common/constants.zig").SearchContext.search_view_focused, .{ .boolean = true });
+        scope.setValue(SearchContext.search_view_focused, .{ .boolean = true });
+        scope.setValue(SearchContext.search_result_list_focused, .{ .boolean = self.results_focused });
+        scope.setValue(SearchContext.replace_active, .{ .boolean = self.model.isReplaceActive() });
         self.scope = scope;
     }
 
@@ -2613,23 +2537,6 @@ fn trimRightToFit(text: []const u8, width: usize) []const u8 {
     }
     return text[0..offset];
 }
-
-const search_keybinding_rules = [_]keybinding_registry.IKeybindingRule{
-    .{
-        .id = "search.action.toggleReplace",
-        .weight = 200,
-        .bindings = .{
-            .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyR),
-            .secondary = &.{key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.KeyR)},
-        },
-    },
-    .{ .id = "search.action.replace", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.Enter) } },
-    .{
-        .id = "search.action.replaceAll",
-        .weight = 200,
-        .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.Enter) },
-    },
-};
 
 const NativeSearchService = @import("../../../services/search/common/searchService.zig").SearchService;
 const NativeTab = @import("../../../browser/parts/editor/editorPane.zig").Tab;

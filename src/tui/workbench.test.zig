@@ -2421,6 +2421,37 @@ test "Workbench: sidebar renders and opens a file" {
     try std.testing.expect(workbench.layout.isVisible(.sidebar));
 }
 
+test "Workbench: Search Replace binding follows view focus and removal" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, io, &tmp, "search-replace.json",
+        \\[{"key":"ctrl+shift+r","command":"-search.action.toggleReplace"}]
+    );
+    defer allocator.free(path);
+    const window = try TestWindow.init(allocator, io, &.{}, 80, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.initSidebarFromWorkspace();
+    try std.testing.expect(try wb.showActivityById("search"));
+    const view = wb.search_window.view.?;
+    const ctrl_r = ui.KeyEvent{ .key = .{ .char = 'r' }, .mods = .{ .ctrl = true } };
+    const shifted = ui.KeyEvent{ .key = .{ .char = 'r' }, .mods = .{ .ctrl = true, .shift = true } };
+    try std.testing.expect(dispatchWindowKey(wb, &ctrl_r));
+    try std.testing.expect(view.widget.replace_visible);
+    try std.testing.expectEqual(.replace, view.widget.focus_field);
+    try std.testing.expectEqual(view.widget.replace.currentNode().?, wb.ui_window.document().focusedElement().?);
+    try std.testing.expect(!wb.quick_access.isOpen());
+    try wb.setKeybindingsPaths(&.{path});
+    _ = dispatchWindowKey(wb, &shifted);
+    try std.testing.expect(view.widget.replace_visible);
+    try wb.setKeybindingsPaths(&.{});
+    try std.testing.expect(dispatchWindowKey(wb, &shifted));
+    try std.testing.expect(!view.widget.replace_visible);
+    try std.testing.expectEqual(.search, view.widget.focus_field);
+}
+
 test "Workbench: Search options use the scoped action IDs and user overrides" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
@@ -2843,6 +2874,11 @@ test "Workbench: search chevron and replace all confirmation update an open edit
     var escape = ui.KeyEvent{ .key = .escape };
     workbench.ui_window.document().dispatchEvent(&escape);
     try std.testing.expect(escape.default_prevented);
+    try std.testing.expect(view.replace_confirmation == null);
+    view.focus();
+    try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .enter, .mods = .{ .alt = true, .ctrl = true } }));
+    try std.testing.expect(view.replace_confirmation != null);
+    try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .escape }));
     try std.testing.expect(view.replace_confirmation == null);
     try dispatchWindowPointer(workbench, click);
     var enter = ui.KeyEvent{ .key = .enter };
@@ -7244,7 +7280,7 @@ test "Workbench: search editor shows query controls and reruns with independent 
     try sidebar.widget.setValue(.search, "alpha");
     try sidebar.startSearch();
     try waitForSearch(workbench);
-    try sidebar.openInEditor();
+    try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .enter, .mods = .{ .alt = true } }));
     try waitForSearch(workbench);
     const tab = workbench.activeTab().?;
     const input = SearchEditorInput.fromBase(tab.input).?;

@@ -4276,8 +4276,6 @@ pub const TerminalWorkbench = struct {
     }
 
     fn onDidUpdateKeybindings(_: void, self: *TerminalWorkbench) !void {
-        const removals = self.user_keybindings.removals();
-        if (self.search_window.view) |view| view.reloadKeybindings(removals);
         self.requestFrame();
     }
 

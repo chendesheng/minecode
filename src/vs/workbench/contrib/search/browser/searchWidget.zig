@@ -17,6 +17,38 @@ const ui = @import("ui");
 const css = @import("media/searchview_css.zig");
 const editor_css = @import("../../../../editor/browser/editorCss.zig");
 
+const keys = @import("../../../../base/common/keyCodes.zig");
+const base_actions = @import("searchActionsBase.zig");
+const TerminalView = @import("searchViewTerminal.zig").SearchView;
+
+// searchWidget.ts registers Replace All as a command with a keybinding.
+pub const replace_all_action = blk: {
+    var action = base_actions.withKeybinding(
+        base_actions.viewAction("search.action.replaceAll", "Replace All", .active, TerminalView.commandReplaceAll, .{}),
+        .{ .primary = keys.KeyMod.CtrlCmd | base_actions.alt_enter },
+        &base_actions.replace_all_when,
+    );
+    action.f1 = false;
+    break :blk action;
+};
+
+// Ctrl+R is a terminal shortcut. Inside Search it takes precedence over
+// the window's Open Recent and development Reload Window defaults.
+pub const toggle_replace_action = blk: {
+    var action = base_actions.viewAction("search.action.toggleReplace", "Toggle Replace", .active, TerminalView.commandToggleReplace, .{});
+    action.f1 = false;
+    action.keybindings = &.{.{
+        .id = action.command.id,
+        .weight = 251,
+        .when = &base_actions.search_focus,
+        .bindings = .{
+            .primary = keys.KeyMod.CtrlCmd | @backingInt(keys.KeyCode.KeyR),
+            .secondary = &.{keys.KeyMod.CtrlCmd | keys.KeyMod.Shift | @backingInt(keys.KeyCode.KeyR)},
+        },
+    }};
+    break :blk action;
+};
+
 pub const Field = enum { search, replace, includes, excludes };
 pub const Option = enum { match_case, whole_word, regex, preserve_case };
 

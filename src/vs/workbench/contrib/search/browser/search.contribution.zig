@@ -32,6 +32,8 @@ pub const result_actions = [_]@import("../../../../platform/actions/common/actio
     toolbar.collapse_search_results,
     toolbar.expand_search_results,
     nav.toggle_query_details,
+    @import("searchWidget.zig").toggle_replace_action,
+    @import("searchWidget.zig").replace_all_action,
 };
 
 // "search" is the native activity alias for the upstream VIEWLET_ID.

@@ -249,14 +249,28 @@ pub fn viewAction(
 }
 
 const keybindings = @import("../../../../platform/keybinding/common/keybindingsRegistry.zig");
-const search_focus = @import("../../../../platform/contextkey/common/contextkey.zig").Expr{ .Defined = @import("../common/constants.zig").SearchContext.search_view_focused };
+const Expr = @import("../../../../platform/contextkey/common/contextkey.zig").Expr;
+const SearchContext = @import("../common/constants.zig").SearchContext;
+pub const search_focus = Expr{ .Defined = SearchContext.search_view_focused };
+const result_focus = Expr{ .Defined = SearchContext.search_result_list_focused };
+const replace_active = Expr{ .Defined = SearchContext.replace_active };
+pub const replace_all_when = Expr{ .And = @constCast(&[_]*const Expr{ &search_focus, &replace_active }) };
+pub const replace_when = Expr{ .And = @constCast(&[_]*const Expr{ &search_focus, &replace_active, &result_focus }) };
+const open_results = Expr{ .Or = @constCast(&[_]*const Expr{ &.{ .Not = SearchContext.replace_active }, &.{ .Not = SearchContext.search_result_list_focused } }) };
+pub const open_when = Expr{ .And = @constCast(&[_]*const Expr{ &search_focus, &open_results }) };
+const keys = @import("../../../../base/common/keyCodes.zig");
+pub const alt_enter = keys.KeyMod.Alt | @backingInt(keys.KeyCode.Enter);
 
 pub fn withSearchKeybinding(comptime action: actions.Action2, comptime bindings: keybindings.IKeybindings) actions.Action2 {
+    return withKeybinding(action, bindings, &search_focus);
+}
+
+pub fn withKeybinding(comptime action: actions.Action2, comptime bindings: keybindings.IKeybindings, comptime when: *const Expr) actions.Action2 {
     var result = action;
     result.keybindings = &.{.{
         .id = action.command.id,
         .weight = @backingInt(keybindings.KeybindingWeight.WorkbenchContrib),
-        .when = &search_focus,
+        .when = when,
         .bindings = bindings,
     }};
     return result;

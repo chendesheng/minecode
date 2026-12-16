@@ -514,6 +514,8 @@
 ["search.action.collapseSearchResults","Collapse Search Results","Search","",true,false,false,true,true]
 ["search.action.expandSearchResults","Expand Search Results","Search","",true,false,false,true,true]
 ["workbench.action.search.toggleQueryDetails","Toggle Search Details","Search","",true,false,false,true,true]
+["search.action.toggleReplace","Toggle Replace","Search","",false,false,false,false,false]
+["search.action.replaceAll","Replace All","Search","",false,false,false,false,false]
 ["editor.action.showContextMenu","Show Editor Context Menu","","",true,true,false,false,true]
 ["cursorColumnSelectLeft","Column Select Left","","",false,true,false,false,false]
 ["cursorColumnSelectRight","Column Select Right","","",false,true,false,false,false]
