@@ -4014,8 +4014,6 @@ pub const TerminalWorkbench = struct {
             .statusbar_focused = self.focus == .statusbar,
             .terminal_focused = self.terminalFocused(),
             .panel_focused = self.focus == .panel and geometry_value.panelShown(),
-            .bulk_edit_preview_focused = self.panel_part.hasCompositeFocus(BulkEditPane.ID),
-            .repl_view_focused = self.panel_part.hasCompositeFocus(DEBUG_PANEL_ID),
             .active_panel = if (geometry_value.panelShown()) geometry_value.activePanelId() else "",
             .problems_visible = self.problemsVisible(),
             .quick_access_open = self.quick_access.isOpen(),

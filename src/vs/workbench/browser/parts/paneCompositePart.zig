@@ -217,6 +217,7 @@ pub const PaneCompositePart = struct {
     /// `AbstractPaneCompositePart.compositeBarPosition`: `null` while the part
     /// does not host the composite bar.
     composite_bar_position: ?CompositeBarPosition = null,
+    on_did_change_view_focus: @import("../../services/views/common/viewsService.zig").ViewFocusEmitter,
     on_did_change_view_visibility: @import("../../services/views/common/viewsService.zig").ViewVisibilityEmitter,
     on_did_pane_composite_open: Emitter(OpenEvent),
     on_did_pane_composite_close: Emitter([]const u8),
@@ -237,6 +238,7 @@ pub const PaneCompositePart = struct {
             .bar = composite_bar.CompositeBarModel.init(allocator),
             .primary_actions = std.array_list.Managed(TitleAction).init(allocator),
             .secondary_actions = std.array_list.Managed(TitleAction).init(allocator),
+            .on_did_change_view_focus = .init(allocator),
             .on_did_change_view_visibility = .init(allocator),
             .on_did_pane_composite_open = Emitter(OpenEvent).init(allocator),
             .on_did_pane_composite_close = Emitter([]const u8).init(allocator),
@@ -404,6 +406,9 @@ pub const PaneCompositePart = struct {
     pub fn setBodyFocused(self: *PaneCompositePart, focused: bool) void {
         const body = self.activeBody() orelse return;
         if (body.set_focused) |set| set(body.context, focused);
+        if (body.single_view) |view| {
+            if (body.hasView()) self.on_did_change_view_focus.fire(.{ .id = view.id, .focused = focused }) catch {};
+        }
     }
 
     pub fn setFocusTarget(self: *PaneCompositePart, focused: bool) void {
@@ -433,6 +438,9 @@ pub const PaneCompositePart = struct {
 
     pub fn unregisterBody(self: *PaneCompositePart, id: []const u8) void {
         var entry = self.bodies.fetchRemove(id) orelse return;
+        if (entry.value.single_view) |view| {
+            self.on_did_change_view_focus.fire(.{ .id = view.id, .focused = false }) catch {};
+        }
         self.changeViewVisibility(&entry.value, false);
         if (entry.value.unmount) |unmount| unmount(entry.value.context);
         if (entry.value.dispose) |dispose| dispose(entry.value.context);
@@ -497,6 +505,7 @@ pub const PaneCompositePart = struct {
         }
         self.composite_containers.deinit(self.allocator);
         self.on_did_change.deinit();
+        self.on_did_change_view_focus.deinit();
         self.on_did_change_view_visibility.deinit();
         self.on_did_pane_composite_open.deinit();
         self.on_did_pane_composite_close.deinit();

@@ -4,10 +4,13 @@
 const instantiation = @import("../../../../platform/instantiation/common/instantiation.zig");
 pub const views_service_id = instantiation.ServiceIdentifier(IViewsService, "viewsService");
 
+pub const ViewFocusChange = struct { id: []const u8, focused: bool };
+pub const ViewFocusEmitter = @import("../../../../base/common/event.zig").Emitter(ViewFocusChange);
 pub const ViewVisibilityChange = struct { id: []const u8, visible: bool };
 pub const ViewVisibilityEmitter = @import("../../../../base/common/event.zig").Emitter(ViewVisibilityChange);
 
 pub const IViewsService = struct {
+    on_did_change_focused_view: ?*@import("../../../../base/common/event.zig").Emitter(void) = null,
     on_did_change_view_visibility: ?*ViewVisibilityEmitter = null,
     context: *anyopaque,
     get_active_view: *const fn (*anyopaque, []const u8) ?*anyopaque,

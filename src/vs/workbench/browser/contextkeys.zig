@@ -33,8 +33,6 @@ pub const WindowContextState = struct {
     multi_diff_file_list_enabled: bool = false,
     multi_diff_file_list_visible: bool = false,
     multi_diff_file_list_focused: bool = false,
-    bulk_edit_preview_focused: bool = false,
-    repl_view_focused: bool = false,
     multi_diff_file_list_view_mode: []const u8 = "list",
     multi_diff_file_list_position: []const u8 = "right",
     visible_diff: bool = false,
@@ -135,7 +133,6 @@ const WindowContextKeys = struct {
     tree_element_can_expand: contextkeys.IContextKey,
     tree_element_has_child: contextkeys.IContextKey,
     breadcrumbs_picker_focus: contextkeys.IContextKey,
-    focused_view: contextkeys.IContextKey,
     side_bar_focus: contextkeys.IContextKey,
     status_bar_focus: contextkeys.IContextKey,
     legacy_status_bar_focus: contextkeys.IContextKey,
@@ -223,7 +220,6 @@ const WindowContextKeys = struct {
             .tree_element_can_expand = try service.createKey("treeElementCanExpand", .{ .boolean = false }),
             .tree_element_has_child = try service.createKey("treeElementHasChild", .{ .boolean = false }),
             .breadcrumbs_picker_focus = try service.createKey("breadcrumbsPickerFocus", .{ .boolean = false }),
-            .focused_view = try service.createKey("focusedView", .{ .string = "" }),
             .side_bar_focus = try service.createKey("sideBarFocus", .{ .boolean = false }),
             .status_bar_focus = try service.createKey("statusBarFocused", .{ .boolean = false }),
             .legacy_status_bar_focus = try service.createKey("statusBarFocus", .{ .boolean = false }),
@@ -420,14 +416,6 @@ pub const WorkbenchContextKeysHandler = struct {
         keys.tree_element_can_expand.set(.{ .boolean = state.tree_element_can_expand });
         keys.tree_element_has_child.set(.{ .boolean = state.tree_element_has_child });
         keys.breadcrumbs_picker_focus.set(.{ .boolean = state.breadcrumbs_picker_focused });
-        keys.focused_view.set(.{ .string = if (state.bulk_edit_preview_focused)
-            "refactorPreview"
-        else if (state.repl_view_focused)
-            "workbench.panel.repl.view"
-        else if (state.panel_focused and std.mem.eql(u8, state.active_panel, "workbench.panel.markers"))
-            "workbench.panel.markers.view"
-        else
-            "" });
         keys.input_focus.set(.{ .boolean = !state.breadcrumbs_picker_focused and (state.list_search_active or (state.sidebar_focused and search_active and !state.search_results_focused)) });
         keys.status_bar_focus.set(.{ .boolean = state.statusbar_focused });
         keys.legacy_status_bar_focus.set(.{ .boolean = state.statusbar_focused });

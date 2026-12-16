@@ -47,6 +47,9 @@ pub const ViewsService = struct {
     visible_view_context_keys: std.StringHashMapUnmanaged(contextkey.IContextKey) = .empty,
     sidebar_visibility: ?Subscription = null,
     panel_visibility: ?Subscription = null,
+    focused_view_context_key: ?contextkey.IContextKey = null,
+    on_did_change_focused_view: @import("../../../../base/common/event.zig").Emitter(void),
+    panel_focus: ?Subscription = null,
     view_descriptor_service: *descriptors_mod.ViewDescriptorService,
     sidebar: *SidebarPart,
     panel: ?*PanelPart = null,
@@ -57,7 +60,7 @@ pub const ViewsService = struct {
     view_registrations: std.StringHashMapUnmanaged(ViewRegistration) = .empty,
 
     pub fn init(allocator: Allocator, descriptors: *descriptors_mod.ViewDescriptorService, sidebar: *SidebarPart) ViewsService {
-        return .{ .allocator = allocator, .on_did_change_view_visibility = .init(allocator), .view_descriptor_service = descriptors, .sidebar = sidebar };
+        return .{ .allocator = allocator, .on_did_change_view_visibility = .init(allocator), .on_did_change_focused_view = .init(allocator), .view_descriptor_service = descriptors, .sidebar = sidebar };
     }
 
     pub fn deinit(self: *ViewsService) void {
@@ -65,6 +68,12 @@ pub const ViewsService = struct {
             var iterator = self.custom_containers.keyIterator();
             self.disposeCustomContainer(iterator.next().?.*);
         }
+        if (self.panel_focus) |listener| listener.dispose();
+        if (self.focused_view_context_key) |key| {
+            key.reset();
+            key.dispose();
+        }
+        self.on_did_change_focused_view.deinit();
         if (self.sidebar_visibility) |listener| listener.dispose();
         if (self.panel_visibility) |listener| listener.dispose();
         var bindings = self.visible_view_context_keys.iterator();
@@ -83,7 +92,21 @@ pub const ViewsService = struct {
         self.layout_service = layout;
         self.context_key_service = service;
         self.sidebar_visibility = try self.sidebar.pane.on_did_change_view_visibility.listenDisposable(self, onViewsVisibilityChanged);
-        if (self.panel) |panel| self.panel_visibility = try panel.pane.on_did_change_view_visibility.listenDisposable(self, onViewsVisibilityChanged);
+        self.focused_view_context_key = try service.createKey(keys.FocusedViewContext, .{ .string = "" });
+        if (self.panel) |panel| {
+            self.panel_visibility = try panel.pane.on_did_change_view_visibility.listenDisposable(self, onViewsVisibilityChanged);
+            self.panel_focus = try panel.pane.on_did_change_view_focus.listenDisposable(self, onViewFocusChanged);
+        }
+    }
+
+    fn onViewFocusChanged(change: api.ViewFocusChange, self: *ViewsService) !void {
+        const key = self.focused_view_context_key orelse return;
+        const current = key.get();
+        const matches = current == .string and std.mem.eql(u8, current.string, change.id);
+        // Late blur from a previous pane must not clear its successor.
+        if (matches == change.focused) return;
+        if (change.focused) key.set(.{ .string = change.id }) else key.reset();
+        try self.on_did_change_focused_view.fire({});
     }
 
     fn onViewsVisibilityChanged(change: api.ViewVisibilityChange, self: *ViewsService) !void {
@@ -233,7 +256,7 @@ pub const ViewsService = struct {
     }
 
     pub fn interface(self: *ViewsService) api.IViewsService {
-        return .{ .context = self, .on_did_change_view_visibility = &self.on_did_change_view_visibility, .get_active_view = getActiveViewWithId, .get_view = getViewWithId, .open_view = openView, .is_view_visible = isViewVisible, .close_view = closeView };
+        return .{ .context = self, .on_did_change_view_visibility = &self.on_did_change_view_visibility, .on_did_change_focused_view = &self.on_did_change_focused_view, .get_active_view = getActiveViewWithId, .get_view = getViewWithId, .open_view = openView, .is_view_visible = isViewVisible, .close_view = closeView };
     }
 
     fn resolveView(self: *ViewsService, id: []const u8) ?ViewRegistration {
