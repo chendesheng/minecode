@@ -1804,6 +1804,7 @@ pub const TerminalWorkbench = struct {
         self.window_views.activity_bar = &self.activity_bar_part;
         errdefer self.window_views.deinit();
         self.view_descriptor_service.views_registry = &self.views_registry;
+        self.view_descriptor_service.context = self.context_keys.asContext();
         try self.view_descriptor_service.attach();
         _ = try self.view_descriptor_service.on_did_change_container.listen(self, onViewContainerChanged);
         self.debug_service = .init(self.allocator, self.io);

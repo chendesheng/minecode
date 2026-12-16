@@ -4,6 +4,8 @@
 // The workbench supplies the workspace storage location for these view states.
 
 const std = @import("std");
+const contextkey = @import("../../../../platform/contextkey/common/contextkey.zig");
+const SignalSubscription = @import("../../../../base/common/event.zig").SignalSubscription;
 const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
@@ -77,6 +79,9 @@ pub const ViewContainerModel = struct {
     container: ViewContainer,
     views: std.ArrayList(ViewDescriptor),
     active_view: ?[]const u8 = null,
+    context: ?contextkey.IContext = null,
+    context_listener: ?SignalSubscription = null,
+    conditions: std.StringHashMapUnmanaged([]const []const u8) = .empty,
     // The terminal model owns the collapsed flag that upstream ViewPane
     // otherwise keeps in its DOM-backed Pane. Notify the mounted container
     // at mutation time, not on a later layout/render pass.
@@ -102,6 +107,10 @@ pub const ViewContainerModel = struct {
     }
 
     pub fn deinit(self: *ViewContainerModel) void {
+        if (self.context_listener) |listener| listener.dispose();
+        var conditions = self.conditions.valueIterator();
+        while (conditions.next()) |keys| self.allocator.free(keys.*);
+        self.conditions.deinit(self.allocator);
         self.on_did_change_active_view_descriptors.deinit();
         self.on_did_add_visible_view_descriptors.deinit();
         self.on_did_remove_visible_view_descriptors.deinit();
@@ -142,7 +151,77 @@ pub const ViewContainerModel = struct {
             self.on_did_add_visible_view_descriptors.fire({}) catch {};
     }
 
-    pub fn addView(self: *ViewContainerModel, view: ViewDescriptor) !void {
+    fn removeCondition(self: *ViewContainerModel, id: []const u8) void {
+        if (self.conditions.fetchRemove(id)) |entry| self.allocator.free(entry.value);
+        if (self.conditions.count() == 0) {
+            if (self.context_listener) |listener| listener.dispose();
+            self.context_listener = null;
+        }
+    }
+
+    fn bindCondition(self: *ViewContainerModel, view: *ViewDescriptor) !void {
+        const condition = view.when orelse return self.removeCondition(view.id);
+        const context = self.context orelse {
+            view.available = false;
+            return;
+        };
+        const keys = try condition.keys(self.allocator);
+        errdefer self.allocator.free(keys);
+        if (self.context_listener == null) {
+            if (context.on_did_change_context) |events| self.context_listener = try events.listenDisposable(self, onDidChangeContext);
+        }
+        const entry = try self.conditions.getOrPut(self.allocator, view.id);
+        if (entry.found_existing) self.allocator.free(entry.value_ptr.*);
+        entry.key_ptr.* = view.id;
+        entry.value_ptr.* = keys;
+        view.available = condition.evaluate(context);
+    }
+
+    fn onDidChangeContext(event: contextkey.ContextKeyChangeEvent, self: *ViewContainerModel) !void {
+        var filters = self.conditions.valueIterator();
+        while (filters.next()) |keys| {
+            if (event.affectsSome(keys.*)) break;
+        } else return;
+
+        // Commit the whole change before listeners run. A listener can call
+        // setVisible, so only announce additions still visible afterwards.
+        const changes = try self.allocator.alloc(ViewDescriptor, self.conditions.count());
+        defer self.allocator.free(changes);
+        var added_count: usize = 0;
+        var removed_start = changes.len;
+        var hide = false;
+        for (self.views.items) |*view| {
+            const condition = view.when orelse continue;
+            const active = condition.evaluate(self.context.?);
+            if (view.available == active) continue;
+            view.available = active;
+            if (!view.in_container) continue;
+            if (active) {
+                changes[added_count] = view.*;
+                added_count += 1;
+            } else {
+                hide = hide or view.visible;
+                removed_start -= 1;
+                changes[removed_start] = view.*;
+            }
+        }
+        if (added_count == 0 and removed_start == changes.len) return;
+        const added = changes[0..added_count];
+        const removed = changes[removed_start..];
+        std.mem.reverse(ViewDescriptor, removed);
+        if (hide) try self.on_did_remove_visible_view_descriptors.fire({});
+        try self.on_did_change_active_view_descriptors.fire(.{ .added = added, .removed = removed });
+        for (added) |view| {
+            if (view.visible and self.isVisible(view.id)) return self.on_did_add_visible_view_descriptors.fire({});
+        }
+    }
+
+    pub fn addView(self: *ViewContainerModel, descriptor: ViewDescriptor) !void {
+        var view = descriptor;
+        if (view.when != null or self.conditions.count() != 0) {
+            try self.views.ensureUnusedCapacity(self.allocator, 1);
+            try self.bindCondition(&view);
+        }
         for (self.views.items) |*existing| {
             if (std.mem.eql(u8, existing.id, view.id)) {
                 const before = existing.*;
@@ -162,6 +241,7 @@ pub const ViewContainerModel = struct {
         for (self.views.items, 0..) |view, index| {
             if (std.mem.eql(u8, view.id, id)) {
                 _ = self.views.orderedRemove(index);
+                if (view.when != null) self.removeCondition(id);
                 if (self.active_view != null and std.mem.eql(u8, self.active_view.?, id)) self.active_view = null;
                 self.descriptorChanged(view, null);
                 return;

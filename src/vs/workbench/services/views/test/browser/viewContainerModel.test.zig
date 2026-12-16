@@ -62,3 +62,49 @@ test "ViewContainerModel: active descriptors change independently of visibility"
     model.removeView("a");
     try std.testing.expectEqualStrings("+sh-+sh-", probe.events.items);
 }
+
+const contexts = @import("../../../../../platform/contextkey/common/contextkey.zig");
+
+test "ViewContainerModel: change visibility while activating a conditional view" {
+    const Probe = struct {
+        model: *ViewContainerModel,
+        show: bool,
+        activations: usize = 0,
+        additions: usize = 0,
+
+        fn active(event: ViewContainerModel.ActiveChange, self: *@This()) !void {
+            if (event.added.len == 0) return;
+            self.activations += 1;
+            self.model.setVisible("view1", self.show);
+        }
+        fn added(_: void, self: *@This()) !void {
+            self.additions += 1;
+        }
+    };
+    for ([_]bool{ true, false }) |show| {
+        var keys = contexts.ContextKeyService.init(std.testing.allocator);
+        defer keys.deinit();
+        const key = try keys.createKey("showview1", .{ .boolean = false });
+        defer key.dispose();
+        var model = ViewContainerModel.init(std.testing.allocator, .{ .id = "test", .title = "Test", .icon = "" });
+        defer model.deinit();
+        model.context = keys.asContext();
+        const condition = contexts.Expr{ .Defined = "showview1" };
+        try model.addView(.{ .id = "view1", .name = "Test View 1", .when = &condition });
+        if (show) model.setVisible("view1", false);
+        try std.testing.expect(!model.hasActiveViewDescriptors());
+        var probe = Probe{ .model = &model, .show = show };
+        _ = try model.on_did_change_active_view_descriptors.listen(&probe, Probe.active);
+        _ = try model.on_did_add_visible_view_descriptors.listen(&probe, Probe.added);
+        key.set(.{ .boolean = true });
+        try std.testing.expectEqual(1, probe.activations);
+        try std.testing.expectEqual(@as(usize, @intFromBool(show)), probe.additions);
+        try std.testing.expectEqual(show, model.isVisible("view1"));
+        key.reset();
+        try std.testing.expect(!model.hasActiveViewDescriptors());
+        model.removeView("view1");
+        try std.testing.expect(model.context_listener == null);
+        key.set(.{ .boolean = true });
+        try std.testing.expectEqual(1, probe.activations);
+    }
+}

@@ -74,12 +74,13 @@ pub const ContainerRegistration = struct {
 
 /// Terminal subset of IViewDescriptor. The actual view factory is supplied
 /// by its contribution; cell weights and native aliases preserve existing
-/// terminal settings/state. Availability adapts the upstream `when` condition.
+/// terminal settings/state. Native providers can also set availability directly.
 pub const ViewDescriptor = struct {
     id: []const u8,
     name: []const u8,
     visible: bool = true,
     available: bool = true,
+    when: ?*const @import("../../platform/contextkey/common/contextkey.zig").Expr = null,
     in_container: bool = true,
     can_toggle_visibility: bool = true,
     can_move: bool = true,

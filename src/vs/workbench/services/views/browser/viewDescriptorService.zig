@@ -36,6 +36,7 @@ pub const ViewDescriptorService = struct {
     allocator: Allocator,
     registry: *ViewContainersRegistry,
     views_registry: ?*views.ViewsRegistry = null,
+    context: ?@import("../../../../platform/contextkey/common/contextkey.zig").IContext = null,
     views_registered: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     views_deregistered: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     models: std.StringHashMapUnmanaged(*ViewContainerModel) = .empty,
@@ -138,6 +139,7 @@ pub const ViewDescriptorService = struct {
     }
 
     pub fn registerViewContainerModel(self: *ViewDescriptorService, model: *ViewContainerModel) !void {
+        model.context = self.context;
         try self.populateModel(model);
         try self.models.putNoClobber(self.allocator, model.container.id, model);
     }
