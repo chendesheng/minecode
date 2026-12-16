@@ -4588,11 +4588,16 @@ construction; a future async backend can publish the latest computation on the
 owner loop through the same graph. Old range/state generations are reclaimed
 after the replacing transaction's reactions detach. `mergeEditorSession.zig`
 adapts the browser input model to the terminal by driving the already-open
-result editor. The three-pane merge view, pane alignment, gutter, conflict-action
-widgets, merge commands palette registration and serializer are not ported; the
-result document stays editable and `Ctrl+S` (a TUI-added binding) writes the
-result operand. The three source files are read-only. See
-`docs/usage.md#command-line` for the key map.
+result editor. `view/mergeEditor.zig` binds the session to the result pane,
+updates `isMergeEditor` when the active pane changes and releases the model
+on pane disposal. The four navigation and toggle actions resolve the current
+pane through `IEditorService`. Navigation also contributes the previous and
+next actions to the editor title in upstream order. The single result editor
+uses the ordinary file Save command. The three input operands remain read-only.
+The multi-pane merge view, pane alignment, gutter, conflict-action widgets,
+other merge commands and serializer remain open. See the
+[terminal key map](usage.md#command-line).
+
 #### Git and SCM consumers
 
 The Git repository and Source Control features use the same observable

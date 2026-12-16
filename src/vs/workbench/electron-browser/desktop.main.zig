@@ -358,6 +358,7 @@ const ImagePreviewEditorInput = @import("../contrib/mediaPreview/browser/imagePr
 const ImagePreviewEditorInputSerializer = @import("../contrib/mediaPreview/browser/imagePreviewEditorInput.zig").ImagePreviewEditorInputSerializer;
 const factory_registry = @import("../common/editor/editorFactory.zig");
 const native_window = @import("./window.zig");
+const MergeEditor = @import("../contrib/mergeEditor/browser/view/mergeEditor.zig").MergeEditor;
 const MergeEditorSession = @import("../contrib/mergeEditor/browser/mergeEditorSession.zig").MergeEditorSession;
 
 const process_log = @import("../../platform/log/common/processLog.zig");
@@ -645,7 +646,7 @@ fn openInitialEditors(
     restored: bool,
     source: *?pager.Input,
     page: *?pager.Page,
-    merge_session: *?*MergeEditorSession,
+    merge_editor: *MergeEditor,
 ) !void {
     const diff_request: ?struct { original: []const u8, modified: []const u8 } =
         if (files.len == 2 and folders.len == 0) .{ .original = files[0], .modified = files[1] } else null;
@@ -655,7 +656,8 @@ fn openInitialEditors(
         if (args.merge and merge_request != null) {
             try workbench.openPath(merge_request.?.result);
             if (workbench.findOpenInput(merge_request.?.result)) |file_input| {
-                merge_session.* = try MergeEditorSession.create(
+                const tab = workbench.activeTab() orelse return error.InvalidMergeResult;
+                const merge = try MergeEditorSession.create(
                     allocator,
                     io,
                     merge_request.?.base,
@@ -665,8 +667,16 @@ fn openInitialEditors(
                     file_input.document,
                     workbench.configuration,
                 );
-                var status_buffer: [128]u8 = undefined;
-                workbench.setStatusHint("{s}", .{merge_session.*.?.stateText(&status_buffer)});
+                errdefer merge.deinit();
+                try merge_editor.mount(tab, merge, workbench.editor_api, (try workbench.ensureContextKeys()).interface(), .{
+                    .context = workbench,
+                    .show = struct {
+                        fn show(context: *anyopaque, text: []const u8) void {
+                            const host: *Workbench = @ptrCast(@alignCast(context));
+                            host.setStatusHint("{s}", .{text});
+                        }
+                    }.show,
+                });
             }
         } else if (args.diff and diff_request != null) {
             try workbench.openFileDiff(diff_request.?.original, diff_request.?.modified);
@@ -884,11 +894,11 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     infoLog(log_service, "startup: themes={d}ms", .{
         std.Io.Timestamp.now(io, .awake).toMilliseconds() - startup_start_ms,
     });
-    var merge_session: ?*MergeEditorSession = null;
-    defer if (merge_session) |value| value.deinit();
+    var merge_editor = MergeEditor{};
+    defer merge_editor.deinit();
     var page: ?pager.Page = null;
     defer if (page) |*value| value.deinit();
-    try openInitialEditors(allocator, io, args, workbench, files.items, folders.items, merge_request, restored, &source, &page, &merge_session);
+    try openInitialEditors(allocator, io, args, workbench, files.items, folders.items, merge_request, restored, &source, &page, &merge_editor);
 
     if (session_boot.backup_service) |*backups| {
         try recoverWorkingCopies(workbench.allocator, backups, &workbench.working_copy_service, workbench.editor_api, &session_boot.registry.?);
@@ -1092,7 +1102,6 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     const shutdown_exit = &native.shutdown;
     var delivery = InputDelivery{
         .workbench = workbench,
-        .merge_session = merge_session,
         .extension_host = &extension_host,
         .vim_runtime = vim_runtime,
         .helix_runtime = helix_runtime,
@@ -1117,7 +1126,6 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
 
 const InputDelivery = struct {
     workbench: *Workbench,
-    merge_session: ?*MergeEditorSession,
     extension_host: *?*extensions.Extensions,
     vim_runtime: *VimRuntime,
     helix_runtime: *HelixRuntime,
@@ -1195,17 +1203,6 @@ const InputDelivery = struct {
                 if (event.key == .escape and workbench.window_events.cancelDrag()) {
                     self.needs_render.* = true;
                     return;
-                }
-                // Merge editor commands are active while the merge result
-                // tab is the launch session. They precede normal key
-                // dispatch so F7/F8/Alt+1/Alt+2 cannot be consumed as text.
-                if (self.merge_session) |merge| {
-                    if (merge.handleKey(event.*)) {
-                        var status_buffer: [128]u8 = undefined;
-                        workbench.setStatusHint("{s}", .{merge.stateText(&status_buffer)});
-                        self.needs_render.* = true;
-                        return;
-                    }
                 }
                 if (workbench.context_menu_service.current != null) return workbench.ui_window.document().dispatchEvent(event);
                 if (try terminal_workbench.handleBreadcrumbPopupKey(workbench, event)) return;

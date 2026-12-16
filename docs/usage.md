@@ -180,7 +180,10 @@ back to opening the operands normally, matching the desktop CLI.
 `-m`/`--merge` takes two modified inputs, the common base and the result file,
 then opens the result in the workbench with the ported merge model attached.
 The result is reset from base + auto-merge only when it contains conflict
-markers. The TUI merge commands are:
+markers. While the result tab is active, the Command Palette offers the
+**Merge Editor** commands for navigating unhandled conflicts and toggling
+the left and right changes. Switching to another tab disables them. Closing
+the result tab ends the merge session.
 
 | Key | Action |
 | --- | --- |
@@ -192,8 +195,8 @@ markers. The TUI merge commands are:
 The three source operands are read-only inputs and are never written. The
 multi-pane merge view, gutter, conflict-action widgets and merge serializer
 from the browser workbench are not ported; the result editor, conflict state
-and save path are functional. Merge keybindings are TUI-specific (upstream
-exposes the commands through menus without default keys).
+and save path are functional. The navigation and toggle shortcuts are
+terminal defaults. `Ctrl+S` uses the normal file Save binding.
 
 Headless extension management writes command output to stdout and failures to
 stderr, returning exit status 1 when a command fails. It uses the default

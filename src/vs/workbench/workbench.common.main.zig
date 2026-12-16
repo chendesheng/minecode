@@ -225,6 +225,7 @@ pub const ActionContributions = struct {
 pub fn registerActions(commands: *CommandRegistry, instantiation: *InstantiationService, contributions: ActionContributions) !void {
     const panel_actions = @import("browser/parts/panel/panelActions.zig");
     try commands.registerAction(instantiation, quick_access_mod.quick_open_action);
+    for (@import("contrib/mergeEditor/browser/commands/commands.zig").editor_actions) |action| try commands.registerAction(instantiation, action);
     for (@import("contrib/testing/browser/testing.contribution.zig").view_actions) |action| try commands.registerAction(instantiation, action);
     try commands.registerAction(instantiation, @import("contrib/quickaccess/browser/commandsQuickAccess.zig").ShowAllCommandsAction.descriptor);
     for (contributions.editor_status.actionDescriptors()) |action| try commands.registerAction(instantiation, action);

@@ -47,6 +47,10 @@ Use `minecode --zen` to start in Zen Mode. For programs that launch
 [`$EDITOR`](docs/usage.md#use-minecode-as-editor), `minecode --editor --zen -- file`
 waits for the requested files to close and reports discarded edits to the caller.
 
+With [`minecode --merge`](docs/usage.md#command-line), use the **Merge Editor**
+commands in the Command Palette to navigate conflicts and toggle either
+input while the result tab is active.
+
 Use `Ctrl-Space` for completions. The selected suggestion can show its
 signature inline. Press `Ctrl-Space` again or click the chevron on the
 focused row to open documentation.

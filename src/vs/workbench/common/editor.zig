@@ -105,7 +105,17 @@ pub const IMultiDiffEditorFileListHost = struct {
     }
 };
 
+/// The terminal merge pane exposes the result editor as its control,
+/// plus the actions the upstream MergeEditorViewModel supports here.
+pub const IMergeEditor = struct {
+    pub const Action = enum { next, previous, toggle_input1, toggle_input2 };
+
+    context: *anyopaque,
+    run: *const fn (*anyopaque, Action) anyerror!void,
+};
+
 pub const IVisibleEditorPane = struct {
+    merge_editor: ?IMergeEditor = null,
     on_will_dispose: ?*@import("../../base/common/event.zig").Emitter(void) = null,
     on_did_change_control: ?*@import("../../base/common/event.zig").Emitter(void) = null,
     context: *anyopaque,

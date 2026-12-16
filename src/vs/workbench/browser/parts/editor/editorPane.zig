@@ -262,6 +262,7 @@ pub const Tab = struct {
     sticky_definition_host: ?StickyDefinitionHost = null,
     diff: ?*DiffView = null,
     multi_diff: ?MultiDiffControl = null,
+    merge_editor: ?editor_common.IMergeEditor = null,
     multi_diff_listener: ?usize = null,
     multi_diff_resources_listener: ?usize = null,
     multi_diff_documents_listener: ?usize = null,
@@ -985,6 +986,7 @@ pub const Tab = struct {
             .input = self.input,
             .options = self.options,
             .id = self.pane_id orelse self.input.editor_id orelse self.input.type_id,
+            .merge_editor = self.merge_editor,
             .multi_diff_file_list_host = if (self.multi_diff) |multi| multi.file_list else null,
             .get_control_fn = struct {
                 fn get(context: *anyopaque) ?*anyopaque {
