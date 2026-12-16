@@ -2960,18 +2960,18 @@ test "Workbench: Problems panel, status count and range highlight" {
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "PROBLEMS") != null);
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "diag.txt") != null);
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "boom") != null);
-    try std.testing.expect(workbench.range_highlights.?.highlighted);
+    try std.testing.expect(workbench.markers_controller.range_highlights.?.highlighted);
 
     const down = ui.KeyEvent{ .key = .down };
     try std.testing.expect(try terminal_workbench.handlePanelKey(workbench, &down));
     try std.testing.expectEqual(Focus.problems, workbench.focus);
     try std.testing.expectEqual(@as(usize, 3), workbench.activeTab().?.editor.modelCursorPosition().lineNumber);
-    try std.testing.expect(workbench.range_highlights.?.highlighted);
+    try std.testing.expect(workbench.markers_controller.range_highlights.?.highlighted);
     try std.testing.expect(try terminal_workbench.handlePanelKey(workbench, &.{ .key = .up }));
     const enter = ui.KeyEvent{ .key = .enter };
     try std.testing.expect(try terminal_workbench.handlePanelKey(workbench, &enter));
     try std.testing.expectEqual(@as(usize, 2), workbench.activeTab().?.editor.modelCursorPosition().lineNumber);
-    try std.testing.expect(!workbench.range_highlights.?.highlighted);
+    try std.testing.expect(!workbench.markers_controller.range_highlights.?.highlighted);
 }
 
 test "Workbench: Problems view mode setting, context and title actions persist" {

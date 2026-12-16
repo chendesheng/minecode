@@ -401,11 +401,9 @@ pub const TerminalWorkbench = struct {
     /// status-bar entry keeps the slice.
     status_hint_buf: [256]u8 = undefined,
     /// Branch-aware placeholder for the Source Control commit input.
-    markers_status: ?*MarkersStatusBar = null,
     markers_controller: markers_window_controller.Controller,
     bulk_edit_preview: ?BulkEditPane = null,
     marker_listener: ?Emitter(MarkerChangeEvent).ListenerId = null,
-    range_highlights: ?*RangeHighlightDecorations = null,
     workspace: *WorkspaceContextService,
     label_service: @import("../services/label/common/labelService.zig").LabelService,
     label_api: @import("../../platform/label/common/label.zig").ILabelService,
@@ -646,7 +644,6 @@ pub const TerminalWorkbench = struct {
         self.editor_status = null;
         self.status_hint_accessor = null;
         self.tunnel_view = null;
-        self.markers_status = null;
         self.bulk_edit_preview = null;
         self.marker_listener = null;
         self.sidebar_view_state = .{ .allocator = allocator, .io = io };
@@ -966,7 +963,7 @@ pub const TerminalWorkbench = struct {
                 }.run,
             },
         };
-        self.range_highlights = try RangeHighlightDecorations.create(allocator, @import("../browser/codeeditor.zig").Host.forEditorPart(self.part));
+        self.markers_controller.range_highlights = try RangeHighlightDecorations.create(allocator, @import("../browser/codeeditor.zig").Host.forEditorPart(self.part));
         self.part.attachWindow(&self.window_events);
         try self.part.base.register(self.layout.interface());
         self.editor_resolver = editor_resolver_impl.EditorResolverService.init(allocator, self.configuration_api, .{
@@ -1466,7 +1463,7 @@ pub const TerminalWorkbench = struct {
             .outline = .{ .service = &self.outline_service, .features = &self.language_features, .configuration = &self.configuration, .markers = &self.marker_decorations, .window = &self.window_events },
             .watcher = .{ .allocator = allocator, .report = .{ .context = self, .callback = reportWatcherMessage } },
             .language_status = .{ .allocator = allocator, .statusbar = &self.statusbar, .editors = &self.editors, .theme = &self.theme_controller.theme_palette },
-            .markers = .{ .allocator = allocator, .statusbar = &self.statusbar, .markers = &self.marker_service, .theme = &self.theme_controller.theme_palette, .instance = &self.markers_status },
+            .markers = .{ .allocator = allocator, .statusbar = &self.statusbar, .markers = &self.marker_service, .theme = &self.theme_controller.theme_palette, .instance = &self.markers_controller.markers_status },
             .media_status = .{ .allocator = allocator, .statusbar = &self.statusbar },
             .tasks = .{ .allocator = allocator, .service = self.task_host.?.service.?, .statusbar = &self.statusbar, .progress = &self.progress_service },
             .scm_activity = .{ .scm_owner = &self.scm, .activity_service = &self.activity_service, .statusbar_service = &self.statusbar, .configuration = &self.configuration },
@@ -1860,8 +1857,6 @@ pub const TerminalWorkbench = struct {
         errdefer self.dialog_handler.destroy();
         self.bulk_edit_preview = null;
         self.marker_listener = null;
-        self.markers_status = null;
-        self.range_highlights = null;
         try @import("../workbench.common.main.zig").registerEditorStylesheets(parent.ownerDocument());
         self.core = desktop_main.initPortableWorkbench(self.allocator, parent, options, has_previous_state);
         self.layout = &self.core.layout;
@@ -2120,10 +2115,6 @@ pub const TerminalWorkbench = struct {
         self.dialog_handler.destroy();
         self.dialog_service.deinit();
         self.markers_controller.deinit();
-        if (self.range_highlights) |highlights| {
-            highlights.destroy();
-            self.range_highlights = null;
-        }
         if (self.explorer_container) |container| {
             self.sidebar_part.disposeViewPaneContainer(&self.view_descriptor_service, container);
             self.explorer_container = null;
@@ -3159,7 +3150,7 @@ pub const TerminalWorkbench = struct {
                 if (self.search_window.view) |view| view.focus();
             }
         }
-        if (self.range_highlights) |highlights| highlights.removeHighlightRange();
+        self.markers_controller.clearHighlight();
     }
 
     pub fn toggleSidebar(self: *TerminalWorkbench) !void {
@@ -3169,7 +3160,7 @@ pub const TerminalWorkbench = struct {
         self.setFocus(if (visible) .sidebar else .editor);
         self.statusbar.main_part.clearFocus();
         if (!visible) {
-            if (self.range_highlights) |highlights| highlights.removeHighlightRange();
+            self.markers_controller.clearHighlight();
         }
         self.layoutAll();
     }
@@ -3216,7 +3207,7 @@ pub const TerminalWorkbench = struct {
             container.focused_header = null;
         }
         if (self.scm.changes) |view| view.blurInput();
-        if (self.range_highlights) |highlights| highlights.removeHighlightRange();
+        self.markers_controller.clearHighlight();
         if (self.breadcrumbs.activeControl()) |control| control.setFocused(false);
         self.statusbar.main_part.clearFocus();
         if (self.search_window.view) |view| view.blur();
@@ -3226,7 +3217,7 @@ pub const TerminalWorkbench = struct {
         if (!self.geometry().statusBarVisible()) return;
         self.setFocus(.statusbar);
         self.updateProblemsHighlight();
-        if (self.range_highlights) |highlights| highlights.removeHighlightRange();
+        self.markers_controller.clearHighlight();
         if (self.breadcrumbs.activeControl()) |control| control.setFocused(false);
         if (self.statusbar.main_part.focusedHandle() == null) {
             self.statusbar_api.focus(true);
@@ -3392,9 +3383,7 @@ pub const TerminalWorkbench = struct {
     /// The highlight is only shown while Problems owns focus, matching the
     /// upstream `updateRangeHighlights` rule.
     pub fn updateProblemsHighlight(self: *TerminalWorkbench) void {
-        const highlights = self.range_highlights orelse return;
-        const view = if (self.markers_controller.view) |*value| value else return highlights.removeHighlightRange();
-        view.updateRangeHighlights(self.problemsFocused(), if (self.activeTab()) |tab| tab.editor else null, highlights, self.io);
+        self.markers_controller.updateHighlight(self.problemsFocused(), if (self.activeTab()) |tab| tab.editor else null, self.io);
     }
 
     pub fn terminalFocused(self: *const TerminalWorkbench) bool {
@@ -3879,7 +3868,7 @@ pub const TerminalWorkbench = struct {
         self.textual_highlight_feature = textual_highlights;
         self.default_color_feature = default_colors;
         self.marker_listener = listener;
-        if (self.markers_status) |status| status.attach(marker_service);
+        if (self.markers_controller.markers_status) |status| status.attach(marker_service);
         if (self.markers_controller.view) |*view| view.setService(marker_service);
         if (self.outline_view) |view| try view.attachMarkerService(marker_service);
 
@@ -5314,7 +5303,7 @@ pub const TerminalWorkbench = struct {
         if (self.theme_controller.theme_palette) |palette| {
             const icon_presenter = palette.icons;
             if (self.core.notification_controller) |controller| controller.setIconPresenter(icon_presenter);
-            if (self.markers_status) |status| status.setIconPresenter(icon_presenter);
+            if (self.markers_controller.markers_status) |status| status.setIconPresenter(icon_presenter);
             if (self.contributions.getIfCreated(LanguageStatusContribution)) |contribution| contribution.setIconPresenter(icon_presenter);
         }
     }
@@ -5348,7 +5337,7 @@ pub const TerminalWorkbench = struct {
         if (self.core.notification_controller) |controller| controller.setIconPresenter(if (palette) |colors| colors.icons else null);
         const icon_presenter = if (palette) |colors| colors.icons else null;
         if (self.markers_controller.view) |*view| view.setIconPresenter(icon_presenter);
-        if (self.markers_status) |status| status.setIconPresenter(icon_presenter);
+        if (self.markers_controller.markers_status) |status| status.setIconPresenter(icon_presenter);
         if (self.contributions.getIfCreated(LanguageStatusContribution)) |contribution| contribution.setIconPresenter(icon_presenter);
         self.testing_contribution.view.setIconPresenter(icon_presenter);
         self.quick_access.setThemeColors(palette);

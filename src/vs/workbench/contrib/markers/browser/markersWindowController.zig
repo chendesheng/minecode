@@ -15,12 +15,17 @@ const ListService = @import("../../../../platform/list/browser/listService.zig")
 const configuration = @import("../../../../platform/configuration/common/configuration.zig");
 const storage_mod = @import("../../../../platform/storage/common/storage.zig");
 const common = @import("../common/markers.zig");
+const MarkersStatusBar = @import("markersStatusBar.zig").MarkersStatusBar;
+const RangeHighlightDecorations = @import("../../../browser/codeeditor.zig").RangeHighlightDecorations;
+const Editor = @import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 
 pub const Controller = struct {
     allocator: Allocator,
     view: ?MarkersView = null,
     state: markers_view_state.State,
     quickfix: markers_quickfix.Controller,
+    markers_status: ?*MarkersStatusBar = null,
+    range_highlights: ?*RangeHighlightDecorations = null,
 
     pub fn init(allocator: Allocator) Controller {
         return .{
@@ -37,6 +42,22 @@ pub const Controller = struct {
             view.deinit();
             self.view = null;
         }
+        if (self.range_highlights) |highlights| {
+            highlights.destroy();
+            self.range_highlights = null;
+        }
+    }
+
+    pub fn clearHighlight(self: *Controller) void {
+        if (self.range_highlights) |highlights| highlights.removeHighlightRange();
+    }
+
+    /// Keeps the editor range highlight in sync with the Problems selection.
+    /// The highlight is shown only while Problems owns focus.
+    pub fn updateHighlight(self: *Controller, focused: bool, editor: ?*Editor, io: std.Io) void {
+        const highlights = self.range_highlights orelse return;
+        const view = if (self.view) |*value| value else return self.clearHighlight();
+        view.updateRangeHighlights(focused, editor, highlights, io);
     }
 
     pub fn ensureView(
