@@ -11,6 +11,17 @@ desktop adapters, importers, tests and ownership gaps.
 
 ## Startup and input ownership on 2026-12-17
 
+The clipboard and drop contributions follow `editor.all.ts` and
+`clipboard.ts` for registration. `EditorFeatures` resolves services from the
+window's instantiation service and subscribes to code and diff editor
+creation. As in `copyPasteController.ts`, the control needs a model and
+text focus. The port uses the editor's projected focus for either side
+of a diff. The clipboard service retains line and multicursor metadata
+within the window. `postEditWidget.ts` supplies the tracked range and
+action list lifetime. The terminal has a one-cell button and a synthetic
+drop source. Widget visibility context keys, their conditional bindings
+and full Paste As selection semantics remain open.
+
 Following `desktop.main.ts` and `workbench.ts`, user settings and native
 listeners are available before Ready. Workbench instantiates the context
 handler after the contribution and editor factory registries start.

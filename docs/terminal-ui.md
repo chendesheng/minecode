@@ -3410,6 +3410,16 @@ terminal marker/control sequences. Full ANSI styling, marked-range selection,
 rich diff/Markdown and stack-frame navigation remain unported.
 
 
+## Paste and drop options
+
+A retained content widget anchors the insert button below the edit range.
+The terminal uses one themed cell for the glyph. Pixel corner radii and
+shadows have no cell equivalent. The action list places a checkmark on
+the applied edit independently of keyboard focus. Removing a content
+widget releases its layout subtree before unlinking the DOM node so that
+painting and hit testing lose the button together. The browser shortcut
+tooltip remains unported.
+
 ## Merge editor terminal adaptation
 
 The merge editor currently uses the normal terminal editor for its result pane.

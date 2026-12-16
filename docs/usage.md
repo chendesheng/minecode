@@ -324,6 +324,10 @@ closing (including Close All Editor Groups), maximization and locking. Column se
 selections with Shift and the configured cursor-navigation keys. Clipboard
 commands remember linewise and multicursor copy metadata within the window;
 external clipboard contents can be pasted using the terminal's paste action.
+When a paste offers multiple edits, click the insert button below the
+pasted text to choose a different edit. A checkmark shows the applied
+choice. Moving the cursor outside the pasted range dismisses the button.
+
 Copy briefly highlights the copied text in inputs, selectable text, and editor
 views. Vim and Helix yanks use the same 150 ms highlight. In a focused editor,
 **Ctrl+C** or **Ctrl+Insert** copies and **Ctrl+V** pastes; the integrated

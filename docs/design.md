@@ -3303,8 +3303,12 @@ duplicate it.
   a side editor group.
 - Paste/drop media and file items use the portable copyFiles path to generate
   destinations and return `WorkspaceFileEdit` creation edits with contents;
-  the shared bulk-edit service performs the writes. The post-edit picker uses
-  the terminal quick-pick service.
+  the shared bulk-edit service performs the writes. After an edit, the
+  editor anchors an insert button at the end of the tracked range. It opens
+  the shared action widget with a checkmark on the applied edit. Moving the
+  cursor outside the range, changing models or closing the editor releases
+  the session. Explicit Paste As still uses Quick Input. The scoped paste
+  and drop widget context keys and shortcuts remain open.
 - Remaining terminal boundaries: there is no OS file-drag source, the system
   clipboard is text-only (no HTML/rich formats), external file renames reach
   the watcher as create/delete events rather than rename events (as in

@@ -120,6 +120,8 @@ Right-click or press **Shift+F10** for the editor context menu. See
 [editor navigation](docs/usage.md#editor-mouse-navigation) and
 [editor settings](docs/usage.md#settings-themes-and-keybindings) for definition
 links, selection highlighting, formatting and indentation on paste.
+When several paste edits are available, the insert button below the text
+opens the list of alternatives.
 
 The [editor](docs/usage.md#editor-and-appearance-commands) supports color
 swatches and a standalone color picker, provider-backed linked editing,
