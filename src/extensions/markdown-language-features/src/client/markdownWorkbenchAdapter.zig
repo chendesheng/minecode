@@ -47,6 +47,7 @@ pub const MarkdownWorkbenchAdapter = struct {
     features: *markdown_features_mod.MarkdownLanguageFeatures,
     commands: *platform_commands.CommandRegistry,
     editors: @import("../../../../vs/editor/browser/services/codeEditorService.zig").ICodeEditorService,
+    file_listener: ?Subscription = null,
     workspace_listener: ?Subscription = null,
     configuration_listener: ?Subscription = null,
 
@@ -55,6 +56,7 @@ pub const MarkdownWorkbenchAdapter = struct {
     /// address while `self.features` is active.
     pub fn attach(self: *MarkdownWorkbenchAdapter) !void {
         errdefer self.detach();
+        self.file_listener = try self.file_service_api.on_did_files_change.listenDisposable(self, onDidFilesChange);
         self.workspace_listener = try self.workspace.on_did_change_workspace_folders.listenSignal(self, onWorkspaceFoldersChanged);
         if (self.configuration_api.on_did_change_configuration) |event|
             self.configuration_listener = try event.listenDisposable(self, onConfigurationChanged);
@@ -94,6 +96,26 @@ pub const MarkdownWorkbenchAdapter = struct {
         if (self.workspace_listener) |listener| listener.dispose();
         self.configuration_listener = null;
         self.workspace_listener = null;
+        if (self.file_listener) |listener| listener.dispose();
+        self.file_listener = null;
+    }
+
+    // The embedded server also needs linked resources and directory
+    // notifications. Match its open documents by canonical URI identity.
+    fn onDidFilesChange(event: files.FileChangesEvent, self: *MarkdownWorkbenchAdapter) !void {
+        if (self.features.client == null) return;
+        var scratch = std.heap.ArenaAllocator.init(self.allocator);
+        defer scratch.deinit();
+        for (event.changes) |change| {
+            const uri = std.Uri.parse(change.resource) catch continue;
+            if (!std.ascii.eqlIgnoreCase(uri.scheme, "file")) continue;
+            const key = try @import("../../../../vs/base/common/stdUri.zig").resourceKey(scratch.allocator(), uri);
+            self.features.notifyFileChange(key, switch (change.type) {
+                .UPDATED => .changed,
+                .ADDED => .created,
+                .DELETED => .deleted,
+            });
+        }
     }
 
     fn onWorkspaceFoldersChanged(self: *MarkdownWorkbenchAdapter) !void {

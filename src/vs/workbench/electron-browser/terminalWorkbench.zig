@@ -401,7 +401,6 @@ pub const TerminalWorkbench = struct {
     environment_api: @import("../services/environment/common/environmentService.zig").IWorkbenchEnvironmentService,
     settings_watcher: ?*SettingsWatcher = null,
     /// Window file service shared by workspace and configuration watchers.
-    files_change_listener: usize,
     /// Port of the `workspaceWatcher.ts` contribution. Instantiated by the
     /// upstream `AfterRestored` phase, after the first frame.
     contributions: contributions_mod.WorkbenchContributions,
@@ -1453,7 +1452,7 @@ pub const TerminalWorkbench = struct {
         });
         try self.editors.watchVisibleEditors(self.file_service_api, self.workspace);
         errdefer self.editors.disposeVisibleEditorWatches();
-        self.files_change_listener = try self.file_service_api.on_did_files_change.listen(self, onWorkspaceFileChanges);
+        try self.json_runtime.?.watchSchemas(self.file_service_api);
         return self;
     }
 
@@ -2437,7 +2436,7 @@ pub const TerminalWorkbench = struct {
         // Direct teardown (including a failed startup) has no did-shutdown event.
         self.contributions.dispose();
         self.editors.disposeVisibleEditorWatches();
-        self.file_service_api.on_did_files_change.unlisten(self.files_change_listener);
+        self.json_runtime.?.stopWatchingSchemas();
         self.definitions_peek.dismiss();
         self.list_search_controller.deinit();
         self.cancelJsonActivation();
@@ -2924,49 +2923,6 @@ pub const TerminalWorkbench = struct {
         }
     }
 
-    fn handleFileChanges(self: *TerminalWorkbench, changes: []const @import("../../platform/files/common/files.zig").FileChange) void {
-        if (self.json_client) |client| {
-            var arena = std.heap.ArenaAllocator.init(self.allocator);
-            defer arena.deinit();
-            var uris: std.ArrayListUnmanaged([]const u8) = .empty;
-            for (changes) |change| {
-                if (std.ascii.endsWithIgnoreCase(change.resource, ".json") or
-                    std.ascii.endsWithIgnoreCase(change.resource, ".jsonc"))
-                {
-                    const uri = std_uri.encodedResource(arena.allocator(), .{
-                        .scheme = "file",
-                        .path = .{ .raw = change.resource },
-                    }) catch continue;
-                    uris.append(arena.allocator(), uri) catch continue;
-                }
-            }
-            if (uris.items.len > 0) {
-                client.notifySchemaContentChanged(uris.items) catch {};
-                if (self.json_features) |features| features.refreshDiagnostics();
-            }
-        }
-        if (self.markdown) |*extension| {
-            const features = extension.adapter.features;
-            var arena = std.heap.ArenaAllocator.init(self.allocator);
-            defer arena.deinit();
-            for (changes) |change| {
-                const kind: @import("../services/language/common/markdownLanguageClient.zig").FileChangeKind = switch (change.type) {
-                    .UPDATED => .changed,
-                    .ADDED => .created,
-                    .DELETED => .deleted,
-                };
-                // Use the same canonical identity as editor model resources
-                // (`std_uri.resourceKey`), not the percent-encoded form, so
-                // cache invalidation matches open-document entries.
-                const uri = std_uri.resourceKey(arena.allocator(), .{
-                    .scheme = "file",
-                    .path = .{ .raw = change.resource },
-                }) catch continue;
-                features.notifyFileChange(uri, kind);
-            }
-        }
-    }
-
     pub fn workingCopyService(self: *TerminalWorkbench) *WorkingCopyService {
         return &self.working_copy_service;
     }
@@ -2995,13 +2951,6 @@ pub const TerminalWorkbench = struct {
             const document = tab.workingCopyAt(index) orelse continue;
             self.releaseWorkingDocument(document);
         }
-    }
-
-    fn onWorkspaceFileChanges(event: @import("../../platform/files/common/files.zig").FileChangesEvent, self: *TerminalWorkbench) !void {
-        var scratch = std.heap.ArenaAllocator.init(self.allocator);
-        defer scratch.deinit();
-        const changes = try event.nativeFileChanges(scratch.allocator());
-        if (changes.len > 0) self.handleFileChanges(changes);
     }
 
     fn reportWatcherMessage(_: *anyopaque, message: []const u8) void {

@@ -9,6 +9,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
+const files = @import("../../platform/files/common/files.zig");
 const dispatch = @import("../../base/common/windowDispatch.zig");
 const std_uri = @import("../../base/common/stdUri.zig");
 const configuration = @import("../../platform/configuration/common/configuration.zig");
@@ -33,6 +34,37 @@ pub const JsonLanguageRuntime = struct {
     request_frame_context: *anyopaque,
     request_frame: *const fn (context: *anyopaque) void,
     activation: ?*Activation = null,
+    file_listener: ?@import("../../base/common/event.zig").SignalSubscription = null,
+
+    pub fn watchSchemas(self: *JsonLanguageRuntime, service: files.IFileService) !void {
+        self.file_listener = try service.on_did_files_change.listenDisposable(self, onDidFilesChange);
+    }
+
+    pub fn stopWatchingSchemas(self: *JsonLanguageRuntime) void {
+        if (self.file_listener) |listener| listener.dispose();
+        self.file_listener = null;
+    }
+
+    // As in jsonClient.ts, deliver encoded schema URIs to the client.
+    // The embedded service invalidates JSON and JSONC files in a batch
+    // instead of creating individual watchers for referenced schemas.
+    fn onDidFilesChange(event: files.FileChangesEvent, self: *JsonLanguageRuntime) !void {
+        const client = self.client_slot.* orelse return;
+        var uris: std.ArrayList([]const u8) = .empty;
+        defer uris.deinit(self.allocator);
+        for (event.changes) |change| {
+            const uri = std.Uri.parse(change.resource) catch continue;
+            if (!std.ascii.eqlIgnoreCase(uri.scheme, "file")) continue;
+            if (std.ascii.endsWithIgnoreCase(change.resource, ".json") or
+                std.ascii.endsWithIgnoreCase(change.resource, ".jsonc"))
+            {
+                try uris.append(self.allocator, change.resource);
+            }
+        }
+        if (uris.items.len == 0) return;
+        client.notifySchemaContentChanged(uris.items) catch {};
+        if (self.features_slot.*) |features| features.refreshDiagnostics();
+    }
 
     pub fn isJsonLanguage(language_id: []const u8) bool {
         return std.mem.eql(u8, language_id, "json") or
