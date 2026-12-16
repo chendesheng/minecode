@@ -28,7 +28,11 @@ instance across moves and detaches the old editor listener on disposal.
 For Markdown, the preview delegate handles the equivalents of webview
 `openLink` and `didClick` messages. The desktop still decides when to
 offer a key to the terminal, editor or other parts. The adapter still
-selects editor tab, breadcrumb and overlay targets.
+checks overlay visibility. Mounted tabs and breadcrumbs own activation
+and hover. A modal consumes backdrop and header gestures through its DOM
+listeners. It releases pointer capture on release, blur or disposal.
+The port re-exports command IDs from `editorCommands.zig` to keep the modal
+independent of the concrete group actions that import EditorPart.
 
 As in `AbstractPaneCompositePart.create`, the composite subtree owns
 focus. The terminal uses a press listener to transfer part focus before
@@ -62,6 +66,14 @@ Git owns activation and the lifetime of its model, commands, provider and
 SCM selection listener. The native registration order and disabled state are
 described in [design](design.md). Plain stdin and Git patch reconstruction
 remain independent of extension activation.
+
+SCMContribution resolves view services and mounts both lists before a
+repository is available. Each visible repository owns group subscriptions.
+The inline slot reads the scoped menu as in `menus.ts` and forwards the
+group to the registered action. The native Git provider uses the same
+accept-command and observable button contracts as MainThreadSCM.
+Opening individual resources and history comparisons still involves the
+desktop. The SCM group renderer currently exposes one inline slot.
 
 ## Presentation ownership on 2026-12-16
 

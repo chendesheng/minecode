@@ -776,6 +776,15 @@ worktrees and submodules can therefore share a grant while each status
 read still runs in its own checkout. The
 workbench keeps SCM views available to other providers. `MainThreadSCM`
 continues to register independent providers from third-party extensions.
+The Changes view resolves the inline group command through
+`SCMResourceGroupContext` and passes the clicked group. Git accepts the
+native `working` and upstream `workingTree` group IDs. The toolbar has
+one inline slot. The native provider carries the SourceControl argument
+through its context. For Commit & Push and Commit & Sync the remaining
+argument is the post-commit command ID. The observable button responds
+to status, operations and configuration. Publish still needs a configured
+remote because the provider picker cannot yet publish to a new remote.
+Branch-protection prompts and remembering post-commit choices remain open.
 The Git repository clears its input after a successful commit, so a
 failed hook or canceled confirmation leaves the message available.
 The staged, all, amend, sign-off and empty commit actions use the same

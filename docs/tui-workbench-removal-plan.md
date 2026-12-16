@@ -362,6 +362,11 @@ ExplorerViewPaneContainer owns the model and movable pane descriptors,
 OutlineView creates the lazy outline, and the sidebar and panel register
 their bodies with PaneCompositePart. Switching composites detaches retained
 content. Reopening Refactor Preview reuses its original button listeners.
+SCMContribution mounts and unregisters Changes and Graph independently
+of Git activation. Group menus follow the visible repository lifetime.
+The Git provider supplies the input command and an observable action
+button, including the secondary commands. Resource and history actions
+still have desktop callbacks.
 The Git extension resolves dependencies, owns its model, commands and
 filesystem provider and starts and stops active-repository tracking. The
 desktop supplies native launch options and still connects language client
@@ -473,9 +478,11 @@ The title bar, status bar, activity bar, sidebar, panel and split dividers
 receive pointer samples on their mounted elements. Press focus, leave and
 drag feedback belong to the controls. EditorGroupView supplies local
 coordinates, including for wheel events over inactive groups.
-Desktop dispatch still checks modal visibility and selects among other
-input targets. Native adapters still perform hit testing and some direct
-keybinding dispatch.
+Sidebar list search uses DOM capture. The mounted tab strip and breadcrumb
+row handle their own presses and leave events. ModalEditorPart captures
+header and edge drags and handles backdrop dismissal. Desktop dispatch
+still checks dialog and popup visibility, selects keyboard targets and
+delivers pane-local editor events. Some shortcuts bypass the global listener.
 
 ### Phase 7 — Finish process launch and retire the shell
 
@@ -959,6 +966,25 @@ twice gave eight fresh profiles per revision with no build running.
 All 16 processes exited cleanly. The first baseline launch took 555.84 ms
 and is included. These overlapping samples do not establish a response
 time improvement.
+
+### Local verification after SCM and mounted editor input
+
+At `87bedeb0f` the offline run passed 82/83 cases. Breadcrumbs timed out
+opening the file picker. A rerun in isolation passed. Two new tests
+reproduced a gap between replacing the symbol suffix and painting the
+next frame. The retained file item lost its hit target during that gap.
+Both failed before the fix and passed afterward. The PTY recording alone
+cannot establish whether that gap caused the original timeout.
+
+At `6c9b5c9ad` on macOS arm64 with Zig 0.17.1 Debug, the full command
+above with seed `0x293` completed 218/218 steps. The runner reported
+5,825 passes and 119 skips, excluding cached results. The default build
+completed 392/392 steps. All 175 scripts validated. A fresh installation
+passed all 83 offline cases including breadcrumbs, Git diff and Git show.
+Separate PTYs passed empty input, byte preservation, streaming before EOF,
+split UTF-8, pending read cancellation and EOF. Both merge choices saved
+the expected bytes and left the inputs unchanged. Online cases, Linux
+and Windows remain unverified.
 
 **Done** means all seven baseline production files are retired, the pager and
 Git patch parser remain separately testable, and the executable uses
