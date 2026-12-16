@@ -1718,6 +1718,31 @@ test "Workbench: render emits OSC 22 only when the pointer changes" {
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "\x1b]22;default\x1b\\") != null);
 }
 
+test "Workbench: editor group indices follow grid order and notify only on change" {
+    const window = try TestWindow.init(std.testing.allocator, std.testing.io, &.{}, 90, 32);
+    defer window.deinit();
+    const wb = window.workbench;
+    const first = wb.activePane().?;
+    const Observer = struct {
+        fn changed(event: @import("../vs/workbench/common/editor/editorGroupModel.zig").GroupModelChangeEvent, count: *usize) !void {
+            if (event == .GROUP_INDEX) count.* += 1;
+        }
+    };
+    var count: usize = 0;
+    const subscription = try first.group.model.on_did_model_change.listen(&count, Observer.changed);
+    defer first.group.model.on_did_model_change.unlisten(subscription);
+    const second = try wb.part.addGroupInactive(first, .LEFT);
+    try std.testing.expectEqual(0, second.group_index);
+    try std.testing.expectEqual(1, first.group_index);
+    try std.testing.expectEqual(1, count);
+    try wb.part.moveGroupView(second, first, .horizontal, false);
+    try std.testing.expectEqual(1, second.group_index);
+    try std.testing.expectEqual(0, first.group_index);
+    try std.testing.expectEqual(2, count);
+    try std.testing.expect(wb.part.removeView(second));
+    try std.testing.expectEqual(2, count);
+}
+
 test "Workbench: closing the last tab collapses the empty group" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

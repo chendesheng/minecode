@@ -68,6 +68,7 @@ pub fn EditorGroupView(comptime View: type) type {
 
         allocator: Allocator,
         group: *editor_groups.EditorGroup,
+        group_index: usize = 0,
         tabs: std.ArrayList(View),
         hits: std.array_list.Managed(TabHit),
         title_action_hit: ?group_contract.TitleActionHit = null,
@@ -251,6 +252,12 @@ pub fn EditorGroupView(comptime View: type) type {
                 if (tab.view.dom_mouse and (tab.view.hasWidgetFocus() or tab.view.isFocused())) return;
                 if (event.button == .left and element.contains(event.target)) self.focus();
             }
+        }
+
+        pub fn notifyIndexChanged(self: *Self, index: usize) !void {
+            if (self.group_index == index) return;
+            self.group_index = index;
+            try self.group.model.setIndex(index);
         }
 
         fn updateContainer(self: *Self) !void {

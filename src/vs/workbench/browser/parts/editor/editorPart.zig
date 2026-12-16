@@ -232,6 +232,7 @@ pub fn EditorPart(comptime GroupView: type) type {
                 }
             }
             self.syncGroupVisibility();
+            self.notifyGroupIndexChange();
             return self;
         }
 
@@ -659,6 +660,7 @@ pub fn EditorPart(comptime GroupView: type) type {
                 new_first,
             );
             self.on_did_add_group.fire(view) catch {};
+            self.notifyGroupIndexChange();
             return view;
         }
 
@@ -720,6 +722,7 @@ pub fn EditorPart(comptime GroupView: type) type {
             // `removeGroup` unlistens the model from the group's inputs; run it
             // before the view (and its tabs) are disposed.
             if (self.maximized_group == view) self.setMaximizedGroup(null);
+            self.notifyGroupIndexChange();
             self.on_did_remove_group.fire(view) catch {};
             self.service.on_did_visible_editors_change.fire({}) catch {};
             if (@hasDecl(GroupView, "disposeModelListeners")) view.disposeModelListeners();
@@ -1166,6 +1169,23 @@ pub fn EditorPart(comptime GroupView: type) type {
             });
         }
 
+        // As in EditorPart.notifyGroupIndexChange, snapshot grid order before
+        // delivering model events. The modal part has its own single group.
+        fn notifyGroupIndexChange(self: *Self) void {
+            if (comptime !@hasDecl(GroupView, "notifyIndexChanged")) return;
+            const groups = self.orderedViews(self.allocator) catch |err| {
+                std.log.warn("Cannot enumerate editor groups: {s}", .{@errorName(err)});
+                return;
+            };
+            defer self.allocator.free(groups);
+            for (groups, 0..) |view, index| {
+                if (view == self.modal.view) continue;
+                view.notifyIndexChanged(index) catch |err| {
+                    std.log.warn("Cannot update editor group index: {s}", .{@errorName(err)});
+                };
+            }
+        }
+
         /// Groups in `GroupsOrder.GRID_APPEARANCE` order: depth-first over the
         /// binary split tree (first branch before second). The workbench uses
         /// this for first/last/next/previous group commands.
@@ -1190,6 +1210,7 @@ pub fn EditorPart(comptime GroupView: type) type {
             try grid.moveRoot(*GroupView, self.allocator, &self.root, source, target, direction, new_first);
             self.layout(self.viewport);
             self.on_did_move_group.fire(source) catch {};
+            self.notifyGroupIndexChange();
         }
 
         pub fn viewAt(self: *const Self, x: usize, y: usize) ?*GroupView {
@@ -1325,6 +1346,8 @@ pub fn EditorPart(comptime GroupView: type) type {
             const view = try self.allocator.create(GroupView);
             errdefer self.allocator.destroy(view);
             view.* = GroupView.init(self.allocator, group);
+            if (@hasField(GroupView, "group_index") and self.service.modal_group != group)
+                view.group_index = self.count() - @intFromBool(self.modal.view != null);
             if (@hasField(GroupView, "pane_registry")) view.pane_registry = self.pane_registry;
             if (@hasDecl(GroupView, "attachWindow")) if (self.window) |window| view.attachWindow(window);
             errdefer view.deinit();
