@@ -791,10 +791,10 @@ test "Workbench: opens two files, switches tabs and closes them" {
     try std.testing.expectEqualStrings("b.txt", workbench.activeTab().?.input.getName());
 
     const ctrl_w = ui.KeyEvent{ .key = .{ .char = 'w' }, .mods = .{ .ctrl = true } };
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &ctrl_w));
+    try std.testing.expect(dispatchWindowKey(workbench, &ctrl_w));
     try std.testing.expectEqual(@as(usize, 1), workbench.tabCount());
     try std.testing.expectEqualStrings("a.txt", workbench.activeTab().?.input.getName());
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &ctrl_w));
+    try std.testing.expect(dispatchWindowKey(workbench, &ctrl_w));
     try std.testing.expectEqual(@as(usize, 0), workbench.tabCount());
 }
 
@@ -820,7 +820,7 @@ test "Workbench: ownsEditor follows tab ownership across close" {
 
     try workbench.activeTab().?.ensureControllers();
     const ctrl_w = ui.KeyEvent{ .key = .{ .char = 'w' }, .mods = .{ .ctrl = true } };
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &ctrl_w));
+    try std.testing.expect(dispatchWindowKey(workbench, &ctrl_w));
     try std.testing.expectEqual(@as(usize, 1), workbench.tabCount());
     // `closed` is only compared, never dereferenced: the tab close freed it.
     try std.testing.expect(!ownsEditor(workbench, closed));
@@ -908,9 +908,9 @@ test "Workbench: markdown preview toggle changes the current editor in place" {
     try std.testing.expectEqual(@as(usize, 1), workbench.groupCount());
 
     var close_key = ui.KeyEvent{ .key = .{ .char = 'v' }, .mods = .{ .ctrl = true, .shift = true } };
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &close_key));
+    try std.testing.expect(dispatchWindowKey(workbench, &close_key));
     try std.testing.expect(tab.markdown_preview == null);
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &close_key));
+    try std.testing.expect(dispatchWindowKey(workbench, &close_key));
     try std.testing.expect(tab.markdown_preview != null);
     try renderFrame(workbench, &out.writer);
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "Title") != null);
@@ -1334,12 +1334,12 @@ test "Workbench: editor group focus, new group and close group commands" {
     try std.testing.expect(second.activeTab() == null);
 
     const first_group = ui.KeyEvent{ .key = .{ .char = '1' }, .mods = .{ .ctrl = true } };
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &first_group));
+    try std.testing.expect(dispatchWindowKey(workbench, &first_group));
     try std.testing.expectEqual(first, workbench.activePane().?);
     const chord = ui.KeyEvent{ .key = .{ .char = 'k' }, .mods = .{ .ctrl = true } };
     const right = ui.KeyEvent{ .key = .right, .mods = .{ .ctrl = true } };
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &chord));
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &right));
+    try std.testing.expect(dispatchWindowKey(workbench, &chord));
+    try std.testing.expect(dispatchWindowKey(workbench, &right));
     try std.testing.expectEqual(second, workbench.activePane().?);
 
     _ = try workbench.commands.execute("workbench.action.focusLeftGroup");
@@ -3006,14 +3006,14 @@ test "Workbench: zen mode keybindings toggle and exit" {
     defer workbench_window.deinit();
 
     const ctrl_k = ui.KeyEvent{ .key = .{ .char = 'k' }, .mods = .{ .ctrl = true } };
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &ctrl_k));
+    try std.testing.expect(dispatchWindowKey(workbench, &ctrl_k));
     const z = ui.KeyEvent{ .key = .{ .char = 'z' } };
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &z));
+    try std.testing.expect(dispatchWindowKey(workbench, &z));
     try std.testing.expect(workbench.layout.isZenModeActive());
 
     const escape = ui.KeyEvent{ .key = .escape };
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &escape));
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &escape));
+    try std.testing.expect(dispatchWindowKey(workbench, &escape));
+    try std.testing.expect(dispatchWindowKey(workbench, &escape));
     try std.testing.expect(!workbench.layout.isZenModeActive());
 }
 
@@ -3324,11 +3324,11 @@ test "Workbench: Problems table mode renders rows and follows filter and tree sw
     try std.testing.expectEqual(@as(usize, 3), view.table.?.length());
 
     var ctrl_f = ui.KeyEvent{ .key = .{ .char = 'f' }, .mods = .{ .ctrl = true } };
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &ctrl_f));
+    try std.testing.expect(dispatchWindowKey(workbench, &ctrl_f));
     try std.testing.expect(view.filter_editing);
     try std.testing.expect(keys.getContextKeyValue("problemsFilterFocus").boolean);
     var ctrl_down = ui.KeyEvent{ .key = .down, .mods = .{ .ctrl = true } };
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &ctrl_down));
+    try std.testing.expect(dispatchWindowKey(workbench, &ctrl_down));
     try std.testing.expect(!view.filter_editing);
 
     try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_AS_TREE_ACTION_ID);
@@ -3629,19 +3629,19 @@ test "Workbench: panel composite bar hosts Problems beside the Terminal" {
 
     // Ctrl-J closes and re-opens the panel with its last active container.
     const ctrl_j = ui.KeyEvent{ .key = .{ .char = 'j' }, .mods = .{ .ctrl = true } };
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &ctrl_j));
+    try std.testing.expect(dispatchWindowKey(workbench, &ctrl_j));
     try std.testing.expect(!workbench.geometry().panelShown());
     try std.testing.expect(workbench.pane_composite_api.getActivePaneComposite(.panel) == null);
     try std.testing.expectEqualStrings(PROBLEMS_CONTAINER_ID, workbench.pane_composite_api.getLastActivePaneCompositeId(.panel).?);
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &ctrl_j));
+    try std.testing.expect(dispatchWindowKey(workbench, &ctrl_j));
     try std.testing.expect(workbench.geometry().panelShown());
     try std.testing.expectEqualStrings(PROBLEMS_CONTAINER_ID, workbench.pane_composite_api.getActivePaneComposite(.panel).?.id);
 
     // Ctrl-Shift-M toggles Problems through the registered keybinding.
     const ctrl_shift_m = ui.KeyEvent{ .key = .{ .char = 'm' }, .mods = .{ .ctrl = true, .shift = true } };
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &ctrl_shift_m));
+    try std.testing.expect(dispatchWindowKey(workbench, &ctrl_shift_m));
     try std.testing.expect(!workbench.geometry().panelShown());
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &ctrl_shift_m));
+    try std.testing.expect(dispatchWindowKey(workbench, &ctrl_shift_m));
     try std.testing.expect(workbench.geometry().panelShown());
     try std.testing.expectEqualStrings(PROBLEMS_CONTAINER_ID, workbench.geometry().activePanelId());
 
@@ -3768,9 +3768,9 @@ test "Workbench: panel title hosts the four upstream panel tabs" {
 
     // Ctrl-Shift-Y is the upstream Debug Console binding.
     const ctrl_y = ui.KeyEvent{ .key = .{ .char = 'y' }, .mods = .{ .ctrl = true, .shift = true } };
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &ctrl_y));
+    try std.testing.expect(dispatchWindowKey(workbench, &ctrl_y));
     try std.testing.expect(!workbench.geometry().panelShown());
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &ctrl_y));
+    try std.testing.expect(dispatchWindowKey(workbench, &ctrl_y));
     try std.testing.expect(workbench.geometry().panelShown());
 }
 
@@ -4468,7 +4468,7 @@ test "Workbench: list keybindings route to the focused sidebar" {
     var y = ui.KeyEvent{ .key = .{ .char = 'y' } };
     // The binding is gated by `listFocus`; the editor does not match it.
     workbench.focusEditor();
-    try std.testing.expect(!(try terminal_workbench.handleGlobalKey(workbench, &y)));
+    try std.testing.expect(!dispatchWindowKey(workbench, &y));
     workbench.focusSidebar();
     // Unhandled side bar keys reach the keybinding resolver, like DOM bubbling.
     try std.testing.expect(dispatchWindowKey(workbench, &y));
@@ -4485,7 +4485,7 @@ test "Workbench: list keybindings route to the focused sidebar" {
     }
     try std.testing.expect(old != workbench.user_keybindings.current);
     workbench.focusEditor();
-    try std.testing.expect(!(try terminal_workbench.handleGlobalKey(workbench, &y)));
+    try std.testing.expect(!dispatchWindowKey(workbench, &y));
     workbench.focusSidebar();
     // The removed user binding no longer moves the selection; the reloaded one does.
     try std.testing.expect(!dispatchWindowKey(workbench, &y));
@@ -6551,12 +6551,11 @@ test "Workbench: settings filter menu applies a modified filter" {
     try chooseContextMenuItem(workbench, "Language...");
     try std.testing.expect(pane.suggestion_visible);
     try std.testing.expect(std.mem.endsWith(u8, pane.search_box.getValue(), "@lang:"));
-    // Global bindings see this Escape before the pane's suggestion list.
-    try std.testing.expect(!try terminal_workbench.handleGlobalKey(workbench, &.{ .key = .escape }));
-    try std.testing.expect(try pane.handleKey(&.{ .key = .escape }));
+    // The first Escape dismisses the suggestion list, the second clears the query.
+    try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .escape }));
     try std.testing.expect(!pane.suggestion_visible);
     try std.testing.expect(std.mem.endsWith(u8, pane.search_box.getValue(), "@lang:"));
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &.{ .key = .escape }));
+    try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .escape }));
     try std.testing.expectEqualStrings("", pane.search_box.getValue());
     try std.testing.expect(try dispatchSettingsPointer(pane, &click));
     try chooseContextMenuItem(workbench, "Setting ID...");
@@ -6896,28 +6895,28 @@ test "Workbench: user keybindings override defaults, honor when and removals" {
     workbench.focusEditor();
 
     const ctrl_alt_g = ui.KeyEvent{ .key = .{ .char = 'g' }, .mods = .{ .ctrl = true, .alt = true } };
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &ctrl_alt_g));
+    try std.testing.expect(dispatchWindowKey(workbench, &ctrl_alt_g));
     try std.testing.expect(workbench.isQuickAccessOpen());
     try closeQuickAccess(workbench);
 
     // A user binding with the same chord as a default wins.
     var ctrl_b = ui.KeyEvent{ .key = .{ .char = 'b' }, .mods = .{ .ctrl = true } };
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &ctrl_b));
+    try std.testing.expect(dispatchWindowKey(workbench, &ctrl_b));
     try std.testing.expect(workbench.isQuickAccessOpen());
     try closeQuickAccess(workbench);
 
     // `when` clauses use the shared context keys.
     const ctrl_alt_n = ui.KeyEvent{ .key = .{ .char = 'n' }, .mods = .{ .ctrl = true, .alt = true } };
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &ctrl_alt_n));
+    try std.testing.expect(dispatchWindowKey(workbench, &ctrl_alt_n));
     try std.testing.expect(workbench.isQuickAccessOpen());
     try closeQuickAccess(workbench);
     const ctrl_alt_m = ui.KeyEvent{ .key = .{ .char = 'm' }, .mods = .{ .ctrl = true, .alt = true } };
-    try std.testing.expect(!(try terminal_workbench.handleGlobalKey(workbench, &ctrl_alt_m)));
+    try std.testing.expect(!dispatchWindowKey(workbench, &ctrl_alt_m));
     try std.testing.expect(!workbench.isQuickAccessOpen());
 
     // Unknown commands are filtered so they cannot swallow typing.
     const ctrl_alt_u = ui.KeyEvent{ .key = .{ .char = 'u' }, .mods = .{ .ctrl = true, .alt = true } };
-    try std.testing.expect(!(try terminal_workbench.handleGlobalKey(workbench, &ctrl_alt_u)));
+    try std.testing.expect(!dispatchWindowKey(workbench, &ctrl_alt_u));
 
     // Reloading applies removals: Ctrl+B no longer resolves globally.
     try writeKeybindingsFile(&tmp, io, keybindings_path, allocator,
@@ -6926,8 +6925,8 @@ test "Workbench: user keybindings override defaults, honor when and removals" {
         \\]
     );
     try workbench.setKeybindingsPaths(&.{keybindings_path});
-    try std.testing.expect(!(try terminal_workbench.handleGlobalKey(workbench, &ctrl_b)));
-    try std.testing.expect(!(try terminal_workbench.handleGlobalKey(workbench, &ctrl_alt_g)));
+    try std.testing.expect(!dispatchWindowKey(workbench, &ctrl_b));
+    try std.testing.expect(!dispatchWindowKey(workbench, &ctrl_alt_g));
 }
 
 test "Find reads language options before paint and observes settings changes immediately" {
@@ -7803,11 +7802,12 @@ test "workbench: global shortcuts dispatch through the keybinding registry" {
     defer workbench_window.deinit();
 
     var ctrl_p = ui.KeyEvent{ .key = .{ .char = 'p' }, .mods = .{ .ctrl = true } };
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &ctrl_p));
+    try std.testing.expect(dispatchWindowKey(workbench, &ctrl_p));
     try std.testing.expect(workbench.isQuickAccessOpen());
 
-    // While quick access owns the keyboard the global host steps aside.
-    try std.testing.expect(!(try terminal_workbench.handleGlobalKey(workbench, &ctrl_p)));
+    // The open picker owns Ctrl+P for navigation.
+    try std.testing.expect(dispatchWindowKey(workbench, &ctrl_p));
+    try std.testing.expect(workbench.isQuickAccessOpen());
 }
 
 test "Workbench: files.associations change the opened editor language" {
@@ -8823,7 +8823,7 @@ test "Workbench: Ctrl-W on a dirty tab opens the save confirmation" {
     try workbench.activeTab().?.editor.insertText("x");
 
     var ctrl_w = ui.KeyEvent{ .key = .{ .char = 'w' }, .mods = .{ .ctrl = true } };
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &ctrl_w));
+    try std.testing.expect(dispatchWindowKey(workbench, &ctrl_w));
     try std.testing.expect(workbench.isDialogOpen());
     try std.testing.expectEqual(@as(usize, 1), workbench.tabCount());
 
@@ -9424,12 +9424,12 @@ test "Workbench: F12 and Shift+F12 dispatch through keybindings" {
 
     const tab = workbench.activeTab().?;
     var f12 = ui.KeyEvent{ .key = .f12 };
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &f12));
+    try std.testing.expect(dispatchWindowKey(workbench, &f12));
     try std.testing.expectEqual(@as(usize, 2), tab.editor.modelCursorPosition().lineNumber);
 
     try tab.editor.setCursorPosition(Position.init(1, 1));
     var shift_f12 = ui.KeyEvent{ .key = .f12, .mods = .{ .shift = true } };
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &shift_f12));
+    try std.testing.expect(dispatchWindowKey(workbench, &shift_f12));
     try std.testing.expect(workbench.quick_access.isOpen());
     workbench.quick_access.inputService().hide();
 }
@@ -10787,12 +10787,12 @@ test "Workbench: content widgets show diagnostics in a rounded hover" {
     try std.testing.expect(!hover.onKeyDown(&prefix));
     try std.testing.expect(!(try workbench.ensureGlobalService()).inChordMode());
     try std.testing.expect(keys.getContextKeyValue("hoverVisible").boolean);
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &prefix));
+    try std.testing.expect(dispatchWindowKey(workbench, &prefix));
     var show: ui.KeyEvent = .{ .key = .{ .char = 'i' }, .mods = .{ .ctrl = true } };
     try std.testing.expect(!hover.onKeyDown(&show));
     try std.testing.expect((try workbench.ensureGlobalService()).inChordMode());
     try std.testing.expect(keys.getContextKeyValue("hoverVisible").boolean);
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &show));
+    try std.testing.expect(dispatchWindowKey(workbench, &show));
     try std.testing.expect(keys.getContextKeyValue("hoverFocused").boolean);
     try workbench.commands.execute("editor.action.goToBottomHover");
     try workbench.commands.execute("editor.action.hideHover");
@@ -11267,8 +11267,8 @@ test "Workbench: markdown side preview reuses a group below and survives closing
     try wb.focusActiveGroup();
     const ctrl_k = ui.KeyEvent{ .key = .{ .char = 'k' }, .mods = .{ .ctrl = true } };
     const v = ui.KeyEvent{ .key = .{ .char = 'v' } };
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(wb, &ctrl_k));
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(wb, &v));
+    try std.testing.expect(dispatchWindowKey(wb, &ctrl_k));
+    try std.testing.expect(dispatchWindowKey(wb, &v));
     try std.testing.expectEqual(below, wb.activePane().?);
     try std.testing.expectEqual(@as(usize, 2), wb.groupCount());
     const preview = wb.activeTab().?;
@@ -11349,7 +11349,7 @@ test "terminal F1 executes ShowAllCommandsAction through quick input" {
         var decoded = try ui.input.decodeKeys(std.testing.allocator, sequence);
         defer decoded.deinit(std.testing.allocator);
         try std.testing.expectEqual(1, decoded.items.len);
-        try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &decoded.items[0]));
+        try std.testing.expect(dispatchWindowKey(workbench, &decoded.items[0]));
         try std.testing.expect(workbench.isQuickAccessOpen());
         try std.testing.expectEqualStrings(">", workbench.quick_access.controller.pickerRef().value.items);
         workbench.quick_access.controller.hide();
@@ -14314,14 +14314,14 @@ test "Workbench: git scm integration, shared working files and read-only revisio
         try std.testing.expect(embedded.widget.modified_view.isMounted());
         try std.testing.expect(peek.peek.zone.zone_id != null);
         try std.testing.expect(std.mem.indexOf(u8, peek.peek.detail, "1 of 2 changes") != null);
-        try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &.{ .key = .f3, .mods = .{ .alt = true } }));
+        try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .f3, .mods = .{ .alt = true } }));
         try std.testing.expectEqual(@as(usize, 1), peek.index);
         try std.testing.expectEqual(embedded, peek.embedded.?);
         try renderFrame(workbench, &peek_frame.writer);
-        try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &.{ .key = .f3, .mods = .{ .alt = true, .shift = true } }));
+        try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .f3, .mods = .{ .alt = true, .shift = true } }));
         try std.testing.expectEqual(@as(usize, 0), peek.index);
-        try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &.{ .key = .{ .char = 'k' }, .mods = .{ .ctrl = true } }));
-        try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &.{ .key = .f2 }));
+        try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .{ .char = 'k' }, .mods = .{ .ctrl = true } }));
+        try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .f2 }));
         try std.testing.expect(peek.child_focused);
         try std.testing.expectEqual(embedded.widget.modified_editor.interface(), workbench.code_editor_api.getFocusedCodeEditor().?);
         try std.testing.expectEqual(embedded.widget.modified_editor.interface(), workbench.code_editor_api.getFocusedDiffEditor().?.getModifiedControl().?.editor);
@@ -14639,10 +14639,10 @@ test "Workbench: git scm integration, shared working files and read-only revisio
     // Navigation keys are TUI-specific (Alt-Up/Alt-Down).
     const before_change = tab.diff.?.widget.current_change;
     const next_key = ui.KeyEvent{ .key = .down, .mods = .{ .alt = true } };
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &next_key));
+    try std.testing.expect(dispatchWindowKey(workbench, &next_key));
     try std.testing.expect(tab.diff.?.widget.current_change != before_change);
     const previous_key = ui.KeyEvent{ .key = .up, .mods = .{ .alt = true } };
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &previous_key));
+    try std.testing.expect(dispatchWindowKey(workbench, &previous_key));
     try std.testing.expectEqual(before_change, tab.diff.?.widget.current_change);
 
     // A comparison edits the same working resource and forwards dirty state;
@@ -16523,9 +16523,9 @@ test "Diff editor commands resolve the active snapshot pane through their servic
     try std.testing.expectEqual(original_index, widget.current_change.?);
     const next_f5: ui.KeyEvent = .{ .key = .f5, .mods = .{ .alt = true } };
     const previous_f5: ui.KeyEvent = .{ .key = .f5, .mods = .{ .alt = true, .shift = true } };
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(wb, &next_f5));
+    try std.testing.expect(dispatchWindowKey(wb, &next_f5));
     try std.testing.expectEqual((original_index + 1) % count, widget.current_change.?);
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(wb, &previous_f5));
+    try std.testing.expect(dispatchWindowKey(wb, &previous_f5));
     try std.testing.expectEqual(original_index, widget.current_change.?);
     const original = widget.original_editor;
     try std.testing.expect(!widget.inlineMode());
@@ -16576,7 +16576,7 @@ test "Diff editor commands resolve the active snapshot pane through their servic
     try wb.commands.execute("diffEditor.switchSide");
     try std.testing.expectEqual(current.original_editor, current.focusedEditor());
     var next_review: ui.KeyEvent = .{ .key = .f7 };
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(wb, &next_review));
+    try std.testing.expect(dispatchWindowKey(wb, &next_review));
     try std.testing.expect(current.accessible_viewer.visible());
     var review_down: ui.KeyEvent = .{ .key = .down };
     try std.testing.expect(tab.handleDiffKey(&review_down));
@@ -16602,8 +16602,8 @@ test "Diff editor commands resolve the active snapshot pane through their servic
     const original_input = tab.diff.?.original_input.interface();
     const chord: ui.KeyEvent = .{ .key = .{ .char = 'k' }, .mods = .{ .ctrl = true } };
     const open: ui.KeyEvent = .{ .key = .{ .char = 'o' }, .mods = .{ .shift = true } };
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(wb, &chord));
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(wb, &open));
+    try std.testing.expect(dispatchWindowKey(wb, &chord));
+    try std.testing.expect(dispatchWindowKey(wb, &open));
     const resource_tab = wb.activeTab().?;
     try std.testing.expect(!resource_tab.isDiff());
     try std.testing.expect(resource_tab.text_resource_input != null);
@@ -17874,12 +17874,12 @@ test "Workbench: status bar navigation uses upstream context-key command registr
     wb.focusEditor();
     try std.testing.expect(!context.getContextKeyValue("statusBarFocused").boolean);
     try std.testing.expect(wb.commands.get("workbench.statusBar.focusFirst") != null);
-    try std.testing.expect(!try terminal_workbench.handleGlobalKey(wb, &.{ .key = .home }));
+    try std.testing.expect(!dispatchWindowKey(wb, &.{ .key = .home }));
     wb.focusStatusBar();
     try std.testing.expect(context.getContextKeyValue("statusBarFocused").boolean);
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(wb, &.{ .key = .end }));
+    try std.testing.expect(dispatchWindowKey(wb, &.{ .key = .end }));
     const last = wb.statusbar.main_part.focusedHandle().?;
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(wb, &.{ .key = .home }));
+    try std.testing.expect(dispatchWindowKey(wb, &.{ .key = .home }));
     try std.testing.expect(wb.statusbar.main_part.focusedHandle().? != last);
     // Both the upstream command and the legacy user-binding alias are
     // registered in the same command registry, not a native switch table.
@@ -18100,7 +18100,7 @@ test "Diff editor commands: registered accessibility help presents read-only nav
     const modified_label = native_view.nativeView(widget.modified_view).root_node.?.getAttribute("aria-label").?;
     try std.testing.expect(std.mem.indexOf(u8, original_label, "open the accessibility help") != null);
     try std.testing.expectEqualStrings(original_label, modified_label);
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(wb, &.{ .key = .f1, .mods = .{ .alt = true } }));
+    try std.testing.expect(dispatchWindowKey(wb, &.{ .key = .f1, .mods = .{ .alt = true } }));
     try std.testing.expect(wb.accessible_view.visible());
     const service = &wb.accessible_view;
     try std.testing.expectEqual(.DiffEditor, service.current.?.provider.id);
@@ -18276,10 +18276,10 @@ test "Workbench: git scm integration opens Graph Open Changes as a real virtuali
     try std.testing.expectEqualStrings("multiDiffEditor", keys_service.getValue("activeEditor").string);
     const first_item = vm.activeDiffItem().?;
     const next_key: ui.KeyEvent = .{ .key = .f5, .mods = .{ .alt = true } };
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(wb, &next_key));
+    try std.testing.expect(dispatchWindowKey(wb, &next_key));
     try std.testing.expect(vm.activeDiffItem().? != first_item);
     const previous_key: ui.KeyEvent = .{ .key = .f5, .mods = .{ .alt = true, .shift = true } };
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(wb, &previous_key));
+    try std.testing.expect(dispatchWindowKey(wb, &previous_key));
     try std.testing.expectEqual(first_item, vm.activeDiffItem().?);
     try wb.commands.execute("multiDiffEditor.collapseAll");
     try std.testing.expect(multi.widget.impl.allCollapsed());
@@ -18906,7 +18906,7 @@ test "Workbench: serialize and restore multiple diff file list actions share foc
     try std.testing.expect(keys.getValue("multiDiffEditorFileListFocus").boolean);
     try std.testing.expect(keys.getValue("listFocus").boolean);
     try std.testing.expect(!keys.getValue("editorTextFocus").boolean);
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(wb, &.{ .key = .f1, .mods = .{ .alt = true } }));
+    try std.testing.expect(dispatchWindowKey(wb, &.{ .key = .f1, .mods = .{ .alt = true } }));
     const accessibility = &wb.accessible_view;
     try std.testing.expect(accessibility.visible());
     try std.testing.expectEqual(.MultiDiffEditorFileList, accessibility.current.?.provider.id);
@@ -18914,7 +18914,7 @@ test "Workbench: serialize and restore multiple diff file list actions share foc
     defer help.deinit();
     try std.testing.expect(std.mem.indexOf(u8, help.items, "You are in the changed files list of a multi diff editor.") != null);
     try std.testing.expect(std.mem.indexOf(u8, help.items, "Press Enter to reveal the selected file") != null);
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(wb, &.{ .key = .f6, .mods = .{ .alt = true } }));
+    try std.testing.expect(dispatchWindowKey(wb, &.{ .key = .f6, .mods = .{ .alt = true } }));
     try finishConfigurationUpdates(wb);
     try std.testing.expect(!wb.configuration.?.getBool("accessibility.verbosity.multiDiffEditorFileList", true));
     var escape: ui.KeyEvent = .{ .key = .escape };
@@ -20720,14 +20720,14 @@ test "Word highlights drive the active editor context and upstream F7 action bef
     const contribution = tab.editor.getInstantiatedContribution(@import("../vs/editor/contrib/wordHighlighter/browser/wordHighlighter.zig").WordHighlighterContribution).?;
     try std.testing.expect(!keys.getContextKeyValue("hasWordHighlights").boolean);
     const f7: ui.KeyEvent = .{ .key = .f7 };
-    try std.testing.expect(!try terminal_workbench.handleGlobalKey(wb, &f7));
+    try std.testing.expect(!dispatchWindowKey(wb, &f7));
     contribution.trigger();
     try std.testing.expect(tab.editor.has_word_highlights);
     try std.testing.expect(keys.getContextKeyValue("hasWordHighlights").boolean);
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(wb, &f7));
+    try std.testing.expect(dispatchWindowKey(wb, &f7));
     try std.testing.expectEqual(Position.init(1, 6), tab.editor.modelCursorPosition());
     const previous: ui.KeyEvent = .{ .key = .f7, .mods = .{ .shift = true } };
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(wb, &previous));
+    try std.testing.expect(dispatchWindowKey(wb, &previous));
     try std.testing.expectEqual(Position.init(1, 1), tab.editor.modelCursorPosition());
     contribution.stopHighlighting();
     try std.testing.expect(!keys.getContextKeyValue("hasWordHighlights").boolean);
@@ -23080,7 +23080,7 @@ test "Workbench: suspend is bound to ctrl+z unless the terminal has focus" {
     }.run });
 
     const ctrl_z = ui.KeyEvent{ .key = .{ .char = 'z' }, .mods = .{ .ctrl = true } };
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(wb, &ctrl_z));
+    try std.testing.expect(dispatchWindowKey(wb, &ctrl_z));
     try std.testing.expectEqual(@as(usize, 1), suspends);
 
     // A focused integrated terminal keeps Ctrl+Z for the process running in
@@ -23089,7 +23089,7 @@ test "Workbench: suspend is bound to ctrl+z unless the terminal has focus" {
     const terminal_focus = try keys.createKey("terminalFocus", .{ .boolean = true });
     terminal_focus.set(.{ .boolean = true });
     defer terminal_focus.set(.{ .boolean = false });
-    try std.testing.expect(!(try terminal_workbench.handleGlobalKey(wb, &ctrl_z)));
+    try std.testing.expect(!dispatchWindowKey(wb, &ctrl_z));
     try std.testing.expectEqual(@as(usize, 1), suspends);
 }
 
@@ -24106,10 +24106,10 @@ test "Workbench: breadcrumbs editor-type dropdown switches between Text Editor a
 
     // Ctrl+Shift+V (markdown.togglePreview) also updates the dropdown label.
     var toggle_key = ui.KeyEvent{ .key = .{ .char = 'v' }, .mods = .{ .ctrl = true, .shift = true } };
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(wb, &toggle_key));
+    try std.testing.expect(dispatchWindowKey(wb, &toggle_key));
     try std.testing.expect(md_tab.markdown_preview != null);
     try std.testing.expectEqualStrings("Markdown Preview", control.editor_type_label.?);
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(wb, &toggle_key));
+    try std.testing.expect(dispatchWindowKey(wb, &toggle_key));
     try std.testing.expect(md_tab.markdown_preview == null);
     try std.testing.expectEqualStrings("Text Editor", control.editor_type_label.?);
 }
@@ -24730,7 +24730,6 @@ test "Workbench: markdown selection in hover excludes controls and copies partia
     const current = Find.row(widget.root.?) orelse return error.MissingSelectableMarkdownRow;
     try std.testing.expect(current.textSelection() != null);
     var copy: ui.KeyEvent = .{ .key = .{ .char = 'c' }, .mods = .{ .ctrl = true } };
-    try std.testing.expect(!try terminal_workbench.handleGlobalKey(wb, &copy));
     try wb.activeTab().?.handleEditorKey(&copy, 0, null);
     try std.testing.expect(copy.default_prevented);
     try std.testing.expectEqualStrings("world", wb.clipboard_service.text.?);
@@ -24895,9 +24894,9 @@ test "Workbench: focus hints respect shortcut removal and reassignment" {
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     try renderFrame(workbench, &out.writer);
-    try std.testing.expect(!try terminal_workbench.handleGlobalKey(workbench, &.{ .key = .f4 }));
+    try std.testing.expect(!dispatchWindowKey(workbench, &.{ .key = .f4 }));
     try std.testing.expect(!workbench.hintOverlayActive());
-    try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &.{ .key = .f4, .mods = .{ .shift = true } }));
+    try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .f4, .mods = .{ .shift = true } }));
     try std.testing.expect(workbench.hintOverlayActive());
     var dismiss = ui.KeyEvent{ .key = .f4 };
     try std.testing.expect(workbench.dispatchFocusedDomKey(&dismiss));

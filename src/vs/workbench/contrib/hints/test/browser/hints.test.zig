@@ -106,7 +106,8 @@ pub fn Tests(comptime terminal: type, comptime createView: anytype) type {
             try std.testing.expect(workbench.activeTab().?.editor.topViewLine() != before_top);
 
             var f4 = ui.KeyEvent{ .key = .f4 };
-            try std.testing.expect(try terminal.handleGlobalKey(workbench, &f4));
+            _ = try workbench.ensureGlobalService();
+            try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &f4, null));
             try std.testing.expect(overlay.active);
             try std.testing.expectEqual(overlay.root.?, workbench.ui_window.document().focusedElement().?);
             tab = .{ .key = .tab };
@@ -154,7 +155,9 @@ pub fn Tests(comptime terminal: type, comptime createView: anytype) type {
                 while (wb.window_events.nextTimeout(now, 1) == 0) _ = try wb.window_events.dispatchChecked(now);
                 try terminal.renderFrame(wb, &out.writer);
                 const grid = wb.ui_window.grid();
-                try std.testing.expect(try terminal.handleGlobalKey(wb, &.{ .key = .f4 }));
+                _ = try wb.ensureGlobalService();
+                var f4 = ui.KeyEvent{ .key = .f4 };
+                try std.testing.expect(ui.event.dispatchEventInFocusScope(wb.ui_window.document(), &f4, null));
                 const overlay = &wb.focus_hints.?.overlay.?;
                 const label = for (overlay.level) |hint| {
                     const x = hint.rect.x.snap();
