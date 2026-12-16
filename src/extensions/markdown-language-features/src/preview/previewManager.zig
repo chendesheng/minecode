@@ -32,6 +32,8 @@ pub const MarkdownPreviewManager = struct {
     theme_palette: *const ?*ThemeColors,
     copy_host: GroupPane.CopyEditorHost,
     link_host: @import("preview.zig").Host,
+    clipboard: @import("../../../../vs/platform/clipboard/common/clipboardService.zig").IClipboardService,
+    report_link_error: *const fn (*anyopaque, anyerror) void,
     layout: *const fn (*anyopaque) void,
     focus_editor: *const fn (*anyopaque) void,
     active_editor_listener: ?usize = null,
@@ -133,7 +135,7 @@ pub const MarkdownPreviewManager = struct {
         if (preview and !tab.isMarkdown()) return;
         tab.setImageRuntime(self.copy_host.images);
         tab.setAsyncIo(self.copy_host.async_io);
-        try terminal_markdown_preview.toggleMarkdownEditor(tab, self.getConfiguration(), self.theme_palette.*);
+        try terminal_markdown_preview.toggleMarkdownEditor(self, tab, self.getConfiguration(), self.theme_palette.*);
         pane.layout();
         pane.on_did_change_active_editor_pane.fire(pane.panes.activePane()) catch {};
         if (pane == self.part.activeView()) self.focus_editor(self.copy_host.context);
@@ -190,7 +192,7 @@ pub const MarkdownPreviewManager = struct {
             try focusPane(target);
             return;
         }
-        const preview = try terminal_markdown_preview.initMarkdownPanel(self.copy_host.view_factory, self.allocator, source, tab.editor, pane.group, self.getConfiguration(), self.theme_palette.*, self.copy_host.images, self.copy_host.async_io, self.copy_host.window);
+        const preview = try terminal_markdown_preview.initMarkdownPanel(self, self.copy_host.view_factory, self.allocator, source, tab.editor, pane.group, self.getConfiguration(), self.theme_palette.*, self.copy_host.images, self.copy_host.async_io, self.copy_host.window);
         {
             errdefer preview.deinit();
             try target.tabs.ensureUnusedCapacity(target.allocator, 1);

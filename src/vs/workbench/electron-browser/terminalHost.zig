@@ -2,7 +2,6 @@
 //! dispatches file-descriptor readiness and updates the window document.
 //! The UI library paints the document and presents the terminal output.
 const std = @import("std");
-const terminal_markdown_preview = @import("../../../extensions/markdown-language-features/src/preview/previewTerminal.zig");
 const builtin = @import("builtin");
 const ui = @import("ui");
 const tui = ui.tty;
@@ -455,8 +454,6 @@ fn invalidateImageParts(self: *Workbench) void {
     for (self.part.group_views.items) |pane| {
         for (pane.tabs.items) |tab| {
             tab.invalidateImages();
-            if (tab.isImage()) continue;
-            if (terminal_markdown_preview.fromTab(tab)) |preview| preview.forceRefresh() catch {};
         }
     }
 }

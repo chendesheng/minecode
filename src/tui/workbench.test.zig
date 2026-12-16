@@ -903,10 +903,9 @@ fn clickMarkdownLink(wb: *Workbench, href: []const u8) !void {
     for (preview.document.?.links) |link| {
         if (!std.mem.eql(u8, href, link.href)) continue;
         var event = ui.MouseEvent{ .kind = .down, .button = .left, .x = 1 + link.start, .y = link.row - preview.scroll };
-        try std.testing.expect(preview.handleMouse(&event) == null);
+        try std.testing.expect(try tab.dispatchPaneMouse(&event, false));
         event.kind = .up;
-        const action = preview.handleMouse(&event) orelse return error.LinkClickNotDelivered;
-        try wb.markdown_previews.handlePreviewClick(tab, action);
+        try std.testing.expect(try tab.dispatchPaneMouse(&event, false));
         return;
     }
     return error.LinkNotRendered;
@@ -23768,7 +23767,8 @@ test "Workbench: markdown selection in rendered preview copies only rendered tex
     try std.testing.expectEqual(preview, terminal_markdown_preview.fromTab(wb.activeTab().?).?);
     const copy: ui.KeyEvent = .{ .key = .{ .char = 'c' }, .mods = .{ .ctrl = true } };
     try std.testing.expect(!try terminal_workbench.handleGlobalKey(wb, &copy));
-    try preview.handleKey(&copy, wb.clipboard_api);
+    var key = copy;
+    try std.testing.expect(try wb.activeTab().?.dispatchPaneKey(&key));
     try std.testing.expectEqualStrings("world", wb.clipboard_service.text.?);
     const grid = wb.ui_window.grid();
     const origin = preview.body.element.?.boundingRect();

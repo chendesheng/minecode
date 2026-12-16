@@ -37,7 +37,6 @@ const ITextModel = @import("../../editor/common/model.zig").ITextModel;
 const multi_diff_editor_mod = @import("../contrib/multiDiffEditor/browser/multiDiffEditor.zig");
 const editor_contrib_css = @import("../../editor/contrib/editorContribCss.zig");
 const std = @import("std");
-const terminal_markdown_preview = @import("../../../extensions/markdown-language-features/src/preview/previewTerminal.zig");
 const editor_resolver_common = @import("../services/editor/common/editorResolverService.zig");
 const editor_resolver_impl = @import("../services/editor/browser/editorResolverService.zig");
 const builtin = @import("builtin");
@@ -848,6 +847,13 @@ pub const TerminalWorkbench = struct {
             .part = self.part,
             .configuration = &self.configuration,
             .theme_palette = &self.theme_controller.theme_palette,
+            .clipboard = self.clipboard_api,
+            .report_link_error = struct {
+                fn report(context: *anyopaque, err: anyerror) void {
+                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
+                    host.setStatusHint("Cannot open link: {s}", .{@errorName(err)});
+                }
+            }.report,
             .link_host = .{
                 .context = self,
                 .get_client = struct {
@@ -4152,8 +4158,7 @@ pub const TerminalWorkbench = struct {
         if (self.sidebar) |sidebar| sidebar.cancelLoad();
         for (self.part.group_views.items) |pane| {
             for (pane.tabs.items) |tab| {
-                if (@import("../contrib/mediaPreview/browser/imagePreviewPane.zig").fromTab(tab)) |preview| preview.cancelLoad();
-                if (terminal_markdown_preview.fromTab(tab)) |preview| preview.cancelImageLoads();
+                tab.cancelImageLoads();
             }
         }
     }
@@ -4944,7 +4949,6 @@ pub const TerminalWorkbench = struct {
         for (self.part.group_views.items) |pane| {
             for (pane.tabs.items) |tab| {
                 tab.setThemeColors(palette);
-                if (terminal_markdown_preview.fromTab(tab)) |preview| preview.setThemeColors(palette);
             }
         }
     }

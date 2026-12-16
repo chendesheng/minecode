@@ -805,6 +805,7 @@ fn createPaneAt(context: *anyopaque, base: *BaseInput, placement: pane_registry.
         .redraw = redrawControl,
         .reload = reloadControl,
         .invalidate_images = invalidateControl,
+        .cancel_images = cancelControl,
         .destroy = destroyControl,
         .release_input = releaseInput,
         .key = keyControl,
@@ -867,6 +868,9 @@ fn redrawControl(context: *anyopaque) void {
 }
 fn reloadControl(context: *anyopaque) void {
     control(context).reload();
+}
+fn cancelControl(context: *anyopaque) void {
+    control(context).cancelLoad();
 }
 fn invalidateControl(context: *anyopaque) void {
     control(context).invalidateImage();

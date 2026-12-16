@@ -158,6 +158,12 @@ pub const ResourceInput = @import("editor.zig").ResourceInput;
 
 /// Native rendering and invalidation hooks for the Markdown preview.
 pub const PreviewSurface = struct {
+    /// The webview's input delegate stays bound when a panel changes source.
+    delegate: *anyopaque,
+    key: *const fn (*anyopaque, *Tab, *const ui.KeyEvent) anyerror!void,
+    mouse: *const fn (*anyopaque, *Tab, *ui.MouseEvent) void,
+    theme: *const fn (*anyopaque, ?*const theme_colors_mod.ThemeColors) void,
+    cancel_images: *const fn (*anyopaque) void,
     context: *anyopaque,
     mount: *const fn (*anyopaque, *ui.Node) anyerror!void,
     destroy: *const fn (*anyopaque) void,
@@ -193,6 +199,7 @@ pub const RegisteredPane = struct {
     /// Drops terminal image data after a protocol or cell-size change. Only
     /// panes that publish images opt in.
     invalidate_images: ?*const fn (*anyopaque) void = null,
+    cancel_images: ?*const fn (*anyopaque) void = null,
 
     pub fn init(pane: anytype) RegisteredPane {
         const T = @TypeOf(pane);
@@ -548,6 +555,31 @@ pub const Tab = struct {
         return controllers;
     }
 
+    /// Route to the mounted control. Only a text pane falls through to
+    /// editor input. An unbound key in another pane must not edit its model.
+    pub fn dispatchPaneKey(self: *Tab, event: *ui.KeyEvent) !bool {
+        if (self.registered_pane) |pane| {
+            _ = try pane.key(pane.context, event);
+        } else if (self.markdown_preview) |preview| {
+            try preview.key(preview.delegate, self, event);
+        } else if (self.isDiff() or self.isMultiDiff()) {
+            _ = self.handleDiffKey(event);
+        } else return false;
+        return true;
+    }
+
+    pub fn dispatchPaneMouse(self: *Tab, event: *ui.MouseEvent, focus_gained: bool) !bool {
+        if (self.registered_pane) |pane| {
+            _ = try pane.mouse(pane.context, event, focus_gained);
+        } else if (self.markdown_preview) |preview| {
+            if (event.kind == .move) self.hideEditorHovers();
+            preview.mouse(preview.delegate, self, event);
+        } else if (self.isDiff() or self.isMultiDiff()) {
+            _ = self.handleDiffMouse(event) catch false;
+        } else return false;
+        return true;
+    }
+
     pub fn handleEditorKey(self: *Tab, event: *ui.KeyEvent, is_pasting: *bool, now_ms: i64, fallback: ?ui.KeyEvent) !bool {
         if (self.isDiff() or self.isMultiDiff()) {
             const widget = self.activeDiffWidget() orelse return false;
@@ -563,6 +595,7 @@ pub const Tab = struct {
             pane.theme(pane.context, palette);
             return;
         }
+        if (self.markdown_preview) |preview| preview.theme(preview.context, palette);
         if (self.multi_diff) |multi| {
             multi.vtable.set_theme_colors(multi.context, palette);
         } else if (self.diff) |diff| {
@@ -1007,6 +1040,11 @@ pub const Tab = struct {
 
     pub fn reloadImage(self: *Tab) void {
         if (self.registered_pane) |pane| if (pane.reload) |reload| reload(pane.context);
+    }
+
+    pub fn cancelImageLoads(self: *Tab) void {
+        if (self.markdown_preview) |preview| preview.cancel_images(preview.context);
+        if (self.registered_pane) |pane| if (pane.cancel_images) |cancel| cancel(pane.context);
     }
 
     pub fn invalidateImages(self: *Tab) void {

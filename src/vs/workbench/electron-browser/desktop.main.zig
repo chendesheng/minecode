@@ -333,7 +333,6 @@ pub fn classifyPaths(
 // upstream DesktopMain.open owns. Retained here temporarily while feature
 // ownership moves to the portable workbench owners.
 const pager = @import("../contrib/files/browser/pager.zig");
-const terminal_markdown_preview = @import("../../../extensions/markdown-language-features/src/preview/previewTerminal.zig");
 const word_character_classifier = @import("../../editor/common/core/wordCharacterClassifier.zig");
 const builtin = @import("builtin");
 const ui = @import("ui");
@@ -1268,18 +1267,7 @@ const InputDelivery = struct {
                 if (terminal_workbench.handleWatermarkKey(workbench, event)) return;
 
                 const current = workbench.activeTab() orelse return;
-                if (current.registered_pane) |pane| {
-                    if (try pane.key(pane.context, event)) self.needs_render.* = true;
-                    return;
-                }
-                if (terminal_markdown_preview.fromTab(current)) |preview| {
-                    try preview.handleKey(event, workbench.clipboard_api);
-                    return;
-                }
-                if (current.isDiff() or current.isMultiDiff()) {
-                    if (current.handleDiffKey(event)) self.needs_render.* = true;
-                    return;
-                }
+                if (try current.dispatchPaneKey(event)) return;
                 if (try current.handleEditorKey(event, &workbench.is_pasting, now_ms, null)) return self.quit();
             },
             .mouse => |*event| {
@@ -1352,30 +1340,15 @@ const InputDelivery = struct {
                 entered_editor = true;
                 const current = target.tab;
                 const adjusted = &target.event;
-                if (current.registered_pane) |pane| {
-                    const focus_gained = event.kind == .down and workbench.focus != .editor;
-                    if (event.kind == .down) workbench.focusEditor();
-                    if (try pane.mouse(pane.context, adjusted, focus_gained)) self.needs_render.* = true;
-                    return;
-                }
+                const focus_gained = event.kind == .down and workbench.focus != .editor;
                 if (event.kind == .down) {
                     workbench.focusEditor();
-                    const modal_host = self.helix_runtime.host orelse self.vim_runtime.host;
-                    if (modal_host) |host| host.resetKeyInput();
-                }
-                if (terminal_markdown_preview.fromTab(current)) |preview| {
-                    if (preview.handleMouse(adjusted)) |click| {
-                        workbench.markdown_previews.handlePreviewClick(current, click) catch |err|
-                            workbench.setStatusHint("Cannot open link: {s}", .{@errorName(err)});
+                    if (!current.hasCustomControl()) {
+                        const modal_host = self.helix_runtime.host orelse self.vim_runtime.host;
+                        if (modal_host) |host| host.resetKeyInput();
                     }
-                    if (event.kind == .move) workbench.leaveEditorHover();
-                    self.needs_render.* = true;
-                    return;
                 }
-                if (current.isDiff() or current.isMultiDiff()) {
-                    if (current.handleDiffMouse(adjusted) catch false) self.needs_render.* = true;
-                    return;
-                }
+                if (try current.dispatchPaneMouse(adjusted, focus_gained)) return;
                 try current.ensureControllers();
                 _ = @import("../../editor/contrib/editorInputActions.zig").handleMouseEvent(
                     View.nativeView(current.view),

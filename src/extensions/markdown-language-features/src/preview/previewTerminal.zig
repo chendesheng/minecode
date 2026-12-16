@@ -95,6 +95,8 @@ const base_divider_color = ui.Color{ .r = 70, .g = 70, .b = 70 };
 const EditorDocument = @import("../../../../vs/editor/common/services/editorDocument.zig").EditorDocument;
 pub const Click = union(enum) { show_source: usize, open_link: []const u8 };
 
+const Manager = @import("previewManager.zig").MarkdownPreviewManager;
+
 pub const MarkdownPreview = struct {
     pending_link: ?@import("../../../../vs/base/common/lifecycle.zig").IDisposable = null,
     mermaid: mermaid_renderer.Renderer,
@@ -211,7 +213,7 @@ pub const MarkdownPreview = struct {
     /// Attaches the workbench's terminal image runtime. Called once when the
     /// tab is created; a preview created without it keeps alt-text rendering.
     /// The preview's image store uploads and places the images.
-    fn surfaceInterface(self: *MarkdownPreview) pane_mod.PreviewSurface {
+    fn surfaceInterface(self: *MarkdownPreview, delegate: *Manager) pane_mod.PreviewSurface {
         const Surface = struct {
             fn get(ctx: *anyopaque) *MarkdownPreview {
                 return @ptrCast(@alignCast(ctx));
@@ -233,6 +235,25 @@ pub const MarkdownPreview = struct {
             }
             fn invalidate(ctx: *anyopaque) void {
                 get(ctx).invalidateImages();
+                get(ctx).forceRefresh() catch {};
+            }
+            fn cancel(ctx: *anyopaque) void {
+                get(ctx).cancelImageLoads();
+            }
+            fn theme(ctx: *anyopaque, palette: ?*const theme_colors_mod.ThemeColors) void {
+                get(ctx).setThemeColors(palette);
+            }
+            fn key(ctx: *anyopaque, tab: *Tab, event: *const ui.KeyEvent) !void {
+                const manager: *Manager = @ptrCast(@alignCast(ctx));
+                try fromTab(tab).?.handleKey(event, manager.clipboard);
+            }
+            // Like preview.ts onDidReceiveMessage, resolve the current
+            // resource when the gesture completes. Opening it may close
+            // this panel or replace its preview synchronously.
+            fn mouse(ctx: *anyopaque, tab: *Tab, event: *ui.MouseEvent) void {
+                const manager: *Manager = @ptrCast(@alignCast(ctx));
+                const click = fromTab(tab).?.handleMouse(event) orelse return;
+                manager.handlePreviewClick(tab, click) catch |err| manager.report_link_error(manager.link_host.context, err);
             }
             fn setIo(ctx: *anyopaque, io: Io) void {
                 get(ctx).setAsyncIo(io);
@@ -242,7 +263,22 @@ pub const MarkdownPreview = struct {
                 if (preview.usesImagePath(path)) preview.refresh(false);
             }
         };
-        return .{ .context = self, .mount = Surface.mount, .destroy = Surface.destroy, .paint = Surface.paint, .pointer_at = Surface.pointer, .resize = Surface.resize, .invalidate_images = Surface.invalidate, .set_async_io = Surface.setIo, .resource_changed = Surface.changed };
+        return .{
+            .delegate = delegate,
+            .key = Surface.key,
+            .mouse = Surface.mouse,
+            .theme = Surface.theme,
+            .cancel_images = Surface.cancel,
+            .context = self,
+            .mount = Surface.mount,
+            .destroy = Surface.destroy,
+            .paint = Surface.paint,
+            .pointer_at = Surface.pointer,
+            .resize = Surface.resize,
+            .invalidate_images = Surface.invalidate,
+            .set_async_io = Surface.setIo,
+            .resource_changed = Surface.changed,
+        };
     }
 
     pub fn setImageRuntime(self: *MarkdownPreview, runtime: ?*ui.image.Runtime) void {
@@ -1372,7 +1408,7 @@ fn resolveMarkdownColor(context: *anyopaque, id: []const u8) ?ui.Color {
     return palette.colorOptional(id);
 }
 
-pub fn initMarkdownPanel(factory: EditorViewFactory, allocator: Allocator, source: *FileEditorInput, source_editor: *Editor, group: *groups.EditorGroup, config: MarkdownPreviewConfig, palette: ?*const theme_colors_mod.ThemeColors, runtime: *ui.image.Runtime, async_io: ?Io, window: *@import("../../../../vs/base/common/windowDispatch.zig").Queue) !*Tab {
+pub fn initMarkdownPanel(manager: *Manager, factory: EditorViewFactory, allocator: Allocator, source: *FileEditorInput, source_editor: *Editor, group: *groups.EditorGroup, config: MarkdownPreviewConfig, palette: ?*const theme_colors_mod.ThemeColors, runtime: *ui.image.Runtime, async_io: ?Io, window: *@import("../../../../vs/base/common/windowDispatch.zig").Queue) !*Tab {
     const self = try allocator.create(Tab);
     errdefer allocator.destroy(self);
     const title = try std.fmt.allocPrint(allocator, "Preview {s}", .{source.base.getName()});
@@ -1391,7 +1427,7 @@ pub fn initMarkdownPanel(factory: EditorViewFactory, allocator: Allocator, sourc
     const preview = try createMarkdownPreview(self, source.document, source_editor, config, palette);
     errdefer preview.deinit();
     self.markdown_panel = .{ .input = panel_input.input, .context = panel_input.context, .dispose = panel_input.dispose, .set_title = panel_input.set_title, .source = source.retain(), .source_group = group.id };
-    self.markdown_preview = preview.surfaceInterface();
+    self.markdown_preview = preview.surfaceInterface(manager);
     return self;
 }
 
@@ -1410,6 +1446,7 @@ fn createMarkdownPreview(self: *Tab, source: *EditorDocument, editor: ?*Editor, 
 pub fn updateMarkdownPanel(self: *Tab, source: *FileEditorInput, source_editor: ?*Editor) !void {
     const panel = &self.markdown_panel.?;
     if (panel.source == source and fromTab(self).?.editor == source_editor) return;
+    const manager: *Manager = @ptrCast(@alignCast(self.markdown_preview.?.delegate));
     const old = fromTab(self).?;
     const preview = try createMarkdownPreview(self, source.document, source_editor, old.options, old.theme);
     errdefer preview.deinit();
@@ -1420,17 +1457,17 @@ pub fn updateMarkdownPanel(self: *Tab, source: *FileEditorInput, source_editor: 
     old.deinit();
     panel.source.deinit();
     panel.source = source.retain();
-    self.markdown_preview = preview.surfaceInterface();
+    self.markdown_preview = preview.surfaceInterface(manager);
 }
 
-pub fn toggleMarkdownEditor(self: *Tab, config: MarkdownPreviewConfig, palette: ?*const theme_colors_mod.ThemeColors) !void {
+pub fn toggleMarkdownEditor(manager: *Manager, self: *Tab, config: MarkdownPreviewConfig, palette: ?*const theme_colors_mod.ThemeColors) !void {
     if (fromTab(self)) |preview| {
         preview.deinit();
         self.markdown_preview = null;
         if (self.file_input != null) self.input.editor_id = "default";
     } else {
         const preview = try createMarkdownPreview(self, self.editor.document, self.editor, config, palette);
-        self.markdown_preview = preview.surfaceInterface();
+        self.markdown_preview = preview.surfaceInterface(manager);
         if (self.file_input != null) self.input.editor_id = "vscode.markdown.preview.editor";
         self.view.detach();
     }
