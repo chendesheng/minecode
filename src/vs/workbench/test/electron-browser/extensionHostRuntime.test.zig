@@ -288,7 +288,7 @@ pub fn Tests(comptime Workbench: type) type {
             try editor.setCursorPosition(Position.init(1, 3));
             const watermark = @import("../../browser/parts/editor/editorGroupWatermark.zig");
             const surface = workbench.ui_window;
-            try workbench.part.layoutEditorArea(false, watermark.Colors.fromTheme(workbench.theme_palette), workbench.watermarkShortcuts());
+            try workbench.part.layoutEditorArea(false, watermark.Colors.fromTheme(workbench.theme_controller.theme_palette), workbench.watermarkShortcuts());
             try workbench.activeTab().?.view.paint();
             try surface.paintFrame();
             try workbench.commands.execute("editor.action.showHover");

@@ -6301,13 +6301,13 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 }
                 try std.testing.expect(found_comment);
             }
-            try std.testing.expect(workbench.theme_service.?.findThemeSettingsId("fixture-live-theme") != null);
-            try std.testing.expectEqualStrings("fixture-live-icons", workbench.theme_service.?.file_icon_registry.?.icon_themes[0].id);
+            try std.testing.expect(workbench.theme_controller.theme_service.?.findThemeSettingsId("fixture-live-theme") != null);
+            try std.testing.expectEqualStrings("fixture-live-icons", workbench.theme_controller.theme_service.?.file_icon_registry.?.icon_themes[0].id);
             {
                 const FileIconTheme = @import("../../services/themes/browser/fileIconThemeData.zig").FileIconThemeData;
                 var icon_arena = std.heap.ArenaAllocator.init(allocator);
                 defer icon_arena.deinit();
-                const icons = FileIconTheme.load(icon_arena.allocator(), io, workbench.theme_service.?.file_icon_registry, "fixture-live-icons", "", .{ .r = 0, .g = 0, .b = 0 });
+                const icons = FileIconTheme.load(icon_arena.allocator(), io, workbench.theme_controller.theme_service.?.file_icon_registry, "fixture-live-icons", "", .{ .r = 0, .g = 0, .b = 0 });
                 const icon = icons.forFile("sample.livex", null).?;
                 try std.testing.expectEqual(@as(u8, 0x12), icon.color.r);
                 try std.testing.expectEqual(@as(u8, 0x34), icon.color.g);
@@ -6365,8 +6365,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(workbench.terminal_controller.service.?.profile_service.profiles.items.len == 0);
             try std.testing.expect(workbench.configuration.?.registry.getConfigurationProperties().get("fixture.inactive.enabled") == null);
             try std.testing.expectEqualStrings("plaintext", workbench.activeTab().?.editor.languageId());
-            try std.testing.expect(workbench.theme_service.?.findThemeSettingsId("fixture-live-theme") == null);
-            try std.testing.expect(workbench.theme_service.?.file_icon_registry.?.icon_themes.len == 0);
+            try std.testing.expect(workbench.theme_controller.theme_service.?.findThemeSettingsId("fixture-live-theme") == null);
+            try std.testing.expect(workbench.theme_controller.theme_service.?.file_icon_registry.?.icon_themes.len == 0);
             try std.testing.expect(@import("../../../editor/common/tokenizationRegistry.zig").TokenizationRegistry.instance.get("fixture-live") == null);
             const keys = try host.services.context_keys(host.services.common.context);
             try std.testing.expectEqualStrings("from installed defaults", keys.getValue("fixture.delta.greeting").string);
@@ -8825,7 +8825,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try editor.setCursorPosition(fields);
             const watermark = @import("../../browser/parts/editor/editorGroupWatermark.zig");
             const surface = workbench.ui_window;
-            try workbench.part.layoutEditorArea(false, watermark.Colors.fromTheme(workbench.theme_palette), workbench.watermarkShortcuts());
+            try workbench.part.layoutEditorArea(false, watermark.Colors.fromTheme(workbench.theme_controller.theme_palette), workbench.watermarkShortcuts());
             try workbench.activeTab().?.view.paint();
             try surface.paintFrame();
             const grid = surface.grid();
@@ -9034,7 +9034,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const surface = workbench.ui_window;
             const tab = workbench.activeTab().?;
             try tab.view.refresh();
-            try workbench.part.layoutEditorArea(false, watermark.Colors.fromTheme(workbench.theme_palette), workbench.watermarkShortcuts());
+            try workbench.part.layoutEditorArea(false, watermark.Colors.fromTheme(workbench.theme_controller.theme_palette), workbench.watermarkShortcuts());
             try tab.view.paint();
             try surface.paintFrame();
         }
