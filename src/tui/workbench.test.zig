@@ -186,7 +186,6 @@ fn eventuallyContributions(wb: *Workbench) !void {
 }
 
 fn dispatchWindowKey(workbench: *Workbench, key: *const ui.KeyEvent) bool {
-    _ = workbench.ensureGlobalService() catch return false;
     var event = key.*;
     return ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &event, null);
 }
@@ -194,7 +193,6 @@ fn dispatchWindowKey(workbench: *Workbench, key: *const ui.KeyEvent) bool {
 // A native editor default (such as Home) can still run after the window
 // declined the shortcut. Only the listener cancels the keydown.
 fn dispatchWindowShortcut(workbench: *Workbench, key: *const ui.KeyEvent) bool {
-    _ = workbench.ensureGlobalService() catch return false;
     var event = key.*;
     workbench.ui_window.document().dispatchEvent(&event);
     return event.default_prevented;
@@ -4496,6 +4494,7 @@ test "Workbench: list keybindings route to the focused sidebar" {
         std.Io.sleep(workbench.async_io, .fromMilliseconds(1), .awake) catch {};
     }
     try std.testing.expect(old != workbench.user_keybindings.current);
+    try std.testing.expect(workbench.window_keybindings.current == null);
     workbench.focusEditor();
     try std.testing.expect(dispatchWindowKey(workbench, &y));
     const second_y = try workbench.activeTab().?.editor.model.getLineContent(1);

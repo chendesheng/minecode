@@ -1044,8 +1044,6 @@ pub const InputDelivery = struct {
                 try workbench.host_service.setFocus(focused);
             },
             .key => |*event| {
-                if (workbench.ui_window.hasModalOverlay()) return workbench.ui_window.document().dispatchEvent(event);
-                _ = try workbench.ensureGlobalService();
                 _ = workbench.dispatchFocusedDomKey(event);
             },
             .mouse => |*event| _ = try terminal_workbench.dispatchPointerInput(workbench, event),

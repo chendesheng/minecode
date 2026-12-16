@@ -59,6 +59,45 @@ pub const Options = struct {
     overrides: []const *const ResolvedKeybindingItem = &.{},
 };
 
+/// Port of _registerKeyListeners and _getResolver. The window subscription
+/// survives user keybinding changes. The terminal caches the resolved items
+/// together with their dispatch service because they share arena storage.
+pub const WindowKeybindings = struct {
+    window: *ui.Window,
+    context: *anyopaque,
+    create: *const fn (*anyopaque) anyerror!*KeybindingService,
+    report_failure: *const fn (*anyopaque, anyerror) void,
+    current: ?*KeybindingService = null,
+
+    pub fn registerKeyListeners(self: *WindowKeybindings) !void {
+        try self.window.addEventListener(.{ .context = self, .key_down = onKeyDown });
+    }
+
+    pub fn deinit(self: *WindowKeybindings) void {
+        _ = self.window.removeEventListener(.{ .context = self, .key_down = onKeyDown });
+        self.updateResolver();
+    }
+
+    pub fn updateResolver(self: *WindowKeybindings) void {
+        if (self.current) |service| service.deinit();
+        self.current = null;
+    }
+
+    pub fn get(self: *WindowKeybindings) !*KeybindingService {
+        if (self.current) |service| return service;
+        const service = try self.create(self.context);
+        self.current = service;
+        return service;
+    }
+
+    fn onKeyDown(ctx: ?*anyopaque, event: *ui.KeyEvent) void {
+        if (event.default_prevented or event.from_paste) return;
+        const self: *WindowKeybindings = @ptrCast(@alignCast(ctx.?));
+        const service = self.get() catch |err| return self.report_failure(self.context, err);
+        if (service.dispatch(event.*)) event.preventDefault();
+    }
+};
+
 pub const KeybindingService = struct {
     allocator: Allocator,
     arena: std.heap.ArenaAllocator,
@@ -71,7 +110,6 @@ pub const KeybindingService = struct {
     resolver: resolver_module.KeybindingResolver,
     service: AbstractKeybindingService,
     last_command: ?[]const u8 = null,
-    window_target: ?*ui.Window = null,
 
     pub fn init(allocator: Allocator, rules: []const registry_module.IKeybindingRule, executor: abstract_mod.CommandExecutor) !*KeybindingService {
         return initWithOptions(allocator, .{ .rules = rules, .executor = executor });
@@ -154,27 +192,7 @@ pub const KeybindingService = struct {
         return self;
     }
 
-    /// Port of _registerKeyListeners. A terminal supplies keydown only.
-    pub fn registerKeyListeners(self: *KeybindingService, window: *ui.Window) !void {
-        if (self.window_target == window) return;
-        try window.addEventListener(.{ .context = self, .key_down = onKeyDown });
-        self.unregisterKeyListeners();
-        self.window_target = window;
-    }
-
-    fn unregisterKeyListeners(self: *KeybindingService) void {
-        const window = self.window_target orelse return;
-        _ = window.removeEventListener(.{ .context = self, .key_down = onKeyDown });
-        self.window_target = null;
-    }
-
-    fn onKeyDown(ctx: ?*anyopaque, event: *ui.KeyEvent) void {
-        const self: *KeybindingService = @ptrCast(@alignCast(ctx.?));
-        if (!event.default_prevented and self.dispatch(event.*)) event.preventDefault();
-    }
-
     pub fn deinit(self: *KeybindingService) void {
-        self.unregisterKeyListeners();
         self.service.deinit();
         self.resolver.deinit();
         for (self.items.items) |item| {

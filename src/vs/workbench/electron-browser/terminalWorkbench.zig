@@ -405,7 +405,7 @@ pub const TerminalWorkbench = struct {
     /// Editor that owns the key event currently being dispatched through the
     /// editor keybinding service.
     editor_keybinding_target: ?*Editor = null,
-    global_service: ?*keybinding_service.KeybindingService,
+    window_keybindings: keybinding_service.WindowKeybindings,
     context_keys: ?*context_key_mod.ContextKeyService,
     tab_focus: @import("../../editor/browser/config/tabFocus.zig").TabFocus,
     configuration_context: @import("../../platform/contextkey/browser/contextKeyService.zig").ConfigAwareContextValuesContainer,
@@ -558,7 +558,12 @@ pub const TerminalWorkbench = struct {
         self.focus_hints = .{ .allocator = allocator, .host = focusHintsHost(self) };
         self.editor_service = null;
         self.editor_keybinding_target = null;
-        self.global_service = null;
+        self.window_keybindings = .{
+            .window = surface,
+            .context = self,
+            .create = createGlobalService,
+            .report_failure = reportInputFailure,
+        };
         self.context_keys = null;
         self.secret_backend = null;
         self.history_initialized = false;
@@ -644,6 +649,8 @@ pub const TerminalWorkbench = struct {
         self.user_keybindings = try user_keybindings_mod.UserKeybindingsLoader.create(allocator, io, self.async_io, &self.window_events);
         errdefer self.user_keybindings.destroy();
         _ = try self.user_keybindings.on_did_change.listen(self, onUserKeybindingsChanged);
+        try self.window_keybindings.registerKeyListeners();
+        errdefer self.window_keybindings.deinit();
         self.search_window = undefined;
         self.search_window.view = null;
         self.search_window.service = null;
@@ -1696,7 +1703,7 @@ pub const TerminalWorkbench = struct {
         _ = try self.services.set(@import("../services/workingCopy/common/workingCopyFileService.zig").working_copy_file_service_id, &self.working_copy_file_api);
         _ = try self.services.set(@import("../../editor/common/services/resolverService.zig").text_model_service_id, &self.text_model_api);
         self.opener_api = (editor_service_mod.EditorOpening.OpenerAdapter{ .opening = &self.editor_opening }).interface();
-        self.keybinding_labels = .{ .context = @ptrCast(&self.global_service), .lookup = keybinding_service.lookupCommandLabel };
+        self.keybinding_labels = .{ .context = @ptrCast(&self.window_keybindings.current), .lookup = keybinding_service.lookupCommandLabel };
         self.inlay_menu = .{ .context = self, .show = inlayHintMenu };
         _ = try self.services.set(@import("../../platform/opener/common/opener.zig").opener_service_id, &self.opener_api);
         _ = try self.services.set(@import("../../platform/actions/common/menuService.zig").menu_service_id, &self.menu_service);
@@ -2045,7 +2052,7 @@ pub const TerminalWorkbench = struct {
                 .preferences = &self.preferences_api,
                 .code_editors = &self.code_editor_api,
                 .lookup_keycaps = quickLookupKeycaps,
-                .keybindings = &self.global_service,
+                .keybindings = &self.window_keybindings.current,
                 .report_error = quickReportError,
                 .cancel_popups = quickCancelPopups,
                 .active_container = quickActiveContainer,
@@ -2478,9 +2485,7 @@ pub const TerminalWorkbench = struct {
         self.sidebar = null;
         self.deinitShellModels();
         if (self.editor_service) |service| service.deinit();
-        if (self.global_service) |service| {
-            service.deinit();
-        }
+        self.window_keybindings.deinit();
         self.user_keybindings.destroy();
         self.icon_registry.deinit();
         if (self.document_semantic_tokens) |feature| feature.shutdown();
@@ -4486,10 +4491,7 @@ pub const TerminalWorkbench = struct {
     }
 
     fn disposeKeybindingServices(self: *TerminalWorkbench) void {
-        if (self.global_service) |service| {
-            service.deinit();
-            self.global_service = null;
-        }
+        self.window_keybindings.updateResolver();
         if (self.editor_service) |service| {
             service.deinit();
             self.editor_service = null;
@@ -4590,7 +4592,11 @@ pub const TerminalWorkbench = struct {
     }
 
     pub fn ensureGlobalService(self: *TerminalWorkbench) !*keybinding_service.KeybindingService {
-        if (self.global_service) |service| return service;
+        return self.window_keybindings.get();
+    }
+
+    fn createGlobalService(ctx: *anyopaque) anyerror!*keybinding_service.KeybindingService {
+        const self: *TerminalWorkbench = @ptrCast(@alignCast(ctx));
         const context = try self.ensureContextKeys();
         const overrides = try self.user_keybindings.filteredOverrides(self, isKnownKeybindingCommand);
         defer self.allocator.free(overrides);
@@ -4601,9 +4607,6 @@ pub const TerminalWorkbench = struct {
             .context = context,
             .overrides = overrides,
         });
-        errdefer service.deinit();
-        try service.registerKeyListeners(self.ui_window);
-        self.global_service = service;
         return service;
     }
 
