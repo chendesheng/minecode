@@ -3855,13 +3855,6 @@ pub const TerminalWorkbench = struct {
             .changes_host = .{
                 .context = self,
                 .open_change = scmViewOpen,
-                .open_group_changes = struct {
-                    fn run(context: *anyopaque, group: *const @import("../contrib/scm/common/scm.zig").ISCMResourceGroup) !void {
-                        const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        const command = @import("../../../extensions/git/src/commands.zig").CommandContribution.multiDiffGroupCommandId(group) orelse return;
-                        _ = try host.commands.platform.executeWithArgument(command, @import("../../platform/commands/common/commands.zig").CommandArgument.from(@import("../contrib/scm/common/scm.zig").ISCMResourceGroup, group));
-                    }
-                }.run,
                 .resource_action = scmViewResourceAction,
                 .refresh = scmRefresh,
                 .focus_editor = scmFocusEditor,

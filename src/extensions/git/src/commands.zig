@@ -1877,14 +1877,7 @@ pub const CommandContribution = struct {
         }.run;
     }
 
-    pub fn multiDiffGroupCommandId(group: *const scm.ISCMResourceGroup) ?[]const u8 {
-        if (!std.mem.eql(u8, group.provider.provider_id, "git")) return null;
-        if (std.mem.eql(u8, group.id, "index")) return "git.viewStagedChanges";
-        if (matchesResourceGroup(group.id, "working")) return "git.viewChanges";
-        return null;
-    }
-
-    // The test fixture calls the extension's workingTree group "working".
+    // Native Git uses "working" for the upstream "workingTree" group.
     fn matchesResourceGroup(actual: []const u8, requested: []const u8) bool {
         return std.mem.eql(u8, actual, requested) or
             (std.mem.eql(u8, requested, "working") and std.mem.eql(u8, actual, "workingTree"));
@@ -1933,7 +1926,9 @@ pub const CommandContribution = struct {
     }
 
     const view_changes_visible = Expr{ .And = @constCast(&[_]*const Expr{ &git_enabled, &git_available }) };
-    const working_group = Expr{ .Equals = .{ .key = "scmResourceGroup", .value = .{ .string = "working" } } };
+    const working_tree = Expr{ .Equals = .{ .key = "scmResourceGroup", .value = .{ .string = "workingTree" } } };
+    const working_group = Expr{ .Or = @constCast(&[_]*const Expr{ &working_tree, &native_working }) };
+    const native_working = Expr{ .Equals = .{ .key = "scmResourceGroup", .value = .{ .string = "working" } } };
     const staged_group = Expr{ .Equals = .{ .key = "scmResourceGroup", .value = .{ .string = "index" } } };
     const git_provider = Expr{ .Equals = .{ .key = "scmProvider", .value = .{ .string = "git" } } };
     const working_group_visible = Expr{ .And = @constCast(&[_]*const Expr{ &git_provider, &working_group }) };

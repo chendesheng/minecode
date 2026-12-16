@@ -171,7 +171,7 @@ pub const Config = struct {
 pub const Host = struct {
     context: *anyopaque,
     open_change: *const fn (context: *anyopaque, resource: *ISCMResource) anyerror!void,
-    open_group_changes: ?*const fn (*anyopaque, *const ISCMResourceGroup) anyerror!void = null,
+    group_menus: ?struct { service: *MenuService, keys: keys.IContextKeyService } = null,
     editor_service: ?@import("../../../services/editor/common/editorService.zig").IEditorService = null,
     resource_action: ?*const fn (context: *anyopaque, action: ResourceAction, resource: *ISCMResource) anyerror!void = null,
     refresh: *const fn (context: *anyopaque) void,
@@ -479,7 +479,19 @@ pub const SCMViewPane = struct {
         visibility_listener: ?Subscription = null,
         input_listener: ?Subscription = null,
         groups_listener: ?Subscription = null,
-        listeners: std.AutoArrayHashMapUnmanaged(*ISCMResourceGroup, [2]Subscription) = .empty,
+        listeners: std.AutoArrayHashMapUnmanaged(*ISCMResourceGroup, GroupListeners) = .empty,
+
+        const GroupListeners = struct {
+            changed: Subscription,
+            resources: Subscription,
+            actions: ?*@import("menus.zig").SCMMenusItem,
+
+            fn dispose(self: GroupListeners) void {
+                self.changed.dispose();
+                self.resources.dispose();
+                if (self.actions) |actions| actions.destroy();
+            }
+        };
 
         fn destroy(self: *RepositoryItem) void {
             self.update.detach();
@@ -489,7 +501,7 @@ pub const SCMViewPane = struct {
             if (self.input_listener) |listener| listener.dispose();
             if (self.groups_listener) |listener| listener.dispose();
             self.arena.deinit();
-            for (self.listeners.values()) |pair| for (pair) |listener| listener.dispose();
+            for (self.listeners.values()) |entry| entry.dispose();
             self.listeners.deinit(self.view.allocator);
             self.view.allocator.destroy(self);
         }
@@ -500,16 +512,21 @@ pub const SCMViewPane = struct {
             while (index > 0) {
                 index -= 1;
                 if (std.mem.indexOfScalar(*ISCMResourceGroup, groups, self.listeners.keys()[index]) != null) continue;
-                for (self.listeners.values()[index]) |listener| listener.dispose();
+                self.listeners.values()[index].dispose();
                 self.listeners.swapRemoveAt(index);
             }
             try self.listeners.ensureTotalCapacity(self.view.allocator, groups.len);
             for (groups) |group| {
                 if (self.listeners.contains(group)) continue;
-                const changed = try group.on_did_change.listenSignal(self, updateChildren);
+                const actions = if (self.view.host.group_menus) |services|
+                    try @import("menus.zig").SCMMenusItem.create(self.view.allocator, services.service, services.keys, group)
+                else
+                    null;
+                errdefer if (actions) |item| item.destroy();
+                const changed = if (actions) |item| try item.menu.onDidChange.listenSignal(self, updateChildren) else try group.on_did_change.listenSignal(self, updateChildren);
                 errdefer changed.dispose();
                 const resources = try group.on_did_change_resources.listenSignal(self, updateChildren);
-                self.listeners.putAssumeCapacity(group, .{ changed, resources });
+                self.listeners.putAssumeCapacity(group, .{ .changed = changed, .resources = resources, .actions = actions });
             }
         }
 
@@ -1568,7 +1585,10 @@ pub const SCMViewPane = struct {
                 };
                 if (self.groupActionColumn(row_index, list_width)) |start| {
                     if (col >= start and col < start + css.inline_action_width) {
-                        if (self.host.open_group_changes) |open| try open(self.host.context, self.rows.items[row_index].group.?);
+                        const row_item = self.rows.items[row_index];
+                        if (self.groupAction(row_item)) |action| {
+                            if (action.enabled) try action.runWithArgument(@import("../../../../platform/commands/common/commands.zig").CommandArgument.from(ISCMResourceGroup, row_item.group.?));
+                        }
                         return true;
                     }
                 }
@@ -1645,10 +1665,16 @@ pub const SCMViewPane = struct {
 
     pub const open_group_changes_glyph: u21 = '▤';
 
+    fn groupAction(self: *const SCMViewPane, row: Row) ?*const @import("../../../../platform/actions/common/menuService.zig").MenuItemAction {
+        if (row.kind != .group) return null;
+        const repository = self.items.get(@constCast(row.repository.?)) orelse return null;
+        const entry = repository.listeners.get(@constCast(row.group.?)) orelse return null;
+        return (entry.actions orelse return null).primaryAction();
+    }
+
     fn groupActionColumn(self: *const SCMViewPane, index: usize, width: usize) ?usize {
         const row = self.rows.items[index];
-        if (row.kind != .group or self.host.open_group_changes == null) return null;
-        if (!row.group.?.multi_diff_editor_enable_view_changes) return null;
+        if (self.groupAction(row) == null) return null;
         if (!self.config.always_show_actions and self.hovered_row != index and !(self.list_focused and self.selection == index)) return null;
         const badge = countBadgeStart(0, width, row.count orelse 0) orelse return null;
         const start = badge -| (1 + css.inline_action_width);
@@ -2605,8 +2631,9 @@ pub const SCMViewPane = struct {
                 if (action) |start| {
                     const hovered = self.hovered_row == index and if (self.hovered_col) |col| col >= start and col < start + css.inline_action_width else false;
                     try template.actions[0].setTextContent(self.iconText(icon_presentation.codicon(codicons.Codicon.gitCompare, "▤")));
-                    try template.actions[0].setStyle(scmRowTextStyle(start + css.inline_action_width / 2, 1, palette.icon_foreground));
-                    if (hovered) try template.actions[0].setStyle(.{
+                    const enabled = self.groupAction(row).?.enabled;
+                    try template.actions[0].setStyle(scmRowTextStyle(start + css.inline_action_width / 2, 1, if (enabled) palette.icon_foreground else palette.disabled_foreground));
+                    if (hovered and enabled) try template.actions[0].setStyle(.{
                         .position = .absolute,
                         .left = .{ .cells = @floatFromInt(start + css.inline_action_width / 2) },
                         .top = .{ .cells = 0 },

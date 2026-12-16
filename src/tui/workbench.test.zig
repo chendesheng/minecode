@@ -17941,7 +17941,17 @@ test "Workbench: git scm integration opens live Changes group and retains surviv
     const b_index = b_click orelse return error.TestExpectedScmResource;
     const a_index = a_click orelse return error.TestExpectedScmResource;
     wb.setFocus(.sidebar);
-    var mouse: ui.MouseEvent = .{ .kind = .down, .button = .middle, .x = b_index % changes_cols, .y = b_index / changes_cols };
+    // The group toolbar observes the registered command precondition even
+    // after the row has been rendered. A disabled click must not open a tab.
+    const busy = try wb.context_keys.?.interface().createKey("operationInProgress", .{ .boolean = false });
+    defer busy.dispose();
+    busy.set(.{ .boolean = true });
+    const before_group_click = wb.activeTab();
+    var mouse: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = action_index % changes_cols, .y = action_index / changes_cols };
+    try std.testing.expect(try changes.handleMouse(&mouse, rect));
+    try std.testing.expectEqual(before_group_click, wb.activeTab());
+    busy.set(.{ .boolean = false });
+    mouse = .{ .kind = .down, .button = .middle, .x = b_index % changes_cols, .y = b_index / changes_cols };
     try std.testing.expect(try changes.handleMouse(&mouse, rect));
     try std.testing.expect(multi_diff_editor_mod.fromTab(wb.activeTab().?).?.input.isResolvingDocuments());
     for (0..6000) |_| {
