@@ -4,8 +4,10 @@
 pager, Git patch parser, stdin helper, service descriptors/singleton registry,
 UI window queue/events/presentation scheduler, desktop registration/launch
 composition and production TUI reachability check have been extracted from the
-shell. The four workbench shell sources and the remaining feature/input/render
-ownership migrations are still open.
+shell. The four baseline `src/tui/` production shell sources were retired from
+the production graph and their remaining adapters now live under
+`src/vs/workbench/electron-browser/`; the feature-owner, input-routing and
+centralized frame-preparation migrations below are still in progress.
 Implemented in the current branch:
 
 - `src/vs/platform/instantiation/common/{descriptors,extensions}.zig` and
@@ -26,9 +28,10 @@ Implemented in the current branch:
   `workbench.desktop.main.zig` owns desktop-only registrations; production TUI
   reachability is guarded by `scripts/check-workbench.zig`.
 
-Still open: the portable DesktopMain.open/feature-owner migrations that let
-the four `src/tui/` shell files be deleted, plus the remaining input-routing
-and centralized frame-preparation phases.
+Still open: the remaining feature owners inside the relocated terminal window
+adapters, the centralized input routing and frame-preparation phases, the
+extension readiness transport, and the final deletion of the temporary
+workbench owners.
 
 **Progress (continued)** — The four baseline `src/tui/` production files are
 gone from the production import graph: the terminal window/native adapter now
