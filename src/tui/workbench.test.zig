@@ -1689,18 +1689,15 @@ test "Workbench: tabs and editor content resolve pointer shapes" {
     const tab_x = pane.hits.items[0].start;
     const title_y = pane.rect.y.snap();
 
-    terminal_workbench.beginMousePointer(workbench);
     var over_tab = ui.MouseEvent{ .kind = .move, .x = tab_x, .y = title_y };
     try std.testing.expect(dispatchDomPointer(workbench, &over_tab));
     try std.testing.expectEqual(ui.Pointer.pointer, workbench.pointerShape());
 
-    terminal_workbench.beginMousePointer(workbench);
     var empty_strip = over_tab;
     empty_strip.x = pane.rect.right().snap() - 1;
     try std.testing.expect(dispatchDomPointer(workbench, &empty_strip));
     try std.testing.expectEqual(ui.Pointer.default, workbench.pointerShape());
 
-    terminal_workbench.beginMousePointer(workbench);
     const content = ui.MouseEvent{
         .kind = .move,
         .x = pane.rect.x.snap() + tab.editor.gutterWidth() + 1,
@@ -11668,7 +11665,6 @@ test "Workbench: stacked editor dividers use the editor background and sash colo
             try std.testing.expectEqual(expected_idle, cells.fg[at]);
         }
 
-        terminal_workbench.beginMousePointer(workbench);
         try dispatchWindowPointer(workbench, .{ .kind = .move, .x = x, .y = y });
         try std.testing.expectEqual(ui.Pointer.ns_resize, workbench.pointerShape());
         try renderFrame(workbench, &out.writer);
@@ -11694,9 +11690,9 @@ test "Workbench: stacked editor dividers use the editor background and sash colo
 
         try dispatchWindowPointer(workbench, .{ .kind = .up, .x = x, .y = y, .button = .left });
         try std.testing.expectEqual(ui.Pointer.ns_resize, workbench.pointerShape());
-        terminal_workbench.beginMousePointer(workbench);
+        // Outside the sash the editor body supplies the text cursor.
         try dispatchWindowPointer(workbench, .{ .kind = .move, .x = x, .y = y - 2 });
-        try std.testing.expectEqual(ui.Pointer.default, workbench.pointerShape());
+        try std.testing.expectEqual(ui.Pointer.text, workbench.pointerShape());
         try renderFrame(workbench, &out.writer);
         try std.testing.expectEqual(idle_background, cells.bg[background_at]);
         if (borders) {
@@ -13209,7 +13205,6 @@ test "Workbench: sidebar and single editor have outlines with and without cell b
                 const stroke = grid_cells.borderSetAt(border_x, 3).strokeAt(ui.cell_border.Segment.right) orelse return error.MissingSashStroke;
                 try std.testing.expectEqual(highlight, ui.cell.packColor(stroke.color.rgb));
             }
-            terminal_workbench.beginMousePointer(workbench);
             try dispatchWindowPointer(workbench, .{ .kind = .move, .x = x + 4, .y = 3 });
             try renderFrame(workbench, &out.writer);
             try std.testing.expectEqual(idle_background, grid_cells.bg[background_at]);
@@ -13232,7 +13227,6 @@ test "Workbench: sidebar and single editor have outlines with and without cell b
         const initial_capture_count = workbench.ui_window.document().active_capture_listeners;
         try dispatchWindowPointer(workbench, .{ .kind = .down, .x = editor_sash_x, .y = 3, .button = .left });
         try std.testing.expectEqual(initial_capture_count + 1, workbench.ui_window.document().active_capture_listeners);
-        terminal_workbench.beginMousePointer(workbench);
         try dispatchWindowPointer(workbench, .{ .kind = .move, .x = sidebar_sash_x, .y = 3 });
         try std.testing.expect(editor_split.first.rect.right().snap() < editor_sash_x);
         try dispatchWindowPointer(workbench, .{ .kind = .up, .x = sidebar_sash_x, .y = 3, .button = .left });
@@ -13277,7 +13271,6 @@ test "Workbench: dragging the sash above the bottom panel resizes it" {
             const x = ui.cell.snap(panel.floatX() + panel.floatW() / 2);
             const y = panel.y.snap() - inset;
             var event = ui.MouseEvent{ .kind = .move, .x = x, .y = y };
-            terminal_workbench.beginMousePointer(workbench);
             try dispatchWindowPointer(workbench, event);
             try std.testing.expectEqual(ui.Pointer.ns_resize, workbench.ui_window.pointer);
             try renderFrame(workbench, &output.writer);
@@ -15051,15 +15044,14 @@ fn dispatchWindowPointer(workbench: *Workbench, sample: ui.MouseEvent) !void {
 fn dispatchOverlayPointer(workbench: *Workbench, event: *ui.MouseEvent) !bool {
     const target = try workbench.ui_window.elementFromPoint(event.x, event.y) orelse return false;
     if (!workbench.layout.isOverlayTarget(target)) return false;
-    if (event.kind == .move) terminal_workbench.beginMousePointer(workbench);
-    try terminal_workbench.dispatchMouseAt(workbench, event);
+    _ = try workbench.ui_window.dispatchMouseAt(event);
     return true;
 }
 
 // Keep the caller's sample intact for tests that reuse coordinates.
 fn dispatchDomPointer(workbench: *Workbench, sample: *const ui.MouseEvent) bool {
     var event = sample.*;
-    terminal_workbench.dispatchMouseAt(workbench, &event) catch return false;
+    _ = workbench.ui_window.dispatchMouseAt(&event) catch return false;
     return event.document != null;
 }
 
@@ -18542,7 +18534,6 @@ test "Workbench: git scm integration opens live Changes group and retains surviv
     try std.testing.expect(open_glyph == '↗' or open_glyph == 0xea94);
     const idle = wb.ui_window.grid().bg[icon];
     for ([_]usize{ open_x, open_rect.x.snap() - 1 }) |x| {
-        terminal_workbench.beginMousePointer(wb);
         try dispatchWindowPointer(wb, .{ .kind = .move, .x = x, .y = open_y });
         try renderFrame(wb, &rendered_frame.writer);
         if (x == open_x) {
@@ -25272,7 +25263,8 @@ test "Workbench: host blur hides context menu and cancels active drags via focus
 
     try wb.commands.execute("editor.action.showContextMenu");
     var move = ui.MouseEvent{ .kind = .move, .x = 1, .y = 1 };
-    doc.dispatchMouse(doc.root.?, &move);
+    _ = try wb.ui_window.dispatchMouseAt(&move);
+    try std.testing.expectEqual(doc.root, move.target);
     try std.testing.expect(move.default_prevented and move.propagation_stopped);
     try std.testing.expect(wb.context_menu_service.current != null);
     try wb.host_service.setFocus(false);

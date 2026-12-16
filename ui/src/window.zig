@@ -1,4 +1,6 @@
 //! A document, a viewport, and the double-buffered cell renderer.
+//! Native modal layers have no element tree, so the viewport root stands
+//! in for the backdrop after pointer capture and before normal hit testing.
 //! TermDOM runs frame callbacks before rendering. Mounted terminal parts
 //! have persistent callbacks with WebKit-style cancellation during delivery.
 
@@ -665,6 +667,7 @@ pub const Window = struct {
     /// Returns whether hover changed, so a host can repaint after idle motion.
     pub fn dispatchMouseAt(self: *Window, event: *dom.MouseEvent) !bool {
         const moving = event.kind == .move;
+        if (moving) self.pointer = .default;
         // Pointer capture overrides event targeting, never elementFromPoint.
         // The captured node may be detached by the listener during dispatch.
         if (moving or event.kind == .up) if (self.doc.pointer_capture) |captured| {
@@ -674,6 +677,13 @@ pub const Window = struct {
             if (event.kind == .up) self.doc.pointer_capture = null;
             return changed;
         };
+        if (self.hasModalOverlay()) {
+            self.setPressedControl(null);
+            const backdrop = self.doc.root orelse return false;
+            const changed = moving and self.doc.hoverTarget() != backdrop;
+            dispatchWindowMouse(&self.doc, backdrop, event);
+            return changed;
+        }
         const hit_node = if (moving) try self.motionTargetAt(event.x, event.y) else try self.elementFromPoint(event.x, event.y);
         const changed = moving and self.doc.hoverTarget() != hit_node;
         const target = hit_node orelse {
@@ -697,6 +707,10 @@ pub const Window = struct {
         if (event.kind == .down) self.setPressedControl(if (event.button == .left) control_id else null);
         if (event.kind == .up or (moving and !std.meta.eql(control_id, pressed))) self.setPressedControl(null);
         dispatchWindowMouse(&self.doc, target, event);
+        // A control can supply its own cursor during motion. Otherwise use
+        // the pointer of the box under the cell after the event.
+        if (moving and self.pointer == .default)
+            self.pointer = (try self.pointerAt(event.x, event.y)) orelse .default;
         if (control != null and event.button == .left) {
             if (event.kind == .up and std.meta.eql(pressed, control_id)) {
                 var click = dom.MouseEvent{ .kind = .click, .button = .left, .x = event.x, .y = event.y, .mods = event.mods, .detail = event.detail };

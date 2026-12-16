@@ -206,14 +206,6 @@ pub fn cursorCell(workbench: *Workbench) ?@import("../../editor/standalone/brows
 }
 
 // Native input and terminal-capability adapters.
-/// Resets the requested shape before one mouse-move is routed. Each
-/// handler that recognizes a target sets its own shape; anything that
-/// consumes the event without setting one leaves the terminal default.
-/// Presses and releases keep the shape the last move established.
-pub fn beginMousePointer(self: *Workbench) void {
-    self.ui_window.pointer = .default;
-}
-
 /// Window gestures precede document capture, modal routing and hit testing.
 /// Native reports and keyboard-generated clicks use this same boundary.
 pub fn dispatchPointerInput(workbench: *Workbench, event: *ui.MouseEvent) !bool {
@@ -228,31 +220,12 @@ pub fn dispatchPointerInput(workbench: *Workbench, event: *ui.MouseEvent) !bool 
     const pointer_captured = workbench.window_events.beginPointerInput(.fromMouse(event.*));
     defer workbench.window_events.endPointerInput();
     if (pointer_captured) return true;
-    if (event.kind == .move) beginMousePointer(workbench);
-    if (workbench.ui_window.document().pointer_capture != null) switch (event.kind) {
-        .move, .up, .click, .dblclick => {
-            if (event.kind != .move) event.kind = .up;
-            _ = try workbench.ui_window.dispatchMouseAt(event);
-            return true;
-        },
-        else => {},
-    };
-    if (workbench.ui_window.hasModalOverlay()) {
-        const doc = workbench.ui_window.document();
-        doc.dispatchMouse(doc.root.?, event);
-        return true;
-    }
-    try dispatchMouseAt(workbench, event);
-    return event.document != null;
-}
-
-/// Hit testing and propagation belong to the window. A control can select
-/// a pointer during motion before falling back to the target's CSS cursor.
-pub fn dispatchMouseAt(self: *Workbench, event: *ui.MouseEvent) !void {
-    const window = self.ui_window;
+    const window = workbench.ui_window;
+    // Some terminal protocols encode the release as a completed click.
+    if ((event.kind == .click or event.kind == .dblclick) and window.document().pointer_capture != null)
+        event.kind = .up;
     _ = try window.dispatchMouseAt(event);
-    if (event.kind == .move and window.pointer == .default)
-        window.pointer = (try window.pointerAt(event.x, event.y)) orelse .default;
+    return event.document != null;
 }
 
 /// Hosts call this after the kitty graphics probe (and when it changes).

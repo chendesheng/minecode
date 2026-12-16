@@ -19,7 +19,11 @@ The modal flag belongs to the overlay registration and expires on removal.
 Like WebKit’s [active modal lookup](https://github.com/WebKit/WebKit/blob/main/Source/WebCore/dom/Document.cpp),
 the window checks the stack from the top. In this cell-based adaptation
 the existing window capture listeners receive key and pointer events
-before the underlying pane. A drag image does not block input.
+before the underlying pane. Pointer capture takes priority. Otherwise the
+window targets the viewport root as a modal backdrop and cancels any press
+on a covered control. A drag image does not block input. On ordinary mouse
+motion the window resets the pointer and uses the hit box's cursor if the
+control did not select a shape.
 
 The terminal reports mouse samples rather than browser drag events. The
 window queue copies coordinates, buttons and modifiers without retaining

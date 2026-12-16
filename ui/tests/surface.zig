@@ -7,6 +7,52 @@ const style = ui.style;
 const Pointer = ui.Pointer;
 const Surface = ui.Window;
 
+test "Surface: pointer capture precedes a modal backdrop and release cannot click through" {
+    var window = try Surface.init(std.testing.allocator, .{ .cols = 8, .rows = 3 });
+    defer window.deinit();
+    const doc = window.document();
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+    const button = try doc.createElement(.button);
+    try button.setStyle(.{ .width = .{ .cells = 4 }, .height = .{ .cells = 1 }, .pointer = .pointer });
+    _ = try root.appendChild(button);
+    var clicks: usize = 0;
+    const Listener = struct {
+        fn click(ctx: ?*anyopaque, _: *ui.MouseEvent) void {
+            const count: *usize = @ptrCast(@alignCast(ctx.?));
+            count.* += 1;
+        }
+        fn paintLayer(_: *anyopaque, _: Surface.OverlayTarget) !void {}
+    };
+    try button.addEventListener(.{ .context = &clicks, .click = Listener.click });
+    var down = ui.MouseEvent{ .kind = .down, .button = .left, .x = 1, .y = 0 };
+    _ = try window.dispatchMouseAt(&down);
+    try std.testing.expectEqual(button, down.target.?);
+    const layer = try window.addOverlay(.{ .context = &clicks, .paint = Listener.paintLayer, .z_index = 10, .modal = true });
+    var up = ui.MouseEvent{ .kind = .up, .button = .left, .x = 1, .y = 0 };
+    _ = try window.dispatchMouseAt(&up);
+    try std.testing.expectEqual(root, up.target.?);
+    try std.testing.expectEqual(0, clicks);
+    try button.setPointerCapture();
+    var move = ui.MouseEvent{ .kind = .move, .x = 7, .y = 2 };
+    _ = try window.dispatchMouseAt(&move);
+    try std.testing.expectEqual(button, move.target.?);
+    _ = try window.dispatchMouseAt(&up);
+    try std.testing.expect(!button.hasPointerCapture());
+    move.x = 1;
+    move.y = 0;
+    _ = try window.dispatchMouseAt(&move);
+    try std.testing.expectEqual(root, move.target.?);
+    try std.testing.expectEqual(Pointer.default, window.pointer);
+    window.removeOverlay(layer);
+    _ = try window.dispatchMouseAt(&move);
+    try std.testing.expectEqual(button, move.target.?);
+    try std.testing.expectEqual(Pointer.pointer, window.pointer);
+    _ = try window.dispatchMouseAt(&down);
+    _ = try window.dispatchMouseAt(&up);
+    try std.testing.expectEqual(1, clicks);
+}
+
 test "Surface: resize replaces the frame and re-solves layout" {
     const allocator = std.testing.allocator;
     var surface = try Surface.init(allocator, .{ .cols = 4, .rows = 2 });
