@@ -340,7 +340,6 @@ const tui = ui.tty;
 const input = ui.input;
 const vscode_profile = @import("../../platform/environment/node/userDataPath.zig");
 const Editor = @import("../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
-const SuggestController = @import("../../editor/contrib/suggest/browser/suggestController.zig").SuggestController;
 const View = @import("../../editor/standalone/browser/terminalEditorView.zig").View;
 const terminal_workbench = @import("./terminalHost.zig");
 const TerminalHostLoop = terminal_workbench.TerminalHostLoop;
@@ -1126,8 +1125,6 @@ const InputDelivery = struct {
                 if (try terminal_workbench.dispatchPriorityKeybinding(workbench, event)) return;
                 workbench.statusbar.main_part.clearHover();
                 if (workbench.quick_access.isOpen()) return workbench.ui_window.document().dispatchEvent(event);
-                const inline_completions = if (self.extension_host.*) |ext| &ext.inline_completions else null;
-                if (try handleInlineCompletionKey(workbench, inline_completions, event, self.needs_render)) return;
                 if (workbench.dispatchFocusedDomKey(event)) {
                     if (workbench.takeHintAction()) |action| try self.applyHintAction(action, now_ms);
                     self.needs_render.* = true;
@@ -1255,28 +1252,6 @@ const InputDelivery = struct {
         }
     }
 };
-
-/// Inline suggestions handle editor-scoped Tab and Escape.
-pub fn handleInlineCompletionKey(workbench: *Workbench, inline_completions: anytype, event: *ui.KeyEvent, needs_render: *bool) !bool {
-    const completions = inline_completions orelse return false;
-    if (workbench.is_pasting or event.mods.ctrl or event.mods.alt) return false;
-    if (event.key != .tab and event.key != .escape) return false;
-    const tab = workbench.activeTab() orelse return false;
-    if (!tab.view.isFocused() or !tab.view.hasEditorFocus()) return false;
-    const suggest_open = tab.editor.snippet_state.in_snippet_mode or (if (tab.editor.getInstantiatedContribution(SuggestController)) |suggest| suggest.isOpen() else false);
-    if (suggest_open) return false;
-
-    if (event.key == .tab) {
-        if (!tab.view.ghost_text.isVisible() or !try completions.handleTab()) return false;
-    } else {
-        // A model version change can invalidate the painted edit before the
-        // user rejects it; the provider must still receive the rejection.
-        if (!tab.view.ghost_text.isVisible() and !completions.hasSuggestion()) return false;
-        completions.dismiss();
-    }
-    needs_render.* = true;
-    return true;
-}
 
 /// Routes one editor keydown through the built-in extension key handler.
 ///

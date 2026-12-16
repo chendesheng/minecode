@@ -143,19 +143,18 @@ pub const Session = struct {
         const tab = next orelse return;
         if (tab.editor.read_only or tab.isImage() or tab.terminal_control != null or tab.markdown_preview != null) return;
         const controller = tab.editor.getContribution(Controller) orelse return;
-        controller.bind(.{ .context = self, .keys = &self.keys, .window = self.window, .enabled = enabled, .request = startRequest, .cancel = cancel, .accepted = accepted, .refresh = refresh, .detach = detached });
+        controller.bind(.{ .context = self, .keys = &self.keys, .window = self.window, .enabled = enabled, .request = startRequest, .cancel = cancel, .has_request = hasRequest, .accepted = accepted, .refresh = refresh, .detach = detached });
         self.controller = controller;
     }
 
     pub fn dismiss(self: *Session) void {
         if (self.controller) |ctrl| ctrl.dismiss();
     }
-    pub fn hasSuggestion(self: *Session) bool {
+    fn hasRequest(context: *anyopaque) bool {
+        const self = from(context);
         return self.pending != null or self.list_id != null;
     }
-    pub fn handleTab(self: *Session) !bool {
-        return if (self.controller) |ctrl| ctrl.handleTab() else false;
-    }
+
     fn release(self: *Session, id: i64) void {
         var reason: std.json.ObjectMap = .empty;
         reason.put(self.arena.allocator(), "kind", .{ .string = "other" }) catch return;

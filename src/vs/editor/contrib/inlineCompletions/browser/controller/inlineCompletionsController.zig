@@ -1,12 +1,15 @@
 // Port of src/vs/editor/contrib/inlineCompletions/browser/controller/inlineCompletionsController.ts.
 // The terminal view supplies ghost text and the extension host supplies RPC.
 // A window task runs after cursor updates. Each widget owns its own requests.
+// Escape can cancel an in-flight terminal RPC before any ghost text exists.
+// Visible suggestions use the registered editor bindings instead.
 const std = @import("std");
 const Editor = @import("../../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const view = @import("../../../../browser/widget/codeEditor/terminalEditorView.zig");
 const Position = @import("../../../../common/core/position.zig").Position;
 const Range = @import("../../../../common/core/range.zig").Range;
 const TextReplacement = @import("../../../../common/core/edits/textEdit.zig").TextReplacement;
+const model = @import("../model/inlineCompletionsModel.zig");
 const visibility = @import("../model/inlineCompletionIsVisible.zig");
 const inline_view = @import("../view/inlineEdits/inlineEditsViewInterface.zig");
 const SuggestController = @import("../../../suggest/browser/suggestController.zig").SuggestController;
@@ -23,13 +26,14 @@ pub const InlineCompletionsController = struct {
         enabled: *const fn (*anyopaque) bool,
         request: *const fn (*anyopaque, i64) anyerror!void,
         cancel: *const fn (*anyopaque, bool) void,
+        has_request: ?*const fn (*anyopaque) bool = null,
         accepted: *const fn (*anyopaque) anyerror!void,
         refresh: *const fn (*anyopaque) void,
         detach: *const fn (*anyopaque) void,
     };
     editor: *Editor,
     transport: ?Transport = null,
-    listeners: [8]?Subscription = @splat(null),
+    listeners: [9]?Subscription = @splat(null),
     suggest_listener: ?Subscription = null,
     edit_task: dispatch.Task = .{},
     request_task: dispatch.Task = .{},
@@ -52,6 +56,7 @@ pub const InlineCompletionsController = struct {
         self.listeners[5] = try editor.on_will_change_model.listenSignal(self, stop);
         self.listeners[6] = try editor.on_will_dispose.listenSignal(self, closing);
         self.listeners[7] = try editor.on_did_change_model_language.listenSignal(self, stop);
+        self.listeners[8] = try editor.on_did_key_down.listenDisposable(self, onKeyDown);
         return self;
     }
 
@@ -69,6 +74,18 @@ pub const InlineCompletionsController = struct {
         self.suggest_listener = null;
         self.transport = null;
         host.detach(host.context);
+    }
+
+    fn onKeyDown(event: *@import("ui").KeyEvent, self: *@This()) !void {
+        if (event.key != .escape or event.mods.ctrl or event.mods.alt or event.from_paste or event.default_prevented) return;
+        const host = self.transport orelse return;
+        const has_request = host.has_request orelse return;
+        if (!has_request(host.context) or !self.eligible()) return;
+        const surface = view.ViewBinding.currentView(self.editor) orelse return;
+        if (!surface.isFocused() or !surface.hasEditorFocus() or surface.ghost_text.isVisible()) return;
+        self.dismiss();
+        event.preventDefault();
+        event.stopPropagation();
     }
 
     fn closing(self: *@This()) !void {
@@ -167,7 +184,14 @@ pub const InlineCompletionsController = struct {
         if (self.transport.?.keys) |keys| {
             keys.suggestion.set(.{ .boolean = !is_edit });
             keys.edit.set(.{ .boolean = is_edit });
-            keys.at_edit.set(.{ .boolean = is_edit and inline_view.tabAction(range, self.position) != .jump });
+            if (is_edit) {
+                keys.setEditPosition(inline_view.tabAction(range, self.position) == .accept);
+            } else {
+                const info: model.IndentationInfo = model.getIndentationInfo(self.editor.model, self.position, ghost.text() orelse "") catch .{};
+                keys.has_indent.set(.{ .boolean = info.starts_with_indentation });
+                keys.less_than_tab.set(.{ .boolean = info.less_than_tab_size });
+                keys.selection.set(.{ .boolean = !self.editor.modelSelection().isEmpty() });
+            }
         }
         surface.invalidate();
         return true;
@@ -198,14 +222,10 @@ pub const InlineCompletionsController = struct {
         defer self.jumping = false;
         if (!try ghost.jump()) return false;
         if (ghost.jumpPosition()) |target| self.position = target;
-        if (host.keys) |keys| keys.at_edit.set(.{ .boolean = inline_view.tabAction(range, self.position) != .jump });
+        if (host.keys) |keys| keys.setEditPosition(inline_view.tabAction(range, self.position) == .accept);
         self.version = self.editor.model.getVersionId();
         host.refresh(host.context);
         return true;
-    }
-
-    pub fn handleTab(self: *@This()) !bool {
-        return try self.jump() or try self.accept();
     }
 
     pub fn accept(self: *@This()) !bool {

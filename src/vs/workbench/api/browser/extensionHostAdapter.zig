@@ -7206,7 +7206,11 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             defer before_inline.deinit();
             const inline_keys = try workbench.ensureContextKeys();
             try std.testing.expect(inline_keys.getValue("inlineSuggestionVisible").boolean);
-            try workbench.commands.execute("editor.action.inlineSuggest.commit");
+            var accept_key = @import("ui").KeyEvent{ .key = .tab };
+            const resolver = try workbench.ensureGlobalService();
+            try std.testing.expectEqualStrings("editor.action.inlineSuggest.commit", resolver.softDispatch(accept_key).commandId orelse "");
+            workbench.ui_window.document().dispatchEvent(&accept_key);
+            try std.testing.expect(accept_key.default_prevented);
             try std.testing.expect(!inline_keys.getValue("inlineSuggestionVisible").boolean);
             var after_inline = try model.getLineContent(1);
             defer after_inline.deinit();

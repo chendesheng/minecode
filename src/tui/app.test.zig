@@ -40,7 +40,6 @@ const ReloadState = desktop_main.ReloadState;
 const SessionOnShutdown = desktop_main.SessionOnShutdown(std.meta.Child(@FieldType(Workbench, "part")));
 const appendDefaultPath = desktop_main.appendDefaultPath;
 const classifyPaths = desktop_main.classifyPaths;
-const handleInlineCompletionKey = app.handleInlineCompletionKey;
 const dispatchExtensionKey = app.dispatchExtensionKey;
 
 test "app: a path-less command line opens the current directory" {
@@ -131,27 +130,6 @@ test "app: quick input owns keyboard focus with an empty editor and extension ho
     try std.testing.expectEqual(.editor, workbench.focus);
     try std.testing.expect(workbench.activeTab() == null);
 
-    const InlineCompletions = struct {
-        dismissals: usize = 0,
-        accepts: usize = 0,
-
-        pub fn hasSuggestion(_: *@This()) bool {
-            return true;
-        }
-
-        pub fn handleTab(self: *@This()) !bool {
-            self.accepts += 1;
-            return true;
-        }
-
-        pub fn dismiss(self: *@This()) void {
-            self.dismissals += 1;
-        }
-    };
-    var completions = InlineCompletions{};
-    const host: ?*InlineCompletions = &completions;
-    var needs_render = false;
-
     _ = try workbench.ensureGlobalService();
     const doc = workbench.ui_window.document();
     const listeners = doc.document_listeners.items.len;
@@ -179,16 +157,12 @@ test "app: quick input owns keyboard focus with an empty editor and extension ho
     try std.testing.expect(!workbench.isQuickAccessOpen());
 
     try std.testing.expectEqual(listeners, doc.document_listeners.items.len);
-    // Without an editor, neither ordinary keys nor editor-only keys are
-    // consumed by the inline suggestion handler.
     var typed = ui.KeyEvent{ .key = .{ .char = 'x' } };
     doc.dispatchEvent(&typed);
     try std.testing.expect(!typed.default_prevented);
-    try std.testing.expect(!try handleInlineCompletionKey(workbench, host, &typed, &needs_render));
-    try std.testing.expect(!try handleInlineCompletionKey(workbench, host, &tab, &needs_render));
-    try std.testing.expect(!try handleInlineCompletionKey(workbench, host, &escape, &needs_render));
-    try std.testing.expectEqual(@as(usize, 0), completions.accepts);
-    try std.testing.expectEqual(@as(usize, 0), completions.dismissals);
+    const bindings = try workbench.ensureGlobalService();
+    try std.testing.expect(bindings.softDispatch(tab).commandId == null);
+    try std.testing.expect(bindings.softDispatch(escape).commandId == null);
 
     // A real editor has focus again. While the picker owns focus, Escape
     // closes it rather than rejecting a pending inline suggestion.
@@ -201,20 +175,86 @@ test "app: quick input owns keyboard focus with an empty editor and extension ho
     workbench.focusEditor();
     const editor_tab = workbench.activeTab().?;
     try std.testing.expect(editor_tab.view.isFocused());
+    const Probe = struct {
+        pending: bool = false,
+        accepts: usize = 0,
+        fn get(context: *anyopaque) *@This() {
+            return @ptrCast(@alignCast(context));
+        }
+        fn enabled(_: *anyopaque) bool {
+            return true;
+        }
+        fn request(context: *anyopaque, _: i64) !void {
+            get(context).pending = true;
+        }
+        fn cancel(context: *anyopaque, _: bool) void {
+            get(context).pending = false;
+        }
+        fn accepted(context: *anyopaque) !void {
+            get(context).accepts += 1;
+        }
+        fn hasRequest(context: *anyopaque) bool {
+            return get(context).pending;
+        }
+        fn noop(_: *anyopaque) void {}
+    };
+    var probe = Probe{};
+    const Inline = @import("../vs/editor/contrib/inlineCompletions/browser/controller/inlineCompletionsController.zig").InlineCompletionsController;
+    const Keys = @import("../vs/editor/contrib/inlineCompletions/browser/controller/inlineCompletionContextKeys.zig").InlineCompletionContextKeys;
+    const context_keys = try workbench.ensureContextKeys();
+    var keys = try Keys.init(context_keys.interface());
+    defer keys.deinit();
+    const ctrl = editor_tab.editor.getContribution(Inline).?;
+    ctrl.bind(.{ .context = &probe, .window = &workbench.window_events, .keys = &keys, .has_request = Probe.hasRequest, .enabled = Probe.enabled, .request = Probe.request, .cancel = Probe.cancel, .accepted = Probe.accepted, .refresh = Probe.noop, .detach = Probe.noop });
+    defer ctrl.unbind();
     doc.dispatchEvent(&open);
     try std.testing.expect(open.default_prevented);
     try std.testing.expect(!editor_tab.view.isFocused());
+    try ctrl.trigger();
+    try std.testing.expect(probe.pending);
     doc.dispatchEvent(&escape);
     try std.testing.expect(escape.default_prevented);
     try std.testing.expect(!workbench.isQuickAccessOpen());
-    try std.testing.expectEqual(@as(usize, 0), completions.dismissals);
+    try std.testing.expect(probe.pending);
     try std.testing.expect(editor_tab.view.isFocused());
-
     try std.testing.expectEqual(listeners, doc.document_listeners.items.len);
-    // With the editor focused and no overlay, the existing Escape behavior
-    // still rejects the session's pending inline suggestion.
-    try std.testing.expect(try handleInlineCompletionKey(workbench, host, &escape, &needs_render));
-    try std.testing.expectEqual(@as(usize, 1), completions.dismissals);
+    try std.testing.expect(ctrl.show(.init(1, 1, 1, 1), "new ", false, null));
+    try std.testing.expectEqualStrings("editor.action.inlineSuggest.commit", bindings.softDispatch(tab).commandId orelse "");
+    try workbench.commands.execute("editor.action.toggleTabFocusMode");
+    try std.testing.expect(bindings.softDispatch(tab).commandId == null);
+    try workbench.commands.execute("editor.action.toggleTabFocusMode");
+    try std.testing.expectEqualStrings("editor.action.inlineSuggest.hide", bindings.softDispatch(escape).commandId orelse "");
+    doc.dispatchEvent(&escape);
+    try std.testing.expect(escape.default_prevented and !probe.pending);
+    try std.testing.expect(!editor_tab.view.ghost_text.isVisible());
+
+    try ctrl.trigger();
+    try std.testing.expect(ctrl.show(.init(1, 1, 1, 1), "\tindent", false, null));
+    try std.testing.expect(context_keys.getValue("inlineSuggestionHasIndentation").boolean);
+    try std.testing.expect(!context_keys.getValue("inlineSuggestionHasIndentationLessThanTabSize").boolean);
+    try std.testing.expect(bindings.softDispatch(tab).commandId == null);
+    doc.dispatchEvent(&escape);
+
+    try ctrl.trigger();
+    try std.testing.expect(ctrl.show(.init(1, 5, 1, 6), "z", true, .init(1, 5)));
+    try std.testing.expectEqualStrings("editor.action.inlineSuggest.jump", bindings.softDispatch(tab).commandId orelse "");
+    doc.dispatchEvent(&tab);
+    try std.testing.expectEqual(5, editor_tab.editor.modelCursorPosition().column);
+    try std.testing.expectEqual(0, probe.accepts);
+    try std.testing.expectEqualStrings("editor.action.inlineSuggest.commit", bindings.softDispatch(tab).commandId orelse "");
+    doc.dispatchEvent(&tab);
+    try std.testing.expectEqual(1, probe.accepts);
+    try std.testing.expect(!editor_tab.view.ghost_text.isVisible());
+    const content = try editor_tab.editor.model.getLineContent(1);
+    defer content.deinit();
+    try std.testing.expectEqualStrings("sampze", content.items);
+
+    // A request may still need cancellation with no visible ghost text.
+    try ctrl.trigger();
+    var pending_escape = ui.KeyEvent{ .key = .escape };
+    _ = try editor_tab.handleEditorKey(&pending_escape, &workbench.is_pasting, 0, null);
+    try std.testing.expect(pending_escape.default_prevented);
+    try std.testing.expect(!probe.pending);
 }
 
 test "app: vim motions reach the hover before the extension key handler" {
