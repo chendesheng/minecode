@@ -15,8 +15,7 @@ fn tabDispatchEditorKey(context: *anyopaque, event: *const KeyInputEvent, fallba
     const tab: *Tab = @ptrCast(@alignCast(context));
     var key = event.*;
     const editor = textControl(tab) orelse return;
-    var is_pasting = false;
-    _ = tab.handleEditorKey(&key, &is_pasting, time_compat.milliTimestamp(editor.clockIo()), fallback) catch |err| {
+    _ = tab.handleEditorKey(&key, time_compat.milliTimestamp(editor.clockIo()), fallback) catch |err| {
         editor.setMessage("edit failed: {s}", .{@errorName(err)});
     };
 }
@@ -195,6 +194,7 @@ pub const BuiltinExtensionHost = struct {
     // The extension API observes the editor with text focus. A focused
     // widget keeps its keys, even when a modal extension is enabled.
     pub fn dispatchEditorKey(self: *BuiltinExtensionHost, event: *KeyInputEvent) bool {
+        if (event.from_paste or event.key == .paste_start or event.key == .paste_end) return false;
         if (!self.hasKeyHandlers()) return false;
         const tab = self.services.editors.activeEditorPane() orelse return false;
         // The compiled modal handlers have no upstream browser equivalent.

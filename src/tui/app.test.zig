@@ -257,7 +257,7 @@ test "app: quick input owns keyboard focus with an empty editor and extension ho
     // A request may still need cancellation with no visible ghost text.
     try ctrl.trigger();
     var pending_escape = ui.KeyEvent{ .key = .escape };
-    _ = try editor_tab.handleEditorKey(&pending_escape, &workbench.is_pasting, 0, null);
+    _ = try editor_tab.handleEditorKey(&pending_escape, 0, null);
     try std.testing.expect(pending_escape.default_prevented);
     try std.testing.expect(!probe.pending);
 }

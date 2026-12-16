@@ -486,7 +486,6 @@ pub const TerminalWorkbench = struct {
     list_focus_subscription: ?@import("../../base/common/event.zig").SignalSubscription = null,
     list_selection_subscription: ?@import("../../base/common/event.zig").SignalSubscription = null,
     list_scroll_subscription: ?@import("../../base/common/event.zig").SignalSubscription = null,
-    is_pasting: bool = false,
     trust_requests: @import("../services/workspaces/common/workspaceTrust.zig").WorkspaceTrustRequestService,
     trust_request_api: @import("../../platform/workspace/common/workspaceTrust.zig").IWorkspaceTrustRequestService,
     git_extension: @import("../../../extensions/git/src/main.zig").GitExtension = undefined,
@@ -577,7 +576,6 @@ pub const TerminalWorkbench = struct {
         self.theme_controller = .{ .host = themeLifecycleHost(self) };
         self.textmate_background = null;
         self.rows = surface.document().rows;
-        self.is_pasting = false;
         self.terminal_controller.initInPlace(terminalWindowHost(self), options.pty_host);
         self.terminal_controller.attachWindow(surface);
         errdefer self.terminal_controller.attachWindow(null);

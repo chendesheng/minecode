@@ -2,8 +2,9 @@
 //! in `src/vs/editor/browser/widget/codeEditor/codeEditorWidget.ts`.
 //!
 //! Translates an already-decoded ui KeyEvent into editor commands and type/paste
-//! operations. Raw input, terminal quit and the read loop remain in src/tui;
-//! widget dispatch uses the view's explicit key-target interface. Terminal
+//! operations. Like TextAreaEditContextInput.onPaste, the paste event
+//! carries the entire text. A decoded boundary marker has no payload.
+//! Widget dispatch uses the view's explicit key-target interface. Terminal
 //! bracketed paste and the legacy navigation fallbacks are adaptations to input
 //! with no browser keyboard/composition event source.
 
@@ -23,22 +24,15 @@ pub fn isCtrlChar(event: input.KeyEvent, wanted: u21) bool {
 
 /// Dispatch one decoded editor event. The legacy bool result is always false;
 /// host-level actions have already been handled by the caller.
-pub fn dispatch(editor: *Editor, event: input.KeyEvent, is_pasting: *bool) bool {
+pub fn dispatch(editor: *Editor, event: input.KeyEvent) bool {
     editor.onBeforeInteractionEvent();
     editor.clearMessage();
 
-    if (is_pasting.*) {
-        switch (event.key) {
-            .paste_end => {
-                is_pasting.* = false;
-                return false;
-            },
-            .text => |text| {
-                editor.pasteText(text) catch |err| editor.setMessage("edit failed: {s}", .{@errorName(err)});
-                return false;
-            },
-            else => return false,
+    if (event.from_paste) {
+        if (event.key == .text and event.key.text.len != 0) {
+            editor.pasteText(event.key.text) catch |err| editor.setMessage("edit failed: {s}", .{@errorName(err)});
         }
+        return false;
     }
 
     if (editor.dispatchShortcut(event) catch |err| blk: {
@@ -49,11 +43,7 @@ pub fn dispatch(editor: *Editor, event: input.KeyEvent, is_pasting: *bool) bool 
     }
 
     switch (event.key) {
-        .paste_start => {
-            is_pasting.* = true;
-            return false;
-        },
-        .paste_end => return false,
+        .paste_start, .paste_end => return false,
         .f1, .f2, .f3, .f4, .f5, .f6, .f7, .f8, .f9, .f10, .f11, .f12 => {},
         .text => |text| {
             var offset: usize = 0;
@@ -149,11 +139,11 @@ pub fn dispatch(editor: *Editor, event: input.KeyEvent, is_pasting: *bool) bool 
 }
 
 const ContributionView = @import("terminalEditorView.zig").IEditorView;
-pub fn handleViewKey(editor: *Editor, view: *ContributionView, event: *@import("ui").KeyEvent, pasting: *bool, now_ms: i64, fallback: ?@import("ui").KeyEvent) !bool {
+pub fn handleViewKey(editor: *Editor, view: *ContributionView, event: *@import("ui").KeyEvent, now_ms: i64, fallback: ?@import("ui").KeyEvent) !bool {
     if (view.interface().dispatchTextSelectionCopy(event)) return false;
-    if (ViewBinding.input(editor)) |handler| return handler.key(view, event, pasting, now_ms, fallback);
+    if (ViewBinding.input(editor)) |handler| return handler.key(view, event, now_ms, fallback);
     if (view.interface().dispatchKey(event)) return false;
-    return dispatch(editor, fallback orelse event.*, pasting);
+    return dispatch(editor, fallback orelse event.*);
 }
 
 pub fn handleViewMouse(editor: *Editor, view: *ContributionView, event: *@import("ui").MouseEvent) !bool {

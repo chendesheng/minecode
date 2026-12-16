@@ -160,8 +160,40 @@ const TestShortcutHost = struct {
     }
 };
 
-fn dispatch(editor: *Editor, event: input.KeyEvent, is_pasting: *bool) bool {
-    return editorInputDispatch.dispatch(editor, event, is_pasting);
+fn dispatch(editor: *Editor, event: input.KeyEvent) bool {
+    return editorInputDispatch.dispatch(editor, event);
+}
+
+test "app: a decoded paste belongs to its receiving editor and undoes as one edit" {
+    const a = std.testing.allocator;
+    const first = try editor_all.createFromText(a, std.testing.io, "first", "first.txt", 40, 8);
+    defer {
+        first.deinit();
+        a.destroy(first);
+    }
+    const second = try editor_all.createFromText(a, std.testing.io, "second", "second.txt", 40, 8);
+    defer {
+        second.deinit();
+        a.destroy(second);
+    }
+    var keys = try input.decodeKeys(a, "\x1b[200~猫\nmore\x1b[201~");
+    defer keys.deinit(a);
+    try std.testing.expectEqual(@as(usize, 3), keys.items.len);
+    _ = dispatch(first, keys.items[0]);
+    _ = dispatch(second, keys.items[1]);
+    _ = dispatch(second, keys.items[2]);
+    _ = dispatch(first, .{ .key = .{ .char = 'x' } });
+    const typed = try first.model.getLineContent(1);
+    defer typed.deinit();
+    try std.testing.expectEqualStrings("xfirst", typed.items);
+    const pasted = try second.model.getLineContent(2);
+    defer pasted.deinit();
+    try std.testing.expectEqualStrings("moresecond", pasted.items);
+    try second.undo();
+    try std.testing.expectEqual(@as(usize, 1), second.model.getLineCount());
+    const restored = try second.model.getLineContent(1);
+    defer restored.deinit();
+    try std.testing.expectEqualStrings("second", restored.items);
 }
 
 test "app: q inserts text" {
@@ -173,9 +205,8 @@ test "app: q inserts text" {
         allocator.destroy(editor);
     }
 
-    var pasting = false;
     const q_event = input.KeyEvent{ .key = .{ .text = "q" } };
-    try std.testing.expect(!dispatch(editor, q_event, &pasting));
+    try std.testing.expect(!dispatch(editor, q_event));
     const line = try editor.model.getLineContent(1);
     defer line.deinit();
     try std.testing.expectEqualStrings("qhello", line.items);
@@ -195,21 +226,20 @@ test "app: move lines and line comment shortcuts" {
     var shortcuts = try TestShortcutHost.create(allocator, editor);
     defer shortcuts.destroy();
 
-    var pasting = false;
     const alt_down = input.KeyEvent{ .key = .down, .mods = .{ .alt = true } };
-    try std.testing.expect(!dispatch(editor, alt_down, &pasting));
+    try std.testing.expect(!dispatch(editor, alt_down));
     const first = try editor.model.getLineContent(1);
     defer first.deinit();
     try std.testing.expectEqualStrings("b", first.items);
 
     const ctrl_slash = input.KeyEvent{ .key = .{ .char = '/' }, .mods = .{ .ctrl = true } };
-    try std.testing.expect(!dispatch(editor, ctrl_slash, &pasting));
+    try std.testing.expect(!dispatch(editor, ctrl_slash));
     const second = try editor.model.getLineContent(2);
     defer second.deinit();
     try std.testing.expectEqualStrings("// a", second.items);
 
     const ctrl_l = input.KeyEvent{ .key = .{ .char = 'l' }, .mods = .{ .ctrl = true } };
-    try std.testing.expect(!dispatch(editor, ctrl_l, &pasting));
+    try std.testing.expect(!dispatch(editor, ctrl_l));
     try std.testing.expectEqual(@as(usize, 2), editor.modelSelection().endLineNumber);
 }
 
@@ -231,15 +261,14 @@ test "app: folding shortcuts fold and unfold the current region" {
     var shortcuts = try TestShortcutHost.create(allocator, editor);
     defer shortcuts.destroy();
 
-    var pasting = false;
     const ctrl_k = input.KeyEvent{ .key = .{ .char = 'k' }, .mods = .{ .ctrl = true } };
     const ctrl_l = input.KeyEvent{ .key = .{ .char = 'l' }, .mods = .{ .ctrl = true } };
-    try std.testing.expect(!dispatch(editor, ctrl_k, &pasting));
-    try std.testing.expect(!dispatch(editor, ctrl_l, &pasting));
+    try std.testing.expect(!dispatch(editor, ctrl_k));
+    try std.testing.expect(!dispatch(editor, ctrl_l));
     try std.testing.expectEqual(@as(usize, 2), editor.viewLineCount());
 
-    try std.testing.expect(!dispatch(editor, ctrl_k, &pasting));
-    try std.testing.expect(!dispatch(editor, ctrl_l, &pasting));
+    try std.testing.expect(!dispatch(editor, ctrl_k));
+    try std.testing.expect(!dispatch(editor, ctrl_l));
     try std.testing.expectEqual(@as(usize, 5), editor.viewLineCount());
 }
 
@@ -254,9 +283,8 @@ test "app: jump to bracket shortcut" {
     var shortcuts = try TestShortcutHost.create(allocator, editor);
     defer shortcuts.destroy();
 
-    var pasting = false;
     const ctrl_backslash = input.KeyEvent{ .key = .{ .char = '\\' }, .mods = .{ .ctrl = true } };
-    try std.testing.expect(!dispatch(editor, ctrl_backslash, &pasting));
+    try std.testing.expect(!dispatch(editor, ctrl_backslash));
     try std.testing.expectEqual(@as(usize, 3), editor.modelCursorPosition().column);
 }
 
@@ -271,9 +299,8 @@ test "app: indent lines shortcut" {
     var shortcuts = try TestShortcutHost.create(allocator, editor);
     defer shortcuts.destroy();
 
-    var pasting = false;
     const ctrl_bracket = input.KeyEvent{ .key = .{ .char = ']' }, .mods = .{ .ctrl = true } };
-    try std.testing.expect(!dispatch(editor, ctrl_bracket, &pasting));
+    try std.testing.expect(!dispatch(editor, ctrl_bracket));
     const line = try editor.model.getLineContent(1);
     defer line.deinit();
     try std.testing.expectEqualStrings("    a", line.items);
@@ -290,9 +317,8 @@ test "app: typing an open bracket auto-closes it" {
         allocator.destroy(editor);
     }
 
-    var pasting = false;
     const open_paren = input.KeyEvent{ .key = .{ .text = "(" } };
-    try std.testing.expect(!dispatch(editor, open_paren, &pasting));
+    try std.testing.expect(!dispatch(editor, open_paren));
 
     const value = try editor.model.getValue(.TextDefined, false);
     defer value.deinit();
@@ -357,11 +383,10 @@ test "app: Ctrl-F opens the find bar through the byte decoder" {
     }, .{});
     defer word_highlighter.deinit();
 
-    var pasting = false;
     var open_events = try ui.input.decodeKeys(allocator, "\x06");
     defer open_events.deinit(allocator);
     for (open_events.items) |*event| {
-        try std.testing.expect(!try handleKeyEvent(view.interface(), hover, word_highlighter, null, editor, event, &pasting, 0, null));
+        try std.testing.expect(!try handleKeyEvent(view.interface(), hover, word_highlighter, null, editor, event, 0, null));
     }
 
     try std.testing.expect(find.isOpen());
@@ -381,7 +406,7 @@ test "app: Ctrl-F opens the find bar through the byte decoder" {
     var close_events = try ui.input.decodeKeys(allocator, "\x1b");
     defer close_events.deinit(allocator);
     for (close_events.items) |*event| {
-        try std.testing.expect(!try handleKeyEvent(view.interface(), hover, word_highlighter, null, editor, event, &pasting, 0, null));
+        try std.testing.expect(!try handleKeyEvent(view.interface(), hover, word_highlighter, null, editor, event, 0, null));
     }
     try std.testing.expect(!find.isOpen());
 
@@ -929,19 +954,18 @@ test "app: smart select shortcuts expand and shrink the selection" {
     }
     try editor.setSelections(&[_]Selection{Selection.init(1, 2, 1, 2)});
 
-    var pasting = false;
     const expand = input.KeyEvent{
         .key = .right,
         .mods = .{ .shift = true, .alt = true },
     };
-    try std.testing.expect(!dispatch(editor, expand, &pasting));
+    try std.testing.expect(!dispatch(editor, expand));
     try std.testing.expectEqualDeep(Selection.init(1, 1, 1, 4), editor.modelSelection());
 
     const shrink = input.KeyEvent{
         .key = .left,
         .mods = .{ .shift = true, .alt = true },
     };
-    try std.testing.expect(!dispatch(editor, shrink, &pasting));
+    try std.testing.expect(!dispatch(editor, shrink));
     try std.testing.expectEqualDeep(Selection.init(1, 2, 1, 2), editor.modelSelection());
 }
 
@@ -956,12 +980,11 @@ test "app: in-place replace shortcut cycles the value" {
     var shortcuts = try TestShortcutHost.create(allocator, editor);
     defer shortcuts.destroy();
 
-    var pasting = false;
     const next = input.KeyEvent{
         .key = .{ .char = '.' },
         .mods = .{ .alt = true },
     };
-    try std.testing.expect(!dispatch(editor, next, &pasting));
+    try std.testing.expect(!dispatch(editor, next));
     const value = try editor.model.getValue(.TextDefined, false);
     defer value.deinit();
     try std.testing.expectEqualStrings("false", value.items);

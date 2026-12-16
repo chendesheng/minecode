@@ -323,8 +323,7 @@ fn editorFrom(context: *anyopaque) *Editor {
 }
 
 fn editorDispatchKey(context: *anyopaque, event: *const KeyInputEvent, fallback: ?KeyInputEvent) void {
-    var is_pasting = false;
-    _ = editor_input_dispatch.dispatch(editorFrom(context), fallback orelse event.*, &is_pasting);
+    _ = editor_input_dispatch.dispatch(editorFrom(context), fallback orelse event.*);
 }
 
 fn editorGetSelection(context: *anyopaque) Selection {

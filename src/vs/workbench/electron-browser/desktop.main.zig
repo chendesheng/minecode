@@ -1063,12 +1063,12 @@ const InputDelivery = struct {
                 // including the window resolver and the browser defaults.
                 if (event.document != null) return;
 
-                if (!workbench.is_pasting and workbench.focus == .editor and workbench.builtin_host.dispatchEditorKey(event)) return;
+                if (workbench.focus == .editor and workbench.builtin_host.dispatchEditorKey(event)) return;
                 if (try terminal_workbench.handleGlobalKey(workbench, event)) return;
 
                 const current = workbench.activeTab() orelse return;
                 if (try current.dispatchPaneKey(event)) return;
-                if (try current.handleEditorKey(event, &workbench.is_pasting, now_ms, null)) return self.quit();
+                if (try current.handleEditorKey(event, now_ms, null)) return self.quit();
             },
             .mouse => |*event| _ = try terminal_workbench.dispatchPointerInput(workbench, event),
         }

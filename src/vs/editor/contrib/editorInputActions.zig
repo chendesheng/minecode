@@ -25,7 +25,6 @@ pub fn handleKeyEvent(
     initial_suggest: ?*SuggestController,
     editor: *Editor,
     event: *input.KeyEvent,
-    is_pasting: *bool,
     now_ms: i64,
     fallback: ?input.KeyEvent,
 ) !bool {
@@ -55,7 +54,7 @@ pub fn handleKeyEvent(
         if (highlighter.handleKey(event)) return false;
     }
     if (view.dispatchKey(event)) return false;
-    return dispatch(editor, fallback orelse event.*, is_pasting);
+    return dispatch(editor, fallback orelse event.*);
 }
 
 pub fn handleMouseEvent(
@@ -128,8 +127,8 @@ fn beforeKey(editor: *Editor, event: *input.KeyEvent) void {
 }
 
 pub const view_input = ViewBinding.ContributionInput{ .before_key = beforeKey, .key = onKey, .mouse = onMouse, .hide_hovers = hideHovers, .cancel_suggestions = cancelSuggestions };
-fn onKey(view: *View, event: *input.KeyEvent, pasting: *bool, now_ms: i64, fallback: ?input.KeyEvent) !bool {
-    return handleKeyEvent(view.interface(), null, null, null, view.editor, event, pasting, now_ms, fallback);
+fn onKey(view: *View, event: *input.KeyEvent, now_ms: i64, fallback: ?input.KeyEvent) !bool {
+    return handleKeyEvent(view.interface(), null, null, null, view.editor, event, now_ms, fallback);
 }
 fn onMouse(view: *View, event: *input.MouseEvent) !bool {
     return handleMouseEvent(view, null, null, view.editor, event);

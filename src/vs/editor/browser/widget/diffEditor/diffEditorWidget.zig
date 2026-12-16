@@ -240,7 +240,6 @@ pub const DiffEditorWidget = struct {
     /// Keep the focused vertical position through a pane layout change.
     sync_top_line: bool = true,
     message: ?[]u8 = null,
-    is_pasting: bool = false,
     width_observable: *observableModule.ObservableValue(usize, void),
     height_observable: *observableModule.ObservableValue(usize, void),
 
@@ -912,7 +911,6 @@ pub const DiffEditorWidget = struct {
         self.current_change = null;
         self.screen_x = 0;
         self.screen_y = 0;
-        self.is_pasting = false;
         if (!retain_original or !retain_modified) self.width_based_layout.resetWidthBasedLayout();
         self.sash = .{};
         if (self.message) |message| allocator.free(message);
@@ -1752,7 +1750,7 @@ pub const DiffEditorWidget = struct {
             return handled;
         }
         if (self.focusedView().dispatchKey(event)) return true;
-        _ = terminal_input.dispatch(self.focusedEditor(), event.*, &self.is_pasting);
+        _ = terminal_input.dispatch(self.focusedEditor(), event.*);
         if (self.sideBySide()) self.syncScrollFromPane(self.focused);
         return true;
     }

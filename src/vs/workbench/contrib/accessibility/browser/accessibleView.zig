@@ -29,7 +29,6 @@ pub const AccessibleView = struct {
     editor: *editor_mod.Editor,
     view: *views.IEditorView,
     bounds: ui.Rect = .{},
-    is_pasting: bool = false,
     focused_action: ?usize = null,
     showing_custom_help: bool = false,
     layer: ?*ui.Node = null,
@@ -520,7 +519,7 @@ pub const AccessibleViewService = struct {
             }
         } else {
             // The editor's focused node already received this event.
-            _ = terminal_input.dispatch(view.editor, event.*, &view.is_pasting);
+            _ = terminal_input.dispatch(view.editor, event.*);
         }
         self.host.request_frame(self.host.context);
         return true;

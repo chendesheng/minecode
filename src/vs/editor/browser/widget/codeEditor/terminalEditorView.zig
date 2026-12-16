@@ -747,7 +747,7 @@ pub const ViewBinding = struct {
     /// routing and the widget retains its ordinary key and pointer defaults.
     pub const ContributionInput = struct {
         before_key: *const fn (*Editor, *@import("ui").KeyEvent) void,
-        key: *const fn (*IEditorView, *@import("ui").KeyEvent, *bool, i64, ?@import("ui").KeyEvent) anyerror!bool,
+        key: *const fn (*IEditorView, *@import("ui").KeyEvent, i64, ?@import("ui").KeyEvent) anyerror!bool,
         mouse: *const fn (*IEditorView, *@import("ui").MouseEvent) anyerror!bool,
         hide_hovers: *const fn (*Editor) void,
         cancel_suggestions: *const fn (*Editor) void,
