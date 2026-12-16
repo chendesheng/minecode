@@ -3116,9 +3116,13 @@ test "scmView: hover reveals ancestor guides and resource actions" {
     var menu_provider = MenuService.init(allocator, &registry, &commands);
     defer menu_provider.deinit();
     menu_provider.useContextService(&context_keys);
+    const busy = try context_keys.createKey("busy", .{ .boolean = false });
+    const available = keys.Expr{ .Not = "busy" };
+    const tracked = keys.Expr{ .NotEquals = .{ .key = "scmResourceState", .value = .{ .string = "untracked" } } };
     for ([_][]const u8{ "go-to-file", "discard", "add" }, 1..) |icon, order| {
         try registry.appendMenuItem(menus.menu_ids.SCMResourceContext, .{
-            .command = .{ .id = icon, .title = icon, .icon = icon },
+            .command = .{ .id = icon, .title = icon, .icon = icon, .precondition = if (order == 3) &available else null },
+            .when = if (order == 2) &tracked else null,
             .group = "inline",
             .order = @floatFromInt(order),
         });
@@ -3137,7 +3141,20 @@ test "scmView: hover reveals ancestor guides and resource actions" {
     defer fixture.deinit();
     const view = &fixture.view;
     try testing.expect(view.rows.items[1].resource_menu != null);
-    try testing.expectEqual(view.rows.items[1].resource_menu, view.rows.items[2].resource_menu);
+    const generic = view.rows.items[1].resource_menu;
+    try testing.expectEqual(generic, view.rows.items[2].resource_menu);
+    const group = &fixture.provider.groups[0];
+    var state = "untracked".*;
+    group.resources.items[1].context_value = &state;
+    try group.resources_changed.fire({});
+    const contextual = view.rows.items[2].resource_menu.?;
+    try testing.expect(generic != contextual);
+    // The provider can release its previous state immediately after splice.
+    group.resources.items[1].context_value = "untracked";
+    @memset(&state, 'x');
+    try group.resources_changed.fire({});
+    try testing.expectEqual(contextual, view.rows.items[2].resource_menu.?);
+    try testing.expectEqual(generic, view.rows.items[1].resource_menu);
     const rect = ui.Rect.fromFloats(0, 0, 30, 5);
     try view.render(rect, false, .{ .show_header = false });
     try fixture.window.paintFrame();
@@ -3155,6 +3172,14 @@ test "scmView: hover reveals ancestor guides and resource actions" {
     try testing.expectEqual(@as(u32, 'M'), fixture.window.grid().cluster[fixture.window.grid().index(27, 1)]);
     try testing.expect(try clickAt(view, rect, actions.start + 2 * css.inline_action_width, 1));
     try testing.expectEqualStrings(view.rows.items[1].path, fixture.host.action_path.?);
+    fixture.host.action_path = null;
+    busy.set(.{ .boolean = true });
+    try testing.expect(try moveAt(view, rect, 10, 2));
+    const disabled = view.inlineActions(2, 30);
+    try testing.expectEqual(@as(usize, 2), disabled.count);
+    try testing.expect(!disabled.items[1].enabled);
+    try testing.expect(try clickAt(view, rect, disabled.start + css.inline_action_width, 2));
+    try testing.expectEqual(null, fixture.host.action_path);
     try testing.expectEqual(@as(usize, 0), fixture.host.opened);
 
     view.config.indent_guides = .none;
