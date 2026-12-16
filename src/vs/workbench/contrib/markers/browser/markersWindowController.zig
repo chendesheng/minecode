@@ -11,7 +11,7 @@ const MarkersViewHost = markers_view.Host;
 const markers_quickfix = @import("markersQuickFix.zig");
 const markers_view_state = @import("markersViewState.zig");
 const MarkerService = @import("../../../../platform/markers/common/markerService.zig").MarkerService;
-const Marker = @import("../../../../platform/markers/common/markers.zig").Marker;
+const ServicesAccessor = @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
 const ListService = @import("../../../../platform/list/browser/listService.zig").ListService;
 const contextkey = @import("../../../../platform/contextkey/common/contextkey.zig");
 const configuration = @import("../../../../platform/configuration/common/configuration.zig");
@@ -120,9 +120,9 @@ pub const Controller = struct {
     }
 
     pub fn ensureView(
+        accessor: ServicesAccessor,
         self: *Controller,
         window: *@import("../../../../base/common/windowDispatch.zig").Queue,
-        editors: @import("../../../services/editor/common/editorService.zig").IEditorService,
         marker_service: ?*MarkerService,
         lists: *ListService,
         workspace: *@import("../../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService,
@@ -137,14 +137,15 @@ pub const Controller = struct {
             self.view = null;
             return err;
         };
-        self.quickfix.view = &self.view.?;
         errdefer {
             self.quickfix.deinit();
             self.view.?.deinit();
             self.view = null;
         }
         try self.view.?.bindConfiguration(workspace, configuration_api);
-        try self.view.?.bindEditorService(editors);
+        const editors = try accessor.get(@import("../../../services/editor/common/editorService.zig").editor_service_id);
+        try self.view.?.bindEditorService(editors.*);
+        try self.quickfix.attach(accessor, &self.view.?);
         self.view.?.range_highlights = self.range_highlights;
         try self.view.?.attach(marker_service, view_host);
         try self.view.?.attachList(lists);
@@ -156,15 +157,5 @@ pub const Controller = struct {
         self.state.restoreFilterState();
         _ = try self.view.?.view_model.on_did_change_view_mode.listen(&self.state, markers_view_state.State.saveViewMode);
         self.view.?.setViewMode(self.state.savedViewMode() orelse self.state.viewModeFromConfiguration());
-    }
-
-    pub fn requestQuickFixes(self: *Controller, services: markers_quickfix.Services) void {
-        self.quickfix.services = services;
-        self.quickfix.requestSelection();
-    }
-
-    pub fn showQuickFixes(self: *Controller, services: markers_quickfix.Services, marker: *const Marker) void {
-        self.quickfix.services = services;
-        self.quickfix.showQuickFixes(marker) catch {};
     }
 };

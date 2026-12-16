@@ -137,7 +137,6 @@ const DEBUG_PANEL_ID = @import("../contrib/debug/browser/debug.contribution.zig"
 const Repl = @import("../contrib/debug/browser/repl.zig").Repl;
 const OUTPUT_VIEW_ID = @import("../services/output/common/output.zig").OUTPUT_VIEW_ID;
 const MarkersView = @import("../contrib/markers/browser/markersView.zig").MarkersView;
-const markers_quickfix = @import("../contrib/markers/browser/markersQuickFix.zig");
 const markers_window_controller = @import("../contrib/markers/browser/markersWindowController.zig");
 const panel_part_mod = @import("../browser/parts/panel/panelPart.zig");
 const PanelPart = panel_part_mod.PanelPart;
@@ -171,7 +170,6 @@ const ImagePreviewEditorInput = @import("../contrib/mediaPreview/browser/imagePr
 const std_uri = @import("../../base/common/stdUri.zig");
 const definitions_peek_controller = @import("../../editor/contrib/gotoSymbol/browser/peek/definitionsPeekController.zig");
 const MarkerService = @import("../../platform/markers/common/markerService.zig").MarkerService;
-const markers_mod = @import("../../platform/markers/common/markers.zig");
 const EditorFeatures = @import("../workbench.common.main.zig").EditorFeatures;
 const Position = @import("../../editor/common/core/position.zig").Position;
 const terminal_service_mod = @import("../contrib/terminal/browser/terminalService.zig");
@@ -2902,28 +2900,17 @@ pub const TerminalWorkbench = struct {
     }
 
     fn ensureProblemsView(self: *TerminalWorkbench) !void {
-        try self.markers_controller.ensureView(&self.window_events, self.editor_api, &self.marker_service, &self.lists, self.workspace, self.configuration_api, self.storage_service, .{
+        const host: @import("../contrib/markers/browser/markersView.zig").Host = .{
             .context = self,
             .selection_changed = problemsSelectionChanged,
             .workspace_root = problemsWorkspaceRoot,
             .focus_editor = problemsFocusEditor,
             .has_sibling = problemsHasSibling,
-            .show_quick_fixes = problemsShowQuickFixes,
-        });
-    }
-
-    fn quickFixServices(self: *TerminalWorkbench) markers_quickfix.Services {
-        return .{
-            .language_features_api = if (self.editor_features) |features| features.api else null,
-            .model_service = self.model_service_api,
-            .bulk_edit = self.bulk_edit_api,
-            .provider_command = self.provider_command_api,
-            .quick_input = self.quick_access.inputService(),
         };
-    }
-
-    fn requestProblemsQuickFixes(self: *TerminalWorkbench) void {
-        self.markers_controller.requestQuickFixes(self.quickFixServices());
+        try self.instantiation.invokeFunction(markers_window_controller.Controller.ensureView, .{
+            &self.markers_controller, &self.window_events,    &self.marker_service, &self.lists,
+            self.workspace,           self.configuration_api, self.storage_service, host,
+        });
     }
 
     /// Upstream `workbench.actions.view.problems`: open the Problems container
@@ -3283,6 +3270,7 @@ pub const TerminalWorkbench = struct {
         });
         self.editor_features = providers;
         self.language_features = &providers.features;
+        self.markers_controller.quickfix.bindLanguageFeatures(providers.api);
         outlines.notifyOutlineChanged();
     }
 
@@ -4874,11 +4862,6 @@ fn quickCancelPopups(context: *anyopaque) void {
     }
 }
 
-fn problemsShowQuickFixes(context: *anyopaque, marker: *const markers_mod.Marker) void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    self.markers_controller.showQuickFixes(self.quickFixServices(), marker);
-}
-
 fn problemsWorkspaceRoot(context: *anyopaque) ?[]const u8 {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     return self.workspaceFolderPath();
@@ -4906,7 +4889,6 @@ fn problemsSelectionChanged(context: *anyopaque) void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     self.updateProblemsHighlight();
     self.updateContextKeys();
-    self.requestProblemsQuickFixes();
 }
 
 fn problemsFocusEditor(context: *anyopaque) void {

@@ -10,8 +10,7 @@ const markers_mod = @import("../../../../platform/markers/common/markers.zig");
 const code_action_mod = @import("../../../../editor/contrib/codeAction/browser/codeAction.zig");
 const code_action_types = @import("../../../../editor/contrib/codeAction/common/types.zig");
 const quick_input_common = @import("../../../../platform/quickinput/common/quickInput.zig");
-const quick_input_service = @import("../../../../platform/quickinput/browser/quickInputService.zig");
-const quick_input_mod = @import("../../../../platform/quickinput/browser/quickInput.zig");
+const ServicesAccessor = @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
 const languages = @import("../../../../editor/common/languages.zig");
 const model_service_mod = @import("../../../../editor/common/services/modelService.zig");
 const language_features_mod = @import("../../../../editor/common/services/languageFeatures.zig");
@@ -20,13 +19,11 @@ const TextModel = @import("../../../../editor/common/model/textModel.zig").TextM
 const std_uri = @import("../../../../base/common/stdUri.zig");
 
 pub const Services = struct {
-    /// Undefined until the language feature service is created; the window
-    /// passes null in that case instead of an undefined interface value.
     language_features_api: ?language_features_mod.ILanguageFeaturesService = null,
-    model_service: model_service_mod.IModelService = undefined,
-    bulk_edit: bulk_edit_mod.IBulkEditService = undefined,
-    provider_command: languages.CommandHost = undefined,
-    quick_input: *quick_input_service.QuickInputService = undefined,
+    model_service: model_service_mod.IModelService,
+    bulk_edit: bulk_edit_mod.IBulkEditService,
+    provider_command: languages.CommandHost,
+    quick_input: quick_input_common.IQuickInputService,
 };
 
 pub const Request = struct {
@@ -69,12 +66,43 @@ pub const Request = struct {
 pub const Controller = struct {
     allocator: Allocator,
     view: ?*MarkersView = null,
-    services: Services = .{},
+    services: Services = undefined,
     pending_request: ?*Request = null,
     action_set: ?*code_action_mod.ManagedCodeActionSet = null,
     labels: []const []const u8 = &.{},
     current_marker: ?*const markers_mod.Marker = null,
     pick_items: []const quick_input_common.QuickPickItem = &.{},
+
+    pub fn attach(self: *Controller, accessor: ServicesAccessor, view: *MarkersView) !void {
+        const features = accessor.get(language_features_mod.language_features_service_id) catch |err| switch (err) {
+            error.UnknownService => null,
+            else => return err,
+        };
+        self.services = .{
+            .language_features_api = if (features) |api| api.* else null,
+            .model_service = (try accessor.get(model_service_mod.model_service_id)).*,
+            .bulk_edit = (try accessor.get(bulk_edit_mod.bulk_edit_service_id)).*,
+            .provider_command = (try accessor.get(languages.provider_command_host_id)).*,
+            .quick_input = (try accessor.get(quick_input_common.quick_input_service_id)).*,
+        };
+        self.view = view;
+        view.view_model.quick_fixes = self;
+        _ = try view.on_did_change.listen(self, onSelectionChanged);
+    }
+
+    pub fn bindLanguageFeatures(self: *Controller, api: language_features_mod.ILanguageFeaturesService) void {
+        if (self.view == null) return;
+        self.services.language_features_api = api;
+        self.requestSelection();
+    }
+
+    fn onSelectionChanged(_: void, self: *Controller) !void {
+        self.requestSelection();
+    }
+
+    pub fn onShowQuickFixes(marker: *const markers_mod.Marker, self: *Controller) !void {
+        try self.showQuickFixes(marker);
+    }
 
     pub fn deinit(self: *Controller) void {
         self.clear();
@@ -134,8 +162,8 @@ pub const Controller = struct {
             return;
         }
         self.clear();
-        self.current_marker = selected;
         const api = self.services.language_features_api orelse return;
+        self.current_marker = selected;
         const marker = selected.?;
         const model = self.findTextModel(marker) orelse return;
         var arena = std.heap.ArenaAllocator.init(self.allocator);
@@ -210,11 +238,7 @@ pub const Controller = struct {
             index += 1;
         }
         self.pick_items = items;
-        self.services.quick_input.showPick(items, .{
-            .placeholder = "Select a Quick Fix",
-            .cleanup = onPickCleanup,
-            .cleanup_context = self,
-        }, onPickAccept, self) catch |err| {
+        self.services.quick_input.pick(items, .{ .placeholder = "Select a Quick Fix" }, onPickResult, self) catch |err| {
             self.allocator.free(items);
             self.pick_items = &.{};
             return err;
@@ -276,19 +300,10 @@ fn onApplied(_: *anyopaque, result: anyerror!bulk_edit_mod.IBulkEditResult) void
     _ = result catch {};
 }
 
-fn onPickCleanup(context: *anyopaque) void {
+fn onPickResult(context: *anyopaque, item: ?*const quick_input_common.Item) !void {
     const self: *Controller = @ptrCast(@alignCast(context));
-    if (self.pick_items.len > 0) self.allocator.free(@constCast(self.pick_items));
+    const items = self.pick_items;
     self.pick_items = &.{};
-}
-
-fn onPickAccept(context: *anyopaque, picker: *quick_input_mod.QuickPick) anyerror!void {
-    const self: *Controller = @ptrCast(@alignCast(context));
-    const selected = picker.selectedItem() orelse return;
-    try self.apply(selected.id);
-}
-
-pub fn onShowQuickFixes(context: *anyopaque, marker: *const markers_mod.Marker) void {
-    const self: *Controller = @ptrCast(@alignCast(context));
-    self.showQuickFixes(marker) catch {};
+    defer self.allocator.free(items);
+    if (item) |selected| try self.apply(selected.id);
 }

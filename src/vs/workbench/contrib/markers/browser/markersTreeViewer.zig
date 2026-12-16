@@ -10,7 +10,12 @@ const QuickFixAction = @import("markersViewActions.zig").QuickFixAction;
 pub const MarkerViewModel = struct {
     marker: *const markers.Marker,
     multiline: bool = true,
-    quick_fix_action: QuickFixAction = .{},
+    quick_fix_action: QuickFixAction,
+
+    fn destroy(self: *MarkerViewModel, allocator: Allocator) void {
+        self.quick_fix_action.deinit();
+        allocator.destroy(self);
+    }
 };
 
 /// Portable per-marker view-model state plus view-mode/multiline state needed
@@ -22,6 +27,7 @@ pub const MarkersViewModel = struct {
     view_mode: MarkersViewMode = .tree,
     view_mode_key: contextkey.IContextKey,
     on_did_change_view_mode: @import("../../../../base/common/event.zig").Emitter(MarkersViewMode),
+    quick_fixes: ?*@import("markersQuickFix.zig").Controller = null,
     states: std.AutoHashMap(*const markers.Marker, *MarkerViewModel),
 
     pub fn bindViewMode(service: contextkey.IContextKeyService) !contextkey.IContextKey {
@@ -41,7 +47,7 @@ pub const MarkersViewModel = struct {
         self.on_did_change_view_mode.deinit();
         self.view_mode_key.reset();
         var iterator = self.states.valueIterator();
-        while (iterator.next()) |view_model| self.allocator.destroy(view_model.*);
+        while (iterator.next()) |view_model| view_model.*.destroy(self.allocator);
         self.states.deinit();
         self.* = undefined;
     }
@@ -49,7 +55,11 @@ pub const MarkersViewModel = struct {
     pub fn add(self: *MarkersViewModel, marker: *const markers.Marker) !*MarkerViewModel {
         if (self.states.get(marker)) |existing| return existing;
         const view_model = try self.allocator.create(MarkerViewModel);
-        view_model.* = .{ .marker = marker, .multiline = self.multiline };
+        view_model.* = .{ .marker = marker, .multiline = self.multiline, .quick_fix_action = .init(self.allocator, marker) };
+        errdefer view_model.destroy(self.allocator);
+        if (self.quick_fixes) |controller| {
+            _ = try view_model.quick_fix_action.on_show_quick_fixes.listen(controller, @import("markersQuickFix.zig").Controller.onShowQuickFixes);
+        }
         try self.states.put(marker, view_model);
         return view_model;
     }
@@ -59,12 +69,12 @@ pub const MarkersViewModel = struct {
     }
 
     pub fn remove(self: *MarkersViewModel, marker: *const markers.Marker) void {
-        if (self.states.fetchRemove(marker)) |entry| self.allocator.destroy(entry.value);
+        if (self.states.fetchRemove(marker)) |entry| entry.value.destroy(self.allocator);
     }
 
     pub fn clear(self: *MarkersViewModel) void {
         var iterator = self.states.valueIterator();
-        while (iterator.next()) |view_model| self.allocator.destroy(view_model.*);
+        while (iterator.next()) |view_model| view_model.*.destroy(self.allocator);
         self.states.clearRetainingCapacity();
     }
 

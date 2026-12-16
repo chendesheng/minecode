@@ -53,9 +53,25 @@ pub const MarkersFilters = struct {
 /// Portable quick-fix/action state for a marker row. Code-action discovery is
 /// a language-feature service concern and remains outside this model.
 pub const QuickFixAction = struct {
+    const Marker = @import("../../../../platform/markers/common/markers.zig").Marker;
+
+    marker: *const Marker,
+    on_show_quick_fixes: Emitter(*const Marker),
     quick_fixes: []const []const u8 = &.{},
     enabled: bool = false,
     auto_fixable: bool = false,
+
+    pub fn init(allocator: std.mem.Allocator, marker: *const Marker) QuickFixAction {
+        return .{ .marker = marker, .on_show_quick_fixes = .init(allocator) };
+    }
+
+    pub fn deinit(self: *QuickFixAction) void {
+        self.on_show_quick_fixes.deinit();
+    }
+
+    pub fn run(self: *QuickFixAction) void {
+        self.on_show_quick_fixes.fire(self.marker) catch {};
+    }
 
     pub fn setQuickFixes(self: *QuickFixAction, quick_fixes: []const []const u8) void {
         self.quick_fixes = quick_fixes;

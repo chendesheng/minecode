@@ -77,7 +77,6 @@ pub const Host = struct {
     workspace_root: *const fn (context: *anyopaque) ?[]const u8,
     focus_editor: *const fn (context: *anyopaque) void,
     has_sibling: ?*const fn (context: *anyopaque, path: []const u8, name: []const u8) bool = null,
-    show_quick_fixes: ?*const fn (context: *anyopaque, marker: *const markers.Marker) void = null,
 };
 
 pub const MarkersView = struct {
@@ -952,9 +951,8 @@ pub const MarkersView = struct {
     }
 
     pub fn showQuickFixes(self: *MarkersView, marker: *const markers.Marker) void {
-        const host = self.host orelse return;
-        const callback = host.show_quick_fixes orelse return;
-        callback(host.context, marker);
+        const row = self.view_model.get(marker) orelse return;
+        row.quick_fix_action.run();
     }
 
     pub fn openFileAtElement(self: *MarkersView, marker: *const markers.Marker, preserve_focus: bool, pinned: bool) !void {
