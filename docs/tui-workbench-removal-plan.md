@@ -1478,6 +1478,62 @@ builds. Settled four-second samples used 0–0.01 CPU seconds and produced
 no output. The small input latency differences are within run-to-run
 variation. Linux, Windows and the network suites remain unverified here.
 
+### Pane and tree lifecycle checks on 2026-12-17
+
+On macOS arm64, Zig 0.17.1 Debug at `b281dd583` passed all 392 default
+build steps. The first installed run passed 85 of 86 cases. SCM discovery
+timed out waiting for `later.txt` in a repository initialized after launch.
+The original two repositories remained visible. Four isolated runs
+against that installation passed, followed by all 86 offline cases with
+four workers. This leaves an intermittent discovery timeout to investigate.
+The independent PTYs passed byte-exact passthrough, empty input, early
+display, subsequent chunks, split UTF-8, cancellation, EOF and both merge
+choices with unchanged source files.
+
+In an earlier check at `af8ae897e`, the IPC test for joining a pending
+reader blocked in `recvmsg` after shutdown. The four-worker release
+suite passed with two build jobs on rerun. The isolated, unmodified IPC
+test from `4472f3cf9` passed 24 serial runs but timed out within 16
+attempts with four concurrent processes. The workbench changes do not
+address that pre-existing hang.
+
+At `b281dd583` the extension-host Multi Diff fixture once observed two
+documents after close instead of one. The rerun passed, but dispatching
+32 immediate turns does not ensure completion of asynchronous model
+disposal. The revised fixture observes the six comparison model removals
+and still checks the remaining extension-host document and tab events.
+At `27b85d77f`, `zig build check check-tests check-workbench ui-test
+test-e2e-runner test test-extension-host -Dtest-workers=4 -j2 --summary all`
+passed all 218 steps and validated 178 scripts. The run reported 2,426
+passes and 98 skips across overlapping suites with cached steps.
+
+Six interleaved startup profiles per build used the same 1,507-line
+`app.zig` from `77bfe5bd2`, working directory, extension assets and
+seed `0x42`. Eight interleaved fresh profiles per installed build used
+a 120×28 PTY and 64 paced arrow keys each.
+
+| Debug metric | `77bfe5bd2` | `b281dd583` |
+| --- | ---: | ---: |
+| Median through first frame | 111.91 ms | 93.47 ms |
+| Median first frame alone | 29.55 ms | 28.32 ms |
+| First frame allocation calls | 2,275 | 1,460 |
+| First frame bytes requested | 3,112,319 | 2,898,108 |
+| Live bytes after first frame | 15,221,337 | 15,457,819 |
+| Live bytes after disposal | 0 | 0 |
+| Installed launch to filename, median | 433.55 ms | 412.09 ms |
+| Arrow to cursor show, median of 512 samples | 16.09 ms | 16.08 ms |
+| Arrow to cursor show, p95 | 18.89 ms | 19.49 ms |
+| Arrow to cursor show, maximum | 23.77 ms | 32.83 ms |
+
+Median input latency was stable, with higher p95 and maximum latency
+in the new sample. Median CPU in the first four seconds was 0.285 and
+0.28 seconds respectively. Both installations used 0–0.01 CPU seconds
+and emitted no bytes during each settled four-second interval.
+
+Live memory after first paint increased by 236,482 bytes. The median
+includes the original build's 198 ms first sample. No Linux, Windows or
+online verification is implied.
+
 **Done** means all seven baseline production files are retired, the pager and
 Git patch parser remain separately testable, and the executable uses
 the same startup and event paths as integration tests. The final review must
