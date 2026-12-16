@@ -1148,7 +1148,7 @@ const InputDelivery = struct {
                 if (workbench.handleTabFocus(event)) return;
                 if (try workbench.terminal_controller.handleKey(event)) return;
                 if (workbench.panel_part.dispatchKey(event)) return;
-                if (try terminal_workbench.handleSidebarKey(workbench, event)) return;
+                if (workbench.sidebar_part.dispatchKey(event)) return;
                 if (workbench.activeTab()) |tab| if (tab.handleHeaderKey(event)) return;
 
                 if (modal_host) |host| {

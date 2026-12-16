@@ -29,6 +29,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const ListSearchController = @import("../../../../platform/list/browser/listSearch.zig").Controller;
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
 const SignalSubscription = @import("../../../../base/common/event.zig").SignalSubscription;
 const view_pane = @import("../views/viewPane.zig");
@@ -80,6 +81,7 @@ pub const SidebarPart = struct {
     bar_nodes: std.array_list.Managed(TitleNode),
     view_menus: ?*SidebarViewMenus = null,
     layout_service_api: ?layout_service.IWorkbenchLayoutService = null,
+    list_search: ?*ListSearchController = null,
     on_did_change: Emitter(void),
     /// Inputs used to build the retained title and composite-bar elements.
     title_signature: ?u64 = null,
@@ -156,6 +158,11 @@ pub const SidebarPart = struct {
     fn createContentArea(base: *Part, parent: *ui.Node) !*ui.Node {
         const self: *SidebarPart = @fieldParentPtr("base", base);
         const content = try self.pane.createContentArea(parent);
+        if (self.list_search) |controller| try content.addEventListener(.{
+            .context = controller,
+            .capture = true,
+            .key_down = ListSearchController.onKeyDown,
+        });
         try content.addEventListener(.{ .context = self, .capture = true, .key_down = onContentKey, .mouse_down = onContentPress });
         return content;
     }
@@ -166,6 +173,23 @@ pub const SidebarPart = struct {
         const self: *SidebarPart = @ptrCast(@alignCast(ctx.?));
         if (self.focused) return;
         if (self.layout_service_api) |service| service.focusPart(.sidebar);
+    }
+
+    /// The mounted body receives keydown first. A canceled event has no
+    /// Escape default. Unbound text stays in this focus scope.
+    pub fn dispatchKey(self: *SidebarPart, event: *const ui.KeyEvent) bool {
+        if (!self.focused or !self.visible) return false;
+        const layout_api = self.layout_service_api orelse return false;
+        if (event.key == .escape and layout_api.is_zen_mode_active(layout_api.context)) {
+            // Escape closes the active query before leaving Zen Mode.
+            const controller = self.list_search orelse return false;
+            if (!controller.listSearchActive() and !controller.treeFindInputActive()) return false;
+        }
+        const handled = self.pane.dispatchKey(event);
+        if (!handled and event.key == .escape) layout_api.focusPart(.editor);
+        // Sticky scroll can move focus without a list selection event.
+        if (self.list_search) |controller| controller.host.update_context_keys(controller.host.context);
+        return true;
     }
 
     // Terminal aliases for opening the numbered activities. Capture before
@@ -309,6 +333,7 @@ pub const SidebarPart = struct {
     }
 
     pub fn attachPresentation(self: *SidebarPart, window: *ui.Window, services: anytype) !void {
+        self.list_search = services.list_search;
         try self.base.bindPresentation(window, self, services, 30, beforePaint);
     }
 

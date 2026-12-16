@@ -4626,10 +4626,6 @@ pub const TerminalWorkbench = struct {
         return service;
     }
 
-    pub fn refreshListContextKeys(self: *TerminalWorkbench) void {
-        self.updateContextKeys();
-    }
-
     /// Connect the terminal find input to the tree's find state. The tree
     /// remains the owner of open/pattern/matches; the input is shown whenever
     /// the focused widget has an open find controller and closes when that
@@ -5821,28 +5817,12 @@ pub fn listTypeNavigationMode(self: *const TerminalWorkbench) list_service.TypeN
 /// matches a keybinding/chord or focus is in an input. The terminal adaptation
 /// starts the same visible ListSearch that `/`/`list.triggerTypeNavigation`
 /// uses and feeds it the initial character(s).
-pub fn maybeStartAutomaticListSearch(
-    self: *TerminalWorkbench,
-    event: *const ui.KeyEvent,
-    resolution_kind: keybinding_resolver.ResultKind,
-) !bool {
-    return self.list_search_controller.maybeStartAutomaticListSearch(event, resolution_kind);
-}
-
 pub fn listSearchActive(self: *const TerminalWorkbench) bool {
     return self.list_search_controller.listSearchActive();
 }
 
 pub fn treeFindInputActive(self: *const TerminalWorkbench) bool {
     return self.list_search_controller.treeFindInputActive();
-}
-
-pub fn handleTreeFindKey(self: *TerminalWorkbench, event: *const ui.KeyEvent) bool {
-    return self.list_search_controller.handleTreeFindKey(event);
-}
-
-pub fn handleListSearchKey(self: *TerminalWorkbench, event: *const ui.KeyEvent) bool {
-    return self.list_search_controller.handleListSearchKey(event);
 }
 
 fn stopListSearch(self: *TerminalWorkbench, restore: bool) void {
@@ -6036,10 +6016,17 @@ fn listSearchStartService(context: *anyopaque, widget: list_service.WorkbenchLis
     try self.list_search_api.start(widget);
 }
 
+fn resolveListKey(context: *anyopaque, event: ui.KeyEvent) ?keybinding_resolver.ResultKind {
+    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    const service = self.ensureGlobalService() catch return null;
+    return service.softDispatch(event).kind;
+}
+
 fn listSearchHost(workbench: *TerminalWorkbench) list_search_mod.Host {
     return .{
         .context = workbench,
         .lists = &workbench.lists,
+        .resolve_key = resolveListKey,
         .context_keys = listSearchContextKeys,
         .sidebar_shown = listSearchSidebarShown,
         .update_context_keys = listSearchUpdateContextKeys,

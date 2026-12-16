@@ -1,6 +1,6 @@
 // Terminal type-navigation (`/`) controller for registered `WorkbenchListWidget`s.
 // Mirrors upstream `TypeNavigationController.onInput` in
-// `src/vs/base/browser/ui/tree/abstractTree.ts`.
+// `src/vs/base/browser/ui/list/listWidget.ts`.
 //
 // Two modes mirror upstream `workbench.list.typeNavigationMode`: `automatic`
 // also starts from a printable key when no keybinding matches, while `trigger`
@@ -253,6 +253,7 @@ pub fn isPrintableInput(event: *const ui.KeyEvent) bool {
 pub const Host = struct {
     context: *anyopaque,
     lists: *list_service.ListService,
+    resolve_key: *const fn (*anyopaque, ui.KeyEvent) ?keybinding_resolver.ResultKind,
     context_keys: *const fn (*anyopaque) ?*contextkey.ContextKeyService,
     sidebar_shown: *const fn (*anyopaque) bool,
     update_context_keys: *const fn (*anyopaque) void,
@@ -411,6 +412,19 @@ pub const Controller = struct {
         else
             .{ .undefined_value = {} };
         return self.host.lists.typeNavigationMode(mode_value, legacy_value);
+    }
+
+    /// TypeNavigationController observes the mounted list's keydown. The
+    /// terminal query and tree find share the composite's input scope.
+    pub fn onKeyDown(context: ?*anyopaque, event: *ui.KeyEvent) void {
+        const self: *Controller = @ptrCast(@alignCast(context.?));
+        if (event.default_prevented) return;
+        if (!self.handleTreeFindKey(event) and !self.handleListSearchKey(event)) {
+            const kind = self.host.resolve_key(self.host.context, event.*) orelse return;
+            if (!(self.maybeStartAutomaticListSearch(event, kind) catch false)) return;
+        }
+        event.preventDefault();
+        event.stopImmediatePropagation();
     }
 
     /// Upstream `TypeNavigationController` automatically captures printable

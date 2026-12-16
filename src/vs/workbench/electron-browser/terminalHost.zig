@@ -385,28 +385,6 @@ pub fn handleGlobalKey(self: *Workbench, event: *const ui.KeyEvent) !bool {
     return handled;
 }
 
-pub fn handleSidebarKey(self: *Workbench, event: *const ui.KeyEvent) !bool {
-    if (self.list_search_controller.tree_find.active and shell.handleTreeFindKey(self, event)) return true;
-    if (self.list_search_controller.list_search.active and shell.handleListSearchKey(self, event)) return true;
-    const service = try self.ensureGlobalService();
-    const resolution = service.softDispatch(event.*);
-    if (resolution.commandId) |id| {
-        if (std.mem.eql(u8, id, "workbench.action.toggleSidebarVisibility") or
-            std.mem.eql(u8, id, "workbench.action.findInFiles")) return handleGlobalKey(self, event);
-    }
-    if (self.focus != .sidebar or !self.geometry().sidebarShown()) return false;
-    if (event.key == .escape and self.layout.isZenModeActive()) return false;
-    if (try shell.maybeStartAutomaticListSearch(self, event, resolution.kind)) return true;
-    const pane_handled = self.sidebar_part.pane.dispatchKey(event);
-    if (!pane_handled and event.key == .escape) {
-        self.layout_api.focusPart(.editor);
-    }
-    // Sticky-scroll focus transitions happen inside tree key handling without
-    // a selection/focus notification; refresh their window context state.
-    self.refreshListContextKeys();
-    return true;
-}
-
 fn dispatchPartMouse(self: *Workbench, root: ?*ui.Node, event: *const ui.MouseEvent) bool {
     const container = root orelse return false;
     const window = self.ui_window;
