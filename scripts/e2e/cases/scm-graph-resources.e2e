@@ -1,0 +1,60 @@
+# A committed rename, addition and deletion must use the provider revisions.
+file "old name.txt" "Shared heading\nBeforeRename\nShared ending\n"
+file removed.txt "RemovedRevision\n"
+sh <<SETUP
+    set -e
+    git init -q
+    git symbolic-ref HEAD refs/heads/main
+    git config user.name Fixture
+    git config user.email fixture@example.invalid
+    git config core.autocrlf false
+    git config commit.gpgsign false
+    git config diff.renames true
+    git add -- "old name.txt" removed.txt
+    git commit -qm Seed
+    git mv "old name.txt" renamed.txt
+    git rm -q removed.txt
+SETUP
+file renamed.txt "Shared heading\nAfterRename\nShared ending\n"
+file added.txt "AddedRevision\n"
+sh <<COMMIT
+    set -e
+    git add -- renamed.txt added.txt
+    git commit -qm Versions
+COMMIT
+file added.txt "UncommittedText\n"
+settings {"scm.alwaysShowActions":true}
+launch added.txt --cols 176 --rows 52
+expect screen(.editor) "UncommittedText"
+type Ctrl+P ">Show Source Control"
+click .picker, text="Show Source Control"
+expect screen(.sidepanel.scm.graph) "Versions"
+click .sidepanel.scm.graph, on-row="Versions", text="▤"
+expect-all
+    expect screen(.editor) "Versions"
+    expect screen(.editor) "(3 files)"
+    expect-not screen(.sidepanel.scm.graph) "renamed.txt"
+end
+type Ctrl+W
+expect screen(.editor) "UncommittedText"
+click .sidepanel.scm.graph, text="Versions"
+type Right
+expect-all
+    expect screen(.sidepanel.scm.graph) "added.txt"
+    expect screen(.sidepanel.scm.graph) "removed.txt"
+    expect screen(.sidepanel.scm.graph) "renamed.txt"
+end
+click .sidepanel.scm.graph, text="added.txt"
+expect screen(.editor) "AddedRevision"
+expect-not screen(.editor) "UncommittedText"
+click .sidepanel.scm.graph, text="removed.txt"
+expect screen(.editor) "RemovedRevision"
+expect-not screen(.editor) "AddedRevision"
+click .sidepanel.scm.graph, text="renamed.txt"
+expect-all
+    expect screen(.editor) "BeforeRename"
+    expect screen(.editor) "AfterRename"
+    expect screen(.editor) "old name.txt"
+    expect screen(.editor) "renamed.txt"
+end
+expect file("added.txt") equals "UncommittedText\n"
