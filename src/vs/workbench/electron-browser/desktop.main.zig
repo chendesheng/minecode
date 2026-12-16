@@ -1014,8 +1014,6 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     const shutdown_exit = &native.shutdown;
     var delivery = InputDelivery{
         .workbench = workbench,
-        .vim_runtime = vim_runtime,
-        .helix_runtime = helix_runtime,
         .shutdown = shutdown_exit,
         .needs_render = &needs_render,
         .failure = &terminal_host.failure,
@@ -1036,8 +1034,6 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
 
 const InputDelivery = struct {
     workbench: *Workbench,
-    vim_runtime: *VimRuntime,
-    helix_runtime: *HelixRuntime,
     shutdown: *native_window.ShutdownExit,
     needs_render: *bool,
     failure: *?anyerror,
@@ -1126,11 +1122,11 @@ const InputDelivery = struct {
                 if (workbench.panel_part.dispatchKey(event)) return;
                 if (workbench.sidebar_part.dispatchKey(event)) return;
 
-                if (self.helix_runtime.host orelse self.vim_runtime.host) |host| {
+                if (workbench.builtin_host.hasKeyHandlers()) {
                     const editor_focused = workbench.focus == .editor;
                     const text_editor = if (workbench.activeTab()) |tab| tab.codeEditorControl() != null else false;
                     if (!workbench.is_pasting and editor_focused and text_editor and
-                        dispatchExtensionKey(workbench, host, event))
+                        dispatchExtensionKey(workbench, workbench.builtin_host, event))
                     {
                         self.needs_render.* = true;
                         return;

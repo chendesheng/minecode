@@ -109,7 +109,8 @@ pub const BuiltinExtensionHost = struct {
 
     allocator: Allocator,
     services: Services,
-    key_registry: key_input.KeyInputRegistry,
+    local_keys: key_input.KeyInputRegistry,
+    window_keys: *key_input.KeyInputRegistry,
     key_editor_change: ?extension_api.IDisposable = null,
     key_mouse: ?Subscription = null,
     key_editor_dispose: ?Subscription = null,
@@ -126,11 +127,12 @@ pub const BuiltinExtensionHost = struct {
         self.* = .{
             .allocator = allocator,
             .services = services,
-            .key_registry = key_input.KeyInputRegistry.init(allocator),
+            .local_keys = key_input.KeyInputRegistry.init(allocator),
+            .window_keys = &self.local_keys,
             .extensions = builtin_extension.BuiltinExtensionRegistry.init(allocator),
             .context = undefined,
         };
-        self.key_registry.setErrorCallback(.{ .context = self, .report = reportKeyError });
+        self.local_keys.setErrorCallback(.{ .context = self, .report = reportKeyError });
         self.extensions.setErrorCallback(.{ .context = self, .report = reportActivationError });
         self.context = .{
             .allocator = allocator,
@@ -181,9 +183,17 @@ pub const BuiltinExtensionHost = struct {
         return self;
     }
 
-    /// Modal extensions own independent key handlers and dispose them together.
+    /// All compiled extensions in a window register into the same ordered
+    /// key stream. A child owns its registrations and drops them on disable
+    /// before the window host releases the registry.
     pub fn createChild(self: *BuiltinExtensionHost) !*BuiltinExtensionHost {
-        return init(self.allocator, self.services);
+        const child = try init(self.allocator, self.services);
+        child.window_keys = self.window_keys;
+        return child;
+    }
+
+    pub fn hasKeyHandlers(self: *const BuiltinExtensionHost) bool {
+        return self.window_keys.hasHandlers();
     }
 
     pub fn deinit(self: *BuiltinExtensionHost) void {
@@ -192,7 +202,7 @@ pub const BuiltinExtensionHost = struct {
         self.clearCursorStyle();
         if (self.key_editor_change) |listener| listener.dispose();
         self.clearKeyEditor();
-        self.key_registry.deinit();
+        self.local_keys.deinit();
         self.allocator.destroy(self);
     }
 
@@ -205,7 +215,7 @@ pub const BuiltinExtensionHost = struct {
     }
 
     pub fn dispatchKey(self: *BuiltinExtensionHost, event: *const key_input.KeyInputEvent) bool {
-        return self.key_registry.dispatch(event);
+        return self.window_keys.dispatch(event);
     }
 
     fn clearKeyEditor(self: *BuiltinExtensionHost) void {
@@ -238,7 +248,7 @@ pub const BuiltinExtensionHost = struct {
     }
 
     pub fn resetKeyInput(self: *BuiltinExtensionHost) void {
-        self.key_registry.reset();
+        self.window_keys.reset();
     }
 
     fn reportKeyError(context: *anyopaque, err: anyerror) void {
@@ -357,7 +367,7 @@ fn registerKeyHandler(context: *anyopaque, handler: extension_api.KeyInputHandle
         try self.bindKeyEditor(self.activeEditorInterface());
         self.key_editor_change = listener;
     }
-    return self.key_registry.register(handler);
+    return self.window_keys.register(handler);
 }
 
 const CommandState = struct {

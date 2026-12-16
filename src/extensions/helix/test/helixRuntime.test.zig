@@ -77,13 +77,16 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try finishSettings(workbench);
             try std.testing.expect(workbench.configuration.?.getBool("helix.enabled", false));
             const insert = ui.KeyEvent{ .key = .{ .char = 'i' } };
-            try std.testing.expect(runtime.host.?.dispatchKey(&insert));
+            try std.testing.expect(workbench.builtin_host.hasKeyHandlers());
+            try std.testing.expect(workbench.builtin_host.dispatchKey(&insert));
 
             try workbench.commands.execute("helix.disable");
             try std.testing.expect(!runtime.isEnabled());
             try finishSettings(workbench);
             try std.testing.expect(!workbench.configuration.?.getBool("helix.enabled", true));
             try std.testing.expect(runtime.host == null);
+            try std.testing.expect(!workbench.builtin_host.hasKeyHandlers());
+            try std.testing.expect(!workbench.builtin_host.dispatchKey(&insert));
 
             const persisted = try tmp.dir.readFile(io, "settings.json", &settings_buffer);
             try std.testing.expect(std.mem.indexOf(u8, persisted, "\"helix.enabled\": false") != null);
