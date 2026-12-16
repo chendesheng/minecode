@@ -1744,7 +1744,7 @@ pub const TerminalWorkbench = struct {
         _ = try self.services.set(@import("../services/history/browser/historyService.zig").history_service_id, &self.history);
         _ = try self.services.set(@import("../../platform/workspace/common/workspaceTrust.zig").workspace_trust_request_service_id, &self.trust_request_api);
         if (self.task_host) |*tasks| tasks.loadRecentTasks();
-        self.panel_part.attachWindow(&self.window_events);
+        self.panel_part.attachWindow(&self.window_events, &self.pointer);
         self.panel_part.attachStorage(self.storage_api);
         try self.panel_part.restoreCompositeBarOrder();
         self.syncPanelContainerVisibility() catch {};

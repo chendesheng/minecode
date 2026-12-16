@@ -4,6 +4,7 @@
 //! queue or capture state (moved out of
 //! `src/vs/base/common/windowDispatch.zig`).
 const std = @import("std");
+const events = @import("../dom/event.zig");
 const WorkerIo = @import("worker_io.zig").WorkerIo;
 const SelectionFlash = @import("../dom/selection_flash.zig").SelectionFlash;
 
@@ -127,6 +128,41 @@ pub const PointerInput = struct {
     kind: enum { down, move, up, click, wheel },
     x: usize,
     y: usize,
+    button: events.MouseButton = .none,
+    mods: events.Modifiers = .{},
+
+    /// Copy only native data. A captured gesture can outlive its DOM target.
+    pub fn fromMouse(event: events.MouseEvent) PointerInput {
+        return .{
+            .kind = switch (event.kind) {
+                .down => .down,
+                .move => .move,
+                .up => .up,
+                .click, .dblclick => .click,
+                .wheel => .wheel,
+            },
+            .x = event.x,
+            .y = event.y,
+            .button = event.button,
+            .mods = event.mods,
+        };
+    }
+
+    pub fn mouseEvent(self: PointerInput) events.MouseEvent {
+        return .{
+            .kind = switch (self.kind) {
+                .down => .down,
+                .move => .move,
+                .up => .up,
+                .click => .click,
+                .wheel => .wheel,
+            },
+            .x = self.x,
+            .y = self.y,
+            .button = self.button,
+            .mods = self.mods,
+        };
+    }
 };
 pub const PointerCapture = struct {
     context: *anyopaque,

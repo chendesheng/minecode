@@ -1761,12 +1761,12 @@ test "Workbench: dragging a tab into a pane moves it there" {
         .y = target.rect.y.snap() + target.rect.h.snap() / 2,
         .button = .left,
     };
-    try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &move));
+    try std.testing.expect(dispatchCapturedPointer(workbench, &move));
     try std.testing.expect(workbench.editor_drop_target.editor_drag.active);
 
     var up = move;
     up.kind = .up;
-    try std.testing.expect(terminal_workbench.handleTabDragMouse(workbench, &up));
+    try std.testing.expect(dispatchCapturedPointer(workbench, &up));
 
     try std.testing.expectEqual(@as(usize, 1), workbench.groupCount());
     try std.testing.expectEqual(@as(usize, 1), workbench.part.group_views.items.len);
@@ -1849,7 +1849,7 @@ test "Workbench: dragging over a tab strip previews the insertion and reorders o
         .y = tab_y,
         .button = .left,
     };
-    try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &move));
+    try std.testing.expect(dispatchCapturedPointer(workbench, &move));
     try std.testing.expect(workbench.editor_drop_target.editor_drag.active);
     try std.testing.expect(workbench.editor_drop_target.drag_target == null);
     try std.testing.expect(workbench.editor_drop_target.drag_tab_drop != null);
@@ -1864,7 +1864,7 @@ test "Workbench: dragging over a tab strip previews the insertion and reorders o
 
     var up = move;
     up.kind = .up;
-    try std.testing.expect(terminal_workbench.handleTabDragMouse(workbench, &up));
+    try std.testing.expect(dispatchCapturedPointer(workbench, &up));
 
     try std.testing.expectEqual(@as(usize, 1), workbench.groupCount());
     try std.testing.expectEqual(@as(usize, 2), workbench.tabCount());
@@ -1919,14 +1919,14 @@ test "Workbench: dropping a tab on another strip inserts at the previewed index"
         .y = target_y,
         .button = .left,
     };
-    try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &move));
+    try std.testing.expect(dispatchCapturedPointer(workbench, &move));
     try std.testing.expect(workbench.editor_drop_target.drag_tab_drop != null);
     try std.testing.expect(workbench.editor_drop_target.drag_tab_drop.?.pane == target);
     try std.testing.expectEqual(@as(usize, 1), workbench.editor_drop_target.drag_tab_drop.?.index);
 
     var up = move;
     up.kind = .up;
-    try std.testing.expect(terminal_workbench.handleTabDragMouse(workbench, &up));
+    try std.testing.expect(dispatchCapturedPointer(workbench, &up));
 
     // The source group empties and collapses; the target keeps the insert order.
     try std.testing.expectEqual(@as(usize, 1), workbench.groupCount());
@@ -3576,7 +3576,7 @@ test "Workbench: panel title hosts the four upstream panel tabs" {
     try std.testing.expectEqualStrings(DEBUG_CONTAINER_ID, workbench.geometry().activePanelId());
     var tab_up = tab_down;
     tab_up.kind = .up;
-    try std.testing.expect(!terminal_workbench.handlePanelDragMouse(workbench, &tab_up));
+    try std.testing.expect(!dispatchCapturedPointer(workbench, &tab_up));
     try std.testing.expect(terminal_workbench.handlePanelMouse(workbench, &tab_up));
     try std.testing.expectEqualStrings(OUTPUT_CONTAINER_ID, workbench.geometry().activePanelId());
     try std.testing.expectEqual(Focus.output, workbench.focus);
@@ -3651,12 +3651,12 @@ test "Workbench: panel tabs reorder by drag and persist" {
         var down = ui.MouseEvent{ .kind = .down, .button = .left, .x = first.x.snap() + 1, .y = first.y.snap() };
         wb.panel_part.pressTitleTab("workbench.panel.markers", &down);
         var moved = ui.MouseEvent{ .kind = .move, .button = .left, .x = down.x + 3, .y = down.y };
-        try std.testing.expect(terminal_workbench.handlePanelDragMouse(wb, &moved));
+        try std.testing.expect(dispatchCapturedPointer(wb, &moved));
         moved.x = last.x.snap() + 1;
-        try std.testing.expect(terminal_workbench.handlePanelDragMouse(wb, &moved));
+        try std.testing.expect(dispatchCapturedPointer(wb, &moved));
         try std.testing.expectEqualStrings("terminal", wb.panel_part.drag_target.?.id);
         var up = ui.MouseEvent{ .kind = .up, .button = .left, .x = moved.x, .y = moved.y };
-        try std.testing.expect(terminal_workbench.handlePanelDragMouse(wb, &up));
+        try std.testing.expect(dispatchCapturedPointer(wb, &up));
 
         // Dragging Problems before Terminal leaves Output/Debug Console first.
         try std.testing.expectEqualStrings(OUTPUT_CONTAINER_ID, wb.panel_part.pane.bar.items.items[0].id);
@@ -7820,7 +7820,7 @@ test "Workbench: decoded divider drag resizes the split" {
         switch (item.*) {
             .key, .focus => return error.TestUnexpectedResult,
             .mouse => |*mouse| {
-                if (terminal_workbench.handleTabDragMouse(workbench, mouse)) continue;
+                if (dispatchCapturedPointer(workbench, mouse)) continue;
                 if (terminal_workbench.handleQuickAccessMouse(workbench, mouse)) continue;
                 if (terminal_workbench.handleStatusbarMouse(workbench, mouse)) continue;
                 if (terminal_workbench.handleSashMouse(workbench, mouse)) continue;
@@ -7905,7 +7905,7 @@ test "Workbench: decoded divider drag resizes a vertical split" {
         switch (item.*) {
             .key, .focus => return error.TestUnexpectedResult,
             .mouse => |*mouse| {
-                if (terminal_workbench.handleTabDragMouse(workbench, mouse)) continue;
+                if (dispatchCapturedPointer(workbench, mouse)) continue;
                 if (terminal_workbench.handleQuickAccessMouse(workbench, mouse)) continue;
                 if (terminal_workbench.handleStatusbarMouse(workbench, mouse)) continue;
                 if (terminal_workbench.handleSashMouse(workbench, mouse)) continue;
@@ -8783,15 +8783,15 @@ test "Workbench: double click pins a preview tab and toggles a pinned group" {
     const x = hit.start + 1;
     const y = pane.rect.y.snap();
     var first = ui.MouseEvent{ .kind = .down, .x = x, .y = y, .button = .left };
-    try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &first));
+    try std.testing.expect(dispatchTabPointer(workbench, &first));
     try std.testing.expect(!pane.group.model.isPinned(.{ .editor = workbench.activeTab().?.input }));
     // A real terminal also delivers the release between the two presses.
     var up = ui.MouseEvent{ .kind = .up, .x = x, .y = y, .button = .left };
-    try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &up));
+    try std.testing.expect(dispatchTabPointer(workbench, &up));
     // Simulate a slow second click caused by the first activation's work.
     workbench.editor_drop_target.last_tab_click.?.at_ms -= 700;
     var second = ui.MouseEvent{ .kind = .down, .x = x, .y = y, .button = .left };
-    try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &second));
+    try std.testing.expect(dispatchTabPointer(workbench, &second));
     try std.testing.expect(pane.group.model.isPinned(.{ .editor = workbench.activeTab().?.input }));
     try std.testing.expect(workbench.part.maximized_group == null);
 
@@ -8805,17 +8805,17 @@ test "Workbench: double click pins a preview tab and toggles a pinned group" {
 
     // A second double click on the now-pinned tab expands the group.
     var third = ui.MouseEvent{ .kind = .down, .x = x, .y = y, .button = .left };
-    try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &third));
+    try std.testing.expect(dispatchTabPointer(workbench, &third));
     var fourth = ui.MouseEvent{ .kind = .down, .x = x, .y = y, .button = .left };
-    try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &fourth));
+    try std.testing.expect(dispatchTabPointer(workbench, &fourth));
     try std.testing.expect(workbench.part.maximized_group == pane);
 
     // And another double click restores the split layout.
     try renderFrame(workbench, &out.writer);
     var fifth = ui.MouseEvent{ .kind = .down, .x = x, .y = y, .button = .left };
-    try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &fifth));
+    try std.testing.expect(dispatchTabPointer(workbench, &fifth));
     var sixth = ui.MouseEvent{ .kind = .down, .x = x, .y = y, .button = .left };
-    try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &sixth));
+    try std.testing.expect(dispatchTabPointer(workbench, &sixth));
     try std.testing.expect(workbench.part.maximized_group == null);
 }
 
@@ -8847,11 +8847,11 @@ test "Workbench: double click still pins after a jittery drag starts" {
 
     // Hand jitter turns the pending click into a drag before the second press.
     var jitter = ui.MouseEvent{ .kind = .move, .x = x + 3, .y = y, .button = .left };
-    try std.testing.expect(terminal_workbench.handleTabDragMouse(workbench, &jitter));
+    try std.testing.expect(dispatchCapturedPointer(workbench, &jitter));
     try std.testing.expect(workbench.editor_drop_target.editor_drag.active);
 
     var second = ui.MouseEvent{ .kind = .down, .x = x, .y = y, .button = .left };
-    try std.testing.expect(!terminal_workbench.handleTabDragMouse(workbench, &second));
+    try std.testing.expect(!dispatchCapturedPointer(workbench, &second));
     try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &second));
     try std.testing.expect(pane.group.model.isPinned(.{ .editor = workbench.activeTab().?.input }));
 }
@@ -11309,13 +11309,13 @@ test "Workbench: dropping a tab on a pane edge tiles a new pane" {
         .y = pane.rect.y.snap() + pane.rect.h.snap() / 2,
         .button = .left,
     };
-    try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &move));
+    try std.testing.expect(dispatchCapturedPointer(workbench, &move));
     try std.testing.expect(workbench.editor_drop_target.drag_target != null);
     try std.testing.expectEqual(DropZone.right, workbench.editor_drop_target.drag_target.?.zone);
 
     var up = move;
     up.kind = .up;
-    try std.testing.expect(terminal_workbench.handleTabDragMouse(workbench, &up));
+    try std.testing.expect(dispatchCapturedPointer(workbench, &up));
 
     try std.testing.expectEqual(@as(usize, 2), workbench.groupCount());
     try std.testing.expectEqual(@as(usize, 2), workbench.part.group_views.items.len);
@@ -14507,6 +14507,17 @@ fn pumpSidebarForTests(workbench: *Workbench) void {
     }
 }
 
+fn dispatchTabPointer(workbench: *Workbench, mouse: *const ui.MouseEvent) bool {
+    defer workbench.window_events.endPointerInput();
+    if (workbench.window_events.beginPointerInput(.fromMouse(mouse.*))) return true;
+    return terminal_workbench.handleTabMouse(workbench, mouse);
+}
+
+fn dispatchCapturedPointer(workbench: *Workbench, mouse: *const ui.MouseEvent) bool {
+    defer workbench.window_events.endPointerInput();
+    return workbench.window_events.beginPointerInput(.fromMouse(mouse.*));
+}
+
 fn sendDragMouse(workbench: *Workbench, report: usize, x: usize, y: usize, release: bool) !void {
     var buf: [64]u8 = undefined;
     const bytes = try std.fmt.bufPrint(&buf, "\x1b[<{d};{d};{d}{c}", .{ report, x + 1, y + 1, @as(u8, if (release) 'm' else 'M') });
@@ -14514,7 +14525,7 @@ fn sendDragMouse(workbench: *Workbench, report: usize, x: usize, y: usize, relea
     defer decoded.deinit(workbench.allocator);
     try std.testing.expectEqual(@as(usize, 1), decoded.items.len);
     const mouse = &decoded.items[0].mouse;
-    if (terminal_workbench.handleTabDragMouse(workbench, mouse)) return;
+    if (dispatchCapturedPointer(workbench, mouse)) return;
     if (terminal_workbench.handleSashMouse(workbench, mouse)) return;
     _ = terminal_workbench.handleTabMouse(workbench, mouse);
 }

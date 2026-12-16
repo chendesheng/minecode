@@ -325,7 +325,6 @@ pub fn handleModalEditorMouse(self: *Workbench, event: *const ui.MouseEvent) !bo
 
 pub fn handleTabMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
     if (!self.layout.isVisible(.editor)) return false;
-    if (handleTabDragMouse(self, event)) return true;
     if (self.part.modal.view == null and !WorkbenchGrid.Rects.inColumn(self.geometry().workbenchGridLayout().editor, event.x)) return false;
 
     const pane = self.part.viewAt(event.x, event.y) orelse {
@@ -738,22 +737,6 @@ fn breadcrumbsPopupHost(workbench: *Workbench) @import("../browser/parts/editor/
         .focus_editor = breadcrumbsFocusEditor,
         .request_frame = breadcrumbsRequestFrame,
     };
-}
-
-/// Routes a claimed drag before ordinary workbench mouse targets.
-pub fn handleTabDragMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
-    return self.editor_drop_target.editor_drag.handleMouse(&self.editor_drop_target, event.*);
-}
-
-/// Routes an armed/composite-tab drag before ordinary workbench mouse targets.
-pub fn handlePanelDragMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
-    const handled = self.panel_part.handleDragMouse(event);
-    if (self.panel_part.dragActive()) {
-        self.pointer = if (self.panel_part.drag_target != null) .grabbing else .no_drop;
-    } else if (event.kind == .up or event.kind == .click) {
-        self.pointer = .default;
-    }
-    return handled;
 }
 
 pub fn editorMouseEvent(self: *Workbench, event: ui.MouseEvent) ?struct { tab: *Tab, event: ui.MouseEvent } {

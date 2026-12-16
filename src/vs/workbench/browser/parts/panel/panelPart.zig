@@ -9,6 +9,8 @@
 // container; the same file paints the composite bar and routes its hit
 // testing, matching `activitybarPart.zig`.
 //
+// The title bar uses window pointer capture for the browser composite
+// drag observer, including releases outside the title and capture loss.
 // Terminal adaptation: the panel uses the same four positions in the cell
 // grid; the title is one cell row. The title
 // is still built the upstream way: `renderTitle` creates a `ui.Document`
@@ -109,6 +111,7 @@ pub const PanelPart = struct {
     storage: ?storage_mod.IStorageService = null,
     /// Window deadline used by the upstream 800 ms drag-over activation.
     activation_task: window_mod.Task = .{},
+    drag_pointer: ?*ui.Pointer = null,
     /// Tab drag session and the current insert target. The session owns the
     /// cell drag image; the part owns the target/insertion feedback.
     drag: CompositeDrag = .{},
@@ -527,7 +530,8 @@ pub const PanelPart = struct {
     }
 
     /// The workbench queue drives upstream's 800 ms drag-over activation.
-    pub fn attachWindow(self: *PanelPart, queue: *window_mod.Queue) void {
+    pub fn attachWindow(self: *PanelPart, queue: *window_mod.Queue, pointer: *ui.Pointer) void {
+        self.drag_pointer = pointer;
         self.activation_task = .{ .queue = queue, .context = self, .run = onActivationDeadline };
     }
 
@@ -593,6 +597,31 @@ pub const PanelPart = struct {
         self.drag.cancel(self);
         self.pressed_tab = id;
         self.drag.arm(.{ .id = id }, event.*);
+        self.captureDrag();
+    }
+
+    fn captureDrag(self: *PanelPart) void {
+        if (self.activation_task.queue) |queue| queue.capturePointer(.{ .context = self, .dispatch = dragPointer, .cancel = lostCapture });
+    }
+
+    fn dragPointer(context: *anyopaque, input: window_mod.PointerInput) bool {
+        const self: *PanelPart = @ptrCast(@alignCast(context));
+        const event = input.mouseEvent();
+        const handled = self.handleDragMouse(&event);
+        if (self.drag.source == null) {
+            if (self.activation_task.queue) |queue| queue.releasePointer(self);
+        } else if (input.kind == .up) self.captureDrag();
+        if (self.drag_pointer) |pointer| {
+            if (self.dragActive()) {
+                pointer.* = if (self.drag_target != null) .grabbing else .no_drop;
+            } else if (handled) pointer.* = .default;
+        }
+        return handled;
+    }
+
+    fn lostCapture(context: *anyopaque) void {
+        const self: *PanelPart = @ptrCast(@alignCast(context));
+        self.cancelDrag();
     }
 
     /// Returns whether the released tab is the one that was pressed. The
@@ -611,9 +640,7 @@ pub const PanelPart = struct {
         return self.drag.active;
     }
 
-    /// Feeds one mouse event to the active/armed drag. The workbench calls
-    /// this before ordinary panel routing so moves and releases outside the
-    /// title still reach the session.
+    /// A pending click falls through to the title listener on release.
     pub fn handleDragMouse(self: *PanelPart, event: *const ui.MouseEvent) bool {
         const had_source = self.drag.source != null;
         const was_active = self.drag.active;
@@ -633,6 +660,10 @@ pub const PanelPart = struct {
     }
 
     pub fn cancelDrag(self: *PanelPart) void {
+        if (self.activation_task.queue) |queue| queue.releasePointer(self);
+        if (self.dragActive()) {
+            if (self.drag_pointer) |pointer| pointer.* = .default;
+        }
         self.unmountDragOverlay();
         self.pressed_tab = null;
         self.activation_task.schedule(null);

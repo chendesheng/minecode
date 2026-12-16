@@ -2,6 +2,8 @@
 // `src/vs/workbench/browser/parts/editor/editorDropTarget.ts` and the drop
 // locations of `src/vs/base/browser/ui/grid/grid.ts`.
 //
+// The terminal window queue delivers captured motion and release in place
+// of browser dragover and window dragend events, including copy modifiers.
 // Terminal adaptation: upstream appends the drag image and the drop overlay as
 // browser DOM nodes. Here they are retained `ui` nodes on the window overlay
 // surface (`renderDom`), so they paint above the UI surface and cell content.
@@ -320,6 +322,7 @@ pub const EditorDropTarget = struct {
                 fn run(context: *anyopaque, pane: *GroupPane, tab: ?*Tab, sample: ui.MouseEvent) void {
                     const owner: *EditorDropTarget = @ptrCast(@alignCast(context));
                     owner.editor_drag.arm(.{ .pane = pane, .tab = tab }, sample);
+                    owner.captureDrag();
                 }
             }.run,
             .activate_index = self.host.activate_index,
@@ -407,7 +410,27 @@ pub const EditorDropTarget = struct {
         return was_active;
     }
 
+    fn captureDrag(self: *EditorDropTarget) void {
+        if (self.drag_task.queue) |queue| queue.capturePointer(.{ .context = self, .dispatch = dragPointer, .cancel = lostCapture });
+    }
+
+    fn dragPointer(context: *anyopaque, input: window.PointerInput) bool {
+        const self: *EditorDropTarget = @ptrCast(@alignCast(context));
+        const handled = self.editor_drag.handleMouse(self, input.mouseEvent());
+        // Another button's release does not finish a left-button drag.
+        if (self.editor_drag.source == null) {
+            if (self.drag_task.queue) |queue| queue.releasePointer(self);
+        } else if (input.kind == .up) self.captureDrag();
+        return handled;
+    }
+
+    fn lostCapture(context: *anyopaque) void {
+        const self: *EditorDropTarget = @ptrCast(@alignCast(context));
+        self.clearTabDrag();
+    }
+
     pub fn clearTabDrag(self: *EditorDropTarget) void {
+        if (self.drag_task.queue) |queue| queue.releasePointer(self);
         self.editor_drag.cancel(self);
     }
 

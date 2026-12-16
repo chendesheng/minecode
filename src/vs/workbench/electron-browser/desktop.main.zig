@@ -1309,18 +1309,7 @@ const InputDelivery = struct {
                 // Deliver captured window gestures before any pane or
                 // overlay performs local hit testing. The owner consumes
                 // window coordinates just like a browser window listener.
-                const pointer_captured = workbench.window_events.beginPointerInput(.{
-                    .kind = switch (event.kind) {
-                        .down => .down,
-                        .move => .move,
-                        .up => .up,
-                        .click => .click,
-                        .dblclick => .click,
-                        .wheel => .wheel,
-                    },
-                    .x = event.x,
-                    .y = event.y,
-                });
+                const pointer_captured = workbench.window_events.beginPointerInput(.fromMouse(event.*));
                 defer workbench.window_events.endPointerInput();
                 if (pointer_captured) {
                     self.needs_render.* = true;
@@ -1346,8 +1335,6 @@ const InputDelivery = struct {
                 if (event.kind == .down and statusbar.activeInput() != null and statusbar.inputAt(event.x, event.y) == null) {
                     if (self.helix_runtime.host orelse self.vim_runtime.host) |host| host.resetKeyInput();
                 }
-                if (terminal_workbench.handleTabDragMouse(workbench, event)) return;
-                if (terminal_workbench.handlePanelDragMouse(workbench, event)) return;
                 if (terminal_workbench.handleQuickAccessMouse(workbench, event)) return;
                 if (try terminal_workbench.handleOverlayMouse(workbench, event)) return;
                 if (workbench.core.notification_controller) |controller| if (controller.handleMouse(event)) return;

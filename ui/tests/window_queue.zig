@@ -125,8 +125,10 @@ test "window queue: input, resize events, timers, worker wake, capture loss and 
     const Capture = struct {
         moves: usize = 0,
         cancels: usize = 0,
-        fn dispatch(context: *anyopaque, _: ui.WindowPointerInput) bool {
+        mouse: ui.MouseEvent = .{},
+        fn dispatch(context: *anyopaque, input: ui.WindowPointerInput) bool {
             const self: *@This() = @ptrCast(@alignCast(context));
+            self.mouse = input.mouseEvent();
             self.moves += 1;
             return true;
         }
@@ -137,7 +139,9 @@ test "window queue: input, resize events, timers, worker wake, capture loss and 
     };
     var capture = Capture{};
     queue.capturePointer(.{ .context = &capture, .dispatch = Capture.dispatch, .cancel = Capture.cancel });
-    try std.testing.expect(queue.beginPointerInput(.{ .kind = .move, .x = 100, .y = 100 }));
+    try std.testing.expect(queue.beginPointerInput(.fromMouse(.{ .kind = .move, .x = 100, .y = 100, .button = .left, .mods = .{ .ctrl = true }, .target = button })));
+    try std.testing.expect(capture.mouse.mods.ctrl and capture.mouse.button == .left);
+    try std.testing.expect(capture.mouse.target == null);
     try std.testing.expectEqual(@as(usize, 1), capture.moves);
     queue.endPointerInput();
     try std.testing.expect(!queue.beginPointerInput(.{ .kind = .down, .x = 0, .y = 0 }));
