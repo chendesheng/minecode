@@ -331,7 +331,9 @@ pub const EditorFeatures = struct {
     const Features = @import("common/services/languageFeaturesService.zig").LanguageFeaturesService;
     const language = @import("common/services/languageFeatures.zig");
     const PasteDropHost = @import("contrib/dropOrPasteInto/browser/pasteDropHost.zig").PasteDropHost;
-    const Markers = @import("../platform/markers/common/markerService.zig").MarkerService;
+    const Accessor = @import("../platform/instantiation/common/instantiation.zig").ServicesAccessor;
+    const marker_service = @import("../platform/markers/common/markerService.zig");
+    const Markers = marker_service.MarkerService;
     const Decorations = @import("common/services/markerDecorationsService.zig").MarkerDecorationsService;
     const navigation = @import("contrib/gotoError/browser/markerNavigationService.zig");
     const Words = @import("contrib/suggest/browser/wordBasedSuggestions.zig").WordBasedCompletionProvider;
@@ -356,7 +358,8 @@ pub const EditorFeatures = struct {
     code_added: ?Subscription = null,
     diff_added: ?Subscription = null,
 
-    pub fn create(accessor: @import("../platform/instantiation/common/instantiation.zig").ServicesAccessor, allocator: Allocator, io: Io, markers: *Markers) !*EditorFeatures {
+    pub fn create(accessor: Accessor, allocator: Allocator, io: Io) !*EditorFeatures {
+        const markers = try accessor.get(marker_service.marker_service_id);
         const config = (try accessor.get(configuration.configuration_service_id)).*;
         const self = try allocator.create(EditorFeatures);
         errdefer allocator.destroy(self);
@@ -391,20 +394,19 @@ pub const EditorFeatures = struct {
         self.word_registration = try self.features.completion_provider.register(.{ .language = "*" }, self.words.interface());
     }
 
-    pub const Services = struct {
-        editors: @import("browser/services/codeEditorService.zig").ICodeEditorService,
-        outline: *@import("contrib/documentSymbols/browser/outlineModel.zig").OutlineModelService,
-        configuration: configuration.IConfigurationService,
-        models: @import("common/services/modelService.zig").IModelService,
-        window: *@import("../base/common/windowDispatch.zig").Queue,
-        resources: ?@import("common/services/textResourceConfiguration.zig").ITextResourceConfigurationService,
-        themes: @import("../platform/theme/common/themeService.zig").IThemeService,
-    };
-
-    pub fn registerServices(self: *EditorFeatures, services: *@import("../platform/instantiation/common/serviceCollection.zig").ServiceCollection, deps: Services) !void {
-        self.tokens = try semantic.DocumentSemanticTokensFeature.create(self.allocator, deps.models, &self.features.document_semantic_tokens_provider, deps.window, deps.resources, deps.configuration.on_did_change_configuration, deps.themes);
-        if (deps.editors.on_code_editor_add) |added| self.code_added = try added.listenDisposable(self, onCodeEditorAdd);
-        if (deps.editors.on_diff_editor_add) |added| self.diff_added = try added.listenDisposable(self, onDiffEditorAdd);
+    pub fn registerServices(accessor: Accessor, self: *EditorFeatures) !void {
+        const owner = try accessor.get(@import("../platform/instantiation/common/instantiationService.zig").instantiation_service_id);
+        const services = owner.services;
+        const window = owner.idle_queue orelse return error.MissingWindowQueue;
+        const editors = try accessor.get(@import("browser/services/codeEditorService.zig").code_editor_service_id);
+        const outline = try @import("contrib/documentSymbols/browser/outlineModel.zig").getOutlineModelService(accessor);
+        const models = try accessor.get(@import("common/services/modelService.zig").model_service_id);
+        const resources = try @import("common/services/textResourceConfigurationService.zig").getService(accessor);
+        const config = try accessor.get(configuration.configuration_service_id);
+        const themes = try accessor.get(@import("../platform/theme/common/themeService.zig").theme_service_id);
+        self.tokens = try semantic.DocumentSemanticTokensFeature.create(self.allocator, models.*, &self.features.document_semantic_tokens_provider, window, resources, config.on_did_change_configuration, themes.*);
+        if (editors.on_code_editor_add) |added| self.code_added = try added.listenDisposable(self, onCodeEditorAdd);
+        if (editors.on_diff_editor_add) |added| self.diff_added = try added.listenDisposable(self, onDiffEditorAdd);
         // Publish the three borrowed instances together. A failed allocation
         // must leave no reference to this owner in the service collection.
         inline for (.{ language.language_features_service_id, semantic.document_semantic_tokens_id, navigation.marker_navigation_service_id }) |Id| {
@@ -419,13 +421,13 @@ pub const EditorFeatures = struct {
 
         // Minecode can activate providers after restoring editors. The
         // registry includes split controls and materialized Multi Diff items.
-        for (deps.editors.listCodeEditors()) |editor| self.attachEditor(editor);
-        for (deps.editors.listDiffEditors()) |diff| {
+        for (editors.listCodeEditors()) |editor| self.attachEditor(editor);
+        for (editors.listDiffEditors()) |diff| {
             self.attachDiff(diff);
             if (diff.is_embedded) continue;
             const control = DiffWidget.fromInterface(diff) orelse continue;
             if (control.breadcrumbs_factory != null) continue;
-            const factory = @import("contrib/diffEditorBreadcrumbs/browser/contribution.zig").Factory.create(control.allocator, self.api, deps.outline) catch continue;
+            const factory = @import("contrib/diffEditorBreadcrumbs/browser/contribution.zig").Factory.create(control.allocator, self.api, outline) catch continue;
             control.attachBreadcrumbs(factory) catch {};
         }
     }

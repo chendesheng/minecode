@@ -3348,16 +3348,14 @@ pub const TerminalWorkbench = struct {
 
     // Keep provider publication last so activation can roll back on error.
     fn createLanguageServices(self: *TerminalWorkbench) !void {
-        const marker_service = &self.marker_service;
-        const providers = try self.instantiation.invokeFunction(EditorFeatures.create, .{ self.allocator, self.io, marker_service });
+        const providers = try self.instantiation.invokeFunction(EditorFeatures.create, .{ self.allocator, self.io });
         errdefer providers.deinit();
         const features = &providers.features;
         try self.snippets.setSnippetSuggestSupport(features.interface());
         errdefer self.snippets.clearSnippetSuggestSupport();
         try providers.registerWordSuggestions();
         const outlines = try self.instantiation.invokeFunction(outline.getOutlineService, .{});
-        const outline_models = try self.instantiation.invokeFunction(outline_model.getOutlineModelService, .{});
-        try self.json_runtime.registerProviders(features, marker_service, &self.text_model_resolver);
+        try self.json_runtime.registerProviders(features, providers.markers, &self.text_model_resolver);
         errdefer self.json_runtime.unregisterProviders();
         self.markdown = @as(markdown_extension.Extension, undefined);
         errdefer self.markdown = null;
@@ -3372,15 +3370,7 @@ pub const TerminalWorkbench = struct {
             .symbols = &self.quick_access.workspace_symbols,
         } });
         errdefer self.markdown.?.deinit();
-        try providers.registerServices(&self.services, .{
-            .editors = self.code_editor_api,
-            .outline = outline_models,
-            .models = self.model_service_api,
-            .window = &self.window_events,
-            .resources = self.textResourceConfiguration(),
-            .configuration = self.configuration_api,
-            .themes = (try self.ensureThemeService()).interface(),
-        });
+        try self.instantiation.invokeFunction(EditorFeatures.registerServices, .{providers});
         self.editor_features = providers;
         self.language_features = features;
         outlines.notifyOutlineChanged();
@@ -3409,13 +3399,6 @@ pub const TerminalWorkbench = struct {
     fn openInlayNavigationHost(context: *anyopaque, location: @import("../../editor/common/languages.zig").Location, kind: @import("../../editor/contrib/inlayHints/browser/inlayHintsMenu.zig").NavigationKind, force_peek: bool) anyerror!bool {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         return self.openInlayNavigation(location, kind, force_peek);
-    }
-
-    fn textResourceConfiguration(self: *TerminalWorkbench) ?@import("../../editor/common/services/textResourceConfiguration.zig").ITextResourceConfigurationService {
-        return self.instantiation.invokeFunction(
-            @import("../../editor/common/services/textResourceConfigurationService.zig").getService,
-            .{},
-        ) catch null;
     }
 
     fn stickyHasDefinition(context: *anyopaque, position: @import("../../editor/common/core/position.zig").Position) bool {
