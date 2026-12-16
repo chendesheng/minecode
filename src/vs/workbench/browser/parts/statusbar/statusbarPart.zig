@@ -558,6 +558,11 @@ pub const StatusbarPart = struct {
         self.setHovered(self.handleForNode(event.target));
     }
 
+    fn onMouseLeave(context: ?*anyopaque, _: *ui.MouseEvent) void {
+        const self: *StatusbarPart = @ptrCast(@alignCast(context.?));
+        self.clearHover();
+    }
+
     fn onMouseDown(context: ?*anyopaque, event: *ui.MouseEvent) void {
         const self: *StatusbarPart = @ptrCast(@alignCast(context.?));
         if (self.activeInput()) |input| {
@@ -647,7 +652,7 @@ pub const StatusbarPart = struct {
             node.setFocusable(true);
             try node.setTabIndex(0);
             _ = try parent.appendChild(node);
-            try node.addEventListener(.{ .context = self, .mouse_move = onMouseMove, .mouse_down = onMouseDown });
+            try node.addEventListener(.{ .context = self, .mouse_move = onMouseMove, .mouse_leave = onMouseLeave, .mouse_down = onMouseDown });
             self.element = node.retain();
             break :blk node;
         };

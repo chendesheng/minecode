@@ -44,9 +44,11 @@ rounded corners and joins. Terminals without those capabilities use glyphs
 or color on the cells available to the element. Part decoration layers ignore
 pointer events.
 
-The host checks `Node.contains(window.elementFromPoint(...))` before
-dispatching mouse input to the title, activity and status bars and the
-sidebar title and horizontal composite bar.
+The title and status bars use the document's ordinary hit testing. The
+status bar clears its hover on mouse leave. The editor view forwards the
+same transition through ViewUserInputEvents to its hover controllers.
+The activity bar, sidebar title and horizontal composite bar still use
+host containment checks.
 `Window.dispatchMouseAt` matches press and release on the same button.
 Status labels have stable element IDs so a focus repaint between the two
 events preserves the click. A release over another action cancels activation.

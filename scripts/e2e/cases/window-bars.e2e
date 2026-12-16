@@ -1,0 +1,35 @@
+# The right sidebar and the title bar share the Manage button's column.
+file sample.txt "first line\n"
+settings {"workbench.activityBar.location":"top","workbench.sideBar.location":"right"}
+launch --cols 120 --rows 30
+expect screen() "sample.txt"
+type Ctrl+P "sample.txt"
+expect screen(.picker) "sample.txt"
+type Enter
+expect screen() "first line"
+click text="⚙"
+click text="Settings"
+expect screen() "Search settings"
+type Escape
+expect-not screen() "Search settings"
+
+# Dismissing the picker restores entry focus. Enter reopens it.
+click .status, text="Spaces"
+expect screen(.picker) "Indent Using Spaces"
+type Escape
+expect-not screen() "Indent Using Spaces"
+type Enter
+expect screen(.picker) "Indent Using Spaces"
+type Escape
+expect-not screen() "Indent Using Spaces"
+# Leave the entry, then the bar, before typing into the editor.
+type Escape
+expect-not screen() has-cursor
+type Escape
+expect screen() has-cursor
+type "edited "
+expect screen() "edited first line"
+type Ctrl+S
+expect file("sample.txt") equals "edited first line\n"
+type Alt+Q
+expect app() stopped

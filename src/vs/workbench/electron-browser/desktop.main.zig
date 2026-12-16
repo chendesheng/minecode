@@ -1235,9 +1235,7 @@ const InputDelivery = struct {
                         return;
                     }
                 } else {
-                    if (terminal_workbench.handleTitlebarMouse(workbench, event)) return;
                     if (terminal_workbench.handleSashMouse(workbench, event)) return;
-                    if (terminal_workbench.handleStatusbarMouse(workbench, event)) return;
                     if (terminal_workbench.handlePanelMouse(workbench, event)) return;
                     if (terminal_workbench.handleSidebarMouse(workbench, event)) {
                         refresh_editor = false;
@@ -1248,8 +1246,13 @@ const InputDelivery = struct {
 
                 // The editor pane resolves text/pointer/resize shapes from
                 // the surface's style tree before the event is routed.
+                var target = terminal_workbench.editorMouseEvent(workbench, event.*) orelse {
+                    const window = workbench.ui_window;
+                    _ = try window.dispatchMouseAt(event);
+                    if (event.kind == .move) window.pointer = (try window.pointerAt(event.x, event.y)) orelse .default;
+                    return;
+                };
                 terminal_workbench.updateMousePointer(workbench, event.*);
-                var target = terminal_workbench.editorMouseEvent(workbench, event.*) orelse return;
                 entered_editor = true;
                 const current = target.tab;
                 const adjusted = &target.event;

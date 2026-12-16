@@ -466,17 +466,6 @@ pub fn handleGlobalKey(self: *Workbench, event: *const ui.KeyEvent) !bool {
     return handled;
 }
 
-/// Routes pointer input on the workbench status row. The row is outside
-/// every editor pane, so it is handled before sash/sidebar/editor routing.
-pub fn handleStatusbarMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
-    const part = self.statusbar.main_part;
-    if (!part.visible or !dispatchPartMouse(self, part.element, event)) {
-        if (event.kind == .move) part.clearHover();
-        return false;
-    }
-    return true;
-}
-
 pub fn handleSidebarKey(self: *Workbench, event: *const ui.KeyEvent) !bool {
     if (self.list_search_controller.tree_find.active and shell.handleTreeFindKey(self, event)) return true;
     if (self.list_search_controller.list_search.active and shell.handleListSearchKey(self, event)) return true;
@@ -509,10 +498,6 @@ fn dispatchPartMouse(self: *Workbench, root: ?*ui.Node, event: *const ui.MouseEv
     return true;
 }
 
-pub fn handleTitlebarMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
-    return self.titlebar_part.visible and dispatchPartMouse(self, self.titlebar_part.base.parent, event);
-}
-
 pub fn handleSidebarMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
     if (dispatchPartMouse(self, self.activity_bar_part.dom_root, event)) {
         if (event.kind == .move) self.clearSidebarViewHover();
@@ -524,7 +509,8 @@ pub fn handleSidebarMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
         return false;
     }
 
-    if (!WorkbenchGrid.Rects.inColumn(self.geometry().sidebarFrameRect(), event.x) or event.y >= self.geometry().workbenchRows()) {
+    const frame = self.geometry().sidebarFrameRect();
+    if (!WorkbenchGrid.Rects.inColumn(frame, event.x) or event.y < frame.y.snap() or event.y >= frame.bottom().snap()) {
         if (event.kind == .move) self.clearSidebarViewHover();
         return false;
     }

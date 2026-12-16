@@ -122,9 +122,10 @@ fn clickStatusEntry(workbench: *Workbench, id: []const u8) !bool {
                         .y = y,
                         .button = .left,
                     };
-                    if (!terminal_workbench.handleStatusbarMouse(workbench, &event)) return false;
+                    _ = try workbench.ui_window.dispatchMouseAt(&event);
                     event.kind = .up;
-                    return terminal_workbench.handleStatusbarMouse(workbench, &event);
+                    _ = try workbench.ui_window.dispatchMouseAt(&event);
+                    return true;
                 },
                 .part => {},
             }
@@ -7456,12 +7457,20 @@ test "Workbench: clicking a status entry focuses it and runs its command" {
         }
     }
     const click_x = hit_x orelse return error.StatusEntryNotFound;
+    var move = ui.MouseEvent{ .kind = .move, .x = click_x, .y = y };
+    _ = try workbench.ui_window.dispatchMouseAt(&move);
+    try std.testing.expectEqual(accessor.handle, workbench.statusbar.main_part.hovered.?);
+    try renderFrame(workbench, &out.writer);
+    move.y -|= 1;
+    _ = try workbench.ui_window.dispatchMouseAt(&move);
+    try std.testing.expect(workbench.statusbar.main_part.hovered == null);
+
     var click = ui.MouseEvent{ .kind = .down, .x = click_x, .y = y, .button = .left };
-    try std.testing.expect(terminal_workbench.handleStatusbarMouse(workbench, &click));
+    _ = try workbench.ui_window.dispatchMouseAt(&click);
     try std.testing.expectEqual(@as(usize, 0), state.hits);
     try renderFrame(workbench, &out.writer);
     click.kind = .up;
-    try std.testing.expect(terminal_workbench.handleStatusbarMouse(workbench, &click));
+    _ = try workbench.ui_window.dispatchMouseAt(&click);
     try std.testing.expectEqual(@as(usize, 1), state.hits);
     var enter = ui.KeyEvent{ .key = .enter };
     try std.testing.expect(workbench.dispatchFocusedDomKey(&enter));
@@ -7918,7 +7927,6 @@ test "Workbench: decoded divider drag resizes the split" {
                     doc.dispatchMouse(doc.root.?, mouse);
                     continue;
                 }
-                if (terminal_workbench.handleStatusbarMouse(workbench, mouse)) continue;
                 if (terminal_workbench.handleSashMouse(workbench, mouse)) continue;
             },
         }
@@ -8007,7 +8015,6 @@ test "Workbench: decoded divider drag resizes a vertical split" {
                     doc.dispatchMouse(doc.root.?, mouse);
                     continue;
                 }
-                if (terminal_workbench.handleStatusbarMouse(workbench, mouse)) continue;
                 if (terminal_workbench.handleSashMouse(workbench, mouse)) continue;
             },
         }
@@ -11862,7 +11869,8 @@ test "Workbench: Settings Manage gear moves to the title bar with the horizontal
         const gear_row = try workbench.ui_window.grid().rowText(allocator, 0);
         defer allocator.free(gear_row);
         try std.testing.expect(std.mem.indexOf(u8, gear_row, "⚙") != null);
-        try std.testing.expect(terminal_workbench.handleTitlebarMouse(workbench, &.{ .kind = .down, .button = .left, .x = 68, .y = 0 }));
+        var manage = ui.MouseEvent{ .kind = .down, .button = .left, .x = 68, .y = 0 };
+        _ = try workbench.ui_window.dispatchMouseAt(&manage);
         try chooseContextMenuItem(workbench, "Settings");
         try std.testing.expectEqualStrings("Settings", workbench.activeTab().?.input.getName());
 
@@ -11873,7 +11881,7 @@ test "Workbench: Settings Manage gear moves to the title bar with the horizontal
         try std.testing.expect(backdrop.hasClass(@import("../vs/workbench/browser/parts/editor/media/modalEditorPart_css.zig").Class.monaco_modal_editor_block));
         try std.testing.expectEqual(backdrop, (try workbench.ui_window.elementFromPoint(68, 0)).?);
         const dismiss = ui.MouseEvent{ .kind = .down, .button = .left, .x = 68, .y = 0 };
-        try std.testing.expect(!terminal_workbench.handleTitlebarMouse(workbench, &dismiss));
+        try std.testing.expect(!workbench.titlebar_part.base.parent.?.contains(backdrop));
         try std.testing.expect(try terminal_workbench.handleModalEditorMouse(workbench, &dismiss));
         try std.testing.expect(workbench.part.modal.view == null);
     }
@@ -11911,20 +11919,21 @@ test "Workbench: titlebar Manage gear hovers and opens its menu below the icon" 
 
     // Hovering the gear paints the toolbar hover background and pointer shape.
     var move = ui.MouseEvent{ .kind = .move, .x = gear_x, .y = 0 };
-    try std.testing.expect(terminal_workbench.handleTitlebarMouse(workbench, &move));
-    try std.testing.expectEqual(ui.Pointer.pointer, workbench.pointerShape());
+    _ = try workbench.ui_window.dispatchMouseAt(&move);
+    try std.testing.expectEqual(ui.Pointer.pointer, (try workbench.ui_window.pointerAt(move.x, move.y)).?);
     try renderFrame(workbench, &out.writer);
     const hovered_background = workbench.ui_window.grid().bg[workbench.ui_window.grid().index(gear_x, 0)];
     try std.testing.expect(hovered_background != idle_background);
 
     // Leaving the gear clears the background again.
     move.x = 1;
-    try std.testing.expect(terminal_workbench.handleTitlebarMouse(workbench, &move));
+    _ = try workbench.ui_window.dispatchMouseAt(&move);
     try renderFrame(workbench, &out.writer);
     try std.testing.expectEqual(idle_background, workbench.ui_window.grid().bg[workbench.ui_window.grid().index(gear_x, 0)]);
 
     // The menu opens below the gear instead of covering its title-bar row.
-    try std.testing.expect(terminal_workbench.handleTitlebarMouse(workbench, &.{ .kind = .down, .button = .left, .x = gear_x, .y = 0 }));
+    var manage = ui.MouseEvent{ .kind = .down, .button = .left, .x = gear_x, .y = 0 };
+    _ = try workbench.ui_window.dispatchMouseAt(&manage);
     const popup = workbench.context_menu_service.current.?.popup.?;
     try renderFrame(workbench, &out.writer);
     const menu = workbench.ui_window.grid();

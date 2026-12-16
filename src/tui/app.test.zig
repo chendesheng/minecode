@@ -481,12 +481,13 @@ test "app: Helix and Vim modal runtimes disable each other" {
     try terminal_workbench.renderFrame(workbench, &out.writer);
     try std.testing.expectEqualStrings("e 猫x", box.getValue());
     const rect = box.currentNode().?.boundingRect();
-    try std.testing.expect(terminal_workbench.handleStatusbarMouse(workbench, &.{
+    var press = ui.MouseEvent{
         .kind = .down,
         .button = .left,
         .x = rect.x.snap() + 2,
         .y = rect.y.snap(),
-    }));
+    };
+    _ = try workbench.ui_window.dispatchMouseAt(&press);
     try std.testing.expectEqual(2, box.cursor);
 
     try workbench.commands.execute("vim.enable");
