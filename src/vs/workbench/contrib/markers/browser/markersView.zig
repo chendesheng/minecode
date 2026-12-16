@@ -125,7 +125,7 @@ pub const MarkersView = struct {
     list_focus: ?list_service.ListFocus = null,
     widget_mode: MarkersViewMode = .tree,
     table: ?*table_mod.MarkersTable = null,
-    table_dirty: bool = true,
+    filter_options: filter_mod.FilterOptions,
     filters: MarkersFilters,
     active_file_path: ?[]u8 = null,
 
@@ -141,6 +141,8 @@ pub const MarkersView = struct {
         // The outgoing widget still owns selection until the new projection mounts.
         const selected = self.selectedMarker();
         self.widget_mode = mode;
+        if (self.table) |table| table.deinit();
+        self.table = null;
         self.releaseDomState();
         if (mode == .table) self.resetTable() catch {};
         if (selected) |marker| {
@@ -222,7 +224,7 @@ pub const MarkersView = struct {
 
     fn onConfigurationChange(change: configuration.Change, self: *MarkersView) !void {
         if (self.filters.get(.excluded_files) and configuration.affectsConfiguration(change, "files.exclude")) {
-            try self.refreshFilterProjection();
+            try self.updateFilter();
         }
     }
 
@@ -277,15 +279,11 @@ pub const MarkersView = struct {
     fn resetTable(self: *MarkersView) !void {
         if (self.table == null) {
             self.table = try table_mod.MarkersTable.init(self.allocator, .{ .view_model = &self.view_model });
-            self.table_dirty = true;
         }
-        var options = try self.makeFilterOptions();
-        defer options.deinit();
         var active_resources: std.ArrayList(*ResourceMarkers) = .empty;
         defer active_resources.deinit(self.allocator);
         const resources = try self.filterResources(&active_resources);
-        try self.table.?.reset(&options, resources);
-        self.table_dirty = false;
+        try self.table.?.reset(&self.filter_options, resources);
     }
 
     /// Updates the table's selection/focus state from MarkersView state.
@@ -306,6 +304,15 @@ pub const MarkersView = struct {
     }
 
     fn onFilterTextChanged(_: void, self: *MarkersView) !void {
+        try self.updateFilter();
+    }
+
+    // Marker events and presentation consume the last applied options. Only
+    // an input or filter event replaces them, as in MarkersView.updateFilter.
+    fn updateFilter(self: *MarkersView) !void {
+        const options = try self.makeFilterOptions();
+        self.filter_options.deinit();
+        self.filter_options = options;
         try self.refreshFilterProjection();
     }
 
@@ -328,8 +335,9 @@ pub const MarkersView = struct {
             const owned = if (self.filters.get(.active_file) and resource != null) try self.allocator.dupe(u8, resource.?) else null;
             if (self.active_file_path) |path| self.allocator.free(path);
             self.active_file_path = owned;
+            return self.refreshFilterProjection();
         }
-        try self.refreshFilterProjection();
+        try self.updateFilter();
     }
 
     pub fn syncActiveFileFilter(self: *MarkersView) !void {
@@ -367,8 +375,14 @@ pub const MarkersView = struct {
 
     pub fn init(self: *MarkersView, allocator: Allocator, keys: contextkey.IContextKeyService, mode_key: contextkey.IContextKey) !void {
         const focus_key = try keys.createKey(common_markers.MARKERS_VIEW_FILTER_FOCUS_CONTEXT_KEY, .{ .boolean = false });
+        var options = try filter_mod.FilterOptions.init(allocator, "", true, true, true);
+        const filters = MarkersFilters.init(allocator, keys) catch |err| {
+            options.deinit();
+            return err;
+        };
         self.* = .{
-            .filters = try MarkersFilters.init(allocator, keys),
+            .filter_options = options,
+            .filters = filters,
             .allocator = allocator,
             .model = MarkersModel.init(allocator),
             .view_model = @import("./markersTreeViewer.zig").MarkersViewModel.init(allocator, mode_key),
@@ -488,6 +502,7 @@ pub const MarkersView = struct {
     pub fn deinit(self: *MarkersView) void {
         if (self.configuration_listener) |listener| listener.dispose();
         self.filter_widget.deinit();
+        self.filter_options.deinit();
         self.unlisten();
         if (self.list_focus) |*focus| focus.deinit();
         self.list_focus = null;
@@ -579,12 +594,10 @@ pub const MarkersView = struct {
             }
         }
 
-        var options = try self.makeFilterOptions();
-        defer options.deinit();
         var filtered_resources: std.ArrayList(*ResourceMarkers) = .empty;
         defer filtered_resources.deinit(self.allocator);
         const resources = try self.filterResources(&filtered_resources);
-        const items = try options.filterMarkers(self.allocator, resources, null);
+        const items = try self.filter_options.filterMarkers(self.allocator, resources, null);
         defer {
             for (items) |*item| item.deinit(self.allocator);
             self.allocator.free(items);
@@ -822,9 +835,6 @@ pub const MarkersView = struct {
     /// mounted. `RowHost.deinit` only releases templates and row state; the
     /// detached document subtree is already owned and collected by `ui`.
     fn releaseDomState(self: *MarkersView) void {
-        if (self.table) |table| table.deinit();
-        self.table = null;
-        self.table_dirty = true;
         if (self.row_host) |*host| host.deinit();
         self.row_host = null;
         self.dom_root = null;
@@ -1238,7 +1248,6 @@ pub const MarkersView = struct {
         const header_rows = options.headerRows();
         const table_height = height -| header_rows;
         if (table_height == 0) return;
-        if (self.table == null or self.table_dirty) try self.resetTable();
         self.updateScroll(table_height -| table_mod.header_row_height);
         const overlay = try self.ensureOverlay(doc, root);
 

@@ -3325,8 +3325,10 @@ test "Workbench: Problems table mode renders rows and follows filter and tree sw
     try std.testing.expect(view.table != null);
     try std.testing.expectEqual(@as(usize, 2), view.table.?.length());
     try std.testing.expectEqual(@as(usize, 2), view.markerCount());
+    const table_rows = view.table.?.items.ptr;
     out.clearRetainingCapacity();
     try renderFrame(workbench, &out.writer);
+    try std.testing.expectEqual(table_rows, view.table.?.items.ptr);
     try std.testing.expect(try workbenchFrameHasText(workbench, allocator, "Message"));
     try std.testing.expect(try workbenchFrameHasText(workbench, allocator, "boom"));
     try std.testing.expect(try workbenchFrameHasText(workbench, allocator, "second"));
