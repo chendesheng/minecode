@@ -255,6 +255,7 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
         sticky_height: f64 = 0,
         sticky_delegate: ?StickyDelegate = null,
         sticky_focused: bool = false,
+        on_did_change_sticky_scroll_focused: @import("../../../common/event.zig").Emitter(bool),
         sticky_focused_index: ?usize = null,
         sticky_hovered_index: ?usize = null,
         /// List rectangle used by the last sticky paint; hit testing and
@@ -303,6 +304,7 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
                 .selection_traits = std.array_list.Managed(T).init(allocator),
                 .selection_buffer = std.array_list.Managed(T).init(allocator),
                 .sticky_nodes = .empty,
+                .on_did_change_sticky_scroll_focused = .init(allocator),
                 .sticky_constrained = .empty,
                 .find_pattern = std.array_list.Managed(u8).init(allocator),
                 .find_previous_pattern = std.array_list.Managed(u8).init(allocator),
@@ -317,6 +319,7 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
         pub fn deinit(self: *AbstractTreeForModel(T, Model)) void {
             self.invalidateStickyScroll();
             self.sticky_constrained.deinit(self.allocator);
+            self.on_did_change_sticky_scroll_focused.deinit();
             self.sticky_nodes.deinit(self.allocator);
             self.rendered.deinit();
             self.selection_traits.deinit();
@@ -412,18 +415,26 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
         pub fn focusStickyScroll(self: *AbstractTreeForModel(T, Model)) bool {
             if (self.sticky_nodes.items.len == 0) return false;
             if (!self.sticky_focused) {
-                self.sticky_focused = true;
                 self.sticky_focused_index = @min(self.sticky_focused_index orelse 0, self.sticky_nodes.items.len - 1);
+                self.setStickyScrollFocused(true);
             }
             self.widget.setFocus(true);
             return true;
+        }
+
+        /// StickyScrollFocus.onDidChangeHasFocus. Terminal listeners also
+        /// query the focused row synchronously, so publish the marker first.
+        fn setStickyScrollFocused(self: *AbstractTreeForModel(T, Model), has_focus: bool) void {
+            if (self.sticky_focused == has_focus) return;
+            self.sticky_focused = has_focus;
+            self.on_did_change_sticky_scroll_focused.fire(has_focus) catch {};
         }
 
         /// Leaves the sticky widget and returns the focus marker to the list.
         /// Upstream does this from `view.onDidFocus` and `onBlur`; it keeps the
         /// passive sticky index so Tab returns to the same pinned row.
         pub fn clearStickyScrollFocus(self: *AbstractTreeForModel(T, Model)) void {
-            self.sticky_focused = false;
+            self.setStickyScrollFocused(false);
         }
 
         /// True while the pointer is over a list row (including the sticky
@@ -483,14 +494,14 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
 
         fn invalidateStickyScroll(self: *AbstractTreeForModel(T, Model)) void {
             self.resetStickyState();
-            self.sticky_focused = false;
+            self.setStickyScrollFocused(false);
             self.sticky_focused_index = null;
             self.sticky_hovered_index = null;
         }
 
         fn clampStickyScrollFocus(self: *AbstractTreeForModel(T, Model)) void {
             if (self.sticky_nodes.items.len == 0) {
-                self.sticky_focused = false;
+                self.setStickyScrollFocused(false);
                 self.sticky_focused_index = null;
                 self.sticky_hovered_index = null;
                 return;
@@ -801,7 +812,7 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
         fn setStickyFocusedElement(self: *AbstractTreeForModel(T, Model), sticky_index: usize) void {
             if (sticky_index >= self.sticky_nodes.items.len) return;
             self.sticky_focused_index = sticky_index;
-            self.sticky_focused = true;
+            self.setStickyScrollFocused(true);
 
             if (sticky_index + 1 == self.sticky_nodes.items.len and self.lastStickyNodePartiallyVisible()) {
                 const last = self.sticky_nodes.items[sticky_index];

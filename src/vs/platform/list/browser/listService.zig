@@ -499,6 +499,7 @@ pub const WorkbenchListWidget = struct {
     has_focus: ?*const fn (context: *anyopaque) bool = null,
     /// Whether the tree's sticky-scroll widget currently owns the focus row.
     sticky_scroll_focused: ?*const fn (context: *anyopaque) bool = null,
+    on_did_change_sticky_scroll_focused: ?*Emitter(bool) = null,
     /// Focus/selection snapshots for upstream `updateFocus`. Tree wrappers
     /// expose their independent focus trait; owners without a focus separate
     /// from selection leave these null and retain the previous navigation path.
@@ -651,6 +652,7 @@ pub const ListService = struct {
         focus_change_listener: usize,
         selection_listener: usize,
         scroll_listener: usize,
+        sticky_listener: ?SignalSubscription = null,
         dispose_listener: usize,
 
         fn onFocus(_: void, self: *Registration) !void {
@@ -671,6 +673,11 @@ pub const ListService = struct {
                 }
             }
             self.service.on_did_change_focus.fire({}) catch {};
+        }
+
+        fn onStickyFocusChange(_: bool, self: *Registration) !void {
+            self.service.refreshScopedContext(self);
+            if (self.service.last_focused_widget == self) try self.service.on_did_change_focus.fire({});
         }
 
         fn onSelectionChange(_: void, self: *Registration) !void {
@@ -1364,6 +1371,10 @@ pub const ListService = struct {
         errdefer widget.focus.on_did_change_selection.unlisten(entry.selection_listener);
         entry.scroll_listener = try widget.focus.on_did_change_scroll.listen(entry, Registration.onScrollChange);
         errdefer widget.focus.on_did_change_scroll.unlisten(entry.scroll_listener);
+        if (widget.on_did_change_sticky_scroll_focused) |changes| {
+            entry.sticky_listener = try changes.listenDisposable(entry, Registration.onStickyFocusChange);
+        }
+        errdefer if (entry.sticky_listener) |listener| listener.dispose();
         entry.dispose_listener = try widget.focus.on_did_dispose.listen(entry, Registration.onDispose);
         errdefer widget.focus.on_did_dispose.unlisten(entry.dispose_listener);
         if (widget.list_widget) |list_widget| {
@@ -1394,6 +1405,7 @@ pub const ListService = struct {
         entry.widget.focus.on_did_change.unlisten(entry.focus_change_listener);
         entry.widget.focus.on_did_change_selection.unlisten(entry.selection_listener);
         entry.widget.focus.on_did_change_scroll.unlisten(entry.scroll_listener);
+        if (entry.sticky_listener) |listener| listener.dispose();
         entry.widget.focus.on_did_dispose.unlisten(entry.dispose_listener);
         if (entry.widget.context_scope) |scope| {
             scope.deinit();

@@ -1000,6 +1000,8 @@ pub const Picker = struct {
     /// VSCodeVim list bindings need no separate key translation here.
     list_focus: list_service.ListFocus,
     list_service: ?*list_service.ListService = null,
+    file_sticky: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
+    outline_sticky: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
 
     pub fn init(allocator: Allocator, file_host: FileHost, outline_host: OutlineHost) !*Picker {
         const self = try allocator.create(Picker);
@@ -1014,6 +1016,8 @@ pub const Picker = struct {
     }
 
     pub fn deinit(self: *Picker) void {
+        if (self.file_sticky) |listener| listener.dispose();
+        if (self.outline_sticky) |listener| listener.dispose();
         if (self.file) |picker| picker.deinit();
         if (self.outline) |picker| picker.deinit();
         self.file = null;
@@ -1429,7 +1433,12 @@ pub const Picker = struct {
         }
     }
 
+    fn onStickyFocusChange(_: bool, self: *Picker) !void {
+        if (self.list_focus.focused) try self.list_focus.on_did_change.fire({});
+    }
+
     fn bindFileListHandle(self: *Picker) !void {
+        if (self.file_sticky == null) self.file_sticky = try self.file.?.tree.tree.view.on_did_change_sticky_scroll_focused.listenDisposable(self, onStickyFocusChange);
         const list_widget = &self.file.?.tree.tree.view.widget;
         list_widget.multiple_selection_support = false;
         list_widget.selection_context = self;
@@ -1442,6 +1451,7 @@ pub const Picker = struct {
     }
 
     fn bindOutlineListHandle(self: *Picker) !void {
+        if (self.outline_sticky == null) self.outline_sticky = try self.outline.?.tree.tree.view.on_did_change_sticky_scroll_focused.listenDisposable(self, onStickyFocusChange);
         const list_widget = &self.outline.?.tree.tree.view.widget;
         list_widget.multiple_selection_support = false;
         list_widget.selection_context = self;

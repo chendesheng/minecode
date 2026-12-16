@@ -1043,10 +1043,29 @@ test "ObjectTree: sticky widget keyboard focus follows upstream actions" {
     // last sticky node.
     tree.view.widget.view.setScrollTop(2);
     try renderTreeRows(tree, &fixture, 5);
-    _ = tree.view.focusStickyScroll();
-    var down_key = ui.KeyEvent{ .key = .down };
-    try testing.expect(tree.handleKey(&down_key));
-    try testing.expect(!tree.view.stickyScrollFocused());
+    {
+        const FocusEvents = struct {
+            values: [2]bool = undefined,
+            count: usize = 0,
+
+            fn onChange(focused: bool, self: *@This()) !void {
+                if (self.count >= self.values.len) return error.UnexpectedFocusChange;
+                self.values[self.count] = focused;
+                self.count += 1;
+            }
+        };
+        var events: FocusEvents = .{};
+        const subscription = try tree.view.on_did_change_sticky_scroll_focused.listenDisposable(&events, FocusEvents.onChange);
+        defer subscription.dispose();
+        try testing.expect(tree.view.focusStickyScroll());
+        try testing.expect(tree.view.focusStickyScroll());
+        try testing.expectEqual(1, events.count);
+        var down_key = ui.KeyEvent{ .key = .down };
+        try testing.expect(tree.handleKey(&down_key));
+        try testing.expect(!tree.view.stickyScrollFocused());
+        try testing.expectEqual(2, events.count);
+        try testing.expectEqualSlices(bool, &.{ true, false }, &events.values);
+    }
     try testing.expectEqual(@as(i32, 1), tree.view.selectedElement().?);
 
     // Enter on the sticky folder selects (reveals) it in the tree and returns

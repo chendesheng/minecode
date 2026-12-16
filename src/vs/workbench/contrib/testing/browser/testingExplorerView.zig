@@ -150,6 +150,7 @@ pub const TestingExplorerView = struct {
             .clear_selection = clearListSelection,
             .has_focus = hasListFocus,
             .sticky_scroll_focused = stickyScrollFocused,
+            .on_did_change_sticky_scroll_focused = &self.tree.view.on_did_change_sticky_scroll_focused,
             .focus_index = listFocusIndex,
             .selection_indices = listSelectionIndices,
             .set_selection_indices = setListSelectionIndices,
