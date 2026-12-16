@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-16 working tree based on `dfe387055`.
+This snapshot covers the 2026-12-16 working tree based on `8e005edfb`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -11,10 +11,10 @@ Paths are relative to `src/vs/workbench/`.
 | File | Lines | Responsibility | Remaining work |
 | --- | ---: | --- | --- |
 | `browser/workbench.zig` | 335 | Strict instantiation, registry startup, context-key handler, lifecycle listeners, part construction, notifications, layout and restore | Separate the cell geometry and editor listener dependencies still reached through Layout |
-| `electron-browser/desktop.main.zig` | 1320 | DesktopMain.open, launch setup, restore and reload, launch options, input delivery | Transfer launch-only service setup and the remaining InputDelivery.route branches |
+| `electron-browser/desktop.main.zig` | 1306 | DesktopMain.open, launch setup, restore and reload, launch options, input delivery | Transfer launch-only service setup and the remaining InputDelivery.route branches |
 | `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
-| `electron-browser/terminalHost.zig` | 352 | Readiness, decoding, resize, presentation and native hit testing | Transfer remaining key and mouse forwarding to the focused or hit-tested owners |
-| `electron-browser/terminalWorkbench.zig` | 6209 | Concrete storage, service and context bindings, part wiring and feature adapters | Split configuration and context initialization, provider setup and remaining feature callbacks |
+| `electron-browser/terminalHost.zig` | 347 | Readiness, decoding, resize, presentation and native hit testing | Transfer remaining key and mouse forwarding to the focused or hit-tested owners |
+| `electron-browser/terminalWorkbench.zig` | 6210 | Concrete storage, service and context bindings, part wiring and feature adapters | Split configuration and context initialization, provider setup and remaining feature callbacks |
 
 The production import graph has no `src/tui/` exceptions. The earlier
 `terminalServices.zig` adapter and `browser/workbenchHost.zig` have been
@@ -50,10 +50,12 @@ entry and the generic workbench test fixture.
 | Local extension host | WindowExtensionHost owns the initial process request and cancellation. ExtensionHostRuntime handles description changes, vetoes, replay and restart. The built-in catalog can start without the management service. | Empty inventory, cancellation before dispatch, async start, veto and restart tests |
 | SCM views and repository actions | SCMContribution mounts Changes and Graph before provider activation. Group subscriptions own the inline menus. Git owns the accept command and the observable button. | Repeated attach and detach, disabled group action, commit retry and local sync |
 | Git activation dependencies | `extensions/git/src/main.zig` owns the model, commands and filesystem provider. Model tracks SCMViewService selection while enabled. Desktop supplies native options. | Git activation, SCM and Git pager scenarios |
-| Dialog and global keys | Dialog capture precedes focused controls and the window keybinding listener. Other native key paths still call the resolver directly. | Modal interception, bubbling and shortcut tests |
+| Dialog and global keys | The window identifies modal layers. Dialog capture precedes focused controls and the window keybinding listener. Other native key paths still call the resolver directly. | Modal interception, bubbling and shortcut tests |
 | Context menus | ContextMenuService attaches capture and blur listeners for the popup lifetime. Context and floating menus request labels at display time. | Open, Escape, pointer, blur and reopen. Shortcut display before first key and zero hidden menu lookups |
 | Quick Input | QuickAccessService observes document input for the controller lifetime. Picker navigation precedes global bindings while visible. The input box receives the original hit-tested event. | Open, switch, close and reopen, inline suggestion precedence, double and triple click |
-| Breadcrumb input | BreadcrumbsControlCollection binds the active group’s context keys. The mounted bar and picker receive DOM focus. Navigation runs through the window keybinding service. | Focus, blur, arrows, Enter, Escape, picker chords and palette snapshot |
+| Accessible View | ContextView hosts the view. Its listeners forward body clicks once to the embedded editor and let matching shortcuts bubble. | Caret position, close, outside dismissal and diff focus |
+| Notifications | NotificationsController binds keyboard, pointer, blur and leave events to the mounted list. The list uses inline fragments and cell hit regions. | Pre-paint Escape, blur, toast hover, double click, focus and primary action |
+| Breadcrumb input | BreadcrumbsControlCollection binds the active group’s context keys. The mounted bar and picker receive DOM focus. ContextView handles outside presses. Picker keys reach the tree and chord continuations bubble to the window. | Focus, blur, arrows, Enter, Escape, picker chords and palette snapshot |
 | Merge input | MergeEditor scopes four actions to the active result pane. Title navigation uses orders 2 and 3. Closing the pane detaches listeners and the model. | Inactive and closed result, ordinary file Save and installed merge case |
 | Initial editor presses | Mounted groups, tabs and crumbs handle presses. EditorPart chooses pane-local conversion only for the editor body. ModalEditorPart owns its backdrop, title and drag capture. | Split focus, breadcrumb picker, double-click, resize, release and blur |
 | Sidebar keyboard input | SidebarPart delegates to its mounted composite. The list search controller listens during capture. | Type navigation, tree find, sidebar shortcuts |

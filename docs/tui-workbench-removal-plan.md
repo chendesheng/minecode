@@ -461,10 +461,12 @@ dispatch. The desktop still checks picker visibility and resolves priority
 shortcuts. BreadcrumbsControl registers focus, navigation, selection,
 reveal and Escape using the active group’s visibility and focus keys. The
 picker focuses its mounted node, lets chord continuations bubble and
-releases focus on dismissal. The desktop still checks picker visibility
-and targets pointer input. Picker-specific navigation bindings remain open.
-Dialog capture consumes modal keyboard and mouse
-events. KeybindingService listens on the window and respects canceled keys.
+releases focus on dismissal. ContextView attaches the picker’s listener
+until hide. Outside presses and focus transitions dismiss it. Picker-specific
+navigation bindings remain open. Accessible View mounts in ContextView and
+receives keyboard, close and embedded editor input there. Notifications use
+one mounted list for the center and toasts. Toast hover ends on mouse leave.
+The desktop checks the window’s modal layer for dialog and menu capture. KeybindingService listens on the window and respects canceled keys.
 EditorDropTarget and PanelPart capture the pointer at press and handle
 motion and release outside the source. Single and multi-file comparisons
 deliver modal input to the focused side. PanelPart targets the active
@@ -487,7 +489,7 @@ coordinates, including for wheel events over inactive groups.
 Sidebar list search uses DOM capture. The mounted tab strip and breadcrumb
 row handle their own presses and leave events. ModalEditorPart captures
 header and edge drags and handles backdrop dismissal. Desktop dispatch
-still checks dialog and popup visibility, selects keyboard targets and
+still checks Quick Input visibility, selects keyboard targets and
 delivers pane-local editor events. Some shortcuts bypass the global listener.
 
 ### Phase 7 — Finish process launch and retire the shell
@@ -1007,6 +1009,47 @@ activation, correlated watcher isolation and parent deletion. Two reload
 fixtures initially supplied relative watcher paths. They now open by
 relative path and deliver absolute disk paths, like the native provider.
 The prior performance comparisons predate these changes.
+
+### Overlay input verification on 2026-12-16
+
+At `8e005edfb` on macOS arm64 with Zig 0.17.1 Debug, the full command
+above completed 218/218 steps with 10,653 passes and 141 skips excluding
+cached results. The default build passed 392/392 steps. All 175 scripts
+validated. The first offline run passed 82/83 cases during the full
+build. The workspace extension case timed out waiting for the saved
+bracket edit. It passed three isolated runs. The full offline rerun
+passed 83/83 using the same installation and four workers. The cause
+of the initial timeout is undetermined. Separate installed PTYs passed
+byte-exact redirection, streaming before EOF, split UTF-8, cancellation,
+EOF and both merge choices with unchanged source files.
+
+Tests exposed three ownership problems. Directly mounted Settings panes
+must still receive pane input. The first breadcrumb title layout must
+preserve picker focus. A listener that closes an overlay during presentation
+must cancel its pending callback safely. The UI regression also catches a
+new callback firing in the same frame. The standalone run passed 602 tests
+with one skip.
+
+The matched Debug protocols above produced these measurements with no
+concurrent build. Both installed revisions had identical lib and share trees.
+
+| Measurement | `77bfe5bd2` | `8e005edfb` |
+| --- | ---: | ---: |
+| Startup through first frame, median µs, six samples | 112,347.5 | 106,790 |
+| Allocations through first frame | 28,767 | 30,189 |
+| Requested bytes through first frame | 25,429,916 | 23,269,019 |
+| Live bytes after disposal | 0 | 0 |
+| Installed first source text, median ms (range) | 434.49 (430.23–548.88) | 423.53 (383.83–480.95) |
+| Median per-run arrow response, ms (range) | 13.78 (2.98–16.50) | 15.04 (5.42–16.15) |
+| Settled CPU, s | 0.00–0.01 | 0.00–0.01 |
+| Settled output | 0 bytes | 0 bytes |
+
+The extra 1,422 allocation calls break down into 2,237 more in workbench
+creation and file open and 815 fewer in first presentation. The installed
+comparison includes all eight fresh profiles per build. All 16 exited
+cleanly. Arrow timing ranges overlap. The samples cannot establish a
+latency improvement or explain the allocation increase. Online fixtures,
+Linux and Windows remain unverified.
 
 **Done** means all seven baseline production files are retired, the pager and
 Git patch parser remain separately testable, and the executable uses

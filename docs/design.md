@@ -1449,6 +1449,16 @@ delivers Escape cancellation to the captured drag owner and releases
 pointer capture on blur. An open context menu installs its own window
 capture and blur listeners and releases them before running its action.
 
+The window’s top layer identifies modal input for the native menu and
+dialog widgets. Other overlays use a viewport sibling or a direct child
+of the workbench marked with `data-overlay`. A Settings pane mounted
+directly in the same container still uses pane coordinates. The breadcrumb
+picker and Accessible View use ContextView. A picker can own focus before
+the title row exists. Mounting that row leaves the picker focused.
+The notification center and toasts share a focusable list. Only opening
+the center, focusing a toast or clicking the list takes keyboard focus.
+Blur clears list focus so a later dismissal leaves the new target alone.
+
 The retained terminal editor element and the panel tabbed view send input
 to the same live TerminalInstance. The VT encoder replaces browser xterm
 input handling and resets its held button on focus change. Markdown preview
