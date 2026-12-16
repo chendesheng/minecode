@@ -54,7 +54,7 @@ const editor_drop_target = @import("../browser/parts/editor/editorDropTarget.zig
 const paste_drop_host_mod = @import("../../editor/contrib/dropOrPasteInto/browser/pasteDropHost.zig");
 const markdown_extension = @import("../../../extensions/markdown-language-features/src/extension.shared.zig");
 const markdown_workbench_adapter_mod = @import("../../../extensions/markdown-language-features/src/client/markdownWorkbenchAdapter.zig");
-const json_language_runtime_mod = @import("./jsonLanguageRuntime.zig");
+const JsonLanguageRuntime = @import("../../../extensions/json-language-features/client/src/jsonClient.zig").JsonLanguageRuntime;
 const links_contrib_mod = @import("../../editor/contrib/links/browser/links.zig");
 const editor_group_view = @import("../browser/parts/editor/editorGroupView.zig");
 const editor_group_watermark = @import("../browser/parts/editor/editorGroupWatermark.zig");
@@ -183,7 +183,6 @@ const editor_service_mod = @import("../services/editor/browser/editorService.zig
 const editor_pane_registry = @import("../browser/parts/editor/editorPaneRegistry.zig");
 const editor_groups = @import("../services/editor/common/editorGroupsService.zig");
 const extensions_registry = @import("../services/extensions/common/extensionsRegistry.zig");
-const json_language = @import("../services/language/common/jsonLanguageClient.zig");
 const configuration_extension_point = @import("../api/common/configurationExtensionPoint.zig");
 const editor_input = @import("../common/editor/editorInput.zig");
 const EditorInput = editor_input.EditorInput;
@@ -490,9 +489,7 @@ pub const TerminalWorkbench = struct {
     /// editor document.
     language_catalog: ?*@import("../services/language/common/languageCatalog.zig").WorkbenchLanguageCatalog = null,
     language_catalog_api: ?*const @import("../../editor/common/services/languageCatalog.zig").LanguageCatalog = null,
-    json_client: ?*json_language.Client = null,
-    json_features: ?*@import("../services/language/common/jsonLanguageFeatures.zig").JsonLanguageFeatures = null,
-    json_runtime: ?json_language_runtime_mod.JsonLanguageRuntime = null,
+    json_runtime: JsonLanguageRuntime,
     markdown: ?markdown_extension.Extension = null,
     link_opener: links_contrib_mod.OpenUrlHost,
     language_features: ?*LanguageFeaturesService = null,
@@ -708,9 +705,6 @@ pub const TerminalWorkbench = struct {
         if (self.declarative) |registry| self.language_catalog.?.setDeclarative(registry) catch {};
         self.language_catalog_api = self.language_catalog.?.interface();
         self.text_model_resolver.language_catalog = self.language_catalog_api;
-        self.json_client = null;
-        self.json_features = null;
-        self.json_runtime = null;
         self.markdown = null;
         self.link_opener = .{ .context = self, .open_url = openLinkUrlCallback };
         self.paste_drop_controller = .{ .editor_context = self, .active_editor = paletteEditorErased };
@@ -757,10 +751,7 @@ pub const TerminalWorkbench = struct {
             .worker_io = self.worker_io,
             .window_events = &self.window_events,
             .workspace = self.workspace,
-            .configuration_api = &self.configuration_api,
-            .configuration_slot = &self.configuration,
-            .client_slot = &self.json_client,
-            .features_slot = &self.json_features,
+            .configuration_binding = &self.configuration_binding,
             .request_frame_context = self,
             .request_frame = requestWorkbenchFrame,
         };
@@ -1197,7 +1188,7 @@ pub const TerminalWorkbench = struct {
                         editor.attachKeybindingDispatch(.{ .context = host, .dispatch = dispatchEditorKeybinding, .lookup = lookupEditorKeybinding });
                         host.configured_languages.applyToEditor(editor);
                         if (host.language_catalog_api) |catalog| editor.applyLanguageCatalog(catalog) catch {};
-                        host.maybeStartJsonLanguageServer(editor);
+                        host.json_runtime.maybeStart(editor.languageId());
                     }
                 }.configure,
                 .apply_editor_override = struct {
@@ -1452,7 +1443,7 @@ pub const TerminalWorkbench = struct {
         });
         try self.editors.watchVisibleEditors(self.file_service_api, self.workspace);
         errdefer self.editors.disposeVisibleEditorWatches();
-        try self.json_runtime.?.watchSchemas(self.file_service_api);
+        try self.json_runtime.attach(self.file_service_api);
         return self;
     }
 
@@ -2436,10 +2427,9 @@ pub const TerminalWorkbench = struct {
         // Direct teardown (including a failed startup) has no did-shutdown event.
         self.contributions.dispose();
         self.editors.disposeVisibleEditorWatches();
-        self.json_runtime.?.stopWatchingSchemas();
+        self.json_runtime.detach();
         self.definitions_peek.dismiss();
         self.list_search_controller.deinit();
-        self.cancelJsonActivation();
         // The tracker owns a lifecycle shutdown listener (and, while a save
         // confirmation is open, a veto handle). Detach it before the shell
         // models and working copies it refers to are destroyed.
@@ -2447,7 +2437,6 @@ pub const TerminalWorkbench = struct {
             tracker.deinit();
             self.shutdown_tracker = null;
         }
-        if (self.json_features) |features| features.setClient(null);
         if (self.configuration) |configuration| configuration.cancelUpdates();
         self.text_model_resolver.cancelPendingSaves();
         self.deinitBulkEditPreview();
@@ -2537,8 +2526,7 @@ pub const TerminalWorkbench = struct {
         self.lifecycle.deinit();
         self.configuration_migrations.deinit();
         if (self.text_model_resolver.undo_store) |store| store.configuration_service = null;
-        if (self.json_features) |features| features.deinit();
-        self.json_features = null;
+        self.json_runtime.unregisterProviders();
         // The part owns the group views; disposing it disposes the tab views.
         self.part.deinit();
         // Per-editor menus unsubscribe from the menu registry and context
@@ -2577,7 +2565,7 @@ pub const TerminalWorkbench = struct {
         if (self.editor_features) |features| features.detachEditors();
         self.code_editors.deinit();
         // Disposing diff editors and their controllers can cancel pending JSON/Markdown requests.
-        if (self.json_client) |client| client.deinit();
+        self.json_runtime.deinit();
         if (self.markdown) |*extension| extension.deinit();
         self.markdown = null;
         self.working_copy_file_service.deinit();
@@ -2800,7 +2788,6 @@ pub const TerminalWorkbench = struct {
         // the new paths so the Settings editor and every consumer see them.
         try self.ensureConfiguration();
         if (self.preferences.on_did_change_settings_resource) |*event| try event.fire({});
-        self.configureJsonLanguage();
         try self.layout.onZenModeConfigurationChange(null);
         self.layoutAll();
     }
@@ -2913,13 +2900,6 @@ pub const TerminalWorkbench = struct {
         }
         if (config.affectsConfiguration(change, "workbench.editor.navigationScope")) {
             self.history.setNavigationScope(historyNavigationScope(self.configuration.?));
-        }
-        if (config.affectsConfiguration(change, "json") or
-            config.affectsConfiguration(change, "http") or
-            config.affectsConfiguration(change, "editor.foldingMaximumRegions") or
-            config.affectsConfiguration(change, "editor.colorDecoratorsLimit"))
-        {
-            self.configureJsonLanguage();
         }
     }
 
@@ -3511,10 +3491,8 @@ pub const TerminalWorkbench = struct {
         try providers.registerWordSuggestions();
         const outline_models = try self.instantiation.invokeFunction(outline_model.getOutlineModelService, .{});
         outline_models.attachWindow(&self.window_events);
-        const json_features = try @import("../services/language/common/jsonLanguageFeatures.zig").JsonLanguageFeatures.create(self.allocator, features, marker_service);
-        errdefer json_features.deinit();
-        if (self.json_client) |client| json_features.setClient(client);
-        json_features.model_added = try self.text_model_resolver.observeDocuments(json_features, @TypeOf(json_features.*).attachDocument);
+        try self.json_runtime.registerProviders(features, marker_service, &self.text_model_resolver);
+        errdefer self.json_runtime.unregisterProviders();
         self.markdown = @as(markdown_extension.Extension, undefined);
         errdefer self.markdown = null;
         try self.instantiation.invokeFunction(markdown_extension.Extension.activate, .{ &self.markdown.?, markdown_extension.Activation{
@@ -3542,7 +3520,6 @@ pub const TerminalWorkbench = struct {
         self.language_features = features;
         self.marker_decorations = providers.decorations;
         self.outline_service.notifyOutlineChanged();
-        self.json_features = json_features;
         self.paste_drop_controller.host = paste_drop;
     }
 
@@ -3706,23 +3683,6 @@ pub const TerminalWorkbench = struct {
         self.ensureConfigurationReady();
         const config = self.configuration orelse return .null;
         return config.getConfigurationData(arena);
-    }
-
-    pub fn configureJsonLanguage(self: *TerminalWorkbench) void {
-        if (self.json_runtime) |*runtime| runtime.configure();
-    }
-
-    /// Raw `json.schemas` setting used by the JSON language service.
-    pub fn jsonSchemasValue(self: *TerminalWorkbench) ?*const std.json.Value {
-        return if (self.json_runtime) |*runtime| runtime.jsonSchemasValue() else null;
-    }
-
-    fn maybeStartJsonLanguageServer(self: *TerminalWorkbench, editor: *Editor) void {
-        if (self.json_runtime) |*runtime| runtime.maybeStart(editor.languageId());
-    }
-
-    fn cancelJsonActivation(self: *TerminalWorkbench) void {
-        if (self.json_runtime) |*runtime| runtime.cancelActivation();
     }
 
     // --- begin git / source control

@@ -1,4 +1,4 @@
-// Lazy JSON language-service activation and schema configuration controller.
+// Port of client activation and settings in `extensions/json-language-features/client/src/jsonClient.ts`.
 //
 // Adapts the built-in `json-language-features` activation lifecycle to the
 // native workbench window dispatcher: starts the in-process JSON client off
@@ -9,17 +9,18 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
-const files = @import("../../platform/files/common/files.zig");
-const dispatch = @import("../../base/common/windowDispatch.zig");
-const std_uri = @import("../../base/common/stdUri.zig");
-const configuration = @import("../../platform/configuration/common/configuration.zig");
-const ConfigurationService = @import("../services/configuration/browser/configurationService.zig").ConfigurationService;
-const WorkspaceContextService = @import("../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService;
-const WorkspaceTrust = @import("../services/workspaces/common/workspaceTrust.zig").WorkspaceTrustManagementService;
-const json_language = @import("../services/language/common/jsonLanguageClient.zig");
-const json_features_mod = @import("../services/language/common/jsonLanguageFeatures.zig");
-const json_settings = @import("../services/language/common/jsonLanguageSettings.zig");
-const task_schema = @import("../contrib/tasks/common/taskSchema.zig");
+const Subscription = @import("../../../../vs/base/common/event.zig").SignalSubscription;
+const files = @import("../../../../vs/platform/files/common/files.zig");
+const dispatch = @import("../../../../vs/base/common/windowDispatch.zig");
+const std_uri = @import("../../../../vs/base/common/stdUri.zig");
+const configuration = @import("../../../../vs/platform/configuration/common/configuration.zig");
+const ConfigurationServiceBinding = @import("../../../../vs/workbench/services/configuration/browser/configurationService.zig").ConfigurationServiceBinding;
+const WorkspaceContextService = @import("../../../../vs/workbench/services/workspaces/common/workspaceContextService.zig").WorkspaceContextService;
+const WorkspaceTrust = @import("../../../../vs/workbench/services/workspaces/common/workspaceTrust.zig").WorkspaceTrustManagementService;
+const json_language = @import("../../../../vs/workbench/services/language/common/jsonLanguageClient.zig");
+const json_features_mod = @import("../../../../vs/workbench/services/language/common/jsonLanguageFeatures.zig");
+const json_settings = @import("../../../../vs/workbench/services/language/common/jsonLanguageSettings.zig");
+const task_schema = @import("../../../../vs/workbench/contrib/tasks/common/taskSchema.zig");
 
 pub const JsonLanguageRuntime = struct {
     allocator: Allocator,
@@ -27,29 +28,80 @@ pub const JsonLanguageRuntime = struct {
     worker_io: Io,
     window_events: *dispatch.Queue,
     workspace: *WorkspaceContextService,
-    configuration_api: *configuration.IConfigurationService,
-    configuration_slot: *?*ConfigurationService,
-    client_slot: *?*json_language.Client,
-    features_slot: *?*json_features_mod.JsonLanguageFeatures,
+    configuration_binding: *ConfigurationServiceBinding,
+    client: ?*json_language.Client = null,
+    features: ?*json_features_mod.JsonLanguageFeatures = null,
     request_frame_context: *anyopaque,
     request_frame: *const fn (context: *anyopaque) void,
     activation: ?*Activation = null,
-    file_listener: ?@import("../../base/common/event.zig").SignalSubscription = null,
+    file_listener: ?Subscription = null,
+    configuration_listener: ?Subscription = null,
+    workspace_listener: ?Subscription = null,
 
-    pub fn watchSchemas(self: *JsonLanguageRuntime, service: files.IFileService) !void {
+    pub fn attach(self: *JsonLanguageRuntime, service: files.IFileService) !void {
+        errdefer self.detach();
         self.file_listener = try service.on_did_files_change.listenDisposable(self, onDidFilesChange);
+        self.configuration_listener = try self.configuration_binding.on_did_change_configuration.listenDisposable(self, onConfigurationChanged);
+        self.workspace_listener = try self.workspace.on_did_change_workspace_folders.listenSignal(self, onWorkspaceFoldersChanged);
     }
 
-    pub fn stopWatchingSchemas(self: *JsonLanguageRuntime) void {
+    pub fn registerProviders(
+        self: *JsonLanguageRuntime,
+        language: *@import("../../../../vs/editor/common/services/languageFeaturesService.zig").LanguageFeaturesService,
+        markers: *@import("../../../../vs/platform/markers/common/markerService.zig").MarkerService,
+        resolver: *@import("../../../../vs/workbench/services/textmodelResolver/common/textModelResolverService.zig").TextModelResolverService,
+    ) !void {
+        const features = try json_features_mod.JsonLanguageFeatures.create(self.allocator, language, markers);
+        errdefer features.deinit();
+        if (self.client) |client| features.setClient(client);
+        features.model_added = try resolver.observeDocuments(features, json_features_mod.JsonLanguageFeatures.attachDocument);
+        self.features = features;
+    }
+
+    pub fn unregisterProviders(self: *JsonLanguageRuntime) void {
+        if (self.features) |features| features.deinit();
+        self.features = null;
+    }
+
+    pub fn detach(self: *JsonLanguageRuntime) void {
+        if (self.workspace_listener) |listener| listener.dispose();
+        if (self.configuration_listener) |listener| listener.dispose();
         if (self.file_listener) |listener| listener.dispose();
+        self.workspace_listener = null;
+        self.configuration_listener = null;
         self.file_listener = null;
+        self.cancelActivation();
+        if (self.features) |features| features.setClient(null);
+    }
+
+    // Outstanding editor requests retain the worker through editor disposal.
+    pub fn deinit(self: *JsonLanguageRuntime) void {
+        self.detach();
+        self.unregisterProviders();
+        if (self.client) |client| client.deinit();
+        self.client = null;
+    }
+
+    fn onWorkspaceFoldersChanged(self: *JsonLanguageRuntime) !void {
+        self.configure();
+    }
+
+    fn onConfigurationChanged(change: configuration.Change, self: *JsonLanguageRuntime) !void {
+        if ((change.source == .DEFAULT and change.keys.len == 0) or
+            configuration.affectsConfiguration(change, "json") or
+            configuration.affectsConfiguration(change, "http") or
+            configuration.affectsConfiguration(change, "editor.foldingMaximumRegions") or
+            configuration.affectsConfiguration(change, "editor.colorDecoratorsLimit"))
+        {
+            self.configure();
+        }
     }
 
     // As in jsonClient.ts, deliver encoded schema URIs to the client.
     // The embedded service invalidates JSON and JSONC files in a batch
     // instead of creating individual watchers for referenced schemas.
     fn onDidFilesChange(event: files.FileChangesEvent, self: *JsonLanguageRuntime) !void {
-        const client = self.client_slot.* orelse return;
+        const client = self.client orelse return;
         var uris: std.ArrayList([]const u8) = .empty;
         defer uris.deinit(self.allocator);
         for (event.changes) |change| {
@@ -63,23 +115,12 @@ pub const JsonLanguageRuntime = struct {
         }
         if (uris.items.len == 0) return;
         client.notifySchemaContentChanged(uris.items) catch {};
-        if (self.features_slot.*) |features| features.refreshDiagnostics();
+        if (self.features) |features| features.refreshDiagnostics();
     }
 
-    pub fn isJsonLanguage(language_id: []const u8) bool {
-        return std.mem.eql(u8, language_id, "json") or
-            std.mem.eql(u8, language_id, "jsonc") or
-            std.mem.eql(u8, language_id, "snippets");
-    }
-
-    pub fn jsonSchemasValue(self: *const JsonLanguageRuntime) ?*const std.json.Value {
-        const config = self.configuration_slot.* orelse return null;
-        return config.getValue("json.schemas", .{});
-    }
-
-    pub fn configure(self: *JsonLanguageRuntime) void {
-        const client = self.client_slot.* orelse return;
-        const config_service = self.configuration_slot.* orelse return;
+    fn configure(self: *JsonLanguageRuntime) void {
+        const client = self.client orelse return;
+        const config_service = self.configuration_binding.service orelse return;
 
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
@@ -101,22 +142,22 @@ pub const JsonLanguageRuntime = struct {
             &[_]json_language.JsonSchemaSetting{};
         const mapped = json_settings.mapFromConfiguration(
             alloc,
-            self.configuration_api.*,
+            self.configuration_binding.interface(),
             folder_uris.items,
             trusted,
             config_service.registry,
             extra_schemas,
         ) catch return;
         client.configure(mapped.options, mapped.schemas, mapped.policy) catch return;
-        if (self.features_slot.*) |features| features.refreshDiagnostics();
+        if (self.features) |features| features.refreshDiagnostics();
     }
 
     /// Lazily activates the in-process JSON language service on the first
     /// `json`, `jsonc`, or `snippets` document, running initialization off the
     /// window thread via the window-dispatcher path.
     pub fn maybeStart(self: *JsonLanguageRuntime, language_id: []const u8) void {
-        if (self.client_slot.* != null or self.activation != null) return;
-        if (!isJsonLanguage(language_id)) return;
+        if (self.client != null or self.activation != null) return;
+        if (!json_features_mod.isJsonLanguage(language_id)) return;
         const job = self.allocator.create(Activation) catch return;
         job.* = .{
             .owner = self,
@@ -134,22 +175,10 @@ pub const JsonLanguageRuntime = struct {
         self.activation = job;
     }
 
-    pub fn cancelActivation(self: *JsonLanguageRuntime) void {
+    fn cancelActivation(self: *JsonLanguageRuntime) void {
         const job = self.activation orelse return;
         self.activation = null;
         job.cancel();
-    }
-
-    pub fn setClient(self: *JsonLanguageRuntime, client: ?*json_language.Client) void {
-        if (self.client_slot.* != client) {
-            if (self.client_slot.*) |previous| {
-                previous.attachWindow(null);
-                previous.deinit();
-            }
-            if (client) |value| value.attachWindow(self.window_events);
-        }
-        self.client_slot.* = client;
-        if (self.features_slot.*) |features| features.setClient(client);
     }
 
     const Activation = struct {
@@ -175,11 +204,13 @@ pub const JsonLanguageRuntime = struct {
             const client = self.result;
             owner.allocator.destroy(self);
             if (client) |started| {
-                if (owner.client_slot.* != null) {
+                if (owner.client != null) {
                     started.deinit();
                     return false;
                 }
-                owner.setClient(started);
+                started.attachWindow(owner.window_events);
+                owner.client = started;
+                if (owner.features) |features| features.setClient(started);
                 owner.configure();
                 owner.request_frame(owner.request_frame_context);
                 return true;
