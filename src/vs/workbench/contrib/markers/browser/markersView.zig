@@ -11,6 +11,7 @@ const offsetClamped = @import("../../../../base/common/numbers.zig").offsetClamp
 const codicons = @import("../../../../base/common/codicons.zig");
 const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 const ui = @import("ui");
+const dom_text = @import("../../../../base/browser/ui/domText.zig");
 const dom_list = @import("../../../../base/browser/ui/list/listView.zig");
 const list_service = @import("../../../../platform/list/browser/listService.zig");
 const Allocator = std.mem.Allocator;
@@ -112,6 +113,7 @@ pub const MarkersView = struct {
     header_counts: ?*ui.Node = null,
     header_divider: ?*ui.Node = null,
     empty_message: ?*ui.Node = null,
+    filter_label: dom_text.RetainedOverlayLabel = .{},
     on_did_change: Emitter(void),
     listener: ?Emitter(MarkerChangeEvent).ListenerId = null,
     /// Terminal icon resolver supplied by the workbench theme palette.
@@ -345,7 +347,45 @@ pub const MarkersView = struct {
         self.addFilterHistory(self.filter_text) catch {};
         self.filter_history_index = null;
         self.filter_editing = false;
+        self.filter_label.hide();
         self.notifyChanged();
+    }
+
+    pub const Caret = struct { row: usize, col: usize };
+
+    pub fn filterCursor(self: *const MarkersView, content: ui.Rect) ?Caret {
+        if (!self.filter_editing) return null;
+        const width = content.w.snap();
+        if (width == 0) return null;
+        const col = content.x.snap() + 9 + dom_text.textCellWidth(self.filter_text);
+        if (col >= content.x.snap() + width) return null;
+        return .{ .row = content.y.snap(), .col = col };
+    }
+
+    pub fn renderFilterOverlay(
+        self: *MarkersView,
+        parent: *ui.Node,
+        bounds: ui.Rect,
+        content: ui.Rect,
+        foreground: ui.Color,
+        background: ui.Color,
+    ) !void {
+        const width = content.w.snap();
+        if (!self.filter_editing or width == 0) {
+            self.filter_label.hide();
+            return;
+        }
+        const suffix_x = 9 + dom_text.textCellWidth(self.filter_text) + 2;
+        const segments = [_]dom_text.Segment{
+            .{ .x = 1, .text = "Filter: ", .color = foreground },
+            .{ .x = 9, .text = self.filter_text, .color = foreground },
+            .{ .x = suffix_x, .text = "Esc clears", .color = .{ .r = 150, .g = 150, .b = 150 } },
+        };
+        try self.filter_label.update(parent, bounds, content.x.snap(), content.y.snap(), width, 1, background, &segments);
+    }
+
+    pub fn hideFilterOverlay(self: *MarkersView) void {
+        self.filter_label.hide();
     }
 
     pub fn clearFilterText(self: *MarkersView) !void {
@@ -417,6 +457,7 @@ pub const MarkersView = struct {
                 self.filter_history_index = null;
                 try self.setFilter("");
                 self.filter_editing = false;
+                self.filter_label.hide();
                 self.notifyChanged();
                 return true;
             },
@@ -424,6 +465,7 @@ pub const MarkersView = struct {
                 try self.addFilterHistory(self.filter_text);
                 self.filter_history_index = null;
                 self.filter_editing = false;
+                self.filter_label.hide();
                 self.notifyChanged();
                 return true;
             },
@@ -594,6 +636,7 @@ pub const MarkersView = struct {
             self.row_host = null;
         }
         self.dom_placements.deinit();
+        self.filter_label.deinit();
         self.body.deinit();
         self.rows.deinit();
         self.marker_rows.deinit();

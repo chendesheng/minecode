@@ -21643,13 +21643,13 @@ test "Workbench: list-search and empty-view host overlays render through DOM" {
     const text = try frameText(allocator, wb.ui_window.grid());
     defer allocator.free(text);
     try std.testing.expect(std.mem.indexOf(u8, text, "/abc") != null);
-    try std.testing.expect(wb.list_search_label.?.parent == wb.layout.getContainer(.sidebar));
-    const search_label = wb.list_search_label.?;
+    try std.testing.expect(wb.list_search_controller.label.node.?.parent == wb.layout.getContainer(.sidebar));
+    const search_label = wb.list_search_controller.label.node.?;
     const search_segment = search_label.firstChild().?;
     @memcpy(wb.list_search_controller.list_search.query[0..3], "abd");
     out.clearRetainingCapacity();
     try renderFrame(wb, &out.writer);
-    try std.testing.expect(wb.list_search_label.? == search_label);
+    try std.testing.expect(wb.list_search_controller.label.node.? == search_label);
     try std.testing.expect(search_label.firstChild().? == search_segment);
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "/abd") != null);
 
@@ -21661,13 +21661,13 @@ test "Workbench: list-search and empty-view host overlays render through DOM" {
     const placeholder = try frameText(allocator, wb.ui_window.grid());
     defer allocator.free(placeholder);
     try std.testing.expect(std.mem.indexOf(u8, placeholder, "Nothing to show here") != null);
-    try std.testing.expect(wb.sidebar_placeholder.?.parent == wb.layout.getContainer(.sidebar));
-    try std.testing.expect(wb.list_search_label.? == search_label);
-    try std.testing.expect(wb.list_search_label.?.style().display == .none);
-    const placeholder_node = wb.sidebar_placeholder.?;
+    try std.testing.expect(wb.sidebar_part.base.placeholder.node.?.parent == wb.layout.getContainer(.sidebar));
+    try std.testing.expect(wb.list_search_controller.label.node.? == search_label);
+    try std.testing.expect(wb.list_search_controller.label.node.?.style().display == .none);
+    const placeholder_node = wb.sidebar_part.base.placeholder.node.?;
     out.clearRetainingCapacity();
     try renderFrame(wb, &out.writer);
-    try std.testing.expect(wb.sidebar_placeholder.? == placeholder_node);
+    try std.testing.expect(wb.sidebar_part.base.placeholder.node.? == placeholder_node);
 }
 
 test "Missing commands: core editing, comment and folding dispatch through the registry" {

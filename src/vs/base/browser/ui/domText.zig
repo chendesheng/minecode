@@ -230,3 +230,114 @@ test "domText: updateAt keeps span and text identities through repaint and reuse
     hideFrom(root, 1);
     try std.testing.expect(second_span.style().display == .none);
 }
+
+pub const Segment = struct {
+    x: usize,
+    text: []const u8,
+    color: ui.Color,
+};
+
+pub fn textCellWidth(text: []const u8) usize {
+    var width: usize = 0;
+    var offset: usize = 0;
+    while (offset < text.len) {
+        const decoded = ui.dom.decodeAt(text, offset);
+        offset += decoded.len;
+        width += ui.dom.defaultMeasureWidth(decoded.cp);
+    }
+    return width;
+}
+
+/// Retained DOM overlay label mounted in an owning part container. Keeps both
+/// its root and child segment nodes alive across frames and hides in place when
+/// inactive.
+pub const RetainedOverlayLabel = struct {
+    node: ?*ui.Node = null,
+
+    pub fn update(
+        self: *RetainedOverlayLabel,
+        parent: *ui.Node,
+        bounds: ui.Rect,
+        x: usize,
+        y: usize,
+        width: usize,
+        height: usize,
+        background: ui.Color,
+        segments: []const Segment,
+    ) !void {
+        const doc = parent.ownerDocument();
+        var root: *ui.Node = undefined;
+        var created = false;
+        if (self.node) |existing| {
+            if (existing.parent == parent) {
+                root = existing;
+            } else {
+                existing.remove();
+                existing.release();
+                self.node = null;
+                root = try doc.createElement(.div);
+                created = true;
+            }
+        } else {
+            root = try doc.createElement(.div);
+            created = true;
+        }
+        errdefer if (created) root.remove();
+        try root.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = @floatFromInt(x -| bounds.x.snap()) },
+            .top = .{ .cells = @floatFromInt(y -| bounds.y.snap()) },
+            .width = .{ .cells = @floatFromInt(width) },
+            .height = .{ .cells = @floatFromInt(height) },
+            .background = background,
+        });
+        if (created) _ = try parent.appendChild(root);
+        var child = root.firstChild();
+        for (segments) |segment| {
+            if (segment.x >= width) continue;
+            const elem = if (child) |existing| blk: {
+                child = existing.nextSibling();
+                break :blk existing;
+            } else blk: {
+                const created_child = try doc.createElement(.div);
+                _ = try root.appendChild(created_child);
+                break :blk created_child;
+            };
+            try elem.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = @floatFromInt(segment.x) },
+                .top = .{ .cells = 0 },
+                .width = .{ .cells = @floatFromInt(width -| segment.x) },
+                .height = .{ .cells = 1 },
+                .white_space = .pre,
+                .overflow = .hidden,
+                .color = segment.color,
+            });
+            if (elem.firstChild()) |text_node| {
+                try text_node.setTextContent(segment.text);
+            } else if (segment.text.len > 0) {
+                _ = try elem.appendChild(try doc.createText(segment.text));
+            }
+        }
+        while (child) |extra| {
+            const next = extra.nextSibling();
+            extra.remove();
+            child = next;
+        }
+        if (created) self.node = root.retain();
+    }
+
+    pub fn hide(self: *RetainedOverlayLabel) void {
+        if (self.node) |node| {
+            if (node.parent != null and node.style().display == null) node.setStyleField(.display, .none) catch {};
+        }
+    }
+
+    pub fn deinit(self: *RetainedOverlayLabel) void {
+        if (self.node) |node| {
+            node.remove();
+            node.release();
+            self.node = null;
+        }
+    }
+};

@@ -2,6 +2,7 @@
 // Dimensions and content positions are terminal cells in the single main window.
 const std = @import("std");
 const ui = @import("ui");
+const dom_text = @import("../../base/browser/ui/domText.zig");
 const Emitter = @import("../../base/common/event.zig").Emitter;
 const IDisposable = @import("../../base/common/lifecycle.zig").IDisposable;
 const service = @import("../services/layout/browser/layoutService.zig");
@@ -13,6 +14,7 @@ pub const Part = struct {
     parent: ?*ui.Node = null,
     decorations: ?*ui.Node = null,
     next_decoration: ?*ui.Node = null,
+    placeholder: dom_text.RetainedOverlayLabel = .{},
     title_area: ?*ui.Node = null,
     create_title_area: ?*const fn (*Part, *ui.Node) anyerror!*ui.Node = null,
     content_area: ?*ui.Node = null,
@@ -118,7 +120,31 @@ pub const Part = struct {
         try self.on_did_visibility_change.fire(visible);
     }
 
+    pub fn renderPlaceholder(
+        self: *Part,
+        rect: ui.Rect,
+        text: []const u8,
+        foreground: ui.Color,
+        background: ui.Color,
+    ) !void {
+        const parent = self.parent orelse return;
+        const bounds = self.bounds orelse return;
+        const width = rect.w.snap();
+        const height = rect.h.snap();
+        if (width == 0 or height == 0) {
+            self.placeholder.hide();
+            return;
+        }
+        const segments = [_]dom_text.Segment{.{ .x = 1, .text = text, .color = foreground }};
+        try self.placeholder.update(parent, bounds, rect.x.snap(), rect.y.snap(), width, height, background, &segments);
+    }
+
+    pub fn hidePlaceholder(self: *Part) void {
+        self.placeholder.hide();
+    }
+
     pub fn deinit(self: *Part) void {
+        self.placeholder.deinit();
         self.registration.dispose();
         self.on_did_visibility_change.deinit();
     }

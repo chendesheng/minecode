@@ -10,6 +10,7 @@
 // query in the sidebar title because upstream's type-ahead is invisible.
 const std = @import("std");
 const ui = @import("ui");
+const dom_text = @import("../../../base/browser/ui/domText.zig");
 const list_service = @import("listService.zig");
 const contextkey = @import("../../contextkey/common/contextkey.zig");
 const keybinding_resolver = @import("../../keybinding/common/keybindingResolver.zig");
@@ -263,6 +264,99 @@ pub const Controller = struct {
     host: Host,
     list_search: ListSearch = .{},
     tree_find: TreeFindInput = .{},
+    label: dom_text.RetainedOverlayLabel = .{},
+
+    pub fn deinit(self: *Controller) void {
+        self.label.deinit();
+    }
+
+    pub fn hideOverlay(self: *Controller) void {
+        self.label.hide();
+    }
+
+    pub const Caret = struct { row: usize, col: usize };
+
+    pub fn cursorCell(self: *const Controller, title: ui.Rect) ?Caret {
+        if (self.tree_find.active) {
+            return searchCursor(title, self.tree_find.query[0..self.tree_find.query_len], 7);
+        }
+        if (self.list_search.active) {
+            return searchCursor(title, self.list_search.query[0..self.list_search.query_len], 2);
+        }
+        return null;
+    }
+
+    fn searchCursor(title: ui.Rect, query: []const u8, start_col: usize) ?Caret {
+        if (title.floatH() == 0) return null;
+        const x = title.x.snap();
+        const y = title.y.snap();
+        const width = title.w.snap();
+        const col = x + start_col + dom_text.textCellWidth(query);
+        if (col >= x + width) return null;
+        return .{ .row = y, .col = col };
+    }
+
+    /// Paints the active tree-find or `/` type-navigation input over the
+    /// container title row, or hides its retained label when inactive.
+    pub fn renderTitleOverlay(
+        self: *Controller,
+        parent: *ui.Node,
+        bounds: ui.Rect,
+        title: ui.Rect,
+        foreground: ui.Color,
+        background: ui.Color,
+    ) !void {
+        if (title.floatH() == 0 or title.w.snap() == 0) {
+            self.label.hide();
+            return;
+        }
+        const x = title.x.snap();
+        const y = title.y.snap();
+        const width = title.w.snap();
+        if (self.tree_find.active) {
+            const widget = self.tree_find.widget orelse {
+                self.label.hide();
+                return;
+            };
+            const tree_find = widget.tree_find orelse {
+                self.label.hide();
+                return;
+            };
+            const query = self.tree_find.query[0..self.tree_find.query_len];
+            var status_buffer: [96]u8 = undefined;
+            var status: []const u8 = "";
+            if (query.len > 0) {
+                const match_count = tree_find.get_match_count(tree_find.context);
+                const current = tree_find.get_current_match(tree_find.context);
+                const filter = tree_find.get_mode(tree_find.context) == .filter;
+                if (match_count == 0) {
+                    status = if (filter) "  filter 0" else "  no results";
+                } else if (current > 0) {
+                    status = std.fmt.bufPrint(&status_buffer, "  {d}/{d}{s}", .{ current, match_count, if (filter) " filter" else "" }) catch "";
+                } else {
+                    status = std.fmt.bufPrint(&status_buffer, "  {d}{s}", .{ match_count, if (filter) " filter" else "" }) catch "";
+                }
+            }
+            const status_x = 7 + dom_text.textCellWidth(query) + 1;
+            const segments = [_]dom_text.Segment{
+                .{ .x = 1, .text = "Find: ", .color = foreground },
+                .{ .x = 7, .text = query, .color = foreground },
+                .{ .x = status_x, .text = status, .color = .{ .r = 150, .g = 150, .b = 150 } },
+            };
+            try self.label.update(parent, bounds, x, y, width, 1, background, &segments);
+            return;
+        }
+        if (self.list_search.active) {
+            const query = self.list_search.query[0..self.list_search.query_len];
+            const segments = [_]dom_text.Segment{
+                .{ .x = 1, .text = "/", .color = foreground },
+                .{ .x = 2, .text = query, .color = foreground },
+            };
+            try self.label.update(parent, bounds, x, y, width, 1, background, &segments);
+            return;
+        }
+        self.label.hide();
+    }
 
     pub fn start(self: *Controller, widget: list_service.WorkbenchListWidget) bool {
         if (!self.list_search.start(widget, self.host.sidebar_shown(self.host.context))) return false;
@@ -338,7 +432,13 @@ pub const Controller = struct {
     pub fn handleTreeFindKey(self: *Controller, event: *const ui.KeyEvent) bool {
         switch (self.tree_find.handleKey(event)) {
             .unhandled => return false,
-            .updated, .closed => {
+            .updated => {
+                self.host.update_context_keys(self.host.context);
+                self.host.request_frame(self.host.context);
+                return true;
+            },
+            .closed => {
+                self.label.hide();
                 self.host.update_context_keys(self.host.context);
                 self.host.request_frame(self.host.context);
                 return true;
@@ -351,6 +451,7 @@ pub const Controller = struct {
             .unhandled => return false,
             .updated => return true,
             .closed => {
+                self.label.hide();
                 self.host.update_context_keys(self.host.context);
                 self.host.request_frame(self.host.context);
                 return true;
@@ -360,6 +461,7 @@ pub const Controller = struct {
 
     pub fn stopListSearch(self: *Controller, restore: bool) void {
         if (!self.list_search.stop(restore)) return;
+        self.label.hide();
         self.host.update_context_keys(self.host.context);
         self.host.request_frame(self.host.context);
     }

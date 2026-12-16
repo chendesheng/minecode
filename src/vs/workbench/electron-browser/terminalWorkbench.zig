@@ -523,10 +523,6 @@ pub const TerminalWorkbench = struct {
     language_features_api: @import("../../editor/common/services/languageFeatures.zig").ILanguageFeaturesService = undefined,
     sticky_definition: sticky_definition_mod.Cache = .{},
     definitions_peek: definitions_peek_controller.Controller(Tab),
-    list_search_label: ?*ui.Node = null,
-    markers_filter_label: ?*ui.Node = null,
-    sidebar_placeholder: ?*ui.Node = null,
-    panel_placeholder: ?*ui.Node = null,
     document_semantic_tokens: ?*@import("../../editor/contrib/semanticTokens/browser/documentSemanticTokens.zig").DocumentSemanticTokensFeature = null,
     marker_service: ?*MarkerService = null,
     marker_decorations: ?*MarkerDecorationsService = null,
@@ -596,11 +592,7 @@ pub const TerminalWorkbench = struct {
         self.sticky_definition = .{};
         self.focus_hints = null;
         self.definitions_peek = .{ .allocator = allocator, .navigate_context = self, .navigate_fn = definitionsPeekNavigate };
-        self.list_search_label = null;
-        self.markers_filter_label = null;
         self.markers_controller = markers_window_controller.Controller.init(allocator);
-        self.sidebar_placeholder = null;
-        self.panel_placeholder = null;
         self.allocator = allocator;
         self.view_factory = view_factory;
         self.io = io;
@@ -2377,26 +2369,6 @@ pub const TerminalWorkbench = struct {
         }
     }
 
-    /// Marks the retained host labels hidden when a frame does not repaint
-    /// their owner. Renderers that are active update the same node in place.
-    pub fn hideHostLabels(self: *TerminalWorkbench) void {
-        for ([_]*?*ui.Node{ &self.list_search_label, &self.markers_filter_label, &self.sidebar_placeholder, &self.panel_placeholder }) |slot| {
-            if (slot.*) |node| {
-                if (node.parent != null and node.style().display == null) node.setStyleField(.display, .none) catch {};
-            }
-        }
-    }
-
-    pub fn removeHostLabels(self: *TerminalWorkbench) void {
-        for ([_]*?*ui.Node{ &self.list_search_label, &self.markers_filter_label, &self.sidebar_placeholder, &self.panel_placeholder }) |slot| {
-            if (slot.*) |node| {
-                node.remove();
-                node.release();
-                slot.* = null;
-            }
-        }
-    }
-
     fn detachSelectionDocument(self: *TerminalWorkbench) void {
         // The caller owns the surface and can reuse it after this window closes.
         const document = self.ui_window.document();
@@ -2421,7 +2393,7 @@ pub const TerminalWorkbench = struct {
         self.editors.disposeVisibleEditorWatches();
         self.file_service_api.on_did_files_change.unlisten(self.files_change_listener);
         self.definitions_peek.dismiss();
-        self.removeHostLabels();
+        self.list_search_controller.deinit();
         self.cancelJsonActivation();
         // The tracker owns a lifecycle shutdown listener (and, while a save
         // confirmation is open, a veto handle). Detach it before the shell

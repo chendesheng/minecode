@@ -202,7 +202,6 @@ pub fn renderFrame(workbench: *Workbench, writer: *std.Io.Writer) !void {
     var style = main.style();
     style.background = if (workbench.theme_controller.theme_palette) |palette| palette.background else null;
     if (!std.meta.eql(style, main.style())) try main.setStyle(style);
-    workbench.hideHostLabels();
     // The activity bar is a part of its own: it stays visible when the
     // side bar is hidden (default location) and moves into the side bar
     // title area for the top/bottom locations.
@@ -217,9 +216,19 @@ pub fn renderFrame(workbench: *Workbench, writer: *std.Io.Writer) !void {
             workbench.theme_controller.theme_palette,
         );
     }
-    if (workbench.geometry().sidebarShown()) try renderSidebarContents(workbench);
+    if (workbench.geometry().sidebarShown()) {
+        try renderSidebarContents(workbench);
+    } else {
+        workbench.list_search_controller.hideOverlay();
+        workbench.sidebar_part.base.hidePlaceholder();
+    }
     if (workbench.layout.isVisible(.editor)) try renderEditorGroups(workbench);
-    if (workbench.geometry().panelShown()) try renderPanel(workbench);
+    if (workbench.geometry().panelShown()) {
+        try renderPanel(workbench);
+    } else {
+        workbench.panel_part.base.hidePlaceholder();
+        if (workbench.markers_controller.view) |*view| view.hideFilterOverlay();
+    }
     try renderPartDecorations(workbench);
     try workbench.titlebar_part.render(workbench.theme_controller.theme_palette);
     try renderOverlaysAndStatus(workbench);
@@ -229,9 +238,14 @@ pub fn renderFrame(workbench: *Workbench, writer: *std.Io.Writer) !void {
 }
 
 pub fn cursorCell(workbench: *Workbench) ?@import("../../editor/standalone/browser/terminalEditorView.zig").Cell {
-    if (workbench.list_search_controller.tree_find.active) return treeFindCursor(workbench);
-    if (workbench.list_search_controller.list_search.active) return listSearchCursor(workbench);
-    if (workbench.markers_controller.view) |*view| if (view.filter_editing) return markersFilterCursor(workbench);
+    if (workbench.list_search_controller.cursorCell(sidebar_part_mod.layout(&workbench.sidebar_part, workbench.geometry().sidebarRect()).title)) |caret| {
+        return .{ .row = caret.row, .col = caret.col };
+    }
+    if (workbench.markers_controller.view) |*view| {
+        if (view.filterCursor(panel_part_mod.contentRect(workbench.geometry().panelRect()))) |caret| {
+            return .{ .row = caret.row, .col = caret.col };
+        }
+    }
     if (workbench.core.notification_controller) |controller| if (controller.focusedItem() != null or (controller.center.is_visible and controller.center_focus)) return null;
     if (workbench.isDialogOpen() or workbench.context_menu_service.current != null) return null;
     if (workbench.breadcrumbs.pickerVisible()) return null;
@@ -256,56 +270,6 @@ pub fn cursorCell(workbench: *Workbench) ?@import("../../editor/standalone/brows
     return .{ .row = row, .col = col };
 }
 
-fn searchCursor(
-    workbench: *Workbench,
-    query: []const u8,
-    start_col: usize,
-) ?@import("../../editor/standalone/browser/terminalEditorView.zig").Cell {
-    const title = sidebar_part_mod.layout(&workbench.sidebar_part, workbench.geometry().sidebarRect()).title;
-    if (title.floatH() == 0) return null;
-    const x = title.x.snap();
-    const y = title.y.snap();
-    const width = title.w.snap();
-    var col = x + start_col;
-    var offset: usize = 0;
-    while (offset < query.len) {
-        const decoded = ui.dom.decodeAt(query, offset);
-        offset += decoded.len;
-        col += ui.dom.defaultMeasureWidth(decoded.cp);
-    }
-    if (col >= x + width) return null;
-    return .{ .row = y, .col = col };
-}
-
-/// Caret cell for the `/` title-row input.
-fn listSearchCursor(workbench: *Workbench) ?@import("../../editor/standalone/browser/terminalEditorView.zig").Cell {
-    const query = workbench.list_search_controller.list_search.query[0..workbench.list_search_controller.list_search.query_len];
-    return searchCursor(workbench, query, 2);
-}
-
-/// Caret cell for the `Find: ` tree find input.
-fn treeFindCursor(workbench: *Workbench) ?@import("../../editor/standalone/browser/terminalEditorView.zig").Cell {
-    const query = workbench.list_search_controller.tree_find.query[0..workbench.list_search_controller.tree_find.query_len];
-    return searchCursor(workbench, query, 7);
-}
-
-/// Caret cell for the Problems filter overlay at the top of panel content.
-fn markersFilterCursor(workbench: *Workbench) ?@import("../../editor/standalone/browser/terminalEditorView.zig").Cell {
-    const view = if (workbench.markers_controller.view) |*value| value else return null;
-    const content = panel_part_mod.contentRect(workbench.geometry().panelRect());
-    const width = content.w.snap();
-    if (width == 0) return null;
-    var col = content.x.snap() + 9;
-    var offset: usize = 0;
-    while (offset < view.filter_text.len) {
-        const decoded = ui.dom.decodeAt(view.filter_text, offset);
-        offset += decoded.len;
-        col += ui.dom.defaultMeasureWidth(decoded.cp);
-    }
-    if (col >= content.x.snap() + width) return null;
-    return .{ .row = content.y.snap(), .col = col };
-}
-
 fn resolveCursor(context: *anyopaque) ?ui.screen.TextCursor {
     const workbench: *Workbench = @ptrCast(@alignCast(context));
     const cell = cursorCell(workbench) orelse return null;
@@ -326,157 +290,6 @@ fn resolveCursor(context: *anyopaque) ?ui.screen.TextCursor {
     return caret;
 }
 
-/// Paints the `/` type-navigation query over the side bar title row, keeping
-/// the input on top of the section header as requested.
-fn renderListSearch(self: *Workbench, sidebar_rect: ui.Rect) !void {
-    const title = sidebar_part_mod.layout(&self.sidebar_part, sidebar_rect).title;
-    if (title.floatH() == 0) return;
-    const x = title.x.snap();
-    const y = title.y.snap();
-    const width = title.w.snap();
-    if (width == 0) return;
-    const foreground = self.themeColor("input.foreground", .{ 204, 204, 204 });
-    const background = self.themeColor("input.background", .{ 60, 60, 60 });
-    const query = self.list_search_controller.list_search.query[0..self.list_search_controller.list_search.query_len];
-    const segments = [_]HostTextSegment{
-        .{ .x = 1, .text = "/", .color = foreground },
-        .{ .x = 2, .text = query, .color = foreground },
-    };
-    _ = try updateHostLabel(self, &self.list_search_label, .sidebar, x, y, width, 1, background, &segments);
-}
-
-fn textCellWidth(text: []const u8) usize {
-    var width: usize = 0;
-    var offset: usize = 0;
-    while (offset < text.len) {
-        const decoded = ui.dom.decodeAt(text, offset);
-        offset += decoded.len;
-        width += ui.dom.defaultMeasureWidth(decoded.cp);
-    }
-    return width;
-}
-
-/// Paints the interactive tree find input on the side bar title row. The
-/// query text is owned by `TreeFindInput`; the match count/current index and
-/// filter mode come from the tree's find controller state.
-fn renderTreeFind(self: *Workbench, sidebar_rect: ui.Rect) !void {
-    const title = sidebar_part_mod.layout(&self.sidebar_part, sidebar_rect).title;
-    if (title.floatH() == 0) return;
-    const x = title.x.snap();
-    const y = title.y.snap();
-    const width = title.w.snap();
-    if (width == 0) return;
-    const widget = self.list_search_controller.tree_find.widget orelse return;
-    const tree_find = widget.tree_find orelse return;
-    const foreground = self.themeColor("input.foreground", .{ 204, 204, 204 });
-    const background = self.themeColor("input.background", .{ 60, 60, 60 });
-    const query = self.list_search_controller.tree_find.query[0..self.list_search_controller.tree_find.query_len];
-    var status_buffer: [96]u8 = undefined;
-    var status: []const u8 = "";
-    if (query.len > 0) {
-        const match_count = tree_find.get_match_count(tree_find.context);
-        const current = tree_find.get_current_match(tree_find.context);
-        const filter = tree_find.get_mode(tree_find.context) == .filter;
-        if (match_count == 0) {
-            status = if (filter) "  filter 0" else "  no results";
-        } else if (current > 0) {
-            status = std.fmt.bufPrint(&status_buffer, "  {d}/{d}{s}", .{ current, match_count, if (filter) " filter" else "" }) catch "";
-        } else {
-            status = std.fmt.bufPrint(&status_buffer, "  {d}{s}", .{ match_count, if (filter) " filter" else "" }) catch "";
-        }
-    }
-    const status_x = 7 + textCellWidth(query) + 1;
-    const segments = [_]HostTextSegment{
-        .{ .x = 1, .text = "Find: ", .color = foreground },
-        .{ .x = 7, .text = query, .color = foreground },
-        .{ .x = status_x, .text = status, .color = .{ .r = 150, .g = 150, .b = 150 } },
-    };
-    _ = try updateHostLabel(self, &self.list_search_label, .sidebar, x, y, width, 1, background, &segments);
-}
-
-const HostTextSegment = struct { x: usize, text: []const u8, color: ui.Color };
-
-/// Mount or update the visible native label in the part that owns its
-/// rectangle. The label root is retained across frames; only its child
-/// segments and geometry are refreshed.
-fn updateHostLabel(
-    self: *Workbench,
-    slot: *?*ui.Node,
-    part: layout_service_mod.Parts,
-    x: usize,
-    y: usize,
-    width: usize,
-    height: usize,
-    background: ui.Color,
-    segments: []const HostTextSegment,
-) !?*ui.Node {
-    const parent = self.layout.getContainer(part) orelse return null;
-    const bounds = (try self.layout.getPart(part)).bounds orelse return null;
-    const doc = parent.ownerDocument();
-    var root: *ui.Node = undefined;
-    var created = false;
-    if (slot.*) |existing| {
-        if (existing.parent == parent) {
-            root = existing;
-        } else {
-            existing.remove();
-            existing.release();
-            slot.* = null;
-            root = try doc.createElement(.div);
-            created = true;
-        }
-    } else {
-        root = try doc.createElement(.div);
-        created = true;
-    }
-    errdefer if (created) root.remove();
-    try root.setStyle(.{
-        .position = .absolute,
-        .left = .{ .cells = @floatFromInt(x -| bounds.x.snap()) },
-        .top = .{ .cells = @floatFromInt(y -| bounds.y.snap()) },
-        .width = .{ .cells = @floatFromInt(width) },
-        .height = .{ .cells = @floatFromInt(height) },
-        .background = background,
-    });
-    if (created) _ = try parent.appendChild(root);
-    var child = root.firstChild();
-    for (segments) |segment| {
-        if (segment.x >= width) continue;
-        const node = if (child) |existing| blk: {
-            child = existing.nextSibling();
-            break :blk existing;
-        } else blk: {
-            const created_child = try doc.createElement(.div);
-            _ = try root.appendChild(created_child);
-            break :blk created_child;
-        };
-        try node.setStyle(.{
-            .position = .absolute,
-            .left = .{ .cells = @floatFromInt(segment.x) },
-            .top = .{ .cells = 0 },
-            .width = .{ .cells = @floatFromInt(width -| segment.x) },
-            .height = .{ .cells = 1 },
-            .white_space = .pre,
-            .overflow = .hidden,
-            .color = segment.color,
-        });
-        if (node.firstChild()) |text_node| {
-            try text_node.setTextContent(segment.text);
-        } else if (segment.text.len > 0) {
-            _ = try node.appendChild(try doc.createText(segment.text));
-        }
-    }
-    while (child) |extra| {
-        const next = extra.nextSibling();
-        extra.remove();
-        child = next;
-    }
-    if (created) {
-        slot.* = root.retain();
-    }
-    return slot.*;
-}
-
 fn renderSidebarContents(self: *Workbench) !void {
     const focused = self.focus == .sidebar;
     const rect = self.geometry().sidebarRect();
@@ -492,40 +305,48 @@ fn renderSidebarContents(self: *Workbench) !void {
         self.theme_controller.theme_palette,
         sidebarBadges(self, &badge_texts, &badges),
     );
-    if (self.list_search_controller.tree_find.active) {
-        try renderTreeFind(self, rect);
-    } else if (self.list_search_controller.list_search.active) {
-        try renderListSearch(self, rect);
-    }
+    if (self.sidebar_part.base.parent) |sidebar_node| if (self.sidebar_part.base.bounds) |sidebar_bounds| {
+        try self.list_search_controller.renderTitleOverlay(
+            sidebar_node,
+            sidebar_bounds,
+            sidebar_part_mod.layout(&self.sidebar_part, rect).title,
+            self.themeColor("input.foreground", .{ 204, 204, 204 }),
+            self.themeColor("input.background", .{ 60, 60, 60 }),
+        );
+    };
     const content = sidebar_part_mod.contentRect(&self.sidebar_part, rect);
-    const parent = self.sidebar_part.pane.activeContainer() orelse return renderPlaceholder(self, .sidebar, content);
+    const parent = self.sidebar_part.pane.activeContainer() orelse return renderSidebarPlaceholder(self, content);
     const active_id = self.activity_bar_part.active_id orelse "";
     if (std.mem.eql(u8, active_id, "explorer")) {
         if (self.explorer_container) |container| {
+            self.sidebar_part.base.hidePlaceholder();
             container.native_outline = self.part.cell_borders and self.part.cell_border_capabilities.has(.rect);
             container.always_show_header_actions = if (self.configuration) |config| config.getBool("workbench.view.alwaysShowHeaderActions", false) else false;
             try container.create(parent);
             try container.render(content, focused, self.theme_controller.theme_palette);
         } else if (self.sidebar) |sidebar| {
+            self.sidebar_part.base.hidePlaceholder();
             try sidebar.mount(parent);
             try sidebar.render(content, focused, .{
                 .show_header = false,
                 .cell_borders = self.part.cell_borders,
             });
         } else {
-            try renderPlaceholder(self, .sidebar, content);
+            try renderSidebarPlaceholder(self, content);
         }
     } else if (std.mem.eql(u8, active_id, "search")) {
         if (self.search_window.view) |view| {
+            self.sidebar_part.base.hidePlaceholder();
             try view.render(parent, content, .{
                 .show_header = false,
                 .cell_borders = self.part.cell_borders,
                 .border_capabilities = self.part.cell_border_capabilities,
             });
         } else {
-            try renderPlaceholder(self, .sidebar, content);
+            try renderSidebarPlaceholder(self, content);
         }
     } else if (self.activeSidebarViewContainer()) |container| {
+        self.sidebar_part.base.hidePlaceholder();
         // Every other side-bar container (Source Control, Extensions, …)
         // renders through its registered view-pane container.
         container.native_outline = self.part.cell_borders and self.part.cell_border_capabilities.has(.rect);
@@ -533,7 +354,7 @@ fn renderSidebarContents(self: *Workbench) !void {
         try container.create(parent);
         try container.render(content, focused, self.theme_controller.theme_palette);
     } else {
-        try renderPlaceholder(self, .sidebar, content);
+        try renderSidebarPlaceholder(self, content);
     }
 }
 
@@ -607,67 +428,58 @@ fn renderPanel(self: *Workbench) !void {
 
     const panel_container = self.panel_part.pane.activeContainer() orelse return error.ViewNotMounted;
     const content = panel_part_mod.contentRect(rect);
+    if (!std.mem.eql(u8, active_id, PROBLEMS_CONTAINER_ID)) {
+        if (self.markers_controller.view) |*view| view.hideFilterOverlay();
+    }
     if (terminal_active) {
         if (self.terminal_controller.service) |service| {
+            self.panel_part.base.hidePlaceholder();
             try self.terminal_controller.tabbed_view.render(panel_container, service, rect, panel_part_mod.titleContentEnd(&self.panel_part, rect), panel_part_mod.titleActionsStart(&self.panel_part, rect), self.theme_controller.theme_palette);
         } else {
-            try renderPlaceholder(self, .panel, content);
+            try renderPanelPlaceholder(self, content);
         }
     } else if (std.mem.eql(u8, active_id, @import("../services/output/common/output.zig").OUTPUT_VIEW_ID)) {
+        self.panel_part.base.hidePlaceholder();
         if (self.output_view) |*view| {
             try view.mount(panel_container);
             view.render(content, self.focus == .output, self.theme_controller.theme_palette);
         }
     } else if (std.mem.eql(u8, active_id, DEBUG_PANEL_ID)) {
         if (self.repl_view) |*view| {
+            self.panel_part.base.hidePlaceholder();
             try view.mount(panel_container);
             view.render(content, self.focus == .repl, self.theme_controller.theme_palette);
-        } else try renderPlaceholder(self, .panel, content);
+        } else try renderPanelPlaceholder(self, content);
     } else if (std.mem.eql(u8, active_id, BulkEditPane.ID)) {
         if (self.bulk_edit_preview) |*view| {
+            self.panel_part.base.hidePlaceholder();
             try view.mount(panel_container);
             view.render(content, self.focus == .bulk_edit, self.theme_controller.theme_palette);
-        } else try renderPlaceholder(self, .panel, content);
+        } else try renderPanelPlaceholder(self, content);
     } else if (std.mem.eql(u8, active_id, PROBLEMS_CONTAINER_ID)) {
         if (self.markers_controller.view) |*view| {
+            self.panel_part.base.hidePlaceholder();
             try view.mount(panel_container);
             try view.render(content, self.focus == .problems, .{ .show_header = false });
-            if (view.filter_editing) try renderMarkersFilter(self, content);
+            if (self.panel_part.base.parent) |panel_node| if (self.panel_part.base.bounds) |panel_bounds| {
+                try view.renderFilterOverlay(
+                    panel_node,
+                    panel_bounds,
+                    content,
+                    self.themeColor("input.foreground", .{ 204, 204, 204 }),
+                    self.themeColor("input.background", .{ 60, 60, 60 }),
+                );
+            };
         } else {
-            try renderPlaceholder(self, .panel, content);
+            try renderPanelPlaceholder(self, content);
         }
     } else if (self.panel_part.getViewPaneContainer(active_id)) |container| {
+        self.panel_part.base.hidePlaceholder();
         try container.create(panel_container);
         try container.render(content, self.focus == .panel, self.theme_controller.theme_palette);
     } else {
-        try renderPlaceholder(self, .panel, content);
+        try renderPanelPlaceholder(self, content);
     }
-}
-
-fn renderMarkersFilter(self: *Workbench, content: ui.Rect) !void {
-    const width = content.w.snap();
-    if (width == 0) return;
-    const view = if (self.markers_controller.view) |*value| value else return;
-    const foreground = self.themeColor("input.foreground", .{ 204, 204, 204 });
-    const background = self.themeColor("input.background", .{ 60, 60, 60 });
-    const query = view.filter_text;
-    const suffix_x = 9 + textCellWidth(query) + 2;
-    const segments = [_]HostTextSegment{
-        .{ .x = 1, .text = "Filter: ", .color = foreground },
-        .{ .x = 9, .text = query, .color = foreground },
-        .{ .x = suffix_x, .text = "Esc clears", .color = .{ .r = 150, .g = 150, .b = 150 } },
-    };
-    _ = try updateHostLabel(
-        self,
-        &self.markers_filter_label,
-        .panel,
-        content.x.snap(),
-        content.y.snap(),
-        width,
-        1,
-        background,
-        &segments,
-    );
 }
 
 fn renderSearchEditorQueries(self: *Workbench) !void {
@@ -728,13 +540,7 @@ fn renderPane(self: *Workbench, pane: *shell.GroupPane) !void {
     }
 }
 
-fn renderPlaceholder(self: *Workbench, part: layout_service_mod.Parts, rect: ui.Rect) !void {
-    const x = rect.x.snap();
-    const y = rect.y.snap();
-    const width = rect.w.snap();
-    const height = rect.h.snap();
-    if (width == 0 or height == 0) return;
-
+fn renderSidebarPlaceholder(self: *Workbench, rect: ui.Rect) !void {
     const foreground = self.themeColor("sideBar.foreground", .{ 190, 190, 190 });
     const background = self.themeColor("sideBar.background", .{ 30, 30, 33 });
     const active_id = self.activity_bar_part.active_id orelse "";
@@ -745,9 +551,13 @@ fn renderPlaceholder(self: *Workbench, part: layout_service_mod.Parts, rect: ui.
         "No folder is open"
     else
         "Nothing to show here";
-    const segments = [_]HostTextSegment{.{ .x = 1, .text = title, .color = foreground }};
-    const slot = if (part == .sidebar) &self.sidebar_placeholder else &self.panel_placeholder;
-    _ = try updateHostLabel(self, slot, part, x, y, width, height, background, &segments);
+    try self.sidebar_part.base.renderPlaceholder(rect, title, foreground, background);
+}
+
+fn renderPanelPlaceholder(self: *Workbench, rect: ui.Rect) !void {
+    const foreground = self.themeColor("sideBar.foreground", .{ 190, 190, 190 });
+    const background = self.themeColor("sideBar.background", .{ 30, 30, 33 });
+    try self.panel_part.base.renderPlaceholder(rect, "Nothing to show here", foreground, background);
 }
 
 /// Badges for the side bar composite bar (activity bar top/bottom), built
