@@ -323,14 +323,14 @@ test "Workbench: empty editor renders the watermark and runs its shortcuts" {
     const doc = workbench.ui_window.document();
     var tab_key = ui.KeyEvent{ .key = .tab };
     try std.testing.expectEqual(group, doc.focusedElement() orelse return error.ExpectedEmptyGroupFocus);
-    try std.testing.expect(workbench.dispatchFocusedDomKey(&tab_key));
+    try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &tab_key, null));
     try std.testing.expectEqual(group, tab_key.target.?);
     try std.testing.expectEqual(commands_row, watermark.root.ownerDocument().focusedElement().?);
     var leave = ui.KeyEvent{ .key = .escape };
-    try std.testing.expect(workbench.dispatchFocusedDomKey(&leave));
+    try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &leave, null));
     try std.testing.expectEqual(group, doc.focusedElement().?);
     tab_key = .{ .key = .tab };
-    try std.testing.expect(workbench.dispatchFocusedDomKey(&tab_key));
+    try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &tab_key, null));
     var down_key = ui.KeyEvent{ .key = .down };
     doc.dispatchEvent(&down_key);
     try std.testing.expect(down_key.default_prevented);
@@ -1874,19 +1874,19 @@ test "Workbench: focused DOM tabs navigate, retain focus across redraw and open 
         }
     } else return error.MissingTab;
     var right = ui.KeyEvent{ .key = .right };
-    try std.testing.expect(workbench.dispatchFocusedDomKey(&right));
+    try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &right, null));
     try std.testing.expectEqual(pane.tabAtIndex(allocator, 1), pane.activeTab());
     try workbench.resize(95, 12);
     try renderFrame(workbench, &out.writer);
     try std.testing.expectEqual(root, pane.tab_dom_root.?);
     try std.testing.expectEqualStrings("1", doc.focusedElement().?.getAttribute("data-tab").?);
     var edge = ui.KeyEvent{ .key = .right };
-    try std.testing.expect(!workbench.dispatchFocusedDomKey(&edge));
+    try std.testing.expect(!ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &edge, null));
     var home = ui.KeyEvent{ .key = .home };
-    try std.testing.expect(workbench.dispatchFocusedDomKey(&home));
+    try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &home, null));
     try std.testing.expectEqual(pane.tabAtIndex(allocator, 0), pane.activeTab());
     var menu = ui.KeyEvent{ .key = .f10, .mods = .{ .shift = true } };
-    try std.testing.expect(workbench.dispatchFocusedDomKey(&menu));
+    try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &menu, null));
     try std.testing.expect(workbench.context_menu_service.current != null);
 }
 
@@ -2912,12 +2912,12 @@ test "Workbench: activity bar switches view containers" {
     const doc = workbench.ui_window.document();
     try std.testing.expectEqualStrings("explorer", doc.focusedElement().?.getAttribute("data-activity").?);
     var down = ui.KeyEvent{ .key = .down };
-    try std.testing.expect(workbench.dispatchFocusedDomKey(&down));
+    try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &down, null));
     workbench.activity_bar_part.markDirty();
     try renderFrame(workbench, &out.writer);
     try std.testing.expectEqualStrings("search", doc.focusedElement().?.getAttribute("data-activity").?);
     var enter = ui.KeyEvent{ .key = .enter };
-    try std.testing.expect(workbench.dispatchFocusedDomKey(&enter));
+    try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &enter, null));
     try std.testing.expectEqual(@as(usize, 1), workbench.activeActivity());
 
     // The overflowing rail resolves its selection through the pane-composite
@@ -3741,7 +3741,7 @@ test "Workbench: panel title hosts the four upstream panel tabs" {
     try renderFrame(workbench, &out.writer);
     _ = workbench.panel_part.title_nodes.items[1].node.focus();
     var right = ui.KeyEvent{ .key = .right };
-    try std.testing.expect(workbench.dispatchFocusedDomKey(&right));
+    try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &right, null));
     try std.testing.expectEqualStrings(OUTPUT_CONTAINER_ID, workbench.geometry().activePanelId());
     const debug_bounds = workbench.panel_part.title_nodes.items[2].node.boundingRect();
     try dispatchWindowPointer(workbench, .{ .kind = .move, .x = debug_bounds.x.snap() + 1, .y = debug_bounds.y.snap() });
@@ -3751,7 +3751,7 @@ test "Workbench: panel title hosts the four upstream panel tabs" {
     try dispatchWindowPointer(workbench, .{ .kind = .move, .x = debug_bounds.x.snap() + 1, .y = debug_bounds.y.snap() + 1 });
     try std.testing.expect(workbench.panel_part.hovered_id == null);
     var activate = ui.KeyEvent{ .key = .enter };
-    try std.testing.expect(workbench.dispatchFocusedDomKey(&activate));
+    try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &activate, null));
     try std.testing.expectEqualStrings(DEBUG_CONTAINER_ID, workbench.geometry().activePanelId());
     try std.testing.expectEqual(Focus.repl, workbench.focus);
     try workbench.commands.execute("workbench.debug.action.toggleRepl");
@@ -7172,7 +7172,7 @@ test "Workbench: search editor shows query controls and reruns with independent 
     // The active query accepts input before another frame is presented.
     try std.testing.expect(query.form.focused);
     try std.testing.expect(query.form.search.currentNode().? == workbench.ui_window.document().focusedElement());
-    try std.testing.expect(workbench.dispatchFocusedDomKey(&enter));
+    try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &enter, null));
     try waitForSearch(workbench);
     try std.testing.expect(workbench.activeTab() == tab);
     try std.testing.expectEqualStrings("Search: beta", input.base.getName());
@@ -7220,7 +7220,7 @@ test "Workbench: search editor shows query controls and reruns with independent 
 
     query.form.focusField(.includes);
     try query.form.setValue(.includes, "*.zig");
-    try std.testing.expect(workbench.dispatchFocusedDomKey(&enter));
+    try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &enter, null));
     try waitForSearch(workbench);
     try renderFrame(workbench, &rendered.writer);
     tab.view.invalidate();
@@ -7230,7 +7230,7 @@ test "Workbench: search editor shows query controls and reruns with independent 
     defer allocator.free(no_results_row);
     try std.testing.expect(std.mem.indexOf(u8, no_results_row, "No Results") != null);
     try query.form.setValue(.includes, "");
-    try std.testing.expect(workbench.dispatchFocusedDomKey(&enter));
+    try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &enter, null));
     try waitForSearch(workbench);
 
     query.setQueryFocused(false);
@@ -7239,7 +7239,7 @@ test "Workbench: search editor shows query controls and reruns with independent 
     try std.testing.expect(tab.view.dispatchKey(&previous));
     try std.testing.expect(query.form.focused);
     var escape = ui.KeyEvent{ .key = .escape };
-    try std.testing.expect(workbench.dispatchFocusedDomKey(&escape));
+    try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &escape, null));
     try std.testing.expect(!query.form.focused);
     enter = .{ .key = .enter };
     try std.testing.expect(tab.view.dispatchKey(&enter));
@@ -7251,7 +7251,7 @@ test "Workbench: search editor shows query controls and reruns with independent 
     query.setQueryFocused(true);
     query.form.focusField(.search);
     try query.form.setValue(.search, "");
-    try std.testing.expect(workbench.dispatchFocusedDomKey(&enter));
+    try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &enter, null));
     try waitForSearch(workbench);
     try std.testing.expect(sidebar.controller.refresh_at == null);
     try std.testing.expectEqualStrings("alpha", sidebar.widget.value(.search));
@@ -7530,18 +7530,20 @@ test "Workbench: status bar spans the window and shows editor state" {
 
     _ = try workbench.ensureGlobalService();
     var right = ui.KeyEvent{ .key = .right };
-    try std.testing.expect(workbench.dispatchFocusedDomKey(&right));
+    try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &right, null));
     try std.testing.expect(right.default_prevented);
     var escape = ui.KeyEvent{ .key = .escape };
-    try std.testing.expect(workbench.dispatchFocusedDomKey(&escape));
+    try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &escape, null));
     try std.testing.expect(workbench.statusbar.main_part.focusedHandle() == null);
     try std.testing.expect(workbench.statusbar.main_part.element == workbench.ui_window.document().focusedElement());
 
     var unbound = ui.KeyEvent{ .key = .{ .char = 'x' } };
-    try std.testing.expect(workbench.dispatchFocusedDomKey(&unbound));
+    const status_target = workbench.statusbar.main_part.element;
+    workbench.ui_window.document().dispatchEvent(&unbound);
+    try std.testing.expectEqual(status_target, unbound.target);
     try std.testing.expect(!unbound.default_prevented);
     escape = .{ .key = .escape };
-    try std.testing.expect(workbench.dispatchFocusedDomKey(&escape));
+    try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &escape, null));
     try std.testing.expectEqual(Focus.editor, workbench.focus);
 }
 
@@ -7582,7 +7584,7 @@ test "Workbench: Ctrl-Alt-S toggles status bar focus" {
     try std.testing.expect(key.default_prevented);
     try std.testing.expectEqual(Focus.statusbar, workbench.focus);
     key = toggle;
-    try std.testing.expect(workbench.dispatchFocusedDomKey(&key));
+    try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &key, null));
     try std.testing.expect(key.default_prevented);
     try std.testing.expectEqual(Focus.editor, workbench.focus);
 }
@@ -7653,9 +7655,9 @@ test "Workbench: clicking a status entry focuses it and runs its command" {
     _ = try workbench.ui_window.dispatchMouseAt(&click);
     try std.testing.expectEqual(@as(usize, 1), state.hits);
     var enter = ui.KeyEvent{ .key = .enter };
-    try std.testing.expect(workbench.dispatchFocusedDomKey(&enter));
+    try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &enter, null));
     var space = ui.KeyEvent{ .key = .{ .char = ' ' } };
-    try std.testing.expect(workbench.dispatchFocusedDomKey(&space));
+    try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &space, null));
     try std.testing.expectEqual(@as(usize, 3), state.hits);
     try std.testing.expectEqual(Focus.statusbar, workbench.focus);
     try std.testing.expectEqual(accessor.handle, workbench.statusbar.main_part.focusedHandle().?);
@@ -8405,7 +8407,7 @@ test "Workbench: breadcrumb row shows the workspace-relative path" {
     try std.testing.expect(workbench.ui_window.document().focusedElement() == other);
     try std.testing.expect(!workbench.breadcrumbs.pickerVisible());
     try std.testing.expect(dispatchDomPointer(workbench, &click));
-    try std.testing.expect(workbench.dispatchFocusedDomKey(&escape));
+    try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &escape, null));
     try std.testing.expect(!workbench.breadcrumbs.pickerVisible());
     try workbench.commands.execute("breadcrumbs.focus");
     try std.testing.expectEqual(Focus.breadcrumbs, workbench.focus);
@@ -12857,7 +12859,7 @@ test "Workbench: status bar escape clears the hover tooltip" {
 
     _ = try workbench.ensureGlobalService();
     var escape = ui.KeyEvent{ .key = .escape };
-    try std.testing.expect(workbench.dispatchFocusedDomKey(&escape));
+    try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &escape, null));
     try std.testing.expect(part.hovered == null);
 }
 
@@ -15651,7 +15653,7 @@ test "Workbench: notification center and toast input use the mounted list" {
     try wb.commands.execute("notifications.focusToasts");
     try std.testing.expect(doc.focusedElement() == controller.list.dom_root);
     var escape: ui.KeyEvent = .{ .key = .escape };
-    try std.testing.expect(wb.dispatchFocusedDomKey(&escape));
+    try std.testing.expect(ui.event.dispatchEventInFocusScope(wb.ui_window.document(), &escape, null));
     try std.testing.expect(!controller.toasts.is_visible);
     try std.testing.expect(doc.focusedElement() != controller.list.dom_root);
 }
@@ -15666,7 +15668,7 @@ test "Workbench: notification center takes focus before painting and releases it
     try std.testing.expect(controller.list.dom_root != null);
     try std.testing.expect(doc.focusedElement() == controller.list.dom_root);
     var escape: ui.KeyEvent = .{ .key = .escape };
-    try std.testing.expect(wb.dispatchFocusedDomKey(&escape));
+    try std.testing.expect(ui.event.dispatchEventInFocusScope(wb.ui_window.document(), &escape, null));
     try std.testing.expect(!controller.center.is_visible);
     try std.testing.expect(doc.focusedElement() != controller.list.dom_root);
 
@@ -15783,7 +15785,7 @@ test "editor and quick input focus events precede the next terminal frame" {
     const target = wb.ui_window.document().focusedElement() orelse return error.TestExpectedQuickInput;
     try std.testing.expect(wb.layout.isOverlayTarget(target));
     var escape = ui.KeyEvent{ .key = .escape };
-    try std.testing.expect(wb.dispatchFocusedDomKey(&escape));
+    try std.testing.expect(ui.event.dispatchEventInFocusScope(wb.ui_window.document(), &escape, null));
     try std.testing.expect(escape.default_prevented);
     try std.testing.expect(!wb.quick_access.isOpen());
     try std.testing.expect(a.view.isFocused());
@@ -18155,12 +18157,12 @@ test "Diff editor commands: registered accessibility help presents read-only nav
     try std.testing.expect(keys.getValue("accessibilityHelpIsShown").boolean);
     try std.testing.expect(!keys.getValue("editorTextFocus").boolean);
     var select: ui.KeyEvent = .{ .key = .{ .char = 'a' }, .mods = .{ .ctrl = true } };
-    try std.testing.expect(wb.dispatchFocusedDomKey(&select));
+    try std.testing.expect(ui.event.dispatchEventInFocusScope(wb.ui_window.document(), &select, null));
     var copy: ui.KeyEvent = .{ .key = .{ .char = 'c' }, .mods = .{ .ctrl = true } };
-    try std.testing.expect(wb.dispatchFocusedDomKey(&copy));
+    try std.testing.expect(ui.event.dispatchEventInFocusScope(wb.ui_window.document(), &copy, null));
     try std.testing.expectEqualStrings(content.items, wb.clipboard_service.text.?);
     var verbosity: ui.KeyEvent = .{ .key = .f6, .mods = .{ .alt = true } };
-    try std.testing.expect(wb.dispatchFocusedDomKey(&verbosity));
+    try std.testing.expect(ui.event.dispatchEventInFocusScope(wb.ui_window.document(), &verbosity, null));
     try finishConfigurationUpdates(wb);
     try std.testing.expect(!wb.configuration.?.getBool("accessibility.verbosity.diffEditor", true));
     try std.testing.expect(!widget.currentOptions().accessibility_verbose);
@@ -18171,7 +18173,7 @@ test "Diff editor commands: registered accessibility help presents read-only nav
     defer shorter.deinit();
     try std.testing.expect(std.mem.indexOf(u8, shorter.items, "Disable accessibility verbosity") == null);
     var escape: ui.KeyEvent = .{ .key = .escape };
-    try std.testing.expect(wb.dispatchFocusedDomKey(&escape));
+    try std.testing.expect(ui.event.dispatchEventInFocusScope(wb.ui_window.document(), &escape, null));
     try std.testing.expect(!service.visible());
     try std.testing.expect(!keys.getValue("accessibilityHelpIsShown").boolean);
     try std.testing.expectEqual(.modified, widget.focused);
@@ -18954,7 +18956,7 @@ test "Workbench: serialize and restore multiple diff file list actions share foc
     try finishConfigurationUpdates(wb);
     try std.testing.expect(!wb.configuration.?.getBool("accessibility.verbosity.multiDiffEditorFileList", true));
     var escape: ui.KeyEvent = .{ .key = .escape };
-    try std.testing.expect(wb.dispatchFocusedDomKey(&escape));
+    try std.testing.expect(ui.event.dispatchEventInFocusScope(wb.ui_window.document(), &escape, null));
     try std.testing.expect(!accessibility.visible());
     try std.testing.expect(first.fileListFocused());
     try wb.commands.execute("multiDiffEditor.positionFileListLeft");
@@ -20713,10 +20715,10 @@ test "Diff editor commands: accessible hover uses the focused real pane and upda
         const keys = try wb.ensureContextKeys();
         try std.testing.expect(keys.getValue("accessibleViewIsShown").boolean);
         var tab_key: ui.KeyEvent = .{ .key = .tab };
-        try std.testing.expect(wb.dispatchFocusedDomKey(&tab_key));
+        try std.testing.expect(ui.event.dispatchEventInFocusScope(wb.ui_window.document(), &tab_key, null));
         try std.testing.expectEqual(@as(?usize, 0), service.current.?.focused_action);
         var enter: ui.KeyEvent = .{ .key = .enter };
-        try std.testing.expect(wb.dispatchFocusedDomKey(&enter));
+        try std.testing.expect(ui.event.dispatchEventInFocusScope(wb.ui_window.document(), &enter, null));
         const details = try std.fmt.allocPrint(a, "{s} details\n", .{name});
         defer a.free(details);
         var updated = try service.current.?.editor.model.getValue(null, false);
@@ -20728,9 +20730,9 @@ test "Diff editor commands: accessible hover uses the focused real pane and upda
         defer help.deinit();
         try std.testing.expect(std.mem.indexOf(u8, help.items, "can be decreased") != null);
         var escape: ui.KeyEvent = .{ .key = .escape };
-        try std.testing.expect(wb.dispatchFocusedDomKey(&escape));
+        try std.testing.expect(ui.event.dispatchEventInFocusScope(wb.ui_window.document(), &escape, null));
         try std.testing.expectEqual(.View, service.current.?.provider.kind);
-        try std.testing.expect(wb.dispatchFocusedDomKey(&escape));
+        try std.testing.expect(ui.event.dispatchEventInFocusScope(wb.ui_window.document(), &escape, null));
         try std.testing.expect(!service.visible());
         try std.testing.expect(!controller.should_keep_open_on_editor_mouse_move_or_leave);
         try std.testing.expectEqual(index, controller.widget().focusedHoverPartIndex());
@@ -24862,7 +24864,7 @@ test "Workbench: F4 hint overlay owns DOM focus and Tab exits" {
     try renderFrame(workbench, &out.writer);
 
     var tab = ui.KeyEvent{ .key = .tab };
-    try std.testing.expect(workbench.dispatchFocusedDomKey(&tab));
+    try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &tab, null));
     try std.testing.expect(!overlay.active);
     try std.testing.expect(doc.focusedElement() != null);
     try std.testing.expect(cursorCell(workbench) != null);
@@ -24935,7 +24937,7 @@ test "Workbench: focus hints respect shortcut removal and reassignment" {
     try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .f4, .mods = .{ .shift = true } }));
     try std.testing.expect(workbench.hintOverlayActive());
     var dismiss = ui.KeyEvent{ .key = .f4 };
-    try std.testing.expect(workbench.dispatchFocusedDomKey(&dismiss));
+    try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &dismiss, null));
     try std.testing.expect(!workbench.hintOverlayActive());
 }
 
@@ -24990,7 +24992,7 @@ test "Workbench: gw word hints handle non-ASCII text" {
     try std.testing.expect(overlay.active);
     try std.testing.expectEqual(@as(usize, 2), overlay.level.len);
     var tab = ui.KeyEvent{ .key = .tab };
-    _ = workbench.dispatchFocusedDomKey(&tab);
+    _ = ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &tab, null);
     try std.testing.expect(!overlay.active);
 }
 
@@ -25010,7 +25012,7 @@ test "Workbench: Escape and scroll close hints and restore the cursor" {
 
     try workbench.startFocusHints();
     var escape = ui.KeyEvent{ .key = .escape };
-    try std.testing.expect(workbench.dispatchFocusedDomKey(&escape));
+    try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &escape, null));
     try std.testing.expect(!workbench.hintOverlayActive());
     try std.testing.expect(workbench.ui_window.document().focusedElement() != null);
     try std.testing.expect(cursorCell(workbench) != null);

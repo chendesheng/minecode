@@ -74,7 +74,7 @@ pub fn Tests(comptime terminal: type, comptime createView: anytype) type {
             try std.testing.expect(overlay.active);
             try std.testing.expect(overlay.level.len >= 2);
             var tab = ui.KeyEvent{ .key = .tab };
-            try std.testing.expect(workbench.dispatchFocusedDomKey(&tab));
+            try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &tab, null));
             try std.testing.expect(!overlay.active);
 
             g = .{ .key = .{ .char = 'g' } };
@@ -95,11 +95,11 @@ pub fn Tests(comptime terminal: type, comptime createView: anytype) type {
             const before_top = workbench.activeTab().?.editor.topViewLine();
             var first_label_buffer = [1]u8{word.label[0]};
             var first_key = ui.KeyEvent{ .key = .{ .text = first_label_buffer[0..] } };
-            try std.testing.expect(workbench.dispatchFocusedDomKey(&first_key));
+            try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &first_key, null));
             try std.testing.expectEqual(@as(u8, 1), word.matched_len);
             var second_label_buffer = [1]u8{word.label[1]};
             var second_key = ui.KeyEvent{ .key = .{ .text = second_label_buffer[0..] } };
-            try std.testing.expect(workbench.dispatchFocusedDomKey(&second_key));
+            try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &second_key, null));
             try std.testing.expect(!overlay.active);
             const selection = workbench.activeTab().?.editor.getSelection();
             try std.testing.expectEqual(target_line, selection.startLineNumber);
@@ -111,7 +111,7 @@ pub fn Tests(comptime terminal: type, comptime createView: anytype) type {
             try std.testing.expect(overlay.active);
             try std.testing.expectEqual(overlay.root.?, workbench.ui_window.document().focusedElement().?);
             tab = .{ .key = .tab };
-            try std.testing.expect(workbench.dispatchFocusedDomKey(&tab));
+            try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &tab, null));
             try std.testing.expect(!overlay.active);
             try std.testing.expect(workbench.ui_window.document().focusedElement() != null);
         }
@@ -167,7 +167,7 @@ pub fn Tests(comptime terminal: type, comptime createView: anytype) type {
                 } else return error.MissingFoldGlyphHint;
                 for (label) |ch| {
                     var key = ui.KeyEvent{ .key = .{ .char = ch } };
-                    try std.testing.expect(wb.dispatchFocusedDomKey(&key));
+                    try std.testing.expect(ui.event.dispatchEventInFocusScope(wb.ui_window.document(), &key, null));
                 }
                 try std.testing.expect(!overlay.active);
                 try std.testing.expect(control.view_model.unchangedRegions()[0].getHiddenModifiedRange().length() > 0);

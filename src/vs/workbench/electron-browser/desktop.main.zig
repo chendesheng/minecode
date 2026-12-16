@@ -1030,23 +1030,22 @@ pub const InputDelivery = struct {
         const scheduler = &self.workbench.async_io_state;
         scheduler.setEventContext(&context);
         defer scheduler.setEventContext(null);
-        self.route(&item) catch |err| {
-            self.failure.* = err;
-        };
-        self.needs_render.* = true;
-    }
-
-    fn route(self: *InputDelivery, item: *input.Item) !void {
+        defer self.needs_render.* = true;
         const workbench = self.workbench;
-        switch (item.*) {
+        switch (item) {
             .focus => |focused| {
                 if (!focused) self.click_tracker.reset();
-                try workbench.host_service.setFocus(focused);
+                workbench.host_service.setFocus(focused) catch |err| {
+                    self.failure.* = err;
+                };
             },
-            .key => |*event| {
-                _ = workbench.dispatchFocusedDomKey(event);
+            .key => |*event| workbench.ui_window.document().dispatchEvent(event),
+            .mouse => |*event| {
+                _ = terminal_workbench.dispatchPointerInput(workbench, event) catch |err| {
+                    self.failure.* = err;
+                    return;
+                };
             },
-            .mouse => |*event| _ = try terminal_workbench.dispatchPointerInput(workbench, event),
         }
     }
 };

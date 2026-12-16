@@ -502,7 +502,7 @@ test "app: Helix pattern prompts mount an editable status input and release focu
         try std.testing.expectEqual(before_paint, document.focusedElement().?);
         // Paste can follow the opening key in the same read.
         var paste = ui.KeyEvent{ .key = .{ .text = "h猫" } };
-        try std.testing.expect(workbench.dispatchFocusedDomKey(&paste));
+        try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &paste, null));
         try std.testing.expect(paste.default_prevented and paste.propagation_stopped);
         try terminal_workbench.renderFrame(workbench, &out.writer);
         const box = part.activeInput() orelse return error.MissingPrompt;

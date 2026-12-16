@@ -4787,24 +4787,6 @@ pub const TerminalWorkbench = struct {
         if (self.focus_hints) |*controller| controller.cancel();
     }
 
-    /// Dispatch keys to the overlay or focused DOM controls. Parts still
-    /// using native keyboard adapters receive the event further down the loop.
-    pub fn dispatchFocusedDomKey(self: *TerminalWorkbench, event: *ui.KeyEvent) bool {
-        const doc = self.ui_window.document();
-        const status = self.statusbar.main_part;
-        const status_focused = self.focus == .statusbar and status.activeInput() == null;
-        const bar_focused = self.focus == .breadcrumbs and self.breadcrumbs.activeControl() != null;
-        // A command can focus the bar before its first presentation. Until
-        // it has a label or a container, keydown still reaches the window.
-        const focused = doc.focusedElement();
-        const in_overlay = if (focused) |target| self.layout.isOverlayTarget(target) else false;
-        if (ui.event.dispatchEventInFocusScope(doc, event, null) or in_overlay) return true;
-        if (!status_focused and !bar_focused) return false;
-        // Leave unbound text in this focus scope. Replaying it through the
-        // global resolver or editor would deliver the same sample twice.
-        return true;
-    }
-
     pub fn focusHintArea(self: *TerminalWorkbench, area: hint_overlay.Area) void {
         switch (area) {
             .activitybar => self.layout_api.focusPart(.activitybar),
