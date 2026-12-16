@@ -15825,6 +15825,65 @@ test "Diff editor commands: collapse toggle follows the workspace setting" {
     try std.testing.expectEqualStrings("{}", user);
 }
 
+test "Code editor service publishes registration changes after updating live editor lists" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, io, &tmp, "registered.txt", "one");
+    defer allocator.free(path);
+    const window = try TestWindow.init(allocator, io, &.{}, 80, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+    const service = wb.code_editor_api;
+    const browser = @import("../vs/editor/browser/editorBrowser.zig");
+    const Probe = struct {
+        api: @TypeOf(service),
+        added: usize = 0,
+        removed: usize = 0,
+        diff_added: usize = 0,
+        diff_removed: usize = 0,
+
+        fn onAdd(editor: browser.ICodeEditor, self: *@This()) !void {
+            const editors = self.api.listCodeEditors();
+            try std.testing.expect(browser.ICodeEditor.same(editors[editors.len - 1], editor));
+            self.added += 1;
+        }
+
+        fn onRemove(editor: browser.ICodeEditor, self: *@This()) !void {
+            for (self.api.listCodeEditors()) |current| try std.testing.expect(!browser.ICodeEditor.same(current, editor));
+            self.removed += 1;
+        }
+
+        fn onDiffAdd(editor: browser.IDiffEditor, self: *@This()) !void {
+            try std.testing.expectEqual(editor.context, self.api.listDiffEditors()[0].context);
+            self.diff_added += 1;
+        }
+
+        fn onDiffRemove(_: browser.IDiffEditor, self: *@This()) !void {
+            try std.testing.expectEqual(0, self.api.listDiffEditors().len);
+            self.diff_removed += 1;
+        }
+    };
+    var probe = Probe{ .api = service };
+    const added = try service.on_code_editor_add.?.listenDisposable(&probe, Probe.onAdd);
+    defer added.dispose();
+    const removed = try service.on_code_editor_remove.?.listenDisposable(&probe, Probe.onRemove);
+    defer removed.dispose();
+    const diff_added = try service.on_diff_editor_add.?.listenDisposable(&probe, Probe.onDiffAdd);
+    defer diff_added.dispose();
+    const diff_removed = try service.on_diff_editor_remove.?.listenDisposable(&probe, Probe.onDiffRemove);
+    defer diff_removed.dispose();
+
+    try wb.openPath(path);
+    try std.testing.expectEqual(1, probe.added);
+    try wb.editors.openSnapshotDiff(wb.view_factory, io, null, path, "one", "two", "original", "modified");
+    try std.testing.expectEqual(1, probe.diff_added);
+    try wb.commands.execute("workbench.action.closeAllEditors");
+    try std.testing.expectEqual(1, probe.diff_removed);
+    try std.testing.expectEqual(probe.added, probe.removed);
+}
+
 test "Diff editor commands resolve the active snapshot pane through their service" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

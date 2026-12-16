@@ -1,4 +1,4 @@
-// Port of the decoration type registry and transient model property store in
+// Port of editor registration, decoration types and transient properties in
 // `src/vs/editor/browser/services/abstractCodeEditorService.ts`.
 // The terminal resolves authored decoration background colors into typed
 // model decoration options instead of inserting generated CSS selectors.
@@ -14,6 +14,52 @@ const code_editor_service = @import("codeEditorService.zig");
 const TransientPropertyValue = code_editor_service.TransientPropertyValue;
 const Allocator = std.mem.Allocator;
 const Value = std.json.Value;
+
+/// AbstractCodeEditorService keeps insertion order and publishes the
+/// updated collection before notifying listeners. Native editor interfaces
+/// use stable control identity in place of the browser editor id.
+pub fn EditorRegistry(comptime Control: type) type {
+    return struct {
+        const Self = @This();
+        allocator: Allocator,
+        controls: std.ArrayList(Control) = .empty,
+        on_add: event.Emitter(Control),
+        on_remove: event.Emitter(Control),
+
+        pub fn init(allocator: Allocator) Self {
+            return .{ .allocator = allocator, .on_add = .init(allocator), .on_remove = .init(allocator) };
+        }
+
+        pub fn deinit(self: *Self) void {
+            self.on_add.deinit();
+            self.on_remove.deinit();
+            self.controls.deinit(self.allocator);
+        }
+
+        fn indexOf(self: *const Self, editor: Control) ?usize {
+            for (self.controls.items, 0..) |current, index| {
+                if (if (Control == code_editor_service.ICodeEditor) Control.same(current, editor) else current.context == editor.context) return index;
+            }
+            return null;
+        }
+
+        pub fn add(self: *Self, editor: Control) !void {
+            if (self.indexOf(editor) != null) return;
+            try self.controls.append(self.allocator, editor);
+            self.on_add.fire(editor) catch |err| std.log.err("Editor registration listener failed: {s}", .{@errorName(err)});
+        }
+
+        pub fn remove(self: *Self, editor: Control) void {
+            const index = self.indexOf(editor) orelse return;
+            const removed = self.controls.orderedRemove(index);
+            self.on_remove.fire(removed) catch |err| std.log.err("Editor removal listener failed: {s}", .{@errorName(err)});
+        }
+
+        pub fn list(self: *const Self) []const Control {
+            return self.controls.items;
+        }
+    };
+}
 
 pub const DecorationTypeRegistry = struct {
     allocator: Allocator,

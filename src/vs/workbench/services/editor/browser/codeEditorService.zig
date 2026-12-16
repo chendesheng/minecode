@@ -6,6 +6,7 @@ const std = @import("std");
 const service = @import("../../../../editor/browser/services/codeEditorService.zig");
 const IDiffEditor = @import("../../../../editor/browser/editorBrowser.zig").IDiffEditor;
 const ICodeEditor = service.ICodeEditor;
+const EditorRegistry = @import("../../../../editor/browser/services/abstractCodeEditorService.zig").EditorRegistry;
 const Registry = @import("../../../../editor/browser/services/abstractCodeEditorService.zig").DecorationTypeRegistry;
 const TransientStore = @import("../../../../editor/browser/services/abstractCodeEditorService.zig").TransientModelPropertyStore;
 const TextModel = @import("../../../../editor/common/model/textModel.zig").TextModel;
@@ -16,24 +17,30 @@ const EditorPart = @import("../../../browser/parts/editor/editorPart.zig").Edito
 
 pub const CodeEditorService = struct {
     part: *EditorPart,
-    allocator: std.mem.Allocator,
-    editors: std.ArrayList(ICodeEditor) = .empty,
-    diff_editors: std.ArrayList(IDiffEditor) = .empty,
+    editors: EditorRegistry(ICodeEditor),
+    diff_editors: EditorRegistry(IDiffEditor),
     decorations: Registry,
     model_properties: @import("../../../../editor/browser/services/abstractCodeEditorService.zig").ModelProperties,
     transient_properties: TransientStore,
     opening: ?struct { context: *anyopaque, open: *const fn (*anyopaque, service.OpenCodeEditorOptions) anyerror!void } = null,
 
     pub fn init(allocator: std.mem.Allocator, part: *EditorPart) CodeEditorService {
-        return .{ .allocator = allocator, .part = part, .decorations = .init(allocator), .model_properties = .{ .allocator = allocator }, .transient_properties = .init(allocator) };
+        return .{
+            .editors = .init(allocator),
+            .diff_editors = .init(allocator),
+            .part = part,
+            .decorations = .init(allocator),
+            .model_properties = .{ .allocator = allocator },
+            .transient_properties = .init(allocator),
+        };
     }
 
     pub fn deinit(self: *CodeEditorService) void {
         self.model_properties.deinit();
         self.transient_properties.deinit();
         self.decorations.deinit();
-        self.diff_editors.deinit(self.allocator);
-        self.editors.deinit(self.allocator);
+        self.diff_editors.deinit();
+        self.editors.deinit();
     }
 
     pub fn interface(self: *CodeEditorService) service.ICodeEditorService {
@@ -42,6 +49,10 @@ pub const CodeEditorService = struct {
             .focused = focusedEditor,
             .active = activeEditor,
             .focused_diff = focusedDiffEditor,
+            .on_code_editor_add = &self.editors.on_add,
+            .on_code_editor_remove = &self.editors.on_remove,
+            .on_diff_editor_add = &self.diff_editors.on_add,
+            .on_diff_editor_remove = &self.diff_editors.on_remove,
             .add_diff_editor = addDiffEditor,
             .remove_diff_editor = removeDiffEditor,
             .list_diff_editors = listDiffEditors,
@@ -108,42 +119,32 @@ pub const CodeEditorService = struct {
 
     fn addCodeEditor(context: *anyopaque, editor: ICodeEditor) !void {
         const self: *CodeEditorService = @ptrCast(@alignCast(context));
-        for (self.editors.items) |existing| if (ICodeEditor.same(existing, editor)) return;
-        try self.editors.append(self.allocator, editor);
+        try self.editors.add(editor);
     }
 
     fn removeCodeEditor(context: *anyopaque, editor: ICodeEditor) void {
         const self: *CodeEditorService = @ptrCast(@alignCast(context));
-        for (self.editors.items, 0..) |existing, index| {
-            if (!ICodeEditor.same(existing, editor)) continue;
-            _ = self.editors.orderedRemove(index);
-            return;
-        }
+        self.editors.remove(editor);
     }
 
     fn listCodeEditors(context: *anyopaque) []const ICodeEditor {
         const self: *CodeEditorService = @ptrCast(@alignCast(context));
-        return self.editors.items;
+        return self.editors.list();
     }
 
     fn addDiffEditor(context: *anyopaque, editor: IDiffEditor) !void {
         const self: *CodeEditorService = @ptrCast(@alignCast(context));
-        for (self.diff_editors.items) |existing| if (existing.context == editor.context) return;
-        try self.diff_editors.append(self.allocator, editor);
+        try self.diff_editors.add(editor);
     }
 
     fn removeDiffEditor(context: *anyopaque, editor: IDiffEditor) void {
         const self: *CodeEditorService = @ptrCast(@alignCast(context));
-        for (self.diff_editors.items, 0..) |existing, index| {
-            if (existing.context != editor.context) continue;
-            _ = self.diff_editors.orderedRemove(index);
-            return;
-        }
+        self.diff_editors.remove(editor);
     }
 
     fn listDiffEditors(context: *anyopaque) []const IDiffEditor {
         const self: *CodeEditorService = @ptrCast(@alignCast(context));
-        return self.diff_editors.items;
+        return self.diff_editors.list();
     }
 
     fn hasTextControl(tab: *const Tab) bool {
