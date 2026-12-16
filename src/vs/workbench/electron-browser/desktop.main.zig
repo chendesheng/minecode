@@ -1242,7 +1242,7 @@ const InputDelivery = struct {
                 if (workbench.core.notification_controller) |controller| if (controller.handleKey(event)) return;
                 if (workbench.handleTabFocus(event)) return;
                 if (try terminal_workbench.handleTerminalKey(workbench, event)) return;
-                if (try terminal_workbench.handlePanelKey(workbench, event)) return;
+                if (workbench.panel_part.dispatchKey(event)) return;
                 if (try terminal_workbench.handleSidebarKey(workbench, event)) {
                     refresh_editor = false;
                     return;

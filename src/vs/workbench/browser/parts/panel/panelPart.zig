@@ -85,6 +85,7 @@ pub const PanelPart = struct {
     /// A panel can be revealed with preserveFocus. Keep the actual focused
     /// composite separate from the visible one during those transitions.
     focused_composite: ?[]const u8 = null,
+    layout_service: ?*layout_mod.Layout = null,
     show_labels: bool = true,
     view_pane_containers: std.StringHashMapUnmanaged(ContainerRegistration) = .empty,
     /// Terminal cells. Upstream stores pixels in the layout service.
@@ -411,6 +412,7 @@ pub const PanelPart = struct {
 
     pub fn attachPresentation(self: *PanelPart, window: *ui.Window, services: anytype) !void {
         try self.base.bindPresentation(window, self, services, 50, beforePaint);
+        self.layout_service = services.layout_service;
     }
 
     fn beforePaint(self: *PanelPart, services: anytype) !void {
@@ -459,6 +461,26 @@ pub const PanelPart = struct {
             sash_css.hoverStyle(if (palette) |colors| colors.sashHoverBorder() else null).background.?,
             palette,
         );
+    }
+
+    /// Deliver keydown to the mounted body. The terminal's Escape-to-editor
+    /// default runs only if neither the target nor a keybinding consumed it.
+    pub fn dispatchKey(self: *PanelPart, event: *const ui.KeyEvent) bool {
+        if (!self.visible or !self.focused) return false;
+        const active = self.pane.active_id orelse return false;
+        if (self.focused_composite) |id| if (!std.mem.eql(u8, active, id)) return false;
+        const body = self.pane.activeBody() orelse return false;
+        const manager = self.layout_service orelse return false;
+        if (event.key == .escape and manager.isZenModeActive()) {
+            const input_focused = body.input_focused orelse return false;
+            if (!input_focused(body.context)) return false;
+        }
+        if (self.pane.dispatchKey(event)) return true;
+        if (event.key == .escape) {
+            manager.interface().focusPart(.editor);
+            return true;
+        }
+        return body.consume_unhandled_keys;
     }
 
     pub fn setFocused(self: *PanelPart, focused: bool) void {

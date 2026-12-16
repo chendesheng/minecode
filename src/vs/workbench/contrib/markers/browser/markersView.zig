@@ -436,7 +436,7 @@ pub const MarkersView = struct {
     /// Terminal input for the Problems filter. Text is applied immediately to
     /// the active (table) projection; Escape clears and closes, Enter closes
     /// while retaining the filter.
-    pub fn filterInputKey(self: *MarkersView, event: *const ui.KeyEvent) !bool {
+    fn filterInputKey(self: *MarkersView, event: *const ui.KeyEvent) !bool {
         if (!self.filter_editing) return false;
         switch (event.key) {
             .up => {
@@ -976,7 +976,7 @@ pub const MarkersView = struct {
     fn onKeyDown(ctx: ?*anyopaque, event: *ui.KeyEvent) void {
         const self: *MarkersView = @ptrCast(@alignCast(ctx.?));
         if (event.default_prevented) return;
-        if (self.handleKey(event) catch false) {
+        if ((self.filterInputKey(event) catch false) or (self.handleKey(event) catch false)) {
             event.preventDefault();
             event.stopPropagation();
         }

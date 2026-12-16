@@ -55,6 +55,9 @@ pub const CompositeBody = struct {
     layout: ?*const fn (*anyopaque, *ui.Node, CompositeLayout) anyerror!bool = null,
     focus: ?*const fn (*anyopaque) void = null,
     toolbar_width: ?*const fn (*anyopaque, ui.Rect) usize = null,
+    /// Inline input (e.g. a filter) handles Escape before part-level shortcuts.
+    input_focused: ?*const fn (*anyopaque) bool = null,
+    consume_unhandled_keys: bool = false,
 
     pub fn viewSlot(comptime T: type, slot: *?T) CompositeBody {
         const Adapter = struct {
@@ -213,20 +216,24 @@ pub const PaneCompositePart = struct {
         });
     }
 
+    pub fn activeBody(self: *const PaneCompositePart) ?CompositeBody {
+        return self.bodies.get(self.active_id orelse return null);
+    }
+
     pub fn activeToolbarWidth(self: *const PaneCompositePart, rect: ui.Rect) usize {
-        const body = self.bodies.get(self.active_id orelse return 0) orelse return 0;
+        const body = self.activeBody() orelse return 0;
         const measure = body.toolbar_width orelse return 0;
         return measure(body.context, rect);
     }
 
     pub fn layoutActiveComposite(self: *const PaneCompositePart, options: CompositeLayout) !bool {
-        const body = self.bodies.get(self.active_id orelse return false) orelse return false;
+        const body = self.activeBody() orelse return false;
         const layout = body.layout orelse return false;
         return layout(body.context, self.activeContainer() orelse return false, options);
     }
 
     pub fn focusActiveComposite(self: *const PaneCompositePart) void {
-        const body = self.bodies.get(self.active_id orelse return) orelse return;
+        const body = self.activeBody() orelse return;
         if (body.focus) |focus| focus(body.context);
     }
 

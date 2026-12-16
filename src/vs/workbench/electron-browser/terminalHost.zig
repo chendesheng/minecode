@@ -631,30 +631,6 @@ pub fn handlePanelMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
     return dispatchPartMouse(self, self.panel_part.pane.activeContainer(), event);
 }
 
-/// Route through the mounted composite, including its focused descendants.
-pub fn handlePanelKey(self: *Workbench, event: *const ui.KeyEvent) !bool {
-    if (!self.geometry().panelShown()) return false;
-    if (event.key == .escape and self.panel_part.dragActive()) {
-        self.panel_part.cancelDrag();
-        return true;
-    }
-    switch (self.focus) {
-        .bulk_edit, .output, .repl, .problems, .panel => {},
-        else => return false,
-    }
-    if (self.markers_controller.view) |*view| {
-        if (view.filter_editing and try view.filterInputKey(event)) return true;
-    }
-    if (event.key == .escape and self.layout.isZenModeActive()) return false;
-    _ = try self.ensureGlobalService();
-    if (self.panel_part.pane.dispatchKey(event)) return true;
-    if (event.key == .escape) {
-        self.layout_api.focusPart(.editor);
-        return true;
-    }
-    return self.focus == .problems;
-}
-
 pub fn handleSearchEditorKey(self: *Workbench, event: *ui.KeyEvent) bool {
     if (self.focus != .editor) return false;
     const tab = self.activeTab() orelse return false;

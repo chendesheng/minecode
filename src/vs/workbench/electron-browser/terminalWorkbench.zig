@@ -5273,7 +5273,10 @@ pub const TerminalWorkbench = struct {
     fn updatePartFocus(self: *TerminalWorkbench) !void {
         const blocked = self.isDialogOpen() or self.quick_access.isOpen() or self.accessible_view.visible();
         self.part.setEditorFocus(!blocked and self.focus == .editor);
-        self.panel_part.setFocused(!blocked and self.focus == .panel);
+        self.panel_part.setFocused(!blocked and switch (self.focus) {
+            .panel, .bulk_edit, .repl, .output, .problems => true,
+            else => false,
+        });
         if (self.markers_controller.view) |*view| view.setListFocused(!blocked and self.problemsFocused());
         if (self.bulk_edit_preview) |*pane| pane.setFocus(!blocked and self.focus == .bulk_edit);
         self.terminal_controller.syncFocusedInstance(blocked);

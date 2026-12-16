@@ -36,7 +36,18 @@ pub const Controller = struct {
     const composite = @import("../../../browser/parts/paneCompositePart.zig");
 
     pub fn compositeBody(self: *Controller) composite.CompositeBody {
-        return .{ .context = self, .mount = mountBody, .layout = layoutBody };
+        return .{
+            .context = self,
+            .mount = mountBody,
+            .layout = layoutBody,
+            .input_focused = filterFocused,
+            .consume_unhandled_keys = true,
+        };
+    }
+
+    fn filterFocused(context: *anyopaque) bool {
+        const self: *Controller = @ptrCast(@alignCast(context));
+        return if (self.view) |*view| view.filter_editing else false;
     }
 
     fn mountBody(context: *anyopaque, parent: *ui.Node) !void {
