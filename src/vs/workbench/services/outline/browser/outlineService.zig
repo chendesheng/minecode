@@ -15,6 +15,29 @@ const OutlineTarget = outline_mod.OutlineTarget;
 const IOutline = outline_mod.IOutline;
 const IOutlineCreator = outline_mod.IOutlineCreator;
 
+const services = @import("../../../../platform/instantiation/common/extensions.zig");
+
+pub fn registerSingleton(registry: *services.SingletonRegistry) !void {
+    try services.registerSingleton(registry, outline_mod.outline_service_id, .{
+        .create = createService,
+        .dispose = disposeService,
+        .supports_delayed_instantiation = true,
+    });
+}
+
+fn createService(allocator: Allocator, _: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor) !*outline_mod.IOutlineService {
+    const instance = try allocator.create(OutlineService);
+    instance.* = .init(allocator);
+    instance.api = instance.interface();
+    return &instance.api;
+}
+
+fn disposeService(allocator: Allocator, api: *outline_mod.IOutlineService) void {
+    const instance: *OutlineService = @fieldParentPtr("api", api);
+    instance.deinit();
+    allocator.destroy(instance);
+}
+
 pub const CreatorEntry = struct {
     creator: IOutlineCreator,
     active: bool = true,
@@ -23,6 +46,7 @@ pub const CreatorEntry = struct {
 pub const OutlineService = struct {
     allocator: Allocator,
     creators: std.array_list.Managed(CreatorEntry),
+    api: outline_mod.IOutlineService = undefined,
     on_did_change: Emitter(void),
 
     const Registration = struct {

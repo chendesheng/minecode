@@ -32,6 +32,7 @@ pub fn createServices(allocator: std.mem.Allocator) !ServiceCollection {
     var singletons = SingletonRegistry.init(allocator);
     defer singletons.deinit();
     try editor_all.registerSingletonServices(&singletons);
+    try @import("services/outline/browser/outlineService.zig").registerSingleton(&singletons);
     try @import("contrib/git/browser/git.contributions.zig").registerSingleton(&singletons);
     try singletons.apply(&services);
     return services;

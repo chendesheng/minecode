@@ -22,6 +22,14 @@ const Emitter = @import("../../../../base/common/event.zig").Emitter;
 
 const Disposable = @import("../../../../base/common/lifecycle.zig").IDisposable;
 
+const instantiation = @import("../../../../platform/instantiation/common/instantiation.zig");
+pub const outline_service_id = instantiation.ServiceIdentifier(IOutlineService, "IOutlineService");
+pub const OutlineServiceRef = @import("../../../../platform/instantiation/common/instantiationService.zig").DelayedService(outline_service_id);
+
+pub fn getOutlineService(accessor: instantiation.ServicesAccessor) !*IOutlineService {
+    return accessor.get(outline_service_id);
+}
+
 pub const IOutlineService = struct {
     context: *anyopaque,
     on_did_change: *Emitter(void),

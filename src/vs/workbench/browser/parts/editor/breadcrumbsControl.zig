@@ -30,7 +30,7 @@ const ConfigurationService = @import("../../../services/configuration/browser/co
 const outline_mod = @import("../../../services/outline/browser/outline.zig");
 const OutlineEditor = outline_mod.OutlineEditor;
 const IOutline = outline_mod.IOutline;
-const IOutlineService = outline_mod.IOutlineService;
+const OutlineServiceRef = outline_mod.OutlineServiceRef;
 const model_mod = @import("breadcrumbsModel.zig");
 const BreadcrumbsModel = model_mod.BreadcrumbsModel;
 const FileElement = model_mod.FileElement;
@@ -117,7 +117,7 @@ pub const BreadcrumbsControl = struct {
     host: Host,
     workspace: *WorkspaceContextService,
     configuration: ?*ConfigurationService,
-    outline_service: ?IOutlineService,
+    outline_service: ?OutlineServiceRef,
     settings: Settings,
     model: ?*BreadcrumbsModel = null,
     model_listener: ?@import("../../../../base/common/event.zig").Emitter(void).ListenerId = null,
@@ -140,7 +140,7 @@ pub const BreadcrumbsControl = struct {
         host: Host,
         workspace: *WorkspaceContextService,
         configuration: ?*ConfigurationService,
-        outline_service: ?IOutlineService,
+        outline_service: ?OutlineServiceRef,
     ) !*BreadcrumbsControl {
         const self = try allocator.create(BreadcrumbsControl);
         self.* = .{
@@ -284,7 +284,7 @@ pub const BreadcrumbsControl = struct {
                 resource,
                 self.workspace,
                 self.settings,
-                self.outline_service,
+                if (self.outline_service) |service| (try service.get()).* else null,
                 self.host.outline_editor(self.host.context),
             );
             self.model = model;
@@ -733,7 +733,7 @@ pub const BreadcrumbsControlCollection = struct {
     workspace: *WorkspaceContextService,
     configuration: ?*ConfigurationService = null,
     configuration_listener: ?usize = null,
-    outline_service: IOutlineService,
+    outline_service: OutlineServiceRef,
     theme: ?*const theme_colors_mod.ThemeColors = null,
     settings: Settings,
     service: breadcrumbs.BreadcrumbsService,
@@ -805,7 +805,7 @@ pub const BreadcrumbsControlCollection = struct {
         open_resource: ?*const fn (*anyopaque, []const u8) anyerror!void = null,
     };
 
-    pub fn init(self: *BreadcrumbsControlCollection, allocator: Allocator, io: std.Io, part: *EditorPart, workspace: *WorkspaceContextService, outline_service: IOutlineService, host: CollectionHost) !void {
+    pub fn init(self: *BreadcrumbsControlCollection, allocator: Allocator, io: std.Io, part: *EditorPart, workspace: *WorkspaceContextService, outline_service: OutlineServiceRef, host: CollectionHost) !void {
         self.* = .{ .allocator = allocator, .part = part, .workspace = workspace, .outline_service = outline_service, .settings = Settings.load(null), .service = breadcrumbs.BreadcrumbsService.init(allocator), .host = host, .io = io, .picker_arena = std.heap.ArenaAllocator.init(allocator) };
         errdefer self.deinit();
         self.add_listener = try part.on_did_add_group.listen(self, onAddGroup);

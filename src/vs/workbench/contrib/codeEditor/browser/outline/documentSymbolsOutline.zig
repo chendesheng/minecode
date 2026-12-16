@@ -487,7 +487,6 @@ pub const DocumentSymbolsOutline = struct {
 /// service publishes the first result through on_did_change.
 pub const DocumentSymbolsOutlineCreator = struct {
     pub const Dependencies = struct {
-        service: outline.IOutlineService,
         window: *@import("../../../../../base/common/windowDispatch.zig").Queue,
     };
     pub fn createContribution(accessor: @import("../../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor, args: *Dependencies) !Disposable {
@@ -496,7 +495,7 @@ pub const DocumentSymbolsOutlineCreator = struct {
         const self = try models.allocator.create(DocumentSymbolsOutlineCreator);
         errdefer models.allocator.destroy(self);
         self.* = .{ .models = models, .configuration = try accessor.get(config.configuration_service_id) };
-        try self.register(args.service);
+        try self.register((try outline.getOutlineService(accessor)).*);
         return .from(DocumentSymbolsOutlineCreator, self, dispose);
     }
 

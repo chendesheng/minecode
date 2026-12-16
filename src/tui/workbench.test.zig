@@ -512,7 +512,8 @@ test "Workbench: native markdown outline, sticky sections and folding" {
         .resource = path,
         .language_id = tab.editor.languageId(),
     };
-    const outline = (try workbench.outline_service.createOutline(pane, .OutlinePane)).?;
+    const outlines = try workbench.instantiation.invokeFunction(outline_mod.getOutlineService, .{});
+    const outline = (try outlines.createOutline(pane, .OutlinePane)).?;
     defer outline.dispose();
 
     const deadline = time_compat.milliTimestamp(io) + 10000;
@@ -8731,7 +8732,8 @@ test "Workbench: breadcrumb symbols come from a registered outline provider" {
     const workbench_window = try TestWindow.init(allocator, io, &.{}, 60, 10);
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
-    const registration = try workbench.outline_service.registerOutlineCreator(.{
+    const outlines = try workbench.instantiation.invokeFunction(outline_mod.getOutlineService, .{});
+    const registration = try outlines.registerOutlineCreator(.{
         .context = @ptrCast(&context),
         .matches = Fake.matches,
         .create_outline = Fake.create,
@@ -9375,9 +9377,10 @@ test "Workbench: LSP navigation, references and symbol picker" {
         .resource = path,
         .language_id = tab.editor.languageId(),
     };
-    const outline = (try workbench.outline_service.createOutline(pane, .OutlinePane)).?;
+    const outlines = try workbench.instantiation.invokeFunction(outline_mod.getOutlineService, .{});
+    const outline = (try outlines.createOutline(pane, .OutlinePane)).?;
     defer outline.dispose();
-    const breadcrumbs = (try workbench.outline_service.createOutline(pane, .Breadcrumbs)).?;
+    const breadcrumbs = (try outlines.createOutline(pane, .Breadcrumbs)).?;
     defer breadcrumbs.dispose();
     try std.testing.expect(!outline.is_empty);
     try std.testing.expect(breadcrumbs.config.collapse_by_default);
@@ -13959,7 +13962,8 @@ test "Workbench: outline side panel shows provider symbols" {
     const workbench_window = try TestWindow.init(allocator, io, &.{}, 60, 12);
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
-    const registration = try workbench.outline_service.registerOutlineCreator(.{
+    const outlines = try workbench.instantiation.invokeFunction(outline_mod.getOutlineService, .{});
+    const registration = try outlines.registerOutlineCreator(.{
         .context = @ptrCast(&context),
         .matches = Fake.matches,
         .create_outline = Fake.create,
@@ -15490,6 +15494,9 @@ test "disposing a constructed workbench before startup leaves the window empty" 
     const registered = wb.services.get(storage.storage_service_id).?;
     try std.testing.expectEqual(@as(*anyopaque, &wb.storage_service.api), registered.value.instance);
     try std.testing.expect(wb.storage_service.initialized);
+    const outlines = wb.services.get(outline_mod.outline_service_id).?;
+    try std.testing.expect(outlines.value == .descriptor);
+    try std.testing.expect(outlines.value.descriptor.supports_delayed_instantiation);
     wb.deinit();
     try std.testing.expect(surface.document().root.?.firstChild() == null);
 }
@@ -15509,6 +15516,10 @@ test "workbench mounts and disposes only its subtree in the terminal window" {
         var desktop = try DesktopMain.init(std.testing.allocator, std.testing.io, &surface);
         defer desktop.deinit();
         _ = try desktop.services.set(models.outline_model_service_id, &supplied_models);
+        var outlines = @import("../vs/workbench/services/outline/browser/outlineService.zig").OutlineService.init(std.testing.allocator);
+        defer outlines.deinit();
+        var api = outlines.interface();
+        _ = try desktop.services.set(outline_mod.outline_service_id, &api);
         const wb = try desktop.createWorkbench(createEditorHandle, null, .{});
         defer wb.deinit();
         try std.testing.expect(wb.layout.main_container == null);
@@ -15520,6 +15531,8 @@ test "workbench mounts and disposes only its subtree in the terminal window" {
         try std.testing.expect(instantiation.strict);
         try std.testing.expectError(error.WorkbenchAlreadyStarted, DesktopMain.startup(wb));
         try std.testing.expectEqual(&supplied_models, try wb.instantiation.invokeFunction(models.getOutlineModelService, .{}));
+        try std.testing.expectEqual(&api, try wb.instantiation.invokeFunction(outline_mod.getOutlineService, .{}));
+        try std.testing.expectEqual(&api, try wb.outline_pane.outlines.get());
         const main = wb.layout.main_container.?;
         try std.testing.expectEqual(parent, main.parent.?);
         try std.testing.expectEqual(main, sibling.nextSibling().?);
@@ -23722,7 +23735,8 @@ test "Workbench: markdown document links navigate with the open link command" {
         .resource = path,
         .language_id = tab.editor.languageId(),
     };
-    const outline = (try workbench.outline_service.createOutline(pane, .OutlinePane)).?;
+    const outlines = try workbench.instantiation.invokeFunction(outline_mod.getOutlineService, .{});
+    const outline = (try outlines.createOutline(pane, .OutlinePane)).?;
     defer outline.dispose();
 
     const deadline = time_compat.milliTimestamp(io) + 10000;

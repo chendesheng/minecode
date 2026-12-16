@@ -123,8 +123,7 @@ const codicons = @import("../../base/common/codicons.zig");
 const SettingsWatcher = configuration_mod.SettingsWatcher;
 const IDisposable = @import("../../base/common/lifecycle.zig").IDisposable;
 const breadcrumbs_control_mod = @import("../browser/parts/editor/breadcrumbsControl.zig");
-const outline_service_mod = @import("../services/outline/browser/outlineService.zig");
-const OutlineService = outline_service_mod.OutlineService;
+const outline = @import("../services/outline/browser/outline.zig");
 const outline_model = @import("../../editor/contrib/documentSymbols/browser/outlineModel.zig");
 const lifecycle_mod = @import("../services/lifecycle/common/lifecycle.zig");
 const ServiceCollection = @import("../../platform/instantiation/common/serviceCollection.zig").ServiceCollection;
@@ -424,7 +423,6 @@ pub const TerminalWorkbench = struct {
     quick_access: *QuickAccessService,
     quick_input_api: @import("../../platform/quickinput/common/quickInput.zig").IQuickInputService,
     simple_browser: SimpleBrowserManager,
-    outline_service: OutlineService,
     services: ServiceCollection,
     instantiation: *InstantiationService,
     layout_api: layout_service_mod.IWorkbenchLayoutService,
@@ -650,8 +648,6 @@ pub const TerminalWorkbench = struct {
         errdefer self.core.dispose();
         errdefer self.deinitShellModels();
         errdefer self.list_search_controller.deinit();
-        self.outline_service = OutlineService.init(allocator);
-        errdefer self.outline_service.deinit();
         self.context_menu_service = .init(allocator, self, reportMenuError);
         errdefer self.context_menu_service.deinit();
         self.context_menu_api = self.context_menu_service.interface();
@@ -762,9 +758,12 @@ pub const TerminalWorkbench = struct {
             self.word_highlight_session.deinit();
             self.code_editors.deinit();
         }
+        // Empty groups can mount before Workbench.startup. Borrow the
+        // root reference now, resolving only on first model or visible pane.
+        const outlines = outline.OutlineServiceRef{ .owner = self.instantiation };
         self.outline_pane = .{
             .allocator = self.allocator,
-            .outlines = self.outline_service.interface(),
+            .outlines = outlines,
             .editors = &self.editor_api,
             .lists = &self.lists,
             .palette = &self.theme_controller.theme_palette,
@@ -920,7 +919,7 @@ pub const TerminalWorkbench = struct {
         self.context_view_service = .{ .host = self, .active_container = quickActiveContainer };
         self.context_view_api = self.context_view_service.interface();
         errdefer self.context_view_service.deinit();
-        try self.breadcrumbs.init(allocator, self.io, self.part, self.workspace, self.outline_service.interface(), .{
+        try self.breadcrumbs.init(allocator, self.io, self.part, self.workspace, outlines, .{
             .context = self,
             .file_icon_theme = currentFileIconTheme,
             .open_file = struct {
@@ -1398,7 +1397,7 @@ pub const TerminalWorkbench = struct {
         };
         try @import("../workbench.common.main.zig").registerWorkbenchContributions(&self.contributions, .{
             .quick_diff = &self.quick_diff,
-            .outline = .{ .service = self.outline_service.interface(), .window = &self.window_events },
+            .outline = .{ .window = &self.window_events },
             .watcher = .{ .allocator = allocator, .report = .{ .context = self, .callback = reportWatcherMessage } },
             .language_status = .{ .allocator = allocator, .statusbar = &self.statusbar, .editors = &self.editors, .theme = &self.theme_controller.theme_palette },
             .markers_activity = .{ .instance = &self.markers_controller.activity, .activities = &self.activity_service },
@@ -2415,7 +2414,6 @@ pub const TerminalWorkbench = struct {
         if (self.tunnel_view) |*view| view.deinit();
         self.builtin_host.deinit();
         self.outline_pane.deinit();
-        self.outline_service.deinit();
         if (self.editor_status) |status| {
             status.deinit();
             self.editor_status = null;
@@ -3390,6 +3388,7 @@ pub const TerminalWorkbench = struct {
         try self.snippets.setSnippetSuggestSupport(features.interface());
         errdefer self.snippets.clearSnippetSuggestSupport();
         try providers.registerWordSuggestions();
+        const outlines = try self.instantiation.invokeFunction(outline.getOutlineService, .{});
         const outline_models = try self.instantiation.invokeFunction(outline_model.getOutlineModelService, .{});
         outline_models.attachWindow(&self.window_events);
         try self.json_runtime.registerProviders(features, marker_service, &self.text_model_resolver);
@@ -3418,7 +3417,7 @@ pub const TerminalWorkbench = struct {
         });
         self.editor_features = providers;
         self.language_features = features;
-        self.outline_service.notifyOutlineChanged();
+        outlines.notifyOutlineChanged();
         self.paste_drop_controller.host = paste_drop;
     }
 

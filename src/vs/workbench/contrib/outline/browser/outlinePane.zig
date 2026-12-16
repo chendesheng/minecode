@@ -1486,7 +1486,7 @@ pub const OutlineView = struct {
     allocator: Allocator,
     view: ?*OutlinePane = null,
     host: Host,
-    outlines: outline_mod.IOutlineService,
+    outlines: outline_mod.OutlineServiceRef,
     editors: *const editor_service.IEditorService,
     lists: *list_service.ListService,
     palette: *const ?*theme_colors_mod.ThemeColors,
@@ -1495,7 +1495,7 @@ pub const OutlineView = struct {
 
     fn ensureView(self: *@This()) !*OutlinePane {
         if (self.view) |view| return view;
-        const view = try OutlinePane.init(self.allocator, self.host, self.outlines);
+        const view = try OutlinePane.init(self.allocator, self.host, (try self.outlines.get()).*);
         errdefer view.deinit();
         try view.registerList(self.lists);
         view.setThemeColors(self.palette.*);

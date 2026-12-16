@@ -76,9 +76,10 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
             const registration = try tab.editor.language_features.?.document_symbol_provider.register(.{ .language = "*" }, .{ .context = &provider, .provide_document_symbols = Provider.symbols });
             defer registration.dispose();
             const pane = outline.OutlineEditor{ .context = tab, .control = tab.editor, .resource = path, .language_id = tab.editor.languageId() };
-            const tree = (try wb.outline_service.createOutline(pane, .OutlinePane)).?;
+            const outlines = try wb.instantiation.invokeFunction(outline.getOutlineService, .{});
+            const tree = (try outlines.createOutline(pane, .OutlinePane)).?;
             defer tree.dispose();
-            const crumbs = (try wb.outline_service.createOutline(pane, .Breadcrumbs)).?;
+            const crumbs = (try outlines.createOutline(pane, .Breadcrumbs)).?;
             defer crumbs.dispose();
             const roots = tree.config.tree_data_source.?;
             const other = crumbs.config.tree_data_source.?;
