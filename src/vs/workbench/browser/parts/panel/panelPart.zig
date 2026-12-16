@@ -837,6 +837,37 @@ fn badgeFor(badges: []const Badge, id: []const u8) []const u8 {
     return "";
 }
 
+/// Paints the panel outline and sash highlight decorations in panel coordinates.
+pub fn renderDecorations(
+    part: *PanelPart,
+    shown: bool,
+    rect: ui.Rect,
+    position: @import("../../../services/layout/browser/layoutService.zig").Position,
+    cell_borders: bool,
+    glyph_frame: bool,
+    highlighted: bool,
+    hover: ui.Color,
+    palette: ?*const theme_colors_mod.ThemeColors,
+) !void {
+    const panel = &part.base;
+    try panel.beginDecorations();
+    defer panel.endDecorations();
+    if (!shown) return;
+    const panel_bg = if (palette) |p| p.colorOr("panel.background", .{ .r = 30, .g = 30, .b = 33 }) else ui.Color{ .r = 30, .g = 30, .b = 33 };
+    const panel_border = if (palette) |p| p.colorOr("panel.border", .{ .r = 70, .g = 70, .b = 70 }) else ui.Color{ .r = 70, .g = 70, .b = 70 };
+    const framed = if (cell_borders) rect.floatW() >= 2 and rect.floatH() >= 2 else glyph_frame;
+    if (framed) try panel.decorate(rect, .{ .outline = .{
+        .color = panel_border,
+        .background = panel_bg,
+    } });
+    if (highlighted) try panel.decorate(rect, .{ .rule = .{ .edge = switch (position) {
+        .bottom => .top,
+        .left => .right,
+        .top => .bottom,
+        .right => .left,
+    }, .color = hover, .background = panel_bg, .highlighted = true, .preserve_text = true } });
+}
+
 /// Paints the mounted panel tabs in pane-composite order.
 pub fn renderTitle(
     part: *PanelPart,

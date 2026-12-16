@@ -844,6 +844,46 @@ pub fn EditorPart(comptime GroupView: type) type {
             }
         }
 
+        /// Updates the editor part container visibility/background and renders
+        /// its outline, split dividers, and optional collapsed-sidebar sash.
+        pub fn renderDecorations(
+            self: *Self,
+            visible: bool,
+            centered: bool,
+            palette: ?*const @import("../../themeColors.zig").ThemeColors,
+            hover: ui.Color,
+            collapsed_sash: ?ui.Rect,
+        ) !void {
+            const editor_bg = if (palette) |p| p.colorOr("editor.background", .{ .r = 30, .g = 30, .b = 33 }) else ui.Color{ .r = 30, .g = 30, .b = 33 };
+            const editor_border = if (palette) |p| p.colorOr("editorGroup.border", .{ .r = 70, .g = 70, .b = 70 }) else ui.Color{ .r = 70, .g = 70, .b = 70 };
+            const element = self.base.parent.?;
+            var style = element.style();
+            style.display = if (visible) null else .none;
+            style.background = if (centered)
+                (if (palette) |p| p.colorOr("editorPane.background", editor_bg) else editor_bg)
+            else
+                null;
+            if (!std.meta.eql(style, element.style())) try element.setStyle(style);
+            try self.renderOutline(self.sashes.hovered, .{
+                .border = editor_border,
+                .background = editor_bg,
+                .hover = hover,
+                .collapsed_sash = collapsed_sash,
+            });
+        }
+
+        pub fn viewForNode(self: *Self, target: *ui.Node) ?*GroupView {
+            const group_class = @import("../../workbenchCss.zig").editor_group.Class.editor_group_container;
+            var current: ?*ui.Node = target;
+            while (current) |node| : (current = node.parent) {
+                if (!node.hasClass(group_class)) continue;
+                for (self.group_views.items) |pane| {
+                    if (pane.dom) |dom_nodes| if (dom_nodes.group == node) return pane;
+                }
+            }
+            return null;
+        }
+
         const OutlineColors = struct { border: ui.Color, background: ui.Color, hover: ui.Color, collapsed_sash: ?ui.Rect = null };
 
         /// editorBorder.css frames the editor area once. The split tree

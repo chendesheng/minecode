@@ -188,7 +188,6 @@ pub const TerminalHostLoop = struct {
     }
 };
 
-const ViewPaneContainer = @import("../browser/parts/views/viewPaneContainer.zig").ViewPaneContainer;
 const sash_css = @import("../../base/browser/ui/sash/sash_css.zig");
 /// Update the mounted parts. The window paints one document in DOM stacking order.
 pub fn renderFrame(workbench: *Workbench, writer: *std.Io.Writer) !void {
@@ -301,7 +300,7 @@ fn renderSidebarContents(self: *Workbench) !void {
         &self.sidebar_part,
         rect,
         self.theme_controller.theme_palette,
-        sidebarBadges(self, &badge_texts, &badges),
+        sidebar_part_mod.collectBadges(self.activity_bar_part.activities.items, &self.activity_service, &badge_texts, &badges),
     );
     if (self.sidebar_part.base.parent) |sidebar_node| if (self.sidebar_part.base.bounds) |sidebar_bounds| {
         try self.list_search_controller.renderTitleOverlay(
@@ -519,40 +518,13 @@ fn renderSidebarPlaceholder(self: *Workbench, rect: ui.Rect) !void {
     const foreground = self.themeColor("sideBar.foreground", .{ 190, 190, 190 });
     const background = self.themeColor("sideBar.background", .{ 30, 30, 33 });
     const active_id = self.activity_bar_part.active_id orelse "";
-    const title = if (std.mem.eql(u8, active_id, "scm"))
-        "Source Control is unavailable (no Git repository)"
-    else if (std.mem.eql(u8, active_id, "explorer") or std.mem.eql(u8, active_id, "search"))
-        // Both views are created with the workspace file tree.
-        "No folder is open"
-    else
-        "Nothing to show here";
-    try self.sidebar_part.base.renderPlaceholder(rect, title, foreground, background);
+    try self.sidebar_part.base.renderPlaceholder(rect, sidebar_part_mod.placeholderTitle(active_id), foreground, background);
 }
 
 fn renderPanelPlaceholder(self: *Workbench, rect: ui.Rect) !void {
     const foreground = self.themeColor("sideBar.foreground", .{ 190, 190, 190 });
     const background = self.themeColor("sideBar.background", .{ 30, 30, 33 });
     try self.panel_part.base.renderPlaceholder(rect, "Nothing to show here", foreground, background);
-}
-
-/// Badges for the side bar composite bar (activity bar top/bottom), built
-/// from the same activity service the rail uses.
-fn sidebarBadges(
-    self: *Workbench,
-    texts: *[8][24]u8,
-    badges: *[8]pane_composite_mod.Badge,
-) []const pane_composite_mod.Badge {
-    var count: usize = 0;
-    for (self.activity_bar_part.activities.items) |activity| {
-        if (count >= badges.len) break;
-        const description = self.activity_service.getContainerBadgeDescription(activity.id) orelse continue;
-        if (description.len == 0) continue;
-        const len = @min(description.len, texts[count].len);
-        @memcpy(texts[count][0..len], description[0..len]);
-        badges[count] = .{ .id = activity.id, .text = texts[count][0..len] };
-        count += 1;
-    }
-    return badges[0..count];
 }
 
 /// Builds the Problems badge for the panel title. The caller owns the
@@ -578,62 +550,41 @@ fn renderPartDecorations(w: *Workbench) !void {
     const rects = geometry.workbenchGridLayout();
     const native = w.part.cell_borders;
     const hover = sashHoverStyle(w).background.?;
-    const editor = &w.part.base;
-    const editor_bg = w.themeColor("editor.background", .{ 30, 30, 33 });
-    const editor_border = w.themeColor("editorGroup.border", .{ 70, 70, 70 });
-    const element = editor.parent.?;
-    var style = element.style();
-    style.display = if (w.layout.isVisible(.editor)) null else .none;
-    style.background = if (w.layout.isMainEditorCenteredEffective()) w.themeColor("editorPane.background", .{ editor_bg.r, editor_bg.g, editor_bg.b }) else null;
-    if (!std.meta.eql(style, element.style())) try element.setStyle(style);
-    const hovered = w.part.sashes.hovered;
-    // A collapsed sidebar leaves its resize target on the editor edge.
-    const highlighted = workbenchSashHighlighted(w, .sidebar);
-    try w.part.renderOutline(hovered, .{
-        .border = editor_border,
-        .background = editor_bg,
-        .hover = hover,
-        .collapsed_sash = if (highlighted and !geometry.sidebarShown())
+    const palette = w.theme_controller.theme_palette;
+    const sidebar_highlighted = workbenchSashHighlighted(w, .sidebar);
+    try w.part.renderDecorations(
+        w.layout.isVisible(.editor),
+        w.layout.isMainEditorCenteredEffective(),
+        palette,
+        hover,
+        if (sidebar_highlighted and !geometry.sidebarShown())
             ui.Rect.fromFloats(@floatFromInt(rects.sidebarSashCell()), rects.sidebar.floatY(), 1, rects.sidebar.floatH())
         else
             null,
-    });
-    const side = &w.sidebar_part.base;
-    try side.beginDecorations();
-    defer side.endDecorations();
-    const sidebar = rects.sidebar;
-    const color = w.themeColor("sideBar.border", .{ 70, 70, 70 });
-    const bg = w.themeColor("sideBar.background", .{ 30, 30, 33 });
-    if (geometry.sidebarShown()) {
-        const framed = native or geometry.glyphSidebarFrame();
-        if (framed) try side.decorate(sidebar, .{ .outline = .{ .color = color, .background = bg } });
-        if (!framed or highlighted) try side.decorate(sidebar, .{ .rule = .{
-            .edge = if (rects.sidebar_position == .left) .right else .left,
-            .color = if (highlighted) hover else color,
-            .background = bg,
-            .highlighted = highlighted,
-            .preserve_text = framed,
-        } });
-        if (w.activeSidebarViewContainer()) |container| if (container.drop_activity) |rect| try side.decorate(rect, ViewPaneContainer.dropDecoration(w.theme_controller.theme_palette));
-    }
-    const panel = &w.panel_part.base;
-    try panel.beginDecorations();
-    defer panel.endDecorations();
-    if (geometry.panelShown()) {
-        const rect = rects.panel;
-        const panel_bg = w.themeColor("panel.background", .{ 30, 30, 33 });
-        const framed = if (native) rect.floatW() >= 2 and rect.floatH() >= 2 else geometry.glyphPanelFrame(rect);
-        if (framed) try panel.decorate(rect, .{ .outline = .{
-            .color = w.themeColor("panel.border", .{ 70, 70, 70 }),
-            .background = panel_bg,
-        } });
-        if (workbenchSashHighlighted(w, .panel)) try panel.decorate(rect, .{ .rule = .{ .edge = switch (w.layout_api.getPanelPosition()) {
-            .bottom => .top,
-            .left => .right,
-            .top => .bottom,
-            .right => .left,
-        }, .color = hover, .background = panel_bg, .highlighted = true, .preserve_text = true } });
-    }
+    );
+    try sidebar_part_mod.renderDecorations(
+        &w.sidebar_part,
+        geometry.sidebarShown(),
+        rects.sidebar,
+        rects.sidebar_position,
+        native,
+        geometry.glyphSidebarFrame(),
+        sidebar_highlighted,
+        hover,
+        palette,
+        if (w.activeSidebarViewContainer()) |container| container.drop_activity else null,
+    );
+    try panel_part_mod.renderDecorations(
+        &w.panel_part,
+        geometry.panelShown(),
+        rects.panel,
+        w.layout_api.getPanelPosition(),
+        native,
+        geometry.glyphPanelFrame(rects.panel),
+        workbenchSashHighlighted(w, .panel),
+        hover,
+        palette,
+    );
 }
 
 // Native input and terminal-capability adapters.
@@ -1154,7 +1105,7 @@ pub fn editorMouseEvent(self: *Workbench, event: ui.MouseEvent) ?struct { tab: *
     if (event.x >= self.cols or event.y >= self.rows or !WorkbenchGrid.Rects.inColumn(rect, event.x) or event.y < rect.y.snap() or event.y >= rect.bottom().snap()) return null;
     const surface = synchronizeEditorDom(self) catch return null;
     const target = (surface.elementFromPoint(event.x, event.y) catch null) orelse return null;
-    const pane = editorGroupAtNode(self, target) orelse return null;
+    const pane = self.part.viewForNode(target) orelse return null;
     if (event.kind != .wheel and pane.group != self.service.activeGroup()) return null;
     const y = pane.rect.y.snap();
     const chrome = pane.chromeHeight();
@@ -1165,17 +1116,6 @@ pub fn editorMouseEvent(self: *Workbench, event: ui.MouseEvent) ?struct { tab: *
     adjusted.x -|= pane.rect.x.snap();
     adjusted.y -|= y + chrome;
     return .{ .tab = tab, .event = adjusted };
-}
-
-fn editorGroupAtNode(self: *Workbench, target: *ui.Node) ?*GroupPane {
-    var current: ?*ui.Node = target;
-    while (current) |node| : (current = node.parent) {
-        if (!node.hasClass(@import("../browser/workbenchCss.zig").editor_group.Class.editor_group_container)) continue;
-        for (self.part.group_views.items) |pane| {
-            if (pane.dom.?.group == node) return pane;
-        }
-    }
-    return null;
 }
 
 pub fn handleWatermarkKey(self: *Workbench, event: *const ui.KeyEvent) bool {

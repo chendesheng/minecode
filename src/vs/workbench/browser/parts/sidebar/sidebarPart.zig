@@ -880,6 +880,65 @@ pub fn render(
     if (chrome.footer) |footer| try renderCompositeBar(part, footer, palette, badges);
 }
 
+/// Badges for the side bar composite bar (activity bar top/bottom), built
+/// from the same activity service the rail uses.
+pub fn collectBadges(
+    activities: []const activity_bar_mod.Activity,
+    activity_service: *const @import("../../../services/activity/browser/activityService.zig").ActivityService,
+    texts: *[8][24]u8,
+    badges: *[8]pane.Badge,
+) []const pane.Badge {
+    var count: usize = 0;
+    for (activities) |activity| {
+        if (count >= badges.len) break;
+        const description = activity_service.getContainerBadgeDescription(activity.id) orelse continue;
+        if (description.len == 0) continue;
+        const len = @min(description.len, texts[count].len);
+        @memcpy(texts[count][0..len], description[0..len]);
+        badges[count] = .{ .id = activity.id, .text = texts[count][0..len] };
+        count += 1;
+    }
+    return badges[0..count];
+}
+
+pub fn placeholderTitle(active_id: []const u8) []const u8 {
+    if (std.mem.eql(u8, active_id, "scm")) return "Source Control is unavailable (no Git repository)";
+    if (std.mem.eql(u8, active_id, "explorer") or std.mem.eql(u8, active_id, "search")) return "No folder is open";
+    return "Nothing to show here";
+}
+
+pub fn renderDecorations(
+    part: *SidebarPart,
+    shown: bool,
+    rect: ui.Rect,
+    position: layout_service.Position,
+    cell_borders: bool,
+    glyph_frame: bool,
+    highlighted: bool,
+    hover: ui.Color,
+    palette: ?*const theme_colors_mod.ThemeColors,
+    drop_activity: ?ui.Rect,
+) !void {
+    const side = &part.base;
+    try side.beginDecorations();
+    defer side.endDecorations();
+    if (!shown) return;
+    const color = if (palette) |p| p.colorOr("sideBar.border", .{ .r = 70, .g = 70, .b = 70 }) else ui.Color{ .r = 70, .g = 70, .b = 70 };
+    const bg = if (palette) |p| p.colorOr("sideBar.background", .{ .r = 30, .g = 30, .b = 33 }) else ui.Color{ .r = 30, .g = 30, .b = 33 };
+    const framed = cell_borders or glyph_frame;
+    if (framed) try side.decorate(rect, .{ .outline = .{ .color = color, .background = bg } });
+    if (!framed or highlighted) try side.decorate(rect, .{ .rule = .{
+        .edge = if (position == .left) .right else .left,
+        .color = if (highlighted) hover else color,
+        .background = bg,
+        .highlighted = highlighted,
+        .preserve_text = framed,
+    } });
+    if (drop_activity) |drop_rect| {
+        try side.decorate(drop_rect, @import("../views/viewPaneContainer.zig").ViewPaneContainer.dropDecoration(palette));
+    }
+}
+
 fn badgeText(badges: []const pane.Badge, id: []const u8) ?[]const u8 {
     for (badges) |badge| {
         if (!std.mem.eql(u8, badge.id, id)) continue;
