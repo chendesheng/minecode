@@ -1973,6 +1973,49 @@ paced arrow responses per build the median was 16.17 → 15.74 ms, p95
 process CPU seconds and zero bytes emitted during the four-second idle
 interval. The higher tail latencies remain visible in this sample.
 
+### Mounted panel views on 2026-12-17
+
+For `cefa91d33` on macOS arm64, Zig 0.17.1 Debug and VS Code
+`e31c2e52f563620846caab877103f630ea361b9c`, the installed host
+dependencies were reused.
+
+| Command or scenario | Result |
+| --- | --- |
+| `zig build check check-tests check-workbench ui-test test-e2e-runner test test-extension-host -Dtest-workers=4 -j2 --summary all` | 218/218 steps, 8,356 passes and 119 skips in uncached steps. The extension host passed 43 and skipped two. All 178 scripts validated. |
+| `zig build --summary all -j2` | 392/392 steps |
+| `zig build test-e2e-local -Dtest-workers=4 --prefix "$prefix" -- --suite offline --artifacts-dir "$artifacts"` | 86/86 passed on a fresh install, including Git pager, SCM, Search, Search Editor, panel trees and merge cases. |
+| Additional installed PTYs | Empty input and exact redirected bytes, display before EOF, later chunks, split UTF-8, cancellation during a pending read, normal EOF and both saved merge choices with untouched source files passed. |
+
+The same 1,507-line startup fixture and seed `0x42` were used for
+six alternating Debug runs per revision. These are medians for the
+whole migration through the panel changes. The later Search changes
+are outside this comparison.
+
+| Measurement | `77bfe5bd2` | `cefa91d33` |
+| --- | ---: | ---: |
+| Workbench and open (ms) | 67.84 | 49.17 |
+| First frame (ms) | 30.19 | 29.09 |
+| Time through first frame (ms) | 113.31 | 93.79 |
+| First-frame allocations | 2,275 | 1,460 |
+| First-frame requested bytes | 3,112,319 | 2,898,124 |
+| Live bytes through first frame | 15,221,337 | 15,485,227 |
+| Live bytes after disposal | 0 | 0 |
+
+Time through first frame ranged from 111.07 to 205.95 ms on the
+baseline and 92.51 to 97.21 ms on the candidate. Live memory was
+263,890 bytes higher at first frame. The increase from the previous
+`cfe89f337` sample was 9,440 bytes. The root context service now owns
+generated key names and handles, and pane bindings last until disposal.
+These measurements do not isolate the cost of individual owners.
+
+The installed builds had identical `share` and `lib` trees. Eight
+interleaved 120×28 launches per build used separate profiles. Median
+launch to visible text was 433.07 → 410.31 ms. For 512 paced arrow
+responses per build, the median was 15.93 → 15.64 ms, p95 was
+19.45 → 18.67 ms and maximum was 33.01 → 22.96 ms. The four-second
+idle samples produced no output. Process CPU time had a median of
+zero and a maximum of 0.01 seconds for both builds.
+
 **Done** means all seven baseline production files are retired, the pager and
 Git patch parser remain separately testable, and the executable uses
 the same startup and event paths as integration tests. The final review must
