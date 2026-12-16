@@ -22732,6 +22732,18 @@ test "Workbench: definitions peek lists targets with source previews" {
     try std.testing.expect(std.mem.indexOf(u8, text, "first line") != null);
 }
 
+test "Workbench: attaching the terminal service replaces the empty panel message before paint" {
+    const window = try TestWindow.init(std.testing.allocator, std.testing.io, &.{}, 80, 24);
+    defer window.deinit();
+    const wb = window.workbench;
+    try std.testing.expect(try wb.openPanelContainer(PROBLEMS_CONTAINER_ID));
+    try std.testing.expect(try wb.panel_part.openPaneCompositeWithFocus(TERMINAL_CONTAINER_ID, false));
+    const message = wb.panel_part.base.placeholder.node orelse return error.MissingEmptyMessage;
+    try std.testing.expect(message.style().display == null);
+    _ = try wb.ensureTerminalService();
+    try std.testing.expect(message.style().display == .none);
+}
+
 test "Workbench: list-search and empty-view host overlays render through DOM" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

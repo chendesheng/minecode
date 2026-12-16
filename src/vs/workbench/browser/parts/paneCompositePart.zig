@@ -203,7 +203,7 @@ pub const PaneCompositePart = struct {
         errdefer _ = self.bodies.remove(id);
         if (self.active_id) |active| if (std.mem.eql(u8, id, active)) {
             if (self.activeContainer()) |parent| if (body.mount) |mount| try mount(body.context, parent);
-            self.updateEmptyMessage();
+            self.onBodyChanged(id);
         };
     }
 
@@ -297,7 +297,18 @@ pub const PaneCompositePart = struct {
     pub fn unregisterBody(self: *PaneCompositePart, id: []const u8) void {
         const entry = self.bodies.fetchRemove(id) orelse return;
         if (entry.value.unmount) |unmount| unmount(entry.value.context);
-        if (self.active_id) |active| if (std.mem.eql(u8, active, id)) self.updateEmptyMessage();
+        self.onBodyChanged(id);
+    }
+
+    /// The active descriptor can outlive its body, or open before a lazy
+    /// service attaches. Both transitions affect the empty message.
+    pub fn onBodyChanged(self: *PaneCompositePart, id: []const u8) void {
+        const active = self.active_id orelse return;
+        if (!std.mem.eql(u8, active, id)) return;
+        self.updateEmptyMessage();
+        if (self.empty_message) |placement| {
+            if (placement.part.ui_window) |window| window.requestPresentation();
+        }
     }
 
     fn showComposite(self: *PaneCompositePart, id: []const u8) !void {

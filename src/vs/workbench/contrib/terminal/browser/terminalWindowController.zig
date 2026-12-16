@@ -322,6 +322,7 @@ pub const Controller = struct {
         for (0..service.instanceCount()) |index| service.instanceAt(index).?.keyboard = service.options.keyboard;
         self.service = service;
         self.tabbed_view.service = service;
+        self.host.panel_part.pane.onBodyChanged(TERMINAL_CONTAINER_ID);
     }
 
     fn keybindings(context: *anyopaque) !*@import("../../../services/keybinding/browser/keybindingService.zig").KeybindingService {
