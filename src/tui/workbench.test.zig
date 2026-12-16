@@ -6963,7 +6963,7 @@ test "Workbench: search editor shows query controls and reruns with independent 
         .y = pane.rect.y.snap() + pane.chromeHeight() + query.headerRows() + 2,
     };
     for ([_]bool{ false, true }) |visible| {
-        try std.testing.expect(!terminal_workbench.handleSearchEditorMouse(workbench, &fold_click));
+        try std.testing.expect(!terminal_workbench.handleTabMouse(workbench, &fold_click));
         var target = terminal_workbench.editorMouseEvent(workbench, fold_click).?;
         try std.testing.expect(try target.tab.view.dispatchMouse(&target.event));
         try std.testing.expectEqual(visible, tab.editor.isModelLineVisible(4));
@@ -6974,7 +6974,10 @@ test "Workbench: search editor shows query controls and reruns with independent 
 
     try query.form.setValue(.search, "beta");
     var enter = ui.KeyEvent{ .key = .enter };
-    try std.testing.expect(terminal_workbench.handleSearchEditorKey(workbench, &enter));
+    workbench.setFocus(.sidebar);
+    try std.testing.expect(!tab.handleHeaderKey(&enter));
+    workbench.focusEditor();
+    try std.testing.expect(tab.handleHeaderKey(&enter));
     try waitForSearch(workbench);
     try std.testing.expect(workbench.activeTab() == tab);
     try std.testing.expectEqualStrings("Search: beta", input.base.getName());
@@ -6992,7 +6995,7 @@ test "Workbench: search editor shows query controls and reruns with independent 
     }
 
     const toggle = query.form.controlRect(.toggle_context).?;
-    try std.testing.expect(terminal_workbench.handleSearchEditorMouse(workbench, &.{
+    try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &.{
         .kind = .down,
         .button = .left,
         .x = ui.cell.snap(pane.rect.floatX() + toggle.floatX()),
@@ -7011,7 +7014,7 @@ test "Workbench: search editor shows query controls and reruns with independent 
     // search editor routes clicks on it through the shared search widget.
     const excludes = query.form.controlRect(.use_excludes).?;
     try std.testing.expect(query.form.use_excludes);
-    try std.testing.expect(terminal_workbench.handleSearchEditorMouse(workbench, &.{
+    try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &.{
         .kind = .down,
         .button = .left,
         .x = ui.cell.snap(pane.rect.floatX() + excludes.floatX()),
@@ -7022,7 +7025,7 @@ test "Workbench: search editor shows query controls and reruns with independent 
 
     query.form.focusField(.includes);
     try query.form.setValue(.includes, "*.zig");
-    try std.testing.expect(terminal_workbench.handleSearchEditorKey(workbench, &enter));
+    try std.testing.expect(tab.handleHeaderKey(&enter));
     try waitForSearch(workbench);
     try renderFrame(workbench, &rendered.writer);
     tab.view.invalidate();
@@ -7032,12 +7035,12 @@ test "Workbench: search editor shows query controls and reruns with independent 
     defer allocator.free(no_results_row);
     try std.testing.expect(std.mem.indexOf(u8, no_results_row, "No Results") != null);
     try query.form.setValue(.includes, "");
-    try std.testing.expect(terminal_workbench.handleSearchEditorKey(workbench, &enter));
+    try std.testing.expect(tab.handleHeaderKey(&enter));
     try waitForSearch(workbench);
 
     query.setQueryFocused(false);
     try tab.editor.setCursorPosition(.{ .lineNumber = 4, .column = 6 });
-    try std.testing.expect(terminal_workbench.handleSearchEditorKey(workbench, &enter));
+    try std.testing.expect(tab.handleHeaderKey(&enter));
     try std.testing.expect(workbench.activeTab() != tab);
     try std.testing.expectEqual(@as(usize, 4), workbench.activeTab().?.editor.modelCursorPosition().lineNumber);
 
@@ -7046,7 +7049,7 @@ test "Workbench: search editor shows query controls and reruns with independent 
     query.setQueryFocused(true);
     query.form.focusField(.search);
     try query.form.setValue(.search, "");
-    try std.testing.expect(terminal_workbench.handleSearchEditorKey(workbench, &enter));
+    try std.testing.expect(tab.handleHeaderKey(&enter));
     try waitForSearch(workbench);
     try std.testing.expect(sidebar.controller.refresh_at == null);
     try std.testing.expectEqualStrings("alpha", sidebar.widget.value(.search));

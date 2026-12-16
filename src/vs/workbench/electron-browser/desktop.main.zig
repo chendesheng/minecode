@@ -1246,10 +1246,7 @@ const InputDelivery = struct {
                     refresh_editor = false;
                     return;
                 }
-                if (terminal_workbench.handleSearchEditorKey(workbench, event)) {
-                    self.needs_render.* = true;
-                    return;
-                }
+                if (workbench.activeTab()) |tab| if (tab.handleHeaderKey(event)) return;
 
                 if (modal_host) |host| {
                     const editor_focused = workbench.focus == .editor;
@@ -1326,10 +1323,6 @@ const InputDelivery = struct {
                         return;
                     }
                     if (terminal_workbench.handleTabMouse(workbench, event)) return;
-                    if (terminal_workbench.handleSearchEditorMouse(workbench, event)) {
-                        self.needs_render.* = true;
-                        return;
-                    }
                 }
 
                 // The editor pane resolves text/pointer/resize shapes from

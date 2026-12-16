@@ -363,13 +363,14 @@ pub fn handleTabMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
     // already-active group retain their own focus handling.
     if (event.kind == .down and pane.group != self.service.activeGroup()) pane.focus();
     const tab = pane.activeTab() orelse return false;
-    const body = tab.pointerElement() orelse return false;
+    const body = tab.pointerElement(event.kind) orelse return false;
     const target = (self.ui_window.elementFromPoint(event.x, event.y) catch null) orelse return false;
     if (!body.contains(target)) return false;
     if (event.kind == .down and event.button == .left) self.focusEditor();
     var mouse = event.*;
     _ = self.ui_window.dispatchMouseAt(&mouse) catch return false;
-    return mouse.default_prevented;
+    if (!mouse.default_prevented) self.ui_window.pointer = (self.ui_window.pointerAt(mouse.x, mouse.y) catch null) orelse .default;
+    return true;
 }
 
 fn handleWatermarkMouse(self: *Workbench, pane: *shell.GroupPane, event: *const ui.MouseEvent) bool {
@@ -612,24 +613,6 @@ pub fn handlePanelMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
     if (self.terminalPanelActive()) return false;
     if (event.kind == .down) self.layout_api.focusPart(.panel);
     return dispatchPartMouse(self, self.panel_part.pane.activeContainer(), event);
-}
-
-pub fn handleSearchEditorKey(self: *Workbench, event: *ui.KeyEvent) bool {
-    if (self.focus != .editor) return false;
-    const tab = self.activeTab() orelse return false;
-    return tab.handleHeaderKey(event);
-}
-
-pub fn handleSearchEditorMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
-    const pane = self.part.viewAt(event.x, event.y) orelse return false;
-    const tab = pane.activeTab() orelse return false;
-    const form = tab.headerElement() orelse return false;
-    if (event.kind == .wheel or !form.contains(self.ui_window.elementFromPoint(event.x, event.y) catch null)) return false;
-    if (event.kind == .down and event.button == .left) {
-        self.service.activateGroup(pane.group);
-        self.focusEditor();
-    }
-    return dispatchPartMouse(self, form, event);
 }
 
 pub fn handleBreadcrumbsKey(self: *Workbench, event: *const ui.KeyEvent) !bool {

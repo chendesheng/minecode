@@ -802,6 +802,7 @@ pub const Tab = struct {
     }
 
     pub fn handleHeaderKey(self: *Tab, event: *ui.KeyEvent) bool {
+        if (!self.header_tab_focused) return false;
         const header = self.text_editor_header orelse return false;
         const handle_key = header.handle_key orelse return false;
         return handle_key(header.context, event);
@@ -809,8 +810,10 @@ pub const Tab = struct {
 
     /// A pane that accepts window coordinates can receive pointer events
     /// directly from the box tree without the editor cell conversion.
-    pub fn pointerElement(self: *const Tab) ?*ui.Node {
-        return if (self.terminal_control != null) self.element else null;
+    pub fn pointerElement(self: *const Tab, kind: ui.MouseKind) ?*ui.Node {
+        if (self.terminal_control != null) return self.element;
+        // The results editor still owns scrolling over the query form.
+        return if (kind == .wheel) null else self.headerElement();
     }
 
     pub fn headerElement(self: *const Tab) ?*ui.Node {
