@@ -4821,7 +4821,7 @@ pub const TerminalWorkbench = struct {
             // The rest of the document follows focus, including nested fields.
             if (focused) |target| {
                 if (self.activeTab()) |tab| {
-                    if ((tab.isDiff() or tab.isMultiDiff() or event.key == .tab or event.key == .backtab) and
+                    if ((event.key == .tab or event.key == .backtab) and
                         tab.hasNativeKeyFocus(target)) return false;
                 }
             }

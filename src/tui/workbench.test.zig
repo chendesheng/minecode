@@ -16582,7 +16582,7 @@ test "Diff editor commands resolve the active snapshot pane through their servic
     try std.testing.expectEqual(widget.original_editor, widget.focusedEditor());
     // Each inner editor owns its own find controller, including on read-only snapshots.
     var find_key = ui.KeyEvent{ .key = .{ .char = 'f' }, .mods = .{ .ctrl = true } };
-    try std.testing.expect(tab.handleDiffKey(&find_key));
+    try std.testing.expect(dispatchWindowKey(wb, &find_key));
     try std.testing.expect(tab.diff.?.widget.original_editor.getContribution(RegisteredFind).?.isOpen());
     try std.testing.expect(!tab.editor.getContribution(RegisteredFind).?.isOpen());
     try tab.diff.?.widget.original_editor.getContribution(RegisteredFind).?.startReplace();
@@ -16590,7 +16590,7 @@ test "Diff editor commands resolve the active snapshot pane through their servic
     try wb.commands.execute("workbench.action.compareEditor.focusOtherSide");
     try std.testing.expectEqual(widget.modified_editor, widget.focusedEditor());
     find_key = .{ .key = .{ .char = 'f' }, .mods = .{ .ctrl = true } };
-    try std.testing.expect(tab.handleDiffKey(&find_key));
+    try std.testing.expect(dispatchWindowKey(wb, &find_key));
     try std.testing.expect(tab.editor.getContribution(RegisteredFind).?.isOpen());
     try wb.commands.execute("diffEditor.setViewMode.inline");
     try finishConfigurationUpdates(wb);
@@ -18520,7 +18520,7 @@ test "Workbench: git scm integration opens live Changes group and retains surviv
     try std.testing.expect(sign == '+' or sign == 0xea60);
     try std.testing.expect(wb.ui_window.grid().bg[added_sign] != wb.ui_window.grid().fg[added_sign]);
     var arrow: ui.KeyEvent = .{ .key = .right };
-    try std.testing.expect(tab.handleDiffKey(&arrow));
+    try std.testing.expect(dispatchWindowKey(wb, &arrow));
     try renderFrame(wb, &rendered_frame.writer);
     try std.testing.expectEqual(start_cell.col + 1, (terminal_workbench.cursorCell(wb) orelse return error.TestLostMultiDiffCursor).col);
     try std.testing.expectEqual(@as(usize, 1), binding.headerRange().length());

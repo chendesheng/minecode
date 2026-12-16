@@ -436,7 +436,7 @@ pub const Tab = struct {
     /// Mounts a composite multi-file editor. The placeholder is only the
     /// stable legacy tab adapter; actual text controls belong to the visible
     /// item bindings and are resolved through activeDiffWidget.
-    pub fn initMultiDiff(factory: EditorViewFactory, allocator: Allocator, io: Io, input: *EditorInput, pane: MultiDiffControl) !*Tab {
+    pub fn initMultiDiff(factory: EditorViewFactory, allocator: Allocator, io: Io, input: *EditorInput, pane: MultiDiffControl, element: *ui.Node) !*Tab {
         const self = try allocator.create(Tab);
         errdefer allocator.destroy(self);
         const editor = try Editor.createFromText(allocator, io, "", "Multi Diff Editor", 1, 1);
@@ -447,7 +447,9 @@ pub const Tab = struct {
         editor.setReadOnly(true);
         const view = try factory(allocator, editor);
         errdefer view.deinit();
-        self.* = .{ .allocator = allocator, .editor = editor, .view = view, .file_input = null, .input = input, .multi_diff = pane };
+        self.* = .{ .allocator = allocator, .editor = editor, .view = view, .file_input = null, .input = input, .multi_diff = pane, .element = element };
+        try element.setKeyDefaultAction(.{ .context = self, .run = onDiffInput });
+        errdefer element.clearKeyDefaultAction();
         self.multi_diff_listener = try pane.title.changed.listen(self, onMultiDiffChanged);
         errdefer pane.title.changed.unlisten(self.multi_diff_listener.?);
         self.multi_diff_resources_listener = try pane.resources_changed.listen(self, onMultiDiffResourcesChanged);
@@ -765,7 +767,9 @@ pub const Tab = struct {
             errdefer node.release();
             if (self.terminal_control) |control| {
                 try node.addEventListener(control.listener);
-            } else if (self.registered_pane == null and !self.isDiff() and !self.isMultiDiff()) {
+            } else if (self.isDiff()) {
+                try node.setKeyDefaultAction(.{ .context = self, .run = onDiffInput });
+            } else if (self.registered_pane == null) {
                 try node.setKeyDefaultAction(.{ .context = self, .run = onTextInput });
             }
             self.element = node;
@@ -837,6 +841,11 @@ pub const Tab = struct {
             self.editor.setMessage("input failed: {s}", .{@errorName(err)});
         };
         return true;
+    }
+
+    fn onDiffInput(context: *anyopaque, event: *ui.KeyEvent) bool {
+        const self: *Tab = @ptrCast(@alignCast(context));
+        return self.handleDiffKey(event);
     }
 
     pub fn hasNativeKeyFocus(self: *const Tab, target: *ui.Node) bool {

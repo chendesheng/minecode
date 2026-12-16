@@ -166,8 +166,7 @@ pub const MultiDiffEditorOpening = struct {
             break :blk .{ .configuration_service = config.*, .storage_service = store.*, .workspace = services.workspace, .lists = services.lists, .file_icons = services.file_icons };
         });
         errdefer multi.destroy();
-        const tab = try Tab.initMultiDiff(self.opening.view_factory, self.opening.allocator, self.opening.io, input.interface(), multi_editor.control(multi));
-        tab.element = instance;
+        const tab = try Tab.initMultiDiff(self.opening.view_factory, self.opening.allocator, self.opening.io, input.interface(), multi_editor.control(multi), instance);
         return tab;
     }
 

@@ -698,6 +698,9 @@ pub const DiffEditorItemTemplate = struct {
                 if (backward and focused == self.firstHeaderStop()) return .{ .leave = .backward };
                 if (!backward and focused == self.lastHeaderStop()) return .{ .leave = .forward };
             }
+            // Native input has already reached the focused header button.
+            // Let the document move between its stops without a second keydown.
+            if (event.in_default_action) return .{};
             template.root.ownerDocument().dispatchEvent(event);
             return .{ .handled = event.default_prevented or tab };
         }
