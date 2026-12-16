@@ -358,7 +358,7 @@ const Fixture = struct {
         errdefer self.registrations.dispose();
         self.host = try PasteDropHost.init(allocator, .{
             .io = testing.io,
-            .clipboard = &self.clipboard,
+            .clipboard = self.clipboard.interface(),
             .language_features = api,
             .bulk_edit = self.bulk.interface(),
             .quick_input = self.quickInputInterface(),

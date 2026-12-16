@@ -42,7 +42,25 @@ pub const ClipboardService = struct {
     }
 
     pub fn interface(self: *ClipboardService) IClipboardService {
-        return .{ .context = self, .write_text = writeText, .read_text = readText, .write_editor_text = writeEditorText, .read_editor_text = readEditorText };
+        return .{
+            .context = self,
+            .write_text = writeText,
+            .read_text = readText,
+            .write_editor_text = writeEditorText,
+            .read_editor_text = readEditorText,
+            .write_metadata = writeFormat,
+            .metadata_for = readFormat,
+        };
+    }
+
+    fn writeFormat(context: *anyopaque, mime: []const u8, value: []const u8) !void {
+        const self: *ClipboardService = @ptrCast(@alignCast(context));
+        try self.writeMetadata(mime, value);
+    }
+
+    fn readFormat(context: *anyopaque, text: []const u8, mime: []const u8) ?[]const u8 {
+        const self: *ClipboardService = @ptrCast(@alignCast(context));
+        return self.metadataFor(text, mime);
     }
 
     fn readText(context: *anyopaque, a: std.mem.Allocator) ![]u8 {
@@ -146,10 +164,11 @@ test "clipboardService: in-memory formats follow the copied text" {
     var service = ClipboardService.init(allocator);
     defer service.deinit();
 
-    try service.interface().writeText("copied");
-    try service.writeMetadata("application/vnd.code.copymetadata", "{\"id\":\"x\"}");
-    try std.testing.expectEqualStrings("{\"id\":\"x\"}", service.metadataFor("copied", "application/vnd.code.copymetadata").?);
-    try std.testing.expect(service.metadataFor("other", "application/vnd.code.copymetadata") == null);
-    try service.interface().writeText("next");
-    try std.testing.expect(service.metadataFor("next", "application/vnd.code.copymetadata") == null);
+    const api = service.interface();
+    try api.writeText("copied");
+    try api.writeMetadata("application/vnd.code.copymetadata", "{\"id\":\"x\"}");
+    try std.testing.expectEqualStrings("{\"id\":\"x\"}", api.metadataFor("copied", "application/vnd.code.copymetadata").?);
+    try std.testing.expect(api.metadataFor("other", "application/vnd.code.copymetadata") == null);
+    try api.writeText("next");
+    try std.testing.expect(api.metadataFor("next", "application/vnd.code.copymetadata") == null);
 }

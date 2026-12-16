@@ -19,6 +19,20 @@ pub const IClipboardService = struct {
 
     read_text: ?*const fn (*anyopaque, @import("std").mem.Allocator) anyerror![]u8 = null,
 
+    /// Optional terminal-local formats. The returned metadata is borrowed
+    /// until the next write and is valid only for matching clipboard text.
+    write_metadata: ?*const fn (*anyopaque, []const u8, []const u8) anyerror!void = null,
+    metadata_for: ?*const fn (*anyopaque, []const u8, []const u8) ?[]const u8 = null,
+
+    pub fn writeMetadata(self: IClipboardService, mime: []const u8, value: []const u8) !void {
+        if (self.write_metadata) |write| try write(self.context, mime, value);
+    }
+
+    pub fn metadataFor(self: IClipboardService, text: []const u8, mime: []const u8) ?[]const u8 {
+        const read = self.metadata_for orelse return null;
+        return read(self.context, text, mime);
+    }
+
     pub fn readText(self: IClipboardService, allocator: @import("std").mem.Allocator) ![]u8 {
         if (self.read_text) |read| return read(self.context, allocator);
         const value = self.readEditorText();

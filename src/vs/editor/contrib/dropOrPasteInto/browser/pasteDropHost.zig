@@ -33,8 +33,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
-const clipboard_mod = @import("../../../../platform/clipboard/browser/clipboardService.zig");
-const ClipboardService = clipboard_mod.ClipboardService;
+const clipboard_mod = @import("../../../../platform/clipboard/common/clipboardService.zig");
 const configuration = @import("../../../../platform/configuration/common/configuration.zig");
 const IConfigurationService = configuration.IConfigurationService;
 const bulk_edit = @import("../../../browser/services/bulkEditService.zig");
@@ -65,7 +64,7 @@ const Action2 = @import("../../../../platform/actions/common/actions.zig").Actio
 /// `editor.dropIntoEditor.*` and clipboard options.
 pub const Services = struct {
     io: Io,
-    clipboard: *ClipboardService,
+    clipboard: clipboard_mod.IClipboardService,
     language_features: features.ILanguageFeaturesService,
     bulk_edit: bulk_edit.IBulkEditService,
     configuration: ?IConfigurationService = null,
@@ -169,7 +168,7 @@ pub const PasteDropHost = struct {
     /// Explicit paste command (`editor.action.clipboardPasteAction`).
     pub fn pasteFromClipboard(self: *PasteDropHost, editor: *Editor) !bool {
         if (!editor.hasTextFocus() or editor.isReadOnly() or self.findBinding(editor) == null) return false;
-        const text = self.services.clipboard.text orelse return false;
+        const text = (self.services.clipboard.readEditorText() orelse return false).text;
         // Like TextAreaEditContextInput.onWillPaste, an unhandled event
         // continues to the editor's default text insertion.
         try editor.pasteText(text);
@@ -189,7 +188,7 @@ pub const PasteDropHost = struct {
         if (!empty_selection_clipboard and editor.getSelection().isEmpty()) return;
         var data = try editor.getDataToCopy(self.allocator, empty_selection_clipboard);
         defer data.deinit();
-        try self.services.clipboard.interface().writeText(data.text);
+        try self.services.clipboard.writeText(data.text);
         const emitter = if (cut) &editor.on_will_cut else &editor.on_will_copy;
         try emitter.fire(.{
             .source_ranges = data.source_ranges,
@@ -412,7 +411,8 @@ pub const Binding = struct {
     fn executeCommandCallback(context: *anyopaque, command_id: []const u8) anyerror!void {
         const self: *Binding = @ptrCast(@alignCast(context));
         if (std.mem.eql(u8, command_id, "editor.action.clipboardPasteAction")) {
-            _ = try self.pasteFromTransfer(self.host.services.clipboard.text orelse "");
+            const value = self.host.services.clipboard.readEditorText();
+            _ = try self.pasteFromTransfer(if (value) |clip| clip.text else "");
             return;
         }
         if (std.mem.eql(u8, command_id, controller_mod.changePasteTypeCommandId)) {
