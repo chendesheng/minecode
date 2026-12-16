@@ -24873,7 +24873,7 @@ test "Workbench: F4 hint overlay owns DOM focus and Tab exits" {
     defer out.deinit();
     try renderFrame(workbench, &out.writer);
 
-    try workbench.startFocusHints();
+    _ = try workbench.commands.execute("minecode.action.focusHints");
     try std.testing.expect(workbench.focus_hints.?.overlay != null);
     const overlay = &workbench.focus_hints.?.overlay.?;
     try std.testing.expect(overlay.active);
@@ -24902,7 +24902,7 @@ test "Workbench: gw word hints select an editor word" {
     defer out.deinit();
     try renderFrame(workbench, &out.writer);
 
-    try workbench.startWordHints();
+    try workbench.focus_hints.?.startWordHints();
     const overlay = &(workbench.focus_hints.?.overlay orelse return error.TestUnexpectedResult);
     try std.testing.expect(overlay.active);
     try std.testing.expect(overlay.level.len > 0);
@@ -24951,12 +24951,12 @@ test "Workbench: focus hints respect shortcut removal and reassignment" {
     defer out.deinit();
     try renderFrame(workbench, &out.writer);
     try std.testing.expect(!dispatchWindowKey(workbench, &.{ .key = .f4 }));
-    try std.testing.expect(!workbench.hintOverlayActive());
+    try std.testing.expect(!workbench.focus_hints.?.isActive());
     try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .f4, .mods = .{ .shift = true } }));
-    try std.testing.expect(workbench.hintOverlayActive());
+    try std.testing.expect(workbench.focus_hints.?.isActive());
     var dismiss = ui.KeyEvent{ .key = .f4 };
     try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &dismiss, null));
-    try std.testing.expect(!workbench.hintOverlayActive());
+    try std.testing.expect(!workbench.focus_hints.?.isActive());
 }
 
 test "Workbench: F4 labels all visible focusable targets at once" {
@@ -24973,7 +24973,7 @@ test "Workbench: F4 labels all visible focusable targets at once" {
     defer out.deinit();
     try renderFrame(workbench, &out.writer);
 
-    try workbench.startFocusHints();
+    _ = try workbench.commands.execute("minecode.action.focusHints");
     const overlay = &(workbench.focus_hints.?.overlay orelse return error.TestUnexpectedResult);
     try std.testing.expect(overlay.active);
     try std.testing.expect(overlay.level.len > 1);
@@ -25005,7 +25005,7 @@ test "Workbench: gw word hints handle non-ASCII text" {
     defer out.deinit();
     try renderFrame(workbench, &out.writer);
 
-    try workbench.startWordHints();
+    try workbench.focus_hints.?.startWordHints();
     const overlay = &(workbench.focus_hints.?.overlay orelse return error.TestUnexpectedResult);
     try std.testing.expect(overlay.active);
     try std.testing.expectEqual(@as(usize, 2), overlay.level.len);
@@ -25014,7 +25014,7 @@ test "Workbench: gw word hints handle non-ASCII text" {
     try std.testing.expect(!overlay.active);
 }
 
-test "Workbench: Escape and scroll close hints and restore the cursor" {
+test "Workbench: Escape, scroll and resize close hints and restore the cursor" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
@@ -25028,19 +25028,34 @@ test "Workbench: Escape and scroll close hints and restore the cursor" {
     defer out.deinit();
     try renderFrame(workbench, &out.writer);
 
-    try workbench.startFocusHints();
+    _ = try workbench.commands.execute("minecode.action.focusHints");
     var escape = ui.KeyEvent{ .key = .escape };
     try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &escape, null));
-    try std.testing.expect(!workbench.hintOverlayActive());
+    try std.testing.expect(!workbench.focus_hints.?.isActive());
     try std.testing.expect(workbench.ui_window.document().focusedElement() != null);
     try std.testing.expect(cursorCell(workbench) != null);
 
-    try workbench.startFocusHints();
+    _ = try workbench.commands.execute("minecode.action.focusHints");
     var scroll = ui.MouseEvent{ .kind = .wheel, .x = 5, .y = 4, .delta_y = 1 };
     _ = try workbench.ui_window.dispatchMouseAt(&scroll);
     try std.testing.expect(scroll.default_prevented);
-    try std.testing.expect(!workbench.hintOverlayActive());
+    try std.testing.expect(!workbench.focus_hints.?.isActive());
     try std.testing.expect(workbench.ui_window.document().focusedElement() != null);
+    try std.testing.expect(cursorCell(workbench) != null);
+
+    const listeners = workbench.window_events.window_events.?.listenerCount();
+    _ = try workbench.commands.execute("minecode.action.focusHints");
+    try std.testing.expect(workbench.focus_hints.?.isActive());
+    workbench.window_events.fireWindowEvent(.resize);
+    try std.testing.expect(!workbench.focus_hints.?.isActive());
+    try std.testing.expect(cursorCell(workbench) != null);
+
+    try workbench.focus_hints.?.startWordHints();
+    try workbench.resize(80, 20);
+    try std.testing.expect(workbench.focus_hints.?.isActive());
+    try workbench.resize(82, 21);
+    try std.testing.expect(!workbench.focus_hints.?.isActive());
+    try std.testing.expectEqual(listeners, workbench.window_events.window_events.?.listenerCount());
     try std.testing.expect(cursorCell(workbench) != null);
 }
 

@@ -9,7 +9,7 @@ const actions = @import("../../../../platform/actions/common/actions.zig");
 const keys = @import("../../../../base/common/keyCodes.zig");
 const bindings = @import("../../../../platform/keybinding/common/keybindingsRegistry.zig");
 const ServicesAccessor = @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
-const Range = @import("../../../../editor/common/core/range.zig").Range;
+const word_hints = @import("../../../../editor/contrib/hints/browser/wordHints.zig");
 const IEditorView = @import("../../../../editor/browser/widget/codeEditor/terminalEditorView.zig").IEditorView;
 
 pub const WordView = struct {
@@ -20,26 +20,26 @@ pub const WordView = struct {
 
 pub const Host = struct {
     context: *anyopaque,
-    allocator: std.mem.Allocator,
     window: *ui.Window,
     is_blocked: *const fn (*anyopaque) bool,
     theme_colors: *const fn (*anyopaque, foreground: *ui.Color, background: *ui.Color) void,
     active_word_view: *const fn (*anyopaque) ?WordView,
-    select_word: *const fn (*anyopaque, Range) anyerror!void,
     append_chrome_targets: *const fn (*anyopaque, *std.ArrayList(*hints.HintNode), std.mem.Allocator) anyerror!void,
     restore_focus: *const fn (*anyopaque) void,
     events: *ui.WindowQueue,
     report_error: *const fn (*anyopaque, anyerror) void,
     focus_area: *const fn (*anyopaque, hints.Area) void,
-    request_frame: *const fn (*anyopaque) void,
 };
 
 pub const Controller = struct {
     allocator: std.mem.Allocator,
     host: Host,
     overlay: ?hints.Overlay = null,
+    resize_listener: ?ui.window_queue.WindowEventSubscription = null,
 
     pub fn deinit(self: *Controller) void {
+        if (self.resize_listener) |listener| listener.dispose();
+        self.resize_listener = null;
         if (self.overlay) |*overlay| overlay.deinit();
         self.overlay = null;
     }
@@ -53,7 +53,11 @@ pub const Controller = struct {
         switch (action) {
             .none => {},
             .area => |area| self.host.focus_area(self.host.context, area),
-            .word => |word| try self.host.select_word(self.host.context, word),
+            .word => |word| {
+                const active = self.host.active_word_view(self.host.context) orelse return;
+                self.host.focus_area(self.host.context, .editor);
+                try word_hints.selectWord(active.view.editor, word);
+            },
             .click => |rect| try self.activate(rect, false),
             .dom => |target| try self.activate(target.rect, true),
         }
@@ -93,7 +97,16 @@ pub const Controller = struct {
         try self.startFocusHints();
     }
 
+    fn onWindowEvent(event: ui.window_queue.WindowEvent, self: *Controller) !void {
+        if (event == .resize) self.cancel();
+    }
+
     fn beginOverlay(self: *Controller) !*hints.Overlay {
+        if (self.resize_listener == null) {
+            if (self.host.events.window_events) |*events| {
+                self.resize_listener = try events.listenDisposable(self, onWindowEvent);
+            }
+        }
         if (self.overlay == null) self.overlay = hints.Overlay.init(self.allocator);
         var overlay = &self.overlay.?;
         var foreground: ui.Color = undefined;
@@ -124,7 +137,7 @@ pub const Controller = struct {
             return;
         }
         try overlay.show(nodes);
-        self.host.request_frame(self.host.context);
+        self.host.window.requestPresentation();
     }
 
     pub fn startFocusHints(self: *Controller) !void {
@@ -143,7 +156,7 @@ pub const Controller = struct {
             return;
         }
         try overlay.show(try targets.toOwnedSlice(overlay.allocator()));
-        self.host.request_frame(self.host.context);
+        self.host.window.requestPresentation();
     }
 
     /// Returns the overlay to the part that owned focus before hints opened.
@@ -154,7 +167,7 @@ pub const Controller = struct {
         const action = self.overlay.?.takeAction();
         self.host.restore_focus(self.host.context);
         if (action) |selected| self.applyAction(selected) catch |err| self.host.report_error(self.host.context, err);
-        self.host.request_frame(self.host.context);
+        self.host.window.requestPresentation();
     }
 
     fn onWheel(context: ?*anyopaque, event: *ui.MouseEvent) void {
@@ -166,10 +179,7 @@ pub const Controller = struct {
 
     pub fn cancel(self: *Controller) void {
         if (self.overlay) |*overlay| {
-            if (overlay.active) {
-                overlay.close();
-                self.host.request_frame(self.host.context);
-            }
+            if (overlay.active) overlay.close();
         }
     }
 };

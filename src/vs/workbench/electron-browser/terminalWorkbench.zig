@@ -44,7 +44,6 @@ const Io = std.Io;
 
 const ui = @import("ui");
 const hint_overlay = @import("../contrib/hints/browser/focusHints.zig");
-const word_hints = @import("../../editor/contrib/hints/browser/wordHints.zig");
 const list_service = @import("../../platform/list/browser/listService.zig");
 const list_search_mod = @import("../../platform/list/browser/listSearch.zig");
 const keybinding_resolver = @import("../../platform/keybinding/common/keybindingResolver.zig");
@@ -4700,30 +4699,6 @@ pub const TerminalWorkbench = struct {
         return .{ .context = self, .render = renderWatermarkShortcuts };
     }
 
-    pub fn startWordHints(self: *TerminalWorkbench) !void {
-        if (self.focus_hints) |*controller| try controller.startWordHints();
-    }
-
-    pub fn selectHintWord(self: *TerminalWorkbench, word: @import("../../editor/common/core/range.zig").Range) !void {
-        const pane = self.activePane() orelse return;
-        const tab = pane.activeTab() orelse return;
-        self.focusEditor();
-        try word_hints.selectWord(tab.editor, word);
-    }
-
-    pub fn startFocusHints(self: *TerminalWorkbench) !void {
-        if (self.focus_hints) |*controller| try controller.startFocusHints();
-    }
-
-    pub fn hintOverlayActive(self: *const TerminalWorkbench) bool {
-        if (self.focus_hints) |*controller| return controller.isActive();
-        return false;
-    }
-
-    pub fn cancelFocusHints(self: *TerminalWorkbench) void {
-        if (self.focus_hints) |*controller| controller.cancel();
-    }
-
     pub fn focusHintArea(self: *TerminalWorkbench, area: hint_overlay.Area) void {
         switch (area) {
             .activitybar => self.layout_api.focusPart(.activitybar),
@@ -5001,7 +4976,6 @@ pub const TerminalWorkbench = struct {
         const new_rows = @max(rows, 1);
         if (new_cols == self.cols and new_rows == self.rows) return;
         self.cancelPointer();
-        self.cancelFocusHints();
         self.window_events.fireWindowEvent(.resize);
 
         try self.ui_window.resize(new_cols, new_rows);
@@ -5628,11 +5602,6 @@ fn focusHintsActiveWordView(context: *anyopaque) ?focus_hints_controller.WordVie
     };
 }
 
-fn focusHintsSelectWord(context: *anyopaque, word: @import("../../editor/common/core/range.zig").Range) anyerror!void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    try self.selectHintWord(word);
-}
-
 fn focusHintsAppendChromeTargets(context: *anyopaque, targets: *std.ArrayList(*hint_overlay.HintNode), allocator: std.mem.Allocator) !void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     for (self.panel_part.title_nodes.items) |tab| try hint_overlay.appendClickHint(targets, allocator, tab.node.boundingRect());
@@ -5661,11 +5630,6 @@ fn focusHintsFocusArea(context: *anyopaque, area: hint_overlay.Area) void {
     self.focusHintArea(area);
 }
 
-fn focusHintsRequestFrame(context: *anyopaque) void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    self.requestFrame();
-}
-
 fn reportInputFailure(context: *anyopaque, err: anyerror) void {
     const workbench: *TerminalWorkbench = @ptrCast(@alignCast(context));
     if (workbench.input_failure) |failure| {
@@ -5676,18 +5640,15 @@ fn reportInputFailure(context: *anyopaque, err: anyerror) void {
 fn focusHintsHost(workbench: *TerminalWorkbench) focus_hints_controller.Host {
     return .{
         .context = workbench,
-        .allocator = workbench.allocator,
         .window = workbench.ui_window,
         .is_blocked = focusHintsBlocked,
         .theme_colors = focusHintsThemeColors,
         .active_word_view = focusHintsActiveWordView,
-        .select_word = focusHintsSelectWord,
         .append_chrome_targets = focusHintsAppendChromeTargets,
         .restore_focus = focusHintsRestoreFocus,
         .focus_area = focusHintsFocusArea,
         .events = &workbench.window_events,
         .report_error = reportInputFailure,
-        .request_frame = focusHintsRequestFrame,
     };
 }
 
