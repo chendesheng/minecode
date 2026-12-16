@@ -8,6 +8,10 @@
 // visibility/sorting and working-set controllers remain unported.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const ui = @import("ui");
+const ServicesAccessor = @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
+const resolver_service = @import("../../../../editor/common/services/resolverService.zig");
+const contextkey = @import("../../../../platform/contextkey/common/contextkey.zig");
 const scm = @import("../common/scm.zig");
 const codicons = @import("../../../../base/common/codicons.zig");
 const terminal_icon = @import("../../../../platform/theme/common/iconPresentation.zig");
@@ -159,19 +163,24 @@ pub const SCMContribution = struct {
     }
 
     pub const Options = struct {
-        text_model_service: @import("../../../../editor/common/services/resolverService.zig").ITextModelService,
-        activity_service: *ActivityService,
-        statusbar_service: *@import("../../../browser/parts/statusbar/statusbarPart.zig").StatusbarService,
+        sidebar: *SidebarPart,
+        descriptors: *ViewDescriptorService,
+        panes: []const pane_container.Pane,
+        lists: *@import("../../../../platform/list/browser/listService.zig").ListService,
+        surface: *ui.Window,
+        copy_support: *ui.text_selection.CopySupport,
+        file_icons: *const @import("../../../services/themes/browser/fileIconThemeData.zig").FileIconThemeData,
+        palette: ?*const ThemeColors,
+        hover: scm_history.SCMHistoryViewPane.HoverHost,
         window: *WindowQueue,
         configuration: ?*ConfigurationService,
         changes_host: scm_view.Host,
         history_host: scm_history.Host,
         quick_input: *@import("../../../../platform/quickinput/browser/quickInputService.zig").QuickInputService,
-        context_keys: ?@import("../../../../platform/contextkey/common/contextkey.zig").IContextKeyService = null,
     };
 
-    /// Mount the registered SCM container after its provider becomes active.
-    pub fn attachContainer(self: *SCMContribution, sidebar: *SidebarPart, descriptors: *ViewDescriptorService, panes: []const pane_container.Pane, has_history: bool) !void {
+    /// Changes is available before provider discovery. Graph follows the history provider.
+    fn attachContainer(self: *SCMContribution, sidebar: *SidebarPart, descriptors: *ViewDescriptorService, panes: []const pane_container.Pane, has_history: bool) !void {
         if (self.container != null) return error.ContainerAlreadyExists;
         const registration = descriptors.getViewContainerById("scm") orelse return error.UnknownViewContainer;
         const model = try self.allocator.create(ViewContainerModel);
@@ -192,24 +201,29 @@ pub const SCMContribution = struct {
         container.setContainerMenuAction(.{ .id = "workbench.scm.action.showMenu", .label = "More Actions", .icon = terminal_icon.codicon(codicons.Codicon.ellipsis, "…") });
     }
 
-    pub fn attachViews(self: *SCMContribution, options: Options) !void {
+    /// Terminal equivalent of the Changes and Graph descriptors. Both views,
+    /// their lists and the container share the contribution's disposal path.
+    pub fn attachViews(accessor: ServicesAccessor, self: *SCMContribution, options: Options) !void {
         const allocator = self.allocator;
         if (self.changes != null) return error.ProviderAlreadyExists;
         errdefer self.detachProvider();
         const api = try self.ensureService();
-        self.context_keys = options.context_keys;
-        if (options.context_keys) |keys| {
-            if (self.service) |service| service.setContextKeys(keys) catch {};
-        }
-        const scm_views = self.view_service_api orelse if (options.changes_host.editor_service) |editors| try self.ensureViewService(editors) else return error.SCMViewServiceUnavailable;
+        const keys = (try accessor.get(contextkey.context_key_service_id)).*;
+        self.context_keys = keys;
+        try self.service.?.setContextKeys(keys);
+        var changes_host = options.changes_host;
+        changes_host.editor_service = (try accessor.get(@import("../../../services/editor/common/editorService.zig").editor_service_id)).*;
+        changes_host.views_service = (try accessor.get(@import("../../../services/views/common/viewsService.zig").views_service_id)).*;
+        changes_host.context_menu = (try accessor.get(@import("../../../../platform/contextview/browser/contextMenuService.zig").context_menu_service_id)).*;
+        const scm_views = try self.ensureViewService(changes_host.editor_service.?);
         self.storage = try Storage.init(allocator);
-        _ = try self.ensureQuickDiffServices(options.window, options.text_model_service, null);
+        _ = try self.ensureQuickDiffServices(options.window, (try accessor.get(resolver_service.text_model_service_id)).*, null);
         const models = self.quick_diff_model_service.?;
         const resource_events = try self.ensureResourceEvents();
         try models.setRepositoryResources(resource_events);
 
         const view = try allocator.create(scm_view.SCMViewPane);
-        view.* = scm_view.SCMViewPane.init(allocator, api, options.changes_host);
+        view.* = scm_view.SCMViewPane.init(allocator, api, changes_host);
         view.scm_view_service = scm_views.*;
         view.window = options.window;
         self.changes = view;
@@ -220,6 +234,20 @@ pub const SCMContribution = struct {
         history.quick_input = options.quick_input;
         self.active_autorun = try autorunModule.autorun(allocator, self, activeRun, null);
         try self.setViewConfiguration(options.configuration);
+        self.view_service.?.attachWindow(options.window);
+        self.setThemeColors(options.palette);
+        view.input_box.copy_support = options.copy_support;
+        view.file_icons = options.file_icons;
+        try view.registerList(options.lists);
+        history.file_icons = options.file_icons;
+        try history.registerList(options.lists);
+        history.attachHoverWindow(options.surface, options.hover);
+        try self.attachContainer(options.sidebar, options.descriptors, options.panes, history.provider != null);
+    }
+
+    pub fn setThemeColors(self: *SCMContribution, palette: ?*const ThemeColors) void {
+        if (self.changes) |view| view.setThemeColors(palette);
+        if (self.history) |view| view.setThemeColors(palette);
     }
 
     /// All repositories share the same views and Quick Diff model collection,
@@ -439,7 +467,6 @@ pub const SCMContribution = struct {
     }
 
     pub fn changesPane(self: *SCMContribution) pane_container.Pane {
-        const ui = @import("ui");
         const views_common = @import("../../../common/views.zig");
         const Menu = @import("../../../../platform/contextview/browser/contextMenuService.zig").Menu;
         const MenuService = @import("../../../../platform/actions/common/menuService.zig").MenuService;
@@ -490,7 +517,6 @@ pub const SCMContribution = struct {
     }
 
     pub fn historyPane(self: *SCMContribution) pane_container.Pane {
-        const ui = @import("ui");
         const views_common = @import("../../../common/views.zig");
         const Menu = @import("../../../../platform/contextview/browser/contextMenuService.zig").Menu;
         const MenuService = @import("../../../../platform/actions/common/menuService.zig").MenuService;

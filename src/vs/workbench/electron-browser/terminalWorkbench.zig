@@ -3840,13 +3840,18 @@ pub const TerminalWorkbench = struct {
     /// The workbench mounts the SCM views independently of provider availability.
     pub fn initSCM(self: *TerminalWorkbench) !void {
         const file_icons = &(try self.ensureThemeService()).current_file_icon_theme;
-        try self.scm.attachViews(.{
-            .text_model_service = self.text_model_api,
-            .activity_service = &self.activity_service,
-            .statusbar_service = &self.statusbar,
+        try self.instantiation.invokeFunction(SCMContribution.attachViews, .{ &self.scm, SCMContribution.Options{
+            .sidebar = &self.sidebar_part,
+            .descriptors = &self.view_descriptor_service,
+            .panes = &self.explorer.panes,
+            .lists = &self.lists,
+            .surface = self.ui_window,
+            .copy_support = &self.copy_support,
+            .file_icons = file_icons,
+            .palette = self.theme_controller.theme_palette,
+            .hover = scmHistoryHoverHost(self),
             .window = &self.window_events,
             .configuration = self.configuration,
-            .context_keys = if (self.context_keys) |keys| keys.interface() else null,
             .changes_host = .{
                 .context = self,
                 .open_change = scmViewOpen,
@@ -3857,13 +3862,10 @@ pub const TerminalWorkbench = struct {
                         _ = try host.commands.platform.executeWithArgument(command, @import("../../platform/commands/common/commands.zig").CommandArgument.from(@import("../contrib/scm/common/scm.zig").ISCMResourceGroup, group));
                     }
                 }.run,
-                .editor_service = self.editor_api,
                 .resource_action = scmViewResourceAction,
                 .refresh = scmRefresh,
                 .focus_editor = scmFocusEditor,
                 .commit = scmViewCommit,
-                .context_menu = self.context_menu_api,
-                .views_service = self.views_api,
                 .branch_action = scmBranchAction,
                 .status = scmViewStatus,
             },
@@ -3876,22 +3878,7 @@ pub const TerminalWorkbench = struct {
                 .status = scmViewStatus,
                 .focus_editor = scmFocusEditor,
             },
-        });
-        self.scm.view_service.?.attachWindow(&self.window_events);
-        if (self.theme_controller.theme_palette) |theme| self.scm.history.?.setThemeColors(theme);
-        if (self.scm.changes) |view| {
-            view.input_box.copy_support = &self.copy_support;
-            try view.registerList(&self.lists);
-            view.file_icons = file_icons;
-            view.setThemeColors(self.theme_controller.theme_palette);
-        }
-        if (self.scm.history) |view| {
-            view.file_icons = file_icons;
-            try view.registerList(&self.lists);
-            view.attachHoverWindow(self.ui_window, scmHistoryHoverHost(self));
-        }
-
-        try self.scm.attachContainer(&self.sidebar_part, &self.view_descriptor_service, &self.explorer.panes, self.scm.history.?.provider != null);
+        } });
         self.requestFrame();
     }
 
@@ -4849,8 +4836,7 @@ pub const TerminalWorkbench = struct {
         self.applyContextMenuTheme(palette);
         if (self.sidebar) |sidebar| sidebar.setThemeColors(palette);
         self.search_window.setThemeColors(palette);
-        if (self.scm.changes) |view| view.setThemeColors(palette);
-        if (self.scm.history) |view| view.setThemeColors(palette);
+        self.scm.setThemeColors(palette);
         if (self.outline_view) |view| view.setThemeColors(palette);
         self.breadcrumbs.setThemeColors(palette);
         self.dialog_handler.setThemeColors(palette);

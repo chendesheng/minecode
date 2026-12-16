@@ -18981,6 +18981,24 @@ test "Workbench: git scm integration deletion conflicts compare the base and sur
     }
 }
 
+test "Workbench: SCM owns both list registrations before provider activation" {
+    const window = try TestWindow.init(std.testing.allocator, std.testing.io, &.{}, 100, 30);
+    defer window.deinit();
+    const wb = window.workbench;
+    const before = wb.lists.lists.items.len;
+    for (0..2) |_| {
+        try wb.initSCM();
+        try std.testing.expectEqual(before + 2, wb.lists.lists.items.len);
+        try std.testing.expect(wb.sidebar_part.getViewPaneContainer("scm") == wb.scm.container.?);
+        try std.testing.expect(wb.scm.history.?.hover_before_paint != null);
+        try std.testing.expect(wb.scm.changes.?.input_box.copy_support == &wb.copy_support);
+        try std.testing.expectError(error.ProviderAlreadyExists, wb.initSCM());
+        wb.scm.detachProvider();
+        try std.testing.expectEqual(before, wb.lists.lists.items.len);
+        try std.testing.expect(wb.sidebar_part.getViewPaneContainer("scm") == null);
+    }
+}
+
 test "Workbench: git scm integration stays empty without the Git extension" {
     const a = std.testing.allocator;
     const io = std.testing.io;
