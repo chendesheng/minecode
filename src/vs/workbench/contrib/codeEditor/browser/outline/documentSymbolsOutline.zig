@@ -45,7 +45,7 @@ const Disposable = @import("../../../../../base/common/lifecycle.zig").IDisposab
 
 const Editor = @import("../../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const Selection = @import("../../../../../editor/common/core/selection.zig").Selection;
-const ConfigurationService = @import("../../../../services/configuration/browser/configurationService.zig").ConfigurationService;
+const config = @import("../../../../../platform/configuration/common/configuration.zig");
 const MarkerDecorationsService = @import("../../../../../editor/common/services/markerDecorationsService.zig").MarkerDecorationsService;
 const MarkerSeverity = @import("../../../../../platform/markers/common/markers.zig").MarkerSeverity;
 const outline_config = @import("../../../outline/browser/outline.zig");
@@ -78,6 +78,7 @@ pub const DocumentSymbolsOutline = struct {
     features: ?*Features = null,
     content_listener: ?usize = null,
     provider_listener: ?usize = null,
+    markers: ?*MarkerDecorationsService = null,
     marker_listener: ?usize = null,
     creator: ?*DocumentSymbolsOutlineCreator = null,
     pending: ?Disposable = null,
@@ -158,6 +159,7 @@ pub const DocumentSymbolsOutline = struct {
         self.editor = editor;
         self.buffer = editor.model;
         self.features = features;
+        self.markers = editor.marker_decorations;
         self.content_listener = try editor.model.onDidChangeContentWithContextId(self, onContent);
         self.provider_listener = try features.document_symbol_provider.on_did_change.listen(self, onProvidersChanged);
         self.cursor_listener = try editor.on_did_change_cursor_position.listen(self, onCursorPositionChanged);
@@ -251,9 +253,9 @@ pub const DocumentSymbolsOutline = struct {
             model.deinit();
             return;
         }
-        if (!model.isEmpty()) if (self.creator) |creator| {
+        if (!model.isEmpty()) if (self.markers) |markers| {
             self.applyMarkersToOutline(model) catch {};
-            self.marker_listener = creator.markers.*.?.on_did_change_marker.listen(self, onMarkersChanged) catch null;
+            self.marker_listener = markers.on_did_change_marker.listen(self, onMarkersChanged) catch null;
         };
         if (self.model == model) model.deinit();
         self.published_version = self.version;
@@ -262,7 +264,7 @@ pub const DocumentSymbolsOutline = struct {
     }
 
     fn removeMarkerListener(self: *DocumentSymbolsOutline) void {
-        if (self.marker_listener) |id| self.creator.?.markers.*.?.on_did_change_marker.unlisten(id);
+        if (self.marker_listener) |id| self.markers.?.on_did_change_marker.unlisten(id);
         self.marker_listener = null;
     }
 
@@ -279,7 +281,7 @@ pub const DocumentSymbolsOutline = struct {
             try model.updateMarker(&.{});
             return;
         }
-        const live = try creator.markers.*.?.getLiveMarkers(self.allocator, self.buffer.?);
+        const live = try self.markers.?.getLiveMarkers(self.allocator, self.buffer.?);
         defer self.allocator.free(live);
         var markers: std.ArrayList(outline_model_mod.OutlineMarker) = .empty;
         defer markers.deinit(self.allocator);
@@ -459,9 +461,6 @@ pub const DocumentSymbolsOutline = struct {
 pub const DocumentSymbolsOutlineCreator = struct {
     pub const Dependencies = struct {
         service: *OutlineService,
-        features: *const ?*Features,
-        configuration: *const ?*ConfigurationService,
-        markers: *const ?*MarkerDecorationsService,
         window: *@import("../../../../../base/common/windowDispatch.zig").Queue,
     };
     pub fn createContribution(accessor: @import("../../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor, args: *Dependencies) !Disposable {
@@ -469,16 +468,13 @@ pub const DocumentSymbolsOutlineCreator = struct {
         models.attachWindow(args.window);
         const self = try models.allocator.create(DocumentSymbolsOutlineCreator);
         errdefer models.allocator.destroy(self);
-        self.* = .{ .models = models, .features = args.features, .configuration = args.configuration, .markers = args.markers };
+        self.* = .{ .models = models, .configuration = try accessor.get(config.configuration_service_id) };
         try self.register(args.service);
         return .from(DocumentSymbolsOutlineCreator, self, dispose);
     }
 
     models: *Service,
-    features: *const ?*Features,
-    // Configuration can be installed after language services during startup.
-    configuration: *const ?*ConfigurationService,
-    markers: *const ?*MarkerDecorationsService,
+    configuration: *config.IConfigurationService,
     references: usize = 1,
     registration: ?Disposable = null,
 
@@ -507,7 +503,9 @@ pub const DocumentSymbolsOutlineCreator = struct {
     fn createOutline(context: *anyopaque, pane: outline.OutlineEditor, target: outline.OutlineTarget) !?*IOutline {
         const self: *@This() = @ptrCast(@alignCast(context));
         const editor = pane.control orelse return null;
-        const features = self.features.* orelse return null;
+        // Resolve against the selected control, including embedded editors.
+        // Language services can be attached after the creator is registered.
+        const features = editor.language_features orelse return null;
         const model = try OutlineModel.empty(self.models.allocator);
         const instance = DocumentSymbolsOutline.create(self.models.allocator, model, .{
             .context = editor,
@@ -534,15 +532,12 @@ pub const DocumentSymbolsOutlineCreator = struct {
     }
 
     fn initiallyCollapsed(self: *@This(), resource: ?[]const u8) bool {
-        const configuration = self.configuration.* orelse return false;
-        const initial = configuration.getValue(outline_config.OutlineConfigKeys.collapse_items, .{ .resource = resource }) orelse return false;
+        const initial = self.configuration.getValueWithOverrides(outline_config.OutlineConfigKeys.collapse_items, .{ .resource = resource }) orelse return false;
         return initial.* == .string and std.mem.eql(u8, initial.string, outline_config.OutlineConfigCollapseItemsValues.collapsed);
     }
 
     fn enabled(self: *@This(), key: []const u8) bool {
-        const configuration = self.configuration.* orelse return true;
-        const value = configuration.getValue(key, .{}) orelse return true;
-        return value.* != .bool or value.bool;
+        return self.configuration.getBool(key, true);
     }
 
     fn outlineSymbolVisible(context: *anyopaque, kind: u32) bool {

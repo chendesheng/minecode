@@ -184,7 +184,6 @@ const ImagePreviewEditorInput = @import("../contrib/mediaPreview/browser/imagePr
 const std_uri = @import("../../base/common/stdUri.zig");
 const definitions_peek_controller = @import("../../editor/contrib/gotoSymbol/browser/peek/definitionsPeekController.zig");
 const MarkerService = @import("../../platform/markers/common/markerService.zig").MarkerService;
-const MarkerDecorationsService = @import("../../editor/common/services/markerDecorationsService.zig").MarkerDecorationsService;
 const markers_mod = @import("../../platform/markers/common/markers.zig");
 const SnippetsService = @import("../contrib/snippets/browser/snippetsService.zig").SnippetsService;
 const EditorFeatures = @import("../workbench.common.main.zig").EditorFeatures;
@@ -477,7 +476,6 @@ pub const TerminalWorkbench = struct {
     sticky_definition: sticky_definition_mod.Cache = .{},
     definitions_peek: definitions_peek_controller.Controller(Tab),
     marker_service: MarkerService,
-    marker_decorations: ?*MarkerDecorationsService = null,
     snippets: SnippetsService,
     focus: Focus = .editor,
     input_failure: ?*?anyerror,
@@ -697,7 +695,6 @@ pub const TerminalWorkbench = struct {
         // Editors borrow the same store until their decorations are disposed.
         self.marker_service = .init(allocator);
         errdefer self.marker_service.deinit();
-        self.marker_decorations = null;
         self.editor_features = null;
         self.outline_view = null;
         self.workspace = if (options.initial_workspace_folders.len > 0)
@@ -1416,7 +1413,7 @@ pub const TerminalWorkbench = struct {
         };
         try @import("../workbench.common.main.zig").registerWorkbenchContributions(&self.contributions, .{
             .quick_diff = &self.quick_diff,
-            .outline = .{ .service = &self.outline_service, .features = &self.language_features, .configuration = &self.configuration, .markers = &self.marker_decorations, .window = &self.window_events },
+            .outline = .{ .service = &self.outline_service, .window = &self.window_events },
             .watcher = .{ .allocator = allocator, .report = .{ .context = self, .callback = reportWatcherMessage } },
             .language_status = .{ .allocator = allocator, .statusbar = &self.statusbar, .editors = &self.editors, .theme = &self.theme_controller.theme_palette },
             .markers_activity = .{ .instance = &self.markers_controller.activity, .activities = &self.activity_service },
@@ -3436,7 +3433,6 @@ pub const TerminalWorkbench = struct {
         });
         self.editor_features = providers;
         self.language_features = features;
-        self.marker_decorations = providers.decorations;
         self.outline_service.notifyOutlineChanged();
         self.paste_drop_controller.host = paste_drop;
     }
