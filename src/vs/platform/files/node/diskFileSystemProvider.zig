@@ -4,7 +4,8 @@
 // Terminal adaptation: resources are absolute path strings. Path operations
 // invoked from a window fiber await detached DiskFileService work; provider
 // state and events stay on the window. Standalone and legacy fd callers retain
-// their synchronous contract.
+// their synchronous contract. Native Git restores report the changed paths
+// through the same provider event as watcher batches and native writes.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -168,7 +169,7 @@ pub const DiskFileSystemProvider = struct {
 
     pub fn mkdir(self: *DiskFileSystemProvider, resource: []const u8) FileSystemProviderError!void {
         self.diskCall(DiskFileService.createDirectory, .{resource}) catch |err| return mapError(err);
-        self.fire(&.{.{ .type = .ADDED, .resource = resource }});
+        self.emitFileChanges(&.{.{ .type = .ADDED, .resource = resource }});
     }
 
     pub fn readdir(self: *DiskFileSystemProvider, resource: []const u8) FileSystemProviderError![]DirectoryEntry {
@@ -197,7 +198,7 @@ pub const DiskFileSystemProvider = struct {
 
     pub fn writeFile(self: *DiskFileSystemProvider, resource: []const u8, content: []const u8, options: IFileWriteOptions) FileSystemProviderError!void {
         const existed = self.diskCall(writeFileDetached, .{ resource, content, options }) catch |err| return mapError(err);
-        self.fire(&.{.{ .type = if (existed) .UPDATED else .ADDED, .resource = resource }});
+        self.emitFileChanges(&.{.{ .type = if (existed) .UPDATED else .ADDED, .resource = resource }});
     }
 
     fn writeFileDetached(disk: *DiskFileService, resource: []const u8, content: []const u8, options: IFileWriteOptions) !bool {
@@ -224,12 +225,12 @@ pub const DiskFileSystemProvider = struct {
 
     pub fn delete(self: *DiskFileSystemProvider, resource: []const u8, options: IFileDeleteOptions) FileSystemProviderError!void {
         self.diskCall(DiskFileService.delete, .{ resource, options.recursive }) catch |err| return mapError(err);
-        self.fire(&.{.{ .type = .DELETED, .resource = resource }});
+        self.emitFileChanges(&.{.{ .type = .DELETED, .resource = resource }});
     }
 
     pub fn rename(self: *DiskFileSystemProvider, from: []const u8, to: []const u8, options: IFileOverwriteOptions) FileSystemProviderError!void {
         self.diskCall(renameDetached, .{ from, to, options }) catch |err| return mapError(err);
-        self.fire(&.{
+        self.emitFileChanges(&.{
             .{ .type = .DELETED, .resource = from },
             .{ .type = .ADDED, .resource = to },
         });
@@ -237,7 +238,7 @@ pub const DiskFileSystemProvider = struct {
 
     pub fn copy(self: *DiskFileSystemProvider, from: []const u8, to: []const u8, options: IFileOverwriteOptions) FileSystemProviderError!void {
         self.diskCall(copyDetached, .{ from, to, options }) catch |err| return mapError(err);
-        self.fire(&.{.{ .type = .ADDED, .resource = to }});
+        self.emitFileChanges(&.{.{ .type = .ADDED, .resource = to }});
     }
 
     fn renameDetached(disk: *DiskFileService, from: []const u8, to: []const u8, options: IFileOverwriteOptions) !void {
@@ -256,7 +257,7 @@ pub const DiskFileSystemProvider = struct {
         if (exists and options.create and !options.overwrite) return error.FileExists;
         if (!exists) {
             self.files.writeFile(resource, .{ .bytes = @constCast(&.{}) }) catch |err| return mapError(err);
-            self.fire(&.{.{ .type = .ADDED, .resource = resource }});
+            self.emitFileChanges(&.{.{ .type = .ADDED, .resource = resource }});
         }
         const file = Io.Dir.cwd().openFile(self.io, resource, .{ .mode = .read_write }) catch |err| return mapError(err);
         const fd = self.next_fd;
@@ -273,7 +274,7 @@ pub const DiskFileSystemProvider = struct {
     pub fn close(self: *DiskFileSystemProvider, fd: u32) FileSystemProviderError!void {
         const info = self.fds.fetchRemove(fd) orelse return error.Unavailable;
         info.value.file.close(self.io);
-        if (info.value.write) self.fire(&.{.{ .type = .UPDATED, .resource = info.value.resource }});
+        if (info.value.write) self.emitFileChanges(&.{.{ .type = .UPDATED, .resource = info.value.resource }});
         self.allocator.free(info.value.resource);
     }
 
@@ -351,7 +352,7 @@ pub const DiskFileSystemProvider = struct {
     }
 
     fn onWatcherChanges(changes: []const IFileChange, self: *DiskFileSystemProvider) !void {
-        self.fire(changes);
+        self.emitFileChanges(changes);
     }
 
     fn onWatcherLog(message: watcher.ILogMessage, self: *DiskFileSystemProvider) !void {
@@ -382,7 +383,8 @@ pub const DiskFileSystemProvider = struct {
         }
     }
 
-    fn fire(self: *DiskFileSystemProvider, changes: []const IFileChange) void {
+    /// Borrow native paths for the duration of the synchronous change event.
+    pub fn emitFileChanges(self: *DiskFileSystemProvider, changes: []const IFileChange) void {
         for (self.listeners.items) |listener| listener.callback(listener.context, changes);
     }
 

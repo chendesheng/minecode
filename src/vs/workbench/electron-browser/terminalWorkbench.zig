@@ -1111,7 +1111,7 @@ pub const TerminalWorkbench = struct {
                     .files_changed = struct {
                         fn run(context: *anyopaque, changes: []const @import("../../platform/files/common/files.zig").FileChange) void {
                             const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                            host.handleFileChanges(changes);
+                            host.disk_resource_provider.emitFileChanges(changes);
                         }
                     }.run,
                     .report_status = scmViewStatus,
@@ -2922,7 +2922,7 @@ pub const TerminalWorkbench = struct {
         }
     }
 
-    pub fn handleFileChanges(self: *TerminalWorkbench, changes: []const @import("../../platform/files/common/files.zig").FileChange) void {
+    fn handleFileChanges(self: *TerminalWorkbench, changes: []const @import("../../platform/files/common/files.zig").FileChange) void {
         for (changes) |change| {
             if (change.type == .DELETED) self.history.removeDeleted(change.resource);
         }

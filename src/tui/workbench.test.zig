@@ -9636,7 +9636,7 @@ test "Workbench: image files reload on change and open in a text editor" {
         }
     }.request });
     defer workbench.ui_window.setPresentationScheduler(null);
-    workbench.handleFileChanges(&.{.{ .type = .UPDATED, .resource = path }});
+    workbench.disk_resource_provider.emitFileChanges(&.{.{ .type = .UPDATED, .resource = path }});
     try std.testing.expect(pane.editor.load_id > before);
     try std.testing.expect(frame_requested);
 
@@ -12656,6 +12656,8 @@ test "Workbench: external file changes reload clean editors only" {
 
     const path = try seedFile(allocator, io, &tmp, "external.txt", "before");
     defer allocator.free(path);
+    const absolute = try tmp.dir.realPathFileAlloc(io, "external.txt", allocator);
+    defer allocator.free(absolute);
 
     const workbench_window = try TestWindow.init(allocator, io, &.{path}, 40, 9);
     const workbench = workbench_window.workbench;
@@ -12664,7 +12666,7 @@ test "Workbench: external file changes reload clean editors only" {
     const tab = workbench.activeTab().?;
 
     try Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = "after" });
-    workbench.handleFileChanges(&.{.{ .type = .UPDATED, .resource = path }});
+    workbench.disk_resource_provider.emitFileChanges(&.{.{ .type = .UPDATED, .resource = absolute }});
     var reload_guard: usize = 0;
     while (workbench.editor_opening.reload_jobs.items.len != 0 and reload_guard < 2000) : (reload_guard += 1) {
         _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
@@ -12678,7 +12680,7 @@ test "Workbench: external file changes reload clean editors only" {
     // Dirty editors keep the in-memory content.
     try tab.editor.insertText("local ");
     try Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = "external" });
-    workbench.handleFileChanges(&.{.{ .type = .UPDATED, .resource = path }});
+    workbench.disk_resource_provider.emitFileChanges(&.{.{ .type = .UPDATED, .resource = absolute }});
     var preserved = try tab.editor.model.getValue(.TextDefined, true);
     defer preserved.deinit();
     try std.testing.expectEqualStrings("local after", preserved.items);
@@ -23318,7 +23320,7 @@ test "Workbench: watched markdown target change revalidates open document diagno
     // Rewrite the linked target's heading and deliver the exact watcher event
     // shape the workspace watcher forwards.
     try tmp.dir.writeFile(io, .{ .sub_path = "target.md", .data = "# Gamma\n" });
-    workbench.handleFileChanges(&.{.{
+    workbench.disk_resource_provider.emitFileChanges(&.{.{
         .type = .UPDATED,
         .resource = target_buffer[0..target_length],
     }});
@@ -23983,7 +23985,9 @@ test "File palette commands: saved, clipboard, picker and writable untitled comp
     try expectLine(saved.modified_input.resolve().model, 1, "edited disk");
     try std.testing.expect(saved.modified_input.resolve() == original_tab.editor.document);
     try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = "external edit" });
-    wb.handleFileChanges(&.{.{ .type = .UPDATED, .resource = first }});
+    const absolute_first = try tmp.dir.realPathFileAlloc(io, "a.txt", a);
+    defer a.free(absolute_first);
+    wb.disk_resource_provider.emitFileChanges(&.{.{ .type = .UPDATED, .resource = absolute_first }});
     for (0..2000) |_| {
         if (wb.editor_opening.reload_jobs.items.len == 0) break;
         _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
