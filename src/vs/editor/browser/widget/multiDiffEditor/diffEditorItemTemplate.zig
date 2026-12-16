@@ -700,7 +700,11 @@ pub const DiffEditorItemTemplate = struct {
             }
             // Native input has already reached the focused header button.
             // Let the document move between its stops without a second keydown.
-            if (event.in_default_action) return .{};
+            if (event.in_default_action) {
+                if (!tab) return .{};
+                const direction: ui.dom.FocusDirection = if (event.key == .backtab or event.mods.shift) .backward else .forward;
+                return .{ .handled = ui.event.moveFocusWithin(template.root.ownerDocument(), template.root, direction) };
+            }
             template.root.ownerDocument().dispatchEvent(event);
             return .{ .handled = event.default_prevented or tab };
         }

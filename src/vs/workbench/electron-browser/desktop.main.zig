@@ -1030,13 +1030,13 @@ pub const InputDelivery = struct {
         const scheduler = &self.workbench.async_io_state;
         scheduler.setEventContext(&context);
         defer scheduler.setEventContext(null);
-        self.route(&item, now_ms) catch |err| {
+        self.route(&item) catch |err| {
             self.failure.* = err;
         };
         self.needs_render.* = true;
     }
 
-    fn route(self: *InputDelivery, item: *input.Item, now_ms: i64) !void {
+    fn route(self: *InputDelivery, item: *input.Item) !void {
         const workbench = self.workbench;
         switch (item.*) {
             .focus => |focused| {
@@ -1046,16 +1046,7 @@ pub const InputDelivery = struct {
             .key => |*event| {
                 if (workbench.ui_window.hasModalOverlay()) return workbench.ui_window.document().dispatchEvent(event);
                 _ = try workbench.ensureGlobalService();
-                if (workbench.dispatchFocusedDomKey(event)) return;
-                if (workbench.handleTabFocus(event)) return;
-                // A focused DOM control has already received this event,
-                // including the window resolver and the browser defaults.
-                if (event.document != null) return;
-
-                // Mounted editors deliver keydown through their edit context.
-                // A window without an editor still has a keybinding listener.
-                const current = workbench.activeTab() orelse return workbench.ui_window.document().dispatchEvent(event);
-                try current.handleEditorKey(event, now_ms, null);
+                _ = workbench.dispatchFocusedDomKey(event);
             },
             .mouse => |*event| _ = try terminal_workbench.dispatchPointerInput(workbench, event),
         }

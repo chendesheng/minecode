@@ -84,6 +84,11 @@ pub fn EditorPart(comptime GroupView: type) type {
         ui_window: ?*ui.Window = null,
         cursor_provider: ?ui.Window.CursorRegistration = null,
         cursor_host: ?CursorHost = null,
+        tab_navigation: ?struct {
+            layout: layout_service.IWorkbenchLayoutService,
+            editors: @import("../../../../editor/browser/services/codeEditorService.zig").ICodeEditorService,
+            mode: *@import("../../../../editor/browser/config/tabFocus.zig").TabFocus,
+        } = null,
         pane_registry: ?*@import("editorPaneRegistry.zig").Registry = null,
         title_host: ?@import("editorTitleControl.zig").Host = null,
 
@@ -99,6 +104,11 @@ pub fn EditorPart(comptime GroupView: type) type {
             try self.base.bindPresentation(win, self, services, 40, beforePaint);
             self.watermark_shortcuts = services.shortcuts;
             self.modal.registry = services.commands;
+            self.tab_navigation = .{
+                .layout = services.layout_service.interface(),
+                .editors = services.code_editor_service,
+                .mode = services.tab_focus,
+            };
         }
 
         fn beforePaint(self: *Self, services: anytype) !void {
@@ -1000,6 +1010,7 @@ pub fn EditorPart(comptime GroupView: type) type {
             try group.createContainer(parent);
             if (comptime @hasDecl(GroupView, "paneMouseEvent")) {
                 const container = group.dom.?.editor_container;
+                try container.setKeyDefaultAction(.{ .context = self, .run = onPaneTab });
                 try container.addEventListener(.{
                     .capture = true,
                     .context = self,
@@ -1011,6 +1022,30 @@ pub fn EditorPart(comptime GroupView: type) type {
                     .wheel = onPaneMouse,
                 });
             }
+        }
+
+        // Terminal adaptation of sequential browser focus. The mounted
+        // control gets first refusal. At the edge of its last focus scope,
+        // use the same part order as BaseFocusAction in navigationActions.ts.
+        fn onPaneTab(context: *anyopaque, event: *ui.KeyEvent) bool {
+            if (event.key != .tab and event.key != .backtab) return false;
+            const self: *Self = @ptrCast(@alignCast(context));
+            const node = event.target orelse return false;
+            const group = self.viewForNode(node) orelse return false;
+            const tab = group.activeTab() orelse return false;
+            if (!tab.hasNativeKeyFocus(node)) return false;
+            const nav = self.tab_navigation orelse return tab.applyEditorInput(event);
+            if (self.modal.view != null or event.mods.ctrl or event.mods.alt) return tab.applyEditorInput(event);
+            const editor = nav.editors.getFocusedCodeEditor() orelse nav.editors.getActiveCodeEditor();
+            const configured = if (editor) |control| control.getTabFocusMode() else false;
+            if (!configured and !nav.mode.getTabFocusMode()) return tab.applyEditorInput(event);
+            const direction: ui.dom.FocusDirection = if (event.key == .backtab or event.mods.shift) .backward else .forward;
+            if (tab.dispatchTabFocus(event, direction)) return true;
+            @import("../../actions/navigationActions.zig").focusNextOrPreviousPart(nav.layout, direction == .forward);
+            if (nav.layout.hasFocus(.editor)) if (self.activeView()) |active| {
+                if (active.activeTab()) |next| next.focusTabEdge(direction);
+            };
+            return true;
         }
 
         /// A composite editor owns its inner surface. Convert the window

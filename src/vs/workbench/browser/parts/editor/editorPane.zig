@@ -448,7 +448,7 @@ pub const Tab = struct {
         const view = try factory(allocator, editor);
         errdefer view.deinit();
         self.* = .{ .allocator = allocator, .editor = editor, .view = view, .file_input = null, .input = input, .multi_diff = pane, .element = element };
-        try element.setKeyDefaultAction(.{ .context = self, .run = onDiffInput });
+        try element.setKeyDefaultAction(.{ .context = self, .run = onPaneInput });
         errdefer element.clearKeyDefaultAction();
         self.multi_diff_listener = try pane.title.changed.listen(self, onMultiDiffChanged);
         errdefer pane.title.changed.unlisten(self.multi_diff_listener.?);
@@ -767,10 +767,8 @@ pub const Tab = struct {
             errdefer node.release();
             if (self.terminal_control) |control| {
                 try node.addEventListener(control.listener);
-            } else if (self.isDiff()) {
-                try node.setKeyDefaultAction(.{ .context = self, .run = onDiffInput });
             } else if (self.registered_pane == null) {
-                try node.setKeyDefaultAction(.{ .context = self, .run = onTextInput });
+                try node.setKeyDefaultAction(.{ .context = self, .run = onPaneInput });
             }
             self.element = node;
             break :created node;
@@ -834,18 +832,21 @@ pub const Tab = struct {
     // TextAreaEditContextInput delivers input after uncanceled keydown.
     // The terminal has no separate browser input event, so apply the
     // decoded text or editing command as the control's native default.
-    fn onTextInput(context: *anyopaque, event: *ui.KeyEvent) bool {
+    fn onPaneInput(context: *anyopaque, event: *ui.KeyEvent) bool {
         const self: *Tab = @ptrCast(@alignCast(context));
-        if (!self.hasNativeKeyFocus(event.target orelse return false) or !self.view.hasEditorFocus()) return false;
+        // The enclosing editor container owns sequential focus traversal.
+        if (event.key == .tab or event.key == .backtab) return false;
+        if (!self.hasNativeKeyFocus(event.target orelse return false)) return false;
+        return self.applyEditorInput(event);
+    }
+
+    pub fn applyEditorInput(self: *Tab, event: *ui.KeyEvent) bool {
+        if (self.isDiff() or self.isMultiDiff()) return self.handleDiffKey(event);
+        if (!self.view.hasEditorFocus()) return false;
         self.handleEditorKey(event, time_compat.milliTimestamp(self.editor.clockIo()), null) catch |err| {
             self.editor.setMessage("input failed: {s}", .{@errorName(err)});
         };
         return true;
-    }
-
-    fn onDiffInput(context: *anyopaque, event: *ui.KeyEvent) bool {
-        const self: *Tab = @ptrCast(@alignCast(context));
-        return self.handleDiffKey(event);
     }
 
     pub fn hasNativeKeyFocus(self: *const Tab, target: *ui.Node) bool {

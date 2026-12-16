@@ -1006,6 +1006,7 @@ pub const View = struct {
         const root = self.root_node orelse return false;
         const doc = self.renderSurface().document();
         if (self.focusedElement() != null) {
+            if (event.in_default_action) return ui.event.moveFocusWithin(doc, root, direction);
             return doc.dispatchEventInFocusScope(event, root);
         }
         return direction == .forward and doc.focusScopeEdge(root, .forward);

@@ -762,8 +762,8 @@ test "Workbench: resource tab focus option is ORed with the global toggle" {
     try std.testing.expect(tab.view.terminal_view_host.options.get(.tabFocusMode));
     try std.testing.expect(keys.getValue("editorTabMovesFocus").boolean);
     const version = tab.editor.model.getVersionId();
-    var key: ui.KeyEvent = .{ .key = .tab };
-    try std.testing.expect(wb.handleTabFocus(&key));
+    const key: ui.KeyEvent = .{ .key = .tab };
+    try std.testing.expect(dispatchWindowKey(wb, &key));
     try std.testing.expectEqual(version, tab.editor.model.getVersionId());
 }
 
@@ -18594,29 +18594,29 @@ test "Workbench: git scm integration opens live Changes group and retains surviv
     try std.testing.expect(tab_keys.getValue("editorTabMovesFocus").boolean);
     const version = binding.editor.?.modified_editor.model.getVersionId();
     var focus_key: ui.KeyEvent = .{ .key = .tab };
-    try std.testing.expect(wb.handleTabFocus(&focus_key));
+    try std.testing.expect(dispatchWindowKey(wb, &focus_key));
     try std.testing.expect(!binding.hasHeaderFocus());
     const two_panes = binding.editor.?.sideBySide();
     if (two_panes) {
         try std.testing.expectEqual(.original, binding.editor.?.focused);
         focus_key = .{ .key = .tab };
-        try std.testing.expect(wb.handleTabFocus(&focus_key));
+        try std.testing.expect(dispatchWindowKey(wb, &focus_key));
         try std.testing.expectEqual(.modified, binding.editor.?.focused);
         focus_key = .{ .key = .backtab };
-        try std.testing.expect(wb.handleTabFocus(&focus_key));
+        try std.testing.expect(dispatchWindowKey(wb, &focus_key));
         try std.testing.expectEqual(.original, binding.editor.?.focused);
     }
     focus_key = .{ .key = .backtab };
-    try std.testing.expect(wb.handleTabFocus(&focus_key));
+    try std.testing.expect(dispatchWindowKey(wb, &focus_key));
     try std.testing.expect(binding.hasHeaderFocus());
     focus_key = .{ .key = .tab };
-    try std.testing.expect(wb.handleTabFocus(&focus_key));
+    try std.testing.expect(dispatchWindowKey(wb, &focus_key));
     if (two_panes) {
         focus_key = .{ .key = .tab };
-        try std.testing.expect(wb.handleTabFocus(&focus_key));
+        try std.testing.expect(dispatchWindowKey(wb, &focus_key));
     }
     focus_key = .{ .key = .tab };
-    try std.testing.expect(wb.handleTabFocus(&focus_key));
+    try std.testing.expect(dispatchWindowKey(wb, &focus_key));
     try std.testing.expectEqual(initial_vm.items()[1], initial_vm.activeDiffItem().?);
     const other_binding = multi.widget.impl.bindingFor(initial_vm.items()[1]) orelse return error.TestExpectedMultiDiffControl;
     try std.testing.expect(other_binding.hasHeaderFocus());
@@ -18624,7 +18624,8 @@ test "Workbench: git scm integration opens live Changes group and retains surviv
     try wb.commands.execute("editor.action.toggleTabFocusMode");
     try std.testing.expect(!tab_keys.getValue("editorTabMovesFocus").boolean);
     focus_key = .{ .key = .tab };
-    try std.testing.expect(!wb.handleTabFocus(&focus_key));
+    try std.testing.expect(dispatchWindowKey(wb, &focus_key));
+    try std.testing.expectEqual(version, target_item.modified.model.getVersionId());
     try target_item.documentDiffItem.setContextKeys(&.{});
     var child = binding.template.actions.firstChild();
     while (child) |value| : (child = value.next) try std.testing.expect(!std.mem.eql(u8, value.getAttribute("aria-label") orelse "", "Scoped File Action"));

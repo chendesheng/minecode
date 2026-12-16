@@ -892,6 +892,8 @@ pub const TerminalWorkbench = struct {
         self.part.attachWindow(&self.window_events);
         self.part.attachUiWindow(surface, editorCursorHost(self));
         try self.part.attachPresentation(surface, .{
+            .code_editor_service = self.code_editor_api,
+            .tab_focus = &self.tab_focus,
             .commands = &self.commands,
             .shortcuts = self.watermarkShortcuts(),
             .layout_service = self.layout,
@@ -2987,29 +2989,6 @@ pub const TerminalWorkbench = struct {
         self.layoutAll();
     }
 
-    /// Let the active editor traverse its DOM focus scope first. At a
-    /// scope boundary use the registered workbench part navigation order.
-    pub fn handleTabFocus(self: *TerminalWorkbench, event: *ui.KeyEvent) bool {
-        if (self.part.modal.view != null) return false;
-        if (event.mods.ctrl or event.mods.alt or self.isDialogOpen() or self.quick_access.isOpen() or self.accessible_view.visible()) return false;
-        const target = self.code_editor_api.getFocusedCodeEditor() orelse self.code_editor_api.getActiveCodeEditor();
-        const configured = self.focus == .editor and if (target) |editor| editor.getTabFocusMode() else false;
-        if (!self.tab_focus.getTabFocusMode() and !configured) return false;
-        if (event.key != .tab and event.key != .backtab) return false;
-        const direction: ui.dom.FocusDirection = if (event.key == .backtab or event.mods.shift) .backward else .forward;
-        if (self.focus == .breadcrumbs) return false;
-        if (self.layout_api.hasFocus(.editor)) if (self.activeTab()) |tab| {
-            if (tab.dispatchTabFocus(event, direction)) {
-                self.requestFrame();
-                return true;
-            }
-        };
-        @import("../browser/actions/navigationActions.zig").focusNextOrPreviousPart(self.layout_api, direction == .forward);
-        if (self.layout_api.hasFocus(.editor)) if (self.activeTab()) |tab| tab.focusTabEdge(direction);
-        self.requestFrame();
-        return true;
-    }
-
     pub fn focusSidebar(self: *TerminalWorkbench) void {
         if (!self.geometry().sidebarShown()) return;
         self.setFocus(.sidebar);
@@ -4816,21 +4795,10 @@ pub const TerminalWorkbench = struct {
         // it has a label or a container, keydown still reaches the window.
         const focused = doc.focusedElement();
         const in_overlay = if (focused) |target| self.layout.isOverlayTarget(target) else false;
-        if (!in_overlay and !bar_focused and !status_focused) {
-            // Only mounted bodies with a native input adapter defer dispatch.
-            // The rest of the document follows focus, including nested fields.
-            if (focused) |target| {
-                if (self.activeTab()) |tab| {
-                    if ((event.key == .tab or event.key == .backtab) and
-                        tab.hasNativeKeyFocus(target)) return false;
-                }
-            }
-        }
         if (ui.event.dispatchEventInFocusScope(doc, event, null) or in_overlay) return true;
         if (!status_focused and !bar_focused) return false;
         // Leave unbound text in this focus scope. Replaying it through the
         // global resolver or editor would deliver the same sample twice.
-        if (event.key == .tab or event.key == .backtab) _ = self.handleTabFocus(event);
         return true;
     }
 
