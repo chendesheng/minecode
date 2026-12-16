@@ -536,8 +536,6 @@ pub const TerminalWorkbench = struct {
         self.focus_hints = null;
         self.definitions_peek = .{ .allocator = allocator, .navigate_context = self, .navigate_fn = definitionsPeekNavigate };
         self.markers_controller = markers_window_controller.Controller.init(allocator);
-        self.markers_controller.attachWindow(surface, self, markersContentRect);
-        errdefer self.markers_controller.attachWindow(null, null, null);
         self.allocator = allocator;
         self.view_factory = view_factory;
         self.io = io;
@@ -5699,11 +5697,6 @@ fn scmHistoryHoverHost(workbench: *TerminalWorkbench) scm_history_view_mod.SCMHi
         .editor_column = Host.editorColumn,
         .sidebar_position = Host.sidebarPosition,
     };
-}
-
-fn markersContentRect(context: *anyopaque) ui.Rect {
-    const self: *const TerminalWorkbench = @ptrCast(@alignCast(context));
-    return @import("../browser/parts/panel/panelPart.zig").contentRect(self.geometry().panelRect());
 }
 
 fn editorCursorHost(workbench: *TerminalWorkbench) editor_part.EditorPart(GroupPane).CursorHost {

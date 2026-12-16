@@ -28,11 +28,6 @@ pub const Controller = struct {
     markers_status: ?*MarkersStatusBar = null,
     range_highlights: ?*RangeHighlightDecorations = null,
     activity: @import("markers.contribution.zig").ActivityUpdater = .{},
-    ui_window: ?*ui.Window = null,
-    cursor_provider: ?ui.Window.CursorRegistration = null,
-    content_rect_ctx: ?*anyopaque = null,
-    content_rect_fn: ?*const fn (*anyopaque) ui.Rect = null,
-
     const composite = @import("../../../browser/parts/paneCompositePart.zig");
 
     pub fn compositeBody(self: *Controller) composite.CompositeBody {
@@ -41,6 +36,8 @@ pub const Controller = struct {
             .title_menu_id = @import("../../../../platform/actions/common/actions.zig").menu_ids.ViewTitle,
             .mount = mountBody,
             .has_view = hasView,
+            .layout_controls = layoutControls,
+            .unmount = unmountBody,
             .layout = layoutBody,
         };
     }
@@ -55,18 +52,25 @@ pub const Controller = struct {
         return self.view != null;
     }
 
-    fn layoutBody(context: *anyopaque, parent: *ui.Node, options: composite.CompositeLayout) !bool {
+    fn unmountBody(context: *anyopaque) void {
         const self: *Controller = @ptrCast(@alignCast(context));
-        const view = if (self.view) |*view| view else return false;
-        try view.render(options.content, options.focused, .{ .show_header = false });
-        // The filter travels with the retained composite when it is detached.
-        try view.renderFilterOverlay(
-            parent,
-            parent.boundingRect(),
+        if (self.view) |*view| view.blurFilter();
+    }
+
+    fn layoutControls(context: *anyopaque, _: *ui.Node, bounds: ui.Rect, options: composite.CompositeLayout) void {
+        const self: *Controller = @ptrCast(@alignCast(context));
+        if (self.view) |*view| view.layoutFilter(
+            bounds,
             options.content,
             options.color("input.foreground", .{ 204, 204, 204 }),
             options.color("input.background", .{ 60, 60, 60 }),
         );
+    }
+
+    fn layoutBody(context: *anyopaque, _: *ui.Node, options: composite.CompositeLayout) !bool {
+        const self: *Controller = @ptrCast(@alignCast(context));
+        const view = if (self.view) |*view| view else return false;
+        try view.render(options.content, options.focused, .{ .show_header = false });
         return true;
     }
 
@@ -78,40 +82,7 @@ pub const Controller = struct {
         };
     }
 
-    pub fn attachWindow(
-        self: *Controller,
-        window: ?*ui.Window,
-        content_rect_ctx: ?*anyopaque,
-        content_rect_fn: ?*const fn (*anyopaque) ui.Rect,
-    ) void {
-        if (self.cursor_provider) |reg| {
-            self.cursor_provider = null;
-            if (self.ui_window) |prev| prev.removeCursorProvider(reg);
-        }
-        self.ui_window = window;
-        self.content_rect_ctx = content_rect_ctx;
-        self.content_rect_fn = content_rect_fn;
-        if (window) |win| {
-            self.cursor_provider = win.addCursorProvider(.{
-                .context = self,
-                .resolve = resolveCursor,
-                .priority = 250,
-            }) catch null;
-        }
-    }
-
-    fn resolveCursor(context: *anyopaque) ui.Window.CursorResult {
-        const self: *Controller = @ptrCast(@alignCast(context));
-        const view = if (self.view) |*v| v else return .pass;
-        if (!view.filter_editing) return .pass;
-        const get_rect = self.content_rect_fn orelse return .pass;
-        const rect = get_rect(self.content_rect_ctx orelse return .pass);
-        const caret = view.filterCursor(rect) orelse return .pass;
-        return .{ .caret = .{ .row = caret.row, .col = caret.col } };
-    }
-
     pub fn deinit(self: *Controller) void {
-        self.attachWindow(null, null, null);
         self.quickfix.deinit();
         self.state.deinit();
         if (self.view) |*view| {

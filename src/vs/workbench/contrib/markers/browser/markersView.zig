@@ -2,9 +2,9 @@
 // `src/vs/workbench/contrib/markers/browser/markersView.ts`.
 // The terminal renders resource and marker rows as reusable `ui` DOM templates
 // through the shared `ui.RowHost`; `MarkersView` keeps the row model, range
-// map, selection, scrolling, preview/opening and hit testing. The filter
-// widget, table/tree switcher, quick fixes, related-information children and
-// persisted widget state are still unported.
+// map, selection, scrolling, preview/opening and hit testing. The terminal
+// adapts FilterViewPane and viewFilter.ts to a focused one-row label. Input
+// still filters immediately rather than using the browser's delayed update.
 
 const std = @import("std");
 const offsetClamped = @import("../../../../base/common/numbers.zig").offsetClamped;
@@ -114,6 +114,7 @@ pub const MarkersView = struct {
     header_divider: ?*ui.Node = null,
     empty_message: ?*ui.Node = null,
     filter_label: dom_text.RetainedOverlayLabel = .{},
+    filter_layout: ?FilterLayout = null,
     on_did_change: Emitter(void),
     listener: ?Emitter(MarkerChangeEvent).ListenerId = null,
     /// Terminal icon resolver supplied by the workbench theme palette.
@@ -279,6 +280,7 @@ pub const MarkersView = struct {
         const copy = try self.allocator.dupe(u8, filter_text);
         if (self.filter_text.len > 0) self.allocator.free(self.filter_text);
         self.filter_text = copy;
+        try self.updateFilterInput();
         try self.refreshFilterProjection();
     }
 
@@ -336,52 +338,81 @@ pub const MarkersView = struct {
     }
 
     pub fn focusFilter(self: *MarkersView) void {
-        if (self.filter_editing) return;
         self.filter_history_index = null;
         self.filter_editing = true;
+        self.updateFilterInput() catch {
+            self.filter_editing = false;
+            return;
+        };
+        if (self.filter_label.node) |node| {
+            if (!ViewBody.focusElement(node)) return self.blurFilter();
+            self.updateFilterCursor(node);
+        }
         self.notifyChanged();
     }
 
     pub fn focusProblemsFromFilter(self: *MarkersView) void {
         if (!self.filter_editing) return;
         self.addFilterHistory(self.filter_text) catch {};
+        self.finishFilter();
+    }
+
+    fn finishFilter(self: *MarkersView) void {
+        self.blurFilter();
+        if (self.body.element) |body| _ = ViewBody.focusElement(body);
+    }
+
+    pub fn blurFilter(self: *MarkersView) void {
+        if (!self.filter_editing) return;
         self.filter_history_index = null;
         self.filter_editing = false;
         self.filter_label.hide();
         self.notifyChanged();
     }
 
-    pub const Caret = struct { row: usize, col: usize };
-
-    pub fn filterCursor(self: *const MarkersView, content: ui.Rect) ?Caret {
-        if (!self.filter_editing) return null;
-        const width = content.w.snap();
-        if (width == 0) return null;
-        const col = content.x.snap() + 9 + dom_text.textCellWidth(self.filter_text);
-        if (col >= content.x.snap() + width) return null;
-        return .{ .row = content.y.snap(), .col = col };
+    fn onFilterBlur(context: ?*anyopaque, _: *ui.FocusEvent) void {
+        const self: *MarkersView = @ptrCast(@alignCast(context.?));
+        self.blurFilter();
     }
 
-    pub fn renderFilterOverlay(
-        self: *MarkersView,
-        parent: *ui.Node,
+    const FilterLayout = struct {
         bounds: ui.Rect,
         content: ui.Rect,
         foreground: ui.Color,
         background: ui.Color,
-    ) !void {
+    };
+
+    pub fn layoutFilter(self: *MarkersView, bounds: ui.Rect, content: ui.Rect, foreground: ui.Color, background: ui.Color) void {
+        self.filter_layout = .{ .bounds = bounds, .content = content, .foreground = foreground, .background = background };
+        self.updateFilterInput() catch {};
+    }
+
+    fn updateFilterCursor(self: *MarkersView, node: *ui.Node) void {
+        const doc = node.ownerDocument();
+        if (doc.focusedElement() == node) doc.text_cursor = .{ .owner = node, .column = 9 + dom_text.textCellWidth(self.filter_text) };
+    }
+
+    fn updateFilterInput(self: *MarkersView) !void {
+        if (!self.filter_editing) return;
+        const placement = self.filter_layout orelse return;
+        const parent = (self.body.element orelse return).parent orelse return;
+        const content = placement.content;
         const width = content.w.snap();
-        if (!self.filter_editing or width == 0) {
-            self.filter_label.hide();
-            return;
-        }
+        const foreground = placement.foreground;
         const suffix_x = 9 + dom_text.textCellWidth(self.filter_text) + 2;
         const segments = [_]dom_text.Segment{
             .{ .x = 1, .text = "Filter: ", .color = foreground },
             .{ .x = 9, .text = self.filter_text, .color = foreground },
             .{ .x = suffix_x, .text = "Esc clears", .color = .{ .r = 150, .g = 150, .b = 150 } },
         };
-        try self.filter_label.update(parent, bounds, content.x.snap(), content.y.snap(), width, 1, background, &segments);
+        const previous = self.filter_label.node;
+        try self.filter_label.update(parent, placement.bounds, content.x.snap(), content.y.snap(), width, 1, placement.background, &segments);
+        const node = self.filter_label.node.?;
+        if (node != previous) {
+            errdefer self.filter_label.deinit();
+            try node.addEventListener(.{ .context = self, .key_down = onKeyDown, .blur = onFilterBlur });
+        }
+        self.updateFilterCursor(node);
     }
 
     pub fn clearFilterText(self: *MarkersView) !void {
@@ -450,19 +481,13 @@ pub const MarkersView = struct {
                 return true;
             },
             .escape => {
-                self.filter_history_index = null;
                 try self.setFilter("");
-                self.filter_editing = false;
-                self.filter_label.hide();
-                self.notifyChanged();
+                self.finishFilter();
                 return true;
             },
             .enter => {
                 try self.addFilterHistory(self.filter_text);
-                self.filter_history_index = null;
-                self.filter_editing = false;
-                self.filter_label.hide();
-                self.notifyChanged();
+                self.finishFilter();
                 return true;
             },
             .backspace => {
@@ -613,6 +638,7 @@ pub const MarkersView = struct {
     }
 
     pub fn deinit(self: *MarkersView) void {
+        self.filter_editing = false;
         self.unlisten();
         if (self.list_focus) |*focus| focus.deinit();
         self.list_focus = null;

@@ -3288,15 +3288,24 @@ test "Workbench: Problems table mode renders rows and follows filter and tree sw
     try std.testing.expectEqualStrings("second", view.table.?.items[0].marker.message);
     try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .backspace }));
     try std.testing.expectEqualStrings("se", view.filter_text);
+    const filter = view.filter_label.node orelse return error.ExpectedFilterBeforePaint;
+    const doc = filter.ownerDocument();
+    try std.testing.expectEqual(filter, doc.focusedElement().?);
+    try std.testing.expectEqual(filter, doc.text_cursor.?.owner);
+    try std.testing.expectEqual(11, doc.text_cursor.?.column);
     out.clearRetainingCapacity();
     try renderFrame(workbench, &out.writer);
     try std.testing.expect(try workbenchFrameHasText(workbench, allocator, "Filter: se"));
     const problems = workbench.panel_part.pane.activeContainer().?;
-    const filter = view.filter_label.node.?;
+    const caret = workbench.ui_window.textCursor() orelse return error.ExpectedFilterCursor;
+    try std.testing.expectEqual(filter.boundingRect().x.snap() + 11, caret.col);
+    try std.testing.expectEqual(filter.boundingRect().y.snap(), caret.row);
     try std.testing.expect(filter.parent == problems);
     try std.testing.expect(try workbench.openPanelContainer(DEBUG_CONTAINER_ID));
     try renderFrame(workbench, &out.writer);
     try std.testing.expect(problems.parent == null);
+    try std.testing.expect(!view.filter_editing);
+    try std.testing.expect(doc.text_cursor == null or doc.text_cursor.?.owner != filter);
     try std.testing.expect(!try workbenchFrameHasText(workbench, allocator, "Filter: se"));
     // The inactive Problems filter must not consume Debug Console input.
     try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .{ .text = "x" } }));
@@ -3308,6 +3317,7 @@ test "Workbench: Problems table mode renders rows and follows filter and tree sw
     try std.testing.expect(try workbenchFrameHasText(workbench, allocator, "Filter: se"));
     try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .enter }));
     try std.testing.expect(!view.filter_editing);
+    try std.testing.expectEqual(view.body.element, doc.focusedElement());
     try std.testing.expectEqualStrings("se", view.filter_text);
 
     try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_CLEAR_FILTER_TEXT);
