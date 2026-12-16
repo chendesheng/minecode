@@ -97,3 +97,22 @@ test "SidebarPart: horizontal activity badges beyond eight react to changes" {
     try std.testing.expect(std.mem.indexOfScalar(u8, second, '4') != null);
     try std.testing.expect(std.mem.indexOfScalar(u8, second, '9') == null);
 }
+
+test "SidebarPart: color theme subscriptions follow binding and disposal" {
+    const Emitter = @import("../../../../../base/common/event.zig").Emitter;
+    var first = Emitter(void).init(std.testing.allocator);
+    defer first.deinit();
+    var second = Emitter(void).init(std.testing.allocator);
+    defer second.deinit();
+    {
+        var part = SidebarPart.init(std.testing.allocator, std.testing.io);
+        defer part.deinit();
+        try part.bindTheme(&first);
+        try std.testing.expectEqual(1, first.listenerCount());
+        try part.bindTheme(&second);
+        try std.testing.expectEqual(0, first.listenerCount());
+        try std.testing.expectEqual(1, second.listenerCount());
+        try second.fire({});
+    }
+    try std.testing.expectEqual(0, second.listenerCount());
+}

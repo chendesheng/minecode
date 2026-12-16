@@ -83,6 +83,7 @@ pub const SidebarPart = struct {
     view_menus: ?*SidebarViewMenus = null,
     layout_service_api: ?layout_service.IWorkbenchLayoutService = null,
     list_search: ?*ListSearchController = null,
+    theme_listener: ?SignalSubscription = null,
     geometry: ?*const ?@import("../../layout.zig").TerminalGeometry = null,
     palette: ?*const ?*theme_colors_mod.ThemeColors = null,
     on_did_change: Emitter(void),
@@ -299,6 +300,7 @@ pub const SidebarPart = struct {
     }
 
     pub fn deinit(self: *SidebarPart) void {
+        if (self.theme_listener) |listener| listener.dispose();
         if (self.list_search) |controller| controller.detachTitle();
         self.base.deinit();
         var registrations = self.view_pane_containers.valueIterator();
@@ -343,7 +345,20 @@ pub const SidebarPart = struct {
         self.layoutSearchTitle();
     }
 
-    pub fn layoutSearchTitle(self: *SidebarPart) void {
+    /// Themable.onThemeChange calls updateStyles after the theme service
+    /// installs the new palette. Layout and theme changes share the title.
+    pub fn bindTheme(self: *SidebarPart, changes: *Emitter(void)) !void {
+        const listener = try changes.listenSignal(self, updateStyles);
+        if (self.theme_listener) |previous| previous.dispose();
+        self.theme_listener = listener;
+        try self.updateStyles();
+    }
+
+    fn updateStyles(self: *SidebarPart) !void {
+        self.layoutSearchTitle();
+    }
+
+    fn layoutSearchTitle(self: *SidebarPart) void {
         const controller = self.list_search orelse return;
         const geom = (self.geometry orelse return).* orelse return;
         if (!geom.sidebarShown()) return controller.detachTitle();

@@ -4486,7 +4486,6 @@ pub const TerminalWorkbench = struct {
         editor_contrib_css.light_bulb.registerTheme(self.ui_window.document(), editor_contrib_css.light_bulb.resolveTheme(if (palette) |colors| colors.interface() else null)) catch {};
         editor_contrib_css.message.registerTheme(self.ui_window.document(), editor_contrib_css.message.resolveTheme(if (palette) |colors| colors.interface() else null)) catch {};
         self.applyContextMenuTheme(palette);
-        self.sidebar_part.layoutSearchTitle();
         if (self.sidebar) |sidebar| sidebar.setThemeColors(palette);
         self.search_window.setThemeColors(palette);
         self.scm.setThemeColors(palette);
@@ -5440,8 +5439,9 @@ fn themePrepareService(context: *anyopaque, service: *theme_service_mod.ThemeSer
     service.setFileIconThemeRegistry(self.declarative);
 }
 
-fn themeAttachService(context: *anyopaque, service: *theme_service_mod.ThemeService) void {
+fn themeAttachService(context: *anyopaque, service: *theme_service_mod.ThemeService) anyerror!void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    try self.sidebar_part.bindTheme(&service.onDidColorThemeChange);
     self.search_window.file_icons = &service.current_file_icon_theme;
     self.multi_diff_opening.services.file_icons = &service.current_file_icon_theme;
     if (self.language_catalog) |catalog| service.attachLanguageCatalog(catalog) catch {};

@@ -46,7 +46,7 @@ pub const Host = struct {
     async_io: *const Io,
     window_events: *dispatch.Queue,
     prepare_theme_service: *const fn (*anyopaque, *ThemeService) anyerror!void,
-    attach_theme_service: *const fn (*anyopaque, *ThemeService) void,
+    attach_theme_service: *const fn (*anyopaque, *ThemeService) anyerror!void,
     ensure_configuration: *const fn (*anyopaque) void,
     update_semantic_theme: *const fn (*anyopaque, *ThemeService) void,
     sync_icon_presentation: *const fn (*anyopaque) void,
@@ -84,7 +84,8 @@ pub const Controller = struct {
         _ = try service.onDidFileIconThemeChange.listenSignal(self, onFileIconThemeChanged);
         _ = try service.onDidProductIconThemeChange.listenSignal(self, onProductIconThemeChanged);
         self.theme_service = service;
-        self.host.attach_theme_service(self.host.context, service);
+        errdefer self.theme_service = null;
+        try self.host.attach_theme_service(self.host.context, service);
         self.host.sync_icon_presentation(self.host.context);
         return service;
     }
