@@ -37,7 +37,7 @@ pub const ShowAllCommandsAction = struct {
                 .id = ID,
                 .weight = @backingInt(bindings.KeybindingWeight.WorkbenchContrib),
                 .when = &.{ .Not = @import("../../search/common/constants.zig").SearchContext.search_view_focused },
-                .bindings = .{ .primary = key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.KeyP) },
+                .bindings = .{ .secondary = &.{key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.KeyP)} },
             },
         },
         .context = @constCast(&{}),
