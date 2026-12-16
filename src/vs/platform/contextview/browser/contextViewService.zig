@@ -39,7 +39,8 @@ pub const ContextViewService = struct {
             .width = .{ .percent = 100 },
             .height = .{ .percent = 100 },
         });
-        view.setPointerEvents(false);
+        view.setPointerEvents(delegate.on_dom_event != null);
+        if (delegate.on_dom_event) |listener| try view.addEventListener(listener);
         self.delegate = delegate;
         errdefer hide(self);
         if (ui.Window.windowOf(parent.ownerDocument())) |win| {
@@ -69,6 +70,7 @@ pub const ContextViewService = struct {
         self.ui_window = null;
         const delegate = self.delegate orelse return;
         self.delegate = null;
+        if (delegate.on_dom_event) |listener| _ = self.element.?.removeEventListener(listener);
         // The visible view already owns its inline style allocation.
         self.element.?.setStyle(.{ .display = .none }) catch unreachable;
         delegate.on_hide(delegate.context);

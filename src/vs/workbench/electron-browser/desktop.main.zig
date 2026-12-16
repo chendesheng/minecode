@@ -1114,8 +1114,6 @@ const InputDelivery = struct {
                     return;
                 }
                 if (workbench.context_menu_service.current != null) return workbench.ui_window.document().dispatchEvent(event);
-                if (workbench.breadcrumbs.pickerVisible() and !workbench.quick_access.isOpen())
-                    return workbench.ui_window.document().dispatchEvent(event);
                 // A mounted extension input owns editing and submission, even
                 // for keys also bound by the workbench or the editor.
                 const modal_host = self.helix_runtime.host orelse self.vim_runtime.host;
@@ -1206,10 +1204,6 @@ const InputDelivery = struct {
                 if (workbench.isDialogOpen() or workbench.context_menu_service.current != null) {
                     const doc = workbench.ui_window.document();
                     return doc.dispatchMouse(doc.root.?, event);
-                }
-                if (workbench.breadcrumbs.pickerVisible()) {
-                    workbench.breadcrumbs.picker.?.dispatchMouse(event);
-                    return;
                 }
                 const statusbar = workbench.statusbar.main_part;
                 if (event.kind == .down and statusbar.activeInput() != null and statusbar.inputAt(event.x, event.y) == null) {

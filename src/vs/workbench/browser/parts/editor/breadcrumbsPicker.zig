@@ -1559,7 +1559,7 @@ pub const Picker = struct {
         if (self.outline) |picker| try picker.renderDom(parent, cell_borders);
         const node = self.root() orelse return;
         if (previous != node) {
-            try node.addEventListener(.{ .context = self, .key_down = onKeyDown, .mouse_down = onMouse, .mouse_up = onMouse, .mouse_move = onMouse, .wheel = onMouse, .click = onMouse });
+            try node.addEventListener(.{ .context = self, .key_down = onKeyDown });
             // BreadcrumbsPicker focuses its DOM node on show. The tree
             // stays mounted and keeps focus across subsequent layout passes.
             node.setFocusable(true);
@@ -1583,23 +1583,6 @@ pub const Picker = struct {
             event.preventDefault();
             event.stopPropagation();
         }
-    }
-
-    fn onMouse(ctx: ?*anyopaque, event: *ui.MouseEvent) void {
-        const self: *Picker = @ptrCast(@alignCast(ctx.?));
-        if (self.handleMouse(event)) {
-            event.preventDefault();
-            event.stopPropagation();
-        }
-    }
-
-    pub fn dispatchMouse(self: *Picker, sample: *const ui.MouseEvent) void {
-        const node = self.root() orelse return;
-        const doc = node.ownerDocument();
-        const window = doc.defaultView() orelse return;
-        const hit = window.elementFromPoint(sample.x, sample.y) catch null;
-        var event = sample.*;
-        doc.dispatchMouse(if (node.contains(hit)) hit.? else node, &event);
     }
 
     pub fn handleKey(self: *Picker, event: *const ui.KeyEvent) bool {

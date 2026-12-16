@@ -8226,7 +8226,21 @@ test "Workbench: breadcrumb row shows the workspace-relative path" {
     try std.testing.expect(dispatchDomPointer(workbench, &click));
     try std.testing.expect(workbench.breadcrumbs.pickerVisible());
     try std.testing.expect(workbench.breadcrumbs.picker.?.file.?.selectedPath() != null);
-    workbench.ui_window.document().dispatchEvent(&escape);
+    var outside = ui.MouseEvent{ .kind = .down, .button = .left, .x = 0, .y = 0 };
+    try std.testing.expect(try terminal_workbench.handleOverlayMouse(workbench, &outside));
+    try std.testing.expect(outside.default_prevented);
+    try std.testing.expect(!workbench.breadcrumbs.pickerVisible());
+    try std.testing.expect(dispatchDomPointer(workbench, &click));
+    try std.testing.expect(workbench.breadcrumbs.pickerVisible());
+    const other = try workbench.ui_window.document().createElement(.div);
+    _ = try workbench.layout.main_container.?.appendChild(other);
+    other.setFocusable(true);
+    try std.testing.expect(other.focus());
+    try std.testing.expect(workbench.ui_window.document().focusedElement() == other);
+    try std.testing.expect(!workbench.breadcrumbs.pickerVisible());
+    try std.testing.expect(dispatchDomPointer(workbench, &click));
+    try std.testing.expect(workbench.dispatchFocusedDomKey(&escape));
+    try std.testing.expect(!workbench.breadcrumbs.pickerVisible());
     try workbench.commands.execute("breadcrumbs.focus");
     try std.testing.expectEqual(Focus.breadcrumbs, workbench.focus);
     try std.testing.expectEqual(control.widget.itemCount() - 1, control.widget.getFocused().?);
@@ -8434,6 +8448,8 @@ test "Workbench: breadcrumb picker highlights tree find matches" {
     defer out.deinit();
     try renderFrame(wb, &out.writer);
     const layer = picker.dom.node orelse return error.TestUnexpectedResult;
+    try std.testing.expect(wb.breadcrumbs.pickerVisible());
+    try std.testing.expect(wb.ui_window.document().focusedElement() == layer);
 
     const RowLookup = struct {
         fn find(node: *ui.Node, index: usize) ?*ui.Node {

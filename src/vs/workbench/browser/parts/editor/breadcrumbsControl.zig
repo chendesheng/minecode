@@ -429,7 +429,10 @@ pub const BreadcrumbsControl = struct {
             try row.setTabIndex(-1);
             try row.addEventListener(.{ .context = self, .focus = onDomFocus, .blur = onDomBlur, .mouse_down = onMouse, .mouse_move = onMouse, .mouse_leave = onMouseLeave, .wheel = onMouse });
             self.dom_row = row.retain();
-            if (self.focused) _ = row.focus();
+            // focusAndSelect can focus its picker before the first title
+            // layout. Only complete a pending bar focus if nothing else
+            // has taken DOM focus in the meantime.
+            if (self.focused and doc.focusedElement() == null) _ = row.focus();
         }
         const row = self.dom_row.?;
         if (row.parent != title) _ = try title.appendChild(row);
@@ -1089,7 +1092,20 @@ pub const BreadcrumbsControlCollection = struct {
             .outline => |outline| try picker.showOutline(outline.outline, if (outline.placeholder) null else outline.element, anchor, anchor_y),
         }
         if (self.host.context_view) |service| {
-            try service.showContextView(.{ .context = self, .render = renderPicker, .on_hide = hidePicker });
+            try service.showContextView(.{
+                .context = self,
+                .render = renderPicker,
+                .on_hide = hidePicker,
+                .on_dom_event = .{
+                    .context = self,
+                    .focus_out = onPickerBlur,
+                    .mouse_down = onPickerMouse,
+                    .mouse_up = onPickerMouse,
+                    .mouse_move = onPickerMouse,
+                    .wheel = onPickerMouse,
+                    .click = onPickerMouse,
+                },
+            });
         }
         self.host.request_render(self.host.context);
         self.updateContext();
@@ -1099,6 +1115,25 @@ pub const BreadcrumbsControlCollection = struct {
     fn renderPicker(context: *anyopaque, parent: *ui.Node) !void {
         const self: *BreadcrumbsControlCollection = @ptrCast(@alignCast(context));
         if (self.picker) |picker| try picker.renderDom(parent, self.part.cell_borders);
+    }
+
+    fn onPickerBlur(context: ?*anyopaque, event: *ui.FocusEvent) void {
+        const self: *BreadcrumbsControlCollection = @ptrCast(@alignCast(context.?));
+        if (!self.pickerVisible()) return;
+        if (event.current_target) |parent| if (parent.contains(event.related_target)) return;
+        // Focus has already moved. Only an explicit dismissal like Escape
+        // should restore editor focus in pickerDidHide.
+        if (self.activeControl()) |control| control.setFocused(false);
+        self.closePicker();
+    }
+
+    fn onPickerMouse(context: ?*anyopaque, event: *ui.MouseEvent) void {
+        const self: *BreadcrumbsControlCollection = @ptrCast(@alignCast(context.?));
+        const picker = self.picker orelse return;
+        if (!event.default_prevented and picker.handleMouse(event)) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
     }
 
     fn hidePicker(context: *anyopaque) void {
