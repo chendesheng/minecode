@@ -513,8 +513,11 @@ Opening a composite focuses its mounted body. Sidebar and panel tests
 dispatch through the window. List search sees Escape before the fallback
 binding for editor focus. A press transfers focus to the target view
 before it can open an editor or focus a nested input.
-Desktop dispatch still checks Quick Input and prompt visibility, defers
-terminal keys and selects native editor targets.
+TerminalTabbedView and TerminalEditor receive keys on their mounted
+elements. TerminalInstance uses soft dispatch for skip rules and chords.
+The host no longer extracts paste ahead of the surrounding keys.
+Desktop dispatch still checks Quick Input and prompt visibility and
+selects native editor targets.
 Some shortcuts bypass the global listener. The remaining pane-local input
 adapters include diff, Multi Diff and Markdown preview.
 
@@ -1280,6 +1283,18 @@ view body before the handler runs. The new regression dispatches the
 press, release and Right through the window without rendering in between.
 A fresh install passed all 86 cases. The combined Zig command passed
 218 of 218 steps with 8,967 tests passed and 132 skipped in this run.
+
+### Terminal key and paste checks on 2026-12-16
+
+At `36732ce83` the combined check, check-tests, check-workbench,
+test-tui and test-workbench run with `-Dfast-dev` passed 138 of 138
+steps with 5,135 tests passed and 104 skipped. The move test counts
+PTY writes before the next render in both locations, including both
+mouse reports. Encoder tests cover keys around bracketed paste and
+an incomplete read. The installed Debug build passed all 86 offline
+cases. The terminal case moves the shell to an editor and back, checks
+Ctrl+C and verifies the actual Ctrl+P and Ctrl+K bytes in Bash under
+custom settings. Meta is tested with a synthetic keyboard event.
 
 These runs exclude online E2E and other operating systems.
 

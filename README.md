@@ -121,12 +121,16 @@ swatches and a standalone color picker, provider-backed linked editing,
 Unicode warnings and drag-and-drop editing. Enable middle-button scrolling
 with `editor.scrollOnMiddleClick`.
 
+The [integrated terminal](docs/usage.md#integrated-terminal) lets you
+choose which shortcuts run workbench commands and which reach the shell.
+
 ## Architecture
 
 | Path | Role |
 | --- | --- |
 | `src/vs/` | Portable VS Code port mirroring upstream paths and lifecycles (never imports `src/tui/`). |
-| `src/tui/` | Terminal host: event loop, input routing, frame output and native service bindings. |
+| `src/vs/workbench/electron-browser/` | Desktop startup, native window, terminal event loop and service bindings. |
+| `src/tui/` | Terminal integration tests, fixtures and benchmarks. |
 | `src/extensions/` | Built-in extension ports (Git, GitHub, etc.); `src/support/` holds fallback assets. |
 | [`ui/`](ui/README.md) | Standalone terminal UI library (DOM, layout, paint/diff, input); no dependency on `src/`. |
 | [`textmate/`](textmate/README.md) | Standalone `vscode-textmate` port; no dependency on `src/`. |

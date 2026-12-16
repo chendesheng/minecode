@@ -2569,9 +2569,13 @@ The integrated terminal uses libghostty-vt.
   widths and SGR attributes. It paints directly into the shared frame grid.
   The archive encodes multi-scalar graphemes into caller-supplied UTF-8 storage.
 - `src/vs/workbench/contrib/terminal/browser/terminalInput.zig` maps decoded `ui` key/mouse events through the
-  ghostty key/mouse/paste encoders. Bracketed paste is taken from the raw input
-  bytes while the terminal has focus because the editor decoder intentionally
-  turns pasted control bytes into key events.
+  Ghostty key, mouse and paste encoders. The shared decoder holds an
+  incomplete paste across reads and emits one `from_paste` text event
+  between boundary markers. The focused terminal uses the child PTY's
+  paste mode for that text. Surrounding keys remain in wire order.
+  The panel and editor bind keydown on mount. A workbench shortcut
+  bubbles to the window. The terminal consumes shell input locally.
+  The decoder does not currently deliver Meta as a distinct modifier.
 - The emulator retains the VT screen. `TerminalRenderer` groups adjacent
   graphemes with matching attributes into positioned DOM text runs inside
   the terminal pane. The window paints the runs, tabs, actions and dividers

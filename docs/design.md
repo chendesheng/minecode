@@ -35,7 +35,13 @@ focused widget input or DOM text selection had its chance, preserving the
 terminal dispatch order; the workbench host resolves workbench and editor-action
 defaults. Copy is `Ctrl+C` (upstream's primary chord) with `Ctrl+Insert` kept as
 the classic terminal chord. The integrated terminal still receives `Ctrl+C` as
-the shell interrupt because terminal focus routes keys to the pty first.
+the shell interrupt. TerminalInstance checks the resolved command before
+writing to the PTY. A workbench shortcut bubbles to the window resolver.
+TerminalConfigurationService subscribes to settings and rebuilds the set
+of skipped commands on changes. The default list includes the pinned
+contribution IDs and Minecode's existing terminal shortcuts. Suggestions
+also require a recognized shell prompt. The wire decoder supplies Ctrl,
+Alt and Shift. The Meta branch currently has synthetic coverage only.
 Copy feedback is a terminal adaptation. The editor exposes `flashRanges` for
 the ranges a successful copy or modal yank consumed. Each editor projects its
 own model ranges into inline decorations so splits can share a model and keep

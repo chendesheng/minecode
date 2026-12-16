@@ -669,8 +669,24 @@ idle. The terminal flushes its last output before notifying listeners and closin
 
 The panel handles interactive programs (alternate screen, colors, cursor
 addressing), UTF-8 and grapheme clusters, scrollback, native PTY resize,
-mouse and focus reporting, and bracketed paste. The default `Alt+Q` binding runs **Quit Minecode** even when the terminal has focus; `Ctrl-Z` is the
-exception, because the focused terminal sends it to the process running in it.
+mouse and focus reporting, and bracketed paste. By default `Alt+Q` runs
+**Quit Minecode** and `Ctrl+P` opens Quick Open. `Ctrl+C` and `Ctrl+Z` reach
+the process in the terminal.
+
+To send `Ctrl+P` and the chord prefix `Ctrl+K` to the shell, use these settings.
+
+```json
+{
+  "terminal.integrated.commandsToSkipShell": ["-workbench.action.quickOpen"],
+  "terminal.integrated.allowChords": false
+}
+```
+
+An entry without a leading minus gives the command to the workbench.
+Entries apply in order. Set `terminal.integrated.sendKeybindingsToShell`
+to `true` to send most shortcuts to the shell, including the default quit
+shortcut. Chords still follow `terminal.integrated.allowChords`. Panel
+tab navigation and split navigation have their own handlers.
 
 Terminal tabs form a resizable list beside the shell. By default the list is on
 the right and hides with one terminal. The `terminal.integrated.tabs` settings

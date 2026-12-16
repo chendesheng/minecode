@@ -26,8 +26,8 @@ dialog owns input. A plain pointer capture does not consume Escape.
 own instance elements. The Zig equivalent keeps VT encoding on the live
 instance across moves and detaches the old editor listener on disposal.
 For Markdown, the preview delegate handles the equivalents of webview
-`openLink` and `didClick` messages. The desktop still decides when to
-offer a key to the terminal, editor or other parts. The adapter still
+`openLink` and `didClick` messages. The terminal instance uses soft dispatch to reserve workbench
+shortcuts. The desktop still selects native editor input paths. The adapter still
 checks overlay visibility. Mounted tabs and breadcrumbs own activation
 and hover. A modal consumes backdrop and header gestures through its DOM
 listeners. It releases pointer capture on release, blur or disposal.
@@ -125,7 +125,7 @@ PaneCompositePart focuses mounted content on open. A left press gives
 the target view focus before invoking its handler. Tree and list focus
 events update the active view. The window resolver receives unconsumed
 keys, including the editor-focus fallback for Escape. The integrated
-terminal still consults the desktop key path.
+terminal uses its mounted listener for shell keys and bracketed paste.
 
 ## Presentation ownership on 2026-12-16
 
