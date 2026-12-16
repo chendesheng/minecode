@@ -18,7 +18,7 @@ const std_uri = @import("../../../../vs/base/common/stdUri.zig");
 const configuration = @import("../../../../vs/platform/configuration/common/configuration.zig");
 const ConfigurationServiceBinding = @import("../../../../vs/workbench/services/configuration/browser/configurationService.zig").ConfigurationServiceBinding;
 const WorkspaceContextService = @import("../../../../vs/workbench/services/workspaces/common/workspaceContextService.zig").WorkspaceContextService;
-const WorkspaceTrust = @import("../../../../vs/workbench/services/workspaces/common/workspaceTrust.zig").WorkspaceTrustManagementService;
+const WorkspaceTrust = @import("../../../../vs/platform/workspace/common/workspaceTrust.zig").IWorkspaceTrustManagementService;
 const json_language = @import("../../../../vs/workbench/services/language/common/jsonLanguageClient.zig");
 const json_features_mod = @import("../../../../vs/workbench/services/language/common/jsonLanguageFeatures.zig");
 const json_settings = @import("../../../../vs/workbench/services/language/common/jsonLanguageSettings.zig");
@@ -26,7 +26,7 @@ const task_schema = @import("../../../../vs/workbench/contrib/tasks/common/taskS
 
 pub const JsonLanguageRuntime = struct {
     allocator: Allocator,
-    io: Io,
+    trust: WorkspaceTrust,
     worker_io: Io,
     window_events: *dispatch.Queue,
     workspace: *WorkspaceContextService,
@@ -37,6 +37,7 @@ pub const JsonLanguageRuntime = struct {
     file_listener: ?Subscription = null,
     configuration_listener: ?Subscription = null,
     workspace_listener: ?Subscription = null,
+    trust_listener: ?Subscription = null,
 
     languages: ?LanguageActivation = null,
 
@@ -45,6 +46,7 @@ pub const JsonLanguageRuntime = struct {
         self.file_listener = try service.on_did_files_change.listenDisposable(self, onDidFilesChange);
         self.configuration_listener = try self.configuration_binding.on_did_change_configuration.listenDisposable(self, onConfigurationChanged);
         self.workspace_listener = try self.workspace.on_did_change_workspace_folders.listenSignal(self, onWorkspaceFoldersChanged);
+        if (self.trust.on_did_change_trust) |changes| self.trust_listener = try changes.listenDisposable(self, onDidChangeTrust);
         self.languages = .{ .allocator = self.allocator, .context = self, .on_language = onLanguage };
         try self.languages.?.attach(resolver);
     }
@@ -74,6 +76,8 @@ pub const JsonLanguageRuntime = struct {
 
     pub fn detach(self: *JsonLanguageRuntime) void {
         self.stopListeningForActivation();
+        if (self.trust_listener) |listener| listener.dispose();
+        self.trust_listener = null;
         if (self.workspace_listener) |listener| listener.dispose();
         if (self.configuration_listener) |listener| listener.dispose();
         if (self.file_listener) |listener| listener.dispose();
@@ -90,6 +94,12 @@ pub const JsonLanguageRuntime = struct {
         self.unregisterProviders();
         if (self.client) |client| client.deinit();
         self.client = null;
+    }
+
+    // workspace.onDidGrantWorkspaceTrust triggers validation. The embedded
+    // client also needs the new policy before it rechecks open documents.
+    fn onDidChangeTrust(trusted: bool, self: *JsonLanguageRuntime) !void {
+        if (trusted) self.configure();
     }
 
     fn onWorkspaceFoldersChanged(self: *JsonLanguageRuntime) !void {
@@ -144,7 +154,7 @@ pub const JsonLanguageRuntime = struct {
             }) catch continue;
             folder_uris.append(alloc, uri) catch continue;
         }
-        const trusted = (WorkspaceTrust{ .io = self.io, .workspace = self.workspace }).isWorkspaceTrusted();
+        const trusted = self.trust.isWorkspaceTrusted();
         const built_in_task_schema = task_schema.setting(alloc) catch null;
         const extra_schemas = if (built_in_task_schema) |schema|
             &[_]json_language.JsonSchemaSetting{schema}

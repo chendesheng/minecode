@@ -704,7 +704,7 @@ pub const TerminalWorkbench = struct {
         try self.lists.bindConfiguration(self.configuration_api);
         self.json_runtime = .{
             .allocator = allocator,
-            .io = io,
+            .trust = self.trust_management_api,
             .worker_io = self.worker_io,
             .window_events = &self.window_events,
             .workspace = self.workspace,
