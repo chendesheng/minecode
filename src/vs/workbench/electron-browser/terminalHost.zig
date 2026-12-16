@@ -46,7 +46,7 @@ pub const TerminalHostLoop = struct {
     extra_fds: std.ArrayList(ui.host_loop.ExtraFd) = .empty,
     extra_sources: std.ArrayList(ExtraSource) = .empty,
 
-    const ExtraSource = union(enum) { terminal_output: usize, terminal_exit: usize, pty_host };
+    const ExtraSource = union(enum) { pty_host };
 
     pub fn init(workbench: *Workbench, output: *std.Io.Writer, border_probe_bytes: ?[]const u8, image_probe_bytes: ?[]const u8) !TerminalHostLoop {
         var loop = try ui.HostLoop.init(workbench.allocator, border_probe_bytes);
@@ -56,6 +56,14 @@ pub const TerminalHostLoop = struct {
         workbench.clipboard_service.native_io = workbench.io;
         workbench.clipboard_service.attachOutput(output);
         return .{ .loop = loop, .workbench = workbench, .output = output };
+    }
+
+    /// Attaches the positioned host loop to the terminal service so its
+    /// instances register their own descriptor sources.
+    pub fn attachReadiness(self: *TerminalHostLoop) !void {
+        if (comptime builtin.os.tag == .windows) return;
+        self.workbench.terminal_readiness_loop = &self.loop;
+        if (self.workbench.terminal_service) |service| try service.attachReadiness(&self.loop);
     }
 
     pub fn setKeyboard(self: *TerminalHostLoop, keyboard: std.Io.File) void {
@@ -72,6 +80,10 @@ pub const TerminalHostLoop = struct {
     }
 
     pub fn deinit(self: *TerminalHostLoop) void {
+        if (self.workbench.terminal_readiness_loop == &self.loop) {
+            if (self.workbench.terminal_service) |service| service.detachReadiness();
+            self.workbench.terminal_readiness_loop = null;
+        }
         self.workbench.clipboard_service.native_io = null;
         self.workbench.clipboard_service.attachOutput(null);
         self.workbench.window_events.setWake(null);
@@ -108,6 +120,10 @@ pub const TerminalHostLoop = struct {
         } else {
             try self.waitPosix(timeout, &result);
         }
+        if (workbench.terminal_service) |service| if (service.failure) |err| {
+            service.failure = null;
+            self.failure = err;
+        };
         return result;
     }
 
@@ -125,14 +141,6 @@ pub const TerminalHostLoop = struct {
         self.extra_sources.clearRetainingCapacity();
         if (workbench.terminal_service) |service| {
             if (service.options.pty_host) |host| if (host.fd()) |host_fd| try self.watchExtra(host_fd, posix.POLL.IN, .pty_host);
-            for (0..service.instanceCount()) |index| {
-                const instance = service.instanceAt(index).?;
-                if (instance.fd()) |fd| {
-                    const events: i16 = if (instance.hasPendingWrite()) posix.POLL.IN | posix.POLL.OUT else posix.POLL.IN;
-                    try self.watchExtra(fd, events, .{ .terminal_output = instance.id });
-                }
-                if (instance.nativeExitFd()) |exit_fd| try self.watchExtra(exit_fd, posix.POLL.IN, .{ .terminal_exit = instance.id });
-            }
         }
         const waited = try self.loop.wait(timeout, self.extra_fds.items);
         if (waited.input) result.input = true;
@@ -141,8 +149,6 @@ pub const TerminalHostLoop = struct {
         }
         for (waited.ready_extra) |ready| {
             switch (self.extra_sources.items[ready.tag]) {
-                .terminal_output => |id| try workbench.window_events.dispatchEvent(terminalOutput, .{ self, id, ready.revents }),
-                .terminal_exit => |id| try workbench.window_events.dispatchEvent(terminalExit, .{ self, id }),
                 .pty_host => self.pumpPtyHost(),
             }
         }
@@ -181,28 +187,6 @@ pub const TerminalHostLoop = struct {
             index += 1;
         }
         if (changed) self.workbench.requestFrame();
-    }
-
-    fn terminalOutput(self: *TerminalHostLoop, id: usize, events: i16) void {
-        const service = self.workbench.terminal_service orelse return;
-        const instance = service.getInstanceFromId(id) orelse return;
-        if (events & std.posix.POLL.OUT != 0) instance.flushInput();
-        if (events & (std.posix.POLL.IN | std.posix.POLL.HUP | std.posix.POLL.ERR) == 0) return;
-        const changed = instance.feedOutput() catch |err| {
-            self.failure = err;
-            return;
-        };
-        if (changed) self.workbench.requestFrame();
-    }
-
-    fn terminalExit(self: *TerminalHostLoop, id: usize) void {
-        const service = self.workbench.terminal_service orelse return;
-        const instance = service.getInstanceFromId(id) orelse return;
-        instance.onProcessExit();
-        if (service.getInstanceFromId(id)) |exited| self.workbench.disposeExitedTerminal(exited) catch |err| {
-            self.failure = err;
-        };
-        self.workbench.requestFrame();
     }
 
     fn watchExtra(self: *TerminalHostLoop, fd: std.posix.fd_t, events: i16, source: ExtraSource) !void {

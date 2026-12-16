@@ -225,7 +225,12 @@ Document/Window event path itself and disposable native readiness
 registrations) are still open; the ui HostLoop now has disposable descriptor
 registrations (`registerFd`/`unregisterFd`, safe against removal during
 dispatch, covered by `ui/tests/terminal_host.zig`) for PTY and extension
-transports to adopt.
+transports to adopt. POSIX terminal instances now register their output and
+exit descriptors from `TerminalService.attachReadiness` (refreshed on group and
+editor instance changes, with input-triggered write-interest updates), and the
+terminal host loop no longer scans instances per wait; the pty-host pipe and
+Windows polling path still need to move onto the same registrations, as does
+the extension transport.
 
 ### Phase 2 — Complete service instantiation
 

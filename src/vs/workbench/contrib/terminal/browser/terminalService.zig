@@ -9,6 +9,7 @@
 // lookup before execve. Remote terminals are outside the local PTY host.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const terminal = @import("../../../../platform/terminal/common/terminal.zig");
@@ -31,6 +32,7 @@ const GroupDirection = @import("../../../services/editor/common/editorGroupsServ
 pub const TerminalInstance = instance_mod.TerminalInstance;
 pub const TerminalGroup = group_mod.TerminalGroup;
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
+const SignalSubscription = @import("../../../../base/common/event.zig").SignalSubscription;
 const EnvironmentVariableService = @import("../common/environmentVariableService.zig").EnvironmentVariableService;
 
 pub const Options = struct {
@@ -64,6 +66,16 @@ pub const LaunchConfig = struct {
     split_parent: ?usize = null,
 };
 
+const ReadinessKind = enum { output, exit };
+
+const ReadinessSource = struct {
+    service: *TerminalService,
+    instance: *TerminalInstance,
+    kind: ReadinessKind,
+    registration: ui.host_loop.FdRegistration,
+    input_subscription: ?SignalSubscription = null,
+};
+
 pub const TerminalService = struct {
     allocator: Allocator,
     io: Io,
@@ -79,6 +91,12 @@ pub const TerminalService = struct {
     on_did_create_instance: Emitter(*TerminalInstance),
     contributions: @import("terminalExtensions.zig").TerminalContributionRegistry = .{},
     next_id: usize = 1,
+    on_did_change_output: Emitter(void),
+    failure: ?anyerror = null,
+    readiness_loop: ?*ui.HostLoop = null,
+    readiness_sources: std.ArrayList(*ReadinessSource) = .empty,
+    readiness_group_subscription: ?SignalSubscription = null,
+    readiness_editor_subscription: ?SignalSubscription = null,
 
     pub fn init(allocator: Allocator, io: Io, options: Options) !*TerminalService {
         const self = try allocator.create(TerminalService);
@@ -105,11 +123,13 @@ pub const TerminalService = struct {
             .environment_collections = .init(allocator),
             .profile_service = .init(allocator, options.window),
             .on_did_create_instance = .init(allocator),
+            .on_did_change_output = .init(allocator),
         };
         return self;
     }
 
     pub fn deinit(self: *TerminalService) void {
+        self.detachReadiness();
         for (0..self.instanceCount()) |index| {
             const instance = self.instanceAt(index).?;
             if (instance.exit_reason == .unknown) instance.exit_reason = .shutdown;
@@ -122,6 +142,8 @@ pub const TerminalService = struct {
         self.group.deinit();
         self.editor.deinit();
         self.contributions.deinit(self.allocator);
+        self.on_did_change_output.deinit();
+        self.readiness_sources.deinit(self.allocator);
         self.profiles.deinit();
         self.config_arena.deinit();
         self.allocator.destroy(self);
@@ -458,6 +480,124 @@ pub const TerminalService = struct {
         const background_index = editor_index - self.editor.instances.items.len;
         if (background_index >= self.background.items.len) return null;
         return self.background.items[background_index];
+    }
+
+    /// Registers the terminal transport's readiness with the owning host loop.
+    /// Only POSIX processes use descriptor readiness; Windows instances drive
+    /// their existing window-queue native-ready task instead.
+    pub fn attachReadiness(self: *TerminalService, loop: *ui.HostLoop) !void {
+        if (comptime builtin.os.tag == .windows) return;
+        if (self.readiness_loop == loop) return;
+        self.detachReadiness();
+        self.readiness_loop = loop;
+        self.readiness_group_subscription = try self.group.on_did_change_instances.listenSignal(self, readinessInstancesChanged);
+        errdefer if (self.readiness_group_subscription) |subscription| subscription.dispose();
+        self.readiness_editor_subscription = try self.editor.on_did_change_instances.listenSignal(self, readinessInstancesChanged);
+        self.refreshReadiness();
+    }
+
+    pub fn detachReadiness(self: *TerminalService) void {
+        if (self.readiness_group_subscription) |subscription| subscription.dispose();
+        self.readiness_group_subscription = null;
+        if (self.readiness_editor_subscription) |subscription| subscription.dispose();
+        self.readiness_editor_subscription = null;
+        self.clearReadinessSources();
+        self.readiness_loop = null;
+    }
+
+    fn readinessInstancesChanged(self: *TerminalService) !void {
+        self.refreshReadiness();
+    }
+
+    fn clearReadinessSources(self: *TerminalService) void {
+        for (self.readiness_sources.items) |source| {
+            if (source.input_subscription) |subscription| subscription.dispose();
+            if (self.readiness_loop) |loop| loop.unregisterFd(source.registration);
+            self.allocator.destroy(source);
+        }
+        self.readiness_sources.clearRetainingCapacity();
+    }
+
+    fn refreshReadiness(self: *TerminalService) void {
+        if (comptime builtin.os.tag == .windows) return;
+        const loop = self.readiness_loop orelse return;
+        self.clearReadinessSources();
+        for (0..self.instanceCount()) |index| {
+            const instance = self.instanceAt(index) orelse continue;
+            if (instance.fd()) |fd| self.registerOutputSource(loop, instance, fd) catch |err| {
+                self.failure = err;
+            };
+            if (instance.nativeExitFd()) |exit_fd| self.registerExitSource(loop, instance, exit_fd) catch |err| {
+                self.failure = err;
+            };
+        }
+    }
+
+    fn registerOutputSource(self: *TerminalService, loop: *ui.HostLoop, instance: *TerminalInstance, fd: std.posix.fd_t) !void {
+        const source = try self.allocator.create(ReadinessSource);
+        errdefer self.allocator.destroy(source);
+        source.* = .{
+            .service = self,
+            .instance = instance,
+            .kind = .output,
+            .registration = undefined,
+        };
+        var events: i16 = std.posix.POLL.IN;
+        if (instance.hasPendingWrite()) events |= std.posix.POLL.OUT;
+        source.registration = try loop.registerFd(fd, events, source, readinessOutput);
+        errdefer loop.unregisterFd(source.registration);
+        if (instance.onDidInputData) |*emitter| {
+            source.input_subscription = try emitter.listenSignal(source, readinessInputData);
+        }
+        try self.readiness_sources.append(self.allocator, source);
+    }
+
+    fn registerExitSource(self: *TerminalService, loop: *ui.HostLoop, instance: *TerminalInstance, fd: std.posix.fd_t) !void {
+        const source = try self.allocator.create(ReadinessSource);
+        errdefer self.allocator.destroy(source);
+        source.* = .{
+            .service = self,
+            .instance = instance,
+            .kind = .exit,
+            .registration = undefined,
+        };
+        source.registration = try loop.registerFd(fd, std.posix.POLL.IN, source, readinessExit);
+        errdefer loop.unregisterFd(source.registration);
+        try self.readiness_sources.append(self.allocator, source);
+    }
+
+    fn readinessInputData(context: *ReadinessSource) !void {
+        const source = context;
+        if (source.kind != .output) return;
+        const loop = source.service.readiness_loop orelse return;
+        var events: i16 = std.posix.POLL.IN;
+        if (source.instance.hasPendingWrite()) events |= std.posix.POLL.OUT;
+        loop.updateFd(source.registration, events);
+    }
+
+    fn readinessOutput(context: *anyopaque, revents: i16) void {
+        const source: *ReadinessSource = @ptrCast(@alignCast(context));
+        const service = source.service;
+        const instance = source.instance;
+        if (revents & std.posix.POLL.OUT != 0) instance.flushInput();
+        if (revents & (std.posix.POLL.IN | std.posix.POLL.HUP | std.posix.POLL.ERR) == 0) return;
+        const changed = instance.feedOutput() catch |err| {
+            service.failure = err;
+            return;
+        };
+        if (changed) service.on_did_change_output.fire({}) catch {};
+    }
+
+    fn readinessExit(context: *anyopaque, _: i16) void {
+        const source: *ReadinessSource = @ptrCast(@alignCast(context));
+        const service = source.service;
+        const id = source.instance.id;
+        if (service.getInstanceFromId(id) == null) return;
+        source.instance.onProcessExit();
+        if (service.getInstanceFromId(id) != null) {
+            if (service.options.exit_handler) |handler| handler.callback(handler.context, id);
+            service.on_did_change_output.fire({}) catch {};
+        }
     }
 
     fn buildEnvironment(self: *TerminalService, scratch: Allocator) ![]pty.EnvVar {

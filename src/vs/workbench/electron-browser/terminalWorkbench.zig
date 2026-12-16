@@ -553,6 +553,8 @@ pub const TerminalWorkbench = struct {
     list_selection_subscription: ?@import("../../base/common/event.zig").SignalSubscription = null,
     list_scroll_subscription: ?@import("../../base/common/event.zig").SignalSubscription = null,
     terminal_focus_subscription: ?@import("../../base/common/event.zig").SignalSubscription = null,
+    terminal_output_subscription: ?@import("../../base/common/event.zig").SignalSubscription = null,
+    terminal_readiness_loop: ?*ui.HostLoop = null,
     activity_bar_subscription: ?@import("../../base/common/event.zig").SignalSubscription = null,
     is_pasting: bool = false,
     terminal_suggest: @import("../contrib/terminalContrib/suggest/browser/terminal.suggest.contribution.zig").Registration,
@@ -679,6 +681,8 @@ pub const TerminalWorkbench = struct {
         self.terminal_input = .{};
         self.terminal_tabbed_view = .{ .on_list_focus = .{ .context = self, .changed = onTerminalListFocus } };
         self.terminal_focus_subscription = null;
+        self.terminal_output_subscription = null;
+        self.terminal_readiness_loop = null;
         self.focus_subscriptions = .{ null, null, null, null, null };
         self.list_focus_subscription = null;
         self.list_selection_subscription = null;
@@ -2480,6 +2484,8 @@ pub const TerminalWorkbench = struct {
         self.sidebar_part.setFocused(false);
         for (self.focus_subscriptions) |subscription| if (subscription) |value| value.dispose();
         if (self.terminal_focus_subscription) |subscription| subscription.dispose();
+        if (self.terminal_output_subscription) |subscription| subscription.dispose();
+        self.terminal_output_subscription = null;
         self.terminal_tabbed_view.on_list_focus = null;
         if (self.activity_bar_subscription) |subscription| subscription.dispose();
         self.activity_bar_subscription = null;
@@ -3426,6 +3432,7 @@ pub const TerminalWorkbench = struct {
             .pty_host = self.pty_host,
         });
         try self.attachTerminalService(service);
+        if (self.terminal_readiness_loop) |loop| try service.attachReadiness(loop);
         return service;
     }
 
@@ -3525,8 +3532,17 @@ pub const TerminalWorkbench = struct {
             self.terminal_focus_subscription.?.dispose();
             self.terminal_focus_subscription = null;
         }
+        self.terminal_output_subscription = try service.on_did_change_output.listenSignal(self, onTerminalOutputChanged);
+        errdefer {
+            self.terminal_output_subscription.?.dispose();
+            self.terminal_output_subscription = null;
+        }
         if (self.context_keys != null) try self.terminal_context.attach(service);
         self.terminal_service = service;
+    }
+
+    fn onTerminalOutputChanged(self: *TerminalWorkbench) !void {
+        self.requestFrame();
     }
 
     pub fn showTerminal(self: *TerminalWorkbench) !void {

@@ -7990,6 +7990,7 @@ test "Workbench: breadcrumb row shows the workspace-relative path" {
 
     var needs_frame = false;
     var host = try @import("../vs/workbench/electron-browser/terminalHost.zig").TerminalHostLoop.init(workbench, &out.writer, null, null);
+    try host.attachReadiness();
     defer host.deinit();
     host.scheduleFrames(&needs_frame);
     try control.model.?.refresh();
@@ -12551,6 +12552,7 @@ test "terminal host flushes final output and fires one exit before removing pane
     var output: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer output.deinit();
     var host = try @import("../vs/workbench/electron-browser/terminalHost.zig").TerminalHostLoop.init(workbench, &output.writer, null, null);
+    try host.attachReadiness();
     defer host.deinit();
     const script = "read line; printf '\\033]2;last-output\\007'; exit ";
     const editor = workbench.launchTerminalProcess("editor", "/bin/sh", &.{ "-c", script ++ "17" }, null) catch |err| switch (err) {

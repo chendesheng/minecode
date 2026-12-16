@@ -106,13 +106,19 @@ pub const HostLoop = struct {
         if (comptime builtin.os.tag == .windows) return error.UnsupportedPlatform;
         const generation = self.next_fd_generation;
         self.next_fd_generation +%= 1;
-        try self.registered_fds.append(self.allocator, .{
+        const reserved: RegisteredFd = .{
             .fd = fd,
             .events = events,
             .context = context,
             .on_ready = on_ready,
             .generation = generation,
-        });
+        };
+        for (self.registered_fds.items, 0..) |source, index| {
+            if (source.active) continue;
+            self.registered_fds.items[index] = reserved;
+            return .{ .index = index, .generation = generation };
+        }
+        try self.registered_fds.append(self.allocator, reserved);
         return .{ .index = self.registered_fds.items.len - 1, .generation = generation };
     }
 
@@ -121,6 +127,15 @@ pub const HostLoop = struct {
         const source = &self.registered_fds.items[registration.index];
         if (source.generation != registration.generation) return;
         source.active = false;
+    }
+
+    /// Changes the polled events for an active registration. The descriptor
+    /// and callback stay in place; reused slots get a new generation.
+    pub fn updateFd(self: *HostLoop, registration: FdRegistration, events: i16) void {
+        if (registration.index >= self.registered_fds.items.len) return;
+        const source = &self.registered_fds.items[registration.index];
+        if (!source.active or source.generation != registration.generation) return;
+        source.events = events;
     }
 
     pub fn appendInitialBytes(self: *HostLoop, bytes: []const u8) !void {

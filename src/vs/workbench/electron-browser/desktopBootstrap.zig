@@ -636,6 +636,7 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
 
     var needs_render = false;
     var terminal_host = try TerminalHostLoop.init(workbench, out, probe_result.leftover, null);
+    try terminal_host.attachReadiness();
     defer terminal_host.deinit();
     terminal_host.setKeyboard(keyboard);
     terminal_host.scheduleFrames(&needs_render);

@@ -109,6 +109,7 @@ test "app: first frame renders an SVG image preview without a mounted text view"
     var out: Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     var host = try TerminalHostLoop.init(workbench, &out.writer, null, null);
+    try host.attachReadiness();
     defer host.deinit();
     try host.renderFirst();
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "\x1b_Ga=t,f=100") != null);
@@ -960,6 +961,7 @@ test "app: pager opens streamed git diff and git show in the native read-only co
             var out: Io.Writer.Allocating = .init(a);
             defer out.deinit();
             var loop = try terminal_workbench.TerminalHostLoop.init(wb, &out.writer, null, null);
+            try loop.attachReadiness();
             defer loop.deinit();
             try loop.render();
             try std.testing.expect(std.mem.endsWith(u8, out.written(), "\x1b[?25h"));
