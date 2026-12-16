@@ -77,8 +77,16 @@ test "breadcrumbsWidget draws items, separators and hits" {
     try std.testing.expect(std.mem.indexOf(u8, text, "file.ts") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "main") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, ">") != null);
-    try std.testing.expect(widget.hitAt(widget.hits.items[0].start) == 0);
-    try std.testing.expect(widget.hitAt(widget.hits.items[2].start) == 2);
+    try std.testing.expect(widget.hitAt(widget.hitStart(0).?) == 0);
+    try std.testing.expect(widget.hitAt(widget.hitStart(2).?) == 2);
+
+    // An outline result may arrive between the last paint and the mouse
+    // press on the unchanged file prefix.
+    const file_x = widget.hitStart(1).?;
+    try widget.setItems(items[0..2]);
+    try std.testing.expectEqual(@as(?usize, 1), widget.hitAt(file_x));
+    try widget.setItems(&items);
+    try std.testing.expectEqual(@as(?usize, 1), widget.hitAt(file_x));
 }
 
 test "breadcrumbsWidget scrolls to reveal the last item" {
@@ -213,7 +221,10 @@ test "breadcrumbs widget: reveal, focus cancellation and label ellipsis" {
     try widget.drawDom(doc, root, 0, 80, style, false);
     try surface.paintFrame();
     try std.testing.expectEqual(@as(usize, 0), widget.scroll.offset);
-    try std.testing.expectEqual(@as(usize, 3), widget.hits.items.len);
+    for (0..3) |index| {
+        const start = widget.hitStart(index) orelse return error.ExpectedVisibleItem;
+        try std.testing.expectEqual(@as(?usize, index), widget.hitAt(start));
+    }
     const full_row = try surface.grid().rowText(allocator, 0);
     defer allocator.free(full_row);
     try std.testing.expect(std.mem.indexOf(u8, full_row, "Long heading with more text") != null);

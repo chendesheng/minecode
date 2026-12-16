@@ -8161,8 +8161,10 @@ test "Workbench: breadcrumb row shows the workspace-relative path" {
     try std.testing.expectEqual(expected_icon.glyph, breadcrumb_icon.codepoint);
     try std.testing.expectEqual(expected_icon.color, breadcrumb_icon.color);
 
-    const hit = control.widget.hits.items[0];
-    var click = ui.MouseEvent{ .kind = .down, .x = hit.start, .y = 1, .button = .left };
+    const start = control.widget.hitStart(0).?;
+    // A model change can publish items before the next frame is drawn.
+    try control.rebuildItems();
+    var click = ui.MouseEvent{ .kind = .down, .x = start, .y = 1, .button = .left };
     try std.testing.expect(dispatchDomPointer(workbench, &click));
     try std.testing.expect(!workbench.quick_access.inputService().isVisible());
     try std.testing.expect(workbench.breadcrumbs.pickerVisible());

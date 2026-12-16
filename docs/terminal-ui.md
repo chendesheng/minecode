@@ -1120,7 +1120,10 @@ The one-cell row uses the shared ScrollView without a separate scrollbar; both
 vertical and horizontal wheel input scroll the row, and keyboard focus reveals
 the focused item. Each item is bounded by 80% of the viewport width (from
 `editortitlecontrol.css`) and uses the UI library’s cell-aware text overflow
-ellipsis. An outline with symbols
+ellipsis. The widget resolves pointer cells and picker anchors from current
+item widths and scroll position. The browser finds the clicked item node.
+Here an outline change can replace the items between frames, so a click
+must work before the next paint. An outline with symbols
 but no active symbol has a clickable `…` that opens its root tree. A
 directory/file click opens an anchored cell overlay under the clicked item. The terminal overlay uses a
 continuous rounded frame in place of the browser context view's border and

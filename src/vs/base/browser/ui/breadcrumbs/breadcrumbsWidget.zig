@@ -5,7 +5,9 @@
 // rendering to `BreadcrumbsItem.render`. The terminal widget keeps the same
 // state machine (items, focused index, selected index, minimal reveal) and
 // builds one DOM row of item/separator spans (`drawDom`). The host mounts the
-// row under the editor group's title node.
+// row under the editor group's title node. The row delegates pointer events.
+// Cell coordinates replace the browser's item-node lookup using the current
+// scroll geometry, including between setItems and the next drawDom.
 //
 // Terminal adaptations, documented in `docs/terminal-ui.md`:
 // - The one-cell row cannot accommodate a separate horizontal scrollbar.
@@ -76,7 +78,6 @@ pub const separator_width: usize = 3;
 pub const BreadcrumbsWidget = struct {
     allocator: std.mem.Allocator,
     items: std.ArrayList(Item),
-    hits: std.array_list.Managed(Hit),
     on_did_select_item: Emitter(usize),
     on_did_focus_item: Emitter(usize),
     on_did_change_focus: Emitter(bool),
@@ -92,7 +93,6 @@ pub const BreadcrumbsWidget = struct {
         return .{
             .allocator = allocator,
             .items = .empty,
-            .hits = std.array_list.Managed(Hit).init(allocator),
             .on_did_select_item = Emitter(usize).init(allocator),
             .on_did_focus_item = Emitter(usize).init(allocator),
             .on_did_change_focus = Emitter(bool).init(allocator),
@@ -101,7 +101,6 @@ pub const BreadcrumbsWidget = struct {
 
     pub fn deinit(self: *BreadcrumbsWidget) void {
         self.items.deinit(self.allocator);
-        self.hits.deinit();
         self.on_did_select_item.deinit();
         self.on_did_focus_item.deinit();
         self.on_did_change_focus.deinit();
@@ -127,7 +126,6 @@ pub const BreadcrumbsWidget = struct {
     pub fn setItems(self: *BreadcrumbsWidget, items: []const Item) !void {
         self.items.clearRetainingCapacity();
         try self.items.appendSlice(self.allocator, items);
-        self.hits.clearRetainingCapacity();
         self.focused = null;
         self.selected = null;
         self.hovered = null;
@@ -269,9 +267,15 @@ pub const BreadcrumbsWidget = struct {
     }
 
     pub fn hitAt(self: *const BreadcrumbsWidget, x: usize) ?usize {
-        if (!self.enabled) return null;
-        for (self.hits.items) |hit| {
-            if (x >= hit.start and x < hit.end) return hit.index;
+        const width = self.scroll.viewport;
+        if (!self.enabled or x < self.viewport_x or x - self.viewport_x >= width) return null;
+        const col = self.scroll.offset + (x - self.viewport_x);
+        var start = paddingLeft(width);
+        for (0..self.items.items.len) |index| {
+            if (col < start) return null;
+            const end = start + self.itemWidthAt(index);
+            if (col < end) return index;
+            start = end + separator_width;
         }
         return null;
     }
@@ -292,7 +296,7 @@ pub const BreadcrumbsWidget = struct {
     /// `focus`/`hover` styling is applied per item.
     /// Builds the breadcrumb row under `parent`, which the host positions at
     /// the row's left edge. `x` is the absolute viewport column of that edge;
-    /// hits stay in viewport coordinates for the host's mouse routing.
+    /// pointer hits and picker anchors share the same viewport coordinates.
     pub fn drawDom(
         self: *BreadcrumbsWidget,
         doc: *ui.Document,
@@ -302,7 +306,6 @@ pub const BreadcrumbsWidget = struct {
         style: Style,
         focused_widget: bool,
     ) !void {
-        self.hits.clearRetainingCapacity();
         if (width == 0) {
             self.scroll.setExtents(0, 0);
             return;
@@ -383,7 +386,6 @@ pub const BreadcrumbsWidget = struct {
                 try label.setStyle(label_style);
             }
             col = item_end;
-            if (self.clippedHit(index, start, item_end)) |hit| try self.hits.append(hit);
         }
     }
 };
