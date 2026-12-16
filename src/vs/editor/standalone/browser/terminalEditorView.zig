@@ -1074,6 +1074,7 @@ pub const View = struct {
             .scrollbar_dragging = mouseScrollbarDragging,
             .drag_scrollbar = mouseDragScrollbar,
             .toggle_fold = mouseToggleFold,
+            .focus_text_area = mouseFocusTextArea,
             .dispatch_navigation = mouseDispatchNavigation,
             .select_on_line_numbers = mouseSelectOnLineNumbers,
             .now_ms = mouseNowMs,
@@ -1104,6 +1105,11 @@ pub const View = struct {
             event.preventDefault();
             event.stopPropagation();
         }
+    }
+
+    fn mouseFocusTextArea(context: *anyopaque) void {
+        const self: *View = @ptrCast(@alignCast(context));
+        self.focusEditor();
     }
 
     fn mouseIsScrollbarHit(context: *anyopaque, x: usize, y: usize) bool {

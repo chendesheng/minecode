@@ -31,6 +31,7 @@ pub const TerminalMouseHost = struct {
     scrollbar_dragging: *const fn (context: *anyopaque) bool,
     drag_scrollbar: *const fn (context: *anyopaque, x: usize, y: usize) void,
     toggle_fold: *const fn (context: *anyopaque, x: usize, y: usize) anyerror!bool,
+    focus_text_area: *const fn (context: *anyopaque) void,
     dispatch_navigation: *const fn (context: *anyopaque, data: @import("../view/viewController.zig").IMouseDispatchData) void,
     select_on_line_numbers: *const fn (context: *anyopaque) bool,
     now_ms: *const fn (context: *anyopaque) i64,
@@ -135,6 +136,10 @@ pub const TerminalMouseHandler = struct {
                 const button = event.button == .left or event.button == .middle;
                 const mac_ctrl_click = @import("builtin").os.tag == .macos and event.button == .left and event.mods.ctrl;
                 if (!event.default_prevented and button and !mac_ctrl_click and (content or line_numbers)) {
+                    // MouseHandler._onMouseDown focuses the editor before
+                    // selection listeners can replace the pressed line.
+                    event.preventDefault();
+                    host.focus_text_area(host.context);
                     if (target.view_position) |position| {
                         self.mouse_state.mods = event.mods;
                         self.mouse_state.button = event.button;
@@ -143,6 +148,8 @@ pub const TerminalMouseHandler = struct {
                         self.active = true;
                         return self.dispatchNavigation(host, target, event.mods.shift);
                     }
+                } else if (target.type == .gutter_glyph_margin or target.type == .gutter_line_decorations or target.type == .gutter_line_numbers) {
+                    event.preventDefault();
                 }
                 self.mouse_state.count = 0;
                 return false;
@@ -190,6 +197,7 @@ test "terminal mouse handler tracks a press, drag and release" {
     const State = struct {
         cursor: Position = Position.init(1, 1),
         selections: usize = 0,
+        focused_at: ?Position = null,
         clicks: usize = 0,
 
         fn element(_: *anyopaque, _: usize, _: usize) ?*ui.Node {
@@ -209,6 +217,10 @@ test "terminal mouse handler tracks a press, drag and release" {
         fn noWheel(_: *anyopaque, _: usize, _: usize) void {}
         fn noFold(_: *anyopaque, _: usize, _: usize) anyerror!bool {
             return false;
+        }
+        fn focus(context: *anyopaque) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.focused_at = self.cursor;
         }
         fn navigate(context: *anyopaque, data: controller.IMouseDispatchData) void {
             const self: *@This() = @ptrCast(@alignCast(context));
@@ -238,6 +250,7 @@ test "terminal mouse handler tracks a press, drag and release" {
         .scrollbar_dragging = State.notDragging,
         .drag_scrollbar = State.noWheel,
         .toggle_fold = State.noFold,
+        .focus_text_area = State.focus,
         .dispatch_navigation = State.navigate,
         .select_on_line_numbers = State.selectLines,
         .now_ms = State.now,
@@ -247,6 +260,8 @@ test "terminal mouse handler tracks a press, drag and release" {
 
     var down = ui.MouseEvent{ .kind = .down, .x = 2, .y = 0, .button = .left };
     try testing.expect(try handler.dispatch(host, &down, .{ .type = .content_text, .view_position = Position.init(1, down.x + 1), .mouse_column = down.x + 1 }));
+    try testing.expect(down.default_prevented);
+    try testing.expect(state.focused_at.?.equals(Position.init(1, 1)));
     try testing.expectEqual(@as(usize, 3), state.cursor.column);
 
     var move = ui.MouseEvent{ .kind = .move, .x = 5, .y = 0, .button = .left };
@@ -309,6 +324,7 @@ test "terminal mouse handler forwards the click count to the synthesized click" 
         .scrollbar_dragging = State.notDragging,
         .drag_scrollbar = State.noWheel,
         .toggle_fold = State.noFold,
+        .focus_text_area = State.noEnd,
         .dispatch_navigation = State.noNavigation,
         .select_on_line_numbers = State.selectLines,
         .now_ms = State.now,
