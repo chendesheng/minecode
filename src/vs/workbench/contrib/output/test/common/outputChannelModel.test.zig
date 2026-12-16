@@ -30,7 +30,7 @@ test "Output: file-backed channel append, clear, replace and selected-channel li
     try files.writeFileUri(uri, "firsté\n", .{ .create = true, .overwrite = true });
     const channel = try output.registerChannel(.{ .id = "first", .label = "First", .source = uri });
     _ = try output.registerChannel(.{ .id = "second", .label = "Second", .source = uri });
-    try std.testing.expect(try output.showChannel("first"));
+    try std.testing.expect(try output.setActiveChannel("first"));
     output.setVisible(true);
     try std.testing.expectEqualStrings("firsté\n", channel.model.content);
     try output.update("first", .Clear, "firsté\n".len);
@@ -65,7 +65,7 @@ test "Output: source-less channels keep append/replace/clear content in memory" 
 
     const tasks = try output.registerChannel(.{ .id = "tasks", .label = "Tasks" });
     try std.testing.expect(tasks.descriptor.source == null);
-    try std.testing.expect(try output.showChannel("tasks"));
+    try std.testing.expect(try output.setActiveChannel("tasks"));
     try output.append("tasks", "build started\n");
     try std.testing.expectEqualStrings("build started\n", tasks.model.content);
     try output.append("tasks", "build failed\n");

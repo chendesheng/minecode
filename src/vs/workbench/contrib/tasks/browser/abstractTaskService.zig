@@ -81,7 +81,6 @@ pub const Host = struct {
     reuse_terminal: ?*const fn (*anyopaque, Allocator, Value) anyerror!?*TerminalInstance = null,
     terminate_terminal: ?*const fn (*anyopaque, usize) anyerror!void = null,
     show_terminal: ?*const fn (*anyopaque, usize, bool) anyerror!void = null,
-    show_output: ?*const fn (*anyopaque) void = null,
     open_tasks_config: ?*const fn (*anyopaque, TaskConfigFile) anyerror!void = null,
     /// Resolves `${config:key}` from the workbench configuration service.
     resolve_config: ?*const fn (*anyopaque, Allocator, []const u8) anyerror!?[]const u8 = null,
@@ -1140,7 +1139,8 @@ pub const AbstractTaskService = struct {
     }
 
     pub fn showTaskOutput(self: *@This()) void {
-        if (self.host.show_output) |show| show(self.host.context);
+        const output = self.host.output orelse return;
+        _ = output.showChannel(@import("../../../services/output/common/output.zig").TASKS_OUTPUT_CHANNEL_ID, true) catch return;
     }
 
     fn registerSupportedExecutions(context: *anyopaque, custom: ?bool, shell: ?bool, process: ?bool) void {

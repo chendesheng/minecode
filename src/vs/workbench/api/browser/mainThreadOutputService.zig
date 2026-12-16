@@ -81,10 +81,8 @@ pub const MainThreadOutputService = struct {
             const till = if (args.len > 2 and args[2] == .json and args[2].json == .integer) std.math.cast(usize, args[2].json.integer) else null;
             if (mode == .Append or till != null) try self.service.update(id, mode, till);
         } else if (std.mem.eql(u8, method, "$reveal")) {
-            if (try self.service.showChannel(id)) {
-                const preserve = args.len > 1 and args[1] == .json and args[1].json == .bool and args[1].json.bool;
-                _ = try self.views.openView(OutputView, !preserve);
-            }
+            const preserve = args.len > 1 and args[1] == .json and args[1].json == .bool and args[1].json.bool;
+            _ = try self.service.showChannel(id, preserve);
         } else if (std.mem.eql(u8, method, "$close")) {
             if (self.service.active) |channel| if (std.mem.eql(u8, channel.descriptor.id, id)) try self.views.closeView(OutputView.ID);
         } else if (std.mem.eql(u8, method, "$dispose")) {

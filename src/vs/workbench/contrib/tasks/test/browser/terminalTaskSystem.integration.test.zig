@@ -188,6 +188,20 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
             try std.testing.expectEqualStrings("diagnostic\n", wb.output_service.getChannel("tasks").?.model.content);
         }
 
+        test "Output: preserving focus still reveals an already active channel" {
+            const window = try TestWindow.initWithOptions(std.testing.allocator, std.testing.io, &.{}, 80, 24, .{}, null);
+            defer window.deinit();
+            const wb = window.workbench;
+            const id = @import("../../../../services/output/common/output.zig").OUTPUT_VIEW_ID;
+            try std.testing.expect(try wb.output_service.setActiveChannel("tasks"));
+            try std.testing.expect(!wb.views_api.isViewVisible(id));
+            try std.testing.expect(try wb.output_service.showChannel("tasks", true));
+            try std.testing.expect(wb.views_api.isViewVisible(id));
+            try std.testing.expect(!wb.panel_part.hasCompositeFocus(id));
+            try std.testing.expect(try wb.output_service.showChannel("tasks", false));
+            try std.testing.expect(wb.panel_part.hasCompositeFocus(id));
+        }
+
         test "Output: Show Output Channels selects a registered channel" {
             const a = std.testing.allocator;
             const io = std.testing.io;
@@ -195,7 +209,7 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
             defer window.deinit();
             const wb = window.workbench;
             _ = try wb.output_service.registerChannel(.{ .id = "other", .label = "Other" });
-            try std.testing.expect(try wb.output_service.showChannel("other"));
+            try std.testing.expect(try wb.output_service.setActiveChannel("other"));
             try wb.commands.execute("workbench.action.output.showOutputChannels");
             const picker = wb.quick_access.inputService().pickerRef();
             try std.testing.expect(picker.isVisible());
@@ -219,7 +233,7 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
             const window = try TestWindow.initWithOptions(a, io, &.{}, 80, 24, .{}, null);
             defer window.deinit();
             const wb = window.workbench;
-            _ = try wb.output_service.showChannel("tasks");
+            _ = try wb.output_service.setActiveChannel("tasks");
             try wb.output_service.append("tasks", "keep this\nskip that\n");
             const view = &wb.output_view.?;
             const event: @import("ui").KeyEvent = .{ .key = .{ .char = 'f' }, .mods = .{ .ctrl = true } };
@@ -318,7 +332,7 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
             const window = try TestWindow.initWithOptions(a, io, &.{}, 80, 24, .{}, null);
             defer window.deinit();
             const wb = window.workbench;
-            _ = try wb.output_service.showChannel("tasks");
+            _ = try wb.output_service.setActiveChannel("tasks");
             try wb.commands.execute("workbench.action.openActiveLogOutputFile");
         }
 
@@ -334,7 +348,7 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
             const window = try TestWindow.initWithOptions(a, io, &.{}, 80, 24, .{}, null);
             defer window.deinit();
             const wb = window.workbench;
-            _ = try wb.output_service.showChannel("tasks");
+            _ = try wb.output_service.setActiveChannel("tasks");
             try wb.output_service.append("tasks", "saved output\n");
             try wb.commands.execute("workbench.action.saveActiveLogOutputAs");
             const picker = wb.quick_access.inputService().pickerRef();
@@ -369,7 +383,7 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
             defer window.deinit();
             const wb = window.workbench;
             _ = try wb.output_service.registerChannel(.{ .id = "other", .label = "Other" });
-            _ = try wb.output_service.showChannel("tasks");
+            _ = try wb.output_service.setActiveChannel("tasks");
             const view = &wb.output_view.?;
             try std.testing.expect(try view.handleKey(&.{ .key = .enter }));
             const picker = wb.quick_access.inputService().pickerRef();
@@ -397,7 +411,7 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
             const window = try TestWindow.initWithOptions(a, io, &.{}, 80, 24, .{}, null);
             defer window.deinit();
             const wb = window.workbench;
-            _ = try wb.output_service.showChannel("tasks");
+            _ = try wb.output_service.setActiveChannel("tasks");
             try wb.output_service.append("tasks", "content\n");
             try wb.commands.execute("workbench.output.action.clearOutput");
             try std.testing.expectEqual(@as(usize, 0), wb.output_service.getChannel("tasks").?.model.content.len);
@@ -440,7 +454,7 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
             defer window.deinit();
             const wb = window.workbench;
             _ = try wb.output_service.registerChannel(.{ .id = "file-log", .label = "File Log", .source = try std.Uri.parse(encoded) });
-            _ = try wb.output_service.showChannel("file-log");
+            _ = try wb.output_service.setActiveChannel("file-log");
             try wb.output_service.update("file-log", .Append, null);
             try std.testing.expectEqualStrings("old\n", wb.output_service.getChannel("file-log").?.model.content);
             try wb.commands.execute("workbench.output.action.clearOutput");

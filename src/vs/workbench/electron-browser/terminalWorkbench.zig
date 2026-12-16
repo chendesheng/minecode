@@ -1546,6 +1546,7 @@ pub const TerminalWorkbench = struct {
             ViewRegistration.pointerSlot(extensions_views.ExtensionsListView, &self.extensions_controller.list, .{ .container = extensions_views.ExtensionsListView.ID }),
         }) |registration| try self.window_views.registerView(registration);
         self.views_api = self.window_views.interface();
+        self.output_service.views = self.views_api;
         self.output_view = .{ .service = &self.output_service, .views = self.views_api, .pane = &self.panel_part.pane, .layout = self.layout_api, .host = .{ .context = self, .changed = requestWorkbenchFrame, .open_path = openOutputPathHost }, .quick_input = self.quick_access.inputService() };
         errdefer {
             self.output_view.?.deinit();
@@ -2937,13 +2938,6 @@ pub const TerminalWorkbench = struct {
         return true;
     }
 
-    /// Selects an output channel and reveals the Output view, matching
-    /// `IOutputService.showChannel` plus the view reveal used by task logging.
-    pub fn showOutputChannel(self: *TerminalWorkbench, id: []const u8, focus: bool) !void {
-        if (!try self.output_service.showChannel(id)) return;
-        _ = try self.views_api.openView(@import("../contrib/output/browser/outputView.zig").OutputViewPane, focus);
-    }
-
     pub fn terminalFocused(self: *const TerminalWorkbench) bool {
         return self.terminal_controller.terminalFocused();
     }
@@ -2973,10 +2967,6 @@ pub const TerminalWorkbench = struct {
             fn workspaceFolderPath(context: *anyopaque) ?[]const u8 {
                 const window: *TerminalWorkbench = @ptrCast(@alignCast(context));
                 return window.workspaceFolderPath();
-            }
-            fn openOutputChannel(context: *anyopaque, id: []const u8, focus: bool) anyerror!void {
-                const window: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                try window.showOutputChannel(id, focus);
             }
             fn panelTerminalsRemoved(context: *anyopaque, service: *TerminalService) anyerror!void {
                 const window: *TerminalWorkbench = @ptrCast(@alignCast(context));
@@ -3015,7 +3005,6 @@ pub const TerminalWorkbench = struct {
             .close_tab = Adapter.closeTab,
             .open_path_with_options = Adapter.openPathWithOptions,
             .workspace_folder_path = Adapter.workspaceFolderPath,
-            .open_output_channel = Adapter.openOutputChannel,
             .on_panel_terminals_removed = Adapter.panelTerminalsRemoved,
         } };
         try self.task_host.?.init();

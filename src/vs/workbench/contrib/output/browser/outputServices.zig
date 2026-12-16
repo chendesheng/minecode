@@ -23,6 +23,7 @@ pub const OutputService = struct {
     loggers: *FileLoggerService,
     channels: std.ArrayList(*OutputChannel) = .empty,
     active: ?*OutputChannel = null,
+    views: ?@import("../../../services/views/common/viewsService.zig").IViewsService = null,
     visible: bool = false,
     filter_text: ?[]u8 = null,
     filter_trace: bool = true,
@@ -201,7 +202,17 @@ pub const OutputService = struct {
         }
     }
 
-    pub fn showChannel(self: *OutputService, id: []const u8) !bool {
+    /// Upstream showChannel selects the model before opening the view.
+    /// The terminal view reads that model when the composite becomes visible.
+    pub fn showChannel(self: *OutputService, id: []const u8, preserve_focus: bool) !bool {
+        if (!try self.setActiveChannel(id)) return false;
+        if (self.views) |views| {
+            _ = try views.openView(@import("outputView.zig").OutputViewPane, !preserve_focus);
+        }
+        return true;
+    }
+
+    pub fn setActiveChannel(self: *OutputService, id: []const u8) !bool {
         const channel = self.getChannel(id) orelse return false;
         const changed = self.active != channel;
         self.active = channel;
@@ -232,7 +243,7 @@ pub const OutputService = struct {
         const active = self.active orelse return;
         const index = std.mem.indexOfScalar(*OutputChannel, self.channels.items, active) orelse return;
         const len = self.channels.items.len;
-        _ = try self.showChannel(self.channels.items[if (backwards) (index + len - 1) % len else (index + 1) % len].descriptor.id);
+        _ = try self.setActiveChannel(self.channels.items[if (backwards) (index + len - 1) % len else (index + 1) % len].descriptor.id);
     }
 
     fn onFilesChanged(event: files.FileChangesEvent, self: *OutputService) !void {

@@ -156,7 +156,7 @@ pub const OutputViewPane = struct {
             const self: *ChannelPick = @ptrCast(@alignCast(context));
             defer self.destroy();
             const selected_item = item orelse return;
-            _ = try self.service.showChannel(selected_item.id);
+            _ = try self.service.showChannel(selected_item.id, true);
         }
     };
 

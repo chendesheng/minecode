@@ -3875,9 +3875,9 @@ test "Workbench: Output mounted link click opens its file and wheel scrolls once
     defer workbench_window.deinit();
     const workbench = workbench_window.workbench;
     _ = try workbench.output_service.registerChannel(.{ .id = "links", .label = "Links" });
-    _ = try workbench.output_service.showChannel("links");
+    _ = try workbench.output_service.setActiveChannel("links");
     try workbench.output_service.append("links", content.items);
-    try workbench.showOutputChannel("links", true);
+    try std.testing.expect(try workbench.output_service.showChannel("links", false));
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     try renderFrame(workbench, &out.writer);

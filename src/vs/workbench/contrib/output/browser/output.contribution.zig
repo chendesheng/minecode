@@ -137,7 +137,6 @@ const SwitchState = struct {
     allocator: std.mem.Allocator,
     arena: std.heap.ArenaAllocator,
     service: *@import("outputServices.zig").OutputService,
-    views: views_service.IViewsService,
     items: []const QuickPickItem,
 
     fn onPick(context: *anyopaque, item: ?*const quick_input.Item) anyerror!void {
@@ -147,8 +146,7 @@ const SwitchState = struct {
             self.allocator.destroy(self);
         }
         const selected = item orelse return;
-        if (!try self.service.showChannel(selected.id)) return;
-        _ = try self.views.openView(OutputView, true);
+        _ = try self.service.showChannel(selected.id, false);
     }
 };
 
@@ -161,7 +159,6 @@ fn showChannels(_: *anyopaque, accessor: ServicesAccessor) !void {
         .allocator = view.service.allocator,
         .arena = .init(view.service.allocator),
         .service = view.service,
-        .views = api,
         .items = &.{},
     };
     errdefer {

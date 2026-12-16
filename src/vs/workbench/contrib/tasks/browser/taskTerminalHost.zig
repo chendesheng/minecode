@@ -63,7 +63,6 @@ pub const Host = struct {
     close_tab: *const fn (*anyopaque, *GroupPane, *editor_pane.Tab) anyerror!void,
     open_path_with_options: *const fn (*anyopaque, []const u8, editor_service_mod.OpenOptions) anyerror!void,
     workspace_folder_path: *const fn (*anyopaque) ?[]const u8,
-    open_output_channel: *const fn (*anyopaque, []const u8, bool) anyerror!void,
     on_panel_terminals_removed: *const fn (*anyopaque, *TerminalService) anyerror!void,
 };
 
@@ -120,7 +119,6 @@ pub const Controller = struct {
             .reuse_terminal = reuseTaskTerminalHost,
             .terminate_terminal = terminateTaskTerminalHost,
             .show_terminal = showTaskTerminalHost,
-            .show_output = showTaskOutputHost,
             .open_tasks_config = openTasksConfigHost,
             .resolve_config = resolveTaskConfigVariable,
             .recent_tasks_get = loadRecentTasksHost,
@@ -356,12 +354,6 @@ pub const Controller = struct {
     fn showTaskTerminalHost(context: *anyopaque, id: usize, focus: bool) anyerror!void {
         const self: *Controller = @ptrCast(@alignCast(context));
         try self.host.show_extension_terminal(self.host.context, id, !focus);
-    }
-
-    fn showTaskOutputHost(context: *anyopaque) void {
-        const self: *Controller = @ptrCast(@alignCast(context));
-        self.host.open_output_channel(self.host.context, @import("../../../services/output/common/output.zig").TASKS_OUTPUT_CHANNEL_ID, true) catch {};
-        self.host.request_frame(self.host.context);
     }
 
     fn tasksConfigPath(self: *Controller, file: task_service_mod.TaskConfigFile) !?[]u8 {
