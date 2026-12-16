@@ -32,6 +32,7 @@ pub const AccessibleView = struct {
     is_pasting: bool = false,
     focused_action: ?usize = null,
     showing_custom_help: bool = false,
+    layer: ?*ui.Node = null,
     container: ?*ui.Node = null,
     caption: ?*ui.Node = null,
     editor_container: ?*ui.Node = null,
@@ -67,7 +68,7 @@ pub const AccessibleView = struct {
 
     fn deinit(self: *AccessibleView) void {
         self.view.deinit();
-        if (self.container) |node| {
+        if (self.layer) |node| {
             node.remove();
             node.release();
         }
@@ -120,16 +121,21 @@ pub const AccessibleView = struct {
     fn mount(self: *AccessibleView, parent: *ui.Node) !void {
         if (self.container != null) return;
         const doc = parent.ownerDocument();
+        const layer = try doc.createElement(.div);
+        errdefer layer.remove();
+        try layer.setStyle(.{ .position = .absolute, .left = .{ .cells = 0 }, .top = .{ .cells = 0 }, .width = .{ .percent = 100 }, .height = .{ .percent = 100 } });
+        layer.setPointerEvents(true);
         const container = try doc.createElement(.div);
-        errdefer container.remove();
+        _ = try layer.appendChild(container);
         const caption = try doc.createElement(.div);
         _ = try container.appendChild(caption);
         try caption.setStyle(.{ .position = .absolute, .width = .{ .percent = 100 }, .height = .{ .cells = 1 } });
         const editor = try doc.createElement(.div);
         _ = try container.appendChild(editor);
         try editor.setStyle(.{ .position = .absolute, .top = .{ .cells = 1 }, .width = .{ .percent = 100 } });
-        _ = try parent.appendChild(container);
-        self.container = container.retain();
+        _ = try parent.appendChild(layer);
+        self.layer = layer.retain();
+        self.container = container;
         self.caption = caption;
         self.editor_container = editor;
     }
@@ -301,7 +307,12 @@ pub const AccessibleViewService = struct {
         if (view.container == null) {
             try view.mount(parent);
             const container = view.container.?;
-            container.setPointerEvents(true);
+            try view.layer.?.addEventListener(.{
+                .context = self,
+                .mouse_down = onMouse,
+                .mouse_move = onMouse,
+                .mouse_up = onMouse,
+            });
             try container.addEventListener(.{ .context = self, .key_down = onKeyDown });
             container.setFocusable(true);
             try container.setTabIndex(-1);
@@ -515,7 +526,16 @@ pub const AccessibleViewService = struct {
         return true;
     }
 
-    pub fn handleMouse(self: *AccessibleViewService, event: *const ui.MouseEvent, pointer: *ui.Pointer) !bool {
+    fn onMouse(context: ?*anyopaque, event: *ui.MouseEvent) void {
+        const self: *AccessibleViewService = @ptrCast(@alignCast(context.?));
+        const window = self.ui_window orelse return;
+        if (self.handleMouse(event, &window.pointer) catch true) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+    }
+
+    fn handleMouse(self: *AccessibleViewService, event: *const ui.MouseEvent, pointer: *ui.Pointer) !bool {
         const view = if (self.current) |*value| value else return false;
         const bounds = view.bounds;
         if (event.x < bounds.x.snap() or event.x >= bounds.right().snap() or event.y < bounds.y.snap() or event.y >= bounds.bottom().snap()) {

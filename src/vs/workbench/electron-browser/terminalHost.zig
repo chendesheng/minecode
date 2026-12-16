@@ -247,17 +247,18 @@ pub fn beginMousePointer(self: *Workbench) void {
     self.ui_window.pointer = .default;
 }
 
-/// Match renderFrame's viewport overlays. A select popup is a sibling of
-/// the workbench, so its rows have no editor group or pane-local coordinates.
+/// Both viewport popups and the workbench's active ContextView receive
+/// document coordinates before a pane resolves its local editor target.
 pub fn handleOverlayMouse(self: *Workbench, event: *ui.MouseEvent) !bool {
     const surface = self.ui_window;
     const viewport = surface.document().root orelse return false;
-    if (viewport.firstChild() == viewport.lastChild()) return false;
+    const context_view = if (self.context_view_service.delegate != null) self.context_view_service.element else null;
+    if (context_view == null and viewport.firstChild() == viewport.lastChild()) return false;
 
     const target = try surface.elementFromPoint(event.x, event.y) orelse return false;
     var layer = target;
     while (layer.parent != viewport) layer = layer.parent orelse return false;
-    if (layer == self.layout.main_container) return false;
+    if (layer == self.layout.main_container and (context_view == null or !context_view.?.contains(target))) return false;
 
     if (event.kind == .move) self.ui_window.pointer = target.computedStyle().pointer;
     _ = try surface.dispatchMouseAt(event);

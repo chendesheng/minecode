@@ -1036,7 +1036,10 @@ pub const View = struct {
             break :hit if (self.ownsNode(node)) node else null;
         } else try self.elementAt(event.x, event.y);
         const target = hit orelse (self.root_node orelse return false);
-        self.dispatchAt(target, event);
+        // A mounted editor can receive the bubbling DOM event directly.
+        // Keep mouse target and selection processing, without dispatching
+        // that same sample recursively into its containing control.
+        if (event.current_target == null or event.document != surface.document()) self.dispatchAt(target, event);
         if (event.kind == .down and event.y >= self.top_inset_rows and event.x < self.editor.textAreaRight() and !self.pointInWidget(event.x, event.y)) {
             const row = event.y - self.top_inset_rows;
             if (row < self.editor.textHeight()) {

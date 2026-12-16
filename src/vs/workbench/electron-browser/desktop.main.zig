@@ -1212,7 +1212,6 @@ const InputDelivery = struct {
                     workbench.breadcrumbs.picker.?.dispatchMouse(event);
                     return;
                 }
-                if (!workbench.quick_access.isOpen() and try workbench.accessible_view.handleMouse(event, &workbench.ui_window.pointer)) return;
                 const statusbar = workbench.statusbar.main_part;
                 if (event.kind == .down and statusbar.activeInput() != null and statusbar.inputAt(event.x, event.y) == null) {
                     if (self.helix_runtime.host orelse self.vim_runtime.host) |host| host.resetKeyInput();
