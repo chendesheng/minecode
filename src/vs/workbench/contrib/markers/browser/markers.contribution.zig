@@ -24,7 +24,6 @@ pub const ActivityUpdater = struct {
     pub const Dependencies = struct {
         instance: *ActivityUpdater,
         activities: *ActivityService,
-        service: *const ?*MarkerService,
     };
 
     activities: ?*ActivityService = null,
@@ -33,22 +32,15 @@ pub const ActivityUpdater = struct {
     text: [64]u8 = undefined,
     published: bool = false,
 
-    pub fn createContribution(_: ServicesAccessor, args: *Dependencies) !@import("../../../../base/common/lifecycle.zig").IDisposable {
+    pub fn createContribution(accessor: ServicesAccessor, args: *Dependencies) !@import("../../../../base/common/lifecycle.zig").IDisposable {
         const self = args.instance;
         self.activities = args.activities;
         errdefer self.dispose();
-        if (args.service.*) |service| try self.attach(service);
-        return .from(ActivityUpdater, self, dispose);
-    }
-
-    pub fn attach(self: *ActivityUpdater, service: *MarkerService) !void {
-        // Language providers and Restored can arrive in either order.
-        if (self.activities == null or self.service == service) return;
-        const listener = try service.on_marker_changed.listenDisposable(self, onMarkerChanged);
-        if (self.listener) |old| old.dispose();
-        self.listener = listener;
+        const service = try accessor.get(@import("../../../../platform/markers/common/markerService.zig").marker_service_id);
         self.service = service;
+        self.listener = try service.on_marker_changed.listenDisposable(self, onMarkerChanged);
         try self.updateBadge();
+        return .from(ActivityUpdater, self, dispose);
     }
 
     fn onMarkerChanged(_: MarkerChangeEvent, self: *ActivityUpdater) !void {

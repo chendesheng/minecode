@@ -23,11 +23,11 @@ const common = @import("../common/markers.zig");
 pub const STATUS_ENTRY_ID = "status.problems";
 
 pub const MarkersStatusBar = struct {
-    pub const Dependencies = struct { allocator: Allocator, statusbar: *StatusbarService, markers: *const ?*MarkerService, theme: *const ?*@import("../../../browser/themeColors.zig").ThemeColors, instance: *?*MarkersStatusBar };
-    pub fn createContribution(_: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor, args: *Dependencies) !@import("../../../../base/common/lifecycle.zig").IDisposable {
-        const self = try init(args.allocator, args.statusbar);
+    pub const Dependencies = struct { allocator: Allocator, statusbar: *StatusbarService, theme: *const ?*@import("../../../browser/themeColors.zig").ThemeColors, instance: *?*MarkersStatusBar };
+    pub fn createContribution(accessor: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor, args: *Dependencies) !@import("../../../../base/common/lifecycle.zig").IDisposable {
+        const markers = try accessor.get(@import("../../../../platform/markers/common/markerService.zig").marker_service_id);
+        const self = try init(args.allocator, args.statusbar, markers);
         if (args.theme.*) |theme| self.setIconPresenter(theme.icons);
-        if (args.markers.*) |markers| self.attach(markers);
         self.instance = args.instance;
         args.instance.* = self;
         return .from(MarkersStatusBar, self, deinit);
@@ -36,32 +36,35 @@ pub const MarkersStatusBar = struct {
     instance: ?*?*MarkersStatusBar = null,
     allocator: Allocator,
     statusbar: *StatusbarService,
-    service: ?*MarkerService = null,
+    service: *MarkerService,
     accessor: ?EntryAccessor = null,
     listener: ?@import("../../../../base/common/event.zig").Emitter(MarkerChangeEvent).ListenerId = null,
     text_buf: [128]u8 = undefined,
     tooltip_buf: [160]u8 = undefined,
     icons: ?icon_presentation.IIconPresenter = null,
 
-    pub fn init(allocator: Allocator, statusbar_service: *StatusbarService) !*MarkersStatusBar {
+    pub fn init(allocator: Allocator, statusbar_service: *StatusbarService, service: *MarkerService) !*MarkersStatusBar {
         const self = try allocator.create(MarkersStatusBar);
-        errdefer allocator.destroy(self);
         self.* = .{
             .allocator = allocator,
             .statusbar = statusbar_service,
+            .service = service,
         };
+        errdefer self.deinit();
+        self.listener = try service.on_marker_changed.listen(self, onMarkerChanged);
         self.accessor = try statusbar_service.addEntry(.{
             .name = common.PROBLEMS_TITLE,
             .text = "",
             .command = .{ .id = common.Markers.TOGGLE_MARKERS_VIEW_ACTION_ID },
         }, STATUS_ENTRY_ID, .left, .{ .number = 50 });
+        self.update();
         return self;
     }
 
     pub fn deinit(self: *MarkersStatusBar) void {
         if (self.instance) |slot| slot.* = null;
         if (self.listener) |listener| {
-            if (self.service) |service| service.on_marker_changed.unlisten(listener);
+            self.service.on_marker_changed.unlisten(listener);
             self.listener = null;
         }
         if (self.accessor) |accessor| accessor.dispose();
@@ -74,35 +77,13 @@ pub const MarkersStatusBar = struct {
         self.update();
     }
 
-    pub fn attach(self: *MarkersStatusBar, service: *MarkerService) void {
-        if (self.service == service) {
-            self.update();
-            return;
-        }
-        if (self.listener) |listener| {
-            if (self.service) |old| old.on_marker_changed.unlisten(listener);
-            self.listener = null;
-        }
-        self.service = service;
-        self.listener = service.on_marker_changed.listen(self, onMarkerChanged) catch null;
-        self.update();
-    }
-
     fn onMarkerChanged(_: MarkerChangeEvent, self: *MarkersStatusBar) !void {
         self.update();
     }
 
     pub fn update(self: *MarkersStatusBar) void {
         const accessor = self.accessor orelse return;
-        if (self.service == null) {
-            accessor.update(.{
-                .name = common.PROBLEMS_TITLE,
-                .text = "",
-                .command = .{ .id = common.Markers.TOGGLE_MARKERS_VIEW_ACTION_ID },
-            });
-            return;
-        }
-        const stats = self.service.?.getStatistics();
+        const stats = self.service.getStatistics();
         const text = self.formatText(stats);
         const tooltip = self.formatTooltip(stats);
         accessor.update(.{
@@ -183,9 +164,8 @@ test "markersStatusBar: counts, packing and tooltip" {
     defer service.deinit();
     var statusbar_service = try StatusbarService.init(allocator);
     defer statusbar_service.deinit();
-    var status = try MarkersStatusBar.init(allocator, &statusbar_service);
+    var status = try MarkersStatusBar.init(allocator, &statusbar_service, &service);
     defer status.deinit();
-    status.attach(&service);
 
     const entry = statusbar_service.main_part.model.findEntry(STATUS_ENTRY_ID).?;
     try std.testing.expect(std.mem.indexOf(u8, entry.item.text(), "0") != null);

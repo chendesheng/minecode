@@ -1446,7 +1446,7 @@ pub const OutlineView = struct {
     outlines: *OutlineService,
     editors: *const editor_service.IEditorService,
     lists: *list_service.ListService,
-    markers: *const ?*MarkerService,
+    markers: *MarkerService,
     palette: *const ?*theme_colors_mod.ThemeColors,
     cell_borders: *const bool,
     menus: *@import("../../../browser/parts/sidebar/sidebarPart.zig").SidebarViewMenus,
@@ -1456,7 +1456,7 @@ pub const OutlineView = struct {
         const view = try OutlinePane.init(self.allocator, self.host, self.outlines);
         errdefer view.deinit();
         try view.registerList(self.lists);
-        try view.attachMarkerService(self.markers.*);
+        try view.attachMarkerService(self.markers);
         view.setThemeColors(self.palette.*);
         view.setBorderRendering(self.cell_borders.*);
         self.view.* = view;

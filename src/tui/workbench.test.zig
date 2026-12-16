@@ -2961,7 +2961,7 @@ test "Workbench: Problems panel, status count and range highlight" {
     pumpSidebarForTests(workbench);
     try workbench.enableLanguageFeatures();
     try restoreContributions(workbench);
-    const service = workbench.marker_service orelse return error.TestUnexpectedResult;
+    const service = &workbench.marker_service;
 
     const tab = workbench.activeTab() orelse return error.TestExpectedTab;
     var resource = markers_mod.Resource.fromUri(allocator, tab.editor.model.uri()) catch return error.TestUnexpectedResult;
@@ -3007,6 +3007,27 @@ test "Workbench: Problems panel, status count and range highlight" {
 
     try service.changeOne("test", resource, &.{}, null);
     try std.testing.expect(workbench.activity_service.getContainerBadgeDescription(PROBLEMS_CONTAINER_ID) == null);
+}
+
+test "Workbench: diagnostics outlive language activation and populate restored Problems" {
+    const window = try TestWindow.init(std.testing.allocator, std.testing.io, &.{}, 90, 16);
+    defer window.deinit();
+    const wb = window.workbench;
+    try std.testing.expect(wb.language_features == null);
+    const service = &wb.marker_service;
+    const resource = markers_mod.Resource{ .scheme = "file", .path = "/early.txt" };
+    try service.changeOne("task", resource, &.{.{ .severity = markers_mod.MarkerSeverity.Warning, .message = "early" }}, null);
+    try restoreContributions(wb);
+    try std.testing.expect(wb.activity_service.getContainerBadgeDescription(PROBLEMS_CONTAINER_ID) != null);
+    const status = wb.statusbar.main_part.model.findEntry("status.problems") orelse return error.MissingProblems;
+    try std.testing.expect(std.mem.endsWith(u8, status.item.text(), " 1"));
+    try wb.showProblems();
+    try std.testing.expect(wb.markers_controller.view.?.service == service);
+    try wb.enableLanguageFeatures();
+    try std.testing.expect(wb.editor_features.?.markers == service);
+    try std.testing.expectEqual(1, service.getStatistics().warnings);
+    try service.changeOne("task", resource, &.{}, null);
+    try std.testing.expect(wb.activity_service.getContainerBadgeDescription(PROBLEMS_CONTAINER_ID) == null);
 }
 
 test "Workbench: Problems view mode setting, context and title actions persist" {
@@ -3077,7 +3098,7 @@ test "Workbench: Problems table mode renders rows and follows filter and tree sw
     pumpSidebarForTests(workbench);
     try workbench.enableLanguageFeatures();
     try restoreContributions(workbench);
-    const service = workbench.marker_service orelse return error.TestUnexpectedResult;
+    const service = &workbench.marker_service;
     const tab = workbench.activeTab() orelse return error.TestExpectedTab;
     var resource = markers_mod.Resource.fromUri(allocator, tab.editor.model.uri()) catch return error.TestUnexpectedResult;
     defer resource.deinit(allocator);
@@ -3282,7 +3303,7 @@ test "Workbench: Problems quick fixes discover, list and apply" {
     const wb = window.workbench;
     defer window.deinit();
     try wb.enableLanguageFeatures();
-    const service = wb.marker_service orelse return error.TestUnexpectedResult;
+    const service = &wb.marker_service;
     const tab = wb.activeTab() orelse return error.TestExpectedTab;
     var resource = markers_mod.Resource.fromUri(allocator, tab.editor.model.uri()) catch return error.TestUnexpectedResult;
     defer resource.deinit(allocator);
@@ -3492,7 +3513,7 @@ test "Workbench: panel composite bar hosts Problems beside the Terminal" {
     try workbench.enableLanguageFeatures();
     try std.testing.expect(!workbench.geometry().panelShown());
 
-    const service = workbench.marker_service orelse return error.TestUnexpectedResult;
+    const service = &workbench.marker_service;
     const tab = workbench.activeTab() orelse return error.TestExpectedTab;
     var resource = markers_mod.Resource.fromUri(allocator, tab.editor.model.uri()) catch return error.TestUnexpectedResult;
     defer resource.deinit(allocator);
@@ -6601,10 +6622,10 @@ test "Workbench: settings JSON ignores unrelated application files" {
     try workbench.editor_api.openEditor(path, .{});
     const tab = workbench.activeTab() orelse return error.TestUnexpectedResult;
     try std.testing.expect(tab.editor.getContribution(SettingsEditorContribution).?.current_renderer == null);
-    const markers = try workbench.marker_service.?.read(allocator, .{ .owner = "UnsupportedSettingsRenderer" });
+    const markers = try workbench.marker_service.read(allocator, .{ .owner = "UnsupportedSettingsRenderer" });
     defer allocator.free(markers);
     try std.testing.expectEqual(0, markers.len);
-    try std.testing.expectEqual(0, workbench.marker_service.?.getStatistics().warnings);
+    try std.testing.expectEqual(0, workbench.marker_service.getStatistics().warnings);
 }
 
 test "Workbench: settings JSON follows workspace state and recognizes only the selected folder and workspace file" {
@@ -6633,7 +6654,7 @@ test "Workbench: settings JSON follows workspace state and recognizes only the s
     try wb.workspace.setConfiguration(workspace_path);
     try std.testing.expectEqual(.WORKSPACE_FOLDER, folder.current_renderer.?.settings.configuration_target);
     try std.testing.expect(workspace.current_renderer.?.settings.workspace_configuration);
-    const hints = try wb.marker_service.?.read(a, .{ .owner = "UnsupportedSettingsRenderer" });
+    const hints = try wb.marker_service.read(a, .{ .owner = "UnsupportedSettingsRenderer" });
     defer a.free(hints);
     try std.testing.expectEqual(2, hints.len);
     try wb.workspace.setConfiguration(null);
@@ -6659,7 +6680,7 @@ test "Workbench: settings JSON publishes hints, shows hover and counts only real
     const contribution = editor.getContribution(SettingsEditorContribution) orelse return error.MissingContribution;
     const renderer = contribution.current_renderer orelse return error.MissingRenderer;
     try workbench.enableLanguageFeatures();
-    const service = workbench.marker_service.?;
+    const service = &workbench.marker_service;
     try editor.setCursorPosition(Position.init(2, 7));
     try std.testing.expectEqual(1, renderer.edit.ids.len);
     try editor.setCursorPosition(Position.init(3, 7));
@@ -10531,7 +10552,7 @@ test "Workbench: content widgets show diagnostics in a rounded hover" {
     try workbench.initSidebar(root);
     pumpSidebarForTests(workbench);
     try workbench.enableLanguageFeatures();
-    const service = workbench.marker_service orelse return error.TestUnexpectedResult;
+    const service = &workbench.marker_service;
     const tab = workbench.activeTab() orelse return error.TestExpectedTab;
 
     var resource = markers_mod.Resource.fromUri(allocator, tab.editor.model.uri()) catch return error.TestUnexpectedResult;
@@ -16118,7 +16139,7 @@ test "Code editor service publishes registration changes after updating live edi
     try std.testing.expectEqual(2, paste.bindingCount());
     try std.testing.expect(paste.findBinding(wb.activeTab().?.editor) != null);
     try std.testing.expectEqual(wb.language_features, wb.activeTab().?.editor.language_features);
-    try std.testing.expectEqual(wb.marker_service, wb.activeTab().?.editor.marker_service);
+    try std.testing.expectEqual(&wb.marker_service, wb.activeTab().?.editor.marker_service);
 }
 
 test "Diff editor commands resolve the active snapshot pane through their service" {
@@ -19804,7 +19825,7 @@ test "Diff editor commands: marker hover opens related locations from both real 
         try renderFrame(wb, &frame.writer);
         var resource = try markers.Resource.fromUri(a, editor.model.uri());
         defer resource.deinit(a);
-        try wb.marker_service.?.changeOne("related-test", resource, &.{.{
+        try wb.marker_service.changeOne("related-test", resource, &.{.{
             .message = "Diagnostic message",
             .severity = markers.MarkerSeverity.Warning,
             .start_line_number = 1,
@@ -19923,7 +19944,7 @@ test "Diff editor commands: marker hover queries the full diagnostic and transfe
     for ([_]*Editor{ diff.original_editor, diff.modified_editor }) |editor| {
         var resource = try markers.Resource.fromUri(a, editor.model.uri());
         defer resource.deinit(a);
-        try wb.marker_service.?.changeOne("marker-fix", resource, &.{.{ .message = "Fix this diagnostic", .severity = markers.MarkerSeverity.Error, .start_line_number = 1, .start_column = 2, .end_line_number = 2, .end_column = 4 }}, null);
+        try wb.marker_service.changeOne("marker-fix", resource, &.{.{ .message = "Fix this diagnostic", .severity = markers.MarkerSeverity.Error, .start_line_number = 1, .start_column = 2, .end_line_number = 2, .end_column = 4 }}, null);
     }
     var frame: std.Io.Writer.Allocating = .init(a);
     defer frame.deinit();
@@ -20035,7 +20056,7 @@ test "Diff editor commands: View Problem mounts marker navigation and follows li
         defer resource.deinit(a);
         const first: marker_types.MarkerData = .{ .message = "First diagnostic", .severity = marker_types.MarkerSeverity.Error, .start_line_number = 1, .start_column = 2, .end_line_number = 1, .end_column = 5 };
         var second: marker_types.MarkerData = .{ .message = "Second diagnostic", .severity = marker_types.MarkerSeverity.Error, .start_line_number = 2, .start_column = 2, .end_line_number = 2, .end_column = 6 };
-        try wb.marker_service.?.changeOne("navigation", resource, &.{ first, second }, null);
+        try wb.marker_service.changeOne("navigation", resource, &.{ first, second }, null);
         const hover = editor.getContribution(HoverController).?;
         hover.showContentHover(Range.init(1, 2, 1, 3), .immediate, .keyboard, true);
         try renderFrame(wb, &frame.writer);
@@ -20067,17 +20088,17 @@ test "Diff editor commands: View Problem mounts marker navigation and follows li
         try wb.commands.execute("editor.action.marker.next");
         try std.testing.expectEqual(Position.init(2, 2), widget.position().?);
         second.message = "Updated live diagnostic";
-        try wb.marker_service.?.changeOne("navigation", resource, &.{ first, second }, null);
+        try wb.marker_service.changeOne("navigation", resource, &.{ first, second }, null);
         try std.testing.expectEqualStrings("Updated live diagnostic", widget.message.marker.?.message);
         try std.testing.expect(!widget.message.stale);
-        try wb.marker_service.?.changeOne("navigation", resource, &.{first}, null);
+        try wb.marker_service.changeOne("navigation", resource, &.{first}, null);
         try std.testing.expect(widget.message.stale);
         try wb.commands.execute("closeMarkersNavigation");
         try std.testing.expect(controller.widget == null and controller.model == null);
         try std.testing.expect(!keys.getValue("markersNavigationVisible").boolean);
-        try wb.marker_service.?.changeOne("navigation", resource, &.{}, null);
+        try wb.marker_service.changeOne("navigation", resource, &.{}, null);
     }
-    try wb.marker_service.?.changeOne("external-navigation", .{ .scheme = "file", .path = absolute_other }, &.{.{ .message = "External diagnostic", .severity = marker_types.MarkerSeverity.Error, .start_line_number = 2, .start_column = 3, .end_line_number = 2, .end_column = 7 }}, null);
+    try wb.marker_service.changeOne("external-navigation", .{ .scheme = "file", .path = absolute_other }, &.{.{ .message = "External diagnostic", .severity = marker_types.MarkerSeverity.Error, .start_line_number = 2, .start_column = 3, .end_line_number = 2, .end_column = 7 }}, null);
     try wb.commands.execute("editor.action.marker.nextInFiles");
     const cross_file = diff.modified_editor.getInstantiatedContribution(MarkerController).?;
     if (cross_file.model) |list| {
@@ -20148,7 +20169,7 @@ test "Diff editor commands: marker hover menu actions inherit workbench context 
     for ([_]*Editor{ diff.original_editor, diff.modified_editor }, [_][]const u8{ "Read-only Diagnostic Action", "Writable Diagnostic Action" }) |editor, label| {
         var resource = try marker_types.Resource.fromUri(a, editor.model.uri());
         defer resource.deinit(a);
-        try wb.marker_service.?.changeOne("menu-marker", resource, &.{.{ .message = "Diagnostic", .severity = marker_types.MarkerSeverity.Warning, .start_line_number = 1, .start_column = 2, .end_line_number = 1, .end_column = 5 }}, null);
+        try wb.marker_service.changeOne("menu-marker", resource, &.{.{ .message = "Diagnostic", .severity = marker_types.MarkerSeverity.Warning, .start_line_number = 1, .start_column = 2, .end_line_number = 1, .end_column = 5 }}, null);
         const controller = editor.getContribution(HoverController).?;
         controller.showContentHover(Range.init(1, 2, 1, 3), .immediate, .keyboard, false);
         const bar = controller.widget().widget.rendered.?.status_bar;
@@ -23165,22 +23186,22 @@ test "Workbench: markdown validation publishes and clears markers" {
     const deadline = time_compat.milliTimestamp(io) + 10000;
     while (time_compat.milliTimestamp(io) < deadline) {
         _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
-        const stats = workbench.marker_service.?.getStatistics();
+        const stats = workbench.marker_service.getStatistics();
         if (stats.errors + stats.warnings > 0) break;
         time_compat.sleepMillis(io, 1);
     }
-    const stats = workbench.marker_service.?.getStatistics();
+    const stats = workbench.marker_service.getStatistics();
     try std.testing.expect(stats.errors + stats.warnings > 0);
 
     try workbench.configuration_api.updateValue("markdown.validate.enabled", .{ .bool = false }, configuration.ConfigurationTarget.USER);
     const clear_deadline = time_compat.milliTimestamp(io) + 10000;
     while (time_compat.milliTimestamp(io) < clear_deadline) {
         _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
-        const cleared = workbench.marker_service.?.getStatistics();
+        const cleared = workbench.marker_service.getStatistics();
         if (cleared.errors + cleared.warnings == 0) break;
         time_compat.sleepMillis(io, 1);
     }
-    const cleared = workbench.marker_service.?.getStatistics();
+    const cleared = workbench.marker_service.getStatistics();
     try std.testing.expectEqual(@as(usize, 0), cleared.errors + cleared.warnings);
 }
 
@@ -23212,11 +23233,11 @@ test "Workbench: deinit with active markdown diagnostics unregisters marker list
     const deadline = time_compat.milliTimestamp(io) + 10000;
     while (time_compat.milliTimestamp(io) < deadline) {
         _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
-        const stats = workbench.marker_service.?.getStatistics();
+        const stats = workbench.marker_service.getStatistics();
         if (stats.errors + stats.warnings > 0) break;
         time_compat.sleepMillis(io, 1);
     }
-    const stats = workbench.marker_service.?.getStatistics();
+    const stats = workbench.marker_service.getStatistics();
     try std.testing.expect(stats.errors + stats.warnings > 0);
 }
 
@@ -23260,12 +23281,12 @@ test "Workbench: watched markdown target change revalidates open document diagno
     const initial_deadline = time_compat.milliTimestamp(io) + 10000;
     while (time_compat.milliTimestamp(io) < initial_deadline) {
         _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
-        const stats = workbench.marker_service.?.getStatistics();
+        const stats = workbench.marker_service.getStatistics();
         if (stats.errors + stats.warnings == 0) break;
         time_compat.sleepMillis(io, 1);
     }
     {
-        const stats = workbench.marker_service.?.getStatistics();
+        const stats = workbench.marker_service.getStatistics();
         try std.testing.expectEqual(@as(usize, 0), stats.errors + stats.warnings);
     }
 
@@ -23280,11 +23301,11 @@ test "Workbench: watched markdown target change revalidates open document diagno
     const revalidated_deadline = time_compat.milliTimestamp(io) + 10000;
     while (time_compat.milliTimestamp(io) < revalidated_deadline) {
         _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
-        const stats = workbench.marker_service.?.getStatistics();
+        const stats = workbench.marker_service.getStatistics();
         if (stats.errors + stats.warnings > 0) break;
         time_compat.sleepMillis(io, 1);
     }
-    const stats = workbench.marker_service.?.getStatistics();
+    const stats = workbench.marker_service.getStatistics();
     try std.testing.expect(stats.errors + stats.warnings > 0);
 
     // Clear the owned markers before teardown so closing the Markdown document
@@ -23293,7 +23314,7 @@ test "Workbench: watched markdown target change revalidates open document diagno
     const clear_deadline = time_compat.milliTimestamp(io) + 10000;
     while (time_compat.milliTimestamp(io) < clear_deadline) {
         _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
-        const cleared = workbench.marker_service.?.getStatistics();
+        const cleared = workbench.marker_service.getStatistics();
         if (cleared.errors + cleared.warnings == 0) break;
         time_compat.sleepMillis(io, 1);
     }

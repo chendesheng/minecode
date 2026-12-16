@@ -503,7 +503,7 @@ pub const TerminalWorkbench = struct {
     sticky_definition: sticky_definition_mod.Cache = .{},
     definitions_peek: definitions_peek_controller.Controller(Tab),
     document_semantic_tokens: ?*@import("../../editor/contrib/semanticTokens/browser/documentSemanticTokens.zig").DocumentSemanticTokensFeature = null,
-    marker_service: ?*MarkerService = null,
+    marker_service: MarkerService,
     marker_decorations: ?*MarkerDecorationsService = null,
     snippets: SnippetsService,
     focus: Focus = .editor,
@@ -721,7 +721,10 @@ pub const TerminalWorkbench = struct {
         self.paste_drop_controller = .{ .editor_context = self, .active_editor = paletteEditorErased };
         self.language_features = null;
         self.document_semantic_tokens = null;
-        self.marker_service = null;
+        // Files configuration and tasks need diagnostics before Ready.
+        // Editors borrow the same store until their decorations are disposed.
+        self.marker_service = .init(allocator);
+        errdefer self.marker_service.deinit();
         self.marker_decorations = null;
         self.editor_features = null;
         self.outline_view = null;
@@ -830,7 +833,7 @@ pub const TerminalWorkbench = struct {
         self.configured_languages = .{ .allocator = allocator, .part = self.part, .configuration = &self.configuration_binding };
         try self.configured_languages.attach();
         errdefer self.configured_languages.deinit();
-        self.files_configuration = .{ .allocator = self.allocator, .configuration = &self.configuration_api, .workspace = self.workspace, .on_did_change_readonly = .init(self.allocator) };
+        self.files_configuration = .{ .allocator = self.allocator, .marker_service = &self.marker_service, .configuration = &self.configuration_api, .workspace = self.workspace, .on_did_change_readonly = .init(self.allocator) };
         errdefer self.files_configuration.deinit();
         self.editor_configuration = .{ .files_configuration = &self.files_configuration, .part = self.part, .io = self.io, .configuration = &self.configuration_binding, .theme = &self.theme_controller.theme_palette, .tab_focus = &self.tab_focus };
         try self.editor_configuration.attach();
@@ -1080,6 +1083,7 @@ pub const TerminalWorkbench = struct {
         std.mem.swap(ServiceCollection, services, &self.services);
         errdefer self.services.deinit();
         _ = try self.services.set(@import("../../editor/contrib/wordHighlighter/browser/wordHighlighter.zig").session_service_id, &self.word_highlight_session);
+        _ = try self.services.set(@import("../../platform/markers/common/markerService.zig").marker_service_id, &self.marker_service);
         try self.initQuickAccess();
         errdefer self.text_model_resolver.bindWorkingCopyService(null) catch {};
         try self.initTaskService();
@@ -1444,8 +1448,8 @@ pub const TerminalWorkbench = struct {
             .outline = .{ .service = &self.outline_service, .features = &self.language_features, .configuration = &self.configuration, .markers = &self.marker_decorations, .window = &self.window_events },
             .watcher = .{ .allocator = allocator, .report = .{ .context = self, .callback = reportWatcherMessage } },
             .language_status = .{ .allocator = allocator, .statusbar = &self.statusbar, .editors = &self.editors, .theme = &self.theme_controller.theme_palette },
-            .markers_activity = .{ .instance = &self.markers_controller.activity, .activities = &self.activity_service, .service = &self.marker_service },
-            .markers = .{ .allocator = allocator, .statusbar = &self.statusbar, .markers = &self.marker_service, .theme = &self.theme_controller.theme_palette, .instance = &self.markers_controller.markers_status },
+            .markers_activity = .{ .instance = &self.markers_controller.activity, .activities = &self.activity_service },
+            .markers = .{ .allocator = allocator, .statusbar = &self.statusbar, .theme = &self.theme_controller.theme_palette, .instance = &self.markers_controller.markers_status },
             .media_status = .{ .allocator = allocator, .statusbar = &self.statusbar },
             .tasks = .{ .allocator = allocator, .service = self.task_host.?.service.?, .statusbar = &self.statusbar, .progress = &self.progress_service },
             .scm_activity = .{ .scm_owner = &self.scm, .activity_service = &self.activity_service, .statusbar_service = &self.statusbar, .configuration = &self.configuration },
@@ -2220,7 +2224,7 @@ pub const TerminalWorkbench = struct {
             .dialog = self.dialog_api,
             .views = self.views_api,
             .view_registration_service = &self.window_views,
-            .marker_service = self.marker_service,
+            .marker_service = &self.marker_service,
             .quick_diff = self.scm.quick_diff_api.?.*,
             .quick_diff_models = self.scm.quick_diff_model_api.?.*,
             .text_model_service = self.text_model_api,
@@ -2597,8 +2601,8 @@ pub const TerminalWorkbench = struct {
         self.ui_window.setImageRuntime(null);
         self.images.deinit();
         self.extension_points.deinit();
-        self.files_configuration.marker_service = null;
         if (self.editor_features) |features| features.deinit();
+        self.marker_service.deinit();
         self.editor_opening.deinit();
         self.editor_panes.deinit();
         self.text_file_service.deinit();
@@ -3155,7 +3159,7 @@ pub const TerminalWorkbench = struct {
     }
 
     fn ensureProblemsView(self: *TerminalWorkbench) !void {
-        try self.markers_controller.ensureView(self.marker_service, &self.lists, self.configuration_api, self.notification_storage, .{
+        try self.markers_controller.ensureView(&self.marker_service, &self.lists, self.configuration_api, self.notification_storage, .{
             .context = self,
             .open_editor = problemsOpenEditor,
             .selection_changed = problemsSelectionChanged,
@@ -3351,7 +3355,7 @@ pub const TerminalWorkbench = struct {
             .commands = &self.commands,
             .quick_input = self.quick_access.inputService(),
             .workspace = self.workspace,
-            .marker_service = self.marker_service,
+            .marker_service = &self.marker_service,
             .file_service = self.file_service_api,
             .output = &self.output_service,
             .storage = self.storage_api,
@@ -3535,18 +3539,12 @@ pub const TerminalWorkbench = struct {
 
     pub const OpenOptions = editor_service_mod.OpenOptions;
 
-    /// Creates the shared language-feature and marker services. Idempotent;
+    /// Creates the shared language providers. Idempotent;
     /// app startup calls it before the extension host and JSON client attach.
     pub fn enableLanguageFeatures(self: *TerminalWorkbench) !void {
         if (self.language_features != null) return;
         try self.ensureConfiguration();
         try self.createLanguageServices();
-        const marker_service = self.marker_service.?;
-        if (self.markers_controller.markers_status) |status| status.attach(marker_service);
-        try self.markers_controller.activity.attach(marker_service);
-        if (self.markers_controller.view) |*view| view.setService(marker_service);
-        if (self.outline_view) |view| try view.attachMarkerService(marker_service);
-
         self.markdown_registration = @as(markdown_extension.Registration, undefined);
         errdefer self.markdown_registration = null;
         try self.markdown_registration.?.registerMarkdownLanguageFeatures(&self.markdown_adapter.?, .{
@@ -3565,10 +3563,10 @@ pub const TerminalWorkbench = struct {
     // Construct all providers before publishing them. Once editors can see
     // them, even a later extension registration error must leave them alive.
     fn createLanguageServices(self: *TerminalWorkbench) !void {
-        const providers = try EditorFeatures.create(self.allocator, self.configuration_api);
+        const marker_service = &self.marker_service;
+        const providers = try EditorFeatures.create(self.allocator, self.configuration_api, marker_service);
         errdefer providers.deinit();
         const features = &providers.features;
-        const marker_service = &providers.markers;
         const paste_drop = try paste_drop_host_mod.PasteDropHost.init(self.allocator, .{
             .io = self.io,
             .clipboard = &self.clipboard_service,
@@ -3631,9 +3629,6 @@ pub const TerminalWorkbench = struct {
         self.editor_features = providers;
         self.document_semantic_tokens = providers.tokens;
         self.language_features = features;
-        self.marker_service = marker_service;
-        if (self.task_host) |*tasks| tasks.setMarkerService(marker_service);
-        self.files_configuration.marker_service = marker_service;
         self.marker_decorations = providers.decorations;
         self.outline_service.notifyOutlineChanged();
         self.json_features = json_features;

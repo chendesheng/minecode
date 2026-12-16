@@ -3832,7 +3832,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }
             const editor = workbench.activeTab().?.editor;
             const model = editor.model;
-            const markers = workbench.marker_service.?;
+            const markers = &workbench.marker_service;
             const MarkerService = @import("../../../platform/markers/common/markerService.zig");
             var resource = try markers_mod.Resource.fromUri(allocator, model.uri());
             defer resource.deinit(allocator);
@@ -5685,7 +5685,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try editor.insertText("int broken = \"not an int\";\n");
             try editor.save();
             try std.testing.expect((try runCSharpBuildTask(host, wb)) != 0);
-            const markers = wb.marker_service.?;
+            const markers = &wb.marker_service;
             const errors = try markers.read(a, .{ .owner = "msCompile" });
             defer a.free(errors);
             var found = false;
@@ -7530,7 +7530,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             var diagnostic_found = false;
             while (!diagnostic_found and time_compat.milliTimestamp(std.testing.io) < diagnostic_deadline) {
                 _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
-                const markers = try workbench.marker_service.?.read(a, .{ .resource = resource });
+                const markers = try workbench.marker_service.read(a, .{ .resource = resource });
                 for (markers) |marker| if (std.mem.eql(u8, marker.message, "Mock diagnostic")) {
                     diagnostic_found = true;
                     break;
@@ -9410,7 +9410,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                         var diagnostic_range: ?Range = null;
                         while (diagnostic_range == null and time_compat.milliTimestamp(std.testing.io) < diagnostic_deadline) {
                             _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
-                            const markers = try workbench.marker_service.?.read(probe_allocator, .{ .resource = diagnostic_resource });
+                            const markers = try workbench.marker_service.read(probe_allocator, .{ .resource = diagnostic_resource });
                             for (markers) |marker| if (std.mem.indexOf(u8, marker.message, "unused local constant") != null) {
                                 diagnostic_range = Range.init(marker.start_line_number, marker.start_column, marker.end_line_number, marker.end_column);
                                 break;
@@ -9463,7 +9463,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                         var diagnostic_cleared = false;
                         while (!diagnostic_cleared and time_compat.milliTimestamp(std.testing.io) < diagnostic_clear_deadline) {
                             _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
-                            const markers = try workbench.marker_service.?.read(probe_allocator, .{ .resource = diagnostic_resource });
+                            const markers = try workbench.marker_service.read(probe_allocator, .{ .resource = diagnostic_resource });
                             diagnostic_cleared = true;
                             for (markers) |marker| if (marker.severity == @import("../../../platform/markers/common/markers.zig").MarkerSeverity.Error or std.mem.indexOf(u8, marker.message, "unused local constant") != null) {
                                 diagnostic_cleared = false;
@@ -9540,7 +9540,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             );
             defer extension_host.deinit();
 
-            const marker_service = workbench.marker_service.?;
+            const marker_service = &workbench.marker_service;
             const features = workbench.language_features.?;
             const tab = workbench.activeTab().?;
             const model = tab.editor.model;
@@ -9741,7 +9741,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             );
             defer extension_host.deinit();
 
-            const marker_service = workbench.marker_service.?;
+            const marker_service = &workbench.marker_service;
             const tab = workbench.activeTab().?;
             const model = tab.editor.model;
             // Let the extension activate and open the mirror before simulating the

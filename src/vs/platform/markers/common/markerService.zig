@@ -22,6 +22,8 @@ const ReadOptions = markers.ReadOptions;
 const ChangeOptions = markers.ChangeOptions;
 const MarkerStatistics = markers.MarkerStatistics;
 
+pub const marker_service_id = @import("../../instantiation/common/instantiation.zig").ServiceIdentifier(MarkerService, "markerService");
+
 pub const MarkerChangeEvent = struct {
     /// Canonical resource keys. The slice is only valid while the event fires.
     resources: []const []const u8,

@@ -339,7 +339,7 @@ pub const EditorFeatures = struct {
     allocator: Allocator,
     features: Features,
     api: language.ILanguageFeaturesService,
-    markers: Markers,
+    markers: *Markers,
     decorations: *Decorations,
     marker_navigation: navigation.MarkerNavigationService,
     marker_api: navigation.IMarkerNavigationService,
@@ -351,30 +351,29 @@ pub const EditorFeatures = struct {
     code_added: ?Subscription = null,
     diff_added: ?Subscription = null,
 
-    pub fn create(allocator: Allocator, config: configuration.IConfigurationService) !*EditorFeatures {
+    pub fn create(allocator: Allocator, config: configuration.IConfigurationService, markers: *Markers) !*EditorFeatures {
         const self = try allocator.create(EditorFeatures);
         errdefer allocator.destroy(self);
         self.* = .{
             .allocator = allocator,
             .features = Features.init(allocator),
             .api = undefined,
-            .markers = Markers.init(allocator),
+            .markers = markers,
             .decorations = undefined,
-            .marker_navigation = .{ .allocator = allocator, .configuration = config, .markers = &self.markers },
+            .marker_navigation = .{ .allocator = allocator, .configuration = config, .markers = markers },
             .marker_api = undefined,
             .words = Words.init(),
             .highlights = undefined,
             .colors = undefined,
         };
         errdefer self.features.deinit();
-        errdefer self.markers.deinit();
         self.api = self.features.interface();
         self.marker_api = self.marker_navigation.interface();
         self.highlights = try Highlights.create(allocator, self.api);
         errdefer self.highlights.dispose();
         self.colors = try Colors.create(allocator, self.api);
         errdefer self.colors.dispose();
-        self.decorations = try Decorations.init(allocator, &self.markers);
+        self.decorations = try Decorations.init(allocator, markers);
         return self;
     }
 
@@ -425,7 +424,7 @@ pub const EditorFeatures = struct {
 
     fn attachEditor(self: *EditorFeatures, control: browser.ICodeEditor) void {
         const editor = Editor.fromInterface(control) orelse return;
-        editor.attachLanguageServices(&self.features, &self.markers, self.decorations);
+        editor.attachLanguageServices(&self.features, self.markers, self.decorations);
     }
 
     fn attachDiff(self: *EditorFeatures, diff: browser.IDiffEditor) void {
@@ -461,7 +460,6 @@ pub const EditorFeatures = struct {
         self.colors.dispose();
         self.decorations.deinit();
         self.marker_navigation.deinit();
-        self.markers.deinit();
         self.features.deinit();
         self.allocator.destroy(self);
     }

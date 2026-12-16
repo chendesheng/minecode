@@ -131,10 +131,6 @@ pub const Controller = struct {
         }
     }
 
-    pub fn setMarkerService(self: *Controller, marker_service: *MarkerService) void {
-        if (self.service) |service| service.host.marker_service = marker_service;
-    }
-
     fn rememberTaskTerminal(self: *Controller, task: Value, terminal_id: usize) void {
         const id = task_types.string(task, "_id") orelse return;
         if (self.task_terminal_ids.fetchRemove(id)) |removed| self.host.allocator.free(removed.key);
