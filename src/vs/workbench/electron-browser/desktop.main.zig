@@ -26,6 +26,22 @@ const WorkingCopyBackupService = @import("../services/workingCopy/common/working
 const WorkingCopyService = @import("../services/workingCopy/common/workingCopyService.zig").WorkingCopyService;
 const WorkspaceContextService = @import("../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService;
 
+const portable_workbench = @import("../browser/workbench.zig");
+
+/// The desktop window composition constructs the portable Workbench and owns
+/// the composition edge to its startup/layout implementation.
+pub const PortableWorkbench = portable_workbench.Workbench;
+pub const IWorkbenchOptions = portable_workbench.IWorkbenchOptions;
+
+pub fn initPortableWorkbench(
+    allocator: Allocator,
+    parent: *@import("ui").Node,
+    options: IWorkbenchOptions,
+    has_previous_state: bool,
+) PortableWorkbench {
+    return PortableWorkbench.init(allocator, parent, options, has_previous_state);
+}
+
 pub const reload_status: u8 = 254;
 
 /// Constructs the window from the desktop registrations, starts it and opens

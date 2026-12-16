@@ -46,7 +46,7 @@ completion criteria. No production source imports `src/tui/`.
 
 `scripts/workbench-imports.txt` has this composition edge:
 
-- `src/vs/workbench/electron-browser/terminalWorkbench.zig -> src/vs/workbench/browser/workbench.zig`
+- `src/vs/workbench/electron-browser/desktop.main.zig -> src/vs/workbench/browser/workbench.zig`
 
 The containing directories still hold the feature-state and routing
 responsibilities that the removal plan's remaining phases must split into

@@ -79,7 +79,7 @@ const SidebarPart = sidebar_part_mod.SidebarPart;
 const layout_service_mod = @import("../services/layout/browser/layoutService.zig");
 const workbench_layout = @import("../browser/layout.zig");
 const Layout = workbench_layout.Layout;
-const workbench_core = @import("../browser/workbench.zig");
+const desktop_main = @import("./desktop.main.zig");
 const code_editor_service = @import("../../editor/browser/services/codeEditorService.zig");
 const CodeEditorService = @import("../services/editor/browser/codeEditorService.zig").CodeEditorService;
 const statusbar_mod = @import("../browser/parts/statusbar/statusbarPart.zig");
@@ -291,7 +291,7 @@ const text_files = @import("../services/textfile/common/textFileService.zig");
 const context_menus = @import("../../platform/contextview/browser/contextMenuService.zig");
 const Menu = context_menus.Menu;
 
-pub const IWorkbenchOptions = workbench_core.IWorkbenchOptions;
+pub const IWorkbenchOptions = desktop_main.IWorkbenchOptions;
 
 const views_service = @import("../services/views/common/viewsService.zig");
 
@@ -299,7 +299,7 @@ const ViewsService = @import("../services/views/browser/viewsService.zig").Views
 const ViewRegistration = @import("../services/views/browser/viewsService.zig").ViewRegistration;
 
 pub const TerminalWorkbench = struct {
-    core: workbench_core.Workbench,
+    core: desktop_main.PortableWorkbench,
     previous_state: ?PreviousState,
     lists: @import("../../platform/list/browser/listService.zig").ListService,
     list_api: @import("../../platform/list/browser/listService.zig").IListService,
@@ -1898,7 +1898,7 @@ pub const TerminalWorkbench = struct {
         self.markers_status = null;
         self.range_highlights = null;
         try @import("../workbench.common.main.zig").registerEditorStylesheets(parent.ownerDocument());
-        self.core = workbench_core.Workbench.init(self.allocator, parent, options, has_previous_state);
+        self.core = desktop_main.initPortableWorkbench(self.allocator, parent, options, has_previous_state);
         self.layout = &self.core.layout;
         self.instantiation = &self.core.instantiation;
         self.layout.zen_host = .{

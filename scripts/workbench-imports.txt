@@ -3,7 +3,7 @@
 # checker reports stale lines.
 #
 # TUI host adapters.
-src/vs/workbench/electron-browser/terminalWorkbench.zig -> src/vs/workbench/browser/workbench.zig
+src/vs/workbench/electron-browser/desktop.main.zig -> src/vs/workbench/browser/workbench.zig
 src/vs/workbench/test/browser/workbenchTestServices.zig -> src/vs/workbench/browser/workbench.zig
 
 # editor -> workbench: tokenization (migration order 1).

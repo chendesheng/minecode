@@ -523,12 +523,15 @@ Do not claim upstream implements Minecode's pager protocol.
 
 Make each checker change in the same change as the corresponding migration.
 
-- [ ] Replace the `saw_native` requirement in
+- [x] Replace the `saw_native` requirement in
   [check-workbench](../scripts/check-workbench.zig). Allow the desktop
   composition owner to construct the portable Workbench. Remove the old
   window edge from [the import list](../scripts/workbench-imports.txt) and
   update [checker fixtures](../scripts/check-workbench-fixtures.zig).
   Keep strict feature, layer, cycle, framebuffer and test discovery checks.
+  `desktop.main.zig` now owns `initPortableWorkbench`, the sole composition
+  edge is listed against that owner, and the checker no longer requires a
+  terminal-window file to exist.
 - [x] Check the production import graph from `src/main.zig` for reachable
   `src/tui/` sources. Add negative fixtures for a transitive TUI dependency,
   a feature import in portable Workbench and a reintroduced shell. Keep

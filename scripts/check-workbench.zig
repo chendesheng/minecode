@@ -25,7 +25,6 @@
 const std = @import("std");
 
 const shell = "src/vs/workbench/browser/workbench.zig";
-const native_window = "src/vs/workbench/electron-browser/terminalWorkbench.zig";
 const exceptions = @embedFile("workbench-imports.txt");
 const sub_layer_exceptions = @embedFile("workbench-sub-layer-imports.txt");
 
@@ -469,7 +468,6 @@ pub fn main(init: std.process.Init) !void {
     };
     var ok = true;
     var saw_shell = false;
-    var saw_native = false;
     var test_files: std.ArrayList([]const u8) = .empty;
     defer {
         for (test_files.items) |path| allocator.free(path);
@@ -500,11 +498,9 @@ pub fn main(init: std.process.Init) !void {
             try test_files.append(allocator, registered_path);
         }
         const is_shell = std.mem.eql(u8, path, shell);
-        const is_native = std.mem.eql(u8, path, native_window);
         const from = folderOf(path);
         const test_edge = isTestPath(path);
         if (is_shell) saw_shell = true;
-        if (is_native) saw_native = true;
         checkFramebufferBoundary(path, source, &ok);
 
         const graph_node = if (from != null and !test_edge and !std.mem.containsAtLeast(u8, path, 1, "/fixtures/")) try graph.intern(path) else null;
@@ -674,7 +670,7 @@ pub fn main(init: std.process.Init) !void {
     }
 
     std.debug.print("sub-layer production exceptions: {d}\n", .{sub_remaining});
-    if (!ok or !saw_shell or !saw_native) return error.WorkbenchBoundary;
+    if (!ok or !saw_shell) return error.WorkbenchBoundary;
 }
 
 /// Walks literal `@import("...zig")` edges from `roots` and records every
