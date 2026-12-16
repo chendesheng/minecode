@@ -81,6 +81,7 @@ pub const ITaskService = struct {
     context: *anyopaque,
     on_did_state_change: *@import("../../../../base/common/event.zig").Emitter(TaskEvent),
     fetch_tasks: *const fn (*anyopaque, std.mem.Allocator, std.json.Value) anyerror![]const std.json.Value,
+    get_active_tasks: *const fn (*anyopaque, std.mem.Allocator) anyerror![]const std.json.Value,
     get_task: *const fn (*anyopaque, std.mem.Allocator, std.json.Value) anyerror!std.json.Value,
     run_task: *const fn (*anyopaque, std.json.Value) anyerror!void,
     terminate: *const fn (*anyopaque, []const u8) anyerror!void,
@@ -91,6 +92,12 @@ pub const ITaskService = struct {
 
     pub fn fetchTasks(self: @This(), arena: std.mem.Allocator, filter: std.json.Value) ![]const std.json.Value {
         return self.fetch_tasks(self.context, arena, filter);
+    }
+
+    /// The caller owns the slice. Task values are borrowed until the next
+    /// task state change, in terminal launch order.
+    pub fn getActiveTasks(self: @This(), allocator: std.mem.Allocator) ![]const std.json.Value {
+        return self.get_active_tasks(self.context, allocator);
     }
 
     pub fn getTask(self: @This(), arena: std.mem.Allocator, value: std.json.Value) !std.json.Value {

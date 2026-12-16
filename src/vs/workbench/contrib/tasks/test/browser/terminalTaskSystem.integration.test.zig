@@ -55,8 +55,9 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
             var recorder: Recorder = .{ .kinds = .empty };
             defer recorder.kinds.deinit(a);
             const service = wb.task_host.?.service.?;
-            const listener = try service.on_did_state_change.listen(&recorder, Recorder.changed);
-            defer service.on_did_state_change.unlisten(listener);
+            const api = service.interface();
+            const listener = try api.on_did_state_change.listen(&recorder, Recorder.changed);
+            defer api.on_did_state_change.unlisten(listener);
 
             try wb.commands.execute("workbench.action.tasks.runTask");
             for (0..20) |_| {
@@ -84,8 +85,12 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
                 if (service.active.count() > 0) break;
                 time_compat.sleepMillis(io, 5);
             }
-            std.debug.print("task-test counts after first start: active={d} terminals={d}\n", .{ service.active.count(), wb.terminal_controller.service.?.instanceCount() });
-            if (service.active.count() != 1) return error.TaskActiveCountMismatch;
+            {
+                const running = try api.getActiveTasks(a);
+                defer a.free(running);
+                try std.testing.expectEqual(1, running.len);
+                try std.testing.expectEqualStrings(service.last_task.object.get("_id").?.string, running[0].object.get("_id").?.string);
+            }
             try std.testing.expect(status.findEntry("status.runningTasks") != null);
 
             const deadline = time_compat.milliTimestamp(io) + 10_000;
@@ -107,6 +112,9 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
             }
             try std.testing.expect(recorder.ended);
             try std.testing.expect(status.findEntry("status.runningTasks") == null);
+            const finished = try api.getActiveTasks(a);
+            defer a.free(finished);
+            try std.testing.expectEqual(0, finished.len);
             try std.testing.expectEqual(2, std.mem.countScalar(contracts.TaskEventKind, recorder.kinds.items, .changed));
             try std.testing.expectEqual(@as(?i32, 0), recorder.exit_code);
 

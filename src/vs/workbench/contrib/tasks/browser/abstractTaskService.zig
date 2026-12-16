@@ -751,7 +751,7 @@ pub const AbstractTaskService = struct {
     }
 
     pub fn interface(self: *@This()) contracts.ITaskService {
-        return .{ .context = self, .register_supported_executions = registerSupportedExecutions, .register_task_provider = registerTaskProvider, .create_task_id = createTaskId, .on_did_state_change = &self.on_did_state_change, .fetch_tasks = fetchTasks, .get_task = getTask, .run_task = runTask, .terminate = terminateTask, .extension_callback_task_complete = extensionCallbackTaskComplete };
+        return .{ .context = self, .register_supported_executions = registerSupportedExecutions, .register_task_provider = registerTaskProvider, .create_task_id = createTaskId, .on_did_state_change = &self.on_did_state_change, .fetch_tasks = fetchTasks, .get_active_tasks = getActiveTasks, .get_task = getTask, .run_task = runTask, .terminate = terminateTask, .extension_callback_task_complete = extensionCallbackTaskComplete };
     }
 
     fn registerCommands(self: *@This()) !void {
@@ -1282,16 +1282,30 @@ pub const AbstractTaskService = struct {
         return count;
     }
 
-    fn taskInstances(self: *const @This(), a: Allocator, id: []const u8) ![]*ActiveTask {
+    fn getActiveTasks(context: *anyopaque, allocator: Allocator) ![]const Value {
+        const self: *@This() = @ptrCast(@alignCast(context));
+        // Only instances with a terminal enter the active map.
+        const instances = try self.taskInstances(allocator, null);
+        defer allocator.free(instances);
+        const tasks = try allocator.alloc(Value, instances.len);
+        for (instances, tasks) |instance, *task| task.* = instance.task;
+        return tasks;
+    }
+
+    fn taskInstances(self: *const @This(), a: Allocator, id: ?[]const u8) ![]*ActiveTask {
         var list: std.ArrayList(*ActiveTask) = .empty;
+        errdefer list.deinit(a);
         var it = self.active.valueIterator();
-        while (it.next()) |active| if (std.mem.eql(u8, active.*.id, id)) try list.append(a, active.*);
+        while (it.next()) |active| {
+            if (id) |filter| if (!std.mem.eql(u8, active.*.id, filter)) continue;
+            try list.append(a, active.*);
+        }
         support_sort.unstable(*ActiveTask, list.items, {}, struct {
             fn lessThan(_: void, lhs: *ActiveTask, rhs: *ActiveTask) bool {
                 return lhs.sequence < rhs.sequence;
             }
         }.lessThan);
-        return list.items;
+        return list.toOwnedSlice(a);
     }
 
     fn deinitProblemCollectors(self: *@This(), collectors: []StartStopProblemCollector) void {
