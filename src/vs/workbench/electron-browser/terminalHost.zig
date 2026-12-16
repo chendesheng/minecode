@@ -14,8 +14,6 @@ pub const TerminalWorkbench = shell.TerminalWorkbench;
 pub const Workbench = TerminalWorkbench;
 const GroupPane = shell.GroupPane;
 const Tab = @import("../browser/parts/editor/editorPane.zig").Tab;
-const terminal_service_mod = @import("../contrib/terminal/browser/terminalService.zig");
-const terminal_panel = @import("../contrib/terminal/browser/terminalTabbedView.zig");
 const layout_service_mod = @import("../services/layout/browser/layoutService.zig");
 const WorkbenchGrid = @import("../browser/layout.zig").WorkbenchGrid;
 const activity_bar_mod = @import("../browser/parts/activitybar/activitybarPart.zig");
@@ -56,9 +54,7 @@ pub const TerminalHostLoop = struct {
     /// Attaches the positioned host loop to the terminal service so its
     /// instances register their own descriptor sources.
     pub fn attachReadiness(self: *TerminalHostLoop) !void {
-        if (comptime builtin.os.tag == .windows) return;
-        self.workbench.terminal_readiness_loop = &self.loop;
-        if (self.workbench.terminal_service) |service| try service.attachReadiness(&self.loop);
+        try self.workbench.terminal_controller.attachReadiness(&self.loop);
     }
 
     pub fn setKeyboard(self: *TerminalHostLoop, keyboard: std.Io.File) void {
@@ -75,10 +71,7 @@ pub const TerminalHostLoop = struct {
     }
 
     pub fn deinit(self: *TerminalHostLoop) void {
-        if (self.workbench.terminal_readiness_loop == &self.loop) {
-            if (self.workbench.terminal_service) |service| service.detachReadiness();
-            self.workbench.terminal_readiness_loop = null;
-        }
+        self.workbench.terminal_controller.detachReadinessIf(&self.loop);
         self.workbench.clipboard_service.native_io = null;
         self.workbench.clipboard_service.attachOutput(null);
         self.workbench.window_events.setWake(null);
@@ -113,7 +106,7 @@ pub const TerminalHostLoop = struct {
         } else {
             try self.waitPosix(timeout, &result);
         }
-        if (workbench.terminal_service) |service| if (service.failure) |err| {
+        if (workbench.terminal_controller.service) |service| if (service.failure) |err| {
             service.failure = null;
             self.failure = err;
         };
@@ -121,7 +114,7 @@ pub const TerminalHostLoop = struct {
     }
 
     fn hostPollingRequired(self: *TerminalHostLoop) bool {
-        const service = self.workbench.terminal_service orelse return false;
+        const service = self.workbench.terminal_controller.service orelse return false;
         const host = service.options.pty_host orelse return false;
         return host.isStarted();
     }
@@ -136,7 +129,7 @@ pub const TerminalHostLoop = struct {
     }
 
     fn pumpPtyHost(self: *TerminalHostLoop) void {
-        const service = self.workbench.terminal_service orelse return;
+        const service = self.workbench.terminal_controller.service orelse return;
         service.pollPtyHost();
     }
 
@@ -247,12 +240,7 @@ pub fn cursorCell(workbench: *Workbench) ?@import("../../editor/standalone/brows
     if (workbench.statusbar.main_part.activeInput() != null) return null;
     if (workbench.quick_access.isOpen()) return null;
     if (workbench.focus == .terminal) {
-        if (!workbench.terminalVisible()) return null;
-        const service = workbench.terminal_service orelse return null;
-        const instance = service.active() orelse return null;
-        if (workbench.terminal_tabbed_view.tab_list.focused) return null;
-        const content = workbench.terminal_tabbed_view.layoutForService(workbench.geometry().panelRect(), service).terminal;
-        const cursor = @import("../contrib/terminal/browser/terminalRenderer.zig").cursorCell(&instance.emulator, service.group.paneRect(content, service.group.active)) orelse return null;
+        const cursor = workbench.terminal_controller.cursorCell() orelse return null;
         return .{ .row = cursor.row, .col = cursor.col };
     }
     if (workbench.focus != .editor or !workbench.layout.isVisible(.editor)) return null;
@@ -603,8 +591,8 @@ fn renderPanel(self: *Workbench) !void {
     const badge_slice = panelBadges(self, &badge_buf, &badges);
     const active_id = self.geometry().activePanelId();
     const terminal_active = std.mem.eql(u8, active_id, TERMINAL_CONTAINER_ID);
-    const toolbar_width = if (terminal_active and self.terminal_service != null)
-        self.terminal_tabbed_view.toolbarWidth(rect, self.terminal_service.?)
+    const toolbar_width = if (terminal_active and self.terminal_controller.service != null)
+        self.terminal_controller.tabbed_view.toolbarWidth(rect, self.terminal_controller.service.?)
     else
         0;
     try panel_part_mod.renderTitle(
@@ -620,8 +608,8 @@ fn renderPanel(self: *Workbench) !void {
     const panel_container = self.panel_part.pane.activeContainer() orelse return error.ViewNotMounted;
     const content = panel_part_mod.contentRect(rect);
     if (terminal_active) {
-        if (self.terminal_service) |service| {
-            try self.terminal_tabbed_view.render(panel_container, service, rect, panel_part_mod.titleContentEnd(&self.panel_part, rect), panel_part_mod.titleActionsStart(&self.panel_part, rect), self.theme_controller.theme_palette);
+        if (self.terminal_controller.service) |service| {
+            try self.terminal_controller.tabbed_view.render(panel_container, service, rect, panel_part_mod.titleContentEnd(&self.panel_part, rect), panel_part_mod.titleActionsStart(&self.panel_part, rect), self.theme_controller.theme_palette);
         } else {
             try renderPlaceholder(self, .panel, content);
         }
@@ -1074,90 +1062,11 @@ fn invalidateImageParts(self: *Workbench) void {
 // Terminal-only input routing. Portable actions and part state remain with
 // the workbench services and view contributions.
 pub fn handleTerminalKey(self: *Workbench, event: *const ui.KeyEvent) !bool {
-    if (self.isDialogOpen() or self.quick_access.isOpen()) return false;
-    const in_panel = self.focus == .terminal and self.terminalPanelActive();
-    if (in_panel and self.terminal_tabbed_view.tab_list.focused) return self.terminal_tabbed_view.dispatchKey(event);
-    const instance = self.focusedTerminal() orelse return self.focus == .terminal and self.terminalPanelActive();
-    if (in_panel) {
-        _ = try self.ensureGlobalService();
-        self.suppress_global_command = false;
-        const handled = self.terminal_tabbed_view.dispatchKey(event);
-        if (handled and !self.suppress_global_command) return true;
-        self.suppress_global_command = false;
-    } else if (try handleGlobalKey(self, event)) return true;
-
-    var out: std.ArrayList(u8) = .empty;
-    defer out.deinit(self.allocator);
-    self.terminal_input.key(self.allocator, &instance.emulator, event.*, &out) catch return true;
-    if (out.items.len > 0) {
-        instance.writeInput(out.items);
-        instance.scrollToBottom();
-    }
-    // The shell owns the focused keyboard. Even keys that produce no bytes
-    // (for example bracketed-paste markers) must not fall through to the
-    // editor beneath the panel.
-    return true;
+    return self.terminal_controller.handleKey(event);
 }
 
 pub fn handleTerminalMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
-    if (self.terminal_service == null) return false;
-    const left_press = event.kind == .down and event.button == .left;
-    if (self.terminalPanelActive()) {
-        if (self.terminal_tabbed_view.dispatchMouse(self.ui_window, event)) |handled| return handled;
-    }
-    const pane = self.part.viewAt(event.x, event.y) orelse return false;
-    const tab = pane.activeTab() orelse return false;
-    const instance = @import("../contrib/terminal/browser/terminalEditorInput.zig").TerminalEditorInput.instanceOf(tab.input) orelse return false;
-    const chrome: f64 = @floatFromInt(pane.chromeHeight());
-    const rect: ui.Rect = ui.Rect.fromFloats(pane.rect.floatX(), pane.rect.floatY() + chrome, pane.rect.floatW(), @max(0, pane.rect.floatH() - chrome));
-    if (!terminal_panel.contains(rect, event.x, event.y)) return false;
-    if (left_press) {
-        self.service.activateGroup(pane.group);
-        self.focusEditor();
-    }
-    return routeTerminalMouse(self, instance, rect, event);
-}
-
-pub fn terminalMouseHost(self: *Workbench) terminal_panel.TerminalTabbedView.MouseHost {
-    return .{ .context = self, .pointer = &self.pointer, .actions = &self.terminal_action_services, .menus = self.context_menu_api, .sync_size = struct {
-        fn resize(ctx: *anyopaque) void {
-            const window: *Workbench = @ptrCast(@alignCast(ctx));
-            window.syncTerminalSize();
-        }
-    }.resize, .report_mouse = struct {
-        fn send(ctx: *anyopaque, index: usize, rect: ui.Rect, event: *const ui.MouseEvent) bool {
-            const window: *Workbench = @ptrCast(@alignCast(ctx));
-            const service = window.terminal_service orelse return false;
-            return routeTerminalMouse(window, service.at(index) orelse return false, rect, event);
-        }
-    }.send };
-}
-
-fn routeTerminalMouse(self: *Workbench, instance: *terminal_service_mod.TerminalInstance, content: ui.Rect, event: *const ui.MouseEvent) bool {
-    self.pointer = .text;
-    var local = event.*;
-    local.x -= content.x.snap();
-    local.y -= content.y.snap();
-    if ((event.kind == .wheel or event.kind == .down or event.kind == .up or event.kind == .move) and
-        !instance.emulator.mouseReporting())
-    {
-        if (event.kind == .wheel) {
-            instance.scroll(event.delta_y);
-        }
-        return true;
-    }
-    var out: std.ArrayList(u8) = .empty;
-    defer out.deinit(self.allocator);
-    const written = self.terminal_input.mouse(
-        self.allocator,
-        &instance.emulator,
-        local,
-        instance.cols,
-        instance.rows,
-        &out,
-    ) catch false;
-    if (written) instance.writeInput(out.items);
-    return true;
+    return self.terminal_controller.handleMouse(self.ui_window, event);
 }
 
 /// Resolve the window quit binding before a picker, shell, or modal editing
@@ -1293,7 +1202,7 @@ pub fn handleSidebarMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
 /// left to `handleTerminalMouse` so the emulator keeps mouse reporting.
 pub fn handlePanelMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
     if (!self.geometry().panelShown()) return false;
-    if (self.terminal_tabbed_view.capture != null and handleCapturedMouse(self, event)) return true;
+    if (self.terminal_controller.tabbed_view.capture != null and handleCapturedMouse(self, event)) return true;
     const rect = self.geometry().panelRect();
     const rect_x = rect.x.snap();
     const rect_y = rect.y.snap();
@@ -1516,13 +1425,7 @@ pub fn suspendToBackground(context: *anyopaque) !void {
 }
 
 pub fn pasteTerminal(self: *Workbench, content: []const u8) !void {
-    const instance = self.focusedTerminal() orelse return;
-    var out: std.ArrayList(u8) = .empty;
-    defer out.deinit(self.allocator);
-    try self.terminal_input.paste(&instance.emulator, self.allocator, content, &out);
-    if (out.items.len == 0) return;
-    instance.writeInput(out.items);
-    instance.scrollToBottom();
+    try self.terminal_controller.paste(content);
 }
 
 pub fn workbenchSashHighlighted(self: *const Workbench, sash: WorkbenchGrid.Sash) bool {

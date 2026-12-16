@@ -214,11 +214,8 @@ const Position = @import("../../editor/common/core/position.zig").Position;
 const Selection = @import("../../editor/common/core/selection.zig").Selection;
 const EOL = @import("../../editor/common/core/misc/eolCounter.zig").EOL;
 const terminal_service_mod = @import("../contrib/terminal/browser/terminalService.zig");
-const terminal_configuration = @import("../contrib/terminal/common/terminalConfiguration.zig");
 const terminal_actions = @import("../contrib/terminal/browser/terminalActions.zig");
-const terminal_common = @import("../contrib/terminal/common/terminal.zig");
-const terminal_panel = @import("../contrib/terminal/browser/terminalTabbedView.zig");
-const terminal_input_mod = @import("../contrib/terminal/browser/terminalInput.zig");
+const terminal_window_controller = @import("../contrib/terminal/browser/terminalWindowController.zig");
 const task_terminal_host = @import("../contrib/tasks/browser/taskTerminalHost.zig");
 const inlay_hints_menu = @import("../../editor/contrib/inlayHints/browser/inlayHintsMenu.zig");
 const focus_hints_controller = @import("../contrib/hints/browser/focusHintsController.zig");
@@ -456,8 +453,7 @@ pub const TerminalWorkbench = struct {
     tab_focus: @import("../../editor/browser/config/tabFocus.zig").TabFocus,
     configuration_context: @import("../../platform/contextkey/browser/contextKeyService.zig").ConfigAwareContextValuesContainer,
     workbench_context: @import("../browser/contextkeys.zig").WorkbenchContextKeysHandler,
-    terminal_context: @import("../contrib/terminal/browser/terminalContextKeys.zig").TerminalContextKeysHandler,
-    terminal_action_services: terminal_actions.TerminalActionServices,
+    terminal_controller: terminal_window_controller.Controller,
     user_keybindings: *user_keybindings_mod.UserKeybindingsLoader,
     theme_controller: theme_controller_mod.Controller,
     /// Installed-theme pickers and the theme commands. Initialized to an empty
@@ -547,17 +543,8 @@ pub const TerminalWorkbench = struct {
     list_focus_subscription: ?@import("../../base/common/event.zig").SignalSubscription = null,
     list_selection_subscription: ?@import("../../base/common/event.zig").SignalSubscription = null,
     list_scroll_subscription: ?@import("../../base/common/event.zig").SignalSubscription = null,
-    terminal_focus_subscription: ?@import("../../base/common/event.zig").SignalSubscription = null,
-    terminal_output_subscription: ?@import("../../base/common/event.zig").SignalSubscription = null,
-    terminal_readiness_loop: ?*ui.HostLoop = null,
     activity_bar_subscription: ?@import("../../base/common/event.zig").SignalSubscription = null,
     is_pasting: bool = false,
-    terminal_suggest: @import("../contrib/terminalContrib/suggest/browser/terminal.suggest.contribution.zig").Registration,
-    terminal_service: ?*TerminalService = null,
-    pty_host: ?*@import("../../platform/terminal/node/ptyHostService.zig").PtyHostService = null,
-    pty_host_enabled: bool = false,
-    terminal_input: terminal_input_mod.Encoder = .{},
-    terminal_tabbed_view: terminal_panel.TerminalTabbedView = .{},
     suppress_global_command: bool = false,
     git_model: git_model_mod.Model,
     git_base_extension: @import("../../../extensions/git-base/src/extension.zig").GitBaseExtension = undefined,
@@ -655,25 +642,8 @@ pub const TerminalWorkbench = struct {
         self.textmate_background = null;
         self.rows = surface.document().rows;
         self.is_pasting = false;
-        self.terminal_service = null;
-        self.terminal_suggest = .{
-            .service = .init(allocator),
-            .quick_access = undefined,
-            .host = .{ .context = self, .focused = struct {
-                fn focused(ctx: *anyopaque) ?*terminal_service_mod.TerminalInstance {
-                    const window: *TerminalWorkbench = @ptrCast(@alignCast(ctx));
-                    return window.focusedTerminal();
-                }
-            }.focused, .request_render = requestWorkbenchFrame },
-        };
-        errdefer self.terminal_suggest.service.deinit();
-        self.pty_host = null;
-        self.pty_host_enabled = options.pty_host;
-        self.terminal_input = .{};
-        self.terminal_tabbed_view = .{ .on_list_focus = .{ .context = self, .changed = onTerminalListFocus } };
-        self.terminal_focus_subscription = null;
-        self.terminal_output_subscription = null;
-        self.terminal_readiness_loop = null;
+        self.terminal_controller.initInPlace(terminalWindowHost(self), options.pty_host);
+        errdefer self.terminal_controller.suggest.service.deinit();
         self.focus_subscriptions = .{ null, null, null, null, null };
         self.list_focus_subscription = null;
         self.list_selection_subscription = null;
@@ -1791,18 +1761,17 @@ pub const TerminalWorkbench = struct {
                 if (host.contributions.getIfCreated(BulkEditPreviewContribution)) |contribution| contribution.onPaneFinished();
             }
         }.finish });
-        self.terminal_action_services = @import("./terminalServices.zig").terminalActionServices(self);
-        self.terminal_tabbed_view.host = @import("./terminalHost.zig").terminalMouseHost(self);
+        self.terminal_controller.initServices();
         self.github_publish = .{
             .allocator = self.allocator,
             .io = self.io,
             .repository = &self.git_model.repository,
             .workspace = &self.workspace,
-            .terminal = &self.terminal_action_services,
+            .terminal = &self.terminal_controller.action_services,
             .status_context = self,
             .report_status = scmViewStatus,
         };
-        _ = try self.services.set(terminal_actions.terminal_action_services_id, &self.terminal_action_services);
+        _ = try self.services.set(terminal_actions.terminal_action_services_id, &self.terminal_controller.action_services);
         _ = try self.services.set(lifecycle_mod.lifecycle_service_id, &self.lifecycle_api);
         _ = try self.services.set(@import("../../platform/notification/common/notification.zig").notification_service_id, &self.notification_api);
     }
@@ -1848,7 +1817,7 @@ pub const TerminalWorkbench = struct {
         self.list_focus_subscription = try self.lists.on_did_change_focus.listenSignal(self, updatePartFocus);
         self.list_selection_subscription = try self.lists.on_did_change_selection.listenSignal(self, onListSelectionChanged);
         self.list_scroll_subscription = try self.lists.on_did_change_scroll.listenSignal(self, onListScrollChanged);
-        try self.terminal_tabbed_view.attachList(&self.lists);
+        try self.terminal_controller.attachList();
         self.list_search_controller = .{ .host = listSearchHost(self) };
         self.host_service = .init(self.allocator, .{ .context = self, .run = requestQuit });
         errdefer self.host_service.deinit();
@@ -2209,8 +2178,7 @@ pub const TerminalWorkbench = struct {
         );
         errdefer self.quick_access.deinit();
         try self.quick_access.widget.attachList(&self.lists);
-        self.terminal_suggest.quick_access = self.quick_access;
-        try self.terminal_suggest.registerCommand(&self.commands, self.instantiation);
+        try self.terminal_controller.attachQuickAccess(self.quick_access, &self.commands, self.instantiation);
         self.quick_access.widget.input.copy_support = &self.copy_support;
         self.quick_input_api = self.quick_access.interface();
         self.testing_contribution.view.quick_input_service = self.quick_input_api;
@@ -2472,10 +2440,7 @@ pub const TerminalWorkbench = struct {
         self.accessible_view.deinit();
         self.sidebar_part.setFocused(false);
         for (self.focus_subscriptions) |subscription| if (subscription) |value| value.dispose();
-        if (self.terminal_focus_subscription) |subscription| subscription.dispose();
-        if (self.terminal_output_subscription) |subscription| subscription.dispose();
-        self.terminal_output_subscription = null;
-        self.terminal_tabbed_view.on_list_focus = null;
+        self.terminal_controller.disposeListeners();
         if (self.activity_bar_subscription) |subscription| subscription.dispose();
         self.activity_bar_subscription = null;
         self.core.cancelRestoreTimer();
@@ -2492,7 +2457,6 @@ pub const TerminalWorkbench = struct {
             if (tab.diff) |diff| diff.widget.detachContributions();
         };
         if (self.context_keys != null) {
-            self.terminal_context.deinit();
             // Closing the breadcrumb picker during teardown must not touch the
             // disposed window context handler.
             self.workbench_context_bound = false;
@@ -2621,16 +2585,7 @@ pub const TerminalWorkbench = struct {
         self.resource_file_service.deinit();
         self.window_events.deinitWindowEvents();
         if (self.layout.main_container) |main| main.remove();
-        self.terminal_tabbed_view.deinit(self.allocator);
-        if (self.terminal_service) |service| {
-            service.deinit();
-            self.terminal_service = null;
-        }
-        self.terminal_suggest.service.deinit();
-        if (self.pty_host) |host| {
-            host.deinit();
-            self.pty_host = null;
-        }
+        self.terminal_controller.deinit();
         if (self.textmate_background) |factory| {
             factory.deinit();
             self.textmate_background = null;
@@ -2684,9 +2639,7 @@ pub const TerminalWorkbench = struct {
 
     /// The Terminal container is active and has at least one instance.
     pub fn terminalVisible(self: *const TerminalWorkbench) bool {
-        if (!self.geometry().panelShown()) return false;
-        if (!std.mem.eql(u8, self.geometry().activePanelId(), TERMINAL_CONTAINER_ID)) return false;
-        return self.terminal_service != null and self.terminal_service.?.count() > 0;
+        return self.terminal_controller.terminalVisible();
     }
 
     /// Editor content height: the rows above the workbench status bar minus the
@@ -2782,7 +2735,7 @@ pub const TerminalWorkbench = struct {
         self.breadcrumbs.detachServices();
         if (self.configuration) |configuration| {
             configuration.cancelUpdates();
-            if (self.terminal_service) |service| service.options.configuration = null;
+            self.terminal_controller.clearConfiguration();
             self.markdown_previews.detachConfiguration();
             if (self.search_window.view) |view| view.detachConfiguration();
             self.git_model.detachConfiguration();
@@ -2798,7 +2751,7 @@ pub const TerminalWorkbench = struct {
         // still alive; the worker owns copies, but this keeps the ordering
         // explicit and drops picker items that borrow old paths.
         self.quick_access.endFileSession();
-        if (self.terminal_service) |service| service.options.workspace_root = null;
+        self.terminal_controller.clearWorkspace();
         self.saveSidebarViewStates() catch {};
         // The context service (and its subscribers) has window lifetime.
         // Keep the previous model alive in replacement until the event has
@@ -2812,10 +2765,7 @@ pub const TerminalWorkbench = struct {
             try self.restoreSidebarViewStates();
         }
         try self.ensureConfiguration();
-        if (self.terminal_service) |service| {
-            service.options.workspace_root = self.workspaceFolderPath();
-            service.options.multi_root = self.workspace.getWorkspace().folders.items.len > 1;
-        }
+        self.terminal_controller.syncWorkspace();
         self.layoutAll();
         try self.quick_access.setWorkspace(self.workspace);
         try self.workspace.notifyWorkspaceFoldersChanged(replacement.getWorkspace());
@@ -2844,7 +2794,7 @@ pub const TerminalWorkbench = struct {
                 watcher.deinit();
                 self.settings_watcher = null;
             }
-            if (self.terminal_service) |service| service.options.configuration = null;
+            self.terminal_controller.clearConfiguration();
             self.markdown_previews.detachConfiguration();
             if (self.search_window.view) |view| view.detachConfiguration();
             self.git_model.detachConfiguration();
@@ -2889,7 +2839,7 @@ pub const TerminalWorkbench = struct {
                 }.register,
                 .defaults_json = &.{
                     search_configuration.defaults_json,
-                    terminal_configuration.defaults_json,
+                    terminal_window_controller.defaults_json,
                     theme_configuration_mod.defaults_json,
                     workbench_configuration.defaults_json,
                     zen_mode_contribution.defaults_json,
@@ -2925,7 +2875,7 @@ pub const TerminalWorkbench = struct {
         if (self.core.notification_controller) |controller| try controller.attachConfiguration(self.configuration);
         try self.configuration.?.onDidChangeConfiguration(self, onWorkbenchConfigurationChange);
         try self.tab_focus.setTabFocusMode(self.configuration.?.getBool("editor.tabFocusMode", false));
-        if (self.terminal_service) |service| service.options.configuration = self.configuration;
+        self.terminal_controller.setConfiguration(self.configuration);
         self.settings_watcher = SettingsWatcher.init(self.allocator, self.io, self.configuration.?, self.file_service_api, &self.window_events) catch null;
         if (self.settings_watcher) |watcher| {
             watcher.setAsyncIo(self.async_io);
@@ -3302,7 +3252,7 @@ pub const TerminalWorkbench = struct {
         if (self.repl_view) |*view| if (!std.mem.eql(u8, id, DEBUG_PANEL_ID)) view.body.deinit();
         if (self.markers_controller.view) |*view| if (!std.mem.eql(u8, id, PROBLEMS_CONTAINER_ID)) view.body.deinit();
         if (self.bulk_edit_preview) |*view| if (!std.mem.eql(u8, id, BulkEditPane.ID)) view.body.deinit();
-        if (!std.mem.eql(u8, id, TERMINAL_CONTAINER_ID)) self.terminal_tabbed_view.unmount();
+        if (!std.mem.eql(u8, id, TERMINAL_CONTAINER_ID)) self.terminal_controller.tabbed_view.unmount();
         if (!try self.panel_part.openPaneCompositeWithFocus(id, focus)) return false;
         if (was_hidden) try self.layout.onPanelOpened();
         try self.syncPanelContainerVisibility();
@@ -3386,25 +3336,11 @@ pub const TerminalWorkbench = struct {
     }
 
     pub fn terminalFocused(self: *const TerminalWorkbench) bool {
-        return self.focusedTerminal() != null;
+        return self.terminal_controller.terminalFocused();
     }
 
     pub fn ensureTerminalService(self: *TerminalWorkbench) !*TerminalService {
-        if (self.terminal_service) |service| return service;
-        if (self.pty_host == null and self.pty_host_enabled) {
-            self.pty_host = try @import("../../platform/terminal/node/ptyHostService.zig").PtyHostService.initLazy(self.allocator, self.io);
-        }
-        const service = try TerminalService.init(self.allocator, self.io, .{
-            .workspace_root = self.workspaceFolderPath(),
-            .window = &self.window_events,
-            .exit_handler = .{ .context = self, .callback = onNativeTerminalExit },
-            .configuration = self.configuration,
-            .multi_root = self.workspace.getWorkspace().folders.items.len > 1,
-            .pty_host = self.pty_host,
-        });
-        try self.attachTerminalService(service);
-        if (self.terminal_readiness_loop) |loop| try service.attachReadiness(loop);
-        return service;
+        return self.terminal_controller.ensureService();
     }
 
     fn initTaskService(self: *TerminalWorkbench) !void {
@@ -3488,177 +3424,82 @@ pub const TerminalWorkbench = struct {
         self.openPathWithOptions(full, .{ .force_text = true }) catch {};
     }
 
-    fn onNativeTerminalExit(context: *anyopaque, id: usize) void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        const service = self.terminal_service orelse return;
-        if (service.getInstanceFromId(id)) |instance| self.disposeExitedTerminal(instance) catch |err| std.log.scoped(.terminal).warn("Could not dispose exited terminal: {s}", .{@errorName(err)});
-    }
-
     pub fn attachTerminalService(self: *TerminalWorkbench, service: *TerminalService) !void {
-        errdefer service.deinit();
-        try self.terminal_suggest.register(self.allocator, &service.contributions);
-        service.options.configuration_api = self.configuration_api;
-        self.terminal_focus_subscription = try service.group.on_did_change_active_instance.listenSignal(self, updatePartFocus);
-        errdefer {
-            self.terminal_focus_subscription.?.dispose();
-            self.terminal_focus_subscription = null;
-        }
-        self.terminal_output_subscription = try service.on_did_change_output.listenSignal(self, onTerminalOutputChanged);
-        errdefer {
-            self.terminal_output_subscription.?.dispose();
-            self.terminal_output_subscription = null;
-        }
-        if (self.context_keys != null) try self.terminal_context.attach(service);
-        self.terminal_service = service;
-    }
-
-    fn onTerminalOutputChanged(self: *TerminalWorkbench) !void {
-        self.requestFrame();
+        try self.terminal_controller.attachService(service);
     }
 
     pub fn showTerminal(self: *TerminalWorkbench) !void {
-        const service = try self.ensureTerminalService();
-        if (service.count() == 0) _ = try service.create();
-        self.terminal_tabbed_view.setListFocused(false);
-        _ = try self.openPanelContainer(TERMINAL_CONTAINER_ID);
-        self.revealActiveTerminalTab();
+        try self.terminal_controller.showTerminal();
     }
 
     pub fn toggleTerminal(self: *TerminalWorkbench) !void {
-        try self.terminal_action_services.run(.toggle);
-    }
-
-    fn terminalConfig(self: *const TerminalWorkbench) terminal_configuration.Config {
-        return terminal_configuration.Config.load(self.configuration);
+        try self.terminal_controller.toggleTerminal();
     }
 
     pub fn focusedTerminal(self: *const TerminalWorkbench) ?*terminal_service_mod.TerminalInstance {
-        if (self.focus == .terminal and self.terminalVisible()) return self.terminal_tabbed_view.focusedInstance(self.terminal_service.?);
-        if (self.focus != .editor) return null;
-        const pane = self.part.viewForGroup(self.service.activeGroup()) orelse return null;
-        const tab = pane.activeTab() orelse return null;
-        return @import("../contrib/terminal/browser/terminalEditorInput.zig").TerminalEditorInput.instanceOf(tab.input);
+        return self.terminal_controller.focusedTerminal();
     }
 
     pub fn newTerminal(self: *TerminalWorkbench) !void {
-        try self.terminal_action_services.run(.new);
+        try self.terminal_controller.newTerminal();
     }
 
     pub fn launchTerminalProcess(self: *TerminalWorkbench, name: []const u8, executable: []const u8, args: []const []const u8, cwd: ?[]const u8) !*terminal_service_mod.TerminalInstance {
-        return self.terminal_action_services.launchProcess(name, executable, args, cwd);
+        return self.terminal_controller.launchProcess(name, executable, args, cwd);
     }
 
     pub fn newPanelTerminal(self: *TerminalWorkbench) !void {
-        try self.terminal_action_services.newPanelTerminal();
+        try self.terminal_controller.newPanelTerminal();
     }
 
     fn openTerminalEditorWithProfile(context: *anyopaque, profile: terminal_platform.ITerminalProfile) !void {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        const pane = self.activePane() orelse return error.GroupPaneMissing;
-        const service = try self.ensureTerminalService();
-        _ = try service.createEditorWithProfile(pane, profile, true);
-        self.revealTerminalEditor();
+        try self.terminal_controller.openEditorWithProfile(profile);
     }
 
     pub fn createTerminalInEditor(self: *TerminalWorkbench, pane: *GroupPane, parent: ?*terminal_service_mod.TerminalInstance) !*Tab {
-        const service = try self.ensureTerminalService();
-        const tab = try service.createEditor(pane, parent);
-        self.revealTerminalEditor();
-        return tab;
-    }
-
-    fn revealTerminalEditor(self: *TerminalWorkbench) void {
-        self.layoutAll();
-        self.focusEditor();
+        return self.terminal_controller.createInEditor(pane, parent);
     }
 
     pub fn openTerminalEditorToSide(self: *TerminalWorkbench, parent: ?*terminal_service_mod.TerminalInstance) !void {
-        try self.terminal_action_services.openEditorToSide(parent);
+        try self.terminal_controller.openEditorToSide(parent);
     }
 
     pub fn revealTerminalEditorMoved(self: *TerminalWorkbench, moved: bool) !void {
-        if (moved) {
-            if (self.terminal_service.?.count() == 0 and self.terminalPanelActive()) self.hidePanel();
-            try self.syncPanelContainerVisibility();
-        }
-        self.revealTerminalEditor();
+        try self.terminal_controller.revealEditorMoved(moved);
     }
 
     fn moveTerminalToPanel(self: *TerminalWorkbench, pane: *GroupPane, tab: *Tab) !void {
-        if (tab.terminal_control == null) return;
-        const service = self.terminal_service orelse return;
-        try service.moveToTerminalView(pane, tab, self.closeEditorHost());
-        try self.showTerminal();
+        try self.terminal_controller.moveToPanel(pane, tab);
     }
 
     /// Native presentation boundary for MainThreadTerminalService.
     pub fn showExtensionTerminal(self: *TerminalWorkbench, id: usize, preserve_focus: bool) !void {
-        const service = self.terminal_service orelse return;
-        if (try service.showInstance(id)) {
-            self.terminal_tabbed_view.setListFocused(false);
-            _ = try self.openPanelContainerWithFocus(TERMINAL_CONTAINER_ID, !preserve_focus);
-            self.revealActiveTerminalTab();
-            return;
-        }
-        for (self.part.group_views.items) |pane| {
-            for (pane.tabs.items) |tab| {
-                const instance = @import("../contrib/terminal/browser/terminalEditorInput.zig").TerminalEditorInput.instanceOf(tab.input) orelse continue;
-                if (instance.id != id) continue;
-                try pane.activateTab(tab);
-                pane.group.service.activateGroup(pane.group);
-                self.layoutAll();
-                if (!preserve_focus) self.focusEditor();
-                return;
-            }
-        }
+        try self.terminal_controller.showExtensionTerminal(id, preserve_focus);
     }
 
     pub fn hideExtensionTerminal(self: *TerminalWorkbench, id: usize) void {
-        const service = self.terminal_service orelse return;
-        if (service.active()) |instance| {
-            if (instance.id == id and self.terminalPanelActive()) self.hidePanel();
-        }
+        self.terminal_controller.hideExtensionTerminal(id);
     }
 
     pub fn disposeExtensionTerminal(self: *TerminalWorkbench, id: usize) !void {
-        const service = self.terminal_service orelse return;
-        if (service.disposePanelInstance(id, .extension)) return self.onPanelTerminalsRemoved(service);
-        for (self.part.group_views.items) |pane| {
-            for (pane.tabs.items) |tab| {
-                const instance = @import("../contrib/terminal/browser/terminalEditorInput.zig").TerminalEditorInput.instanceOf(tab.input) orelse continue;
-                if (instance.id != id) continue;
-                instance.exit_reason = .extension;
-                return self.performCloseTab(pane, tab);
-            }
-        }
+        try self.terminal_controller.disposeExtensionTerminal(id);
     }
 
     pub fn killTerminal(self: *TerminalWorkbench) !void {
-        try self.terminal_action_services.run(.kill);
+        try self.terminal_controller.killTerminal();
     }
 
     pub fn killPanelTerminal(self: *TerminalWorkbench, index: usize) !void {
-        const service = self.terminal_service orelse return;
-        service.kill(index);
-        try self.onPanelTerminalsRemoved(service);
+        try self.terminal_controller.killPanelTerminal(index);
     }
 
     pub fn onPanelTerminalsRemoved(self: *TerminalWorkbench, service: *TerminalService) !void {
-        if (service.count() == 0) {
-            if (self.terminalPanelActive() and self.terminalConfig().hide_on_last_closed) self.hidePanel();
-            try self.syncPanelContainerVisibility();
-        }
-        self.layoutAll();
-        self.revealActiveTerminalTab();
+        try self.terminal_controller.onPanelTerminalsRemoved(service);
     }
 
     pub fn terminalPanelActive(self: *const TerminalWorkbench) bool {
-        return self.geometry().panelShown() and std.mem.eql(u8, self.geometry().activePanelId(), TERMINAL_CONTAINER_ID);
-    }
-
-    fn revealActiveTerminalTab(self: *TerminalWorkbench) void {
-        const service = self.terminal_service orelse return;
-        self.terminal_tabbed_view.revealActive(service, self.geometry().panelRect());
+        return self.terminal_controller.panelActive();
     }
 
     pub fn terminalAcceptsPaste(self: *const TerminalWorkbench) bool {
@@ -3666,42 +3507,15 @@ pub const TerminalWorkbench = struct {
     }
 
     fn showTerminalRename(self: *TerminalWorkbench, instance: *terminal_service_mod.TerminalInstance) !void {
-        const service = self.terminal_service orelse return;
-        try terminal_actions.showRenamePicker(service, self.quick_access.inputService(), instance);
+        try self.terminal_controller.showRename(instance);
     }
 
     pub fn terminalCount(self: *const TerminalWorkbench) usize {
-        const service = self.terminal_service orelse return 0;
-        return service.instanceCount();
+        return self.terminal_controller.count();
     }
 
     pub fn disposeExitedTerminal(self: *TerminalWorkbench, instance: *terminal_service_mod.TerminalInstance) !void {
-        const service = self.terminal_service orelse return;
-        const exit = instance.exit orelse return;
-        reportTerminalExit(exit);
-        if (instance.reuse_on_exit and instance.exit_reason == .process) {
-            if (instance.show_reuse_message and !instance.reuse_message_shown) {
-                instance.emulator.feed("\r\nTerminal will be reused by tasks, press any key to close it.\r\n");
-                instance.reuse_message_shown = true;
-            }
-            return;
-        }
-        if (service.disposeBackgroundInstance(instance.id, .process)) return;
-        for (service.group.instances.items, 0..) |candidate, index| {
-            if (candidate == instance) return self.killPanelTerminal(index);
-        }
-        for (self.part.group_views.items) |pane| {
-            for (pane.tabs.items) |tab| {
-                if (@import("../contrib/terminal/browser/terminalEditorInput.zig").TerminalEditorInput.instanceOf(tab.input) == instance) return self.performCloseTab(pane, tab);
-            }
-        }
-    }
-
-    fn reportTerminalExit(exit: @import("../../platform/terminal/node/pty.zig").Exit) void {
-        if (exit.code) |code| {
-            if (code != 0) std.log.scoped(.terminal).warn("Terminal process exited with code {d}", .{code});
-        }
-        if (exit.signal) |number| std.log.scoped(.terminal).warn("Terminal process exited on signal {d}", .{number});
+        try self.terminal_controller.disposeExitedTerminal(instance);
     }
 
     pub fn layoutAll(self: *TerminalWorkbench) void {
@@ -3712,15 +3526,7 @@ pub const TerminalWorkbench = struct {
     }
 
     pub fn syncTerminalSize(self: *TerminalWorkbench) void {
-        const view = &self.terminal_tabbed_view;
-        if (!self.terminalVisible()) return view.cancelDrag();
-        const service = self.terminal_service orelse return;
-        const rect = self.geometry().panelRect();
-        view.layoutInstances(rect, service);
-
-        const parent = self.panel_part.pane.activeContainer() orelse return;
-        view.layoutDom(parent, service, rect, panel_part_mod.titleContentEnd(&self.panel_part, rect), panel_part_mod.titleActionsStart(&self.panel_part, rect), self.theme_controller.theme_palette, false) catch return;
-        self.layout.layoutSashes(view.toolbarWidth(rect, service)) catch {};
+        self.terminal_controller.syncSize();
     }
 
     fn paneExists(self: *const TerminalWorkbench, pane: *GroupPane) bool {
@@ -5082,9 +4888,8 @@ pub const TerminalWorkbench = struct {
         try self.configuration_context.registerListeners();
         try self.workbench_context.init(service.interface(), self.layout.interface(), &self.working_copy_service);
         errdefer self.workbench_context.deinit();
-        try self.terminal_context.init(service.interface(), self.part, &self.panel_part, self.layout.interface());
-        errdefer self.terminal_context.deinit();
-        if (self.terminal_service) |terminal| try self.terminal_context.attach(terminal);
+        try self.terminal_controller.initContextKeys(service.interface());
+        errdefer self.terminal_controller.disposeListeners();
         try self.accessible_view.bindContextKeys(service.interface());
         try self.action_widget_service.bindContextKeys(service.interface());
         if (self.bulk_edit_preview) |*pane| try pane.bindContextKeys(service.interface());
@@ -5494,7 +5299,7 @@ pub const TerminalWorkbench = struct {
             input.search_editor.triggerSearch(0, true);
         } else if (@import("../contrib/terminal/browser/terminalEditorInput.zig").TerminalEditorInput.instanceOf(tab.input)) |instance| {
             if (dropdown) {
-                self.terminal_action_services.showMenu(.{ .profiles = pane.group.id }, self.context_menu_api, .mouse(event)) catch {};
+                self.terminal_controller.action_services.showMenu(.{ .profiles = pane.group.id }, self.context_menu_api, .mouse(event)) catch {};
             } else if (event.mods.alt) {
                 self.openTerminalEditorToSide(instance) catch {};
             } else {
@@ -5649,11 +5454,6 @@ pub const TerminalWorkbench = struct {
         self.requestFrame();
     }
 
-    fn onTerminalListFocus(context: *anyopaque) void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        self.updatePartFocus() catch {};
-    }
-
     fn onListSelectionChanged(self: *TerminalWorkbench) !void {
         self.updateContextKeys();
     }
@@ -5681,9 +5481,7 @@ pub const TerminalWorkbench = struct {
         self.panel_part.setFocused(!blocked and self.focus == .panel);
         if (self.markers_controller.view) |*view| view.setListFocused(!blocked and self.problemsFocused());
         if (self.bulk_edit_preview) |*pane| pane.setFocus(!blocked and self.focus == .bulk_edit);
-        if (self.terminal_service) |service| {
-            if (service.setFocusedInstance(if (blocked) null else self.focusedTerminal())) self.terminal_input.button_down = null;
-        }
+        self.terminal_controller.syncFocusedInstance(blocked);
         self.updateContextKeys();
     }
 
@@ -5895,7 +5693,7 @@ pub const TerminalWorkbench = struct {
     pub fn resize(self: *TerminalWorkbench, cols: usize, rows: usize) !void {
         _ = self.cancelSashDrag();
         self.editor_drop_target.clearTabDrag();
-        self.terminal_tabbed_view.cancelDrag();
+        self.terminal_controller.tabbed_view.cancelDrag();
         self.cancelFocusHints();
         const new_cols = @max(cols, 1);
         const new_rows = @max(rows, 1);
@@ -6520,7 +6318,7 @@ fn lookupEditorKeybinding(context: *anyopaque, allocator: std.mem.Allocator, com
 
 fn executeGlobalCommand(context: *anyopaque, command_id: []const u8) anyerror!void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    if (self.terminalFocused() and !terminal_common.skipsShell(command_id) and !self.terminal_suggest.skipsShell(command_id, self.configuration)) {
+    if (self.terminalFocused() and !self.terminal_controller.skipsShell(command_id)) {
         // The shell owns this chord. Tell handleGlobalKey it was not handled so
         // the app can hand the bytes to the pty instead of the workbench.
         self.suppress_global_command = true;
@@ -6716,6 +6514,142 @@ fn focusHintsHost(workbench: *TerminalWorkbench) focus_hints_controller.Host {
         .restore_focus = focusHintsRestoreFocus,
         .focus_area = focusHintsFocusArea,
         .request_frame = focusHintsRequestFrame,
+    };
+}
+
+fn terminalWindowHost(workbench: *TerminalWorkbench) terminal_window_controller.Host {
+    const Adapter = struct {
+        fn get(context: *anyopaque) *TerminalWorkbench {
+            return @ptrCast(@alignCast(context));
+        }
+        fn configApi(context: *anyopaque) @import("../../platform/configuration/common/configuration.zig").IConfigurationService {
+            return get(context).configuration_api;
+        }
+        fn part(context: *anyopaque) *editor_part.EditorPart(GroupPane) {
+            return get(context).part;
+        }
+        fn groupsService(context: *anyopaque) *editor_groups.EditorGroupsService {
+            return get(context).service;
+        }
+        fn layout(context: *anyopaque) *Layout {
+            return get(context).layout;
+        }
+        fn layoutApi(context: *anyopaque) layout_service_mod.IWorkbenchLayoutService {
+            return get(context).layout_api;
+        }
+        fn dialogsApi(context: *anyopaque) dialogs.IDialogService {
+            return get(context).dialog_api;
+        }
+        fn contextMenuApi(context: *anyopaque) context_menus.IContextMenuService {
+            return get(context).context_menu_api;
+        }
+        fn panelRect(context: *anyopaque) ui.Rect {
+            return get(context).geometry().panelRect();
+        }
+        fn panelShown(context: *anyopaque) bool {
+            return get(context).geometry().panelShown();
+        }
+        fn activePanelId(context: *anyopaque) []const u8 {
+            return get(context).geometry().activePanelId();
+        }
+        fn panelFocused(context: *anyopaque) bool {
+            return get(context).focus == .terminal;
+        }
+        fn editorFocused(context: *anyopaque) bool {
+            return get(context).focus == .editor;
+        }
+        fn overlayBlocksInput(context: *anyopaque) bool {
+            const w = get(context);
+            return w.isDialogOpen() or w.quick_access.isOpen();
+        }
+        fn quickInput(context: *anyopaque) *@import("../../platform/quickinput/browser/quickInputService.zig").QuickInputService {
+            return get(context).quick_access.inputService();
+        }
+        fn closeEditorHost(context: *anyopaque) GroupPane.CloseHost {
+            return get(context).closeEditorHost();
+        }
+        fn closeTab(context: *anyopaque, pane: *GroupPane, tab: *Tab) anyerror!void {
+            try get(context).performCloseTab(pane, tab);
+        }
+        fn openPanel(context: *anyopaque, id: []const u8, focus: bool) anyerror!bool {
+            return get(context).openPanelContainerWithFocus(id, focus);
+        }
+        fn hidePanel(context: *anyopaque) void {
+            get(context).hidePanel();
+        }
+        fn focusPanel(context: *anyopaque) void {
+            get(context).setFocus(.terminal);
+        }
+        fn focusEditor(context: *anyopaque) void {
+            get(context).focusEditor();
+        }
+        fn layoutAll(context: *anyopaque) void {
+            get(context).layoutAll();
+        }
+        fn syncPanelVisibility(context: *anyopaque) anyerror!void {
+            try get(context).syncPanelContainerVisibility();
+        }
+        fn requestFrame(context: *anyopaque) void {
+            get(context).requestFrame();
+        }
+        fn updatePartFocus(context: *anyopaque) anyerror!void {
+            try get(context).updatePartFocus();
+        }
+        fn workspaceFolderPath(context: *anyopaque) ?[]const u8 {
+            return get(context).workspaceFolderPath();
+        }
+        fn workspaceMultiRoot(context: *anyopaque) bool {
+            return get(context).workspace.getWorkspace().folders.items.len > 1;
+        }
+        fn themePalette(context: *anyopaque) ?*const theme_colors_mod.ThemeColors {
+            return get(context).theme_controller.theme_palette;
+        }
+        fn ensureGlobalService(context: *anyopaque) anyerror!void {
+            _ = try get(context).ensureGlobalService();
+        }
+        fn handleGlobalKey(context: *anyopaque, event: *const ui.KeyEvent) anyerror!bool {
+            return @import("./terminalHost.zig").handleGlobalKey(get(context), event);
+        }
+    };
+    return .{
+        .context = workbench,
+        .allocator = workbench.allocator,
+        .io = workbench.io,
+        .window_events = &workbench.window_events,
+        .configuration = &workbench.configuration,
+        .panel_part = &workbench.panel_part,
+        .lists = &workbench.lists,
+        .pointer = &workbench.pointer,
+        .suppress_global_command = &workbench.suppress_global_command,
+        .configuration_api = Adapter.configApi,
+        .part = Adapter.part,
+        .groups_service = Adapter.groupsService,
+        .layout = Adapter.layout,
+        .layout_api = Adapter.layoutApi,
+        .dialogs = Adapter.dialogsApi,
+        .context_menu = Adapter.contextMenuApi,
+        .panel_rect = Adapter.panelRect,
+        .panel_shown = Adapter.panelShown,
+        .active_panel_id = Adapter.activePanelId,
+        .panel_focused = Adapter.panelFocused,
+        .editor_focused = Adapter.editorFocused,
+        .overlay_blocks_input = Adapter.overlayBlocksInput,
+        .quick_input = Adapter.quickInput,
+        .close_editor_host = Adapter.closeEditorHost,
+        .close_tab = Adapter.closeTab,
+        .open_panel = Adapter.openPanel,
+        .hide_panel = Adapter.hidePanel,
+        .focus_panel = Adapter.focusPanel,
+        .focus_editor = Adapter.focusEditor,
+        .layout_all = Adapter.layoutAll,
+        .sync_panel_visibility = Adapter.syncPanelVisibility,
+        .request_frame = Adapter.requestFrame,
+        .update_part_focus = Adapter.updatePartFocus,
+        .workspace_folder_path = Adapter.workspaceFolderPath,
+        .workspace_multi_root = Adapter.workspaceMultiRoot,
+        .theme_palette = Adapter.themePalette,
+        .ensure_global_service = Adapter.ensureGlobalService,
+        .handle_global_key = Adapter.handleGlobalKey,
     };
 }
 

@@ -5,9 +5,6 @@ const std = @import("std");
 const ui = @import("ui");
 const TerminalWorkbench = @import("./terminalWorkbench.zig").TerminalWorkbench;
 const terminal_service_mod = @import("../contrib/terminal/browser/terminalService.zig");
-const TerminalService = terminal_service_mod.TerminalService;
-const TerminalInstance = terminal_service_mod.TerminalInstance;
-const terminal_actions = @import("../contrib/terminal/browser/terminalActions.zig");
 const LanguageFeaturesService = @import("../../editor/common/services/languageFeaturesService.zig").LanguageFeaturesService;
 const ConfigurationService = @import("../services/configuration/browser/configurationService.zig").ConfigurationService;
 const ContextKeyService = @import("../../platform/contextkey/common/contextkey.zig").ContextKeyService;
@@ -42,75 +39,6 @@ pub fn themesContributionHost(host: *TerminalWorkbench) themes_contribution.Host
     };
 }
 
-pub fn terminalActionServices(host: *TerminalWorkbench) terminal_actions.TerminalActionServices {
-    const Host = TerminalWorkbench;
-    const Adapter = struct {
-        fn get(context: *anyopaque) *Host {
-            return @ptrCast(@alignCast(context));
-        }
-        fn ensureService(context: *anyopaque) !*TerminalService {
-            return get(context).ensureTerminalService();
-        }
-        fn revealPanel(context: *anyopaque) !void {
-            try get(context).showTerminal();
-        }
-        fn revealEditor(context: *anyopaque, moved: bool) !void {
-            try get(context).revealTerminalEditorMoved(moved);
-        }
-        fn hidePanel(context: *anyopaque) void {
-            get(context).hidePanel();
-        }
-        fn panelActive(context: *anyopaque) bool {
-            return get(context).terminalPanelActive();
-        }
-        fn panelRect(context: *anyopaque) ui.Rect {
-            return get(context).geometry().panelRect();
-        }
-        fn panelFocused(context: *anyopaque) bool {
-            return get(context).focus == .terminal;
-        }
-        fn editorFocused(context: *anyopaque) bool {
-            return get(context).focus == .editor;
-        }
-        fn focusedTerminal(context: *anyopaque) ?*terminal_service_mod.TerminalInstance {
-            return get(context).focusedTerminal();
-        }
-        fn focusPanel(context: *anyopaque) void {
-            get(context).setFocus(.terminal);
-        }
-        fn layout(context: *anyopaque) void {
-            get(context).layoutAll();
-        }
-        fn panelInstancesRemoved(context: *anyopaque, service: *TerminalService) !void {
-            try get(context).onPanelTerminalsRemoved(service);
-        }
-    };
-    return .{
-        .context = host,
-        .slot = &host.terminal_service,
-        .configuration = &host.configuration,
-        .configuration_api = host.configuration_api,
-        .part = host.part,
-        .tabbed_view = &host.terminal_tabbed_view,
-        .input = host.quick_access.inputService(),
-        .dialogs = host.dialog_api,
-        .close_host = host.closeEditorHost(),
-        .ensure_service = Adapter.ensureService,
-        .reveal_panel = Adapter.revealPanel,
-        .reveal_editor = Adapter.revealEditor,
-        .hide_panel = Adapter.hidePanel,
-        .panel_active = Adapter.panelActive,
-        .panel_rect = Adapter.panelRect,
-        .panel_focused = Adapter.panelFocused,
-        .editor_focused = Adapter.editorFocused,
-        .focused_terminal = Adapter.focusedTerminal,
-        .focus_panel = Adapter.focusPanel,
-        .layout = Adapter.layout,
-        .layout_service = host.layout_api,
-        .panel_instances_removed = Adapter.panelInstancesRemoved,
-    };
-}
-
 pub fn builtinExtensionServices(self: *TerminalWorkbench) @import("../api/browser/builtinExtensionHost.zig").Services {
     const Host = struct {
         fn get(context: *anyopaque) *TerminalWorkbench {
@@ -126,7 +54,7 @@ pub fn builtinExtensionServices(self: *TerminalWorkbench) @import("../api/browse
             return get(context).launchTerminalProcess(name, executable, args, cwd);
         }
         fn terminalInstance(context: *anyopaque, id: usize) ?*terminal_service_mod.TerminalInstance {
-            const service = get(context).terminal_service orelse return null;
+            const service = get(context).terminal_controller.service orelse return null;
             return service.getInstanceFromId(id);
         }
         fn updateConfiguration(context: *anyopaque, key: []const u8, value: ?std.json.Value) !void {
@@ -291,7 +219,7 @@ pub fn extensionHostServices(host: *TerminalWorkbench) ExtensionServices {
         .hide_terminal = Adapter.hideTerminal,
         .dispose_terminal = Adapter.disposeTerminal,
         .trust_requests = host.trust_request_api,
-        .terminal_completions = &host.terminal_suggest.service,
+        .terminal_completions = &host.terminal_controller.suggest.service,
         .has_editor_focus = Adapter.hasEditorFocus,
         .close_path = Adapter.closePath,
         .close_active = Adapter.closeActive,

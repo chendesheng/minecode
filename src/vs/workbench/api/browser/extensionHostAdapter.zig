@@ -4864,7 +4864,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
         }
 
         fn driveGalleryTerminal(wb: *terminal_window_type) !void {
-            if (comptime @import("builtin").os.tag != .windows) if (wb.terminal_service) |service| {
+            if (comptime @import("builtin").os.tag != .windows) if (wb.terminal_controller.service) |service| {
                 if (service.active()) |instance| {
                     _ = try instance.feedOutput();
                     instance.flushInput();
@@ -5717,7 +5717,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 fn changed(event: @import("../../contrib/tasks/common/taskService.zig").TaskEvent, self: *@This()) !void {
                     if (event.kind == .process_started) {
                         self.started = true;
-                        if (self.workbench.terminal_service) |service| if (service.getInstanceFromId(event.terminal_id)) |terminal| if (terminal.onData) |*output| {
+                        if (self.workbench.terminal_controller.service) |service| if (service.getInstanceFromId(event.terminal_id)) |terminal| if (terminal.onData) |*output| {
                             self.output_listener = try output.listenDisposable(self, data);
                         };
                     }
@@ -6280,7 +6280,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(!host.activation_started.contains("fixture.inactive"));
             try std.testing.expect(workbench.commands.get("fixture.inactive.run") != null);
             try std.testing.expect(host.views_extension_point.?.getTreeView("fixture.inactive.tree") != null);
-            try std.testing.expectEqual(@as(usize, 1), workbench.terminal_service.?.profile_service.profiles.items.len);
+            try std.testing.expectEqual(@as(usize, 1), workbench.terminal_controller.service.?.profile_service.profiles.items.len);
             try std.testing.expect(!workbench.configuration.?.getBool("fixture.inactive.enabled", true));
             try std.testing.expectEqualStrings("fixture-live", workbench.activeTab().?.editor.languageId());
             const text_mate = @import("../../services/textMate/browser/textMateTokenizationFeature.zig");
@@ -6335,7 +6335,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(workbench.configuration.?.getBool("fixture.inactive.enabled", false));
             try std.testing.expect(workbench.commands.get("fixture.inactive.run") == null);
             try std.testing.expect(host.views_extension_point.?.getTreeView("fixture.inactive.tree") == null);
-            try std.testing.expect(workbench.terminal_service.?.profile_service.profiles.items.len == 0);
+            try std.testing.expect(workbench.terminal_controller.service.?.profile_service.profiles.items.len == 0);
             const reset_deadline = time_compat.milliTimestamp(io) + 10_000;
             while (text_mate.hasPendingLoads() and time_compat.milliTimestamp(io) < reset_deadline) {
                 _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
@@ -6362,7 +6362,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(workbench.commands.get("fixture.delta.hello") != null);
             try std.testing.expect(workbench.commands.get("fixture.inactive.run") == null);
             try std.testing.expect(host.views_extension_point.?.getTreeView("fixture.inactive.tree") == null);
-            try std.testing.expect(workbench.terminal_service.?.profile_service.profiles.items.len == 0);
+            try std.testing.expect(workbench.terminal_controller.service.?.profile_service.profiles.items.len == 0);
             try std.testing.expect(workbench.configuration.?.registry.getConfigurationProperties().get("fixture.inactive.enabled") == null);
             try std.testing.expectEqualStrings("plaintext", workbench.activeTab().?.editor.languageId());
             try std.testing.expect(workbench.theme_service.?.findThemeSettingsId("fixture-live-theme") == null);
@@ -10461,7 +10461,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             var result: Result = .{};
             _ = try ext.host.call(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = "fixture.task.execute" } }}, null, .{ .context = &result, .callback = Result.reply });
             const deadline = time_compat.milliTimestamp(io) + 10_000;
-            const service = wb.terminal_service.?;
+            const service = wb.terminal_controller.service.?;
             const pump_terminals = comptime builtin.os.tag != .windows;
             while ((!result.done or (pump_terminals and (ext.services.task_service.active.count() > 0 or service.instanceCount() > 0))) and time_compat.milliTimestamp(io) < deadline) {
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
@@ -10573,7 +10573,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             var result: Result = .{};
             _ = try ext.host.call(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = "fixture.terminal.run" } }}, null, .{ .context = &result, .callback = Result.reply });
             const deadline = time_compat.milliTimestamp(io) + 10_000;
-            const service = wb.terminal_service.?;
+            const service = wb.terminal_controller.service.?;
             var saw_panel = false;
             const pump_terminals = comptime builtin.os.tag != .windows;
             while ((!result.done or (pump_terminals and service.instanceCount() > 0)) and time_compat.milliTimestamp(io) < deadline) {
@@ -10637,7 +10637,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqual(@as(usize, 0), ext.terminal_actor.?.terminals.count());
             const profiles = &service.profile_service;
             try std.testing.expectEqual(@as(usize, 1), profiles.profiles.items.len);
-            try wb.terminal_action_services.runMenuAction("contributed-profile:minecode.terminal-api-fixture:fixture.profile");
+            try wb.terminal_controller.action_services.runMenuAction("contributed-profile:minecode.terminal-api-fixture:fixture.profile");
             const profile_deadline = time_compat.milliTimestamp(io) + 5000;
             while (service.instanceCount() == 0 and time_compat.milliTimestamp(io) < profile_deadline) {
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
@@ -10688,13 +10688,13 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 const ext = try Extensions.initWithProposalPolicy(a, io, wb.extensionHostServices(), paths, ".cache-ext/terminal-restart-fixture", "host/dist", policy);
                 defer ext.deinit();
                 try Run.run(ext, "fixture.terminal.storeCollection");
-                try std.testing.expectEqual(@as(usize, 1), wb.terminal_service.?.environment_collections.collections.count());
+                try std.testing.expectEqual(@as(usize, 1), wb.terminal_controller.service.?.environment_collections.collections.count());
             }
             {
                 const ext = try Extensions.initWithProposalPolicy(a, io, wb.extensionHostServices(), paths, ".cache-ext/terminal-restart-fixture", "host/dist", policy);
                 defer ext.deinit();
                 try Run.run(ext, "fixture.terminal.readCollection");
-                try std.testing.expectEqual(@as(usize, 0), wb.terminal_service.?.environment_collections.collections.count());
+                try std.testing.expectEqual(@as(usize, 0), wb.terminal_controller.service.?.environment_collections.collections.count());
             }
         }
 

@@ -84,7 +84,7 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
                 if (service.active.count() > 0) break;
                 time_compat.sleepMillis(io, 5);
             }
-            std.debug.print("task-test counts after first start: active={d} terminals={d}\n", .{ service.active.count(), wb.terminal_service.?.instanceCount() });
+            std.debug.print("task-test counts after first start: active={d} terminals={d}\n", .{ service.active.count(), wb.terminal_controller.service.?.instanceCount() });
             if (service.active.count() != 1) return error.TaskActiveCountMismatch;
             try std.testing.expect(status.findEntry("status.runningTasks") != null);
 
@@ -92,7 +92,7 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
             var first_disposed = false;
             while ((!recorder.ended or !first_disposed) and time_compat.milliTimestamp(io) < deadline) {
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
-                if (wb.terminal_service) |terminal_service| {
+                if (wb.terminal_controller.service) |terminal_service| {
                     if (terminal_service.active()) |instance| {
                         _ = try instance.feedOutput();
                         instance.flushInput();
@@ -126,7 +126,7 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
 
             // A second run reuses the exited task terminal instead of opening a new
             // panel instance. The process was kept mounted by `disposeExitedTerminal`.
-            const before = wb.terminal_service.?.instanceCount();
+            const before = wb.terminal_controller.service.?.instanceCount();
             std.debug.print("task-test terminal count before rerun: {d}\n", .{before});
             const task = service.last_task;
             recorder.ended = false;
@@ -136,7 +136,7 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
             var second_disposed = false;
             while ((!recorder.ended or !second_disposed) and time_compat.milliTimestamp(io) < rerun_deadline) {
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
-                if (wb.terminal_service) |terminal_service| {
+                if (wb.terminal_controller.service) |terminal_service| {
                     if (terminal_service.active()) |instance| {
                         _ = try instance.feedOutput();
                         instance.flushInput();
@@ -149,9 +149,9 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
                 }
                 time_compat.sleepMillis(io, 5);
             }
-            std.debug.print("task-test terminal count after rerun: {d}\n", .{wb.terminal_service.?.instanceCount()});
+            std.debug.print("task-test terminal count after rerun: {d}\n", .{wb.terminal_controller.service.?.instanceCount()});
             try std.testing.expect(recorder.ended);
-            if (wb.terminal_service.?.instanceCount() != before) return error.TaskTerminalNotReused;
+            if (wb.terminal_controller.service.?.instanceCount() != before) return error.TaskTerminalNotReused;
         }
 
         test "Tasks: Show Task Log selects the tasks output channel and reveals the panel" {
@@ -277,7 +277,7 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
             const deadline = time_compat.milliTimestamp(io) + 10_000;
             while (service.active.count() > 0 and time_compat.milliTimestamp(io) < deadline) {
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
-                if (wb.terminal_service) |terminal_service| {
+                if (wb.terminal_controller.service) |terminal_service| {
                     for (terminal_service.group.instances.items) |instance| {
                         _ = try instance.feedOutput();
                         instance.flushInput();

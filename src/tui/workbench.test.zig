@@ -9149,7 +9149,7 @@ test "Workbench: new terminal creates one tab and hover does not act" {
     try workbench.showTerminal();
     try std.testing.expectEqual(@as(usize, 1), workbench.terminalCount());
 
-    try workbench.terminal_action_services.showMenu(.switch_instance, workbench.context_menu_api, .{ .x = 1, .y = 1 });
+    try workbench.terminal_controller.action_services.showMenu(.switch_instance, workbench.context_menu_api, .{ .x = 1, .y = 1 });
     const switch_menu = workbench.context_menu_service.current.?;
     try std.testing.expectEqual(@as(usize, 1), switch_menu.items.items.len);
     try std.testing.expect(switch_menu.items.items[0].checked);
@@ -9158,7 +9158,7 @@ test "Workbench: new terminal creates one tab and hover does not act" {
     try std.testing.expectEqual(@as(usize, 1), workbench.terminalCount());
 
     const panel = workbench.geometry().panelRect();
-    const view = &workbench.terminal_tabbed_view;
+    const view = &workbench.terminal_controller.tabbed_view;
     const layout = view.layoutForService(panel, service);
     try std.testing.expect(layout.sash_x == null);
     const expected_cols: u16 = @intCast(ui.cell.snap(layout.terminal.w));
@@ -9226,7 +9226,7 @@ test "Workbench: wheel scrolls the terminal viewport without moving focus" {
 
     const instance = service.at(0).?;
     try std.testing.expect(instance.view_focused);
-    const content = workbench.terminal_tabbed_view.layoutForService(workbench.geometry().panelRect(), service).terminal;
+    const content = workbench.terminal_controller.tabbed_view.layoutForService(workbench.geometry().panelRect(), service).terminal;
     const local_rect = ui.Rect.fromFloats(0, 0, content.floatW(), content.floatH());
 
     var line_buffer: [64]u8 = undefined;
@@ -12486,7 +12486,7 @@ test "Workbench: terminal splits share one group and preserve panel geometry on 
     try std.testing.expect(for (picks) |pick| {
         if (std.mem.eql(u8, pick.command_id, terminal_ids.focus_next_pane)) break true;
     } else false);
-    const view = &workbench.terminal_tabbed_view;
+    const view = &workbench.terminal_controller.tabbed_view;
     const layout = view.layoutForService(workbench.geometry().panelRect(), service);
     const first = service.group.paneRect(layout.terminal, 0);
     const second = service.group.paneRect(layout.terminal, 1);
@@ -12561,7 +12561,7 @@ test "terminal host flushes final output and fires one exit before removing pane
     };
     try workbench.commands.execute(terminal_ids.move_to_editor);
     const panel = try workbench.launchTerminalProcess("panel", "/bin/sh", &.{ "-c", script ++ "0" }, null);
-    const service = workbench.terminal_service.?;
+    const service = workbench.terminal_controller.service.?;
     try std.testing.expectEqual(@as(usize, 1), service.editor.instances.items.len);
     var editor_exit = Observer{ .service = service, .instance = editor };
     var panel_exit = Observer{ .service = service, .instance = panel };
@@ -22446,7 +22446,7 @@ test "Remaining commands: terminal scroll extremes and persisted default profile
         const line = try std.fmt.bufPrint(&line_buffer, "line-{d}\r\n", .{index});
         instance.emulator.feed(line);
     }
-    const content = wb.terminal_tabbed_view.layoutForService(wb.geometry().panelRect(), service).terminal;
+    const content = wb.terminal_controller.tabbed_view.layoutForService(wb.geometry().panelRect(), service).terminal;
     const local = ui.Rect.fromFloats(0, 0, content.floatW(), content.floatH());
     var terminal_window = try ui.Window.init(allocator, .{ .cols = content.w.snap(), .rows = content.h.snap() });
     defer terminal_window.deinit();
@@ -24005,7 +24005,7 @@ test "Workbench: terminal suggest requests belong to each terminal and detach on
     const first = a.getContribution(Suggest) orelse return error.MissingTerminalContribution;
     const second = b.getContribution(Suggest) orelse return error.MissingTerminalContribution;
     try std.testing.expect(first != second);
-    const registration = try wb.terminal_suggest.service.registerTerminalCompletionProvider(.{ .context = &provider, .create = Provider.create });
+    const registration = try wb.terminal_controller.suggest.service.registerTerminalCompletionProvider(.{ .context = &provider, .create = Provider.create });
     try std.testing.expectEqual(0, provider.count);
     a.emulator.feed("\x1b]133;A\x07$ \x1b]133;B\x07git");
     b.emulator.feed("\x1b]133;A\x07$ \x1b]133;B\x07ls");
