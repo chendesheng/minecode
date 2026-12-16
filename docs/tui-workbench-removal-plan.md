@@ -393,6 +393,16 @@ language requests even when there is no mounted editor. The JSON extension
 starts its worker on the first matching request and removes its activation
 listeners after startup. The Markdown extension owns its registrations,
 file references command and workspace and settings listeners.
+
+Shared workbench registration installs the snippets extension point and
+delayed service. The desktop supplies a local extension resource loader,
+the Markdown manifest settings and compiled language extension startup.
+JSON attaches after NativeWindow construction. The existing model stream
+covers documents created during restoration. Provider registration rolls
+back on failure before the window publishes its borrowed references.
+The preview's client lookup, the configuration binding and native resolver
+still need narrower contracts.
+
 ExplorerViewPaneContainer owns the model and movable pane descriptors,
 OutlineView resolves the shared Outline registry on first use. Empty
 breadcrumb controls defer the same lookup until a model is needed.

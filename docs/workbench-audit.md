@@ -11,6 +11,15 @@ desktop adapters, importers, tests and ownership gaps.
 
 ## Startup and input ownership on 2026-12-17
 
+The shared entry point follows `snippets.service.contribution.ts` for
+delayed registration. The registry accepts users before creation, and
+`SnippetsService` attaches its handler through the Restored barrier as in
+`snippetsService.ts`. The native catalog supplements these live manifests
+for packages outside the host. The local path of
+`extensionResourceLoaderService.ts` delegates to the file service. The
+terminal keeps completion items in a per-language arena and uses the
+window's provider registry in place of the global slot in `suggest.ts`.
+
 The window keybinding service follows `keybindingService.ts` for
 subscription lifetime, lazy resolution and update notifications. The
 terminal retains separate window and editor default tables. A widget
@@ -130,6 +139,17 @@ existing controls. The in-process JSON and Markdown clients use the model
 stream and synchronization eligibility from `mainThreadDocumentsAndEditors.ts`.
 They listen to each shared document's disposal and release subscriptions
 before resolver shutdown. The desktop still supplies native client options.
+
+After Workbench startup and NativeWindow construction, desktop composition
+attaches JSON activation through the service accessor. It resolves the
+window queue, file service, workspace and trust management. As in
+`jsonClient.ts`, trust grants reconfigure validation. Selected terminal
+roots have fixed trust. The worker completion requests presentation through
+the queue's return value. The resolver, worker I/O and configuration
+binding still cross the native boundary explicitly. The desktop entry
+also composes Markdown activation, with `extension.shared.ts` owning
+commands and provider lifetime. The preview still requests the client
+through a window callback.
 
 The JSON client now activates on a rich language request from a resolved
 model, including a change of language without opening a tab. Each document

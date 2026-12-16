@@ -1610,8 +1610,24 @@ terminal. Each lazily opens its own extension completion session. The terminal
 picker still presents one list at a time. The extension bridge currently
 supports a single aggregate provider and explicit requests.
 
-The snippets service binds the extension point at Restored. User and
-workspace snippet files, snippet code actions and tab completion remain gaps.
+Desktop composition attaches the embedded JSON extension after native
+window creation. Model registration replays synchronized documents
+that are already open. The extension uses the workspace trust service and
+reconfigures validation on a grant. Markdown and JSON register providers
+before the desktop publishes language services. On shutdown the desktop
+detaches listeners and providers before closing editor controllers, then
+releases the workers.
+
+The window registers the snippets extension point before activation. The
+delayed `ISnippetsService` reads the current catalog on construction and
+invalidates language entries on replacement. At Restored, or immediately
+on a later lookup, the point replays its current manifests. Local resources
+go through `IExtensionResourceLoaderService` and the URI file service.
+The window's completion registry replaces the browser's global snippet
+provider slot. Gallery resource loading, user and workspace snippet files,
+resource filters, usage and enablement, code actions and Tab completion
+remain gaps.
+
 Quick Access keeps the terminal picker across showings. Its controller
 instantiates the file, command and symbol providers from descriptors and
 cancels the previous run on a prefix change. The file search worker and

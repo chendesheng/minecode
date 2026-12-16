@@ -45,7 +45,11 @@ The other changes follow the lifetime of each feature.
   [Mermaid extension](../src/extensions/mermaid-markdown-features/preview-src/markdown/index.zig)
   supplies its renderer.
 * The [snippets service](../src/vs/workbench/contrib/snippets/browser/snippetsService.zig)
-  owns extension contributions, snippet loading and completion registration.
+  consumes manifest updates at Restored or on first lookup after that phase.
+  [Desktop composition](../src/vs/workbench/workbench.desktop.main.zig)
+  registers the local extension resource loader. EditorFeatures registers
+  snippet completion before word suggestions and removes the registration
+  before the service is disposed.
   [Commands](../src/vs/workbench/contrib/quickaccess/browser/quickAccess.contribution.zig)
   and [Search](../src/vs/workbench/contrib/search/browser/searchQuickAccess.contribution.zig)
   register Quick Access descriptors. The controller constructs providers on
