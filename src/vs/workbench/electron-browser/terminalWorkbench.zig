@@ -2237,11 +2237,6 @@ pub const TerminalWorkbench = struct {
         self.references_view_registered = true;
         _ = try self.services.set(@TypeOf(self.symbol_navigation).service_id, &self.symbol_navigation);
         try main.registerEditorNavigationActions(&self.commands, self.instantiation, &self.symbol_navigation, &self.symbol_quick_access, &self.link_opener);
-        // The portable clipboard contribution owns the palette entries. Keep
-        // those registrations, but route their command handlers through the
-        // terminal paste/drop host so copy metadata and paste providers stay
-        // active for palette and keybinding execution alike.
-        try self.paste_drop_controller.overrideClipboardCommands(&self.commands.platform);
         for (self.paste_drop_controller.actionDescriptors()) |descriptor| {
             try self.commands.registerEditorAction(self.instantiation, descriptor);
         }
@@ -5262,7 +5257,6 @@ fn stopListSearch(self: *TerminalWorkbench, restore: bool) void {
 fn executeEditorCommand(context: *anyopaque, command_id: []const u8) anyerror!void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     const editor = self.editor_keybinding_target orelse Editor.fromInterface(self.code_editor_api.getFocusedCodeEditor()) orelse return;
-    if (try self.paste_drop_controller.tryExecuteEditorCommand(editor, command_id)) return;
     if (try editor.executeShortcutCommand(command_id)) return;
     try self.commands.execute(command_id);
 }

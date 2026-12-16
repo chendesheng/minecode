@@ -16639,9 +16639,16 @@ test "Copy metadata follows text focus across both diff editors" {
         try renderFrame(wb, &frame.writer);
         try std.testing.expect(editor.hasViewFocus());
         try editor.setSelection(Range.init(1, 1, 1, 4));
-        try wb.commands.execute("editor.action.clipboardCopyAction");
-        try std.testing.expectEqualStrings(expected, wb.clipboard_service.text.?);
-        try std.testing.expect(wb.clipboard_service.metadataFor(expected, "application/vnd.code.copymetadata") != null);
+        for ([_]bool{ false, true }) |keyboard| {
+            try wb.clipboard_api.writeText("before");
+            if (keyboard) {
+                try std.testing.expect(dispatchWindowKey(wb, &.{ .key = .{ .char = 'c' }, .mods = .{ .ctrl = true } }));
+            } else {
+                try wb.commands.execute("editor.action.clipboardCopyAction");
+            }
+            try std.testing.expectEqualStrings(expected, wb.clipboard_service.text.?);
+            try std.testing.expect(wb.clipboard_service.metadataFor(expected, "application/vnd.code.copymetadata") != null);
+        }
     }
 }
 

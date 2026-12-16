@@ -56,7 +56,6 @@ const drop_mod = @import("./dropIntoEditorController.zig");
 const action_widget = @import("../../../../platform/actionWidget/browser/actionWidget.zig");
 const post_edit = @import("./postEditWidget.zig");
 const quick_input_mod = @import("../../../../platform/quickinput/common/quickInput.zig");
-const platform_commands = @import("../../../../platform/commands/common/commands.zig");
 const ServicesAccessor = @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
 const Action2 = @import("../../../../platform/actions/common/actions.zig").Action2;
 
@@ -726,14 +725,9 @@ pub const Binding = struct {
     }
 };
 
-/// Owns the optional window PasteDropHost together with clipboard command
-/// fallbacks and editor command dispatch so the workbench window does not
-/// hardcode copy/cut/paste/drop action routing.
+/// Owns editor bindings and registers the two post-edit actions.
 pub const CommandController = struct {
     host: ?*PasteDropHost = null,
-    copy_fallback: ?platform_commands.Command = null,
-    cut_fallback: ?platform_commands.Command = null,
-    paste_fallback: ?platform_commands.Command = null,
     editors: ?code_editors.ICodeEditorService = null,
 
     pub const Options = struct {
@@ -774,37 +768,6 @@ pub const CommandController = struct {
         }
     }
 
-    pub fn tryExecuteEditorCommand(self: *const CommandController, editor: *Editor, command_id: []const u8) !bool {
-        const paste_drop = self.host orelse return false;
-        if (std.mem.eql(u8, command_id, "editor.action.clipboardCopyAction")) {
-            try paste_drop.copy(editor, false);
-            return true;
-        }
-        if (std.mem.eql(u8, command_id, "editor.action.clipboardCutAction")) {
-            try paste_drop.copy(editor, true);
-            return true;
-        }
-        if (std.mem.eql(u8, command_id, "editor.action.clipboardPasteAction")) {
-            _ = try paste_drop.pasteFromClipboard(editor);
-            return true;
-        }
-        if (std.mem.eql(u8, command_id, controller_mod.changePasteTypeCommandId)) {
-            paste_drop.changePasteType(editor);
-            return true;
-        }
-        if (std.mem.eql(u8, command_id, drop_mod.changeDropTypeCommandId)) {
-            paste_drop.changeDropType(editor);
-            return true;
-        }
-        return false;
-    }
-
-    pub fn overrideClipboardCommands(self: *CommandController, registry: *platform_commands.CommandRegistry) !void {
-        try overrideOne(registry, "editor.action.clipboardCopyAction", self, runCopyAction, &self.copy_fallback);
-        try overrideOne(registry, "editor.action.clipboardCutAction", self, runCutAction, &self.cut_fallback);
-        try overrideOne(registry, "editor.action.clipboardPasteAction", self, runPasteAction, &self.paste_fallback);
-    }
-
     pub fn actionDescriptors(self: *CommandController) [2]Action2 {
         return .{
             .{
@@ -822,17 +785,6 @@ pub const CommandController = struct {
         };
     }
 
-    fn overrideOne(
-        registry: *platform_commands.CommandRegistry,
-        id: []const u8,
-        self: *CommandController,
-        run: *const fn (*anyopaque) anyerror!void,
-        fallback: *?platform_commands.Command,
-    ) !void {
-        if (fallback.* == null) fallback.* = registry.get(id);
-        try registry.register(.{ .id = id, .context = self, .run = run });
-    }
-
     fn focusedEditor(self: *const CommandController) ?*Editor {
         const editors = self.editors orelse return null;
         return Editor.fromInterface(editors.getFocusedCodeEditor());
@@ -842,34 +794,6 @@ pub const CommandController = struct {
     fn targetEditor(self: *const CommandController) ?*Editor {
         const editors = self.editors orelse return null;
         return self.focusedEditor() orelse Editor.fromInterface(editors.getActiveCodeEditor());
-    }
-
-    fn runCopyAction(context: *anyopaque) anyerror!void {
-        const self: *CommandController = @ptrCast(@alignCast(context));
-        if (self.host) |paste_drop| {
-            const editor = self.focusedEditor() orelse return;
-            return paste_drop.copy(editor, false);
-        }
-        if (self.copy_fallback) |command| try command.execute();
-    }
-
-    fn runCutAction(context: *anyopaque) anyerror!void {
-        const self: *CommandController = @ptrCast(@alignCast(context));
-        if (self.host) |paste_drop| {
-            const editor = self.focusedEditor() orelse return;
-            return paste_drop.copy(editor, true);
-        }
-        if (self.cut_fallback) |command| try command.execute();
-    }
-
-    fn runPasteAction(context: *anyopaque) anyerror!void {
-        const self: *CommandController = @ptrCast(@alignCast(context));
-        if (self.host) |paste_drop| {
-            const editor = self.focusedEditor() orelse return;
-            _ = try paste_drop.pasteFromClipboard(editor);
-            return;
-        }
-        if (self.paste_fallback) |command| try command.execute();
     }
 
     fn runChangePasteTypeAction(context: *anyopaque, _: ServicesAccessor) anyerror!void {

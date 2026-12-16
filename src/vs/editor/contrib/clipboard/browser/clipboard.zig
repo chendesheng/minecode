@@ -1,8 +1,7 @@
-// Portable clipboard state and action metadata from
-// `src/vs/editor/contrib/clipboard/browser/clipboard.ts`.
-//
-// The browser clipboard APIs and DOM event handling are not portable. This
-// module keeps the action IDs/copy metadata that the editor model needs.
+// Port of src/vs/editor/contrib/clipboard/browser/clipboard.ts.
+// The registered actions serve menus, commands and keybindings. A mounted
+// copy/paste controller supplies terminal clipboard events in place of
+// document.execCommand. Standalone model editors use text edits directly.
 const std = @import("std");
 const support_sort = @import("../../../../../support/sort.zig");
 
@@ -71,6 +70,8 @@ test "clipboard: in-memory metadata round trip" {
     try std.testing.expect(manager.get("other") == null);
 }
 
+const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
+const Binding = @import("../../dropOrPasteInto/browser/pasteDropHost.zig").Binding;
 const ICodeEditor = @import("../../../browser/editorBrowser.zig").ICodeEditor;
 const EditorCommand = editor_extensions.EditorCommand;
 const editor_extensions = @import("../../../browser/editorExtensions.zig");
@@ -258,6 +259,16 @@ fn descriptor(comptime id: []const u8, comptime label: []const u8, comptime oper
                 const code_editor = try accessor.get(@import("../../../browser/services/codeEditorService.zig").code_editor_service_id);
                 const editor = (code_editor.getFocusedCodeEditor() orelse code_editor.getActiveCodeEditor()) orelse return;
                 if (operation != .copy and editor.isReadOnly()) return;
+                if (Editor.fromInterface(editor)) |control| {
+                    if (Binding.get(control)) |binding| {
+                        if (!control.hasTextFocus()) return;
+                        switch (operation) {
+                            .paste => _ = try binding.host.pasteFromClipboard(control),
+                            .copy, .cut => try binding.host.copy(control, operation == .cut),
+                        }
+                        return;
+                    }
+                }
                 const service = try accessor.get(clipboard.clipboard_service_id);
                 const empty = emptySelectionClipboard(accessor, editor);
                 if (operation == .paste) {
