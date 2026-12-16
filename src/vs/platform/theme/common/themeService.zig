@@ -1,3 +1,4 @@
+// Port of src/vs/platform/theme/common/themeService.ts.
 const std = @import("std");
 const Color = @import("../../../base/common/color.zig").Color;
 const theme = @import("./theme.zig");
@@ -106,6 +107,8 @@ pub const IColorTheme = struct {
         return self.vtable.getTokenStyleMetadata(self.context, token_type, modifiers, modelLanguage);
     }
 };
+
+pub const theme_service_id = @import("../../instantiation/common/instantiation.zig").ServiceIdentifier(IThemeService, "themeService");
 
 /// Port of the terminal-visible subset of upstream `IThemeService`.
 pub const IThemeService = struct {

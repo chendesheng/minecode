@@ -8,6 +8,7 @@ const Io = std.Io;
 const dispatch = @import("../../../../base/common/windowDispatch.zig");
 const theme_service_mod = @import("workbenchThemeService.zig");
 const ThemeService = theme_service_mod.ThemeService;
+const theme = @import("../../../../platform/theme/common/themeService.zig");
 const syntax_theme_mod = @import("syntaxTheme.zig");
 const SyntaxTheme = syntax_theme_mod.SyntaxTheme;
 const theme_colors_mod = @import("../../../browser/themeColors.zig");
@@ -59,6 +60,7 @@ pub const Host = struct {
 pub const Controller = struct {
     host: Host,
     theme_service: ?*ThemeService = null,
+    api: theme.IThemeService = undefined,
     syntax_theme: SyntaxTheme = .{},
     syntax_theme_ready: bool = false,
     scheme_host: ColorSchemeHost = .{},
@@ -71,6 +73,14 @@ pub const Controller = struct {
         self.syntax_theme_ready = false;
         if (self.theme_service) |service| service.deinit();
         self.theme_service = null;
+    }
+
+    /// IWorkbenchThemeService refines IThemeService under the same id.
+    /// The native controller owns the instance and its scheme listeners.
+    pub fn registerService(self: *Controller, services: *@import("../../../../platform/instantiation/common/serviceCollection.zig").ServiceCollection) !void {
+        if (services.get(theme.theme_service_id) != null) return;
+        self.api = (try self.ensureThemeService()).interface();
+        _ = try services.set(theme.theme_service_id, &self.api);
     }
 
     pub fn ensureThemeService(self: *Controller) !*ThemeService {

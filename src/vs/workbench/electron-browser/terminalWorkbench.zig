@@ -1441,6 +1441,7 @@ pub const TerminalWorkbench = struct {
         _ = try self.services.set(ContextBinding.id, &self.context_binding);
         _ = try self.services.setFactory(context_key_mod.context_key_service_id, ContextBinding.create, ContextBinding.release);
         try self.registerPartServices();
+        try self.theme_controller.registerService(&self.services);
         if (self.previous_state) |previous| if (previous.data) |data| {
             self.restoration = .{ .data = data, .configuration = self.configuration_api, .panes = self.restorationPanes() };
             _ = try self.services.set(@import("../browser/parts/editor/editorRestoration.zig").restoration_id, &self.restoration);

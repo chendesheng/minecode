@@ -4976,6 +4976,14 @@ test "Workbench: color theme settings load a registered theme palette" {
     workbench.applyThemeSettings();
 
     const service = workbench.theme_controller.theme_service.?;
+    const theme = @import("../vs/platform/theme/common/themeService.zig");
+    const api = try workbench.instantiation.invokeFunction(struct {
+        fn resolve(accessor: @import("../vs/platform/instantiation/common/instantiation.zig").ServicesAccessor) !*theme.IThemeService {
+            return accessor.get(theme.theme_service_id);
+        }
+    }.resolve, .{});
+    try std.testing.expectEqual(@as(*anyopaque, service), api.context);
+    try std.testing.expectEqual(&service.onDidColorThemeChange, api.on_did_color_theme_change);
     try std.testing.expectEqualStrings("Test Theme", service.getActiveThemeId());
     try std.testing.expect(service.getFileIconTheme().disabled);
     var changes: usize = 0;
