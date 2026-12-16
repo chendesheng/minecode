@@ -1559,7 +1559,7 @@ pub const Repository = struct {
                     .letter = &resource.letter,
                     .color = info.color,
                 },
-                .context_value = null,
+                .context_value = if (kind == .untracked or (kind == .working and status == '?')) "untracked" else null,
                 .command = null,
                 .multi_diff_original_uri = original_uri,
                 .multi_diff_modified_uri = modified_uri,

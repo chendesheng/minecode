@@ -15684,14 +15684,15 @@ test "Git resource actions stage unstage and resolve discard confirmation agains
     pumpSidebarForTests(workbench);
     try git_fixture.init(workbench);
     const provider = workbench.git_extension.model.repository orelse return error.TestExpectedRepository;
-    const host = workbench.scm.changes.?.host;
+    const argument = @import("../vs/platform/commands/common/commands.zig").CommandArgument;
+    const resource = @import("../vs/workbench/contrib/scm/common/scm.zig").ISCMResource;
     try std.testing.expectEqual(@as(usize, 1), provider.groups[2].resources.items.len);
-    try host.resource_action.?(host.context, .stage, &provider.groups[2].resources.items[0].iface);
+    try std.testing.expect(try workbench.commands.platform.executeWithArgument("git.stage", argument.from(resource, &provider.groups[2].resources.items[0].iface)));
     try std.testing.expectEqual(@as(usize, 1), provider.groups[1].resources.items.len);
     try std.testing.expectEqual(@as(usize, 0), provider.groups[2].resources.items.len);
-    try host.resource_action.?(host.context, .unstage, &provider.groups[1].resources.items[0].iface);
+    try std.testing.expect(try workbench.commands.platform.executeWithArgument("git.unstage", argument.from(resource, &provider.groups[1].resources.items[0].iface)));
     try std.testing.expectEqual(@as(usize, 1), provider.groups[2].resources.items.len);
-    try host.resource_action.?(host.context, .discard, &provider.groups[2].resources.items[0].iface);
+    try std.testing.expect(try workbench.commands.platform.executeWithArgument("git.clean", argument.from(resource, &provider.groups[2].resources.items[0].iface)));
     try std.testing.expect(workbench.isDialogOpen());
     var escape: ui.KeyEvent = .{ .key = .escape };
     workbench.ui_window.document().dispatchEvent(&escape);
@@ -15699,7 +15700,7 @@ test "Git resource actions stage unstage and resolve discard confirmation agains
     const unchanged = try tmp.dir.readFileAlloc(io, "resource.txt", allocator, .limited(1024));
     defer allocator.free(unchanged);
     try std.testing.expectEqualStrings("changed\n", unchanged);
-    try host.resource_action.?(host.context, .discard, &provider.groups[2].resources.items[0].iface);
+    try std.testing.expect(try workbench.commands.platform.executeWithArgument("git.clean", argument.from(resource, &provider.groups[2].resources.items[0].iface)));
     var left: ui.KeyEvent = .{ .key = .left };
     workbench.ui_window.document().dispatchEvent(&left);
     try std.testing.expect(left.default_prevented);

@@ -424,7 +424,7 @@ pub const CommandContribution = struct {
         };
     }
 
-    pub fn runResourceAction(self: *CommandContribution, action: scm.ResourceAction, resource: *scm.ISCMResource) void {
+    pub fn runResourceAction(self: *CommandContribution, action: scm.ResourceAction, resource: *const scm.ISCMResource) void {
         const target = self.commands() catch |err| {
             self.status("Source Control action failed: {s}", .{@errorName(err)});
             return;
@@ -2380,10 +2380,61 @@ pub const CommandContribution = struct {
         };
     }
 
-    pub fn openActions(self: *CommandContribution) [2]platform_actions.Action2 {
+    // extensions/git/package.json, scm/resourceState/context. The native
+    // provider can fold untracked resources into its working group.
+    const merge_group = Expr{ .Equals = .{ .key = "scmResourceGroup", .value = .{ .string = "merge" } } };
+    const untracked_group = Expr{ .Equals = .{ .key = "scmResourceGroup", .value = .{ .string = "untracked" } } };
+    const stage_groups = Expr{ .Or = @constCast(&[_]*const Expr{ &merge_group, &working_group, &untracked_group }) };
+    const stage_visible = Expr{ .And = @constCast(&[_]*const Expr{ &git_provider, &stage_groups }) };
+    const discard_groups = Expr{ .Or = @constCast(&[_]*const Expr{ &working_group, &untracked_group }) };
+    const tracked = Expr{ .And = @constCast(&[_]*const Expr{
+        &working_group, &.{ .NotEquals = .{ .key = "scmResourceState", .value = .{ .string = "untracked" } } },
+    }) };
+    const discard_allowed = Expr{ .Or = @constCast(&[_]*const Expr{ &tracked, &.{ .Not = "gitFreshRepository" } }) };
+    const discard_visible = Expr{ .And = @constCast(&[_]*const Expr{ &git_provider, &discard_groups, &discard_allowed }) };
+    const file_groups = Expr{ .Or = @constCast(&[_]*const Expr{ &stage_groups, &staged_group }) };
+    const show_file = Expr{ .And = @constCast(&[_]*const Expr{ &git_provider, &file_groups, &.{ .Defined = "config.git.showInlineOpenFileAction" } }) };
+    const file_visible = Expr{ .And = @constCast(&[_]*const Expr{ &show_file, &.{ .Defined = "config.git.openDiffOnClick" } }) };
+    const change_visible = Expr{ .And = @constCast(&[_]*const Expr{ &show_file, &.{ .Not = "config.git.openDiffOnClick" } }) };
+
+    fn ResourceCommand(comptime action: scm.ResourceAction) type {
+        return struct {
+            fn run(context: *anyopaque, _: ServicesAccessor) !void {
+                const self: *CommandContribution = @ptrCast(@alignCast(context));
+                self.runResourceAction(action, self.host.selected_resource(self.host.context) orelse return);
+            }
+
+            fn runWithArgument(context: *anyopaque, _: ServicesAccessor, argument: CommandArgument) !void {
+                const self: *CommandContribution = @ptrCast(@alignCast(context));
+                self.runResourceAction(action, argument.as(scm.ISCMResource) orelse return error.InvalidArgument);
+            }
+        };
+    }
+
+    fn resourceAction(self: *CommandContribution, comptime action: scm.ResourceAction, id: []const u8, title: []const u8, icon: []const u8, comptime when: *const Expr) platform_actions.Action2 {
         return .{
-            self.actionDescriptor("git.openChange", "Open Change", openChange, .{}),
-            self.actionDescriptor("git.openFile", "Open File", openFile, .{}),
+            .command = .{ .id = id, .title = title, .category = "Git", .icon = icon, .precondition = if (action == .open_file) null else &not_operation },
+            .menus = &.{.{ .id = platform_actions.menu_ids.SCMResourceContext, .group = "inline", .order = if (action == .open_file) 1 else 2, .when = when }},
+            .context = self,
+            .run_fn = ResourceCommand(action).run,
+            .run_with_argument_fn = ResourceCommand(action).runWithArgument,
+        };
+    }
+
+    pub fn openActions(self: *CommandContribution) [6]platform_actions.Action2 {
+        var change = self.actionDescriptor("git.openChange", "Open Change", openChange, .{});
+        change.command.icon = "compare-changes";
+        change.run_with_argument_fn = ResourceCommand(.open_change).runWithArgument;
+        change.menus = &.{.{ .id = platform_actions.menu_ids.SCMResourceContext, .group = "inline", .order = 1, .when = &change_visible, .omit_precondition = true }};
+        var file = self.actionDescriptor("git.openFile", "Open File", openFile, .{});
+        file.run_with_argument_fn = ResourceCommand(.open_file).runWithArgument;
+        return .{
+            change,
+            file,
+            self.resourceAction(.open_file, "git.openFile2", "Open File", "go-to-file", &file_visible),
+            self.resourceAction(.stage, "git.stage", "Stage Changes", "add", &stage_visible),
+            self.resourceAction(.unstage, "git.unstage", "Unstage Changes", "remove", &staged_group_visible),
+            self.resourceAction(.discard, "git.clean", "Discard Changes", "discard", &discard_visible),
         };
     }
 };
