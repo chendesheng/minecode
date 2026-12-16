@@ -17,7 +17,6 @@ const dispatchMod = @import("../browser/widget/codeEditor/codeEditorWidgetTermin
 const dispatch = dispatchMod.dispatch;
 
 /// Runs the editor contributions and editor command for a decoded key.
-/// The result is false: host quit is handled before this editor dispatch.
 pub fn handleKeyEvent(
     view: IEditorKeyTarget,
     initial_hover: ?*ContentHoverController,
@@ -27,33 +26,33 @@ pub fn handleKeyEvent(
     event: *input.KeyEvent,
     now_ms: i64,
     fallback: ?input.KeyEvent,
-) !bool {
+) !void {
     editor.onBeforeInteractionEvent();
     const hover = initial_hover orelse editor.getInstantiatedContribution(ContentHoverController);
     const glyph_hover = editor.getInstantiatedContribution(@import("./hover/browser/glyphHoverController.zig").GlyphHoverController);
     const suggest = initial_suggest orelse editor.getInstantiatedContribution(SuggestController);
     if (glyph_hover) |controller| controller.onKeyDown(event);
     if (suggest) |controller| {
-        if (try controller.handleKey(event, now_ms)) return false;
+        if (try controller.handleKey(event, now_ms)) return;
     }
-    if (hover) |controller| if (controller.onKeyDown(event)) return false;
+    if (hover) |controller| if (controller.onKeyDown(event)) return;
     if (editor.getInstantiatedContribution(@import("./snippet/browser/snippetController2.zig").SnippetController2)) |controller| {
         if (controller.isInSnippet()) {
             switch (event.key) {
-                .tab => if (try controller.next()) return false,
-                .backtab => if (try controller.previous()) return false,
+                .tab => if (try controller.next()) return,
+                .backtab => if (try controller.previous()) return,
                 .escape => {
                     controller.cancel(true);
-                    return false;
+                    return;
                 },
                 else => {},
             }
         }
     }
     if (initial_word_highlighter orelse editor.getInstantiatedContribution(WordHighlighterContribution)) |highlighter| {
-        if (highlighter.handleKey(event)) return false;
+        if (highlighter.handleKey(event)) return;
     }
-    if (view.dispatchKey(event)) return false;
+    if (view.dispatchKey(event)) return;
     return dispatch(editor, fallback orelse event.*);
 }
 
@@ -127,7 +126,7 @@ fn beforeKey(editor: *Editor, event: *input.KeyEvent) void {
 }
 
 pub const view_input = ViewBinding.ContributionInput{ .before_key = beforeKey, .key = onKey, .mouse = onMouse, .hide_hovers = hideHovers, .cancel_suggestions = cancelSuggestions };
-fn onKey(view: *View, event: *input.KeyEvent, now_ms: i64, fallback: ?input.KeyEvent) !bool {
+fn onKey(view: *View, event: *input.KeyEvent, now_ms: i64, fallback: ?input.KeyEvent) !void {
     return handleKeyEvent(view.interface(), null, null, null, view.editor, event, now_ms, fallback);
 }
 fn onMouse(view: *View, event: *input.MouseEvent) !bool {

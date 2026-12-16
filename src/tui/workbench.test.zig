@@ -1249,7 +1249,7 @@ test "Workbench: a split pane copies and flashes with Ctrl+C" {
     workbench.focusEditor();
     try editor.setSelection(.{ .startLineNumber = 1, .startColumn = 1, .endLineNumber = 1, .endColumn = 6 });
     var copy = ui.KeyEvent{ .key = .{ .char = 'c' }, .mods = .{ .ctrl = true } };
-    _ = try tab.handleEditorKey(&copy, 0, null);
+    try tab.handleEditorKey(&copy, 0, null);
     try std.testing.expectEqualStrings("alpha", workbench.clipboard_service.text.?);
     try std.testing.expect(editor.range_flash.active());
     try std.testing.expectEqual(@as(usize, 1), editor.flash_ranges.items.len);
@@ -15937,7 +15937,7 @@ test "Editor: actions resolve the same mounted contribution through getContribut
     try wb.commands.execute("editor.action.hideColorPicker");
     try std.testing.expect(!tab.editor.standalone_color_picker_visible);
     var key: ui.KeyEvent = .{ .key = .right };
-    _ = try tab.handleEditorKey(&key, time_compat.milliTimestamp(std.testing.io), null);
+    try tab.handleEditorKey(&key, time_compat.milliTimestamp(std.testing.io), null);
     try std.testing.expectEqual(tab.view, tab.editor.getInstantiatedContribution(Suggest).?.mounted_view.?);
     try wb.commands.execute("actions.find");
     try std.testing.expect(tab.editor.getContribution(RegisteredFind).?.state.is_revealed);
@@ -22976,7 +22976,7 @@ test "Workbench: Ctrl+C copies the selection and flashes its range" {
     // Dispatch through the editor shortcut path; this is the chord the window
     // resolves before the editor's own `dispatchShortcut` fallback.
     var copy = ui.KeyEvent{ .key = .{ .char = 'c' }, .mods = .{ .ctrl = true } };
-    _ = try tab.handleEditorKey(&copy, 0, null);
+    try tab.handleEditorKey(&copy, 0, null);
     try std.testing.expectEqualStrings("alpha", wb.clipboard_service.text.?);
     try std.testing.expect(editor.range_flash.active());
     try std.testing.expectEqual(@as(usize, 1), editor.flash_ranges.items.len);
@@ -24709,7 +24709,7 @@ test "Workbench: markdown selection in hover excludes controls and copies partia
     try std.testing.expect(current.textSelection() != null);
     var copy: ui.KeyEvent = .{ .key = .{ .char = 'c' }, .mods = .{ .ctrl = true } };
     try std.testing.expect(!try terminal_workbench.handleGlobalKey(wb, &copy));
-    try std.testing.expect(!try wb.activeTab().?.handleEditorKey(&copy, 0, null));
+    try wb.activeTab().?.handleEditorKey(&copy, 0, null);
     try std.testing.expect(copy.default_prevented);
     try std.testing.expectEqualStrings("world", wb.clipboard_service.text.?);
     try std.testing.expect(editor.getSelection().isEmpty());

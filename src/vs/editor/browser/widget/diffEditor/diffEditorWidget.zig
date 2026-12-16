@@ -1750,7 +1750,7 @@ pub const DiffEditorWidget = struct {
             return handled;
         }
         if (self.focusedView().dispatchKey(event)) return true;
-        _ = terminal_input.dispatch(self.focusedEditor(), event.*);
+        terminal_input.dispatch(self.focusedEditor(), event.*);
         if (self.sideBySide()) self.syncScrollFromPane(self.focused);
         return true;
     }

@@ -519,7 +519,7 @@ pub const AccessibleViewService = struct {
             }
         } else {
             // The editor's focused node already received this event.
-            _ = terminal_input.dispatch(view.editor, event.*);
+            terminal_input.dispatch(view.editor, event.*);
         }
         self.host.request_frame(self.host.context);
         return true;

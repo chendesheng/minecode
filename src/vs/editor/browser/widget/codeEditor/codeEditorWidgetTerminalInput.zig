@@ -22,9 +22,8 @@ pub fn isCtrlChar(event: input.KeyEvent, wanted: u21) bool {
     };
 }
 
-/// Dispatch one decoded editor event. The legacy bool result is always false;
-/// host-level actions have already been handled by the caller.
-pub fn dispatch(editor: *Editor, event: input.KeyEvent) bool {
+/// Apply a decoded editor event. Only the window lifecycle can request exit.
+pub fn dispatch(editor: *Editor, event: input.KeyEvent) void {
     editor.onBeforeInteractionEvent();
     editor.clearMessage();
 
@@ -32,18 +31,18 @@ pub fn dispatch(editor: *Editor, event: input.KeyEvent) bool {
         if (event.key == .text and event.key.text.len != 0) {
             editor.pasteText(event.key.text) catch |err| editor.setMessage("edit failed: {s}", .{@errorName(err)});
         }
-        return false;
+        return;
     }
 
     if (editor.dispatchShortcut(event) catch |err| blk: {
         editor.setMessage("shortcut failed: {s}", .{@errorName(err)});
         break :blk false;
     }) {
-        return false;
+        return;
     }
 
     switch (event.key) {
-        .paste_start, .paste_end => return false,
+        .paste_start, .paste_end => return,
         .f1, .f2, .f3, .f4, .f5, .f6, .f7, .f8, .f9, .f10, .f11, .f12 => {},
         .text => |text| {
             var offset: usize = 0;
@@ -53,13 +52,13 @@ pub fn dispatch(editor: *Editor, event: input.KeyEvent) bool {
                 editor.typeCharacter(text[offset..end]) catch |err| editor.setMessage("edit failed: {s}", .{@errorName(err)});
                 offset = end;
             }
-            return false;
+            return;
         },
         .char => |ch| {
             var buffer: [4]u8 = undefined;
-            const encoded = std.unicode.utf8Encode(ch, &buffer) catch return false;
+            const encoded = std.unicode.utf8Encode(ch, &buffer) catch return;
             editor.typeCharacter(buffer[0..encoded]) catch |err| editor.setMessage("edit failed: {s}", .{@errorName(err)});
-            return false;
+            return;
         },
         .enter => editor.newline() catch |err| editor.setMessage("edit failed: {s}", .{@errorName(err)}),
         .tab => editor.insertTab() catch |err| editor.setMessage("edit failed: {s}", .{@errorName(err)}),
@@ -135,14 +134,13 @@ pub fn dispatch(editor: *Editor, event: input.KeyEvent) bool {
         .page_down => editor.movePageDown(event.mods.shift) catch |err| editor.setMessage("move failed: {s}", .{@errorName(err)}),
         .insert => {},
     }
-    return false;
 }
 
 const ContributionView = @import("terminalEditorView.zig").IEditorView;
-pub fn handleViewKey(editor: *Editor, view: *ContributionView, event: *@import("ui").KeyEvent, now_ms: i64, fallback: ?@import("ui").KeyEvent) !bool {
-    if (view.interface().dispatchTextSelectionCopy(event)) return false;
+pub fn handleViewKey(editor: *Editor, view: *ContributionView, event: *@import("ui").KeyEvent, now_ms: i64, fallback: ?@import("ui").KeyEvent) !void {
+    if (view.interface().dispatchTextSelectionCopy(event)) return;
     if (ViewBinding.input(editor)) |handler| return handler.key(view, event, now_ms, fallback);
-    if (view.interface().dispatchKey(event)) return false;
+    if (view.interface().dispatchKey(event)) return;
     return dispatch(editor, fallback orelse event.*);
 }
 

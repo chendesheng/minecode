@@ -613,13 +613,13 @@ pub const Tab = struct {
         return true;
     }
 
-    pub fn handleEditorKey(self: *Tab, event: *ui.KeyEvent, now_ms: i64, fallback: ?ui.KeyEvent) !bool {
+    pub fn handleEditorKey(self: *Tab, event: *ui.KeyEvent, now_ms: i64, fallback: ?ui.KeyEvent) !void {
         if (self.isDiff() or self.isMultiDiff()) {
-            const widget = self.activeDiffWidget() orelse return false;
+            const widget = self.activeDiffWidget() orelse return;
             return editor_input_dispatch.handleViewKey(widget.focusedEditor(), widget.focusedView(), event, now_ms, fallback);
         }
         try self.ensureControllers();
-        if (self.controllers == null) return false;
+        if (self.controllers == null) return;
         return editor_input_dispatch.handleViewKey(self.editor, self.view, event, now_ms, fallback);
     }
 
@@ -998,7 +998,7 @@ pub const Tab = struct {
         if (diff.widget.handleDeletedSelectionKey(event)) return true;
         self.ensureControllers() catch return diff.handleKey(event);
         const controllers = (if (diff.widget.focused == .original) self.original_controllers else self.controllers) orelse return diff.handleKey(event);
-        _ = editor_input_dispatch.handleViewKey(controllers.editor, controllers.view, event, time_compat.milliTimestamp(controllers.editor.clockIo()), null) catch return false;
+        editor_input_dispatch.handleViewKey(controllers.editor, controllers.view, event, time_compat.milliTimestamp(controllers.editor.clockIo()), null) catch return false;
         diff.widget.syncScrollAfterInput();
         return true;
     }
@@ -1465,7 +1465,7 @@ pub const MultiDiffBindingServices = struct {
     fn handleKey(context: *anyopaque, event: *ui.KeyEvent) !bool {
         const self: *MultiDiffBindingServices = @ptrCast(@alignCast(context));
         const controllers = if (self.widget.focused == .original) self.original else self.modified;
-        _ = try editor_input_dispatch.handleViewKey(controllers.editor, controllers.view, event, time_compat.milliTimestamp(controllers.editor.clockIo()), null);
+        try editor_input_dispatch.handleViewKey(controllers.editor, controllers.view, event, time_compat.milliTimestamp(controllers.editor.clockIo()), null);
         return true;
     }
     fn handleMouse(context: *anyopaque, side: @import("../../../../editor/browser/widget/diffEditor/diffEditorWidget.zig").Side, view: *View, event: *ui.MouseEvent) !bool {

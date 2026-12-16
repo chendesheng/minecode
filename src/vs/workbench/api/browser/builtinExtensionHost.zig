@@ -15,7 +15,7 @@ fn tabDispatchEditorKey(context: *anyopaque, event: *const KeyInputEvent, fallba
     const tab: *Tab = @ptrCast(@alignCast(context));
     var key = event.*;
     const editor = textControl(tab) orelse return;
-    _ = tab.handleEditorKey(&key, time_compat.milliTimestamp(editor.clockIo()), fallback) catch |err| {
+    tab.handleEditorKey(&key, time_compat.milliTimestamp(editor.clockIo()), fallback) catch |err| {
         editor.setMessage("edit failed: {s}", .{@errorName(err)});
     };
 }

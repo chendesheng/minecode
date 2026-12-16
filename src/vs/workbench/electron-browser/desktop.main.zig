@@ -987,7 +987,6 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     defer workbench.input_failure = null;
     var delivery = InputDelivery{
         .workbench = workbench,
-        .shutdown = shutdown_exit,
         .needs_render = &needs_render,
         .failure = &terminal_host.failure,
     };
@@ -1007,14 +1006,9 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
 
 const InputDelivery = struct {
     workbench: *Workbench,
-    shutdown: *native_window.ShutdownExit,
     needs_render: *bool,
     failure: *?anyerror,
     click_tracker: ui.ClickTracker = .{},
-
-    fn quit(self: *InputDelivery) void {
-        self.shutdown.requested = true;
-    }
 
     pub fn dispatch(self: *InputDelivery, decoded: input.Item, now_ms: i64) !void {
         var item = decoded;
@@ -1068,7 +1062,7 @@ const InputDelivery = struct {
 
                 const current = workbench.activeTab() orelse return;
                 if (try current.dispatchPaneKey(event)) return;
-                if (try current.handleEditorKey(event, now_ms, null)) return self.quit();
+                try current.handleEditorKey(event, now_ms, null);
             },
             .mouse => |*event| _ = try terminal_workbench.dispatchPointerInput(workbench, event),
         }
