@@ -173,6 +173,7 @@ pub const HistoryService = struct {
     paths: std.ArrayList([]u8),
     max: usize = max_history_items,
     storage: ?storage_mod.IStorageService = null,
+    save_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     workspaces: ?recent.IWorkspacesService = null,
     workspace: ?*WorkspaceContextService = null,
     /// Upstream `workbench.editor.navigationScope`.
@@ -482,8 +483,8 @@ pub const HistoryService = struct {
 
     pub fn deinit(self: *HistoryService) void {
         self.disposeEditorListeners();
-        // The storage service owns the save-state emitter and the workbench
-        // disposes it before this service, so the listener dies with it.
+        if (self.save_listener) |listener| listener.dispose();
+        self.save_listener = null;
         self.storage = null;
         self.exclude_provider = null;
         if (self.exclude_matcher) |*matcher| matcher.deinit();
@@ -511,16 +512,15 @@ pub const HistoryService = struct {
         self.entries.deinit(self.allocator);
     }
 
-    /// Upstream `HistoryService` receives `IStorageService` through the
-    /// constructor; the terminal workbench resolves the concrete service after
-    /// it is registered, so it is attached here instead.
     pub fn setWorkspaceContext(self: *HistoryService, workspace: *WorkspaceContextService) void {
         self.workspace = workspace;
     }
 
-    pub fn setStorageService(self: *HistoryService, storage: storage_mod.IStorageService) void {
+    pub fn setStorageService(self: *HistoryService, storage: storage_mod.IStorageService) !void {
+        const subscription = try storage.on_will_save_state.listenDisposable(self, onWillSaveState);
+        if (self.save_listener) |listener| listener.dispose();
+        self.save_listener = subscription;
         self.storage = storage;
-        _ = storage.on_will_save_state.listen(self, onWillSaveState) catch {};
     }
 
     fn onWillSaveState(_: storage_mod.IWillSaveStateEvent, self: *HistoryService) anyerror!void {

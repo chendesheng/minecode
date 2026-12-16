@@ -6,6 +6,26 @@ const editor = @import("../../../../common/editor.zig");
 const text_editor = @import("../../../../browser/parts/editor/textEditor.zig");
 const Selection = @import("../../../../../editor/common/core/selection.zig").Selection;
 
+test "historyService: save listener follows storage and service lifetime" {
+    const StorageService = @import("../../../../../platform/storage/common/storage.zig").StorageService;
+    const first = try StorageService.init(std.testing.allocator);
+    defer first.deinit();
+    const second = try StorageService.init(std.testing.allocator);
+    defer second.deinit();
+    const before = first.interface().on_will_save_state.listenerCount();
+    const other = second.interface().on_will_save_state.listenerCount();
+    {
+        var service = history.HistoryService.init(std.testing.allocator);
+        defer service.deinit();
+        try service.setStorageService(first.interface());
+        try std.testing.expectEqual(before + 1, first.interface().on_will_save_state.listenerCount());
+        try service.setStorageService(second.interface());
+        try std.testing.expectEqual(before, first.interface().on_will_save_state.listenerCount());
+        try std.testing.expectEqual(other + 1, second.interface().on_will_save_state.listenerCount());
+    }
+    try std.testing.expectEqual(other, second.interface().on_will_save_state.listenerCount());
+}
+
 test "historyService: most recent first and deduplicated" {
     var service = history.HistoryService.init(std.testing.allocator);
     defer service.deinit();
@@ -142,7 +162,7 @@ test "historyService: history.entries is workspace-scoped storage" {
         try storage.attachWorkspaceStorage(io, first_db);
         var service = history.HistoryService.init(allocator);
         defer service.deinit();
-        service.setStorageService(storage.interface());
+        try service.setStorageService(storage.interface());
         try service.add("/first/a.zig");
         try service.add("/first/b.zig");
         try storage.flush(.shutdown);
@@ -154,7 +174,7 @@ test "historyService: history.entries is workspace-scoped storage" {
         try storage.attachWorkspaceStorage(io, second_db);
         var service = history.HistoryService.init(allocator);
         defer service.deinit();
-        service.setStorageService(storage.interface());
+        try service.setStorageService(storage.interface());
         try std.testing.expectEqual(@as(usize, 0), service.getHistory().len);
     }
     {
@@ -164,7 +184,7 @@ test "historyService: history.entries is workspace-scoped storage" {
         try storage.attachWorkspaceStorage(io, first_db);
         var service = history.HistoryService.init(allocator);
         defer service.deinit();
-        service.setStorageService(storage.interface());
+        try service.setStorageService(storage.interface());
         const entries = service.getHistory();
         try std.testing.expectEqual(@as(usize, 2), entries.len);
         try std.testing.expectEqualStrings("/first/b.zig", entries[0]);

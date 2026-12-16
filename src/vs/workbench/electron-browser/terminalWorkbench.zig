@@ -1746,7 +1746,7 @@ pub const TerminalWorkbench = struct {
         self.syncPanelContainerVisibility() catch {};
         _ = try self.services.set(@import("../../platform/workspaces/common/workspaces.zig").workspaces_service_id, &self.workspaces_api);
         self.history.workspaces = self.workspaces_api;
-        self.history.setStorageService(self.storage_service.api);
+        try self.history.setStorageService(self.storage_service.api);
         for (self.workspace.getWorkspace().folders.items) |folder| try self.workspaces_api.addRecentlyOpened(.{ .kind = .folder, .path = folder.resource });
         _ = try self.services.set(@import("../services/host/browser/host.zig").host_service_id, &self.host_api);
         _ = try self.services.set(@import("../../platform/label/common/label.zig").label_service_id, &self.label_api);
