@@ -271,9 +271,24 @@ pub const Queue = struct {
         return true;
     }
 
+    /// Document capture plays the role of the browser's native drag loop.
+    /// The source decides whether a press has become a cancellable drag.
+    pub fn dragListener(self: *Queue) events.Listener {
+        return .{ .context = self, .capture = true, .key_down = onDragKey };
+    }
+
+    fn onDragKey(context: ?*anyopaque, event: *events.KeyEvent) void {
+        if (event.key != .escape or event.from_paste or event.default_prevented) return;
+        const self: *Queue = @ptrCast(@alignCast(context.?));
+        if (self.cancelDrag()) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+        }
+    }
+
     /// Browser drag cancellation is distinct from losing pointer capture.
     /// The drag source knows whether the press crossed its drag threshold.
-    pub fn cancelDrag(self: *Queue) bool {
+    fn cancelDrag(self: *Queue) bool {
         const capture = self.pointer_capture orelse return false;
         const cancel = capture.cancel_drag orelse return false;
         return cancel(capture.context);

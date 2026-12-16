@@ -601,6 +601,8 @@ pub const TerminalWorkbench = struct {
         self.window_events = @import("../../base/common/windowDispatch.zig").Queue.initWithWorkerIoAndEvents(allocator, &self.async_io_state);
         self.external_opener = .{ .allocator = allocator, .window = &self.window_events, .io = self.worker_io };
         errdefer self.window_events.deinitWindowEvents();
+        try surface.document().addEventListener(self.window_events.dragListener());
+        errdefer _ = surface.document().removeEventListener(self.window_events.dragListener());
         self.resource_file_service = .init(allocator);
         errdefer self.resource_file_service.deinit();
         self.file_service_api = self.resource_file_service.interface();
@@ -2551,6 +2553,7 @@ pub const TerminalWorkbench = struct {
         self.disk_resource_registration.dispose();
         self.disk_resource_provider.deinit();
         self.resource_file_service.deinit();
+        _ = self.ui_window.document().removeEventListener(self.window_events.dragListener());
         self.window_events.deinitWindowEvents();
         if (self.layout.main_container) |main| main.remove();
         self.terminal_controller.deinit();

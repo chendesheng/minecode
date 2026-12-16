@@ -150,7 +150,12 @@ test "window queue: input, resize events, timers, worker wake, capture loss and 
     try std.testing.expect(!queue.beginPointerInput(.{ .kind = .up, .x = 0, .y = 0 }));
 
     queue.capturePointer(.{ .context = &capture, .dispatch = Capture.dispatch, .cancel = Capture.cancel });
-    try std.testing.expect(!queue.cancelDrag());
+    try doc.addEventListener(queue.dragListener());
+    defer _ = doc.removeEventListener(queue.dragListener());
+    var escape: ui.KeyEvent = .{ .key = .escape };
+    doc.dispatchEvent(&escape);
+    try std.testing.expect(!escape.default_prevented);
+    try std.testing.expect(queue.pointer_capture != null);
     try std.testing.expect(queue.cancelPointerCapture());
     try std.testing.expect(!queue.cancelPointerCapture());
     try std.testing.expectEqual(@as(usize, 2), capture.cancels);

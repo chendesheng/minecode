@@ -1045,10 +1045,6 @@ pub const InputDelivery = struct {
             },
             .key => |*event| {
                 if (workbench.ui_window.hasModalOverlay()) return workbench.ui_window.document().dispatchEvent(event);
-                if (event.key == .escape and workbench.window_events.cancelDrag()) {
-                    self.needs_render.* = true;
-                    return;
-                }
                 _ = try workbench.ensureGlobalService();
                 workbench.statusbar.main_part.clearHover();
                 if (workbench.dispatchFocusedDomKey(event)) return;
