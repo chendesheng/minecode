@@ -38,6 +38,8 @@ fn createPane(context: *anyopaque, base: *EditorInput, _: pane_registry.PanePlac
     errdefer opening.allocator.destroy(tab);
     input.search_editor.form.setCopySupport(opening.copy_support);
     Header.setTheme(input, if (opening.theme_palette) |palette| palette.* else null);
+    const height_listener = try input.search_editor.form.on_did_height_change.listenSignal(tab, Header.reLayout);
+    errdefer height_listener.dispose();
     tab.* = .{
         .allocator = opening.allocator,
         .editor = input.editor,
@@ -47,6 +49,7 @@ fn createPane(context: *anyopaque, base: *EditorInput, _: pane_registry.PanePlac
         .text_editor_header = .{
             .context = input,
             .rows = Header.rows,
+            .height_listener = height_listener,
             .set_focused = Header.setFocused,
             .configure = Header.configure,
             .dispose = Header.dispose,
@@ -62,6 +65,9 @@ fn createPane(context: *anyopaque, base: *EditorInput, _: pane_registry.PanePlac
 const Header = struct {
     fn input(ctx: *anyopaque) *SearchEditorInput {
         return @ptrCast(@alignCast(ctx));
+    }
+    fn reLayout(tab: *Tab) !void {
+        if (tab.last_width > 0 and tab.last_height > 0) tab.layoutCells(tab.last_width, tab.last_height);
     }
     fn rows(ctx: *anyopaque) usize {
         return input(ctx).search_editor.headerRows();

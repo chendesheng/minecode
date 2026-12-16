@@ -7235,6 +7235,11 @@ test "Workbench: search editor shows query controls and reruns with independent 
     try std.testing.expect(std.mem.indexOf(u8, no_context.items, "  4: beta") != null);
     try std.testing.expect(std.mem.indexOf(u8, no_context.items, "between") == null);
 
+    const collapsed = tab.top_view_zone_rows;
+    query.form.setDetailsVisible(true);
+    try std.testing.expectEqual(collapsed + 3, tab.top_view_zone_rows);
+    query.form.setDetailsVisible(false);
+    try std.testing.expectEqual(collapsed, tab.top_view_zone_rows);
     query.form.setDetailsVisible(true);
     try renderFrame(workbench, &rendered.writer);
 

@@ -111,6 +111,7 @@ pub const SearchWidget = struct {
     use_excludes: bool = true,
     element: ?*ui.Node = null,
     pending_focus: bool = false,
+    on_did_height_change: @import("../../../../base/common/event.zig").Emitter(void),
     layout: Layout = .{},
     colors: Colors = .{},
     cell_borders: bool = false,
@@ -131,6 +132,7 @@ pub const SearchWidget = struct {
             .includes = ui.InputBox.init(allocator),
             .excludes = ui.InputBox.init(allocator),
             .contexts = undefined,
+            .on_did_height_change = .init(allocator),
             .context_lines = ui.InputBox.init(allocator),
         };
         for (0..4) |index| {
@@ -158,6 +160,7 @@ pub const SearchWidget = struct {
             element.remove();
             element.release();
         }
+        self.on_did_height_change.deinit();
         self.search.deinit();
         self.replace.deinit();
         self.includes.deinit();
@@ -198,10 +201,13 @@ pub const SearchWidget = struct {
     }
 
     pub fn setDetailsVisible(self: *SearchWidget, visible: bool) void {
+        if (self.details_visible == visible) return;
         self.details_visible = visible;
         if (!self.details_visible and (self.focus_field == .includes or self.focus_field == .excludes)) {
             self.focusField(.search);
         }
+        // The terminal hosts the pattern inputs in the same query form.
+        self.on_did_height_change.fire({}) catch {};
     }
 
     pub fn focusField(self: *SearchWidget, field: Field) void {

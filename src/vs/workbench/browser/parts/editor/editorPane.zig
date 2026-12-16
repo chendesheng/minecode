@@ -79,6 +79,7 @@ const sash = @import("../../../../base/browser/ui/sash/sash.zig");
 pub const TextEditorHeader = struct {
     context: *anyopaque,
     rows: *const fn (*anyopaque) usize,
+    height_listener: @import("../../../../base/common/event.zig").SignalSubscription,
     set_focused: *const fn (*anyopaque, bool) bool,
     configure: *const fn (*anyopaque, *@import("../../../services/configuration/browser/configurationService.zig").ConfigurationService) void,
     dispose: *const fn (*anyopaque) void,
@@ -798,10 +799,6 @@ pub const Tab = struct {
             return pane.paint(pane.context, x, y, w, h);
         }
         if (self.terminal_control) |control| return control.render(control.instance, self.element.?, w, h);
-        const zone_rows = self.editorTopInset();
-        if (zone_rows != self.top_view_zone_rows and self.last_width > 0 and self.last_height > 0) {
-            self.layoutCells(self.last_width, self.last_height);
-        }
         if (self.multi_diff) |multi| {
             try multi.vtable.paint(multi.context, x, y, w, h);
             return;
@@ -1315,6 +1312,7 @@ pub const Tab = struct {
         }
         if (self.on_did_change_control) |*event| event.deinit();
         self.on_did_change_control = null;
+        if (self.text_editor_header) |header| header.height_listener.dispose();
         const instance_element = self.element;
         if (instance_element) |element| {
             element.clearKeyDefaultAction();
