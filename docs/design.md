@@ -1623,6 +1623,9 @@ delayed `ISnippetsService` reads the current catalog on construction and
 invalidates language entries on replacement. At Restored, or immediately
 on a later lookup, the point replays its current manifests. Local resources
 go through `IExtensionResourceLoaderService` and the URI file service.
+A native file read can yield to a manifest update. The service detaches
+pending reads on replacement or disposal. An obsolete read returns no
+items. The provider captures the line and trigger before the read.
 The window's completion registry replaces the browser's global snippet
 provider slot. Gallery resource loading, user and workspace snippet files,
 resource filters, usage and enablement, code actions and Tab completion

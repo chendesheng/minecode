@@ -1790,6 +1790,29 @@ were 0.295 seconds over four seconds. Settled four-second intervals used
 snippet and language client changes. Linux, Windows and online checks
 remain open.
 
+### Language services checkpoint on 2026-12-17
+
+At `ce400867a` on macOS arm64 with Zig 0.17.1, `zig build check
+check-tests check-workbench ui-test test-e2e-runner test test-extension-host
+-Dtest-workers=4 -j3 --summary all` passed 218/218 steps. Uncached suites
+reported 2,438 passes and 98 skips, including 43 passes and two skips for
+the extension host. The workbench suite was cached. The default build passed
+392/392 steps and the runner validated 178 scripts. The new installation
+passed all 86 offline cases including real Git pager invocations. Separate
+PTYs covered empty input and exact redirection, early output, split UTF-8,
+later chunks, cancellation and EOF, and both saved merge choices with
+unchanged source files.
+
+A controlled file service replaced a catalog while a snippet read was
+pending. Before the fix the lookup returned both superseded entries. After
+the fix the regression passed with one read and zero results, including on
+the next lookup. The provider captures input before the file service can
+yield, matching `SnippetCompletionProvider.provideCompletionItems`. The
+native service detaches pending reads before releasing its arena. The
+desktop startup test covers a model opened before JSON activation and
+disposal of the trust listener. These runs precede the Search sidebar
+form changes.
+
 **Done** means all seven baseline production files are retired, the pager and
 Git patch parser remain separately testable, and the executable uses
 the same startup and event paths as integration tests. The final review must
