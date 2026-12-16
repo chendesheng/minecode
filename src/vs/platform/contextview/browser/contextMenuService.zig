@@ -30,8 +30,12 @@ pub const IContextMenuService = struct {
 pub const context_menu_service_id = @import("../../instantiation/common/instantiation.zig").ServiceIdentifier(IContextMenuService, "contextMenuService");
 
 pub const ContextMenuService = struct {
+    pub const overlay_z_index: i32 = 100;
+
     disposed: bool = false,
     current: ?*Menu = null,
+    window: ?*ui.Window = null,
+    overlay: ?ui.Window.OverlayRegistration = null,
     theme: ui.ContextMenuTheme = .{},
     on_did_show_context_menu: Emitter(void),
     on_did_hide_context_menu: Emitter(void),
@@ -39,6 +43,36 @@ pub const ContextMenuService = struct {
 
     pub fn init(allocator: std.mem.Allocator, context: *anyopaque, report: *const fn (*anyopaque, anyerror) void) ContextMenuService {
         return .{ .errors = .{ .context = context, .report = report }, .on_did_show_context_menu = .init(allocator), .on_did_hide_context_menu = .init(allocator) };
+    }
+
+    pub fn attachWindow(self: *ContextMenuService, window: ?*ui.Window) void {
+        if (self.window == window) return;
+        self.detachOverlay();
+        self.window = window;
+        if (self.current != null) self.mountOverlay();
+    }
+
+    fn mountOverlay(self: *ContextMenuService) void {
+        if (self.overlay != null) return;
+        const window = self.window orelse return;
+        self.overlay = window.addOverlay(.{
+            .context = self,
+            .paint = paintOverlay,
+            .z_index = overlay_z_index,
+        }) catch null;
+    }
+
+    fn detachOverlay(self: *ContextMenuService) void {
+        const reg = self.overlay orelse return;
+        self.overlay = null;
+        if (self.window) |window| window.removeOverlay(reg);
+    }
+
+    fn paintOverlay(context: *anyopaque, target: ui.Window.OverlayTarget) anyerror!void {
+        const self: *ContextMenuService = @ptrCast(@alignCast(context));
+        if (self.current) |menu| {
+            if (menu.popup) |popup| target.paintContextMenu(popup);
+        }
     }
 
     pub fn interface(self: *ContextMenuService) IContextMenuService {
@@ -70,6 +104,8 @@ pub const ContextMenuService = struct {
     pub fn deinit(self: *ContextMenuService) void {
         self.disposed = true;
         self.hideContextMenu();
+        self.detachOverlay();
+        self.window = null;
         self.on_did_show_context_menu.deinit();
         self.on_did_hide_context_menu.deinit();
     }
@@ -90,6 +126,7 @@ pub const ContextMenuService = struct {
             return;
         }
         self.current = menu;
+        self.mountOverlay();
         menu.notifyFocus();
         if (self.current != menu) return;
         self.on_did_show_context_menu.fire({}) catch |err| self.errors.report(self.errors.context, err);
@@ -102,6 +139,7 @@ pub const ContextMenuService = struct {
     fn finish(self: *ContextMenuService, run_action: bool) void {
         const menu = self.current orelse return;
         self.current = null;
+        self.detachOverlay();
         defer menu.deinit();
         self.on_did_hide_context_menu.fire({}) catch |err| self.errors.report(self.errors.context, err);
         if (menu.on_hide) |on_hide| on_hide(menu.context);

@@ -9,11 +9,15 @@ const BrowserDialogHandler = @import("dialogHandler.zig").BrowserDialogHandler;
 const ThemeColors = @import("../../themeColors.zig").ThemeColors;
 
 pub const DialogHandlerContribution = struct {
+    pub const overlay_z_index: i32 = 200;
+
     allocator: std.mem.Allocator,
     model: *DialogsModel,
     handler: BrowserDialogHandler = .{},
     current: ?*ui.Dialog = null,
     current_id: ?usize = null,
+    window: ?*ui.Window = null,
+    overlay: ?ui.Window.OverlayRegistration = null,
     will_show: usize,
     did_show: usize,
 
@@ -39,16 +43,46 @@ pub const DialogHandlerContribution = struct {
         self.processDialogs() catch self.model.close(null);
     }
 
+    pub fn attachWindow(self: *DialogHandlerContribution, window: ?*ui.Window) void {
+        if (self.window == window) return;
+        self.detachOverlay();
+        self.window = window;
+        if (self.current != null) self.mountOverlay();
+    }
+
+    fn mountOverlay(self: *DialogHandlerContribution) void {
+        if (self.overlay != null) return;
+        const window = self.window orelse return;
+        self.overlay = window.addOverlay(.{
+            .context = self,
+            .paint = paintOverlay,
+            .z_index = overlay_z_index,
+        }) catch null;
+    }
+
+    fn detachOverlay(self: *DialogHandlerContribution) void {
+        const reg = self.overlay orelse return;
+        self.overlay = null;
+        if (self.window) |window| window.removeOverlay(reg);
+    }
+
+    fn paintOverlay(context: *anyopaque, target: ui.Window.OverlayTarget) anyerror!void {
+        const self: *DialogHandlerContribution = @ptrCast(@alignCast(context));
+        if (self.current) |dialog| target.paintDialog(dialog);
+    }
+
     fn processDialogs(self: *DialogHandlerContribution) !void {
         const first = self.model.first();
         const id = if (first) |item| item.id else null;
         if (self.current_id == id) return;
+        self.detachOverlay();
         if (self.current) |dialog| dialog.deinit();
         self.current = null;
         self.current_id = null;
         if (first) |item| {
             self.current = try self.handler.show(self.allocator, item.args);
             self.current_id = item.id;
+            self.mountOverlay();
         }
     }
 
@@ -83,6 +117,8 @@ pub const DialogHandlerContribution = struct {
     }
 
     pub fn destroy(self: *DialogHandlerContribution) void {
+        self.detachOverlay();
+        self.window = null;
         self.model.on_will_show_dialog.unlisten(self.will_show);
         self.model.on_did_show_dialog.unlisten(self.did_show);
         if (self.current) |dialog| dialog.deinit();

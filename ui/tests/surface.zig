@@ -156,6 +156,53 @@ test "Surface: host overlay paints into the frame and clears on the next render"
     try std.testing.expectEqualStrings("", without_overlay);
 }
 
+test "Surface: registered overlay layers paint in z-index order and unregister cleanly" {
+    const allocator = std.testing.allocator;
+    var surface = try Surface.init(allocator, .{ .cols = 6, .rows = 1 });
+    defer surface.deinit();
+
+    const doc = surface.document();
+    const root = try doc.createElement(.div);
+    try root.setStyle(.{ .position = .absolute, .width = .{ .percent = 100 }, .height = .{ .percent = 100 } });
+    doc.setRoot(root);
+    _ = try root.appendChild(try doc.createText("base"));
+
+    const Layer = struct {
+        ch: u21,
+        fn paint(context: *anyopaque, target: Surface.OverlayTarget) anyerror!void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            target.grid.putCodepoint(0, 0, self.ch, 1, .{});
+        }
+    };
+
+    var high = Layer{ .ch = 'H' };
+    var low = Layer{ .ch = 'L' };
+    var tied = Layer{ .ch = 'T' };
+
+    const reg_high = try surface.addOverlay(.{ .context = &high, .paint = Layer.paint, .z_index = 200 });
+    const reg_low = try surface.addOverlay(.{ .context = &low, .paint = Layer.paint, .z_index = 100 });
+    const reg_tied = try surface.addOverlay(.{ .context = &tied, .paint = Layer.paint, .z_index = 100 });
+
+    try surface.paintFrame();
+    const first = try surface.grid().rowText(allocator, 0);
+    defer allocator.free(first);
+    try std.testing.expectEqualStrings("Hase", first);
+
+    surface.removeOverlay(reg_high);
+    try surface.paintFrame();
+    const second = try surface.grid().rowText(allocator, 0);
+    defer allocator.free(second);
+    // Equal z_index preserves FIFO registration order, so `tied` paints over `low`.
+    try std.testing.expectEqualStrings("Tase", second);
+
+    surface.removeOverlay(reg_tied);
+    surface.removeOverlay(reg_low);
+    try surface.paintFrame();
+    const third = try surface.grid().rowText(allocator, 0);
+    defer allocator.free(third);
+    try std.testing.expectEqualStrings("base", third);
+}
+
 test "Surface: text and style mutations repaint" {
     const allocator = std.testing.allocator;
     var surface = try Surface.init(allocator, .{ .cols = 8, .rows = 2 });

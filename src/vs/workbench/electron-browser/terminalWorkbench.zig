@@ -684,6 +684,8 @@ pub const TerminalWorkbench = struct {
         self.scm = SCMContribution.init(allocator);
         self.shutdown_tracker = null;
         self.images = ui.image.Runtime.init(allocator);
+        surface.setImageRuntime(&self.images);
+        errdefer surface.setImageRuntime(null);
         self.pointer = .default;
         self.pointer_shapes = false;
         self.focus = .editor;
@@ -751,6 +753,7 @@ pub const TerminalWorkbench = struct {
         self.outline_service = OutlineService.init(allocator);
         errdefer self.outline_service.deinit();
         self.context_menu_service = .init(allocator, self, reportMenuError);
+        self.context_menu_service.attachWindow(surface);
         errdefer self.context_menu_service.deinit();
         self.context_menu_api = self.context_menu_service.interface();
         self.manage_action = .{ .allocator = allocator, .commands = &self.commands, .menus = self.context_menu_api };
@@ -1852,6 +1855,7 @@ pub const TerminalWorkbench = struct {
         self.dialog_service = .init(self.allocator);
         errdefer self.dialog_service.deinit();
         self.dialog_handler = try @import("../browser/parts/dialogs/dialog.web.contribution.zig").DialogHandlerContribution.create(self.allocator, &self.dialog_service.model);
+        self.dialog_handler.attachWindow(self.ui_window);
         errdefer self.dialog_handler.destroy();
         self.bulk_edit_preview = null;
         try @import("../workbench.common.main.zig").registerEditorStylesheets(parent.ownerDocument());
@@ -2631,6 +2635,7 @@ pub const TerminalWorkbench = struct {
             factory.deinit();
             self.textmate_background = null;
         }
+        self.ui_window.setImageRuntime(null);
         self.images.deinit();
         self.extension_points.deinit();
         if (self.word_completion_registration) |registration| registration.dispose();

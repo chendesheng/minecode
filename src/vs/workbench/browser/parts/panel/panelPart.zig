@@ -113,6 +113,8 @@ pub const PanelPart = struct {
     /// cell drag image; the part owns the target/insertion feedback.
     drag: CompositeDrag = .{},
     drag_target: ?DragTarget = null,
+    drag_overlay_window: ?*ui.Window = null,
+    drag_overlay: ?ui.Window.OverlayRegistration = null,
     /// The tab pressed by the current mouse gesture (activation on release,
     /// like the browser action bar's click).
     pressed_tab: ?[]const u8 = null,
@@ -628,6 +630,7 @@ pub const PanelPart = struct {
     }
 
     pub fn cancelDrag(self: *PanelPart) void {
+        self.unmountDragOverlay();
         self.pressed_tab = null;
         self.activation_task.schedule(null);
         const had_target = self.drag_target != null;
@@ -636,6 +639,32 @@ pub const PanelPart = struct {
         if (had_target) {
             self.title_signature = null;
             self.on_did_change.fire({}) catch {};
+        }
+    }
+
+    fn mountDragOverlay(self: *PanelPart) void {
+        if (self.drag_overlay != null) return;
+        const parent = self.base.parent orelse return;
+        const window = ui.Window.windowOf(parent.ownerDocument()) orelse return;
+        self.drag_overlay = window.addOverlay(.{
+            .context = self,
+            .paint = paintDragOverlay,
+            .z_index = 300,
+        }) catch return;
+        self.drag_overlay_window = window;
+    }
+
+    fn unmountDragOverlay(self: *PanelPart) void {
+        const reg = self.drag_overlay orelse return;
+        self.drag_overlay = null;
+        if (self.drag_overlay_window) |window| window.removeOverlay(reg);
+        self.drag_overlay_window = null;
+    }
+
+    fn paintDragOverlay(context: *anyopaque, target: ui.Window.OverlayTarget) anyerror!void {
+        const self: *PanelPart = @ptrCast(@alignCast(context));
+        if (self.drag.dragImage(target.cols(), target.rows(), true)) |drag| {
+            try target.paintDragImage(drag);
         }
     }
 
@@ -698,6 +727,7 @@ pub const PanelPart = struct {
             .dragstart => {
                 self.pressed_tab = null;
                 if (self.titleNode(event.source.id)) |node| event.data_transfer.setDragImage(node, 0, 0);
+                self.mountDragOverlay();
                 self.on_did_change.fire({}) catch {};
             },
             .dragenter, .drag => {},
@@ -736,6 +766,7 @@ pub const PanelPart = struct {
                 self.clearDragTarget();
             },
             .dragend => {
+                self.unmountDragOverlay();
                 self.pressed_tab = null;
                 self.clearDragTarget();
                 self.on_did_change.fire({}) catch {};

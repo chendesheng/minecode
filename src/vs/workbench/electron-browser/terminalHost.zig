@@ -232,10 +232,6 @@ pub fn renderFrame(workbench: *Workbench, writer: *std.Io.Writer) !void {
     try renderOverlaysAndStatus(workbench);
     try ui_window.render(writer, .{
         .cursor = .{ .context = workbench, .resolve = resolveCursor },
-        .images = &workbench.images,
-        .menu = if (workbench.context_menu_service.current) |menu| menu.popup else null,
-        .dialog = workbench.dialog_handler.current,
-        .drag_image = workbench.panel_part.drag.dragImage(workbench.cols, workbench.rows, true),
     });
 }
 

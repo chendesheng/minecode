@@ -51,9 +51,6 @@ pub const RenderOptions = struct {
         context: *anyopaque,
         resolve: *const fn (*anyopaque) ?screen.TextCursor,
     } = null,
-    menu: ?*@import("widgets/contextmenu.zig").ContextMenu = null,
-    dialog: ?*@import("widgets/dialog.zig").Dialog = null,
-    drag_image: ?@import("widgets/drag_drop.zig").DragImage = null,
     images: ?*image_mod.Runtime = null,
     synchronized: bool = true,
 };
@@ -74,6 +71,51 @@ const Surface = struct {
 };
 
 pub const Window = struct {
+    /// Opaque paint surface handed to registered window overlays. Keeps cell-grid
+    /// ownership inside `ui/` while letting widgets paint themselves in z-order.
+    pub const OverlayTarget = struct {
+        grid: *cell.CellGrid,
+        border_capabilities: cell_border.Capabilities,
+
+        pub fn cols(self: OverlayTarget) usize {
+            return self.grid.cols;
+        }
+
+        pub fn rows(self: OverlayTarget) usize {
+            return self.grid.rows;
+        }
+
+        pub fn paintContextMenu(self: OverlayTarget, menu: *@import("widgets/contextmenu.zig").ContextMenu) void {
+            menu.renderWithBorderCapabilities(self.grid, self.border_capabilities);
+        }
+
+        pub fn paintDialog(self: OverlayTarget, dialog: *@import("widgets/dialog.zig").Dialog) void {
+            dialog.renderWithBorderCapabilities(self.grid, self.border_capabilities);
+        }
+
+        pub fn paintDragImage(self: OverlayTarget, drag: @import("widgets/drag_drop.zig").DragImage) !void {
+            try self.grid.paintImage(drag.image, drag.x, drag.y);
+        }
+    };
+
+    /// An owner-registered window overlay layer painted after the document tree
+    /// and before ANSI encoding, ordered by ascending `z_index` (then registration
+    /// order). Owners register when mounted and unregister on hide or disposal.
+    pub const OverlayLayer = struct {
+        context: *anyopaque,
+        paint: *const fn (context: *anyopaque, target: OverlayTarget) anyerror!void,
+        z_index: i32 = 0,
+    };
+
+    pub const OverlayRegistration = struct {
+        id: u64,
+    };
+
+    const RegisteredOverlay = struct {
+        id: u64,
+        layer: OverlayLayer,
+    };
+
     allocator: std.mem.Allocator,
     doc: dom.Document,
     box_tree: *box.BoxTree,
@@ -101,6 +143,8 @@ pub const Window = struct {
     /// A presentation flush clears it before painting so work queued during
     /// the paint schedules the following frame.
     presentation_pending: bool = false,
+    overlays: std.ArrayList(RegisteredOverlay) = .empty,
+    next_overlay_id: u64 = 1,
 
     pub const PresentationScheduler = struct {
         context: *anyopaque,
@@ -145,6 +189,7 @@ pub const Window = struct {
         self.doc.owner_window = null;
         self.presentation_scheduler = null;
         self.presentation_pending = false;
+        self.overlays.deinit(self.allocator);
         self.setPressedControl(null);
         self.backing.ansi_buf.deinit(self.allocator);
         self.doc.images.setLayoutInvalidator(null);
@@ -308,12 +353,40 @@ pub const Window = struct {
         buffers.swap();
     }
 
+    pub fn addOverlay(self: *Window, layer: OverlayLayer) !OverlayRegistration {
+        const id = self.next_overlay_id;
+        self.next_overlay_id +%= 1;
+        var index: usize = self.overlays.items.len;
+        while (index > 0 and self.overlays.items[index - 1].layer.z_index > layer.z_index) {
+            index -= 1;
+        }
+        try self.overlays.insert(self.allocator, index, .{ .id = id, .layer = layer });
+        return .{ .id = id };
+    }
+
+    pub fn removeOverlay(self: *Window, registration: OverlayRegistration) void {
+        for (self.overlays.items, 0..) |entry, index| {
+            if (entry.id == registration.id) {
+                _ = self.overlays.orderedRemove(index);
+                return;
+            }
+        }
+    }
+
+    fn paintOverlays(self: *Window, target: *cell.CellGrid) !void {
+        const surface: OverlayTarget = .{ .grid = target, .border_capabilities = self.border_capabilities };
+        for (self.overlays.items) |entry| {
+            try entry.layer.paint(entry.layer.context, surface);
+        }
+    }
+
     /// Lays out the current tree and paints it into the next frame without
     /// encoding ANSI. The resulting cells are available through `grid()`.
     pub fn paintFrame(self: *Window) !void {
         self.beginPresentation();
         self.backing.frame.begin();
         try self.paintInto(&self.backing.frame.next);
+        try self.paintOverlays(&self.backing.frame.next);
         self.backing.frame.swap();
     }
 
@@ -395,9 +468,7 @@ pub const Window = struct {
         try paint.paintTreeWithBorderCapabilities(self.box_tree, &self.doc, &self.backing.frame.next, self.border_capabilities);
         const target = &self.backing.frame.next;
         if (overlay) |value| value.paint(value.context, target);
-        if (options.menu) |menu| menu.renderWithBorderCapabilities(target, self.border_capabilities);
-        if (options.dialog) |dialog| dialog.renderWithBorderCapabilities(target, self.border_capabilities);
-        if (options.drag_image) |drag| try target.paintImage(drag.image, drag.x, drag.y);
+        try self.paintOverlays(target);
 
         // Painting a loaded img can queue a placement for its new geometry.
         // Send it before this frame's placeholder cells, even on a resize.
