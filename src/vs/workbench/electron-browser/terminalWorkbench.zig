@@ -51,7 +51,6 @@ const list_service = @import("../../platform/list/browser/listService.zig");
 const list_search_mod = @import("../../platform/list/browser/listSearch.zig");
 const keybinding_resolver = @import("../../platform/keybinding/common/keybindingResolver.zig");
 const grid_mod = @import("../../base/browser/ui/grid/grid.zig");
-const sash_css = @import("../../base/browser/ui/sash/sash_css.zig");
 const editor_drop_target = @import("../browser/parts/editor/editorDropTarget.zig");
 const paste_drop_host_mod = @import("../../editor/contrib/dropOrPasteInto/browser/pasteDropHost.zig");
 const markdown_extension = @import("../../../extensions/markdown-language-features/src/extension.shared.zig");
@@ -1776,16 +1775,8 @@ pub const TerminalWorkbench = struct {
         try self.panel_part.pane.registerBody(OUTPUT_VIEW_ID, Body.viewSlot(@import("../contrib/output/browser/outputView.zig").OutputViewPane, &self.output_view));
         try self.panel_part.pane.registerBody(DEBUG_PANEL_ID, Body.viewSlot(Repl, &self.repl_view));
         try self.panel_part.pane.registerBody(BulkEditPane.ID, Body.viewSlot(BulkEditPane, &self.bulk_edit_preview));
-        try self.panel_part.pane.registerBody(PROBLEMS_CONTAINER_ID, Body.viewSlot(MarkersView, &self.markers_controller.view));
-        try self.panel_part.pane.registerBody(TERMINAL_CONTAINER_ID, .{
-            .context = &self.terminal_controller.tabbed_view,
-            .unmount = struct {
-                fn run(context: *anyopaque) void {
-                    const view: *@import("../contrib/terminal/browser/terminalTabbedView.zig").TerminalTabbedView = @ptrCast(@alignCast(context));
-                    view.unmount();
-                }
-            }.run,
-        });
+        try self.panel_part.pane.registerBody(PROBLEMS_CONTAINER_ID, self.markers_controller.compositeBody());
+        try self.panel_part.pane.registerBody(TERMINAL_CONTAINER_ID, self.terminal_controller.compositeBody());
         self.terminal_controller.initServices();
         self.github_publish = .{
             .allocator = self.allocator,
@@ -1875,8 +1866,12 @@ pub const TerminalWorkbench = struct {
         });
         self.sidebar_part.attachActivityBar(&self.activity_bar_part);
         self.panel_part = PanelPart.init(self.allocator);
-        self.panel_part.base.attachBeforePaint(self.ui_window, .{ .context = self, .run = renderPanelBeforePaint, .order = 50 });
         errdefer self.panel_part.deinit();
+        try self.panel_part.attachPresentation(self.ui_window, .{
+            .layout_service = self.layout,
+            .palette = &self.theme_controller.theme_palette,
+            .activities = &self.activity_service,
+        });
         self.sidebar_part.base.resize_primary = SidebarPart.resizeWidth;
         const layout_service = self.layout.interface();
         try self.titlebar_part.base.register(layout_service);
@@ -5255,6 +5250,14 @@ pub const TerminalWorkbench = struct {
             }
         }
         self.focus = focus;
+        self.panel_part.focused_composite = switch (focus) {
+            .terminal => TERMINAL_CONTAINER_ID,
+            .problems => PROBLEMS_CONTAINER_ID,
+            .bulk_edit => BulkEditPane.ID,
+            .output => OUTPUT_VIEW_ID,
+            .repl => DEBUG_PANEL_ID,
+            else => null,
+        };
         self.sidebar_part.setFocused(focus == .sidebar);
         self.activity_bar_part.setSidebarFocused(focus == .sidebar);
         self.statusbar.main_part.setPartFocused(focus == .statusbar);
@@ -6286,97 +6289,9 @@ fn scmHistoryHoverHost(workbench: *TerminalWorkbench) scm_history_view_mod.SCMHi
     };
 }
 
-fn sashHoverColor(workbench: *const TerminalWorkbench) ui.Color {
-    return sash_css.hoverStyle(if (workbench.theme_controller.theme_palette) |palette| palette.sashHoverBorder() else null).background.?;
-}
-
 fn renderWindowSyncBeforePaint(context: *anyopaque) anyerror!void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     _ = try self.synchronizeSurface();
-}
-
-fn renderPanelBeforePaint(context: *anyopaque) anyerror!void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    const geom = self.geometry();
-    const rects = geom.workbenchGridLayout();
-    const palette = self.theme_controller.theme_palette;
-    if (geom.panelShown()) {
-        const rect = geom.panelRect();
-        const focused = self.focus == .terminal or self.focus == .problems or self.focus == .bulk_edit or self.focus == .output or self.focus == .repl or self.focus == .panel;
-        const active_id = geom.activePanelId();
-        const terminal_active = std.mem.eql(u8, active_id, TERMINAL_CONTAINER_ID);
-        const toolbar_width = if (terminal_active and self.terminal_controller.service != null)
-            self.terminal_controller.tabbed_view.toolbarWidth(rect, self.terminal_controller.service.?)
-        else
-            0;
-        try panel_part_mod.renderTitle(&self.panel_part, rect, focused, palette, &self.activity_service, toolbar_width);
-        try self.layout.layoutSashes(toolbar_width);
-        const panel_container = self.panel_part.pane.activeContainer() orelse return error.ViewNotMounted;
-        const content = panel_part_mod.contentRect(rect);
-        if (!std.mem.eql(u8, active_id, PROBLEMS_CONTAINER_ID)) {
-            if (self.markers_controller.view) |*view| view.hideFilterOverlay();
-        }
-        const fg = self.themeColor("sideBar.foreground", .{ 190, 190, 190 });
-        const bg = self.themeColor("sideBar.background", .{ 30, 30, 33 });
-        if (terminal_active) {
-            if (self.terminal_controller.service) |service| {
-                self.panel_part.base.hidePlaceholder();
-                try self.terminal_controller.tabbed_view.render(panel_container, service, rect, panel_part_mod.titleContentEnd(&self.panel_part, rect), panel_part_mod.titleActionsStart(&self.panel_part, rect), palette);
-            } else {
-                try self.panel_part.base.renderPlaceholder(content, "Nothing to show here", fg, bg);
-            }
-        } else if (std.mem.eql(u8, active_id, @import("../services/output/common/output.zig").OUTPUT_VIEW_ID)) {
-            self.panel_part.base.hidePlaceholder();
-            if (self.output_view) |*view| {
-                view.render(content, self.focus == .output, palette);
-            }
-        } else if (std.mem.eql(u8, active_id, DEBUG_PANEL_ID)) {
-            if (self.repl_view) |*view| {
-                self.panel_part.base.hidePlaceholder();
-                view.render(content, self.focus == .repl, palette);
-            } else try self.panel_part.base.renderPlaceholder(content, "Nothing to show here", fg, bg);
-        } else if (std.mem.eql(u8, active_id, BulkEditPane.ID)) {
-            if (self.bulk_edit_preview) |*view| {
-                self.panel_part.base.hidePlaceholder();
-                view.render(content, self.focus == .bulk_edit, palette);
-            } else try self.panel_part.base.renderPlaceholder(content, "Nothing to show here", fg, bg);
-        } else if (std.mem.eql(u8, active_id, PROBLEMS_CONTAINER_ID)) {
-            if (self.markers_controller.view) |*view| {
-                self.panel_part.base.hidePlaceholder();
-                try view.render(content, self.focus == .problems, .{ .show_header = false });
-                if (self.panel_part.base.parent) |panel_node| if (self.panel_part.base.bounds) |panel_bounds| {
-                    try view.renderFilterOverlay(
-                        panel_node,
-                        panel_bounds,
-                        content,
-                        self.themeColor("input.foreground", .{ 204, 204, 204 }),
-                        self.themeColor("input.background", .{ 60, 60, 60 }),
-                    );
-                };
-            } else {
-                try self.panel_part.base.renderPlaceholder(content, "Nothing to show here", fg, bg);
-            }
-        } else if (self.panel_part.getViewPaneContainer(active_id)) |container| {
-            self.panel_part.base.hidePlaceholder();
-            try container.render(content, self.focus == .panel, palette);
-        } else {
-            try self.panel_part.base.renderPlaceholder(content, "Nothing to show here", fg, bg);
-        }
-    } else {
-        self.panel_part.base.hidePlaceholder();
-        if (self.markers_controller.view) |*view| view.hideFilterOverlay();
-    }
-    try panel_part_mod.renderDecorations(
-        &self.panel_part,
-        geom.panelShown(),
-        rects.panel,
-        self.layout_api.getPanelPosition(),
-        self.part.cell_borders,
-        geom.glyphPanelFrame(rects.panel),
-        self.layout.isSashHighlighted(.panel),
-        sashHoverColor(self),
-        palette,
-    );
 }
 
 fn sidebarTitleRect(context: *anyopaque) ui.Rect {

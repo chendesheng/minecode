@@ -82,6 +82,9 @@ pub const PanelPart = struct {
     pane: pane.PaneCompositePart,
     visible: bool = false,
     focused: bool = false,
+    /// A panel can be revealed with preserveFocus. Keep the actual focused
+    /// composite separate from the visible one during those transitions.
+    focused_composite: ?[]const u8 = null,
     show_labels: bool = true,
     view_pane_containers: std.StringHashMapUnmanaged(ContainerRegistration) = .empty,
     /// Terminal cells. Upstream stores pixels in the layout service.
@@ -404,6 +407,58 @@ pub const PanelPart = struct {
         self.show_labels = show_labels;
         self.title_signature = null;
         try self.on_did_change.fire({});
+    }
+
+    pub fn attachPresentation(self: *PanelPart, window: *ui.Window, services: anytype) !void {
+        try self.base.bindPresentation(window, self, services, 50, beforePaint);
+    }
+
+    fn beforePaint(self: *PanelPart, services: anytype) !void {
+        const manager = services.layout_service;
+        const geom = manager.terminal_geometry orelse return;
+        const palette = services.palette.*;
+        const shown = geom.panelShown();
+        if (shown) {
+            const rect = geom.panelRect();
+            const toolbar_width = self.pane.activeToolbarWidth(rect);
+            try renderTitle(self, rect, self.focused_composite != null or self.focused, palette, services.activities, toolbar_width);
+            try manager.layoutSashes(toolbar_width);
+            const options = pane.CompositeLayout{
+                .content = contentRect(rect),
+                .title = .{
+                    .rect = rect,
+                    .end = titleContentEnd(self, rect),
+                    .actions_start = titleActionsStart(self, rect),
+                },
+                .focused = if (self.focused_composite) |id| std.mem.eql(u8, id, geom.activePanelId()) else self.focused,
+                .palette = palette,
+            };
+            if (try self.pane.layoutActiveComposite(options)) {
+                self.base.hidePlaceholder();
+            } else {
+                try self.base.renderPlaceholder(
+                    options.content,
+                    "Nothing to show here",
+                    options.color("sideBar.foreground", .{ 190, 190, 190 }),
+                    options.color("sideBar.background", .{ 30, 30, 33 }),
+                );
+            }
+        } else {
+            self.base.hidePlaceholder();
+        }
+        const frame = geom.panelFrameRect();
+        const sash_css = @import("../../../../base/browser/ui/sash/sash_css.zig");
+        try renderDecorations(
+            self,
+            shown,
+            frame,
+            manager.getPanelPosition(),
+            geom.part.cell_borders,
+            geom.glyphPanelFrame(frame),
+            manager.isSashHighlighted(.panel),
+            sash_css.hoverStyle(if (palette) |colors| colors.sashHoverBorder() else null).background.?,
+            palette,
+        );
     }
 
     pub fn setFocused(self: *PanelPart, focused: bool) void {

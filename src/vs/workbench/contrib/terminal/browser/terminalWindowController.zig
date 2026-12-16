@@ -462,6 +462,30 @@ pub const Controller = struct {
         }
     }
 
+    const composite = @import("../../../browser/parts/paneCompositePart.zig");
+
+    pub fn compositeBody(self: *Controller) composite.CompositeBody {
+        return .{ .context = self, .unmount = unmountBody, .layout = layoutBody, .toolbar_width = toolbarWidth };
+    }
+
+    fn unmountBody(context: *anyopaque) void {
+        const self: *Controller = @ptrCast(@alignCast(context));
+        self.tabbed_view.unmount();
+    }
+
+    fn toolbarWidth(context: *anyopaque, rect: ui.Rect) usize {
+        const self: *Controller = @ptrCast(@alignCast(context));
+        return self.tabbed_view.toolbarWidth(rect, self.service orelse return 0);
+    }
+
+    fn layoutBody(context: *anyopaque, parent: *ui.Node, options: composite.CompositeLayout) !bool {
+        const self: *Controller = @ptrCast(@alignCast(context));
+        const service = self.service orelse return false;
+        const title = options.title orelse return false;
+        try self.tabbed_view.render(parent, service, title.rect, title.end, title.actions_start, options.palette);
+        return true;
+    }
+
     pub fn syncSize(self: *Controller) void {
         if (!self.terminalVisible()) return self.tabbed_view.cancelDrag();
         const service = self.service orelse return;

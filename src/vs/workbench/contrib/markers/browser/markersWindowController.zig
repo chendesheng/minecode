@@ -33,6 +33,32 @@ pub const Controller = struct {
     content_rect_ctx: ?*anyopaque = null,
     content_rect_fn: ?*const fn (*anyopaque) ui.Rect = null,
 
+    const composite = @import("../../../browser/parts/paneCompositePart.zig");
+
+    pub fn compositeBody(self: *Controller) composite.CompositeBody {
+        return .{ .context = self, .mount = mountBody, .layout = layoutBody };
+    }
+
+    fn mountBody(context: *anyopaque, parent: *ui.Node) !void {
+        const self: *Controller = @ptrCast(@alignCast(context));
+        if (self.view) |*view| try view.mount(parent);
+    }
+
+    fn layoutBody(context: *anyopaque, parent: *ui.Node, options: composite.CompositeLayout) !bool {
+        const self: *Controller = @ptrCast(@alignCast(context));
+        const view = if (self.view) |*view| view else return false;
+        try view.render(options.content, options.focused, .{ .show_header = false });
+        // The filter travels with the retained composite when it is detached.
+        try view.renderFilterOverlay(
+            parent,
+            parent.boundingRect(),
+            options.content,
+            options.color("input.foreground", .{ 204, 204, 204 }),
+            options.color("input.background", .{ 60, 60, 60 }),
+        );
+        return true;
+    }
+
     pub fn init(allocator: Allocator) Controller {
         return .{
             .allocator = allocator,

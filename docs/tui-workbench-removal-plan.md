@@ -370,8 +370,13 @@ connects language clients, feature consumers and native launch options.
 - [x] SidebarPart presents its title, list search and placeholder. Search
   and registered view containers receive layout through PaneCompositePart.
   Header action visibility follows configuration changes.
-- [ ] Move `renderPanel` and overlay preparation into the existing part,
-  pane, editor and controller lifecycles. Retain their nodes across frames.
+- [x] PanelPart requests layout and toolbar space from the active composite.
+  The Problems filter stays inside its retained body. ActivityUpdater
+  publishes diagnostic counts to the activity service at Restored and
+  on subsequent changes. The terminal uses separate error and warning
+  counts in place of the browser's single numeric badge.
+- [ ] Finish moving overlay preparation into the view and controller
+  lifecycles. Retain their nodes across frames.
 - [x] Host text labels for list search, tree find, Problems filters and empty
   view placeholders now retain their DOM roots and segment child nodes across
   frames: frame start hides them and the active owner updates styles and text

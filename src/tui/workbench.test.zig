@@ -3139,6 +3139,18 @@ test "Workbench: Problems table mode renders rows and follows filter and tree sw
     out.clearRetainingCapacity();
     try renderFrame(workbench, &out.writer);
     try std.testing.expect(try workbenchFrameHasText(workbench, allocator, "Filter: se"));
+    const problems = workbench.panel_part.pane.activeContainer().?;
+    const filter = view.filter_label.node.?;
+    try std.testing.expect(filter.parent == problems);
+    try std.testing.expect(try workbench.openPanelContainer(DEBUG_CONTAINER_ID));
+    try renderFrame(workbench, &out.writer);
+    try std.testing.expect(problems.parent == null);
+    try std.testing.expect(!try workbenchFrameHasText(workbench, allocator, "Filter: se"));
+    try workbench.showProblems();
+    try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_FOCUS_FILTER);
+    try renderFrame(workbench, &out.writer);
+    try std.testing.expectEqual(filter, view.filter_label.node.?);
+    try std.testing.expect(try workbenchFrameHasText(workbench, allocator, "Filter: se"));
     try std.testing.expect(try terminal_workbench.handlePanelKey(workbench, &.{ .key = .enter }));
     try std.testing.expect(!view.filter_editing);
     try std.testing.expectEqualStrings("se", view.filter_text);

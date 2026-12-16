@@ -31,6 +31,8 @@ const terminal_icon = @import("../../../platform/theme/common/iconPresentation.z
 /// subtree. The part owns the surrounding title and optional placeholder.
 pub const CompositeLayout = struct {
     content: ui.Rect,
+    /// A panel toolbar shares a row with the composite titles.
+    title: ?struct { rect: ui.Rect, end: usize, actions_start: usize } = null,
     focused: bool,
     palette: ?*const @import("../themeColors.zig").ThemeColors,
     cell_borders: bool = false,
@@ -52,6 +54,7 @@ pub const CompositeBody = struct {
     unmount: ?*const fn (*anyopaque) void = null,
     layout: ?*const fn (*anyopaque, *ui.Node, CompositeLayout) anyerror!bool = null,
     focus: ?*const fn (*anyopaque) void = null,
+    toolbar_width: ?*const fn (*anyopaque, ui.Rect) usize = null,
 
     pub fn viewSlot(comptime T: type, slot: *?T) CompositeBody {
         const Adapter = struct {
@@ -59,8 +62,15 @@ pub const CompositeBody = struct {
                 const value: *?T = @ptrCast(@alignCast(context));
                 if (value.*) |*view| try view.mount(parent);
             }
+
+            fn layout(context: *anyopaque, _: *ui.Node, options: CompositeLayout) !bool {
+                const value: *?T = @ptrCast(@alignCast(context));
+                const view = if (value.*) |*v| v else return false;
+                view.render(options.content, options.focused, options.palette);
+                return true;
+            }
         };
-        return .{ .context = slot, .mount = Adapter.show };
+        return .{ .context = slot, .mount = Adapter.show, .layout = Adapter.layout };
     }
 };
 
@@ -201,6 +211,12 @@ pub const PaneCompositePart = struct {
                 }
             }.layout,
         });
+    }
+
+    pub fn activeToolbarWidth(self: *const PaneCompositePart, rect: ui.Rect) usize {
+        const body = self.bodies.get(self.active_id orelse return 0) orelse return 0;
+        const measure = body.toolbar_width orelse return 0;
+        return measure(body.context, rect);
     }
 
     pub fn layoutActiveComposite(self: *const PaneCompositePart, options: CompositeLayout) !bool {

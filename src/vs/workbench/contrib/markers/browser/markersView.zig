@@ -384,10 +384,6 @@ pub const MarkersView = struct {
         try self.filter_label.update(parent, bounds, content.x.snap(), content.y.snap(), width, 1, background, &segments);
     }
 
-    pub fn hideFilterOverlay(self: *MarkersView) void {
-        self.filter_label.hide();
-    }
-
     pub fn clearFilterText(self: *MarkersView) !void {
         self.filter_history_index = null;
         try self.setFilter("");
