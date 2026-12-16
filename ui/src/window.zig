@@ -1,4 +1,7 @@
 //! A document, a viewport, and the double-buffered cell renderer.
+//! The terminal has one mouse pointer. Blur or resize can interrupt a drag
+//! without reporting a release. Use pointercancel and the last hover cell
+//! when there is no position report. There are no touch IDs or pressure.
 //! Native modal layers have no element tree, so the viewport root stands
 //! in for the backdrop after pointer capture and before normal hit testing.
 //! TermDOM runs frame callbacks before rendering. Mounted terminal parts
@@ -663,9 +666,44 @@ pub const Window = struct {
         return hit;
     }
 
+    /// WebKit PointerCaptureController::cancelPointer dispatches to the
+    /// capture target before boundary events. Cancellation must not commit
+    /// a drop or synthesize a click from an outstanding control press.
+    pub fn cancelPointer(self: *Window) bool {
+        const point = self.hover_cell orelse .{ 0, 0 };
+        var event = dom.MouseEvent{ .kind = .cancel, .x = point[0], .y = point[1] };
+        return self.dispatchPointerCancel(&event);
+    }
+
+    fn dispatchPointerCancel(self: *Window, event: *dom.MouseEvent) bool {
+        event.is_trusted = true;
+        const capture = self.doc.pointer_capture;
+        const dragging = self.doc.text_selection.selection.dragging;
+        const changed = capture != null or dragging or self.pressed_control != null or self.doc.hoverTarget() != null or self.pointer != .default;
+        const target = capture orelse self.controlNode(self.pressed_control) orelse self.doc.hoverTarget();
+        self.doc.pointer_capture = null;
+        self.doc.text_selection.selection.dragging = false;
+        self.doc.text_selection.suppress_click = false;
+        const lifetime = self.doc.currentGeneration();
+        if (target) |node| _ = node.retain();
+        defer if (lifetime.isCurrent()) {
+            if (target) |node| node.release();
+        };
+        const pressed = self.pressed_control != null;
+        self.setPressedControl(null);
+        if (capture != null or dragging or pressed) {
+            if (target) |node| dispatchWindowMouse(&self.doc, node, event);
+        }
+        if (lifetime.isCurrent()) @import("dom/event.zig").updateMouseTarget(&self.doc, null, event);
+        self.hover_cell = null;
+        self.pointer = .default;
+        return changed;
+    }
+
     /// Routes a viewport mouse event through the hit element's DOM listeners.
     /// Returns whether hover changed, so a host can repaint after idle motion.
     pub fn dispatchMouseAt(self: *Window, event: *dom.MouseEvent) !bool {
+        if (event.kind == .cancel) return self.dispatchPointerCancel(event);
         const moving = event.kind == .move;
         if (moving) self.pointer = .default;
         // Pointer capture overrides event targeting, never elementFromPoint.

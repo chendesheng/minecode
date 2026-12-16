@@ -165,6 +165,7 @@ fn build(
         .mouse_down = App.onDown,
         .mouse_move = App.onMove,
         .mouse_up = App.onUp,
+        .pointer_cancel = App.onCancel,
         .click = App.onClick,
         .wheel = App.onWheel,
     });
@@ -258,6 +259,11 @@ const App = struct {
         self.record(event);
     }
 
+    fn onCancel(context: ?*anyopaque, event: *ui.MouseEvent) void {
+        const self: *App = @ptrCast(@alignCast(context orelse return));
+        self.record(event);
+    }
+
     fn onWheel(context: ?*anyopaque, event: *ui.MouseEvent) void {
         const self: *App = @ptrCast(@alignCast(context orelse return));
         self.record(event);
@@ -272,6 +278,7 @@ fn kindName(kind: ui.MouseKind) []const u8 {
         .click => "click",
         .dblclick => "dblclick",
         .wheel => "wheel",
+        .cancel => "cancel",
     };
 }
 

@@ -259,6 +259,10 @@ pub const Dialog = struct {
     /// changed focus/hover or was consumed outside the buttons.
     pub fn handleMouse(self: *Dialog, event: *const events.MouseEvent) ?usize {
         switch (event.kind) {
+            .cancel => {
+                self.pressed = null;
+                return null;
+            },
             .move => {
                 self.hovered = self.buttonAt(event.x, event.y);
                 return null;

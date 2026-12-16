@@ -128,7 +128,7 @@ pub const WindowEventSubscription = WindowEventEmitter.Subscription;
 /// Window/client coordinates stay independent of the hit-tested editor's
 /// local surface. Capture mirrors window mousemove/mouseup listeners.
 pub const PointerInput = struct {
-    kind: enum { down, move, up, click, wheel },
+    kind: enum { down, move, up, click, wheel, cancel },
     x: usize,
     y: usize,
     button: events.MouseButton = .none,
@@ -143,6 +143,7 @@ pub const PointerInput = struct {
                 .up => .up,
                 .click, .dblclick => .click,
                 .wheel => .wheel,
+                .cancel => .cancel,
             },
             .x = event.x,
             .y = event.y,
@@ -159,6 +160,7 @@ pub const PointerInput = struct {
                 .up => .up,
                 .click => .click,
                 .wheel => .wheel,
+                .cancel => .cancel,
             },
             .x = self.x,
             .y = self.y,
@@ -245,6 +247,7 @@ pub const Queue = struct {
                 return false;
             },
             .up, .click => self.pointer_capture = null,
+            .cancel => return self.cancelPointerCapture(),
             .wheel => return false,
             .move => {},
         }

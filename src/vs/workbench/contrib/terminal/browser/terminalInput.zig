@@ -89,6 +89,10 @@ pub const Encoder = struct {
                     return false;
                 }
             },
+            .cancel => {
+                self.button_down = null;
+                return false;
+            },
             .click, .dblclick => return false,
         }
         var buffer: [128]u8 = undefined;

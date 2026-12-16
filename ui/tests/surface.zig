@@ -53,6 +53,57 @@ test "Surface: pointer capture precedes a modal backdrop and release cannot clic
     try std.testing.expectEqual(1, clicks);
 }
 
+test "Surface: cancellation targets capture before leave and never clicks" {
+    var window = try Surface.init(std.testing.allocator, .{ .cols = 8, .rows = 3 });
+    defer window.deinit();
+    const doc = window.document();
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+    const button = try doc.createElement(.button);
+    try button.setStyle(.{ .width = .{ .cells = 4 }, .height = .{ .cells = 1 } });
+    _ = try root.appendChild(button);
+
+    const Log = struct {
+        order: usize = 0,
+        remove: bool = false,
+        fn record(ctx: ?*anyopaque, event: *ui.MouseEvent) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx.?));
+            self.order *= 10;
+            if (event.kind == .cancel) {
+                event.preventDefault();
+                if (event.is_trusted and !event.default_prevented) self.order += 1;
+                if (self.remove) {
+                    const node = event.target.?;
+                    node.parent.?.removeChild(node).release();
+                }
+            } else if (event.boundary == .out) {
+                self.order += 2;
+            } else if (event.boundary == .leave) {
+                self.order += 3;
+            }
+        }
+    };
+    var log = Log{};
+    try button.addEventListener(.{ .context = &log, .pointer_cancel = Log.record, .mouse_out = Log.record, .mouse_leave = Log.record, .click = Log.record });
+    var move = ui.MouseEvent{ .kind = .move, .x = 1 };
+    _ = try window.dispatchMouseAt(&move);
+    var down = ui.MouseEvent{ .kind = .down, .button = .left, .x = 1 };
+    _ = try window.dispatchMouseAt(&down);
+    try button.setPointerCapture();
+    try std.testing.expect(window.cancelPointer());
+    try std.testing.expect(!window.cancelPointer());
+    try std.testing.expect(!button.hasPointerCapture());
+    var up = ui.MouseEvent{ .kind = .up, .button = .left, .x = 1 };
+    _ = try window.dispatchMouseAt(&up);
+    try std.testing.expectEqual(123, log.order);
+
+    log.remove = true;
+    try button.setPointerCapture();
+    try std.testing.expect(window.cancelPointer());
+    try std.testing.expectEqual(1231, log.order);
+    try std.testing.expect(doc.pointer_capture == null);
+}
+
 test "Surface: resize replaces the frame and re-solves layout" {
     const allocator = std.testing.allocator;
     var surface = try Surface.init(allocator, .{ .cols = 4, .rows = 2 });

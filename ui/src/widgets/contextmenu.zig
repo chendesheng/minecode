@@ -367,6 +367,10 @@ pub const ContextMenu = struct {
         const mods = eventFromMods(mouse_event.mods);
 
         switch (mouse_event.kind) {
+            .cancel => {
+                self.pressed = .none;
+                return .none;
+            },
             .down => {
                 if (self.hitItem(mouse_event.x, mouse_event.y)) |hit| {
                     if (self.isFocusable(hit.level, hit.index)) {

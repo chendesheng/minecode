@@ -77,7 +77,7 @@ pub fn DragSession(comptime Source: type, comptime Target: type, comptime Payloa
                     return false;
                 },
                 .wheel => return false,
-                .click => {
+                .click, .cancel => {
                     const was_active = self.active;
                     self.cancel(host);
                     return was_active;

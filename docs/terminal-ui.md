@@ -35,6 +35,15 @@ including captures in settings and diff controls. This replaces the browser
 pointer cancellation and lost capture sequence when the terminal can no
 longer report a release. Escape asks the current drag source to cancel.
 Ordinary capture leaves Escape available to the focused input.
+
+For DOM capture, `Window.cancelPointer` follows
+[WebKit’s cancellation order](https://github.com/WebKit/WebKit/blob/main/Source/WebCore/page/PointerCaptureController.cpp).
+The non-cancelable `pointercancel` goes to the capture owner before
+out and leave events. The terminal represents one pointer and uses the
+last hover cell when a focus or size report has no coordinates. Canceling
+a press suppresses activation, independent of the ordinary mouseup and
+click sequence in [TermDOM](https://github.com/bikeshaving/termdom/blob/main/src/internal/input.ts).
+The adapter has no touch IDs, pressure or separate capture-change events.
 Dialog listeners consume modal events during window capture. Unhandled
 DOM keydowns reach the keybinding service after document bubbling. Some
 native controls still use explicit dispatch.

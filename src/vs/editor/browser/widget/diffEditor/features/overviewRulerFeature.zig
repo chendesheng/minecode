@@ -249,7 +249,7 @@ pub const OverviewRulerFeature = struct {
                 self.hovered = editor_scrollbar.thumbHalfGeometry(state, editor.textHeight()).partAt(event.y) != null;
                 return true;
             },
-            .up, .click, .dblclick => {
+            .up, .click, .dblclick, .cancel => {
                 if (self.drag != null) {
                     self.cancelDrag();
                     return true;

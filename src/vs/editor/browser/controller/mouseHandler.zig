@@ -187,6 +187,11 @@ pub const TerminalMouseHandler = struct {
                 }
                 return false;
             },
+            .cancel => {
+                host.end_scrollbar_drag(host.context);
+                self.reset();
+                return false;
+            },
             .wheel, .click, .dblclick => return false,
         }
     }

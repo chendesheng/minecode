@@ -82,7 +82,7 @@ pub fn handleMouseEvent(
     };
     if (glyph_hover) |controller| switch (event.kind) {
         .down => controller.onMouseDown(hover_event),
-        .up => controller.onMouseUp(),
+        .up, .cancel => controller.onMouseUp(),
         .move => switch (target.type) {
             .status, .unknown, .textarea, .outside_editor => controller.onEditorMouseLeave(hover_event),
             else => controller.onMouseMove(hover_event),
@@ -91,7 +91,7 @@ pub fn handleMouseEvent(
     };
     if (hover) |controller| switch (event.kind) {
         .down => controller.onMouseDown(hover_event),
-        .up => controller.onMouseUp(),
+        .up, .cancel => controller.onMouseUp(),
         .move => switch (target.type) {
             // The gutter and overlay widgets are inside the editor area in
             // VS Code, so they produce a mouse move (with no anchor) and the

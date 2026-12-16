@@ -455,7 +455,7 @@ pub const UiEvent = struct {
 pub const MouseButton = enum { none, left, middle, right };
 
 pub const MouseBoundary = enum { out, leave, over, enter };
-pub const MouseKind = enum { down, move, up, click, dblclick, wheel };
+pub const MouseKind = enum { down, move, up, click, dblclick, wheel, cancel };
 
 /// A mouse event in terminal-cell coordinates, both zero-based.
 pub const MouseEvent = struct {
@@ -492,7 +492,7 @@ pub const MouseEvent = struct {
     immediate_stopped: bool = false,
 
     pub fn preventDefault(self: *MouseEvent) void {
-        self.default_prevented = true;
+        if (self.kind != .cancel) self.default_prevented = true;
     }
 
     pub fn stopPropagation(self: *MouseEvent) void {
@@ -552,7 +552,7 @@ pub const ClickTracker = struct {
         switch (event.kind) {
             .down => event.detail = self.press(now_ms, event.x, event.y, event.button),
             .up => event.detail = self.count,
-            .move, .wheel => event.detail = 0,
+            .move, .wheel, .cancel => event.detail = 0,
             .click, .dblclick => {},
         }
     }
@@ -580,6 +580,7 @@ pub const Listener = struct {
     mouse_over: ?*const fn (context: ?*anyopaque, event: *MouseEvent) void = null,
     mouse_enter: ?*const fn (context: ?*anyopaque, event: *MouseEvent) void = null,
     mouse_up: ?*const fn (context: ?*anyopaque, event: *MouseEvent) void = null,
+    pointer_cancel: ?*const fn (context: ?*anyopaque, event: *MouseEvent) void = null,
     click: ?*const fn (context: ?*anyopaque, event: *MouseEvent) void = null,
     dblclick: ?*const fn (context: ?*anyopaque, event: *MouseEvent) void = null,
     wheel: ?*const fn (context: ?*anyopaque, event: *MouseEvent) void = null,
@@ -603,6 +604,7 @@ pub const Listener = struct {
             a.mouse_over == b.mouse_over and
             a.mouse_enter == b.mouse_enter and
             a.mouse_up == b.mouse_up and
+            a.pointer_cancel == b.pointer_cancel and
             a.click == b.click and
             a.dblclick == b.dblclick and
             a.wheel == b.wheel and
@@ -1383,6 +1385,7 @@ fn invokeMouseListener(listener: Listener, event: *MouseEvent) void {
         .down => listener.mouse_down,
         .move => listener.mouse_move,
         .up => listener.mouse_up,
+        .cancel => listener.pointer_cancel,
         .click => listener.click,
         .dblclick => listener.dblclick,
         .wheel => listener.wheel,
