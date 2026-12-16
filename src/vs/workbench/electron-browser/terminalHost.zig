@@ -301,13 +301,7 @@ pub fn dispatchPriorityKeybinding(self: *Workbench, event: *const ui.KeyEvent) !
     if (self.quick_access.isOpen()) return false;
     if (!std.mem.eql(u8, command, "workbench.action.quickOpen") and
         !std.mem.eql(u8, command, "workbench.action.showCommands")) return false;
-    self.statusbar.main_part.clearHover();
-    const handled = service.dispatch(event.*);
-    if (handled and self.quick_access.isOpen()) {
-        beginMousePointer(self);
-        _ = self.ui_window.clearHover();
-    }
-    return handled;
+    return service.dispatch(event.*);
 }
 
 /// Workbench-global shortcuts through the abstract keybinding service.

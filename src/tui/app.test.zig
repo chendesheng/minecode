@@ -137,8 +137,13 @@ test "app: quick input owns keyboard focus with an empty editor and extension ho
     // A file picker is opened from the watermark/empty editor group. Merely
     // having a live extension host must not swallow typed characters.
     var open = ui.KeyEvent{ .key = .{ .char = 'p' }, .mods = .{ .ctrl = true } };
+    workbench.ui_window.pointer = .text;
+    _ = doc.setHoverTarget(doc.activeElement());
+    try std.testing.expect(doc.hoverTarget() != null);
     doc.dispatchEvent(&open);
     try std.testing.expect(open.default_prevented);
+    try std.testing.expect(doc.hoverTarget() == null);
+    try std.testing.expectEqual(ui.Pointer.default, workbench.ui_window.pointer);
     try std.testing.expect(workbench.isQuickAccessOpen());
     try std.testing.expectEqual(listeners, doc.document_listeners.items.len);
     for ("tests") |ch| {

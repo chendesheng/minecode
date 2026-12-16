@@ -633,6 +633,12 @@ pub const QuickAccessService = struct {
                 _ = try self.widget.render(parent, picker, time_compat.milliTimestamp(self.io));
             }
         }
+        // A terminal has no browser cursor update when the overlay appears.
+        // A stationary pointer must not keep highlighting the covered view.
+        if (self.ui_window) |window| {
+            window.pointer = .default;
+            _ = window.clearHover();
+        }
         try self.on_show.fire({});
     }
 
