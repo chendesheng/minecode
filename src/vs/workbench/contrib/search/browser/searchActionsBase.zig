@@ -248,6 +248,20 @@ pub fn viewAction(
     };
 }
 
+const keybindings = @import("../../../../platform/keybinding/common/keybindingsRegistry.zig");
+const search_focus = @import("../../../../platform/contextkey/common/contextkey.zig").Expr{ .Defined = @import("../common/constants.zig").SearchContext.search_view_focused };
+
+pub fn withSearchKeybinding(comptime action: actions.Action2, comptime bindings: keybindings.IKeybindings) actions.Action2 {
+    var result = action;
+    result.keybindings = &.{.{
+        .id = action.command.id,
+        .weight = @backingInt(keybindings.KeybindingWeight.WorkbenchContrib),
+        .when = &search_focus,
+        .bindings = bindings,
+    }};
+    return result;
+}
+
 pub fn findInFiles(view: *SearchView) !void {
     try view.seedFromSelection();
     view.focus();

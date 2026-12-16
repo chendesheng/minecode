@@ -205,6 +205,7 @@ pub const SearchView = struct {
     list_focus: list_service.ListFocus,
     on_did_change_focus: @import("../../../../base/common/event.zig").Emitter(void),
     panel_focused: bool = false,
+    scope: ?*@import("../../../../platform/contextkey/common/contextkey.zig").ScopedContextKeyService = null,
     started_once: bool = false,
     replace_confirmation: ?controller_mod.ReplaceAllRequest = null,
     keybindings: ?*keybinding_service.KeybindingService = null,
@@ -320,6 +321,7 @@ pub const SearchView = struct {
     }
 
     pub fn deinit(self: *SearchView) void {
+        if (self.scope) |scope| scope.deinit();
         if (self.title_listener) |listener| listener.dispose();
         self.list_focus.deinit();
         self.detachConfiguration();
@@ -734,10 +736,6 @@ pub const SearchView = struct {
         }
         if (std.mem.eql(u8, command, "search.action.togglePreserveCase")) {
             self.toggleOption(.preserve_case);
-            return .handled;
-        }
-        if (std.mem.eql(u8, command, "workbench.action.search.toggleQueryDetails")) {
-            self.commandToggleDetails();
             return .handled;
         }
         if (std.mem.eql(u8, command, "search.action.replace")) {
@@ -1215,10 +1213,6 @@ pub const SearchView = struct {
                     self.toggleOption(.preserve_case);
                     return .handled;
                 },
-                'd', 'D' => {
-                    self.commandToggleDetails();
-                    return .handled;
-                },
                 else => {},
             }
         }
@@ -1499,6 +1493,13 @@ pub const SearchView = struct {
             event.preventDefault();
             event.stopPropagation();
         }
+    }
+
+    fn bindContext(self: *SearchView, service: @import("../../../../platform/contextkey/common/contextkey.zig").IContextKeyService, container: *ui.Node) !void {
+        if (self.scope) |scope| return scope.attachTarget(container);
+        const scope = try service.createScoped(container);
+        scope.setValue(@import("../common/constants.zig").SearchContext.search_view_focused, .{ .boolean = true });
+        self.scope = scope;
     }
 
     pub fn mount(self: *SearchView, parent: *ui.Node, rect: ui.Rect, show_header: bool) !void {
@@ -2681,14 +2682,6 @@ const search_keybinding_rules = [_]keybinding_registry.IKeybindingRule{
             .secondary = &.{key_codes.KeyMod.Alt | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.KeyP)},
         },
     },
-    .{
-        .id = "workbench.action.search.toggleQueryDetails",
-        .weight = 200,
-        .bindings = .{
-            .primary = key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.KeyD),
-            .secondary = &.{key_codes.KeyMod.Alt | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.KeyD)},
-        },
-    },
     .{ .id = "search.action.replace", .weight = 200, .bindings = .{ .primary = key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.Enter) } },
     .{
         .id = "search.action.replaceAll",
@@ -2712,6 +2705,7 @@ const NativeEditorBrowser = @import("../../../../editor/browser/editorBrowser.zi
 /// focus/layout/configuration dependencies; the Search view owns its service,
 /// editor factory, activity registration and editor/file query adapters.
 pub const SearchWindow = struct {
+    context_keys: *const @import("../../../../platform/contextkey/common/contextkey.zig").IContextKeyService,
     bulk_edit: BulkEditService,
     working_copies: *WorkingCopyService,
     lists: *list_service.ListService,
@@ -2754,6 +2748,7 @@ pub const SearchWindow = struct {
     fn layoutBody(context: *anyopaque, parent: *ui.Node, options: composite.CompositeLayout) !bool {
         const self: *SearchWindow = @ptrCast(@alignCast(context));
         const view = self.view orelse return false;
+        try view.bindContext(self.context_keys.*, parent);
         try view.render(parent, options.content, .{
             .show_header = false,
             .cell_borders = options.cell_borders,

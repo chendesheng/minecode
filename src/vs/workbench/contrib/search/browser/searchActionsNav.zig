@@ -76,4 +76,11 @@ pub const toggle_regex = base.viewAction(SearchCommandIds.toggle_regex, "Toggle 
 pub const toggle_preserve_case = base.viewAction(SearchCommandIds.toggle_preserve_case, "Toggle Preserve Case", .active, TerminalSearchView.commandToggle, .{.preserve_case});
 pub const focus_next_search_result = base.viewAction(SearchCommandIds.focus_next_search_result, "Focus Next Search Result", .open, TerminalSearchView.commandFocusNext, .{});
 pub const focus_previous_search_result = base.viewAction(SearchCommandIds.focus_previous_search_result, "Focus Previous Search Result", .open, TerminalSearchView.commandFocusPrevious, .{});
-pub const toggle_query_details = base.viewAction(SearchCommandIds.toggle_query_details, "Toggle Search Details", .active, TerminalSearchView.commandToggleDetails, .{});
+const keys = @import("../../../../base/common/keyCodes.zig");
+const mod = keys.KeyMod;
+
+// Retain the terminal Alt+D bindings alongside the upstream shortcut.
+pub const toggle_query_details = base.withSearchKeybinding(
+    base.viewAction(SearchCommandIds.toggle_query_details, "Toggle Search Details", .active, TerminalSearchView.commandToggleDetails, .{}),
+    .{ .primary = mod.CtrlCmd | mod.Shift | @backingInt(keys.KeyCode.KeyJ), .secondary = &.{ mod.Alt | @backingInt(keys.KeyCode.KeyD), mod.Alt | mod.Shift | @backingInt(keys.KeyCode.KeyD) } },
+);

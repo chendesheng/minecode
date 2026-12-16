@@ -2421,6 +2421,36 @@ test "Workbench: sidebar renders and opens a file" {
     try std.testing.expect(workbench.layout.isVisible(.sidebar));
 }
 
+test "Workbench: Search respects shortcut removals before mount and on reload" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, io, &tmp, "search-keybindings.json",
+        \\[{"key":"alt+d","command":"-workbench.action.search.toggleQueryDetails"}]
+    );
+    defer allocator.free(path);
+
+    const window = try TestWindow.init(allocator, io, &.{}, 80, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.setKeybindingsPaths(&.{path});
+    try wb.initSidebarFromWorkspace();
+    try std.testing.expect(try wb.showActivityById("search"));
+    const view = wb.search_window.view.?;
+    const toggle = ui.KeyEvent{ .key = .{ .char = 'd' }, .mods = .{ .alt = true } };
+    try std.testing.expect(!view.widget.details_visible);
+    _ = dispatchWindowKey(wb, &toggle);
+    try std.testing.expect(!view.widget.details_visible);
+
+    try wb.setKeybindingsPaths(&.{});
+    try std.testing.expect(dispatchWindowKey(wb, &toggle));
+    try std.testing.expect(view.widget.details_visible);
+    try wb.setKeybindingsPaths(&.{path});
+    _ = dispatchWindowKey(wb, &toggle);
+    try std.testing.expect(view.widget.details_visible);
+}
+
 test "Workbench: switching sidebar composites retains the Search form and results" {
     const window = try TestWindow.init(std.testing.allocator, std.testing.io, &.{}, 80, 20);
     defer window.deinit();
