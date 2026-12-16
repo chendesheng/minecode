@@ -64,7 +64,7 @@ pub const Entry = struct {
 pub const Store = struct {
     allocator: Allocator,
     base_path: []u8 = &.{},
-    runtime: ?*kitty.Runtime = null,
+    runtime_listener: kitty.RuntimeListener = .{ .changed = runtimeChanged },
     remote_fetch: ?Fetch = null,
     entries: std.StringHashMapUnmanaged(*Entry) = .empty,
     /// Raw `src` (trimmed) to normalized key, so repeated `src` lookups do not
@@ -81,8 +81,9 @@ pub const Store = struct {
     pub fn init(allocator: Allocator, runtime: ?*kitty.Runtime, base_path: []const u8) !*Store {
         const self = try allocator.create(Store);
         errdefer allocator.destroy(self);
-        self.* = .{ .allocator = allocator, .runtime = runtime };
+        self.* = .{ .allocator = allocator };
         if (base_path.len > 0) self.base_path = try allocator.dupe(u8, base_path);
+        self.runtime_listener.attach(runtime);
         return self;
     }
 
@@ -93,6 +94,7 @@ pub const Store = struct {
         self.layout_invalidated = null;
         if (self.group_io) |io| self.group.cancel(io);
         self.clearEntries();
+        self.runtime_listener.attach(null);
         self.entries.deinit(self.allocator);
         var key_it = self.keys.iterator();
         while (key_it.next()) |entry| {
@@ -109,12 +111,21 @@ pub const Store = struct {
         self.allocator.destroy(self);
     }
 
+    fn runtimeChanged(listener: *kitty.RuntimeListener) void {
+        const self: *Store = @fieldParentPtr("runtime_listener", listener);
+        self.invalidateTerminal();
+    }
+
+    pub fn imageRuntime(self: *const Store) ?*kitty.Runtime {
+        return self.runtime_listener.runtime;
+    }
+
     pub fn setRuntime(self: *Store, runtime: ?*kitty.Runtime) void {
-        if (self.runtime == runtime) return;
+        if (self.imageRuntime() == runtime) return;
         // A different terminal runtime owns a different id space; drop the old
         // uploads on the old runtime before adopting the new one.
         self.clearEntries();
-        self.runtime = runtime;
+        self.runtime_listener.attach(runtime);
         self.invalidateLayout();
     }
 
@@ -234,7 +245,7 @@ pub const Store = struct {
     /// Uploads the entry on the terminal runtime when needed and returns the
     /// kitty image id, or 0 when the terminal cannot render images.
     pub fn ensureUploaded(self: *Store, entry: *Entry) !u32 {
-        const runtime = self.runtime orelse return 0;
+        const runtime = self.imageRuntime() orelse return 0;
         if (!runtime.enabled()) return 0;
         if (entry.uploaded and entry.image_id != 0) return entry.image_id;
         if (entry.image_id == 0) entry.image_id = runtime.allocId();
@@ -251,7 +262,7 @@ pub const Store = struct {
     /// painter calls this before writing placeholder cells; a grid change
     /// replaces the previous placement.
     pub fn ensurePlaced(self: *Store, entry: *Entry, cols: usize, rows: usize) !void {
-        const runtime = self.runtime orelse return;
+        const runtime = self.imageRuntime() orelse return;
         if (!runtime.enabled() or entry.image_id == 0) return;
         const max_cells = kitty.max_grid_index + 1;
         const wanted_cols = std.math.clamp(cols, 1, max_cells);
@@ -267,7 +278,7 @@ pub const Store = struct {
     /// Intrinsic content size in terminal cells, or null when no runtime can
     /// render the image (the element then paints its `alt` text).
     pub fn intrinsicCells(self: *const Store, entry: *const Entry) ?ImageCells {
-        const runtime = self.runtime orelse return null;
+        const runtime = self.imageRuntime() orelse return null;
         if (!runtime.enabled()) return null;
         return kitty.fitCells(entry.width_px, entry.height_px, runtime.cell_width_px, runtime.cell_height_px, kitty.max_grid_index + 1);
     }
@@ -279,7 +290,7 @@ pub const Store = struct {
         var iterator = self.entries.valueIterator();
         while (iterator.next()) |entry_ptr| {
             const entry = entry_ptr.*;
-            if (self.runtime) |runtime| {
+            if (self.imageRuntime()) |runtime| {
                 if (runtime.enabled() and entry.has_placement) {
                     runtime.removePlacement(entry.image_id, entry.placement_id) catch {};
                 }
@@ -313,7 +324,7 @@ pub const Store = struct {
     }
 
     fn destroyEntry(self: *Store, entry: *Entry) void {
-        if (self.runtime) |runtime| {
+        if (self.imageRuntime()) |runtime| {
             if (runtime.enabled()) {
                 if (entry.has_placement) runtime.removePlacement(entry.image_id, entry.placement_id) catch {};
                 if (entry.uploaded) runtime.deleteImage(entry.image_id) catch {};
@@ -378,7 +389,7 @@ pub const Store = struct {
             return;
         };
         self.allocator.free(owned_key);
-        if (self.runtime) |runtime| {
+        if (self.imageRuntime()) |runtime| {
             if (runtime.enabled()) {
                 _ = self.ensureUploaded(entry) catch {};
             }
@@ -453,7 +464,7 @@ pub const Store = struct {
     /// The HTTP cache is owned by the runtime so every store on that runtime
     /// shares responses (all Markdown previews in a window, for example).
     fn httpCache(self: *Store, io: Io) ?*http_cache.Cache {
-        const runtime = self.runtime orelse return null;
+        const runtime = self.imageRuntime() orelse return null;
         // Remote image loads run concurrently on the worker group. Creating the
         // shared cache with a plain null check lets two loads allocate a cache
         // each; the last write wins and the other cache (and its stored

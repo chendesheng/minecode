@@ -258,7 +258,7 @@ pub const Window = struct {
     /// Attaches or replaces the kitty runtime used by `Node.setSrc` images.
     /// Previously loaded sources are re-uploaded on their next paint.
     pub fn setImageRuntime(self: *Window, runtime: ?*image_mod.Runtime) void {
-        if (self.doc.images.runtime == runtime) return;
+        if (self.doc.images.imageRuntime() == runtime) return;
         self.doc.setImageRuntime(runtime);
         self.box_tree.markFullRebuild();
     }
@@ -627,7 +627,7 @@ pub const Window = struct {
 
         // Painting a loaded img can queue a placement for its new geometry.
         // Send it before this frame's placeholder cells, even on a resize.
-        const images = self.doc.images.runtime;
+        const images = self.doc.images.imageRuntime();
         const pending = if (images) |runtime| runtime.hasPending() and options.synchronized else false;
         if (pending) try writer.writeAll("\x1b[?2026h");
         if (images) |runtime| try runtime.flush(writer);

@@ -378,6 +378,29 @@ fn controlHasId(control: []const u8, id: u32) bool {
     return false;
 }
 
+/// Like a device-scale change in WebKit, changing physical cell metrics
+/// affects intrinsic image layout even when the viewport stays the same size.
+/// The terminal can also gain or lose graphics support at probe completion.
+/// Listeners are embedded in their owners and run on the document thread.
+pub const RuntimeListener = struct {
+    runtime: ?*Runtime = null,
+    node: std.DoublyLinkedList.Node = .{},
+    changed: *const fn (*RuntimeListener) void,
+
+    pub fn attach(self: *RuntimeListener, runtime: ?*Runtime) void {
+        if (self.runtime == runtime) return;
+        if (self.runtime) |old| {
+            var cursor = old.delivery;
+            while (cursor) |current| : (cursor = current.previous) {
+                if (current.next == &self.node) current.next = self.node.next;
+            }
+            old.listeners.remove(&self.node);
+        }
+        self.runtime = runtime;
+        if (runtime) |target| target.listeners.prepend(&self.node);
+    }
+};
+
 /// Terminal image output state. A host owns one runtime and flushes it into the
 /// output stream before painting the frame body, so pending transmissions and
 /// virtual placements are known to the terminal before placeholder cells arrive.
@@ -391,12 +414,36 @@ pub const Runtime = struct {
     /// HTTP responses for remote image sources, shared by every image store
     /// using this runtime and created lazily when the first remote source loads.
     http_cache: ?*http_cache.Cache = null,
+    listeners: std.DoublyLinkedList = .{},
+    delivery: ?*Delivery = null,
+
+    const Delivery = struct {
+        next: ?*std.DoublyLinkedList.Node,
+        previous: ?*Delivery,
+    };
+
+    // Prepending excludes new listeners from the current notification.
+    // Detaching advances any live cursor pointing at the removed node.
+    fn notifyChanged(self: *Runtime) void {
+        var delivery = Delivery{ .next = self.listeners.first, .previous = self.delivery };
+        self.delivery = &delivery;
+        defer self.delivery = delivery.previous;
+        while (delivery.next) |node| {
+            delivery.next = node.next;
+            const listener: *RuntimeListener = @fieldParentPtr("node", node);
+            listener.changed(listener);
+        }
+    }
 
     pub fn init(allocator: std.mem.Allocator) Runtime {
         return .{ .allocator = allocator };
     }
 
     pub fn deinit(self: *Runtime) void {
+        while (self.listeners.first) |node| {
+            const listener: *RuntimeListener = @fieldParentPtr("node", node);
+            listener.attach(null);
+        }
         if (self.http_cache) |cache| cache.deinit();
         self.pending.deinit(self.allocator);
         self.* = undefined;
@@ -434,6 +481,7 @@ pub const Runtime = struct {
         self.protocol = protocol;
         // Pending image commands belong to the old capability; drop them.
         self.pending.clearRetainingCapacity();
+        self.notifyChanged();
     }
 
     pub fn cellSize(self: *const Runtime) CellSize {
@@ -441,8 +489,12 @@ pub const Runtime = struct {
     }
 
     pub fn setCellSize(self: *Runtime, width_px: usize, height_px: usize) void {
-        if (width_px > 0) self.cell_width_px = width_px;
-        if (height_px > 0) self.cell_height_px = height_px;
+        const width = if (width_px > 0) width_px else self.cell_width_px;
+        const height = if (height_px > 0) height_px else self.cell_height_px;
+        if (self.cell_width_px == width and self.cell_height_px == height) return;
+        self.cell_width_px = width;
+        self.cell_height_px = height;
+        self.notifyChanged();
     }
 
     pub fn allocId(self: *Runtime) u32 {

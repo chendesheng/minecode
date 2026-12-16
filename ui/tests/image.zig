@@ -134,3 +134,43 @@ test "image: no graphics reply disables images even with the hint" {
     try std.testing.expect(!result.graphics_ok);
     try std.testing.expectEqual(Capability.none, result.capability);
 }
+
+test "image: runtime delivery tolerates listener removal and rebinding" {
+    const Owner = struct {
+        listener: ui.image.RuntimeListener = .{ .changed = changed },
+        remove: ?*ui.image.RuntimeListener = null,
+        calls: usize = 0,
+
+        fn changed(listener: *ui.image.RuntimeListener) void {
+            const self: *@This() = @fieldParentPtr("listener", listener);
+            self.calls += 1;
+            if (self.remove) |other| {
+                other.attach(null);
+                listener.attach(null);
+            }
+        }
+    };
+    var a = Runtime.init(std.testing.allocator);
+    defer a.deinit();
+    var b = Runtime.init(std.testing.allocator);
+    defer b.deinit();
+    var last = Owner{};
+    var skipped = Owner{};
+    var first = Owner{ .remove = &skipped.listener };
+    last.listener.attach(&a);
+    skipped.listener.attach(&a);
+    first.listener.attach(&a);
+    a.setCellSize(0, 0);
+    a.setProtocol(.none);
+    try std.testing.expectEqual(0, first.calls);
+    a.setCellSize(0, 24);
+    try std.testing.expectEqual(1, first.calls);
+    try std.testing.expectEqual(0, skipped.calls);
+    try std.testing.expectEqual(1, last.calls);
+    last.listener.attach(&b);
+    a.setProtocol(.unicode_placeholders);
+    try std.testing.expectEqual(1, last.calls);
+    b.setProtocol(.unicode_placeholders);
+    try std.testing.expectEqual(2, last.calls);
+    last.listener.attach(null);
+}

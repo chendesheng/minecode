@@ -135,6 +135,25 @@ test "image loader: reads a file, uploads it and paints placeholders" {
     try runtime.flush(&out.writer);
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "a=p,U=1") != null);
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "c=2,r=2") != null);
+
+    // A pixel-metric change can occur without a viewport resize. The same
+    // element must reflow and use a fresh placement for its retained source.
+    const first_id = entry.image_id;
+    runtime.setCellSize(8, 16);
+    try std.testing.expectEqual(first_id, entry.image_id);
+    runtime.setCellSize(16, 32);
+    try std.testing.expect(!entry.uploaded);
+    try surface.paintFrame();
+    try std.testing.expectEqual(@as(f64, 1), img.boundingRect().floatW());
+    try std.testing.expectEqual(@as(f64, 1), img.boundingRect().floatH());
+    try std.testing.expect(entry.uploaded and entry.image_id != first_id);
+    runtime.setProtocol(.none);
+    try std.testing.expect(!entry.has_placement);
+    try surface.paintFrame();
+    try std.testing.expect(surface.grid().cluster[0] != placeholder_codepoint);
+    runtime.setProtocol(.unicode_placeholders);
+    try surface.paintFrame();
+    try std.testing.expectEqual(@as(u32, placeholder_codepoint), surface.grid().cluster[0]);
 }
 
 test "image loader: data URLs decode without a base path" {

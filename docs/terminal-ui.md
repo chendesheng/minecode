@@ -1256,12 +1256,22 @@ viewport is simply not painted, and a partially visible image uses the full
 grid's row/column indices for the cells that remain.
 
 `ui.image.Runtime` owns the id allocator, the pending escape-code buffer and
-the cell pixel size. `Window.renderWithOverlay` flushes image commands after
-painting has determined each placement and before sending placeholder cells.
-For a composite frame, `Workbench.render` opens `CSI ? 2026 h`, flushes the
-runtime, writes the frame diff and closes the synchronized update. A view keeps a
-`vs/workbench/contrib/mediaPreview/browser/terminalImage.zig` handle: the encoded payload stays in memory so a resize
-or `CSI 2J` can invalidate and re-upload the image; zooming only changes the
+the cell pixel size. Protocol and cell size changes notify attached image
+stores on the document thread. The stores discard placements, keep decoded
+data and invalidate intrinsic layout even when the viewport has the same
+number of rows and columns. This follows the change-only resize dispatch in
+[TermDOM](https://github.com/bikeshaving/termdom/blob/main/src/internal/frames.ts)
+and the layout invalidation in
+[WebKit's Page::setDeviceScaleFactor](https://github.com/WebKit/WebKit/blob/main/Source/WebCore/page/Page.cpp).
+Graphics capability and physical cell measurements are terminal inputs.
+A store detaches when released or assigned to another runtime.
+
+`Window.renderWithOverlay` flushes image commands after painting has
+determined each placement and before sending placeholder cells. The window
+also owns synchronized output. The image preview keeps a
+`vs/workbench/contrib/mediaPreview/browser/terminalImage.zig` handle.
+It retains the encoded payload for re-upload after a resize or `CSI 2J`.
+Zooming only changes the
 virtual placement. Image ids are 24-bit because the foreground color carries
 them, and placements are capped to the diacritic table's 297 rows/columns.
 
