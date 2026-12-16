@@ -670,12 +670,18 @@ MainThreadTerminalService owns extension terminal API subscriptions to shared
 TerminalService and TerminalInstance events. Extension-owned pseudoterminals
 use TerminalProcessExtHostProxy rather than a native process; contributed
 panel profiles activate their provider and launch through TerminalService.
-The task service is workbench-owned and starts without a Node host, so
-configured `.minecode/tasks.json` tasks are selectable and executable in the
-normal workbench. It owns provider fetching and resolution, task identity,
-selection, lifecycle subscriptions, process-ready/exit events for
-CustomExecution, terminate/restart/rerun commands, running-task context and the
-status-bar item. Version 2.0 process/shell tasks load with OS overrides,
+The workbench registers task commands at startup. The first command,
+extension-host attachment or task status listener creates the window's
+`ITaskService` and binds its context keys. Configured `.minecode/tasks.json`
+tasks also work without a Node host. The service owns provider fetching and
+resolution, task identity, selection, lifecycle subscriptions,
+process-ready/exit events for
+CustomExecution, terminate/restart/rerun commands and running-task context.
+The Restored status contribution owns the status item and build progress.
+At Eventually, automatic tasks consult the workspace trust and configuration
+services and listen for task configuration changes during discovery. The
+terminal uses a dialog for permission and a command to open the task file.
+Version 2.0 process/shell tasks load with OS overrides,
 workspace/user variables, dependsOn sequence/parallel graphs and build/test
 groups; the profile's `User/tasks.json` and the tasks section of a
 `.code-workspace` are also read. Commands include Run Task, Build/Test Task,

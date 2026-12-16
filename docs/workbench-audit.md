@@ -14,7 +14,7 @@ desktop adapters, importers, tests and ownership gaps.
 Following `desktop.main.ts` and `workbench.ts`, user settings and native
 listeners are available before Ready. Workbench instantiates the context
 handler after the contribution and editor factory registries start.
-The factory still binds history and tasks. PanelPart follows
+The context factory still binds history and menus. PanelPart follows
 `AbstractPaneCompositePart.createTitleArea` for the global toolbar and
 attaches a view menu on first open. `EditorGroupView.createEditorActions`
 requires an active pane. The Zig group keeps its menu while switching
@@ -226,6 +226,20 @@ records early event subscriptions in order. The returned subscription
 can detach before or after construction. A concrete lookup cancels
 pending work and constructs immediately. Disposal cancels idle tasks
 and disconnects listeners before owned services are destroyed.
+
+The desktop task service also has a delayed descriptor. The terminal
+controller keeps its palette entries available before first use. Each
+handler resolves the window instance. The extension adapter resolves it
+when attaching task hooks. `TaskStatusBar` asks `ITaskService.getActiveTasks`
+for the launch-ordered list on Changed and catches up with tasks already
+running at Restored. A task enters the active map only after terminal
+creation, equivalent to the terminal check in `terminalTaskSystem.ts`.
+Selected workspace roots remain trusted. A mutable trust implementation
+can notify `RunAutomaticTasks` when the workspace becomes trusted.
+
+Owned descriptors and their clones copy the dependency array. The service
+names and type names are static. A registration stack frame may disappear
+before a deferred service is constructed.
 
 The Zig reference replaces JavaScript property interception. A factory
 that uses `accessor.get` still requests a concrete value. CodeLens injects

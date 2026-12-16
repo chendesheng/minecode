@@ -281,8 +281,9 @@ creates `NativeWindow`. The portable Workbench no longer takes a host.
 DesktopMain applies configuration and editor options before Ready and
 attaches native listeners before the registries start. Workbench owns
 WorkbenchContextKeysHandler through a typed descriptor. Panel and editor title
-menus follow title mounting and pane activation. Task bindings and
-history still depend on the delayed context factory.
+menus follow title mounting and pane activation. The task service resolves
+context keys on construction. History and the menu service still depend on
+the context factory.
 The concrete window still constructs many services before startup.
 
 **Exit check** — Tests verify startup order, contribution phases, restore
@@ -341,7 +342,14 @@ Definitions/References peek tab/listener lifecycle moved into a
 local task service's terminal host moved out of TerminalWorkbench into
 `src/vs/workbench/contrib/tasks/browser/taskTerminalHost.zig`; its controller
 owns the task service, recent-task storage, task-to-terminal reuse map and
-terminal callbacks through a narrow Host surface. The inlay-hint label
+terminal callbacks through a narrow Host surface. Like the pinned desktop
+`taskService.ts`, the window registers `ITaskService` as delayed. A command,
+`MainThreadTask`, or the Restored task status listener can request the
+first instance. Command metadata is registered earlier to preserve the
+startup palette. `RunAutomaticTasks` resolves the same service at Eventually,
+alongside configuration, workspace trust, storage and dialog services.
+The terminal still supplies the deadline queue, task file command and
+output channel. The inlay-hint label
 context menu moved into `src/vs/editor/contrib/inlayHints/browser/inlayHintsMenu.zig`;
 the window now only supplies its narrow navigation/context-menu host. The
 Minecode focus-hints overlay lifecycle moved into
