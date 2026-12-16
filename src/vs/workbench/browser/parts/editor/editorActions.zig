@@ -124,7 +124,7 @@ const GroupView = @import("editorGroupView.zig").EditorGroupView(*Tab);
 const EditorPart = @import("editorPart.zig").EditorPart(GroupView);
 
 const HistoryService = @import("../../../services/history/browser/historyService.zig").HistoryService;
-const history_service_id = @import("../../../services/history/browser/historyService.zig").history_service_id;
+const history_service_id = @import("../../../services/history/common/history.zig").history_service_id;
 const Capabilities = @import("../../../common/editor.zig").EditorInputCapabilities;
 
 /// Port of AbstractCloseAllAction's default file-confirmation bucket,
@@ -677,7 +677,12 @@ pub const GroupActions = struct {
             .run_fn = struct {
                 fn run(_: *anyopaque, accessor: ServicesAccessor) !void {
                     const history_service = try accessor.get(history_service_id);
-                    _ = history_service.navigate(direction, filter);
+                    _ = switch (direction) {
+                        .back => history_service.goBack(filter),
+                        .forward => history_service.goForward(filter),
+                        .previous => history_service.goPrevious(filter),
+                        .last => history_service.goLast(filter),
+                    };
                 }
             }.run,
         };
@@ -917,19 +922,43 @@ fn maximizeEditorGroup(_: *anyopaque, accessor: ServicesAccessor) !void {
     service.arrangeGroups(.MAXIMIZE);
 }
 
-pub const clear_recent_files = @import("../../../../platform/actions/common/actions.zig").paletteAction("File", "workbench.action.clearRecentFiles", "Clear Recently Opened...", clearRecentFiles, null, null);
+pub fn clearRecentFilesAction(allocator: *std.mem.Allocator) actions.Action2 {
+    var action = actions.paletteAction("File", "workbench.action.clearRecentFiles", "Clear Recently Opened...", clearRecentFiles, null, null);
+    action.context = allocator;
+    return action;
+}
 
-fn clearRecentFiles(_: *anyopaque, accessor: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor) !void {
-    const dialog = @import("../../../../platform/dialogs/common/dialogs.zig");
-    const history_mod = @import("../../../services/history/browser/historyService.zig");
-    const history = try accessor.get(history_mod.history_service_id);
-    const callback = struct {
-        fn complete(context: *anyopaque, result: dialog.IConfirmationResult) void {
+fn clearRecentFiles(context: *anyopaque, accessor: ServicesAccessor) !void {
+    const workspaces = @import("../../../../platform/workspaces/common/workspaces.zig");
+    const Callback = struct {
+        allocator: std.mem.Allocator,
+        global: workspaces.IWorkspacesService,
+        history: @import("../../../services/history/common/history.zig").IHistoryService,
+
+        fn complete(ctx: *anyopaque, result: dialogs.IConfirmationResult) void {
             if (!result.confirmed) return;
-            const target: *history_mod.HistoryService = @ptrCast(@alignCast(context));
-            if (target.storage) |store| @import("../../../../platform/workspaces/common/workspaces.zig").clear(store);
-            target.clearRecentlyOpened();
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.global.clearRecentlyOpened();
+            self.history.clearRecentlyOpened();
+        }
+
+        fn dispose(ctx: *anyopaque) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.allocator.destroy(self);
         }
     };
-    _ = try (try accessor.get(dialog.dialog_service_id)).confirm(.{ .message = "Do you want to clear all recently opened files and workspaces?", .detail = "This action is irreversible!", .primary_button = "Clear" }, .{ .context = history, .complete = callback.complete });
+    const dialog_service = try accessor.get(dialogs.dialog_service_id);
+    const allocator: *std.mem.Allocator = @ptrCast(@alignCast(context));
+    const state = try allocator.create(Callback);
+    errdefer allocator.destroy(state);
+    state.* = .{
+        .allocator = allocator.*,
+        .global = (try accessor.get(workspaces.workspaces_service_id)).*,
+        .history = (try accessor.get(history_service_id)).*,
+    };
+    _ = try dialog_service.confirm(.{
+        .message = "Do you want to clear all recently opened files and workspaces?",
+        .detail = "This action is irreversible!",
+        .primary_button = "Clear",
+    }, .{ .context = state, .complete = Callback.complete, .dispose = Callback.dispose });
 }

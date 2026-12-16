@@ -239,7 +239,7 @@ pub fn registerActions(commands: *CommandRegistry, instantiation: *Instantiation
     for (@import("browser/actions/workspaceActions.zig").descriptors) |action| try commands.registerAction(instantiation, action);
     try commands.registerAction(instantiation, @import("browser/actions/windowActions.zig").open_recent);
     try commands.registerAction(instantiation, @import("browser/actions/windowActions.zig").reload_window);
-    try commands.registerAction(instantiation, @import("browser/parts/editor/editorActions.zig").clear_recent_files);
+    try commands.registerAction(instantiation, @import("browser/parts/editor/editorActions.zig").clearRecentFilesAction(&commands.allocator));
     for (@import("browser/actions/listCommands.zig").list_actions) |action| try commands.registerAction(instantiation, action);
     try commands.registerAction(instantiation, contributions.github_publish);
     for (contributions.simple_browser) |action| try commands.registerAction(instantiation, action);

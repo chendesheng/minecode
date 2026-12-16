@@ -24647,11 +24647,26 @@ test "File palette commands: create, open, workspace history and clear confirmat
     } else return error.MissingRecentFolder;
     try std.testing.expect(wb.workspace.getWorkspace().configuration == null);
     try std.testing.expectEqualStrings(root, wb.workspace.getWorkspace().folders.items[0].resource);
+    const Clear = struct {
+        window: *Workbench,
+        changes: usize = 0,
+        workspace_history_at_clear: usize = 0,
+        fn changed(_: void, self: *@This()) !void {
+            self.changes += 1;
+            self.workspace_history_at_clear = self.window.history.getHistory().len;
+        }
+    };
+    var clear: Clear = .{ .window = wb };
+    const listener = try wb.workspaces_api.on_did_change_recently_opened.listenDisposable(&clear, Clear.changed);
+    defer listener.dispose();
     try wb.commands.execute("workbench.action.clearRecentFiles");
     wb.dialog_service.model.close(1);
+    try std.testing.expectEqual(0, clear.changes);
     try std.testing.expect(wb.history.getHistory().len > 0);
     try wb.commands.execute("workbench.action.clearRecentFiles");
     wb.dialog_service.model.close(0);
+    try std.testing.expectEqual(1, clear.changes);
+    try std.testing.expect(clear.workspace_history_at_clear > 0);
     try std.testing.expectEqual(@as(usize, 0), wb.history.getHistory().len);
     try wb.commands.execute("workbench.action.openRecent");
     for (picker.items.items) |item| if (item == .item) try std.testing.expect(item.item.description.len == 0);

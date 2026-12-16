@@ -161,7 +161,6 @@ const NavigationPane = navigation.NavigationPane;
 const EditorInput = @import("../../../common/editor/editorInput.zig").EditorInput;
 const text_files = @import("../../textfile/common/textFileService.zig");
 
-pub const history_service_id = @import("../../../../platform/instantiation/common/instantiation.zig").ServiceIdentifier(HistoryService, "historyService");
 const recent = @import("../../../../platform/workspaces/common/workspaces.zig");
 pub const HistoryService = struct {
     /// Upstream `HISTORY_STORAGE_KEY`: the recently opened editors, stored in
@@ -332,7 +331,7 @@ pub const HistoryService = struct {
     pub const NavigationDirection = @import("../common/history.zig").NavigationDirection;
 
     pub fn interface(self: *HistoryService) @import("../common/history.zig").IHistoryService {
-        return .{ .context = self, .add_fn = addResource, .navigate_fn = navigateHistory, .reopen_fn = reopen };
+        return .{ .context = self, .add_fn = addResource, .navigate_fn = navigateHistory, .reopen_fn = reopen, .clear_recently_opened = clearRecent };
     }
 
     fn addResource(context: *anyopaque, path: []const u8) !void {
@@ -343,6 +342,11 @@ pub const HistoryService = struct {
     fn navigateHistory(context: *anyopaque, direction: NavigationDirection, filter: GoFilter) bool {
         const self: *HistoryService = @ptrCast(@alignCast(context));
         return self.navigate(direction, filter);
+    }
+
+    fn clearRecent(context: *anyopaque) void {
+        const self: *HistoryService = @ptrCast(@alignCast(context));
+        self.clearRecentlyOpened();
     }
 
     fn reopen(context: *anyopaque) bool {

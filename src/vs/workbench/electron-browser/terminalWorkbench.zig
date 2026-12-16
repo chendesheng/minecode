@@ -385,6 +385,7 @@ pub const TerminalWorkbench = struct {
     lifecycle: @import("../services/lifecycle/common/lifecycleService.zig").LifecycleService,
     user_settings_paths: []const []const u8,
     history: HistoryService,
+    history_api: history_common.IHistoryService,
     files_configuration: @import("../services/filesConfiguration/common/filesConfigurationService.zig").FilesConfigurationService,
     sidebar_view_state: sidebar_view_state_mod.State,
     commands: CommandRegistry,
@@ -1734,7 +1735,8 @@ pub const TerminalWorkbench = struct {
         self.host_api.open_window_context = self;
         self.host_api.open_window_fn = openWindowTarget;
         _ = try self.services.set(@import("../services/filesConfiguration/common/filesConfigurationService.zig").service_id, &self.files_configuration);
-        _ = try self.services.set(@import("../services/history/browser/historyService.zig").history_service_id, &self.history);
+        self.history_api = self.history.interface();
+        _ = try self.services.set(history_common.history_service_id, &self.history_api);
         _ = try self.services.set(@import("../../platform/workspace/common/workspaceTrust.zig").workspace_trust_management_service_id, &self.trust_management_api);
         _ = try self.services.set(@import("../../platform/workspace/common/workspaceTrust.zig").workspace_trust_request_service_id, &self.trust_request_api);
         try self.task_host.?.register(&self.services);
@@ -1784,7 +1786,7 @@ pub const TerminalWorkbench = struct {
             .width = self.cols,
             .height = @max(self.rows -| 2, 1),
             .images = &self.images,
-            .history = self.history.interface(),
+            .history = self.history_api,
             .working_copies = &self.working_copy_service,
             .registry = &self.editor_panes,
             .on_restore = .{ .context = &self.editor_opening, .run = struct {
