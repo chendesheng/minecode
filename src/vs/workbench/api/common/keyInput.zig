@@ -6,7 +6,6 @@
 // can register one handler and receive that stream in order. This is a
 // deliberate addition, not an upstream port.
 const std = @import("std");
-const support_sort = @import("../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const ArrayList = std.array_list.Managed;
 const ui = @import("ui");
@@ -44,7 +43,6 @@ pub const Handler = struct {
 const Entry = struct {
     id: u64,
     handler: Handler,
-    active: bool = true,
 };
 
 pub const DispatchErrorCallback = struct {
@@ -56,7 +54,30 @@ pub const KeyInputRegistry = struct {
     allocator: Allocator,
     entries: ArrayList(Entry),
     next_id: u64 = 1,
+    delivery: ?*Delivery = null,
     error_callback: ?DispatchErrorCallback = null,
+
+    // Modal runtimes can disable themselves while handling a key. Adjust
+    // every in-flight cursor before moving entries, including nested resets.
+    const Delivery = struct {
+        next: usize = 0,
+        end_id: u64,
+        outer: ?*Delivery,
+
+        fn begin(self: *Delivery, registry: *KeyInputRegistry) void {
+            self.* = .{ .end_id = registry.next_id, .outer = registry.delivery };
+            registry.delivery = self;
+        }
+
+        fn advance(self: *Delivery, registry: *KeyInputRegistry) ?Handler {
+            while (self.next < registry.entries.items.len) {
+                const entry = registry.entries.items[self.next];
+                self.next += 1;
+                if (entry.id < self.end_id) return entry.handler;
+            }
+            return null;
+        }
+    };
 
     pub fn init(allocator: Allocator) KeyInputRegistry {
         return .{
@@ -74,25 +95,38 @@ pub const KeyInputRegistry = struct {
     }
 
     pub fn register(self: *KeyInputRegistry, handler: Handler) !IDisposable {
+        const holder = try self.allocator.create(Registration);
+        errdefer self.allocator.destroy(holder);
         const id = self.next_id;
         self.next_id += 1;
-        try self.entries.append(.{ .id = id, .handler = handler });
-        support_sort.stable(Entry, self.entries.items, {}, entryLessThan);
-        const holder = try self.allocator.create(Registration);
+        var index: usize = 0;
+        while (index < self.entries.items.len and
+            @backingInt(self.entries.items[index].handler.priority) >= @backingInt(handler.priority)) index += 1;
+        try self.entries.insert(index, .{ .id = id, .handler = handler });
+        var cursor = self.delivery;
+        while (cursor) |current| : (cursor = current.outer) {
+            if (index < current.next) current.next += 1;
+        }
         holder.* = .{ .registry = self, .id = id };
         return .{ .context = holder, .disposeFn = Registration.disposeFn };
+    }
+
+    pub fn hasHandlers(self: *const KeyInputRegistry) bool {
+        return self.entries.items.len != 0;
     }
 
     /// Dispatches to the highest-priority active handler. Handler failures are
     /// reported and treated as not consumed; one broken extension must not
     /// take down the input loop.
     pub fn dispatch(self: *KeyInputRegistry, event: *const KeyInputEvent) bool {
-        for (self.entries.items) |*entry| {
-            if (!entry.active) continue;
-            if (entry.handler.is_enabled) |enabled| {
-                if (!enabled(entry.handler.context)) continue;
+        var cursor: Delivery = undefined;
+        cursor.begin(self);
+        defer self.delivery = cursor.outer;
+        while (cursor.advance(self)) |handler| {
+            if (handler.is_enabled) |enabled| {
+                if (!enabled(handler.context)) continue;
             }
-            const consumed = entry.handler.handle(entry.handler.context, event) catch |err| {
+            const consumed = handler.handle(handler.context, event) catch |err| {
                 if (self.error_callback) |callback| callback.report(callback.context, err);
                 continue;
             };
@@ -104,18 +138,23 @@ pub const KeyInputRegistry = struct {
     /// Clears transient state in every active handler. Used for pointer
     /// selections and tab switches that bypass the key stream.
     pub fn reset(self: *KeyInputRegistry) void {
-        for (self.entries.items) |*entry| {
-            if (!entry.active) continue;
-            if (entry.handler.reset) |reset_fn| reset_fn(entry.handler.context);
+        var cursor: Delivery = undefined;
+        cursor.begin(self);
+        defer self.delivery = cursor.outer;
+        while (cursor.advance(self)) |handler| {
+            if (handler.reset) |reset_fn| reset_fn(handler.context);
         }
     }
 
     fn unregister(self: *KeyInputRegistry, id: u64) void {
-        for (self.entries.items) |*entry| {
-            if (entry.id == id) {
-                entry.active = false;
-                return;
+        for (self.entries.items, 0..) |entry, index| {
+            if (entry.id != id) continue;
+            _ = self.entries.orderedRemove(index);
+            var cursor = self.delivery;
+            while (cursor) |current| : (cursor = current.outer) {
+                if (index < current.next) current.next -= 1;
             }
+            return;
         }
     }
 };
@@ -131,8 +170,40 @@ const Registration = struct {
     }
 };
 
-fn entryLessThan(_: void, a: Entry, b: Entry) bool {
-    return @backingInt(a.handler.priority) > @backingInt(b.handler.priority);
+test "KeyInputRegistry: replacement during delivery starts with the next key" {
+    var registry = KeyInputRegistry.init(std.testing.allocator);
+    defer registry.deinit();
+    const State = struct {
+        registry: *KeyInputRegistry,
+        registration: IDisposable = undefined,
+        calls: usize = 0,
+
+        fn replace(context: *anyopaque, _: *const KeyInputEvent) !bool {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.registration.dispose();
+            self.registration = try self.registry.register(.{ .context = self, .handle = consume });
+            return false;
+        }
+
+        fn consume(context: *anyopaque, _: *const KeyInputEvent) !bool {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.calls += 1;
+            return true;
+        }
+    };
+    var high = State{ .registry = &registry };
+    var low = State{ .registry = &registry };
+    high.registration = try registry.register(.{ .context = &high, .priority = .exclusive, .handle = State.replace });
+    low.registration = try registry.register(.{ .context = &low, .priority = .editor, .handle = State.consume });
+    const event = KeyInputEvent{ .key = .escape };
+    try std.testing.expect(registry.dispatch(&event));
+    try std.testing.expectEqual(1, low.calls);
+    try std.testing.expectEqual(0, high.calls);
+    try std.testing.expect(registry.dispatch(&event));
+    try std.testing.expectEqual(1, high.calls);
+    high.registration.dispose();
+    low.registration.dispose();
+    try std.testing.expect(!registry.hasHandlers());
 }
 
 test "KeyInputRegistry: priority, pass-through and disposal" {
