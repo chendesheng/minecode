@@ -199,6 +199,7 @@ Rules:
   | `colorPicker.css` | `0x0260`–`0x0268` | Header, swatches, close action, grid, strips and insert button. Cell backgrounds replace canvas gradients. |
   | Workbench `paneviewlet.css` | `0x0270`–`0x0276` | Pane headers, twisties, title and actions. One-row flex layout uses terminal cell widths. |
   | Workbench `editordroptarget.css` | `0x0280` | The viewport drop preview and drag image share z-index 10000 and inherited `pointer-events: none` so their labels cannot intercept a drop. Cell geometry replaces percentage sizing, transitions and opacity. |
+  | Editor `dropOrPasteInto/browser/postEditWidget.css` | `0x0290`–`0x0291` | A one-cell insert button uses the button foreground, background and hover colors. The terminal omits pixel padding, margins, borders, rounding and shadow. |
 
   The `linkedEditing.css` and `unicodeHighlighter.css` rules apply to
   model decoration classes during line painting. They keep their upstream

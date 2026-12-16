@@ -127,6 +127,7 @@ test "workbench css: shared class ranges are disjoint" {
         @import("../../editor/contrib/colorPicker/browser/colorPicker_css.zig"),
         pane_viewlet,
         editor_drop_target,
+        contrib.post_edit,
     };
     var next: usize = 0;
     inline for (modules) |module| {
