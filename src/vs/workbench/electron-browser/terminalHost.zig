@@ -606,15 +606,6 @@ pub fn handlePanelMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
     return dispatchPartMouse(self, self.panel_part.pane.activeContainer(), event);
 }
 
-pub fn handleBreadcrumbsKey(self: *Workbench, event: *const ui.KeyEvent) !bool {
-    if (self.focus != .breadcrumbs) return false;
-    const control = self.breadcrumbs.activeControl() orelse {
-        self.focusEditor();
-        return false;
-    };
-    return control.dispatchKey(event);
-}
-
 pub fn editorMouseEvent(self: *Workbench, event: ui.MouseEvent) ?struct { tab: *Tab, event: ui.MouseEvent } {
     if (!self.layout.isVisible(.editor)) return null;
     const rect = if (self.part.modal.view) |modal| modal.rect else self.geometry().workbenchGridLayout().editor;

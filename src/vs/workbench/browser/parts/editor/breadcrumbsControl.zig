@@ -40,6 +40,9 @@ const Element = model_mod.Element;
 const FileKind = @import("../../../../platform/files/common/files.zig").FileKind;
 const breadcrumbs = @import("breadcrumbs.zig");
 const Settings = breadcrumbs.Settings;
+const contextkey = @import("../../../../platform/contextkey/common/contextkey.zig");
+const keys = @import("../../../../base/common/keyCodes.zig");
+const bindings = @import("../../../../platform/keybinding/common/keybindingsRegistry.zig");
 const widget_mod = @import("../../../../base/browser/ui/breadcrumbs/breadcrumbsWidget.zig");
 const BreadcrumbsWidget = widget_mod.BreadcrumbsWidget;
 const Item = widget_mod.Item;
@@ -121,6 +124,7 @@ pub const BreadcrumbsControl = struct {
     widget: BreadcrumbsWidget,
     visible: bool = false,
     focused: bool = false,
+    dom_focused: bool = false,
     group_id: GroupIdentifier = 0,
     theme: ?*const theme_colors_mod.ThemeColors = null,
     /// Retained DOM row under the group title node. The document owns it.
@@ -156,12 +160,12 @@ pub const BreadcrumbsControl = struct {
     pub fn deinit(self: *BreadcrumbsControl) void {
         self.disposeModel();
         self.clearEditorTypeLabel();
-        self.widget.deinit();
         if (self.dom_row) |row| {
             row.remove();
             row.release();
         }
         self.dom_row = null;
+        self.widget.deinit();
         self.allocator.destroy(self);
     }
 
@@ -230,13 +234,22 @@ pub const BreadcrumbsControl = struct {
     pub fn setFocused(self: *BreadcrumbsControl, focused: bool) void {
         // Match DOM FocusTracker transitions. Focusing the editor at startup
         // must not blur an unfocused bar and cancel its pending revealLast.
-        if (self.focused == focused) return;
+        if (self.focused == focused) {
+            if (focused) {
+                if (self.dom_row) |row| _ = row.focus();
+            }
+            return;
+        }
         self.focused = focused;
         if (!focused) {
             self.widget.setFocused(null);
             self.widget.setSelection(null);
         }
-        self.widget.emitFocusChanged(focused) catch {};
+        if (self.dom_row) |row| {
+            if (focused) {
+                _ = row.focus();
+            } else row.blur();
+        } else self.widget.emitFocusChanged(focused) catch {};
     }
 
     pub fn setSettings(self: *BreadcrumbsControl, settings: Settings) !void {
@@ -411,8 +424,11 @@ pub const BreadcrumbsControl = struct {
         if (self.dom_row == null) {
             const row = try title.appendChild(try doc.createElement(.div));
             errdefer row.remove();
-            try row.addEventListener(.{ .context = self, .key_down = onKeyDown, .mouse_down = onMouse, .mouse_move = onMouse, .wheel = onMouse });
+            row.setFocusable(true);
+            try row.setTabIndex(-1);
+            try row.addEventListener(.{ .context = self, .focus = onDomFocus, .blur = onDomBlur, .mouse_down = onMouse, .mouse_move = onMouse, .wheel = onMouse });
             self.dom_row = row.retain();
+            if (self.focused) _ = row.focus();
         }
         const row = self.dom_row.?;
         if (row.parent != title) _ = try title.appendChild(row);
@@ -488,30 +504,16 @@ pub const BreadcrumbsControl = struct {
         try self.widget.drawDom(doc, row, x, width, style, self.focused);
     }
 
-    pub fn dispatchKey(self: *BreadcrumbsControl, event: *const ui.KeyEvent) bool {
-        const row = self.dom_row orelse return false;
-        return @import("../../../../base/browser/ui/viewBody.zig").ViewBody.dispatchKeyTo(row, event);
+    fn onDomFocus(ctx: ?*anyopaque, _: *ui.FocusEvent) void {
+        const self: *BreadcrumbsControl = @ptrCast(@alignCast(ctx.?));
+        self.dom_focused = true;
+        self.widget.emitFocusChanged(true) catch {};
     }
 
-    fn onKeyDown(ctx: ?*anyopaque, event: *ui.KeyEvent) void {
+    fn onDomBlur(ctx: ?*anyopaque, _: *ui.FocusEvent) void {
         const self: *BreadcrumbsControl = @ptrCast(@alignCast(ctx.?));
-        if (!self.focused) return;
-        event.preventDefault();
-        event.stopPropagation();
-        switch (event.key) {
-            .left => self.focusPrevious(),
-            .right => self.focusNext(),
-            .down, .enter => {
-                _ = self.selectFocused() catch false;
-            },
-            .escape => {
-                _ = self.escapeFocus();
-            },
-            .char => |ch| if (ch == ' ') {
-                _ = self.revealFocused() catch false;
-            },
-            else => {},
-        }
+        self.dom_focused = false;
+        self.widget.emitFocusChanged(false) catch {};
     }
 
     fn onMouse(ctx: ?*anyopaque, event: *ui.MouseEvent) void {
@@ -736,6 +738,38 @@ pub const BreadcrumbsControlCollection = struct {
     ui_window: ?*ui.Window = null,
     cursor_provider: ?ui.Window.CursorRegistration = null,
     host: CollectionHost,
+    active_editor: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
+    context_keys: ?struct {
+        possible: contextkey.IContextKey,
+        visible: contextkey.IContextKey,
+        active: contextkey.IContextKey,
+    } = null,
+
+    // The terminal document shares a window scope. Publish the keys for
+    // the active group on editor, control and picker transitions.
+    pub fn bindContextKeys(self: *BreadcrumbsControlCollection, service: contextkey.IContextKeyService) !void {
+        const possible = try service.createKey("breadcrumbsPossible", .{ .boolean = false });
+        errdefer possible.dispose();
+        const visible = try service.createKey("breadcrumbsVisible", .{ .boolean = false });
+        errdefer visible.dispose();
+        const active = try service.createKey("breadcrumbsActive", .{ .boolean = false });
+        errdefer active.dispose();
+        self.active_editor = try self.part.service.on_did_active_editor_change.listenSignal(self, onActiveEditor);
+        self.context_keys = .{ .possible = possible, .visible = visible, .active = active };
+        self.updateContext();
+    }
+
+    fn onActiveEditor(self: *BreadcrumbsControlCollection) !void {
+        self.updateContext();
+    }
+
+    fn updateContext(self: *BreadcrumbsControlCollection) void {
+        const context = self.context_keys orelse return;
+        const control = if (self.suspended) null else self.activeControl();
+        context.possible.set(.{ .boolean = control != null });
+        context.visible.set(.{ .boolean = control != null });
+        context.active.set(.{ .boolean = if (control) |bar| (if (bar.dom_row == null) bar.isFocused() else bar.dom_focused) or self.pickerVisible() else false });
+    }
 
     pub const CollectionHost = struct {
         context: *anyopaque,
@@ -794,6 +828,16 @@ pub const BreadcrumbsControlCollection = struct {
     }
 
     pub fn deinit(self: *BreadcrumbsControlCollection) void {
+        if (self.active_editor) |listener| listener.dispose();
+        if (self.context_keys) |context| {
+            self.context_keys = null;
+            context.active.reset();
+            context.visible.reset();
+            context.possible.reset();
+            context.active.dispose();
+            context.visible.dispose();
+            context.possible.dispose();
+        }
         self.attachWindow(null);
         if (self.editor_reg_listener) |id| {
             if (self.host.editor_resolver) |resolver| resolver.on_did_change_editor_registrations.unlisten(id);
@@ -812,6 +856,7 @@ pub const BreadcrumbsControlCollection = struct {
 
     pub fn detachServices(self: *BreadcrumbsControlCollection) void {
         self.suspended = true;
+        self.updateContext();
         if (self.configuration_listener) |id| self.configuration.?.unlistenConfigurationChange(id);
         self.configuration_listener = null;
         self.configuration = null;
@@ -874,6 +919,7 @@ pub const BreadcrumbsControlCollection = struct {
 
     fn onRemoveGroup(pane: *GroupPane, self: *BreadcrumbsControlCollection) !void {
         if (self.factories.fetchRemove(pane.group.id)) |entry| entry.value.destroy();
+        self.updateContext();
     }
 
     pub fn getControl(self: *const BreadcrumbsControlCollection, pane: *GroupPane) ?*BreadcrumbsControl {
@@ -923,24 +969,66 @@ pub const BreadcrumbsControlCollection = struct {
     const Action2 = @import("../../../../platform/actions/common/actions.zig").Action2;
     const Accessor = @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
 
-    fn focusAction(self: *BreadcrumbsControlCollection, comptime select: bool, id: []const u8, label: []const u8) Action2 {
+    const visible_when = contextkey.Expr{ .Defined = "breadcrumbsVisible" };
+    const possible_when = contextkey.Expr{ .Defined = "breadcrumbsPossible" };
+    const active_when = contextkey.Expr{ .And = @constCast(&[_]*const contextkey.Expr{
+        &visible_when, &.{ .Defined = "breadcrumbsActive" },
+    }) };
+    const Operation = enum { focusAndSelect, focus, focusNext, focusPrevious, selectFocused, revealFocused, selectEditor };
+
+    fn action(self: *BreadcrumbsControlCollection, comptime operation: Operation, comptime label: []const u8, comptime shortcuts: bindings.IKeybindings) Action2 {
+        const id = "breadcrumbs." ++ @tagName(operation);
+        const focus_command = operation == .focusAndSelect or operation == .focus;
         return .{
-            .command = .{ .id = id, .title = label, .category = "View" },
-            .f1 = true,
+            .command = .{
+                .id = id,
+                .title = label,
+                .precondition = if (focus_command) &visible_when else null,
+            },
+            .f1 = focus_command,
+            .keybindings = &.{.{
+                .id = id,
+                .weight = @backingInt(bindings.KeybindingWeight.WorkbenchContrib) + @as(i32, @intFromBool(operation == .selectEditor)),
+                .when = if (focus_command) &possible_when else &active_when,
+                .bindings = shortcuts,
+            }},
             .context = self,
             .run_fn = struct {
                 fn run(context: *anyopaque, _: Accessor) !void {
                     const collection: *BreadcrumbsControlCollection = @ptrCast(@alignCast(context));
-                    try collection.focusAndSelectHandler(select);
+                    const control = collection.activeControl() orelse return;
+                    switch (operation) {
+                        .focusAndSelect, .focus => try collection.focusAndSelectHandler(operation == .focusAndSelect),
+                        .focusNext => control.focusNext(),
+                        .focusPrevious => control.focusPrevious(),
+                        .selectFocused => _ = try control.selectFocused(),
+                        .revealFocused => _ = try control.revealFocused(),
+                        .selectEditor => _ = control.escapeFocus(),
+                    }
                 }
             }.run,
         };
     }
 
-    pub fn focusActions(self: *BreadcrumbsControlCollection) [2]Action2 {
+    fn arrow(comptime code: keys.KeyCode) bindings.IKeybindings {
+        const key = @backingInt(code);
         return .{
-            self.focusAction(true, "breadcrumbs.focusAndSelect", "Focus and Select Breadcrumbs"),
-            self.focusAction(false, "breadcrumbs.focus", "Focus Breadcrumbs"),
+            .primary = key,
+            .secondary = &.{keys.KeyMod.CtrlCmd | key},
+            .mac = .{ .primary = key, .secondary = &.{keys.KeyMod.Alt | key} },
+        };
+    }
+
+    pub fn focusActions(self: *BreadcrumbsControlCollection) [7]Action2 {
+        const focus_mods = keys.KeyMod.CtrlCmd | keys.KeyMod.Shift;
+        return .{
+            self.action(.focusAndSelect, "Focus and Select Breadcrumbs", .{ .primary = focus_mods | @backingInt(keys.KeyCode.Period) }),
+            self.action(.focus, "Focus Breadcrumbs", .{ .primary = focus_mods | @backingInt(keys.KeyCode.Semicolon) }),
+            self.action(.focusNext, "Focus Next Breadcrumb", arrow(.RightArrow)),
+            self.action(.focusPrevious, "Focus Previous Breadcrumb", arrow(.LeftArrow)),
+            self.action(.selectFocused, "Select Focused Breadcrumb", .{ .primary = @backingInt(keys.KeyCode.Enter), .secondary = &.{@backingInt(keys.KeyCode.DownArrow)} }),
+            self.action(.revealFocused, "Reveal Focused Breadcrumb", .{ .primary = @backingInt(keys.KeyCode.Space), .secondary = &.{keys.KeyMod.CtrlCmd | @backingInt(keys.KeyCode.Enter)} }),
+            self.action(.selectEditor, "Focus Editor", .{ .primary = @backingInt(keys.KeyCode.Escape) }),
         };
     }
 
@@ -996,6 +1084,7 @@ pub const BreadcrumbsControlCollection = struct {
             try service.showContextView(.{ .context = self, .render = renderPicker, .on_hide = hidePicker });
         }
         self.host.request_render(self.host.context);
+        self.updateContext();
         if (self.host.context_changed) |changed| changed(self.host.context);
     }
 
@@ -1018,6 +1107,7 @@ pub const BreadcrumbsControlCollection = struct {
             }
             self.host.request_render(self.host.context);
         }
+        self.updateContext();
         if (self.host.context_changed) |changed| changed(self.host.context);
     }
 
@@ -1172,8 +1262,10 @@ pub const BreadcrumbsControlFactory = struct {
         if (self.control != null and self.owner.part.activeView() == self.pane) self.owner.closePicker();
         if (self.registration) |registration| registration.dispose();
         self.registration = null;
-        if (self.control) |control| control.deinit();
-        self.control = null;
+        if (self.control) |control| {
+            self.control = null;
+            control.deinit();
+        }
         self.input = null;
         self.editor_id = null;
     }
@@ -1190,6 +1282,7 @@ pub const BreadcrumbsControlFactory = struct {
 
     fn sync(self: *BreadcrumbsControlFactory) !void {
         const owner = self.owner;
+        defer if (owner.part.activeView() == self.pane) owner.updateContext();
         if (owner.suspended or !owner.settings.enabled) {
             self.disposeControl();
             return;
@@ -1229,6 +1322,8 @@ pub const BreadcrumbsControlFactory = struct {
             .open_editor_type_picker = openEditorTypePicker,
         }, owner.workspace, owner.configuration, owner.outline_service);
         errdefer control.deinit();
+        // The widget and listener are disposed with this control.
+        _ = try control.widget.on_did_change_focus.listen(self, onFocusChanged);
         control.setGroup(self.pane.group.id);
         control.setThemeColors(owner.theme);
         control.editor_resolver = owner.host.editor_resolver;
@@ -1238,6 +1333,10 @@ pub const BreadcrumbsControlFactory = struct {
         self.input = input;
         self.editor_id = editor_id;
         owner.host.request_render(owner.host.context);
+    }
+
+    fn onFocusChanged(_: bool, self: *BreadcrumbsControlFactory) !void {
+        self.owner.updateContext();
     }
 
     pub fn activeEditorInfoForTab(tab: *const Tab) ?editor_type_picker.ActiveEditorInfo {

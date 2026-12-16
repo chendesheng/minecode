@@ -1257,7 +1257,6 @@ const InputDelivery = struct {
                 }
                 if (try terminal_workbench.handleGlobalKey(workbench, event)) return;
 
-                if (try terminal_workbench.handleBreadcrumbsKey(workbench, event)) return;
                 if (terminal_workbench.handleWatermarkKey(workbench, event)) return;
 
                 const current = workbench.activeTab() orelse return;

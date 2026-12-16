@@ -4619,6 +4619,7 @@ pub const TerminalWorkbench = struct {
         try self.testing_service.bindContextKeys(service.interface());
         errdefer self.testing_service.disposeContextKeys();
         try self.testing_service.results.bindContextKeys(service.interface());
+        try self.breadcrumbs.bindContextKeys(service.interface());
         self.context_keys = service;
         self.commands.context_keys = service.interface();
         self.updateContextKeys();
@@ -5108,10 +5109,11 @@ pub const TerminalWorkbench = struct {
         const doc = self.ui_window.document();
         const status = self.statusbar.main_part;
         const status_focused = self.focus == .statusbar and status.activeInput() == null;
+        const bar_focused = self.focus == .breadcrumbs and self.breadcrumbs.activeControl() != null;
         // A command can focus the bar before its first presentation. Until
         // it has a label or a container, keydown still reaches the window.
         const focused = doc.focusedElement();
-        if (focused == null and !status_focused) return false;
+        if (focused == null and !status_focused and !bar_focused) return false;
         if (focused != null and self.layout.main_container != null and self.layout.main_container.?.contains(focused)) {
             const activity = self.activity_bar_part.dom_root;
             const horizontal = self.sidebar_part.bar_element;
@@ -5122,11 +5124,11 @@ pub const TerminalWorkbench = struct {
             const in_tabs = if (self.activePane()) |pane| pane.tab_dom_root != null and pane.tab_dom_root.?.contains(focused) else false;
             const panel_title = self.panel_part.base.title_area;
             const in_panel_title = self.panel_part.visible and panel_title != null and panel_title.?.contains(focused);
-            if (!in_activity_bar and !in_status_bar and !in_tabs and !in_panel_title and self.titlebar_part.action != focused) return false;
+            if (!bar_focused and !in_activity_bar and !in_status_bar and !in_tabs and !in_panel_title and self.titlebar_part.action != focused) return false;
         }
         doc.dispatchEvent(event);
         if (event.default_prevented or event.propagation_stopped) return true;
-        if (!status_focused) return false;
+        if (!status_focused and !bar_focused) return false;
         // Leave unbound text in this focus scope. Replaying it through the
         // global resolver or editor would deliver the same sample twice.
         if (event.key == .tab or event.key == .backtab) _ = self.handleTabFocus(event);
