@@ -510,7 +510,7 @@ pub const TerminalWorkbench = struct {
     snippets: SnippetsService,
     focus: Focus = .editor,
     focus_hints: ?focus_hints_controller.Controller = null,
-    focus_subscriptions: [6]?@import("../../base/common/event.zig").SignalSubscription = .{ null, null, null, null, null, null },
+    native_listeners: NativeListeners = .{},
     list_focus_subscription: ?@import("../../base/common/event.zig").SignalSubscription = null,
     list_selection_subscription: ?@import("../../base/common/event.zig").SignalSubscription = null,
     list_scroll_subscription: ?@import("../../base/common/event.zig").SignalSubscription = null,
@@ -613,7 +613,7 @@ pub const TerminalWorkbench = struct {
         self.terminal_controller.attachWindow(surface);
         errdefer self.terminal_controller.attachWindow(null);
         errdefer self.terminal_controller.suggest.service.deinit();
-        self.focus_subscriptions = .{ null, null, null, null, null, null };
+        self.native_listeners = .{};
         self.list_focus_subscription = null;
         self.list_selection_subscription = null;
         self.list_scroll_subscription = null;
@@ -1470,7 +1470,7 @@ pub const TerminalWorkbench = struct {
         fn create(_: Allocator, accessor: @import("../../platform/instantiation/common/instantiation.zig").ServicesAccessor) !*context_key_mod.IContextKeyService {
             const self = (try accessor.get(id)).window;
             self.core.context_keys = (try self.ensureContextKeys()).interface();
-            try self.registerNativeListeners();
+            try self.bindContextConsumers();
             return &self.core.context_keys;
         }
 
@@ -1519,19 +1519,65 @@ pub const TerminalWorkbench = struct {
         } else try self.external_opener.requestOpen(href);
     }
 
-    fn registerNativeListeners(self: *TerminalWorkbench) !void {
+    const NativeListeners = struct {
+        const Subscription = @import("../../base/common/event.zig").SignalSubscription;
+
+        will_show_dialog: ?Subscription = null,
+        did_show_dialog: ?Subscription = null,
+        editor_focus: ?Subscription = null,
+        add_group: ?Subscription = null,
+        move_group: ?Subscription = null,
+        maximize_group: ?Subscription = null,
+        active_editor: ?Subscription = null,
+        visible_editors: ?Subscription = null,
+        quick_input_show: ?Subscription = null,
+        quick_input_hide: ?Subscription = null,
+        activity: ?Subscription = null,
+        window_focus: ?Subscription = null,
+        layout: ?Subscription = null,
+        panel: ?Subscription = null,
+
+        fn dispose(self: *NativeListeners) void {
+            inline for (@typeInfo(NativeListeners).@"struct".field_names) |field| {
+                const slot = &@field(self, field);
+                if (slot.*) |listener| listener.dispose();
+                slot.* = null;
+            }
+        }
+    };
+
+    pub fn registerNativeListeners(self: *TerminalWorkbench) !void {
+        const listeners = &self.native_listeners;
+        errdefer listeners.dispose();
         try self.activity_bar_part.attachWindow(self.ui_window, &self.activity_service);
         try self.statusbar.main_part.bindWorkspace(self.workspace);
+        listeners.will_show_dialog = try self.dialog_api.on_will_show_dialog.listenSignal(self, onDialogStateChanged);
+        listeners.did_show_dialog = try self.dialog_api.on_did_show_dialog.listenSignal(self, onDialogStateChanged);
+        listeners.editor_focus = try self.part.on_did_focus.listenDisposable(self, onEditorPartFocus);
+        listeners.add_group = try self.part.on_did_add_group.listenSignal(self, onEditorGroupsChanged);
+        listeners.move_group = try self.part.on_did_move_group.listenSignal(self, onEditorGroupsChanged);
+        listeners.maximize_group = try self.part.on_did_change_group_maximized.listenSignal(self, onEditorGroupsChanged);
+        try self.markdown_previews.registerListeners();
+        listeners.active_editor = try self.service.on_did_active_editor_change.listenSignal(self, updatePartFocus);
+        listeners.visible_editors = try self.service.on_did_visible_editors_change.listenSignal(self, updatePartFocus);
+        listeners.quick_input_show = try self.quick_input_api.on_show.listenSignal(self, updatePartFocus);
+        listeners.quick_input_hide = try self.quick_input_api.on_hide.listenSignal(self, updatePartFocus);
+        listeners.activity = try self.activity_bar_part.on_did_change.listenSignal(self, onActivityBarChanged);
+        listeners.window_focus = try self.host_api.on_did_change_focus.listenDisposable(self, onWindowFocusChanged);
+        listeners.layout = try self.layout.on_did_change.listenDisposable(self, onGridChanged);
+        listeners.panel = try self.panel_part.on_did_change.listenSignal(self, struct {
+            fn run(host: *TerminalWorkbench) !void {
+                host.requestFrame();
+            }
+        }.run);
+        const editor_service = @import("../services/editor/browser/editorService.zig").EditorService{ .part = self.part };
+        if (self.editor_status) |status| try status.bindActiveEditor(editor_service);
+    }
+
+    fn bindContextConsumers(self: *TerminalWorkbench) !void {
         if (self.task_host) |*tasks| {
             if (self.context_keys) |keys| tasks.bindContextKeys(keys.interface());
         }
-        _ = try self.dialog_api.on_will_show_dialog.listenSignal(self, onDialogStateChanged);
-        _ = try self.dialog_api.on_did_show_dialog.listenSignal(self, onDialogStateChanged);
-        _ = try self.part.on_did_focus.listen(self, onEditorPartFocus);
-        _ = try self.part.on_did_add_group.listenSignal(self, onEditorGroupsChanged);
-        _ = try self.part.on_did_move_group.listenSignal(self, onEditorGroupsChanged);
-        _ = try self.part.on_did_change_group_maximized.listenSignal(self, onEditorGroupsChanged);
-        try self.markdown_previews.registerListeners();
         try self.history.registerListeners(.{
             .context = self,
             .context_keys = self.core.context_keys,
@@ -1550,13 +1596,6 @@ pub const TerminalWorkbench = struct {
                 }
             }.run,
         });
-        self.focus_subscriptions[0] = try self.service.on_did_active_editor_change.listenSignal(self, updatePartFocus);
-        self.focus_subscriptions[1] = try self.service.on_did_visible_editors_change.listenSignal(self, updatePartFocus);
-        self.focus_subscriptions[2] = try self.quick_input_api.on_show.listenSignal(self, updatePartFocus);
-        self.focus_subscriptions[3] = try self.quick_input_api.on_hide.listenSignal(self, updatePartFocus);
-        self.focus_subscriptions[4] = try self.activity_bar_part.on_did_change.listenSignal(self, onActivityBarChanged);
-        self.focus_subscriptions[5] = try self.host_api.on_did_change_focus.listenDisposable(self, onWindowFocusChanged);
-        _ = try self.layout.on_did_change.listen(self, onGridChanged);
         self.menu_service.useContextService(self.context_keys.?);
         try self.part.attachTitleMenus(.{ .menus = &self.menu_service, .parent_context = self.core.context_keys.getContext(), .context = self, .request_frame = requestWorkbenchFrame });
         errdefer self.part.disposeTitleMenus();
@@ -1568,13 +1607,6 @@ pub const TerminalWorkbench = struct {
             &self.menu_service,
             self.core.context_keys.getContext(),
         );
-        _ = try self.panel_part.on_did_change.listenSignal(self, struct {
-            fn run(host: *TerminalWorkbench) !void {
-                host.requestFrame();
-            }
-        }.run);
-        const editor_service = @import("../services/editor/browser/editorService.zig").EditorService{ .part = self.part };
-        if (self.editor_status) |status| try status.bindActiveEditor(editor_service);
     }
 
     fn registerPartServices(self: *TerminalWorkbench) !void {
@@ -2423,7 +2455,7 @@ pub const TerminalWorkbench = struct {
         self.text_file_model_manager.deinit();
         self.accessible_view.deinit();
         self.sidebar_part.setFocused(false);
-        for (self.focus_subscriptions) |subscription| if (subscription) |value| value.dispose();
+        self.native_listeners.dispose();
         self.terminal_controller.disposeListeners();
         self.core.cancelRestoreTimer();
         // Title menus subscribe to the shared registry and scoped contexts.

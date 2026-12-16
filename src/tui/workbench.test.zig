@@ -15019,6 +15019,8 @@ test "workbench starts contribution and editor factory registries before context
             try std.testing.expectEqual(@as(usize, 0), self.stage);
             try std.testing.expectEqual(.Ready, self.window.lifecycle.phase);
             try std.testing.expect(self.window.configuration != null);
+            try std.testing.expect(self.window.native_listeners.window_focus != null);
+            try std.testing.expect(self.window.native_listeners.editor_focus != null);
             try std.testing.expectEqual(layout_service_mod.EditorTabsMode.single, self.window.part.part_options.show_tabs);
             try std.testing.expect(self.window.layout.main_container == null);
             self.stage = 1;
