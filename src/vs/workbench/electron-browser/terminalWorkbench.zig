@@ -125,11 +125,9 @@ const outline_pane_mod = @import("../contrib/outline/browser/outlinePane.zig");
 const OutlinePane = outline_pane_mod.OutlinePane;
 const quick_input_common = @import("../../platform/quickinput/common/quickInput.zig");
 const dialogs = @import("../../platform/dialogs/common/dialogs.zig");
-const markers_common = @import("../contrib/markers/common/markers.zig");
 const markers_contribution = @import("../contrib/markers/browser/markers.contribution.zig");
 
 /// Upstream `Markers.MARKERS_CONTAINER_ID` and `TERMINAL_VIEW_ID`.
-const PROBLEMS_CONTAINER_ID = markers_common.Markers.MARKERS_CONTAINER_ID;
 const BulkEditPane = @import("../contrib/bulkEdit/browser/preview/bulkEditPane.zig").BulkEditPane;
 const TERMINAL_CONTAINER_ID = "terminal";
 const DEBUG_PANEL_ID = @import("../contrib/debug/browser/debug.contribution.zig").DEBUG_PANEL_ID;
@@ -2869,10 +2867,6 @@ pub const TerminalWorkbench = struct {
         try markers_contribution.toggle(self.views_api);
     }
 
-    fn problemsVisible(self: *const TerminalWorkbench) bool {
-        return self.geometry().panelShown() and std.mem.eql(u8, self.geometry().activePanelId(), PROBLEMS_CONTAINER_ID);
-    }
-
     pub fn hidePanel(self: *TerminalWorkbench) void {
         self.layout.setPartHidden(true, .panel) catch {};
     }
@@ -4007,7 +4001,6 @@ pub const TerminalWorkbench = struct {
             .terminal_focused = self.terminalFocused(),
             .panel_focused = self.focus == .panel and geometry_value.panelShown(),
             .active_panel = if (geometry_value.panelShown()) geometry_value.activePanelId() else "",
-            .problems_visible = self.problemsVisible(),
             .quick_access_open = self.quick_access.isOpen(),
             .files_picker_open = self.quick_access.isOpen() and !self.quick_access.isPickOpen(),
             .workspace_folder_count = self.workspace.getWorkspace().folders.items.len,

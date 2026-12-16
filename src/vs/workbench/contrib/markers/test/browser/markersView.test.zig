@@ -85,9 +85,11 @@ test "markersView: filter changes publish the context before the projected rows"
     try view.filters.set(.show_errors, false);
     try std.testing.expectEqual(1, observer.calls);
     try std.testing.expectEqual(0, view.markerCount());
+    try std.testing.expectEqual(false, keys.getValue("problemsVisibility").boolean);
     try view.filters.toggle(.show_errors);
     try std.testing.expectEqual(2, observer.calls);
     try std.testing.expectEqual(1, view.markerCount());
+    try std.testing.expect(keys.getValue("problemsVisibility").boolean);
 }
 
 test "markersView: live refresh preserves selection by marker identity" {

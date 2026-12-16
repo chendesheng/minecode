@@ -120,6 +120,7 @@ pub const MarkersView = struct {
     icons: ?icon_presentation.IIconPresenter = null,
     list_focus: ?list_service.ListFocus = null,
     widget_mode: MarkersViewMode = .tree,
+    tree_visibility: contextkey.IContextKey,
     table: ?*table_mod.MarkersTable = null,
     filter_options: filter_mod.FilterOptions,
     filters: MarkersFilters,
@@ -160,7 +161,7 @@ pub const MarkersView = struct {
         self.focus_index = if (self.selection_active and self.activeMarkerCount() > 0) self.selection else null;
         self.scroll = 0;
         self.syncTableSelection();
-        self.updateBadge();
+        self.updateFilterStats();
         self.notifyChanged();
     }
 
@@ -337,9 +338,12 @@ pub const MarkersView = struct {
         try self.refreshFilterProjection();
     }
 
-    fn updateBadge(self: *MarkersView) void {
+    fn updateFilterStats(self: *MarkersView) void {
         const total = self.model.total();
         const filtered = self.markerCount();
+        // MarkersTree.toggleVisibility owns this key. MarkersTable toggles
+        // only its own container and leaves the tree key unchanged.
+        if (self.widget_mode == .tree) self.tree_visibility.set(.{ .boolean = total > 0 and filtered > 0 });
         var buffer: [64]u8 = undefined;
         self.filter_widget.updateBadge(if (total == filtered or total == 0) null else std.fmt.bufPrint(&buffer, "Showing {d} of {d}", .{ filtered, total }) catch unreachable);
     }
@@ -354,7 +358,7 @@ pub const MarkersView = struct {
         self.focus_index = if (self.selection_active and self.activeMarkerCount() > 0) self.selection else null;
         self.scroll = 0;
         self.syncTableSelection();
-        self.updateBadge();
+        self.updateFilterStats();
         self.notifyChanged();
     }
 
@@ -421,6 +425,7 @@ pub const MarkersView = struct {
     }
 
     pub fn init(self: *MarkersView, allocator: Allocator, keys: contextkey.IContextKeyService, mode_key: contextkey.IContextKey, window: *@import("../../../../base/common/windowDispatch.zig").Queue) !void {
+        const tree_visibility = try keys.createKey(common_markers.MARKERS_VISIBILITY_CONTEXT_KEY, .{ .boolean = false });
         const focus_key = try keys.createKey(common_markers.MARKERS_VIEW_FILTER_FOCUS_CONTEXT_KEY, .{ .boolean = false });
         var options = try filter_mod.FilterOptions.init(allocator, "", true, true, true);
         const filters = MarkersFilters.init(allocator, keys) catch |err| {
@@ -436,6 +441,7 @@ pub const MarkersView = struct {
             .rows = std.array_list.Managed(Row).init(allocator),
             .marker_rows = std.array_list.Managed(MarkerRow).init(allocator),
             .dom_placements = std.array_list.Managed(ui.RowPlacement).init(allocator),
+            .tree_visibility = tree_visibility,
             .filter_widget = .init(allocator, focus_key, window),
             .on_did_change = Emitter(void).init(allocator),
         };
@@ -536,6 +542,7 @@ pub const MarkersView = struct {
 
     pub fn deinit(self: *MarkersView) void {
         if (self.configuration_listener) |listener| listener.dispose();
+        self.tree_visibility.dispose();
         self.filter_widget.deinit();
         self.filter_options.deinit();
         self.unlisten();
@@ -611,7 +618,7 @@ pub const MarkersView = struct {
         self.restoreSelection(fingerprint);
         self.clampSelection();
         self.focus_index = if (self.activeMarkerCount() == 0 or !self.selection_active) null else self.selection;
-        self.updateBadge();
+        self.updateFilterStats();
         self.notifyChanged();
     }
 

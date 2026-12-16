@@ -70,7 +70,9 @@ pub const ActivityUpdater = struct {
 
 const tree_view_mode: contextkey.Expr = .{ .Equals = .{ .key = markers.MARKERS_VIEW_MODE_CONTEXT_KEY, .value = .{ .string = "tree" } } };
 const table_view_mode: contextkey.Expr = .{ .Equals = .{ .key = markers.MARKERS_VIEW_MODE_CONTEXT_KEY, .value = .{ .string = "table" } } };
-const problems_visible: contextkey.Expr = .{ .Equals = .{ .key = markers.MARKERS_VISIBILITY_CONTEXT_KEY, .value = .{ .boolean = true } } };
+// Terminal palette entries remain available for an empty or filtered view.
+// problemsVisibility belongs to the tree, not to its enclosing view.
+const problems_visible: contextkey.Expr = .{ .Defined = "view." ++ markers.Markers.MARKERS_VIEW_ID ++ ".visible" };
 const filter_focused: contextkey.Expr = .{ .Equals = .{ .key = markers.MARKERS_VIEW_FILTER_FOCUS_CONTEXT_KEY, .value = .{ .boolean = true } } };
 const show_errors: contextkey.Expr = .{ .Equals = .{ .key = markers.MARKERS_FILTER_ERRORS_CONTEXT_KEY, .value = .{ .boolean = true } } };
 const show_warnings: contextkey.Expr = .{ .Equals = .{ .key = markers.MARKERS_FILTER_WARNINGS_CONTEXT_KEY, .value = .{ .boolean = true } } };

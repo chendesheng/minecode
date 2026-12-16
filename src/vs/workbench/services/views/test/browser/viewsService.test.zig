@@ -31,6 +31,8 @@ pub fn Tests(comptime Window: type, comptime factory: @import("../../../../brows
             const keys = wb.core.context_keys;
             try std.testing.expect(try wb.openPanelContainer(PROBLEMS_CONTAINER_ID));
             try std.testing.expectEqualStrings(markers_common.Markers.MARKERS_VIEW_ID, keys.getContextKeyValue("focusedView").string);
+            try std.testing.expect(keys.getContextKeyValue("view.workbench.panel.markers.view.visible").boolean);
+            try std.testing.expect(!keys.getContextKeyValue("problemsVisibility").boolean);
             try std.testing.expect(try wb.openPanelContainer(PROBLEMS_CONTAINER_ID));
             try std.testing.expectEqual(1, probe.changes);
             try std.testing.expect(try wb.openPanelContainer(OUTPUT_CONTAINER_ID));
