@@ -3369,7 +3369,6 @@ pub const TerminalWorkbench = struct {
             .io = self.io,
             .language = providers.api,
             .context = self,
-            .notify = notifyPasteDropError,
             .show_status = showPasteDropSelector,
             .hide_status = hidePasteDropSelector,
         } });
@@ -5273,11 +5272,6 @@ fn executeEditorCommand(context: *anyopaque, command_id: []const u8) anyerror!vo
     if (try self.paste_drop_controller.tryExecuteEditorCommand(editor, command_id)) return;
     if (try editor.executeShortcutCommand(command_id)) return;
     try self.commands.execute(command_id);
-}
-
-fn notifyPasteDropError(context: *anyopaque, message: []const u8) void {
-    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    host.setStatusHint("{s}", .{message});
 }
 
 fn showPasteDropSelector(context: *anyopaque, label: []const u8) void {

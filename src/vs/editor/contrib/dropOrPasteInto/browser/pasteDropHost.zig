@@ -33,6 +33,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
+const notification = @import("../../../../platform/notification/common/notification.zig");
 const clipboard_mod = @import("../../../../platform/clipboard/common/clipboardService.zig");
 const configuration = @import("../../../../platform/configuration/common/configuration.zig");
 const IConfigurationService = configuration.IConfigurationService;
@@ -69,9 +70,7 @@ pub const Services = struct {
     language_features: features.ILanguageFeaturesService,
     bulk_edit: bulk_edit.IBulkEditService,
     configuration: ?IConfigurationService = null,
-    /// User-visible error boundary (status hint or editor message).
-    notify_context: *anyopaque = undefined,
-    notify: ?*const fn (context: *anyopaque, message: []const u8) void = null,
+    notifications: ?notification.INotificationService = null,
     /// The post-edit widget's "Show paste/drop options..." affordance.
     status_context: *anyopaque = undefined,
     show_status: ?*const fn (context: *anyopaque, label: []const u8) void = null,
@@ -486,8 +485,8 @@ pub const Binding = struct {
 
     fn notifyErrorCallback(context: *anyopaque, message: []const u8) void {
         const self: *Binding = @ptrCast(@alignCast(context));
-        if (self.host.services.notify) |notify| {
-            notify(self.host.services.notify_context, message);
+        if (self.host.services.notifications) |service| {
+            service.err(.{ .text = message });
         } else {
             self.editor.setMessage("{s}", .{message});
         }
@@ -755,7 +754,6 @@ pub const CommandController = struct {
         io: Io,
         language: features.ILanguageFeaturesService,
         context: *anyopaque,
-        notify: *const fn (*anyopaque, []const u8) void,
         show_status: *const fn (*anyopaque, []const u8) void,
         hide_status: *const fn (*anyopaque) void,
     };
@@ -771,8 +769,7 @@ pub const CommandController = struct {
             .bulk_edit = (try accessor.get(bulk_edit.bulk_edit_service_id)).*,
             .configuration = (try accessor.get(configuration.configuration_service_id)).*,
             .quick_input = (try accessor.get(quick_input_mod.quick_input_service_id)).*,
-            .notify_context = options.context,
-            .notify = options.notify,
+            .notifications = (try accessor.get(notification.notification_service_id)).*,
             .status_context = options.context,
             .show_status = options.show_status,
             .hide_status = options.hide_status,
