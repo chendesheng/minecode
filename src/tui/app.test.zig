@@ -413,7 +413,8 @@ test "app: registering an activity preserves Vim prompt focus between frames" {
     // The extension host can contribute a view after the prompt is painted
     // and before the next key. No intervening render should be necessary.
     try workbench.activity_bar_part.addActivity(.{ .id = "test.view", .name = "Test View" });
-    try std.testing.expect(host.dispatchKey(&keys.items[backspace]));
+    node.ownerDocument().dispatchEvent(&keys.items[backspace]);
+    try std.testing.expect(keys.items[backspace].default_prevented);
     try std.testing.expectEqualStrings("e x", box.getValue());
     try std.testing.expect(node.ownerDocument().focusedElement() == node);
 }
@@ -438,19 +439,29 @@ test "app: Helix pattern prompts mount an editable status input and release focu
     defer out.deinit();
     for ("/?sS", [_][]const u8{ "NOR search:", "NOR search:", "NOR select:", "NOR split:" }) |key, label| {
         try std.testing.expect(host.dispatchKey(&.{ .key = .{ .char = key } }));
+        const document = workbench.ui_window.document();
+        // Paste can follow the opening key in the same read.
+        var paste = ui.KeyEvent{ .key = .{ .text = "h猫" } };
+        document.dispatchEvent(&paste);
+        try std.testing.expect(paste.default_prevented and paste.propagation_stopped);
         try terminal_workbench.renderFrame(workbench, &out.writer);
         const box = part.activeInput() orelse return error.MissingPrompt;
         const node = box.currentNode() orelse return error.MissingPromptNode;
         try std.testing.expect(node.ownerDocument().focusedElement() == node);
         try std.testing.expectEqualStrings(label, part.model.findEntry("helix.status").?.item.text());
-        try std.testing.expect(box.isEmpty());
-        try std.testing.expect(host.dispatchKey(&.{ .key = .{ .text = "h猫" } }));
-        try std.testing.expect(host.dispatchKey(&.{ .key = .left }));
-        try std.testing.expect(host.dispatchKey(&.{ .key = .delete }));
+        try std.testing.expectEqualStrings("h猫", box.getValue());
+        _ = document.dispatchKey(.left, .{});
+        _ = document.dispatchKey(.delete, .{});
         try terminal_workbench.renderFrame(workbench, &out.writer);
         try std.testing.expectEqualStrings("h", box.getValue());
         try std.testing.expect(box.focused);
-        try std.testing.expect(host.dispatchKey(&.{ .key = .escape }));
+        if (key == '/') {
+            var outside = ui.MouseEvent{ .kind = .down, .button = .left, .x = 0, .y = 0 };
+            _ = try workbench.ui_window.dispatchMouseAt(&outside);
+        } else {
+            const escape = document.dispatchKey(.escape, .{});
+            try std.testing.expect(escape.default_prevented);
+        }
         try std.testing.expect(part.activeInput() == null);
     }
 }

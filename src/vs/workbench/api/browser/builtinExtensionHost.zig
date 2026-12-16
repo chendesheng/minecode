@@ -537,8 +537,31 @@ const StatusEntryState = struct {
     id: []u8,
     name: []u8,
     accessor: statusbar_part.EntryAccessor,
+    document: ?*ui.Document,
     text: [256]u8 = undefined,
     text_len: usize = 0,
+
+    // Minecode's modal extensions lend their status entry a prompt. Listen
+    // after Quick Input and before the focused node, even when a second key
+    // arrives before presentation has mounted the borrowed InputBox.
+    fn listeners(self: *StatusEntryState) ui.Listener {
+        return .{ .context = self, .capture = true, .key_down = onKeyDown, .mouse_down = onMouseDown };
+    }
+
+    fn onKeyDown(context: ?*anyopaque, event: *ui.KeyEvent) void {
+        const self: *StatusEntryState = @ptrCast(@alignCast(context.?));
+        if (event.default_prevented or self.accessor.activeInput() == null) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        _ = self.host.dispatchKey(event);
+    }
+
+    fn onMouseDown(context: ?*anyopaque, event: *ui.MouseEvent) void {
+        const self: *StatusEntryState = @ptrCast(@alignCast(context.?));
+        const input = self.accessor.activeInput() orelse return;
+        if (input.currentNode()) |node| if (node.contains(event.target)) return;
+        self.host.resetKeyInput();
+    }
 
     fn setText(context: *anyopaque, text: []const u8, input: ?*ui.InputBox) void {
         const self: *StatusEntryState = @ptrCast(@alignCast(context));
@@ -555,6 +578,7 @@ const StatusEntryState = struct {
 
     fn dispose(context: *anyopaque) void {
         const self: *StatusEntryState = @ptrCast(@alignCast(context));
+        if (self.document) |doc| _ = doc.removeEventListener(self.listeners());
         self.accessor.dispose();
         self.host.allocator.free(self.id);
         self.host.allocator.free(self.name);
@@ -579,7 +603,10 @@ fn createStatusEntry(context: *anyopaque, id: []const u8, name: []const u8, opti
         .id = id_copy,
         .name = name_copy,
         .accessor = accessor,
+        .document = if (accessor.part.ui_window) |window| window.document() else null,
     };
+    errdefer accessor.dispose();
+    if (state.document) |doc| try doc.addEventListener(state.listeners());
     return .{
         .context = state,
         .set_text_fn = StatusEntryState.setText,

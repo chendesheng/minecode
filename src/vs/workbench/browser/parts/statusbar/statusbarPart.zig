@@ -63,6 +63,11 @@ pub const EntryAccessor = struct {
         self.part.updateEntry(self.handle, entry);
     }
 
+    pub fn activeInput(self: EntryAccessor) ?*ui.InputBox {
+        const input = self.part.input orelse return null;
+        return if (input.handle == self.handle) input.box else null;
+    }
+
     pub fn dispose(self: EntryAccessor) void {
         self.part.removeEntry(self.handle);
     }
@@ -354,14 +359,6 @@ pub const StatusbarPart = struct {
 
     pub fn activeInput(self: *const StatusbarPart) ?*ui.InputBox {
         return if (self.input) |input| input.box else null;
-    }
-
-    pub fn inputAt(self: *const StatusbarPart, x: usize, y: usize) ?*ui.InputBox {
-        const input = self.activeInput() orelse return null;
-        const node = input.currentNode() orelse return null;
-        const window = node.ownerDocument().defaultView() orelse return null;
-        if (!node.contains(window.elementFromPoint(x, y) catch return null)) return null;
-        return input;
     }
 
     fn renderInput(self: *StatusbarPart, window: *ui.Window) !void {

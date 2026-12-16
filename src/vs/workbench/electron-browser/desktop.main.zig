@@ -1108,16 +1108,8 @@ const InputDelivery = struct {
                     self.needs_render.* = true;
                     return;
                 }
-                // A mounted extension input owns editing and submission, even
-                // for keys also bound by the workbench or the editor.
-                const modal_host = self.helix_runtime.host orelse self.vim_runtime.host;
-                if (!workbench.quick_access.isOpen() and workbench.statusbar.main_part.activeInput() != null) {
-                    if (modal_host) |host| {
-                        _ = host.dispatchKey(event);
-                        self.needs_render.* = true;
-                        return;
-                    }
-                }
+                if (!workbench.quick_access.isOpen() and workbench.statusbar.main_part.activeInput() != null)
+                    return workbench.ui_window.document().dispatchEvent(event);
                 if (try terminal_workbench.dispatchPriorityKeybinding(workbench, event)) return;
                 workbench.statusbar.main_part.clearHover();
                 if (workbench.quick_access.isOpen()) return workbench.ui_window.document().dispatchEvent(event);
@@ -1136,7 +1128,7 @@ const InputDelivery = struct {
                 if (workbench.sidebar_part.dispatchKey(event)) return;
                 if (workbench.activeTab()) |tab| if (tab.handleHeaderKey(event)) return;
 
-                if (modal_host) |host| {
+                if (self.helix_runtime.host orelse self.vim_runtime.host) |host| {
                     const editor_focused = workbench.focus == .editor;
                     const text_editor = if (workbench.activeTab()) |tab| tab.codeEditorControl() != null else false;
                     if (!workbench.is_pasting and editor_focused and text_editor and
@@ -1197,10 +1189,6 @@ const InputDelivery = struct {
                     const doc = workbench.ui_window.document();
                     return doc.dispatchMouse(doc.root.?, event);
                 }
-                const statusbar = workbench.statusbar.main_part;
-                if (event.kind == .down and statusbar.activeInput() != null and statusbar.inputAt(event.x, event.y) == null) {
-                    if (self.helix_runtime.host orelse self.vim_runtime.host) |host| host.resetKeyInput();
-                }
                 if (workbench.quick_access.isOpen()) {
                     const doc = workbench.ui_window.document();
                     return doc.dispatchMouse(doc.elementFromPoint(event.x, event.y) orelse doc.root.?, event);
@@ -1222,7 +1210,7 @@ const InputDelivery = struct {
                 const focus_gained = event.kind == .down and workbench.focus != .editor;
                 if (event.kind == .down) {
                     workbench.focusEditor();
-                    if (!current.hasCustomControl()) {
+                    if (!current.hasCustomControl() or workbench.statusbar.main_part.activeInput() != null) {
                         const modal_host = self.helix_runtime.host orelse self.vim_runtime.host;
                         if (modal_host) |host| host.resetKeyInput();
                     }
