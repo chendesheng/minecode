@@ -285,7 +285,7 @@ test "app: decoded editor keydown can cancel a window shortcut before dispatch" 
         }
     }.cancelFirst);
     defer editor.on_did_key_down.unlisten(listener);
-    var keys = try input.decodeKeys(a, "\x10\x10");
+    var keys = try input.decodeKeys(a, "\x10x\x10");
     defer keys.deinit(a);
     try delivery.dispatch(.{ .key = keys.items[0] }, 0);
     if (failure) |err| return err;
@@ -295,6 +295,12 @@ test "app: decoded editor keydown can cancel a window shortcut before dispatch" 
     try delivery.dispatch(.{ .key = keys.items[1] }, 1);
     if (failure) |err| return err;
     try std.testing.expectEqual(2, count);
+    const typed = try editor.model.getLineContent(1);
+    defer typed.deinit();
+    try std.testing.expectEqualStrings("xtest", typed.items);
+    try delivery.dispatch(.{ .key = keys.items[2] }, 2);
+    if (failure) |err| return err;
+    try std.testing.expectEqual(3, count);
     try std.testing.expect(wb.quick_access.isOpen());
 }
 

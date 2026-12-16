@@ -980,6 +980,7 @@ pub const View = struct {
     /// handle the key.
     pub fn dispatchKey(self: *View, event: *ui.KeyEvent) bool {
         if (self.dispatchSelectionCopy(event)) return true;
+        if (event.in_default_action) return false;
         self.ensureRendered() catch return false;
         const target = self.focusedElement() orelse {
             // A standalone control may receive input before gaining DOM focus.
@@ -987,9 +988,9 @@ pub const View = struct {
             self.emitKeyDown(event);
             return event.default_prevented or event.propagation_stopped;
         };
-        // In editing mode the editor keybinding handles Tab. Sequential focus
-        // traversal goes through dispatchTabFocus when Tab Moves Focus is on.
-        if (target == self.root_node and (event.key == .tab or event.key == .backtab)) {
+        // Explicit editor commands already have an editing default. Only
+        // deliver their listeners here, without reentering the native action.
+        if (target == self.root_node) {
             _ = ui.event.dispatchSyntheticKey(target, event);
         } else {
             self.renderSurface().document().dispatchEvent(event);

@@ -763,7 +763,11 @@ pub const Tab = struct {
         const element = self.element orelse created: {
             const node = try createElement(doc);
             errdefer node.release();
-            if (self.terminal_control) |control| try node.addEventListener(control.listener);
+            if (self.terminal_control) |control| {
+                try node.addEventListener(control.listener);
+            } else if (self.registered_pane == null and !self.isDiff() and !self.isMultiDiff()) {
+                try node.setKeyDefaultAction(.{ .context = self, .run = onTextInput });
+            }
             self.element = node;
             break :created node;
         };
@@ -823,8 +827,18 @@ pub const Tab = struct {
         }
     }
 
-    /// Mounted query controls use ordinary DOM dispatch. The editor body
-    /// still runs through its native input adapter before DOM defaults.
+    // TextAreaEditContextInput delivers input after uncanceled keydown.
+    // The terminal has no separate browser input event, so apply the
+    // decoded text or editing command as the control's native default.
+    fn onTextInput(context: *anyopaque, event: *ui.KeyEvent) bool {
+        const self: *Tab = @ptrCast(@alignCast(context));
+        if (!self.hasNativeKeyFocus(event.target orelse return false) or !self.view.hasEditorFocus()) return false;
+        self.handleEditorKey(event, time_compat.milliTimestamp(self.editor.clockIo()), null) catch |err| {
+            self.editor.setMessage("input failed: {s}", .{@errorName(err)});
+        };
+        return true;
+    }
+
     pub fn hasNativeKeyFocus(self: *const Tab, target: *ui.Node) bool {
         if (self.terminal_control != null or self.markdown_preview != null or self.registered_pane != null) return false;
         const element = self.element orelse return false;
@@ -1305,6 +1319,7 @@ pub const Tab = struct {
         self.on_did_change_control = null;
         const instance_element = self.element;
         if (instance_element) |element| {
+            element.clearKeyDefaultAction();
             if (self.terminal_control) |control| _ = element.removeEventListener(control.listener);
         }
         defer if (instance_element) |element| {

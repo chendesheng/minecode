@@ -191,6 +191,15 @@ fn dispatchWindowKey(workbench: *Workbench, key: *const ui.KeyEvent) bool {
     return ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &event, null);
 }
 
+// A native editor default (such as Home) can still run after the window
+// declined the shortcut. Only the listener cancels the keydown.
+fn dispatchWindowShortcut(workbench: *Workbench, key: *const ui.KeyEvent) bool {
+    _ = workbench.ensureGlobalService() catch return false;
+    var event = key.*;
+    workbench.ui_window.document().dispatchEvent(&event);
+    return event.default_prevented;
+}
+
 fn pumpDiffForTests(workbench: *Workbench) !void {
     var guard: usize = 0;
     while (workbench.editor_opening.isResolvingDiff() and guard < 5000) : (guard += 1) {
@@ -4468,7 +4477,10 @@ test "Workbench: list keybindings route to the focused sidebar" {
     var y = ui.KeyEvent{ .key = .{ .char = 'y' } };
     // The binding is gated by `listFocus`; the editor does not match it.
     workbench.focusEditor();
-    try std.testing.expect(!dispatchWindowKey(workbench, &y));
+    try std.testing.expect(dispatchWindowKey(workbench, &y));
+    const first_y = try workbench.activeTab().?.editor.model.getLineContent(1);
+    defer first_y.deinit();
+    try std.testing.expectEqualStrings("ya", first_y.items);
     workbench.focusSidebar();
     // Unhandled side bar keys reach the keybinding resolver, like DOM bubbling.
     try std.testing.expect(dispatchWindowKey(workbench, &y));
@@ -4485,7 +4497,10 @@ test "Workbench: list keybindings route to the focused sidebar" {
     }
     try std.testing.expect(old != workbench.user_keybindings.current);
     workbench.focusEditor();
-    try std.testing.expect(!dispatchWindowKey(workbench, &y));
+    try std.testing.expect(dispatchWindowKey(workbench, &y));
+    const second_y = try workbench.activeTab().?.editor.model.getLineContent(1);
+    defer second_y.deinit();
+    try std.testing.expectEqualStrings("yb", second_y.items);
     workbench.focusSidebar();
     // The removed user binding no longer moves the selection; the reloaded one does.
     try std.testing.expect(!dispatchWindowKey(workbench, &y));
@@ -6908,28 +6923,28 @@ test "Workbench: user keybindings override defaults, honor when and removals" {
     workbench.focusEditor();
 
     const ctrl_alt_g = ui.KeyEvent{ .key = .{ .char = 'g' }, .mods = .{ .ctrl = true, .alt = true } };
-    try std.testing.expect(dispatchWindowKey(workbench, &ctrl_alt_g));
+    try std.testing.expect(dispatchWindowShortcut(workbench, &ctrl_alt_g));
     try std.testing.expect(workbench.isQuickAccessOpen());
     try closeQuickAccess(workbench);
 
     // A user binding with the same chord as a default wins.
     var ctrl_b = ui.KeyEvent{ .key = .{ .char = 'b' }, .mods = .{ .ctrl = true } };
-    try std.testing.expect(dispatchWindowKey(workbench, &ctrl_b));
+    try std.testing.expect(dispatchWindowShortcut(workbench, &ctrl_b));
     try std.testing.expect(workbench.isQuickAccessOpen());
     try closeQuickAccess(workbench);
 
     // `when` clauses use the shared context keys.
     const ctrl_alt_n = ui.KeyEvent{ .key = .{ .char = 'n' }, .mods = .{ .ctrl = true, .alt = true } };
-    try std.testing.expect(dispatchWindowKey(workbench, &ctrl_alt_n));
+    try std.testing.expect(dispatchWindowShortcut(workbench, &ctrl_alt_n));
     try std.testing.expect(workbench.isQuickAccessOpen());
     try closeQuickAccess(workbench);
     const ctrl_alt_m = ui.KeyEvent{ .key = .{ .char = 'm' }, .mods = .{ .ctrl = true, .alt = true } };
-    try std.testing.expect(!dispatchWindowKey(workbench, &ctrl_alt_m));
+    try std.testing.expect(!dispatchWindowShortcut(workbench, &ctrl_alt_m));
     try std.testing.expect(!workbench.isQuickAccessOpen());
 
     // Unknown commands are filtered so they cannot swallow typing.
     const ctrl_alt_u = ui.KeyEvent{ .key = .{ .char = 'u' }, .mods = .{ .ctrl = true, .alt = true } };
-    try std.testing.expect(!dispatchWindowKey(workbench, &ctrl_alt_u));
+    try std.testing.expect(!dispatchWindowShortcut(workbench, &ctrl_alt_u));
 
     // Reloading applies removals: Ctrl+B no longer resolves globally.
     try writeKeybindingsFile(&tmp, io, keybindings_path, allocator,
@@ -6938,8 +6953,8 @@ test "Workbench: user keybindings override defaults, honor when and removals" {
         \\]
     );
     try workbench.setKeybindingsPaths(&.{keybindings_path});
-    try std.testing.expect(!dispatchWindowKey(workbench, &ctrl_b));
-    try std.testing.expect(!dispatchWindowKey(workbench, &ctrl_alt_g));
+    try std.testing.expect(!dispatchWindowShortcut(workbench, &ctrl_b));
+    try std.testing.expect(!dispatchWindowShortcut(workbench, &ctrl_alt_g));
 }
 
 test "Find reads language options before paint and observes settings changes immediately" {
@@ -8878,10 +8893,10 @@ test "Workbench: Alt-Q quits clean through the lifecycle" {
     _ = try workbench.core.on_did_shutdown.listen(&did_shutdown, Listener.onDidShutdown);
 
     const ctrl_q = ui.KeyEvent{ .key = .{ .char = 'q' }, .mods = .{ .ctrl = true } };
-    try std.testing.expect(!dispatchWindowKey(workbench, &ctrl_q));
+    try std.testing.expect(!dispatchWindowShortcut(workbench, &ctrl_q));
     try std.testing.expect(!did_shutdown);
     const alt_q = ui.KeyEvent{ .key = .{ .char = 'q' }, .mods = .{ .alt = true } };
-    try std.testing.expect(dispatchWindowKey(workbench, &alt_q));
+    try std.testing.expect(dispatchWindowShortcut(workbench, &alt_q));
     try std.testing.expect(!workbench.isDialogOpen());
     try std.testing.expect(workbench.lifecycle.will_shutdown);
     try std.testing.expect(did_shutdown);
@@ -17895,12 +17910,12 @@ test "Workbench: status bar navigation uses upstream context-key command registr
     wb.focusEditor();
     try std.testing.expect(!context.getContextKeyValue("statusBarFocused").boolean);
     try std.testing.expect(wb.commands.get("workbench.statusBar.focusFirst") != null);
-    try std.testing.expect(!dispatchWindowKey(wb, &.{ .key = .home }));
+    try std.testing.expect(!dispatchWindowShortcut(wb, &.{ .key = .home }));
     wb.focusStatusBar();
     try std.testing.expect(context.getContextKeyValue("statusBarFocused").boolean);
-    try std.testing.expect(dispatchWindowKey(wb, &.{ .key = .end }));
+    try std.testing.expect(dispatchWindowShortcut(wb, &.{ .key = .end }));
     const last = wb.statusbar.main_part.focusedHandle().?;
-    try std.testing.expect(dispatchWindowKey(wb, &.{ .key = .home }));
+    try std.testing.expect(dispatchWindowShortcut(wb, &.{ .key = .home }));
     try std.testing.expect(wb.statusbar.main_part.focusedHandle().? != last);
     // Both the upstream command and the legacy user-binding alias are
     // registered in the same command registry, not a native switch table.
@@ -20741,14 +20756,14 @@ test "Word highlights drive the active editor context and upstream F7 action bef
     const contribution = tab.editor.getInstantiatedContribution(@import("../vs/editor/contrib/wordHighlighter/browser/wordHighlighter.zig").WordHighlighterContribution).?;
     try std.testing.expect(!keys.getContextKeyValue("hasWordHighlights").boolean);
     const f7: ui.KeyEvent = .{ .key = .f7 };
-    try std.testing.expect(!dispatchWindowKey(wb, &f7));
+    try std.testing.expect(!dispatchWindowShortcut(wb, &f7));
     contribution.trigger();
     try std.testing.expect(tab.editor.has_word_highlights);
     try std.testing.expect(keys.getContextKeyValue("hasWordHighlights").boolean);
-    try std.testing.expect(dispatchWindowKey(wb, &f7));
+    try std.testing.expect(dispatchWindowShortcut(wb, &f7));
     try std.testing.expectEqual(Position.init(1, 6), tab.editor.modelCursorPosition());
     const previous: ui.KeyEvent = .{ .key = .f7, .mods = .{ .shift = true } };
-    try std.testing.expect(dispatchWindowKey(wb, &previous));
+    try std.testing.expect(dispatchWindowShortcut(wb, &previous));
     try std.testing.expectEqual(Position.init(1, 1), tab.editor.modelCursorPosition());
     contribution.stopHighlighting();
     try std.testing.expect(!keys.getContextKeyValue("hasWordHighlights").boolean);
@@ -23101,7 +23116,7 @@ test "Workbench: suspend is bound to ctrl+z unless the terminal has focus" {
     }.run });
 
     const ctrl_z = ui.KeyEvent{ .key = .{ .char = 'z' }, .mods = .{ .ctrl = true } };
-    try std.testing.expect(dispatchWindowKey(wb, &ctrl_z));
+    try std.testing.expect(dispatchWindowShortcut(wb, &ctrl_z));
     try std.testing.expectEqual(@as(usize, 1), suspends);
 
     // A focused integrated terminal keeps Ctrl+Z for the process running in
@@ -23110,7 +23125,7 @@ test "Workbench: suspend is bound to ctrl+z unless the terminal has focus" {
     const terminal_focus = try keys.createKey("terminalFocus", .{ .boolean = true });
     terminal_focus.set(.{ .boolean = true });
     defer terminal_focus.set(.{ .boolean = false });
-    try std.testing.expect(!dispatchWindowKey(wb, &ctrl_z));
+    try std.testing.expect(!dispatchWindowShortcut(wb, &ctrl_z));
     try std.testing.expectEqual(@as(usize, 1), suspends);
 }
 
