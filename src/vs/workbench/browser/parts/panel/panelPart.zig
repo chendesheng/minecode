@@ -648,7 +648,9 @@ pub const PanelPart = struct {
         for (parsed.value) |stored| {
             const item = self.pane.bar.findItem(stored.id) orelse continue;
             item.pinned = stored.pinned;
-            item.visible = stored.visible;
+            // Registered containers already have live descriptor state.
+            // Cached visibility is a fallback for unknown contributions.
+            if (!self.composite_bar.view_container_disposables.contains(stored.id)) item.visible = stored.visible;
         }
         if (try self.pane.bar.reorderByIds(ids.items)) self.title_signature = null;
     }

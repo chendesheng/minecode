@@ -1551,7 +1551,7 @@ pub const TerminalWorkbench = struct {
             ViewRegistration.pointerSlot(extensions_views.ExtensionsListView, &self.extensions_controller.list, .{ .container = extensions_views.ExtensionsListView.ID }),
         }) |registration| try self.window_views.registerView(registration);
         self.views_api = self.window_views.interface();
-        self.output_view = .{ .service = &self.output_service, .views = self.views_api, .pane = &self.panel_part.pane, .layout = self.layout_api, .host = .{ .context = self, .changed = outputViewChanged, .open_path = openOutputPathHost }, .quick_input = self.quick_access.inputService() };
+        self.output_view = .{ .service = &self.output_service, .views = self.views_api, .pane = &self.panel_part.pane, .layout = self.layout_api, .host = .{ .context = self, .changed = requestWorkbenchFrame, .open_path = openOutputPathHost }, .quick_input = self.quick_access.inputService() };
         errdefer {
             self.output_view.?.deinit();
             self.output_view = null;
@@ -1666,7 +1666,6 @@ pub const TerminalWorkbench = struct {
         self.panel_part.attachWindow(&self.window_events, &self.ui_window.pointer);
         self.panel_part.attachStorage(self.storage_service.api);
         try self.panel_part.restoreCompositeBarOrder();
-        self.syncPanelContainerVisibility() catch {};
         _ = try self.services.set(@import("../../platform/workspaces/common/workspaces.zig").workspaces_service_id, &self.workspaces_api);
         for (self.workspace.getWorkspace().folders.items) |folder| try self.workspaces_api.addRecentlyOpened(.{ .kind = .folder, .path = folder.resource });
         _ = try self.services.set(@import("../services/host/browser/host.zig").host_service_id, &self.host_api);
@@ -1780,6 +1779,12 @@ pub const TerminalWorkbench = struct {
             .list_search = &self.list_search_controller,
         });
         self.sidebar_part.attachActivityBar(&self.activity_bar_part);
+        self.view_containers_registry = views_mod.ViewContainersRegistry.init(self.allocator);
+        errdefer self.view_containers_registry.deinit();
+        self.views_registry = .init(self.allocator);
+        errdefer self.views_registry.deinit();
+        self.view_descriptor_service = ViewDescriptorService.init(self.allocator, &self.view_containers_registry);
+        errdefer self.view_descriptor_service.deinit();
         self.panel_part = PanelPart.init(self.allocator);
         errdefer self.panel_part.deinit();
         try self.panel_part.attachPresentation(self.ui_window, &self.activity_service, .{
@@ -1794,12 +1799,6 @@ pub const TerminalWorkbench = struct {
         try self.sidebar_part.base.register(layout_service);
         try self.panel_part.base.register(layout_service);
         try self.activity_bar_part.base.register(layout_service);
-        self.view_containers_registry = views_mod.ViewContainersRegistry.init(self.allocator);
-        errdefer self.view_containers_registry.deinit();
-        self.views_registry = .init(self.allocator);
-        errdefer self.views_registry.deinit();
-        self.view_descriptor_service = ViewDescriptorService.init(self.allocator, &self.view_containers_registry);
-        errdefer self.view_descriptor_service.deinit();
         self.window_views = ViewsService.init(self.allocator, &self.view_descriptor_service, &self.sidebar_part);
         self.window_views.activity_bar = &self.activity_bar_part;
         errdefer self.window_views.deinit();
@@ -1830,7 +1829,7 @@ pub const TerminalWorkbench = struct {
         self.statusbar = try StatusbarService.init(self.allocator);
         self.statusbar.main_part.attachWindow(self.ui_window);
         errdefer self.statusbar.deinit();
-        self.progress_service = .{ .allocator = self.allocator, .notifications = self.notification_api, .statusbar = &self.statusbar, .window = &self.window_events, .changed = .{ .context = self, .run = progressChanged } };
+        self.progress_service = .{ .allocator = self.allocator, .notifications = self.notification_api, .statusbar = &self.statusbar, .window = &self.window_events, .changed = .{ .context = self, .run = requestWorkbenchFrame } };
         errdefer self.progress_service.deinit();
         self.language_status = .init(self.allocator);
         errdefer self.language_status.deinit();
@@ -2933,7 +2932,6 @@ pub const TerminalWorkbench = struct {
         const was_hidden = !self.layout.isVisible(.panel);
         if (!try self.panel_part.openPaneCompositeWithFocus(id, focus)) return false;
         if (was_hidden) try self.layout.onPanelOpened();
-        try self.syncPanelContainerVisibility();
         if (focus) {
             self.setFocus(.panel);
             self.statusbar.main_part.clearFocus();
@@ -2944,41 +2942,11 @@ pub const TerminalWorkbench = struct {
         return true;
     }
 
-    /// Keeps the composite-bar title items visible. Upstream `hideIfEmpty`
-    /// hides a container only when its active view descriptors are empty;
-    /// the built-in Problems/Output/Debug Console/Terminal views have no
-    /// `when`, so their tabs stay visible regardless of content. Refactor
-    /// Preview's view has `when: ctxEnabled`, and the preview input stands in
-    /// for that condition here.
-    fn progressChanged(context: *anyopaque) void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        self.requestFrame();
-    }
-
-    fn outputViewChanged(context: *anyopaque) void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        self.syncPanelContainerVisibility() catch {};
-        self.requestFrame();
-    }
-
     /// Selects an output channel and reveals the Output view, matching
     /// `IOutputService.showChannel` plus the view reveal used by task logging.
     pub fn showOutputChannel(self: *TerminalWorkbench, id: []const u8, focus: bool) !void {
         if (!try self.output_service.showChannel(id)) return;
         _ = try self.views_api.openView(@import("../contrib/output/browser/outputView.zig").OutputViewPane, focus);
-    }
-
-    /// Appends task-system diagnostics to the `tasks` output channel.
-    fn syncPanelContainerVisibility(self: *TerminalWorkbench) !void {
-        // Built-in panel views have no `when`: upstream `hideIfEmpty` keeps
-        // their containers active no matter whether the view body is empty.
-        _ = try self.panel_part.pane.setPaneCompositeVisible(PROBLEMS_CONTAINER_ID, true);
-        _ = try self.panel_part.pane.setPaneCompositeVisible(OUTPUT_VIEW_ID, true);
-        _ = try self.panel_part.pane.setPaneCompositeVisible(DEBUG_PANEL_ID, true);
-        _ = try self.panel_part.pane.setPaneCompositeVisible(TERMINAL_CONTAINER_ID, true);
-        const bulk_active = std.mem.eql(u8, self.geometry().activePanelId(), BulkEditPane.ID);
-        const bulk_has_input = if (self.bulk_edit_preview) |*preview| preview.hasInput() else false;
-        _ = try self.panel_part.pane.setPaneCompositeVisible(BulkEditPane.ID, bulk_active or bulk_has_input);
     }
 
     pub fn terminalFocused(self: *const TerminalWorkbench) bool {
@@ -5207,9 +5175,6 @@ fn terminalWindowHost(workbench: *TerminalWorkbench) terminal_window_controller.
         fn layoutAll(context: *anyopaque) void {
             get(context).layoutAll();
         }
-        fn syncPanelVisibility(context: *anyopaque) anyerror!void {
-            try get(context).syncPanelContainerVisibility();
-        }
         fn requestFrame(context: *anyopaque) void {
             get(context).requestFrame();
         }
@@ -5259,7 +5224,6 @@ fn terminalWindowHost(workbench: *TerminalWorkbench) terminal_window_controller.
         .focus_panel = Adapter.focusPanel,
         .focus_editor = Adapter.focusEditor,
         .layout_all = Adapter.layoutAll,
-        .sync_panel_visibility = Adapter.syncPanelVisibility,
         .request_frame = Adapter.requestFrame,
         .update_part_focus = Adapter.updatePartFocus,
         .workspace_folder_path = Adapter.workspaceFolderPath,

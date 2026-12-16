@@ -40,6 +40,7 @@ pub const ViewDescriptorService = struct {
     views_registered: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     views_deregistered: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     models: std.StringHashMapUnmanaged(*ViewContainerModel) = .empty,
+    owned_models: std.ArrayList(*ViewContainerModel) = .empty,
     on_did_change_container: Emitter(ViewContainerChange),
     /// Container id -> location override, mirroring
     /// `viewContainersCustomLocations`.
@@ -138,6 +139,20 @@ pub const ViewDescriptorService = struct {
         while (models.next()) |model| model.*.setAvailable(id, available);
     }
 
+    /// Single-view composites have no separate ViewPaneContainer to own
+    /// their models. Keep these with the descriptor service for the window.
+    pub fn getOrRegisterViewContainerModel(self: *ViewDescriptorService, container: *const ViewContainer) !*ViewContainerModel {
+        if (self.models.get(container.id)) |model| return model;
+        try self.owned_models.ensureUnusedCapacity(self.allocator, 1);
+        const model = try self.allocator.create(ViewContainerModel);
+        errdefer self.allocator.destroy(model);
+        model.* = .init(self.allocator, .{ .id = container.id, .title = container.title, .icon = "" });
+        errdefer model.deinit();
+        try self.registerViewContainerModel(model);
+        self.owned_models.appendAssumeCapacity(model);
+        return model;
+    }
+
     pub fn registerViewContainerModel(self: *ViewDescriptorService, model: *ViewContainerModel) !void {
         model.context = self.context;
         try self.populateModel(model);
@@ -167,6 +182,11 @@ pub const ViewDescriptorService = struct {
         if (self.views_registered) |listener| listener.dispose();
         if (self.views_deregistered) |listener| listener.dispose();
         self.models.deinit(self.allocator);
+        for (self.owned_models.items) |model| {
+            model.deinit();
+            self.allocator.destroy(model);
+        }
+        self.owned_models.deinit(self.allocator);
         self.on_did_change_container.deinit();
         if (self.register_listener) |listener| self.registry.on_did_register.unlisten(listener);
         if (self.deregister_listener) |listener| self.registry.on_did_deregister.unlisten(listener);

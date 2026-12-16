@@ -79,7 +79,6 @@ pub const Host = struct {
     focus_panel: *const fn (*anyopaque) void,
     focus_editor: *const fn (*anyopaque) void,
     layout_all: *const fn (*anyopaque) void,
-    sync_panel_visibility: *const fn (*anyopaque) anyerror!void,
     request_frame: *const fn (*anyopaque) void,
     update_part_focus: *const fn (*anyopaque) anyerror!void,
     workspace_folder_path: *const fn (*anyopaque) ?[]const u8,
@@ -385,7 +384,6 @@ pub const Controller = struct {
     pub fn revealEditorMoved(self: *Controller, moved: bool) !void {
         if (moved) {
             if (self.service.?.count() == 0 and self.panelActive()) self.host.hide_panel(self.host.context);
-            try self.host.sync_panel_visibility(self.host.context);
         }
         self.revealEditor();
     }
@@ -451,7 +449,6 @@ pub const Controller = struct {
     pub fn onPanelTerminalsRemoved(self: *Controller, service: *TerminalService) !void {
         if (service.count() == 0) {
             if (self.panelActive() and self.terminalConfig().hide_on_last_closed) self.host.hide_panel(self.host.context);
-            try self.host.sync_panel_visibility(self.host.context);
         }
         self.host.layout_all(self.host.context);
         self.revealActiveTab();

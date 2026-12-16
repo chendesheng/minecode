@@ -7,6 +7,8 @@ const views = @import("../../common/views.zig");
 const SidebarPart = @import("sidebar/sidebarPart.zig").SidebarPart;
 const PanelPart = @import("panel/panelPart.zig").PanelPart;
 const pane = @import("paneCompositePart.zig");
+const PaneCompositeBar = @import("paneCompositeBar.zig").PaneCompositeBar;
+const ViewDescriptorService = @import("../../services/views/browser/viewDescriptorService.zig").ViewDescriptorService;
 const IPaneCompositePartService = @import("../../services/panecomposite/browser/panecomposite.zig").IPaneCompositePartService;
 
 pub const PaneCompositePartService = struct {
@@ -19,12 +21,12 @@ pub const PaneCompositePartService = struct {
 
     /// Explicit factory registration replaces the browser instantiation
     /// descriptors. Populate each part from the registry in view order.
-    pub fn populateParts(sidebar: *SidebarPart, panel: *PanelPart, descriptors: *const @import("../../services/views/browser/viewDescriptorService.zig").ViewDescriptorService) !void {
-        try populatePart(&sidebar.pane, descriptors);
-        try populatePart(&panel.pane, descriptors);
+    pub fn populateParts(sidebar: *SidebarPart, panel: *PanelPart, descriptors: *ViewDescriptorService) !void {
+        try populatePart(&sidebar.pane, null, descriptors);
+        try populatePart(&panel.pane, &panel.composite_bar, descriptors);
     }
 
-    fn populatePart(part: *pane.PaneCompositePart, descriptors: *const @import("../../services/views/browser/viewDescriptorService.zig").ViewDescriptorService) !void {
+    fn populatePart(part: *pane.PaneCompositePart, bar: ?*PaneCompositeBar, descriptors: *ViewDescriptorService) !void {
         const containers = try descriptors.getViewContainersByLocation(part.location, part.allocator);
         defer part.allocator.free(containers);
         views.sortByOrder(containers);
@@ -37,9 +39,10 @@ pub const PaneCompositePartService = struct {
                 .order = container.order,
                 .icon = container.icon,
             });
-            // Only the native panel has hideIfEmpty containers.
-            if (part.location == .panel and container.hide_if_empty)
-                _ = try part.setPaneCompositeVisible(container.id, false);
+            if (bar) |composite_bar| {
+                const model = try descriptors.getOrRegisterViewContainerModel(container);
+                if (container.hide_if_empty) try composite_bar.onDidRegisterViewContainer(part, model);
+            }
         }
     }
 
