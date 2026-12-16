@@ -1529,8 +1529,8 @@ pub const TerminalWorkbench = struct {
         self.statusbar.main_part.toggle_bar = .{ .layout_service = self.layout_api, .configuration_service = self.configuration_api };
         self.layout.pane_composite_service = self.pane_composite_api;
         self.layout.view_descriptor_service = &self.view_descriptor_service;
-        self.window_views.attach(self.pane_composite_api, self.layout_api);
         self.window_views.panel = &self.panel_part;
+        self.window_views.attach(self.pane_composite_api, self.layout_api);
         for ([_]ViewRegistration{
             ViewRegistration.pointerSlot(SearchView, &self.search_window.view, .{ .container = "search" }),
             ViewRegistration.pointerSlot(Sidebar, &self.sidebar, .{ .descriptor = "explorer" }),

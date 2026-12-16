@@ -513,6 +513,7 @@ pub const PanelPart = struct {
         if (!visible) self.cancelDrag();
         self.visible = visible;
         self.pane.setBodyFocused(self.focused and visible and self.pane.activeCompositeFocused());
+        self.pane.setBodyVisible(visible);
         if (self.activeViewPaneContainer()) |container| {
             container.setVisible(visible);
             container.setFocused(self.focused and visible);
@@ -589,6 +590,7 @@ pub const PanelPart = struct {
             self.visible = true;
             try self.base.setVisible(true);
         }
+        self.pane.setBodyVisible(true);
         if (self.activeViewPaneContainer()) |container| {
             container.setVisible(true);
             container.setFocused(self.focused);
@@ -941,11 +943,7 @@ pub const PanelPart = struct {
         const target = self.drag_target orelse return false;
         if (self.pane.getPaneComposite(target.id) == null) return false;
         if (self.pane.active_id) |active| if (std.mem.eql(u8, active, target.id)) return false;
-        const opened = self.pane.openPaneComposite(target.id, false) catch return false;
-        if (opened == null) return false;
-        self.title_signature = null;
-        self.on_did_change.fire({}) catch {};
-        return true;
+        return self.openPaneCompositeWithFocus(target.id, false) catch false;
     }
 };
 

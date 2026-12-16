@@ -39,6 +39,7 @@ pub const ViewRegistration = struct {
 
 pub const ViewsService = struct {
     allocator: Allocator,
+    on_did_change_view_visibility: api.ViewVisibilityEmitter,
     view_descriptor_service: *descriptors_mod.ViewDescriptorService,
     sidebar: *SidebarPart,
     panel: ?*PanelPart = null,
@@ -49,7 +50,7 @@ pub const ViewsService = struct {
     view_registrations: std.StringHashMapUnmanaged(ViewRegistration) = .empty,
 
     pub fn init(allocator: Allocator, descriptors: *descriptors_mod.ViewDescriptorService, sidebar: *SidebarPart) ViewsService {
-        return .{ .allocator = allocator, .view_descriptor_service = descriptors, .sidebar = sidebar };
+        return .{ .allocator = allocator, .on_did_change_view_visibility = .init(allocator), .view_descriptor_service = descriptors, .sidebar = sidebar };
     }
 
     pub fn deinit(self: *ViewsService) void {
@@ -57,6 +58,9 @@ pub const ViewsService = struct {
             var iterator = self.custom_containers.keyIterator();
             self.disposeCustomContainer(iterator.next().?.*);
         }
+        self.sidebar.pane.view_visibility = null;
+        if (self.panel) |panel| panel.pane.view_visibility = null;
+        self.on_did_change_view_visibility.deinit();
         self.custom_containers.deinit(self.allocator);
         self.view_registrations.deinit(self.allocator);
     }
@@ -64,6 +68,8 @@ pub const ViewsService = struct {
     pub fn attach(self: *ViewsService, panes: IPaneCompositePartService, layout: layout_mod.IWorkbenchLayoutService) void {
         self.pane_composite_service = panes;
         self.layout_service = layout;
+        self.sidebar.pane.view_visibility = &self.on_did_change_view_visibility;
+        if (self.panel) |panel| panel.pane.view_visibility = &self.on_did_change_view_visibility;
     }
 
     pub fn registerView(self: *ViewsService, registration: ViewRegistration) !void {
@@ -195,7 +201,7 @@ pub const ViewsService = struct {
     }
 
     pub fn interface(self: *ViewsService) api.IViewsService {
-        return .{ .context = self, .get_active_view = getActiveViewWithId, .get_view = getViewWithId, .open_view = openView, .is_view_visible = isViewVisible, .close_view = closeView };
+        return .{ .context = self, .on_did_change_view_visibility = &self.on_did_change_view_visibility, .get_active_view = getActiveViewWithId, .get_view = getViewWithId, .open_view = openView, .is_view_visible = isViewVisible, .close_view = closeView };
     }
 
     fn resolveView(self: *ViewsService, id: []const u8) ?ViewRegistration {

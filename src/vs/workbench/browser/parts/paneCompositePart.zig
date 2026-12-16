@@ -73,6 +73,7 @@ pub const CompositeBody = struct {
     /// The merged single-view body supplies the same live view to layout
     /// and IViewsService. Lazy factories may populate the slot during mount.
     pub const SingleView = struct {
+        visible: bool = false,
         id: []const u8,
         context: *anyopaque,
         get: *const fn (*anyopaque) ?*anyopaque,
@@ -189,6 +190,7 @@ pub const PaneCompositePart = struct {
     /// `AbstractPaneCompositePart.compositeBarPosition`: `null` while the part
     /// does not host the composite bar.
     composite_bar_position: ?CompositeBarPosition = null,
+    view_visibility: ?*@import("../../services/views/common/viewsService.zig").ViewVisibilityEmitter = null,
     on_did_pane_composite_open: Emitter(OpenEvent),
     on_did_pane_composite_close: Emitter([]const u8),
     on_did_change: Emitter(void),
@@ -227,6 +229,7 @@ pub const PaneCompositePart = struct {
         self.content_area = content;
         if (self.active_id) |id| {
             try self.showComposite(id);
+            self.setBodyVisible(self.visible);
             self.updateComposite();
         }
         return content;
@@ -282,6 +285,7 @@ pub const PaneCompositePart = struct {
         errdefer _ = self.bodies.remove(id);
         if (self.active_id) |active| if (std.mem.eql(u8, id, active)) {
             if (self.activeContainer()) |parent| if (body.mount) |mount| try mount(body.context, parent);
+            self.setBodyVisible(self.visible);
             self.onBodyChanged(id);
         };
     }
@@ -355,6 +359,20 @@ pub const PaneCompositePart = struct {
         return layout(body.context, self.activeContainer() orelse return false, options);
     }
 
+    /// A merged single-view composite has no separate ViewPaneContainer.
+    /// Publish its body transitions at the same boundary as expanded panes.
+    pub fn setBodyVisible(self: *PaneCompositePart, visible: bool) void {
+        const body = self.bodies.getPtr(self.active_id orelse return) orelse return;
+        self.changeViewVisibility(body, visible);
+    }
+
+    fn changeViewVisibility(self: *PaneCompositePart, body: *CompositeBody, visible: bool) void {
+        const view = if (body.single_view) |*view| view else return;
+        if (visible == view.visible or (visible and !body.hasView())) return;
+        view.visible = visible;
+        if (self.view_visibility) |event| event.fire(.{ .id = view.id, .visible = visible }) catch {};
+    }
+
     pub fn setBodyFocused(self: *PaneCompositePart, focused: bool) void {
         const body = self.activeBody() orelse return;
         if (body.set_focused) |set| set(body.context, focused);
@@ -386,7 +404,8 @@ pub const PaneCompositePart = struct {
     }
 
     pub fn unregisterBody(self: *PaneCompositePart, id: []const u8) void {
-        const entry = self.bodies.fetchRemove(id) orelse return;
+        var entry = self.bodies.fetchRemove(id) orelse return;
+        self.changeViewVisibility(&entry.value, false);
         if (entry.value.unmount) |unmount| unmount(entry.value.context);
         if (entry.value.dispose) |dispose| dispose(entry.value.context);
         self.onBodyChanged(id);
@@ -590,6 +609,7 @@ pub const PaneCompositePart = struct {
         self.active_id = null;
         self.last_active_id = current;
         _ = self.bar.deactivate();
+        if (self.bodies.getPtr(current)) |body| self.changeViewVisibility(body, false);
         try self.setTitleActions(&.{}, &.{});
         try self.on_did_pane_composite_close.fire(current);
         self.updateComposite();

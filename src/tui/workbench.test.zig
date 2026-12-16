@@ -3851,6 +3851,37 @@ test "Workbench: Problems view mode persists across a fresh window reload" {
     }
 }
 
+test "Workbench: view visibility follows panel selection, hide and restore exactly once" {
+    const window = try TestWindow.init(std.testing.allocator, std.testing.io, &.{}, 100, 24);
+    defer window.deinit();
+    const wb = window.workbench;
+    const views = @import("../vs/workbench/services/views/common/viewsService.zig");
+    const Probe = struct {
+        service: views.IViewsService,
+        visible: std.ArrayList(bool) = .empty,
+        consistent: bool = true,
+
+        fn changed(event: views.ViewVisibilityChange, self: *@This()) !void {
+            if (!std.mem.eql(u8, event.id, OUTPUT_CONTAINER_ID)) return;
+            self.consistent = self.consistent and self.service.isViewVisible(event.id) == event.visible;
+            try self.visible.append(std.testing.allocator, event.visible);
+        }
+    };
+    var probe = Probe{ .service = wb.views_api };
+    defer probe.visible.deinit(std.testing.allocator);
+    const changes = wb.views_api.on_did_change_view_visibility.?;
+    const listener = try changes.listen(&probe, Probe.changed);
+    defer changes.unlisten(listener);
+    try std.testing.expect(try wb.openPanelContainer(OUTPUT_CONTAINER_ID));
+    try std.testing.expect(try wb.openPanelContainer(OUTPUT_CONTAINER_ID));
+    try std.testing.expect(try wb.openPanelContainer(PROBLEMS_CONTAINER_ID));
+    try std.testing.expect(try wb.openPanelContainer(OUTPUT_CONTAINER_ID));
+    try wb.layout.setPartHidden(true, .panel);
+    try wb.layout.setPartHidden(false, .panel);
+    try std.testing.expectEqualSlices(bool, &.{ true, false, true, false, true }, probe.visible.items);
+    try std.testing.expect(probe.consistent);
+}
+
 test "Workbench: Output mounted link click opens its file and wheel scrolls once" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
