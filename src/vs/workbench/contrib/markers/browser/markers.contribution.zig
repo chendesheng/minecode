@@ -12,6 +12,70 @@ const key_codes = @import("../../../../base/common/keyCodes.zig");
 const markers = @import("../common/markers.zig");
 const MarkersView = @import("markersView.zig").MarkersView;
 
+/// Port of ActivityUpdater. A terminal badge keeps the existing error and
+/// warning glyphs. The fixed Problems view maps directly to its container.
+pub const ActivityUpdater = struct {
+    const MarkerService = @import("../../../../platform/markers/common/markerService.zig").MarkerService;
+    const MarkerChangeEvent = @import("../../../../platform/markers/common/markerService.zig").MarkerChangeEvent;
+    const ActivityService = @import("../../../services/activity/browser/activityService.zig").ActivityService;
+    const container_id = markers.Markers.MARKERS_CONTAINER_ID;
+    const id = markers.Markers.MARKERS_VIEW_ID;
+
+    pub const Dependencies = struct {
+        instance: *ActivityUpdater,
+        activities: *ActivityService,
+        service: *const ?*MarkerService,
+    };
+
+    activities: ?*ActivityService = null,
+    service: ?*MarkerService = null,
+    listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
+    text: [64]u8 = undefined,
+    published: bool = false,
+
+    pub fn createContribution(_: ServicesAccessor, args: *Dependencies) !@import("../../../../base/common/lifecycle.zig").IDisposable {
+        const self = args.instance;
+        self.activities = args.activities;
+        errdefer self.dispose();
+        if (args.service.*) |service| try self.attach(service);
+        return .from(ActivityUpdater, self, dispose);
+    }
+
+    pub fn attach(self: *ActivityUpdater, service: *MarkerService) !void {
+        // Language providers and Restored can arrive in either order.
+        if (self.activities == null or self.service == service) return;
+        const listener = try service.on_marker_changed.listenDisposable(self, onMarkerChanged);
+        if (self.listener) |old| old.dispose();
+        self.listener = listener;
+        self.service = service;
+        try self.updateBadge();
+    }
+
+    fn onMarkerChanged(_: MarkerChangeEvent, self: *ActivityUpdater) !void {
+        try self.updateBadge();
+    }
+
+    fn updateBadge(self: *ActivityUpdater) !void {
+        const stats = self.service.?.getStatistics();
+        if (stats.errors + stats.warnings + stats.infos == 0) return self.clear();
+        const text = try @import("std").fmt.bufPrint(&self.text, "✖ {d} ⚠ {d}", .{ stats.errors, stats.warnings });
+        self.published = true;
+        try self.activities.?.setViewContainerActivity(container_id, .{ .id = id, .badge = .{ .description = text } });
+    }
+
+    fn clear(self: *ActivityUpdater) void {
+        if (!self.published) return;
+        self.published = false;
+        self.activities.?.removeActivity(container_id, id);
+    }
+
+    fn dispose(self: *ActivityUpdater) void {
+        if (self.listener) |listener| listener.dispose();
+        self.clear();
+        self.* = .{};
+    }
+};
+
 const tree_view_mode: contextkey.Expr = .{ .Equals = .{ .key = markers.MARKERS_VIEW_MODE_CONTEXT_KEY, .value = .{ .string = "tree" } } };
 const table_view_mode: contextkey.Expr = .{ .Equals = .{ .key = markers.MARKERS_VIEW_MODE_CONTEXT_KEY, .value = .{ .string = "table" } } };
 const problems_visible: contextkey.Expr = .{ .Equals = .{ .key = markers.MARKERS_VISIBILITY_CONTEXT_KEY, .value = .{ .boolean = true } } };

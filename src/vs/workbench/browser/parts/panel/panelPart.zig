@@ -52,10 +52,7 @@ const time_compat = @import("../../../../base/common/timeCompat.zig");
 
 pub const Position = layout_mod.Position;
 
-/// A composite-bar badge. Upstream badges come from the activity service; the
-/// workbench passes the Problems error/warning counts here.
-pub const Badge = pane.Badge;
-
+const ActivityService = @import("../../../services/activity/browser/activityService.zig").ActivityService;
 const Part = @import("../../part.zig").Part;
 const ViewPaneContainer = @import("../views/viewPaneContainer.zig").ViewPaneContainer;
 const SignalSubscription = @import("../../../../base/common/event.zig").SignalSubscription;
@@ -864,11 +861,9 @@ fn upperAscii(buf: []u8, text: []const u8) []const u8 {
     return buf[0..len];
 }
 
-fn badgeFor(badges: []const Badge, id: []const u8) []const u8 {
-    for (badges) |badge| {
-        if (std.mem.eql(u8, badge.id, id)) return badge.text;
-    }
-    return "";
+fn badgeFor(activities: ?*const ActivityService, id: []const u8) []const u8 {
+    const service = activities orelse return "";
+    return service.getContainerBadgeDescription(id) orelse "";
 }
 
 /// Paints the panel outline and sash highlight decorations in panel coordinates.
@@ -908,7 +903,7 @@ pub fn renderTitle(
     rect: ui.Rect,
     focused: bool,
     palette: ?*const theme_colors_mod.ThemeColors,
-    badges: []const Badge,
+    activities: ?*const ActivityService,
     active_toolbar_width: usize,
 ) !void {
     const x = rect.x.snap();
@@ -945,6 +940,8 @@ pub fn renderTitle(
         hasher.update(item.id);
         hasher.update(&[_]u8{0});
         hasher.update(&[_]u8{@intFromBool(item.visible)});
+        hasher.update(badgeFor(activities, item.id));
+        hasher.update(&[_]u8{0});
         if (part.pane.getPaneComposite(item.id)) |descriptor| {
             if (!part.show_labels) {
                 if (descriptor.icon) |icon| {
@@ -955,12 +952,6 @@ pub fn renderTitle(
             hasher.update(descriptor.name);
             hasher.update(&[_]u8{0});
         }
-    }
-    for (badges) |badge| {
-        hasher.update(badge.id);
-        hasher.update(&[_]u8{0});
-        hasher.update(badge.text);
-        hasher.update(&[_]u8{0});
     }
     const signature = hasher.final();
     if (part.title_signature == signature) {
@@ -1041,7 +1032,7 @@ pub fn renderTitle(
     for (part.pane.bar.items.items) |item| {
         if (!item.visible) continue;
         const descriptor = part.pane.getPaneComposite(item.id) orelse continue;
-        const badge = badgeFor(badges, item.id);
+        const badge = badgeFor(activities, item.id);
         const active = part.pane.active_id != null and std.mem.eql(u8, part.pane.active_id.?, item.id);
         const hovered = part.hovered_id != null and std.mem.eql(u8, part.hovered_id.?, item.id);
         const drag_target = part.drag_target != null and std.mem.eql(u8, part.drag_target.?.id, item.id);
@@ -1268,9 +1259,10 @@ test "panelPart: title order, badges and hit testing" {
     _ = try part.pane.openPaneComposite("workbench.panel.markers", true);
 
     const rect = ui.Rect.fromFloats(0, 0, 100, 2);
-    try renderTitle(&part, rect, true, null, &.{
-        .{ .id = "workbench.panel.markers", .text = "\u{2716} 8 \u{26A0} 0" },
-    }, 0);
+    var activities = ActivityService.init(allocator);
+    defer activities.deinit();
+    try activities.showViewContainerActivity("workbench.panel.markers", .{ .id = "markers", .badge = .{ .description = "✖ 8 ⚠ 0" } });
+    try renderTitle(&part, rect, true, null, &activities, 0);
     try window.paintFrame();
 
     const row = try window.grid().rowText(allocator, 0);
@@ -1297,9 +1289,7 @@ test "panelPart: title order, badges and hit testing" {
     try std.testing.expect(hitTest(&part, rect, problems_col, 1) == null);
 
     _ = try part.openPaneComposite("terminal");
-    try renderTitle(&part, rect, false, null, &.{
-        .{ .id = "workbench.panel.markers", .text = "\u{2716} 8 \u{26A0} 0" },
-    }, 0);
+    try renderTitle(&part, rect, false, null, &activities, 0);
     try window.paintFrame();
     try std.testing.expectEqual(ui.cell.packColor(.{ .r = 150, .g = 150, .b = 150 }), window.grid().fg[problems_col]);
     try std.testing.expectEqual(ui.cell.packColor(.{ .r = 255, .g = 255, .b = 255 }), window.grid().fg[terminal_col]);
@@ -1321,7 +1311,7 @@ test "panelPart: active tab paints the panelTitle.activeBorder top stroke" {
     _ = try part.pane.openPaneComposite("workbench.panel.output", true);
 
     const rect = ui.Rect.fromFloats(0, 0, 100, 2);
-    try renderTitle(&part, rect, true, null, &.{}, 0);
+    try renderTitle(&part, rect, true, null, null, 0);
     try window.paintFrame();
 
     const output_bounds = part.title_nodes.items[1].node.boundingRect();
@@ -1375,7 +1365,7 @@ test "panelPart: title focus navigation activates only on keyboard activation" {
     };
 
     const rect = ui.Rect.fromFloats(0, 0, 100, 2);
-    try renderTitle(&part, rect, true, null, &.{}, 0);
+    try renderTitle(&part, rect, true, null, null, 0);
     try window.paintFrame();
     const markers_tab = part.title_nodes.items[0].node;
     const output_tab = part.title_nodes.items[1].node;
@@ -1403,7 +1393,7 @@ test "panelPart: drag targets follow the upstream 40/50 percent rule" {
     part.visible = true;
     _ = try part.pane.openPaneComposite("workbench.panel.markers", true);
     const rect = ui.Rect.fromFloats(0, 0, 100, 2);
-    try renderTitle(&part, rect, true, null, &.{}, 0);
+    try renderTitle(&part, rect, true, null, null, 0);
     try window.paintFrame();
 
     const output = part.title_nodes.items[1];
@@ -1453,7 +1443,7 @@ test "panelPart: a tab drag reorders, paints feedback and persists the order" {
     _ = try part.pane.openPaneComposite("workbench.panel.markers", true);
     const rect = ui.Rect.fromFloats(0, 0, 100, 2);
     part.base.bounds = rect;
-    try renderTitle(&part, rect, true, null, &.{}, 0);
+    try renderTitle(&part, rect, true, null, null, 0);
     try window.paintFrame();
 
     const terminal_bounds = part.title_nodes.items[3].node.boundingRect();
@@ -1476,14 +1466,14 @@ test "panelPart: a tab drag reorders, paints feedback and persists the order" {
     try std.testing.expectEqualStrings("terminal", part.drag_target.?.id);
     try std.testing.expect(part.drag_target.?.before);
     // Re-rendering paints the insertion line on the target tab.
-    try renderTitle(&part, rect, true, null, &.{}, 0);
+    try renderTitle(&part, rect, true, null, null, 0);
     try window.paintFrame();
     try std.testing.expect(window.grid().borderSetAt(terminal_bounds.x.snap(), 0).strokeAt(ui.cell_border.Segment.left) != null);
 
     // The after-target uses the tab's right edge.
     part.drag_target = .{ .id = "terminal", .before = false };
     part.title_signature = null;
-    try renderTitle(&part, rect, true, null, &.{}, 0);
+    try renderTitle(&part, rect, true, null, null, 0);
     try window.paintFrame();
     try std.testing.expect(window.grid().borderSetAt(terminal_bounds.right().snap() -| 1, 0).strokeAt(ui.cell_border.Segment.right) != null);
     part.drag_target = .{ .id = "terminal", .before = true };

@@ -2951,6 +2951,7 @@ test "Workbench: Problems panel, status count and range highlight" {
         .{ .severity = markers_mod.MarkerSeverity.Warning, .message = "second", .start_line_number = 3, .end_line_number = 3 },
     }, null);
 
+    try std.testing.expectEqualStrings("✖ 1 ⚠ 1", workbench.activity_service.getContainerBadgeDescription(PROBLEMS_CONTAINER_ID).?);
     const status = workbench.statusbar.main_part.model.findEntry("status.problems") orelse return error.TestUnexpectedResult;
     try std.testing.expect(std.mem.indexOf(u8, status.item.text(), "1") != null);
 
@@ -2976,6 +2977,9 @@ test "Workbench: Problems panel, status count and range highlight" {
     try std.testing.expect(try terminal_workbench.handlePanelKey(workbench, &enter));
     try std.testing.expectEqual(@as(usize, 2), workbench.activeTab().?.editor.modelCursorPosition().lineNumber);
     try std.testing.expect(!workbench.markers_controller.range_highlights.?.highlighted);
+
+    try service.changeOne("test", resource, &.{}, null);
+    try std.testing.expect(workbench.activity_service.getContainerBadgeDescription(PROBLEMS_CONTAINER_ID) == null);
 }
 
 test "Workbench: Problems view mode setting, context and title actions persist" {
@@ -3460,6 +3464,11 @@ test "Workbench: panel composite bar hosts Problems beside the Terminal" {
             .end_column = 2,
         },
     }, null);
+
+    // Diagnostics may arrive before ActivityUpdater is restored. Its initial
+    // badge must include them even when Problems has never been opened.
+    try restoreContributions(workbench);
+    try std.testing.expectEqualStrings("✖ 0 ⚠ 1", workbench.activity_service.getContainerBadgeDescription(PROBLEMS_CONTAINER_ID).?);
 
     // The four built-in panel views have no `when`, so their `hideIfEmpty`
     // containers are active even when the view bodies are empty.

@@ -16,9 +16,6 @@ const ListService = @import("../../../../platform/list/browser/listService.zig")
 const configuration = @import("../../../../platform/configuration/common/configuration.zig");
 const storage_mod = @import("../../../../platform/storage/common/storage.zig");
 const common = @import("../common/markers.zig");
-const marker_service_mod = @import("../../../../platform/markers/common/markerService.zig");
-const MarkerChangeEvent = marker_service_mod.MarkerChangeEvent;
-const Emitter = @import("../../../../base/common/event.zig").Emitter;
 const MarkersStatusBar = @import("markersStatusBar.zig").MarkersStatusBar;
 const RangeHighlightDecorations = @import("../../../browser/codeeditor.zig").RangeHighlightDecorations;
 const Editor = @import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
@@ -30,8 +27,7 @@ pub const Controller = struct {
     quickfix: markers_quickfix.Controller,
     markers_status: ?*MarkersStatusBar = null,
     range_highlights: ?*RangeHighlightDecorations = null,
-    marker_listener: ?Emitter(MarkerChangeEvent).ListenerId = null,
-    listened_service: ?*MarkerService = null,
+    activity: @import("markers.contribution.zig").ActivityUpdater = .{},
     ui_window: ?*ui.Window = null,
     cursor_provider: ?ui.Window.CursorRegistration = null,
     content_rect_ctx: ?*anyopaque = null,
@@ -79,7 +75,6 @@ pub const Controller = struct {
 
     pub fn deinit(self: *Controller) void {
         self.attachWindow(null, null, null);
-        self.detachMarkerListener();
         self.quickfix.deinit();
         self.state.deinit();
         if (self.view) |*view| {
@@ -90,20 +85,6 @@ pub const Controller = struct {
             highlights.destroy();
             self.range_highlights = null;
         }
-    }
-
-    pub fn listenMarkerChanges(self: *Controller, service: *MarkerService, context: anytype, comptime callback: anytype) !void {
-        if (self.marker_listener != null) return;
-        self.marker_listener = try service.on_marker_changed.listen(context, callback);
-        self.listened_service = service;
-    }
-
-    pub fn detachMarkerListener(self: *Controller) void {
-        if (self.marker_listener) |listener| {
-            if (self.listened_service) |service| service.on_marker_changed.unlisten(listener);
-            self.marker_listener = null;
-        }
-        self.listened_service = null;
     }
 
     pub fn clearHighlight(self: *Controller) void {

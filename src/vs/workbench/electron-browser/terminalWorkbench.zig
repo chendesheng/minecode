@@ -203,7 +203,6 @@ const std_uri = @import("../../base/common/stdUri.zig");
 const definitions_peek_mod = @import("../../editor/contrib/gotoSymbol/browser/peek/referencesWidget.zig");
 const definitions_peek_controller = @import("../../editor/contrib/gotoSymbol/browser/peek/definitionsPeekController.zig");
 const MarkerService = @import("../../platform/markers/common/markerService.zig").MarkerService;
-const MarkerChangeEvent = @import("../../platform/markers/common/markerService.zig").MarkerChangeEvent;
 const MarkerDecorationsService = @import("../../editor/common/services/markerDecorationsService.zig").MarkerDecorationsService;
 const markers_mod = @import("../../platform/markers/common/markers.zig");
 const SnippetsService = @import("../contrib/snippets/browser/snippetsService.zig").SnippetsService;
@@ -1459,6 +1458,7 @@ pub const TerminalWorkbench = struct {
             .outline = .{ .service = &self.outline_service, .features = &self.language_features, .configuration = &self.configuration, .markers = &self.marker_decorations, .window = &self.window_events },
             .watcher = .{ .allocator = allocator, .report = .{ .context = self, .callback = reportWatcherMessage } },
             .language_status = .{ .allocator = allocator, .statusbar = &self.statusbar, .editors = &self.editors, .theme = &self.theme_controller.theme_palette },
+            .markers_activity = .{ .instance = &self.markers_controller.activity, .activities = &self.activity_service, .service = &self.marker_service },
             .markers = .{ .allocator = allocator, .statusbar = &self.statusbar, .markers = &self.marker_service, .theme = &self.theme_controller.theme_palette, .instance = &self.markers_controller.markers_status },
             .media_status = .{ .allocator = allocator, .statusbar = &self.statusbar },
             .tasks = .{ .allocator = allocator, .service = self.task_host.?.service.?, .statusbar = &self.statusbar, .progress = &self.progress_service },
@@ -1983,9 +1983,6 @@ pub const TerminalWorkbench = struct {
         self.list_scroll_subscription = null;
         self.lists.deinit();
         self.core.disposeListeners();
-        // Unregister before the panel and Problems views are disposed: later
-        // owners (e.g. Markdown features) clear their markers during deinit.
-        self.markers_controller.detachMarkerListener();
         self.dialog_handler.destroy();
         self.dialog_service.deinit();
         self.markers_controller.deinit();
@@ -3562,6 +3559,7 @@ pub const TerminalWorkbench = struct {
         const json_features = self.json_features.?;
         const markdown_features = self.markdown_features.?;
         if (self.markers_controller.markers_status) |status| status.attach(marker_service);
+        try self.markers_controller.activity.attach(marker_service);
         if (self.markers_controller.view) |*view| view.setService(marker_service);
         if (self.outline_view) |view| try view.attachMarkerService(marker_service);
 
@@ -3630,8 +3628,6 @@ pub const TerminalWorkbench = struct {
         try self.snippets.setSnippetSuggestSupport(features.interface());
         errdefer self.snippets.clearSnippetSuggestSupport();
         try providers.registerWordSuggestions();
-        try self.markers_controller.listenMarkerChanges(marker_service, self, onMarkersChanged);
-        errdefer self.markers_controller.detachMarkerListener();
         const outline_models = try self.instantiation.invokeFunction(outline_model.getOutlineModelService, .{});
         outline_models.attachWindow(&self.window_events);
         const json_features = try @import("../services/language/common/jsonLanguageFeatures.zig").JsonLanguageFeatures.create(self.allocator, features, marker_service);
@@ -3812,10 +3808,6 @@ pub const TerminalWorkbench = struct {
         const features = self.language_features orelse return;
         widget.original_editor.attachLanguageServices(features, self.marker_service, self.marker_decorations);
         widget.modified_editor.attachLanguageServices(features, self.marker_service, self.marker_decorations);
-    }
-
-    fn onMarkersChanged(_: MarkerChangeEvent, self: *TerminalWorkbench) !void {
-        try self.syncPanelContainerVisibility();
     }
 
     /// Applies declarative language/grammar contributions to the open tabs and
@@ -6311,23 +6303,13 @@ fn renderPanelBeforePaint(context: *anyopaque) anyerror!void {
     if (geom.panelShown()) {
         const rect = geom.panelRect();
         const focused = self.focus == .terminal or self.focus == .problems or self.focus == .bulk_edit or self.focus == .output or self.focus == .repl or self.focus == .panel;
-        var badge_buf: [48]u8 = undefined;
-        var badges: [1]panel_part_mod.Badge = undefined;
-        const badge_slice: []const panel_part_mod.Badge = blk: {
-            const service = self.marker_service orelse break :blk &.{};
-            const stats = service.getStatistics();
-            if (stats.errors + stats.warnings + stats.infos == 0) break :blk &.{};
-            const text = std.fmt.bufPrint(&badge_buf, "\u{2716} {d} \u{26A0} {d}", .{ stats.errors, stats.warnings }) catch break :blk &.{};
-            badges[0] = .{ .id = PROBLEMS_CONTAINER_ID, .text = text };
-            break :blk badges[0..1];
-        };
         const active_id = geom.activePanelId();
         const terminal_active = std.mem.eql(u8, active_id, TERMINAL_CONTAINER_ID);
         const toolbar_width = if (terminal_active and self.terminal_controller.service != null)
             self.terminal_controller.tabbed_view.toolbarWidth(rect, self.terminal_controller.service.?)
         else
             0;
-        try panel_part_mod.renderTitle(&self.panel_part, rect, focused, palette, badge_slice, toolbar_width);
+        try panel_part_mod.renderTitle(&self.panel_part, rect, focused, palette, &self.activity_service, toolbar_width);
         try self.layout.layoutSashes(toolbar_width);
         const panel_container = self.panel_part.pane.activeContainer() orelse return error.ViewNotMounted;
         const content = panel_part_mod.contentRect(rect);

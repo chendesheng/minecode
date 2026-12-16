@@ -60,6 +60,7 @@ pub const WorkbenchRegistration = struct {
     outline: OutlineCreator.Dependencies,
     language_status: LanguageStatus.Dependencies,
     markers: MarkersStatus.Dependencies,
+    markers_activity: markers_contribution.ActivityUpdater.Dependencies,
     tasks: TaskStatus.Dependencies,
     media_status: MediaStatus.Dependencies,
     scm_resolver: ScmResolver.Dependencies,
@@ -74,6 +75,7 @@ pub fn registerWorkbenchContributions(registry: *@import("common/contributions.z
     try registry.registerWorkbenchContribution2(WorkspaceWatcher.ID, WorkspaceWatcher.createContribution, bindings.watcher, .{ .phase = .after_restored });
     try registry.registerWorkbenchContribution2(LanguageStatus.ID, LanguageStatus.createContribution, bindings.language_status, .{ .phase = .after_restored });
     try registry.registerWorkbenchContribution2(null, MarkersStatus.createContribution, bindings.markers, .{ .phase = .after_restored });
+    try registry.registerWorkbenchContribution2(null, markers_contribution.ActivityUpdater.createContribution, bindings.markers_activity, .{ .phase = .after_restored });
     try registry.registerWorkbenchContribution2(null, TaskStatus.createContribution, bindings.tasks, .{ .phase = .after_restored });
     try registry.registerWorkbenchContribution2(MediaStatus.ID, MediaStatus.createContribution, bindings.media_status, .{ .phase = .after_restored });
     try registry.registerWorkbenchContribution2(ImageContext.ID, ImageContext.createContribution, registry.allocator, .{ .phase = .after_restored });
