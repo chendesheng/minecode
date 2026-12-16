@@ -837,6 +837,7 @@ pub const Tab = struct {
     /// Mounted query controls use ordinary DOM dispatch. The editor body
     /// still runs through its native input adapter before DOM defaults.
     pub fn hasNativeKeyFocus(self: *const Tab, target: *ui.Node) bool {
+        if (self.terminal_control != null) return false;
         const element = self.element orelse return false;
         if (!element.contains(target)) return false;
         if (self.headerElement()) |header| if (header.contains(target)) return false;
@@ -897,7 +898,7 @@ pub const Tab = struct {
             return;
         }
         if (self.markdown_preview != null) return;
-        if (self.terminal_control != null) return;
+        if (self.terminal_control != null) return self.setEditorFocused(true);
         if (self.multi_diff) |multi| {
             multi.vtable.focus(multi.context) catch {};
             return;
@@ -1003,7 +1004,14 @@ pub const Tab = struct {
     }
 
     pub fn setEditorFocused(self: *Tab, focused: bool) void {
-        if (self.hasCustomControl() or self.terminal_control != null or self.markdown_preview != null) return;
+        if (self.terminal_control != null) {
+            const element = self.element orelse return;
+            if (focused) {
+                _ = @import("../../../../base/browser/ui/viewBody.zig").ViewBody.focusElement(element);
+            } else element.blur();
+            return;
+        }
+        if (self.hasCustomControl() or self.markdown_preview != null) return;
         if (self.multi_diff) |multi| {
             multi.vtable.set_focused(multi.context, focused) catch {};
         } else if (self.diff) |diff| {

@@ -13029,10 +13029,25 @@ test "Workbench: terminal editor moves the live instance between hosts and close
         else => return err,
     };
     const instance = service.active().?;
+    const doc = workbench.ui_window.document();
+    const view = &workbench.terminal_controller.tabbed_view;
+    var inputs: usize = 0;
+    const listener = try instance.onDidInputData.?.listenSignal(&inputs, struct {
+        fn count(n: *usize) !void {
+            n.* += 1;
+        }
+    }.count);
+    const key = ui.KeyEvent{ .key = .{ .char = 'x' } };
+    try std.testing.expect(view.terminals.element != null and doc.focusedElement() == view.terminals.element);
+    try std.testing.expect(dispatchWindowKey(workbench, &key));
+    try std.testing.expectEqual(@as(usize, 1), inputs);
     instance.emulator.feed("session state");
     try workbench.commands.execute(terminal_ids.move_to_editor);
     const pane = workbench.activePane().?;
     const tab = pane.activeTab().?;
+    try std.testing.expect(tab.element != null and doc.focusedElement() == tab.element);
+    try std.testing.expect(dispatchWindowKey(workbench, &key));
+    try std.testing.expectEqual(@as(usize, 2), inputs);
     try std.testing.expectEqual(instance, @import("../vs/workbench/contrib/terminal/browser/terminalEditorInput.zig").TerminalEditorInput.instanceOf(tab.input).?);
     try std.testing.expectEqual(@as(usize, 0), service.count());
     try std.testing.expectEqual(@as(usize, 1), workbench.terminalCount());
@@ -13064,7 +13079,13 @@ test "Workbench: terminal editor moves the live instance between hosts and close
     try std.testing.expect(release.default_prevented);
     try std.testing.expect(instance.input_encoder.button_down == null);
 
+    // Both mouse reports above also write to the PTY.
+    try std.testing.expectEqual(@as(usize, 4), inputs);
     try workbench.commands.execute(terminal_ids.move_to_panel);
+    try std.testing.expect(view.terminals.element != null and doc.focusedElement() == view.terminals.element);
+    try std.testing.expect(dispatchWindowKey(workbench, &key));
+    try std.testing.expectEqual(@as(usize, 5), inputs);
+    listener.dispose();
     var detached = ui.MouseEvent{ .kind = .down, .button = .left, .x = press.x, .y = press.y };
     workbench.ui_window.document().dispatchMouse(element, &detached);
     try std.testing.expect(!detached.default_prevented);

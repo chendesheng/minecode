@@ -4843,9 +4843,6 @@ pub const TerminalWorkbench = struct {
             // Only mounted bodies with a native input adapter defer dispatch.
             // The rest of the document follows focus, including nested fields.
             const target = focused orelse return false;
-            if (self.focus == .terminal) {
-                if (self.panel_part.pane.activeContainer()) |body| if (body.contains(target)) return false;
-            }
             if (self.activeTab()) |tab| if (tab.hasNativeKeyFocus(target)) return false;
         }
         if (ui.event.dispatchEventInFocusScope(doc, event, null) or in_overlay) return true;
@@ -6005,10 +6002,6 @@ fn terminalWindowHost(workbench: *TerminalWorkbench) terminal_window_controller.
         fn editorFocused(context: *anyopaque) bool {
             return get(context).focus == .editor;
         }
-        fn overlayBlocksInput(context: *anyopaque) bool {
-            const w = get(context);
-            return w.isDialogOpen() or w.quick_access.isOpen();
-        }
         fn quickInput(context: *anyopaque) *@import("../../platform/quickinput/browser/quickInputService.zig").QuickInputService {
             return get(context).quick_access.inputService();
         }
@@ -6076,7 +6069,7 @@ fn terminalWindowHost(workbench: *TerminalWorkbench) terminal_window_controller.
         .active_panel_id = Adapter.activePanelId,
         .panel_focused = Adapter.panelFocused,
         .editor_focused = Adapter.editorFocused,
-        .overlay_blocks_input = Adapter.overlayBlocksInput,
+        .tab_focus = &workbench.tab_focus,
         .quick_input = Adapter.quickInput,
         .close_editor_host = Adapter.closeEditorHost,
         .close_tab = Adapter.closeTab,

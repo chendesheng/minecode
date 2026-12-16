@@ -70,7 +70,7 @@ pub const Host = struct {
     active_panel_id: *const fn (*anyopaque) []const u8,
     panel_focused: *const fn (*anyopaque) bool,
     editor_focused: *const fn (*anyopaque) bool,
-    overlay_blocks_input: *const fn (*anyopaque) bool,
+    tab_focus: *const @import("../../../../editor/browser/config/tabFocus.zig").TabFocus,
     quick_input: *const fn (*anyopaque) *QuickInputService,
     close_editor_host: *const fn (*anyopaque) CloseEditorHost,
     close_tab: *const fn (*anyopaque, *GroupPane, *Tab) anyerror!void,
@@ -240,6 +240,7 @@ pub const Controller = struct {
     pub fn syncFocusedInstance(self: *Controller, blocked: bool) void {
         if (self.service) |service| {
             _ = service.setFocusedInstance(if (blocked) null else self.focusedTerminal());
+            if (!blocked and self.host.panel_focused(self.host.context) and self.panelActive()) self.tabbed_view.focusActive();
         }
     }
 
@@ -312,11 +313,13 @@ pub const Controller = struct {
         service.options.keyboard = .{
             .context = self,
             .configuration = &self.configuration,
+            .tab_focus = self.host.tab_focus,
             .keybindings = keybindings,
             .skips_shell = skipsShellForInstance,
         };
         for (0..service.instanceCount()) |index| service.instanceAt(index).?.keyboard = service.options.keyboard;
         self.service = service;
+        self.tabbed_view.service = service;
     }
 
     fn keybindings(context: *anyopaque) !*@import("../../../services/keybinding/browser/keybindingService.zig").KeybindingService {
@@ -478,7 +481,18 @@ pub const Controller = struct {
     const composite = @import("../../../browser/parts/paneCompositePart.zig");
 
     pub fn compositeBody(self: *Controller) composite.CompositeBody {
-        return .{ .context = self, .handles_pointer_focus = true, .unmount = unmountBody, .layout = layoutBody, .toolbar_width = toolbarWidth };
+        return .{ .context = self, .handles_pointer_focus = true, .mount = mountBody, .focus = focusBody, .unmount = unmountBody, .layout = layoutBody, .toolbar_width = toolbarWidth };
+    }
+
+    fn mountBody(context: *anyopaque, parent: *ui.Node) !void {
+        const self: *Controller = @ptrCast(@alignCast(context));
+        self.tabbed_view.service = self.service;
+        try self.tabbed_view.mount(parent);
+    }
+
+    fn focusBody(context: *anyopaque) void {
+        const self: *Controller = @ptrCast(@alignCast(context));
+        self.tabbed_view.focusActive();
     }
 
     fn unmountBody(context: *anyopaque) void {
@@ -525,20 +539,6 @@ pub const Controller = struct {
         if (self.tabbed_view.tab_list.focused) return null;
         const content = self.tabbed_view.layoutForService(self.host.panel_rect(self.host.context), service).terminal;
         return terminal_renderer.cursorCell(&instance.emulator, service.group.paneRect(content, service.group.active));
-    }
-
-    pub fn handleKey(self: *Controller, event: *const ui.KeyEvent) !bool {
-        if (self.host.overlay_blocks_input(self.host.context)) return false;
-        const in_panel = self.host.panel_focused(self.host.context) and self.panelActive();
-        if (in_panel and self.tabbed_view.tab_list.focused) return self.tabbed_view.dispatchKey(event);
-        const instance = self.focusedTerminal() orelse return in_panel;
-        const bindings = try self.host.ensure_global_service(self.host.context);
-        if (in_panel and self.tabbed_view.terminals.element != null) {
-            _ = self.tabbed_view.dispatchKey(event);
-        } else if (!instance.handleKey(event)) {
-            _ = bindings.dispatch(event.*);
-        }
-        return true;
     }
 
     pub fn paste(self: *Controller, content: []const u8) !void {

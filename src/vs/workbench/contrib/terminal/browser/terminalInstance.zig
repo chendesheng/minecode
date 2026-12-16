@@ -599,6 +599,7 @@ pub const TerminalInstance = struct {
     pub const Keyboard = struct {
         context: *anyopaque,
         configuration: *const @import("terminalConfigurationService.zig").TerminalConfigurationService,
+        tab_focus: *const @import("../../../../editor/browser/config/tabFocus.zig").TabFocus,
         keybindings: *const fn (*anyopaque) anyerror!*@import("../../../services/keybinding/browser/keybindingService.zig").KeybindingService,
         skips_shell: *const fn (*anyopaque, []const u8) bool,
     };
@@ -606,6 +607,7 @@ pub const TerminalInstance = struct {
     pub fn handleKey(self: *TerminalInstance, event: *const ui.KeyEvent) bool {
         if (self.exit != null) return true;
         if (self.keyboard) |keyboard| {
+            if ((event.key == .tab or event.key == .backtab) and keyboard.tab_focus.getTabFocusMode()) return false;
             const bindings = keyboard.keybindings(keyboard.context) catch return true;
             const result = bindings.softDispatch(event.*);
             const skip = if (result.commandId) |id| keyboard.skips_shell(keyboard.context, id) else false;

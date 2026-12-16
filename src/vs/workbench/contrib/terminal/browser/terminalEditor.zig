@@ -33,6 +33,7 @@ fn createTab(context: *anyopaque, base: *EditorInput, _: @import("../../../brows
         .instance = input.instance,
         .listener = .{
             .context = input.instance,
+            .key_down = onKey,
             .mouse_down = onMouse,
             .mouse_up = onMouse,
             .mouse_move = onMouse,
@@ -46,6 +47,14 @@ fn createTab(context: *anyopaque, base: *EditorInput, _: @import("../../../brows
         .release_input = releaseInput,
     };
     return tab;
+}
+
+fn onKey(context: ?*anyopaque, event: *ui.KeyEvent) void {
+    if (event.default_prevented) return;
+    const instance: *TerminalInstance = @ptrCast(@alignCast(context.?));
+    if (!instance.handleKey(event)) return;
+    event.preventDefault();
+    event.stopPropagation();
 }
 
 // terminalEditor.ts _registerListeners. The retained instance element

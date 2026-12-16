@@ -36,6 +36,22 @@ pub const TerminalTabbedView = struct {
     body: @import("../../../../base/browser/ui/viewBody.zig").ViewBody = .{},
     dom_signature: ?u64 = null,
 
+    pub fn mount(self: *TerminalTabbedView, parent: *ui.Node) !void {
+        try self.terminals.mountWithListener(parent, self.inputListener());
+        try self.body.mountWithListener(parent, self.inputListener());
+        for ([_]*ui.Node{ self.terminals.element.?, self.body.element.? }) |element| {
+            if (!element.isFocusableFlag()) {
+                element.setFocusable(true);
+                try element.setTabIndex(-1);
+            }
+        }
+    }
+
+    pub fn focusActive(self: *TerminalTabbedView) void {
+        const target = if (self.tab_list.focused) self.body.element else self.terminals.element;
+        if (target) |element| _ = element.focus();
+    }
+
     pub fn setListFocused(self: *TerminalTabbedView, focused: bool) void {
         if (self.tab_list.focused == focused) return;
         self.tab_list.focused = focused;
@@ -45,9 +61,9 @@ pub const TerminalTabbedView = struct {
             self.tab_list.focus_index = self.tab_list.selection_index;
         }
         if (focused) {
-            if (self.body.element) |node| _ = node.focus();
+            self.focusActive();
         } else if (self.body.element) |node| {
-            if (node.contains(node.ownerDocument().focusedElement())) node.blur();
+            if (node.contains(node.ownerDocument().focusedElement())) self.focusActive();
         }
         if (self.on_list_focus) |listener| listener.changed(listener.context);
     }
@@ -341,11 +357,6 @@ pub const TerminalTabbedView = struct {
             }
         }
         return false;
-    }
-
-    pub fn dispatchKey(self: *TerminalTabbedView, key: *const ui.KeyEvent) bool {
-        const target = if (self.tab_list.focused) self.body else self.terminals;
-        return target.dispatchKey(key);
     }
 
     fn onMouseLeave(ctx: ?*anyopaque, _: *ui.MouseEvent) void {
@@ -665,7 +676,7 @@ pub const TerminalTabbedView = struct {
         self.visible_tabs = visible_tabs;
         const panel_bg = tabs.color(palette, "panel.background", .{ 30, 30, 33 });
         const terminal_bg = if (palette) |colors| colors.colorOr("terminal.background", panel_bg) else panel_bg;
-        try self.terminals.mountWithListener(parent, self.inputListener());
+        try self.mount(parent);
         const container = try self.terminals.layout(l.terminal.x.snap(), l.terminal.y.snap(), l.terminal.w.snap(), l.terminal.h.snap(), terminal_bg);
         // A pane is visible only while its active group's split contains it.
         // Hide first and let the loop below restore the retained nodes that
@@ -690,9 +701,6 @@ pub const TerminalTabbedView = struct {
                 }
             }
         }
-        try self.body.mountWithListener(parent, self.inputListener());
-        self.body.element.?.setFocusable(true);
-        try self.body.element.?.setTabIndex(-1);
         try self.renderChromeDom(service, rect, l, title_end, title_right, palette, panel_bg, terminal_bg);
         if (tabs_resized) if (self.list_focus) |*focus| focus.notifyScrollChanged();
     }

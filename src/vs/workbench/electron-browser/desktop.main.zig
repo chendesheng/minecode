@@ -1066,7 +1066,6 @@ const InputDelivery = struct {
                 // A focused DOM control has already received this event,
                 // including the window resolver and the browser defaults.
                 if (event.document != null) return;
-                if (try workbench.terminal_controller.handleKey(event)) return;
 
                 if (!workbench.is_pasting and workbench.focus == .editor and workbench.builtin_host.dispatchEditorKey(event)) return;
                 if (try terminal_workbench.handleGlobalKey(workbench, event)) return;
