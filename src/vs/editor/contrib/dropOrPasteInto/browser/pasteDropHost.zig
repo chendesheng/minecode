@@ -90,6 +90,7 @@ pub const PasteDropHost = struct {
     services: Services,
     shared: controller_mod.CopyPasteControllerShared,
     bindings: std.ArrayList(*Binding),
+    editor_added: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     /// Heap copy of `Services.language_features`; the per-editor controllers
     /// retain this pointer for their lifetime.
     language_features: *features.ILanguageFeaturesService,
@@ -110,7 +111,20 @@ pub const PasteDropHost = struct {
         return self;
     }
 
+    /// CopyPasteController is eager in copyPasteContribution.ts. Terminal
+    /// services may start later, so also bind controls restored before them.
+    pub fn bindEditors(self: *PasteDropHost, editors: @import("../../../browser/services/codeEditorService.zig").ICodeEditorService) !void {
+        if (editors.on_code_editor_add) |added| self.editor_added = try added.listenDisposable(self, onEditorAdd);
+        for (editors.listCodeEditors()) |control| try onEditorAdd(control, self);
+    }
+
+    fn onEditorAdd(control: @import("../../../browser/editorBrowser.zig").ICodeEditor, self: *PasteDropHost) !void {
+        const editor = Editor.fromInterface(control) orelse return;
+        try self.attach(editor);
+    }
+
     pub fn deinit(self: *PasteDropHost) void {
+        if (self.editor_added) |listener| listener.dispose();
         while (self.bindings.items.len > 0) {
             const binding = self.bindings.pop().?;
             binding.destroy();
@@ -762,10 +776,6 @@ pub const CommandController = struct {
             allocator.destroy(paste_drop);
             self.host = null;
         }
-    }
-
-    pub fn attach(self: *const CommandController, editor: *Editor) void {
-        if (self.host) |paste_drop| paste_drop.attach(editor) catch {};
     }
 
     pub fn tryExecuteEditorCommand(self: *const CommandController, editor: *Editor, command_id: []const u8) !bool {

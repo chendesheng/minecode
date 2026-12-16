@@ -15883,12 +15883,20 @@ test "Code editor service publishes registration changes after updating live edi
     try std.testing.expect(widget.breadcrumbs_factory == null);
     try wb.enableLanguageFeatures();
     try std.testing.expect(widget.breadcrumbs_factory != null);
+    const paste = wb.paste_drop_controller.host.?;
+    try std.testing.expect(paste.findBinding(widget.original_editor) != null);
+    try std.testing.expect(paste.findBinding(widget.modified_editor) != null);
     try std.testing.expectEqual(wb.language_features, widget.original_editor.language_features);
     try std.testing.expectEqual(wb.language_features, widget.modified_editor.language_features);
     try wb.commands.execute("workbench.action.closeAllEditors");
+    try std.testing.expectEqual(0, paste.bindingCount());
     try std.testing.expectEqual(1, probe.diff_removed);
     try std.testing.expectEqual(probe.added, probe.removed);
     try wb.openPath(path);
+    try std.testing.expectEqual(1, paste.bindingCount());
+    try wb.commands.execute("workbench.action.splitEditor");
+    try std.testing.expectEqual(2, paste.bindingCount());
+    try std.testing.expect(paste.findBinding(wb.activeTab().?.editor) != null);
     try std.testing.expectEqual(wb.language_features, wb.activeTab().?.editor.language_features);
     try std.testing.expectEqual(wb.marker_service, wb.activeTab().?.editor.marker_service);
 }

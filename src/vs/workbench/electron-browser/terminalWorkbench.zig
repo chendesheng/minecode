@@ -1194,7 +1194,6 @@ pub const TerminalWorkbench = struct {
                         editor.document.label_service = host.label_api;
                         editor.attachCodeEditorService(host.code_editor_api, host.instantiation) catch {};
                         editor.attachKeybindingDispatch(.{ .context = host, .dispatch = dispatchEditorKeybinding, .lookup = lookupEditorKeybinding });
-                        host.paste_drop_controller.attach(editor);
                         host.configured_languages.applyToEditor(editor);
                         if (host.language_catalog_api) |catalog| editor.applyLanguageCatalog(catalog) catch {};
                         host.maybeStartJsonLanguageServer(editor);
@@ -3543,7 +3542,6 @@ pub const TerminalWorkbench = struct {
         try self.ensureConfiguration();
         try self.createLanguageServices();
         const marker_service = self.marker_service.?;
-        const paste_drop = self.paste_drop_controller.host.?;
         const json_features = self.json_features.?;
         const markdown_features = self.markdown_features.?;
         if (self.markers_controller.markers_status) |status| status.attach(marker_service);
@@ -3554,13 +3552,8 @@ pub const TerminalWorkbench = struct {
         for (self.part.group_views.items) |pane| {
             for (pane.tabs.items) |tab| {
                 if (tab.isMultiDiff()) continue;
-                paste_drop.attach(tab.editor) catch {};
                 json_features.attachDocument(tab.editor.document);
                 markdown_features.attachDocument(tab.editor.document);
-                if (tab.diff) |diff| {
-                    paste_drop.attach(diff.widget.original_editor) catch {};
-                    paste_drop.attach(diff.widget.modified_editor) catch {};
-                }
                 self.attachLanguageContributionServices(tab);
             }
         }
@@ -3602,7 +3595,11 @@ pub const TerminalWorkbench = struct {
             .has_text_focus = pasteDropHasTextFocus,
             .quick_input = self.quick_input_api,
         });
-        errdefer paste_drop.deinit();
+        errdefer {
+            paste_drop.deinit();
+            self.allocator.destroy(paste_drop);
+        }
+        try paste_drop.bindEditors(self.code_editor_api);
         try self.snippets.setSnippetSuggestSupport(features.interface());
         errdefer self.snippets.clearSnippetSuggestSupport();
         try providers.registerWordSuggestions();
@@ -4481,14 +4478,6 @@ pub const TerminalWorkbench = struct {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         self.editor_configuration.applyToTab(tab);
         self.attachLanguageContributionServices(tab);
-        // Copied panes are fresh editor views, not fresh inputs: they bypass
-        // `configure_editor`, so attach the per-editor paste/drop binding here
-        // as well. It is idempotent.
-        self.paste_drop_controller.attach(tab.editor);
-        if (tab.diff) |diff| {
-            self.paste_drop_controller.attach(diff.widget.original_editor);
-            self.paste_drop_controller.attach(diff.widget.modified_editor);
-        }
         self.instantiation.invokeFunction(@import("../workbench.common.main.zig").attachDiffEditorContributions, .{tab}) catch {};
         if (!tab.isImage()) self.registerWorkingCopy(tab);
     }
