@@ -286,7 +286,6 @@ pub fn handleSashMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
     _ = self.ui_window.dispatchMouseAt(&mouse) catch return false;
     if (!mouse.default_prevented) return false;
     if (event.kind == .move) {
-        if (self.layout.workbench_grid.sashes.hovered == .panel) self.panel_part.setHovered(null);
         if (pane) |view| if (view.sash_hovered != null) self.clearSidebarViewHover();
     }
     self.ui_window.pointer = self.layout.workbench_grid.sashes.pointer() orelse self.part.sashes.pointer() orelse
@@ -541,38 +540,6 @@ pub fn handleSidebarMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
         };
     }
     return true;
-}
-
-/// Dispatch the title or the active panel view through its retained body.
-pub fn handlePanelMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
-    if (!self.geometry().panelShown()) return false;
-    const rect = self.geometry().panelRect();
-    const rect_x = rect.x.snap();
-    const rect_y = rect.y.snap();
-    const rect_width = rect.w.snap();
-    const rect_height = rect.h.snap();
-    if (rect_width == 0 or rect_height == 0) return false;
-    if (event.x < rect_x or event.x >= rect_x + rect_width) {
-        self.panel_part.setHovered(null);
-        return false;
-    }
-    if (event.y < rect_y or event.y >= rect_y + rect_height) {
-        self.panel_part.setHovered(null);
-        return false;
-    }
-
-    if (self.terminalPanelActive() and (event.y != rect_y or !self.panel_part.hasTitleControlAt(event.x, event.y))) {
-        if (event.y != rect_y) self.panel_part.setHovered(null);
-        if (self.terminal_controller.tabbed_view.dispatchMouse(self.ui_window, event)) |handled| return handled;
-    }
-    if (event.y == rect_y) {
-        return dispatchPartMouse(self, self.panel_part.base.title_area, event);
-    }
-
-    self.panel_part.setHovered(null);
-    if (self.terminalPanelActive()) return false;
-    if (event.kind == .down) self.layout_api.focusPart(.panel);
-    return dispatchPartMouse(self, self.panel_part.pane.activeContainer(), event);
 }
 
 pub fn editorMouseEvent(self: *Workbench, event: ui.MouseEvent) ?struct { tab: *Tab, event: ui.MouseEvent } {

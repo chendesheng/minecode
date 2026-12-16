@@ -58,6 +58,9 @@ pub const CompositeBody = struct {
     /// Inline input (e.g. a filter) handles Escape before part-level shortcuts.
     input_focused: ?*const fn (*anyopaque) bool = null,
     consume_unhandled_keys: bool = false,
+    /// Native controls can have separate focus targets for tabs, panes and
+    /// toolbar buttons. They choose which presses transfer keyboard focus.
+    handles_pointer_focus: bool = false,
 
     pub fn viewSlot(comptime T: type, slot: *?T) CompositeBody {
         const Adapter = struct {

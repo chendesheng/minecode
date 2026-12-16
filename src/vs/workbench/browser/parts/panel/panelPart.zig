@@ -164,6 +164,7 @@ pub const PanelPart = struct {
             .mouse_down = onTitleMouse,
             .mouse_up = onTitleMouse,
             .mouse_move = onTitleMouse,
+            .mouse_leave = onTitleLeave,
             .key_down = onTitleKey,
         });
         return node.retain();
@@ -196,16 +197,17 @@ pub const PanelPart = struct {
         return self.titleTarget(window.elementFromPoint(x, y) catch return null);
     }
 
-    pub fn hasTitleControlAt(self: *const PanelPart, x: usize, y: usize) bool {
-        return self.titleTargetAt(x, y) != null;
-    }
-
     fn activateTitle(self: *PanelPart, target: TitleTarget) void {
         if (target.action) {
             self.runTitleAction(target.id()) catch {};
         } else if (self.panes) |panes| {
             _ = panes.openPaneComposite(target.id(), .panel, true) catch false;
         }
+    }
+
+    fn onTitleLeave(context: ?*anyopaque, _: *ui.MouseEvent) void {
+        const self: *PanelPart = @ptrCast(@alignCast(context.?));
+        self.setHovered(null);
     }
 
     fn onTitleMouse(context: ?*anyopaque, event: *ui.MouseEvent) void {
@@ -262,7 +264,17 @@ pub const PanelPart = struct {
 
     fn createContentArea(base: *Part, parent: *ui.Node) !*ui.Node {
         const self: *PanelPart = @fieldParentPtr("base", base);
-        return self.pane.createContentArea(parent);
+        const content = try self.pane.createContentArea(parent);
+        try content.addEventListener(.{ .context = self, .capture = true, .mouse_down = onContentPress });
+        return content;
+    }
+
+    // Terminal focus adaptation for AbstractPaneCompositePart's focus tracker.
+    // Give the panel focus before an inner control chooses a more specific target.
+    fn onContentPress(context: ?*anyopaque, _: *ui.MouseEvent) void {
+        const self: *PanelPart = @ptrCast(@alignCast(context.?));
+        if (self.pane.activeBody()) |body| if (body.handles_pointer_focus) return;
+        if (self.layout_service) |manager| manager.interface().focusPart(.panel);
     }
 
     pub fn deinit(self: *PanelPart) void {

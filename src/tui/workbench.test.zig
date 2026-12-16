@@ -3425,13 +3425,13 @@ test "Workbench: Output mounted link click opens its file and wheel scrolls once
     // The host only forwards the wheel event into the mounted view. The view
     // listener owns the one scroll and the host must not add a second.
     const body_bounds = view.body.element.?.boundingRect();
-    var wheel = ui.MouseEvent{
+    const wheel = ui.MouseEvent{
         .kind = .wheel,
         .x = body_bounds.x.snap() + 2,
         .y = body_bounds.y.snap() + 2,
         .delta_y = -1,
     };
-    try std.testing.expect(terminal_workbench.handlePanelMouse(workbench, &wheel));
+    try dispatchWindowPointer(workbench, wheel);
     try std.testing.expectEqual(@as(usize, 1), view.scroll);
     try std.testing.expect(!view.auto_scroll);
     try renderFrame(workbench, &out.writer);
@@ -3612,13 +3612,13 @@ test "Workbench: panel title hosts the four upstream panel tabs" {
     // Tabs activate on release, like the browser action bar: pressing Output
     // only arms the drag.
     const output_bounds = workbench.panel_part.title_nodes.items[1].node.boundingRect();
-    var tab_down = ui.MouseEvent{ .kind = .down, .button = .left, .x = output_bounds.x.snap() + 1, .y = output_bounds.y.snap() };
-    try std.testing.expect(terminal_workbench.handlePanelMouse(workbench, &tab_down));
+    const tab_down = ui.MouseEvent{ .kind = .down, .button = .left, .x = output_bounds.x.snap() + 1, .y = output_bounds.y.snap() };
+    try dispatchWindowPointer(workbench, tab_down);
     try std.testing.expectEqualStrings(DEBUG_CONTAINER_ID, workbench.geometry().activePanelId());
     var tab_up = tab_down;
     tab_up.kind = .up;
     try std.testing.expect(!dispatchCapturedPointer(workbench, &tab_up));
-    try std.testing.expect(terminal_workbench.handlePanelMouse(workbench, &tab_up));
+    try dispatchWindowPointer(workbench, tab_up);
     try std.testing.expectEqualStrings(OUTPUT_CONTAINER_ID, workbench.geometry().activePanelId());
     try std.testing.expectEqual(Focus.output, workbench.focus);
 
@@ -3629,9 +3629,13 @@ test "Workbench: panel title hosts the four upstream panel tabs" {
     var right = ui.KeyEvent{ .key = .right };
     try std.testing.expect(workbench.dispatchFocusedDomKey(&right));
     try std.testing.expectEqualStrings(OUTPUT_CONTAINER_ID, workbench.geometry().activePanelId());
-    workbench.panel_part.setHovered(DEBUG_CONTAINER_ID);
+    const debug_bounds = workbench.panel_part.title_nodes.items[2].node.boundingRect();
+    try dispatchWindowPointer(workbench, .{ .kind = .move, .x = debug_bounds.x.snap() + 1, .y = debug_bounds.y.snap() });
+    try std.testing.expectEqualStrings(DEBUG_CONTAINER_ID, workbench.panel_part.hovered_id.?);
     try renderFrame(workbench, &out.writer);
     try std.testing.expectEqual(workbench.panel_part.title_nodes.items[2].node, workbench.ui_window.document().focusedElement().?);
+    try dispatchWindowPointer(workbench, .{ .kind = .move, .x = debug_bounds.x.snap() + 1, .y = debug_bounds.y.snap() + 1 });
+    try std.testing.expect(workbench.panel_part.hovered_id == null);
     var activate = ui.KeyEvent{ .key = .enter };
     try std.testing.expect(workbench.dispatchFocusedDomKey(&activate));
     try std.testing.expectEqualStrings(DEBUG_CONTAINER_ID, workbench.geometry().activePanelId());
@@ -13008,7 +13012,7 @@ test "Workbench: dragging the sash above the bottom panel resizes it" {
     try std.testing.expect(panel_part_mod.hitTest(&workbench.panel_part, title, x, y) != null);
     const title_press = ui.MouseEvent{ .kind = .down, .x = x, .y = y, .button = .left };
     try std.testing.expect(!terminal_workbench.handleSashMouse(workbench, &title_press));
-    try std.testing.expect(terminal_workbench.handlePanelMouse(workbench, &title_press));
+    try dispatchWindowPointer(workbench, title_press);
 
     const panel = workbench.panel_part.base.bounds.?;
     const divider_x = ui.cell.snap(panel.floatX() + panel.floatW() / 2);
@@ -14694,6 +14698,11 @@ fn pumpSidebarForTests(workbench: *Workbench) void {
         _ = sidebar.pollLoad();
         if (sidebar.hasPendingLoad()) std.Io.sleep(workbench.async_io, .fromMilliseconds(1), .awake) catch {};
     }
+}
+
+fn dispatchWindowPointer(workbench: *Workbench, sample: ui.MouseEvent) !void {
+    var event = sample;
+    _ = try workbench.ui_window.dispatchMouseAt(&event);
 }
 
 fn dispatchTabPointer(workbench: *Workbench, mouse: *const ui.MouseEvent) bool {
@@ -16479,7 +16488,7 @@ test "Diff editor commands: refactor preview restores per-grouping tree state an
             for (x..x + rect.w.snap()) |column| {
                 const hit = panel_part_mod.hitTitleAction(&wb.panel_part, rect, column, y) orelse continue;
                 if (std.mem.eql(u8, hit, id)) {
-                    try std.testing.expect(terminal_workbench.handlePanelMouse(wb, &.{ .kind = .down, .button = .left, .x = column, .y = y }));
+                    try dispatchWindowPointer(wb, .{ .kind = .down, .button = .left, .x = column, .y = y });
                     return;
                 }
             }
@@ -16528,7 +16537,7 @@ test "Diff editor commands: refactor preview restores per-grouping tree state an
     tree.tree.view.setSelectionNode(chosen);
     // The actual twisty cell collapses the file.
     const anchor = tree.selectedAnchor().?;
-    try std.testing.expect(terminal_workbench.handlePanelMouse(wb, &.{ .kind = .down, .button = .left, .x = anchor.x + 1, .y = anchor.y }));
+    try dispatchWindowPointer(wb, .{ .kind = .down, .button = .left, .x = anchor.x + 1, .y = anchor.y });
     try std.testing.expect(chosen.collapsed);
     tree.tree.view.widget.view.setScrollTop(2);
     const file_scroll = tree.tree.view.widget.view.scroll_top;
@@ -16556,7 +16565,7 @@ test "Diff editor commands: refactor preview restores per-grouping tree state an
     // The registered context menu exposes the same actions and toggle state.
     try renderFrame(wb, &frame.writer);
     const context_anchor = tree.selectedAnchor().?;
-    try std.testing.expect(terminal_workbench.handlePanelMouse(wb, &.{ .kind = .down, .button = .right, .x = context_anchor.x + 5, .y = context_anchor.y }));
+    try dispatchWindowPointer(wb, .{ .kind = .down, .button = .right, .x = context_anchor.x + 5, .y = context_anchor.y });
     const menu = wb.context_menu_service.current orelse return error.ExpectedPreviewContextMenu;
     var found_toggle = false;
     var found_apply = false;
@@ -16589,17 +16598,17 @@ test "Diff editor commands: refactor preview restores per-grouping tree state an
     try std.testing.expectEqual(initial_body, pane.chrome_root.?.parent.?);
     const body = pane.body.element.?.boundingRect();
     var button: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = body.x.snap() + 2, .y = body.bottom().snap() - 1 };
-    try std.testing.expect(terminal_workbench.handlePanelMouse(wb, &button));
+    try dispatchWindowPointer(wb, button);
     try std.testing.expect(pane.hasInput());
     button.x = body.x.snap() + 11;
     button.kind = .up;
-    try std.testing.expect(terminal_workbench.handlePanelMouse(wb, &button));
+    try dispatchWindowPointer(wb, button);
     try std.testing.expect(pane.hasInput());
     button.kind = .down;
-    try std.testing.expect(terminal_workbench.handlePanelMouse(wb, &button));
+    try dispatchWindowPointer(wb, button);
     try renderFrame(wb, &frame.writer);
     button.kind = .up;
-    try std.testing.expect(terminal_workbench.handlePanelMouse(wb, &button));
+    try dispatchWindowPointer(wb, button);
     try std.testing.expect(!pane.hasInput());
     try std.testing.expect(probe.failure == null and !probe.result.?.is_applied);
 }
@@ -17486,13 +17495,13 @@ test "Workbench: panel title menu follows maximization and alignment context eve
     try std.testing.expectEqualStrings("Maximize Panel", wb.panel_part.titleActionTooltip(maximize_id).?);
     // The title action must win over the panel sash in the compact border mode.
     try std.testing.expect(wb.layout.workbench_grid.sashes.target(try wb.ui_window.elementFromPoint(click.x, click.y)) == null);
-    try std.testing.expect(terminal_workbench.handlePanelMouse(wb, &click));
+    try dispatchWindowPointer(wb, click);
     try std.testing.expect(wb.layout.isPanelMaximized());
     try std.testing.expectEqualStrings("Restore Panel", wb.panel_part.titleActionTooltip(maximize_id).?);
     try renderFrame(wb, &out.writer);
     click.x = findPanelTitleActionCell(wb, maximize_id) orelse return error.TestUnexpectedResult;
     click.y = ui.cell.snap(wb.geometry().panelRect().y);
-    try std.testing.expect(terminal_workbench.handlePanelMouse(wb, &click));
+    try dispatchWindowPointer(wb, click);
     try std.testing.expect(!wb.layout.isPanelMaximized());
     try wb.layout.setPanelAlignment(.justify);
     try std.testing.expect(wb.panel_part.titleActionTooltip(maximize_id) == null);
@@ -17500,7 +17509,7 @@ test "Workbench: panel title menu follows maximization and alignment context eve
     try std.testing.expect(findPanelTitleActionCell(wb, maximize_id) == null);
     click.x = findPanelTitleActionCell(wb, close_id) orelse return error.TestUnexpectedResult;
     click.y = ui.cell.snap(wb.geometry().panelRect().y);
-    try std.testing.expect(terminal_workbench.handlePanelMouse(wb, &click));
+    try dispatchWindowPointer(wb, click);
     try std.testing.expect(!wb.layout.isVisible(.panel));
 }
 

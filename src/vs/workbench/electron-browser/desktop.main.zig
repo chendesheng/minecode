@@ -1236,7 +1236,6 @@ const InputDelivery = struct {
                     }
                 } else {
                     if (terminal_workbench.handleSashMouse(workbench, event)) return;
-                    if (terminal_workbench.handlePanelMouse(workbench, event)) return;
                     if (terminal_workbench.handleSidebarMouse(workbench, event)) {
                         refresh_editor = false;
                         return;
@@ -1249,7 +1248,7 @@ const InputDelivery = struct {
                 var target = terminal_workbench.editorMouseEvent(workbench, event.*) orelse {
                     const window = workbench.ui_window;
                     _ = try window.dispatchMouseAt(event);
-                    if (event.kind == .move) window.pointer = (try window.pointerAt(event.x, event.y)) orelse .default;
+                    if (event.kind == .move and window.pointer == .default) window.pointer = (try window.pointerAt(event.x, event.y)) orelse .default;
                     return;
                 };
                 terminal_workbench.updateMousePointer(workbench, event.*);

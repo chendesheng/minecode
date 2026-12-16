@@ -296,7 +296,7 @@ pub const TerminalTabbedView = struct {
     }
 
     fn inputListener(self: *TerminalTabbedView) ui.Listener {
-        return .{ .context = self, .mouse_down = onMouse, .mouse_up = onMouse, .mouse_move = onMouse, .wheel = onMouse, .key_down = onKey };
+        return .{ .context = self, .mouse_down = onMouse, .mouse_up = onMouse, .mouse_move = onMouse, .mouse_leave = onMouseLeave, .wheel = onMouse, .key_down = onKey };
     }
 
     fn onKey(ctx: ?*anyopaque, event: *ui.KeyEvent) void {
@@ -337,6 +337,11 @@ pub const TerminalTabbedView = struct {
         return target.dispatchKey(key);
     }
 
+    fn onMouseLeave(ctx: ?*anyopaque, _: *ui.MouseEvent) void {
+        const self: *TerminalTabbedView = @ptrCast(@alignCast(ctx.?));
+        self.tab_list.hovered = null;
+    }
+
     fn onMouse(ctx: ?*anyopaque, event: *ui.MouseEvent) void {
         const self: *TerminalTabbedView = @ptrCast(@alignCast(ctx.?));
         const service = self.service orelse return;
@@ -359,17 +364,6 @@ pub const TerminalTabbedView = struct {
             event.preventDefault();
             event.stopPropagation();
         }
-    }
-
-    pub fn dispatchMouse(self: *TerminalTabbedView, window: *ui.Window, sample: *const ui.MouseEvent) ?bool {
-        const service = self.service orelse return null;
-        var event = sample.*;
-        if (self.capture == null or (event.kind != .up and event.kind != .move)) {
-            const target = window.elementFromPoint(event.x, event.y) catch return null;
-            if (self.resolveTarget(service, target) == .none) return null;
-        }
-        _ = window.dispatchMouseAt(&event) catch return null;
-        return event.default_prevented;
     }
 
     fn handleTarget(self: *TerminalTabbedView, service: *TerminalService, rect: ui.Rect, hit: Hit, event: *const ui.MouseEvent, now_ms: i64, host: MouseHost) ?bool {

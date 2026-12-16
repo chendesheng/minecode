@@ -461,7 +461,7 @@ pub const Controller = struct {
     const composite = @import("../../../browser/parts/paneCompositePart.zig");
 
     pub fn compositeBody(self: *Controller) composite.CompositeBody {
-        return .{ .context = self, .unmount = unmountBody, .layout = layoutBody, .toolbar_width = toolbarWidth };
+        return .{ .context = self, .handles_pointer_focus = true, .unmount = unmountBody, .layout = layoutBody, .toolbar_width = toolbarWidth };
     }
 
     fn unmountBody(context: *anyopaque) void {
