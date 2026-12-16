@@ -673,6 +673,7 @@ pub const ListService = struct {
         scroll_listener: usize,
         sticky_listener: ?SignalSubscription = null,
         find_listener: ?SignalSubscription = null,
+        pattern_listener: ?SignalSubscription = null,
         dispose_listener: usize,
 
         fn onFocus(_: void, self: *Registration) !void {
@@ -693,6 +694,12 @@ pub const ListService = struct {
             }
             self.service.on_did_change_find_input.fire({}) catch {};
             self.service.on_did_change_focus.fire({}) catch {};
+        }
+
+        fn onFindPatternChange(_: []const u8, self: *Registration) !void {
+            if (self.service.last_focused_widget == self and self.widget.focus.focused) {
+                try self.service.on_did_change_find_input.fire({});
+            }
         }
 
         fn onFindOpenChange(open: bool, self: *Registration) !void {
@@ -1457,6 +1464,10 @@ pub const ListService = struct {
             entry.find_listener = try find.on_did_change_find_open_state.listenDisposable(entry, Registration.onFindOpenChange);
         }
         errdefer if (entry.find_listener) |listener| listener.dispose();
+        if (widget.tree_find) |find| {
+            entry.pattern_listener = try find.on_did_change_find_pattern.listenDisposable(entry, Registration.onFindPatternChange);
+        }
+        errdefer if (entry.pattern_listener) |listener| listener.dispose();
         entry.dispose_listener = try widget.focus.on_did_dispose.listen(entry, Registration.onDispose);
         errdefer widget.focus.on_did_dispose.unlisten(entry.dispose_listener);
         if (widget.list_widget) |list_widget| {
@@ -1490,6 +1501,7 @@ pub const ListService = struct {
         entry.widget.focus.on_did_change_scroll.unlisten(entry.scroll_listener);
         if (entry.sticky_listener) |listener| listener.dispose();
         if (entry.find_listener) |listener| listener.dispose();
+        if (entry.pattern_listener) |listener| listener.dispose();
         entry.widget.focus.on_did_dispose.unlisten(entry.dispose_listener);
         entry.disposeContextScope();
         self.allocator.destroy(entry);

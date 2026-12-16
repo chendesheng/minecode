@@ -141,13 +141,17 @@ pub const TreeFindInput = struct {
     pub fn start(self: *TreeFindInput, widget: list_service.WorkbenchListWidget) bool {
         if (self.active) return false;
         const tree_find = widget.tree_find orelse return false;
-        const pattern = tree_find.get_pattern(tree_find.context);
-        const copy_len = @min(pattern.len, self.query.len);
-        @memcpy(self.query[0..copy_len], pattern[0..copy_len]);
+        self.setPattern(tree_find.get_pattern(tree_find.context));
         self.active = true;
-        self.query_len = copy_len;
         self.widget = widget;
         return true;
+    }
+
+    fn setPattern(self: *TreeFindInput, pattern: []const u8) void {
+        var len = @min(pattern.len, self.query.len);
+        while (len > 0 and len < pattern.len and (pattern[len] & 0xc0) == 0x80) len -= 1;
+        @memcpy(self.query[0..len], pattern[0..len]);
+        self.query_len = len;
     }
 
     pub fn stop(self: *TreeFindInput) void {
@@ -280,7 +284,12 @@ pub const Controller = struct {
         const widget = self.host.lists.lastFocusedList();
         const open = widget != null and widget.?.focus.focused and self.host.lists.treeFindOpen();
         if (self.tree_find.widget) |current| {
-            if (open and current.focus == widget.?.focus) return;
+            if (open and current.focus == widget.?.focus) {
+                const find = widget.?.tree_find orelse return;
+                self.tree_find.setPattern(find.get_pattern(find.context));
+                self.host.request_frame(self.host.context);
+                return;
+            }
             self.tree_find.stop();
             self.label.hide();
         } else if (!open) return;

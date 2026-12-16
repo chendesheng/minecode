@@ -12622,6 +12622,8 @@ test "Workbench: tree find state, filter, commands and default settings" {
     try std.testing.expectEqual(list_service.TreeFindMatchType.fuzzy, tree.find_match_type);
 
     try tree.setFindPattern("alpha");
+    const input = &wb.list_search_controller.tree_find;
+    try std.testing.expectEqualStrings("alpha", input.query[0..input.query_len]);
     try std.testing.expectEqual(@as(usize, 2), tree.find_match_count);
     try std.testing.expectEqual(initial_count, tree.count());
     try wb.commands.execute("list.toggleFindMode");
@@ -12641,6 +12643,12 @@ test "Workbench: tree find state, filter, commands and default settings" {
     try std.testing.expect(tree.isFindOpen());
     try std.testing.expectEqualStrings("alpha", tree.find_pattern.items);
     try std.testing.expect(keys.getContextKeyValue("treeFindOpen").boolean);
+    try std.testing.expectEqualStrings("alpha", input.query[0..input.query_len]);
+    var long_pattern: [258]u8 = undefined;
+    @memset(long_pattern[0..255], 'x');
+    @memcpy(long_pattern[255..], "界");
+    try tree.setFindPattern(&long_pattern);
+    try std.testing.expectEqualStrings(long_pattern[0..255], input.query[0..input.query_len]);
 }
 
 test "Workbench: list.clear clears the focused list selection and anchor" {

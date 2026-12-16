@@ -1001,8 +1001,11 @@ pub const Picker = struct {
     list_focus: list_service.ListFocus,
     list_service: ?*list_service.ListService = null,
     find_open: @import("../../../../base/common/event.zig").Emitter(bool),
+    find_pattern: @import("../../../../base/common/event.zig").Emitter([]const u8),
     file_find: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
+    file_pattern: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     outline_find: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
+    outline_pattern: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     file_sticky: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     outline_sticky: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
 
@@ -1015,13 +1018,16 @@ pub const Picker = struct {
             .outline_host = outline_host,
             .list_focus = list_service.ListFocus.init(allocator),
             .find_open = .init(allocator),
+            .find_pattern = .init(allocator),
         };
         return self;
     }
 
     pub fn deinit(self: *Picker) void {
         if (self.file_find) |listener| listener.dispose();
+        if (self.file_pattern) |listener| listener.dispose();
         if (self.outline_find) |listener| listener.dispose();
+        if (self.outline_pattern) |listener| listener.dispose();
         if (self.file_sticky) |listener| listener.dispose();
         if (self.outline_sticky) |listener| listener.dispose();
         if (self.file) |picker| picker.deinit();
@@ -1031,6 +1037,7 @@ pub const Picker = struct {
         self.list_service = null;
         self.list_focus.deinit();
         self.find_open.deinit();
+        self.find_pattern.deinit();
         self.allocator.destroy(self);
     }
 
@@ -1087,6 +1094,7 @@ pub const Picker = struct {
             .context = self,
             .is_open = treeFindIsOpen,
             .on_did_change_find_open_state = &self.find_open,
+            .on_did_change_find_pattern = &self.find_pattern,
             .open = treeFindOpen,
             .close = treeFindClose,
             .toggle_mode = treeFindToggleMode,
@@ -1441,6 +1449,11 @@ pub const Picker = struct {
         }
     }
 
+    fn onFindPatternChange(_: []const u8, self: *Picker) !void {
+        const access = self.visibleTreeFind() orelse return;
+        try self.find_pattern.fire(access.get_pattern(access.context));
+    }
+
     fn onFindOpenChange(_: bool, self: *Picker) !void {
         try self.find_open.fire(treeFindIsOpen(self));
     }
@@ -1451,6 +1464,7 @@ pub const Picker = struct {
 
     fn bindFileListHandle(self: *Picker) !void {
         if (self.file_find == null) self.file_find = try self.file.?.tree.tree.view.on_did_change_find_open_state.listenDisposable(self, onFindOpenChange);
+        if (self.file_pattern == null) self.file_pattern = try self.file.?.tree.tree.view.on_did_change_find_pattern.listenDisposable(self, onFindPatternChange);
         if (self.file_sticky == null) self.file_sticky = try self.file.?.tree.tree.view.on_did_change_sticky_scroll_focused.listenDisposable(self, onStickyFocusChange);
         const list_widget = &self.file.?.tree.tree.view.widget;
         list_widget.multiple_selection_support = false;
@@ -1465,6 +1479,7 @@ pub const Picker = struct {
 
     fn bindOutlineListHandle(self: *Picker) !void {
         if (self.outline_find == null) self.outline_find = try self.outline.?.tree.tree.view.on_did_change_find_open_state.listenDisposable(self, onFindOpenChange);
+        if (self.outline_pattern == null) self.outline_pattern = try self.outline.?.tree.tree.view.on_did_change_find_pattern.listenDisposable(self, onFindPatternChange);
         if (self.outline_sticky == null) self.outline_sticky = try self.outline.?.tree.tree.view.on_did_change_sticky_scroll_focused.listenDisposable(self, onStickyFocusChange);
         const list_widget = &self.outline.?.tree.tree.view.widget;
         list_widget.multiple_selection_support = false;

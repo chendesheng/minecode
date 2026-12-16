@@ -103,6 +103,7 @@ pub const TreeFindMatchType = enum { fuzzy, contiguous };
 /// workbench owner with ListService.
 pub const TreeFindAccess = struct {
     on_did_change_find_open_state: *@import("../../../common/event.zig").Emitter(bool),
+    on_did_change_find_pattern: *@import("../../../common/event.zig").Emitter([]const u8),
     context: *anyopaque,
     is_open: *const fn (context: *anyopaque) bool,
     open: *const fn (context: *anyopaque) void,
@@ -278,6 +279,7 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
         find_label_context: ?*anyopaque = null,
         find_label_provider: ?*const fn (context: *anyopaque, element: *const anyopaque) []const u8 = null,
         on_did_change_find_open_state: @import("../../../common/event.zig").Emitter(bool),
+        on_did_change_find_pattern: @import("../../../common/event.zig").Emitter([]const u8),
 
         pub fn init(
             allocator: std.mem.Allocator,
@@ -310,6 +312,7 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
                 .find_previous_pattern = std.array_list.Managed(u8).init(allocator),
                 .find_match_rows = .empty,
                 .on_did_change_find_open_state = .init(allocator),
+                .on_did_change_find_pattern = .init(allocator),
             };
             self.widget.view.delegate.context = @ptrCast(self);
             self.widget.multiple_selection_support = validated_options.multiple_selection_support;
@@ -322,6 +325,7 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             self.sticky_constrained.deinit(self.allocator);
             self.on_did_change_sticky_scroll_focused.deinit();
             self.on_did_change_find_open_state.deinit();
+            self.on_did_change_find_pattern.deinit();
             self.sticky_nodes.deinit(self.allocator);
             self.rendered.deinit();
             self.selection_traits.deinit();
@@ -1484,6 +1488,9 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
         pub fn setFindPattern(self: *AbstractTreeForModel(T, Model), pattern: []const u8) !void {
             self.find_pattern.clearRetainingCapacity();
             try self.find_pattern.appendSlice(pattern);
+            // AbstractFindController.onDidChangeValue publishes the new
+            // value before the filter is applied and focus moves.
+            try self.on_did_change_find_pattern.fire(self.find_pattern.items);
             try self.refresh();
             self.focusFirstFindMatch();
         }
@@ -1606,6 +1613,7 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
                 .context = self,
                 .is_open = findAccessIsOpen,
                 .on_did_change_find_open_state = &self.on_did_change_find_open_state,
+                .on_did_change_find_pattern = &self.on_did_change_find_pattern,
                 .open = findAccessOpen,
                 .close = findAccessClose,
                 .toggle_mode = findAccessToggleMode,
