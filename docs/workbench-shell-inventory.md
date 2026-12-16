@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `d3cba6f45`.
+This snapshot covers the 2026-12-17 working tree based on `6aa80dce3`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -113,6 +113,7 @@ entry and the generic workbench test fixture.
 | Git activation dependencies | `extensions/git/src/main.zig` owns the model, commands and filesystem provider. Model tracks SCMViewService selection while enabled. Desktop supplies native options. | Git activation, SCM and Git pager scenarios |
 | Dialog and global keys | The window identifies modal layers. Dialog capture precedes focused controls and the window keybinding listener. WindowKeybindings keeps the subscription when the user file changes and rebuilds its resolver on demand. | Modal interception, bubbling and shortcut tests |
 | Editor bindings and watermark | Editor defaults and clipboard shortcuts register in `editor.all`. WindowKeybindings owns the editor target, both resolver lifetimes and the change event. EditorGroupWatermark owns its subscription. | Both diff sides, scoped soft dispatch, unchanged reload, invalidation order, watermark label and release |
+| Search form | Composite layout places the sidebar controls. Height and Replace events lay out newly visible inputs. The shared widget updates its toolbar, focus and input text directly. | Same-batch typing, option color before presentation, toolbar identity after presentation and Replace All enablement |
 | Search keyboard focus | SearchView scopes the form and results under its mounted element. The window resolves the original event target. Search actions register option, details and replace shortcuts. | User removals before mount and on reload, conflicting Alt+P, immediate Replace focus, confirmation and opening results |
 | Context menus | ContextMenuService attaches capture and blur listeners for the popup lifetime. Context and floating menus request labels at display time. | Open, Escape, pointer, blur and reopen. Shortcut display before first key and zero hidden menu lookups |
 | Quick Input | QuickAccessService observes document input for the controller lifetime. The query or list receives focus on show. The picker resolves Quit in capture. Ctrl+P navigates its list while visible. The input box receives the original hit-tested event. | Open, switch, close and reopen, inline suggestion precedence, double and triple click |

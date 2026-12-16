@@ -210,8 +210,11 @@ terminal label still filters synchronously and lacks the browser badge.
 Its DOM node owns the caret. Switching composites releases filter focus.
 The editor query uses the `SearchWidget.onDidHeightChange` and
 `SearchEditor.reLayout` sequence for details. Its input and option changes
-update the mounted controls without a paint-time hash. The separate
-sidebar form still computes a render signature.
+update mounted controls. The sidebar follows `SearchView.layoutBody`,
+`onDidHeightChange` and `onReplaceToggled`. PaneCompositePart supplies
+bounds and colors on placement. Toolbar styles and text follow the
+control events directly. The sidebar result row templates still have
+their own render signatures.
 
 The composite bar subscribes to container activities through each
 `ViewContainerActivityAction`. Removal disposes the action's listener.

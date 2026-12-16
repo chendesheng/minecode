@@ -457,8 +457,12 @@ configuration and some feature consumers.
 - [x] Move Search Editor form layout out of pane paint. Query details
   emit a height change. The pane updates the editor inset and lays out
   the form on mount, resize, theme and height changes. Input, selection
-  and toggle changes update mounted controls. The sidebar still uses
-  a signature when presenting its copy of the widget.
+  and toggle changes update mounted controls.
+- [x] Move the Search sidebar form onto composite layout. Height and
+  Replace events lay out the form before moving focus. The toolbar and
+  InputBoxes update on input, option, selection and focus changes.
+  The form no longer hashes its state on presentation. Search result
+  rows and status text still have a separate paint hook.
 - [ ] Finish checking label changes against their upstream events and
   port the remaining filter widget timing and controls.
 - [x] Move sidebar and panel placeholder updates out of paint.
