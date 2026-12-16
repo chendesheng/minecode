@@ -3826,7 +3826,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try workbench.enableLanguageFeatures();
             for (other_extensions) |extension| {
                 if (std.mem.eql(u8, std.fs.path.basename(extension.path), "git")) {
-                    try workbench.activateGit();
+                    try workbench.git_extension.register(workbench.instantiation, null);
                     break;
                 }
             }

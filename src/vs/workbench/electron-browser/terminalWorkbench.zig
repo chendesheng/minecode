@@ -1076,83 +1076,90 @@ pub const TerminalWorkbench = struct {
         errdefer self.text_model_resolver.bindWorkingCopyService(null) catch {};
         try self.initTaskService();
         try self.text_model_resolver.bindWorkingCopyService(&self.working_copy_service);
-        self.git_extension.init(allocator, &self.scm, .{
-            .io = self.io,
-            .snapshot_io = self.worker_io,
-            .quick_input = self.quick_access.inputService(),
-            .configuration = &self.configuration_api,
-            .editors = &self.editor_api,
-            .dialogs = &self.dialog_api,
-            .host = .{
-                .context = self,
-                .focus_editor = scmFocusEditor,
-                .refresh_resources = scmRefresh,
-                .did_run_operation = struct {
-                    fn run(context: *anyopaque) void {
-                        const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        SCMContribution.onDidRunOperation(&host.scm);
-                    }
-                }.run,
-                .request_frame = requestWorkbenchFrame,
-                .files_changed = struct {
-                    fn run(context: *anyopaque, changes: []const @import("../../platform/files/common/files.zig").FileChange) void {
-                        const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        host.handleFileChanges(changes);
-                    }
-                }.run,
-                .report_status = scmViewStatus,
-                .working_text = struct {
-                    fn get(context: *anyopaque, allocator_: Allocator, path: []const u8) !?[]u8 {
-                        const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        const input = host.findOpenInput(path) orelse return null;
-                        var value = try input.document.model.getValue(.TextDefined, true);
-                        defer value.deinit();
-                        return try allocator_.dupe(u8, value.items);
-                    }
-                }.get,
-                .has_diff = struct {
-                    fn get(context: *anyopaque, path: []const u8, left: []const u8, right: []const u8) bool {
-                        const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        return (editor_service_mod.EditorService{ .part = host.part }).findDiffTab(path, left, right) != null;
-                    }
-                }.get,
-                .open_snapshot = struct {
-                    fn open(context: *anyopaque, path: []const u8, source: @import("../../editor/browser/widget/diffEditor/diffProviderFactoryService.zig").SnapshotSource, left: []const u8, right: []const u8) !void {
-                        const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        try host.openSnapshotDiff(path, source, left, right);
-                    }
-                }.open,
-                .refresh = struct {
-                    fn refresh(context: *anyopaque) void {
-                        const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        host.refreshGitStatus();
-                        if (host.scm.history) |view| {
-                            view.outdated = false;
-                            view.refresh(.reload) catch {};
+        self.git_extension.init(allocator, .{
+            .builtin_host = self.builtin_host,
+            .scm = &self.scm,
+            .window = &self.window_events,
+            .trust = self.trust_requests.management,
+            .open_documents = .forResolver(&self.text_model_resolver),
+            .commands = .{
+                .io = self.io,
+                .snapshot_io = self.worker_io,
+                .quick_input = self.quick_access.inputService(),
+                .configuration = &self.configuration_api,
+                .editors = &self.editor_api,
+                .dialogs = &self.dialog_api,
+                .host = .{
+                    .context = self,
+                    .focus_editor = scmFocusEditor,
+                    .refresh_resources = scmRefresh,
+                    .did_run_operation = struct {
+                        fn run(context: *anyopaque) void {
+                            const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
+                            SCMContribution.onDidRunOperation(&host.scm);
                         }
-                    }
-                }.refresh,
-                .commit_input = struct {
-                    fn commit(context: *anyopaque) void {
-                        const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        if (host.scm.changes) |view| _ = view.commitInput();
-                    }
-                }.commit,
-                .selected_resource = struct {
-                    fn selected(context: *anyopaque) ?*scm_common.ISCMResource {
-                        const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        const view = host.scm.changes orelse return null;
-                        return view.selectedResource();
-                    }
-                }.selected,
-                .open_active_diff = struct {
-                    fn open(context: *anyopaque) !void {
-                        const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        const tab = host.activeTab() orelse return;
-                        const diff = tab.diff orelse return;
-                        try host.openPath(diff.model.modified_path);
-                    }
-                }.open,
+                    }.run,
+                    .request_frame = requestWorkbenchFrame,
+                    .files_changed = struct {
+                        fn run(context: *anyopaque, changes: []const @import("../../platform/files/common/files.zig").FileChange) void {
+                            const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
+                            host.handleFileChanges(changes);
+                        }
+                    }.run,
+                    .report_status = scmViewStatus,
+                    .working_text = struct {
+                        fn get(context: *anyopaque, allocator_: Allocator, path: []const u8) !?[]u8 {
+                            const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
+                            const input = host.findOpenInput(path) orelse return null;
+                            var value = try input.document.model.getValue(.TextDefined, true);
+                            defer value.deinit();
+                            return try allocator_.dupe(u8, value.items);
+                        }
+                    }.get,
+                    .has_diff = struct {
+                        fn get(context: *anyopaque, path: []const u8, left: []const u8, right: []const u8) bool {
+                            const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
+                            return (editor_service_mod.EditorService{ .part = host.part }).findDiffTab(path, left, right) != null;
+                        }
+                    }.get,
+                    .open_snapshot = struct {
+                        fn open(context: *anyopaque, path: []const u8, source: @import("../../editor/browser/widget/diffEditor/diffProviderFactoryService.zig").SnapshotSource, left: []const u8, right: []const u8) !void {
+                            const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
+                            try host.openSnapshotDiff(path, source, left, right);
+                        }
+                    }.open,
+                    .refresh = struct {
+                        fn refresh(context: *anyopaque) void {
+                            const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
+                            host.refreshGitStatus();
+                            if (host.scm.history) |view| {
+                                view.outdated = false;
+                                view.refresh(.reload) catch {};
+                            }
+                        }
+                    }.refresh,
+                    .commit_input = struct {
+                        fn commit(context: *anyopaque) void {
+                            const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
+                            if (host.scm.changes) |view| _ = view.commitInput();
+                        }
+                    }.commit,
+                    .selected_resource = struct {
+                        fn selected(context: *anyopaque) ?*scm_common.ISCMResource {
+                            const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
+                            const view = host.scm.changes orelse return null;
+                            return view.selectedResource();
+                        }
+                    }.selected,
+                    .open_active_diff = struct {
+                        fn open(context: *anyopaque) !void {
+                            const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
+                            const tab = host.activeTab() orelse return;
+                            const diff = tab.diff orelse return;
+                            try host.openPath(diff.model.modified_path);
+                        }
+                    }.open,
+                },
             },
         });
         errdefer self.git_extension.deinit();
@@ -3853,22 +3860,6 @@ pub const TerminalWorkbench = struct {
     }
 
     // --- begin git / source control
-
-    pub fn activateGit(self: *TerminalWorkbench) !void {
-        try self.activateGitWithHelpers(null);
-    }
-
-    pub fn activateGitWithHelpers(self: *TerminalWorkbench, helpers: ?@import("../../../extensions/git/src/ipc/ipcServer.zig").Host) !void {
-        const git = @import("../../../extensions/git/src/main.zig");
-        try self.instantiation.invokeFunction(git.register, .{ &self.git_extension, self.builtin_host, git.Registration{
-            .trust = self.trust_requests.management,
-            .features = self.language_features,
-            .resolver = &self.text_model_resolver,
-            .io = self.io,
-            .window = &self.window_events,
-            .helpers = helpers,
-        } });
-    }
 
     /// The workbench mounts the SCM views independently of provider availability.
     pub fn initSCM(self: *TerminalWorkbench) !void {

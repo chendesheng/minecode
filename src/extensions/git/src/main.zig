@@ -23,36 +23,46 @@ const FileSystem = @import("fileSystemProvider.zig").GitFileSystemProvider;
 
 const GitBaseExtension = @import("../../git-base/src/extension.zig").GitBaseExtension;
 const BuiltinHost = @import("../../../vs/workbench/api/browser/builtinExtensionHost.zig").BuiltinExtensionHost;
-pub const Registration = struct {
-    trust: trust.WorkspaceTrustManagementService,
-    features: ?*@import("../../../vs/editor/common/services/languageFeaturesService.zig").LanguageFeaturesService,
-    resolver: *@import("../../../vs/workbench/services/textmodelResolver/common/textModelResolverService.zig").TextModelResolverService,
-    io: std.Io,
-    window: *@import("../../../vs/base/common/windowDispatch.zig").Queue,
-    helpers: ?@import("ipc/ipcServer.zig").Host,
+const language_features = @import("../../../vs/editor/common/services/languageFeatures.zig");
+
+pub const Environment = struct {
+    environ: std.process.Environ,
+    map: *const std.process.Environ.Map,
 };
 
 /// Compiled-in equivalent of activating git-base before vscode.git.
 /// The extension host owns deactivation and provider disposables.
-pub fn register(accessor: @import("../../../vs/platform/instantiation/common/instantiation.zig").ServicesAccessor, extension: *GitExtension, host: *BuiltinHost, services: Registration) !void {
+fn registerBuiltins(accessor: @import("../../../vs/platform/instantiation/common/instantiation.zig").ServicesAccessor, extension: *GitExtension, environment: ?Environment) !void {
+    const host = extension.builtin_host;
     extension.views = try accessor.get(scm_common.scm_view_service_id);
-    extension.trust = services.trust;
     extension.workspace = try accessor.get(workspace.workspace_context_service_id);
     extension.trust_requests = (try accessor.get(@import("../../../vs/platform/workspace/common/workspaceTrust.zig").workspace_trust_request_service_id)).*;
     extension.editors = (try accessor.get(editor.editor_service_id)).*;
     extension.file_service = (try accessor.get(files.file_service_id)).*;
-    extension.open_documents = .forResolver(services.resolver);
     extension.options = .{
-        .io = services.io,
-        .window = services.window,
+        .io = extension.commands.io,
+        .window = extension.window,
         .host_service = (try accessor.get(@import("../../../vs/workbench/services/host/browser/host.zig").host_service_id)).*,
         .context_keys = (try accessor.get(@import("../../../vs/platform/contextkey/common/contextkey.zig").context_key_service_id)).*,
-        .host = .{ .context = extension, .helpers = services.helpers },
+        .host = .{
+            .context = extension,
+            .helpers = if (environment) |env| .{
+                .environ = env.environ,
+                .map = env.map,
+                .editors = extension.editors,
+                .input = extension.commands.quick_input,
+            } else null,
+        },
         .notifications = (try accessor.get(@import("../../../vs/platform/notification/common/notification.zig").notification_service_id)).*,
         .on_disabled = GitExtension.onDisabled,
         .on_disabled_context = extension,
     };
-    if (services.features) |features| {
+    // Minimal windows can omit editor language services.
+    const languages = accessor.get(language_features.language_features_service_id) catch |err| switch (err) {
+        error.UnknownService => null,
+        else => return err,
+    };
+    if (languages) |features| {
         extension.base = .{ .features = features };
         try host.registerBuiltin(extension.base.?.interface());
     }
@@ -66,27 +76,46 @@ pub const GitExtension = struct {
     commands: CommandContribution,
     provider: FileSystem,
     scm: *SCMContribution,
+    builtin_host: *BuiltinHost,
+    window: *@import("../../../vs/base/common/windowDispatch.zig").Queue,
+    trust: trust.WorkspaceTrustManagementService,
+    open_documents: FileSystem.OpenDocuments,
     // Supplied by the extension host at registration.
     views: *scm_common.ISCMViewService = undefined,
     workspace: *workspace.WorkspaceContextService = undefined,
-    trust: trust.WorkspaceTrustManagementService = undefined,
     trust_requests: @import("../../../vs/platform/workspace/common/workspaceTrust.zig").IWorkspaceTrustRequestService = undefined,
     editors: editor.IEditorService = undefined,
     file_service: files.IFileService = undefined,
-    open_documents: FileSystem.OpenDocuments = undefined,
     options: Model.OpenOptions = undefined,
     prompts: std.StringHashMapUnmanaged(*Prompt) = .empty,
     enabled: bool = false,
 
+    pub const Options = struct {
+        builtin_host: *BuiltinHost,
+        scm: *SCMContribution,
+        window: *@import("../../../vs/base/common/windowDispatch.zig").Queue,
+        trust: trust.WorkspaceTrustManagementService,
+        open_documents: FileSystem.OpenDocuments,
+        commands: CommandContribution.Services,
+    };
+
     /// Command registrations and the Git API borrow the model before the
     /// extension is enabled. Keep these objects stable when git.enabled flips.
-    pub fn init(self: *GitExtension, allocator: std.mem.Allocator, scm: *SCMContribution, services: CommandContribution.Services) void {
+    pub fn init(self: *GitExtension, allocator: std.mem.Allocator, services: Options) void {
         self.* = .{
             .model = Model.init(allocator),
-            .commands = CommandContribution.init(allocator, &self.model, services),
-            .provider = FileSystem.init(allocator, &self.model, services.snapshot_io),
-            .scm = scm,
+            .commands = CommandContribution.init(allocator, &self.model, services.commands),
+            .provider = FileSystem.init(allocator, &self.model, services.commands.snapshot_io),
+            .scm = services.scm,
+            .builtin_host = services.builtin_host,
+            .window = services.window,
+            .trust = services.trust,
+            .open_documents = services.open_documents,
         };
+    }
+
+    pub fn register(self: *GitExtension, instantiation: *@import("../../../vs/platform/instantiation/common/instantiationService.zig").InstantiationService, environment: ?Environment) !void {
+        try instantiation.invokeFunction(registerBuiltins, .{ self, environment });
     }
 
     pub fn deinit(self: *GitExtension) void {

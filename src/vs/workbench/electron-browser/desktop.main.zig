@@ -938,11 +938,9 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     _ = workbench.ensureContextKeys() catch {};
     if (!args.pager) {
         try workbench.initSCM();
-        try workbench.activateGitWithHelpers(.{
+        try workbench.git_extension.register(workbench.instantiation, .{
             .environ = init.minimal.environ,
             .map = init.environ_map,
-            .editors = workbench.editor_api,
-            .input = workbench.git_extension.commands.quick_input,
         });
     }
     if (profile.user_data_dir) |user_data| workbench.setSidebarViewStorage(user_data) catch {};

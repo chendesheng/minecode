@@ -1,11 +1,11 @@
 // Port of vscode/extensions/git-base/src/extension.ts.
 // Language declarations come from the pinned declarative catalog.
 const api = @import("../../../vs/workbench/api/common/extensionApi.zig");
-const LanguageFeatures = @import("../../../vs/editor/common/services/languageFeaturesService.zig").LanguageFeaturesService;
+const LanguageFeatures = @import("../../../vs/editor/common/services/languageFeatures.zig").ILanguageFeaturesService;
 const Provider = @import("foldingProvider.zig").GitCommitFoldingProvider;
 
 pub const GitBaseExtension = struct {
-    features: *LanguageFeatures,
+    features: *const LanguageFeatures,
     provider: Provider = .{},
 
     pub fn interface(self: *@This()) api.IBuiltinExtension {

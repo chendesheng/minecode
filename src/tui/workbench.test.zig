@@ -19107,8 +19107,11 @@ test "Workbench: Git activation keeps command and provider bindings through enab
     const window = try TestWindow.initWithOptions(allocator, std.testing.io, &.{}, 80, 24, .{ .initial_user_settings_paths = &.{settings} }, null);
     defer window.deinit();
     const wb = window.workbench;
+    try wb.enableLanguageFeatures();
     try git_fixture.init(wb);
     const extension = &wb.git_extension;
+    try std.testing.expect(extension.base != null);
+    try std.testing.expectEqual(&wb.language_features.?.folding_range_provider, extension.base.?.features.folding_range_provider);
     const model = &extension.model;
     const changed = wb.scm.view_service_api.?.on_did_change_active_repository;
     const initial = changed.listenerCount();

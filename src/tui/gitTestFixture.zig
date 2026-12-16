@@ -22,12 +22,12 @@ pub fn init(wb: *TerminalWorkbench) !void {
 
 pub fn initAsync(wb: *TerminalWorkbench) !void {
     if (wb.scm.changes == null) try wb.initSCM();
-    try wb.activateGit();
+    try wb.git_extension.register(wb.instantiation, null);
 }
 
 pub fn enableUriDiscovery(wb: *TerminalWorkbench) !void {
     try wb.git_extension.model.watchActiveRepository(wb.scm.view_service_api.?);
-    try wb.git_extension.provider.register(wb.file_service_api, .forResolver(&wb.text_model_resolver));
+    try wb.git_extension.provider.register(wb.file_service_api, wb.git_extension.open_documents);
     wb.git_extension.provider.setRepositoryDiscovery(.{ .context = wb, .open = discoverGitResourceRepository, .capture = captureGitResourceRepository, .publish = publishGitResourceRepository });
 }
 
