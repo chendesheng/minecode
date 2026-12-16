@@ -357,7 +357,13 @@ The editor entry point owns provider registration and disposal. Code and
 diff editor registration events cover new and restored controls, including
 both sides of a comparison. PasteDropHost binds per code editor. JSON and
 Markdown follow the resolver's shared document lifetime even without a tab.
-Enabling providers no longer walks editor groups.
+Enabling providers no longer walks editor groups. File changes from disk
+watchers and Git restore reach history, editor opening, JSON and Markdown
+through the file service. The workbench language service observes rich
+language requests even when there is no mounted editor. The JSON extension
+starts its worker on the first matching request and removes its activation
+listeners after startup. The Markdown extension owns its registrations,
+file references command and workspace and settings listeners.
 ExplorerViewPaneContainer owns the model and movable pane descriptors,
 OutlineView creates the lazy outline, and the sidebar and panel register
 their bodies with PaneCompositePart. Switching composites detaches retained
@@ -369,8 +375,8 @@ button, including the secondary commands. Resource and history actions
 still have desktop callbacks.
 The Git extension resolves dependencies, owns its model, commands and
 filesystem provider and starts and stops active-repository tracking. The
-desktop supplies native launch options and still connects language client
-startup, configuration and some feature consumers.
+desktop supplies native launch options and still connects editor providers,
+configuration and some feature consumers.
 
 ### Phase 5 — Remove centralized frame preparation
 
@@ -985,6 +991,22 @@ Separate PTYs passed empty input, byte preservation, streaming before EOF,
 split UTF-8, pending read cancellation and EOF. Both merge choices saved
 the expected bytes and left the inputs unchanged. Online cases, Linux
 and Windows remain unverified.
+
+### Language and file lifecycle verification on 2026-12-16
+
+At `dfe387055` on macOS arm64 with Zig 0.17.1 Debug, the full command
+above completed 218/218 steps. Uncached tests reported 8,289 passes and
+119 skips. The default build passed 392/392 steps and all 175 scripts
+validated. The fresh offline installation passed 83/83 cases. Separate
+installed PTYs verified streaming, cancellation, EOF, split UTF-8,
+redirected bytes and both merge choices with unchanged source files.
+
+The Markdown workspace addition and unmounted JSON activation regressions
+each failed before their fix. Additional tests cover diagnostics before
+activation, correlated watcher isolation and parent deletion. Two reload
+fixtures initially supplied relative watcher paths. They now open by
+relative path and deliver absolute disk paths, like the native provider.
+The prior performance comparisons predate these changes.
 
 **Done** means all seven baseline production files are retired, the pager and
 Git patch parser remain separately testable, and the executable uses

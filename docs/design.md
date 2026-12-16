@@ -921,8 +921,21 @@ opens the picker while awaiting the same shared outline. Indentation comes from
 the built-in `extensions/json` `language-configuration.json`, loaded by the
 workbench language catalog.
 
-The workbench owns the JSON language feature wiring in
-`services/language/common/jsonLanguageFeatures.zig`: it tracks open editor
+The window supplies a typed `markerService` before Ready because tasks
+and file configuration are constructed early. VS Code registers a delayed
+singleton. Here the window owns the backing storage through disposal of
+editor decorations. Problems status and activity resolve the service when
+restored and read existing markers before responding to new changes.
+
+`src/extensions/json-language-features/client/src/jsonClient.zig` owns
+worker activation, schema changes and settings. The embedded client
+invalidates JSON and JSONC files in batches. Per-schema filesystem watchers
+remain open. The workbench language service forwards initial and later
+rich language requests from each synchronized document. A JSONC to JSON
+transition during startup shares the first job. The client remains alive
+until editor disposal can cancel pending hover requests.
+
+`services/language/common/jsonLanguageFeatures.zig` tracks open editor
 documents from model events (open on JSON-like language, incremental UTF-8
 delta when the version advances by one, full replacement on flush/EOL/version
 gap, close on language change or document disposal), converts the protocol
@@ -934,6 +947,13 @@ a removed or added provider takes effect through the normal registry change
 events. Pending diagnostic and hover requests are cancelled when the document
 closes or the client is replaced. The editor keeps only the text model and the
 edit application path.
+
+The compiled Markdown extension in `extension.shared.zig` binds the
+document observer, workspace symbols, file references and link updater.
+Its adapter consumes workspace changes and the stable configuration
+binding. File events use the same canonical resource keys as the models.
+The embedded client also receives directory and linked-resource changes
+outside the Markdown file glob used in `client/client.ts`.
 
 Markdown editors use a native in-process structural language service
 (`markdown-language-server/`) for document symbols and

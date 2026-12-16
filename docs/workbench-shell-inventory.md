@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-16 working tree based on `6c9b5c9ad`.
+This snapshot covers the 2026-12-16 working tree based on `dfe387055`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -14,7 +14,7 @@ Paths are relative to `src/vs/workbench/`.
 | `electron-browser/desktop.main.zig` | 1320 | DesktopMain.open, launch setup, restore and reload, launch options, input delivery | Transfer launch-only service setup and the remaining InputDelivery.route branches |
 | `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
 | `electron-browser/terminalHost.zig` | 352 | Readiness, decoding, resize, presentation and native hit testing | Transfer remaining key and mouse forwarding to the focused or hit-tested owners |
-| `electron-browser/terminalWorkbench.zig` | 6371 | Concrete storage, service and context bindings, part wiring and feature adapters | Split configuration and context initialization, client startup, view preparation and feature callbacks |
+| `electron-browser/terminalWorkbench.zig` | 6209 | Concrete storage, service and context bindings, part wiring and feature adapters | Split configuration and context initialization, provider setup and remaining feature callbacks |
 
 The production import graph has no `src/tui/` exceptions. The earlier
 `terminalServices.zig` adapter and `browser/workbenchHost.zig` have been
@@ -45,7 +45,7 @@ entry and the generic workbench test fixture.
 | Host startup callbacks | DesktopMain supplies window-scoped registries. Workbench.startup starts contributions and serializers before context bindings and parts. NativeWindow is created after startup returns. | Startup ordering, duplicate startup, disposal before startup, restore and reload tests |
 | Settings and listener order | DesktopMain.initServices applies user settings and editor options before Ready. The window retains native subscriptions before Workbench.startup. Workbench creates and releases WorkbenchContextKeysHandler. Task, history and title menu consumers still bind on context resolution. | Startup probe checks settings and listeners before the context service is resolved, plus disposal and partial startup tests |
 | Host notification and restore callbacks | Notifications factory in `browser/parts/notifications/notificationsCommands.zig` and one-shot Restoration in `browser/parts/editor/editorRestoration.zig` | Notification, session and workspace restoration tests |
-| Window-owned language registrations | `vs/editor/editor.all.zig` owns provider registrations, marker navigation and semantic tokens. CodeEditorService announces changes after updating its lists. PasteDropHost binds per control, while JSON and Markdown observe models. The desktop still starts clients. | Late activation on file and diff, split paste, close, unshown models and last reference |
+| Window-owned language registrations | `vs/editor/editor.all.zig` owns provider registrations, marker navigation and semantic tokens. CodeEditorService announces changes after updating its lists. PasteDropHost binds per control. The JSON and Markdown extensions own their clients and subscribe to file and settings changes. LanguageActivation follows rich language requests from shared models. The desktop still assembles editor services. | Late activation on file and diff, split paste, close, unshown models and last reference |
 | Explorer, Outline and panel mounting | ExplorerViewPaneContainer, OutlineView and PaneCompositePart register, show and detach bodies. View owners release them on disposal. | Sidebar visibility, panel switching and Refactor Preview reopen tests |
 | Local extension host | WindowExtensionHost owns the initial process request and cancellation. ExtensionHostRuntime handles description changes, vetoes, replay and restart. The built-in catalog can start without the management service. | Empty inventory, cancellation before dispatch, async start, veto and restart tests |
 | SCM views and repository actions | SCMContribution mounts Changes and Graph before provider activation. Group subscriptions own the inline menus. Git owns the accept command and the observable button. | Repeated attach and detach, disabled group action, commit retry and local sync |
@@ -64,7 +64,8 @@ entry and the generic workbench test fixture.
 | Pointer boundaries | Window dispatches mouse enter and leave. The editor view forwards leave through ViewController to content and glyph hovers. Part listeners clear their own highlights. | Hover after repaint, Settings, diff glyph, title bar and status entry |
 | Sidebar and panel mouse | SidebarPart and PanelPart focus mounted content on press. ViewPaneContainer, SearchView and TerminalTabbedView own target feedback. | Right sidebar, Search links, panel tabs, Refactor Preview and terminal input |
 | Split dividers | Sash and view containers update hover, capture and pointer shape from DOM events. The host no longer looks up separator classes. | Native and glyph borders, Alt resize, snap, collapse, double-click, out-of-window drags and wheel during capture |
-| Problems badges | ActivityUpdater subscribes to marker changes after restoration. PanelPart displays the activity without querying diagnostics. | Initial and changed diagnostic counts, disposal |
+| Native file events | The disk provider emits native writes, watcher batches and Git restores. History, editor opening and both language clients subscribe to file service events. | Relative editor opens, public folder deletes, private watches, external reload, dirty conflicts, Markdown diagnostics |
+| Problems badges | ActivityUpdater and the status contribution resolve the shared marker service at restoration. PanelPart displays the activity without querying diagnostics. | Initial and changed diagnostic counts, disposal |
 | Panel key forwarding | PanelPart targets the active mounted view. MarkersView handles its filter only on its own keydown path. | Problems filter history, switching to Debug Console, Escape and panel shortcuts |
 | Status keys | The window listener resolves navigation and Escape. StatusbarPart focuses its own container after clearing the entry. | Entry navigation, hover dismissal, two Escape presses and Ctrl-Alt-S |
 | Image keyboard and mouse | RegisteredPane binds the selected image input at creation. ImagePreviewPane disposes it after the view and reopens the bound input through IEditorService. | Zoom after activation, fallback with another group active, reload and session restore |

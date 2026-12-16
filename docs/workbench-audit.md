@@ -62,6 +62,19 @@ stream and synchronization eligibility from `mainThreadDocumentsAndEditors.ts`.
 They listen to each shared document's disposal and release subscriptions
 before resolver shutdown. The desktop still supplies native client options.
 
+The JSON client now activates on a rich language request from a resolved
+model, including a change of language without opening a tab. Each document
+has its own language service. LanguageActivation observes creation and
+removal and replays the initial request at model publication. This adapts
+the shared upstream WorkbenchLanguageService for a compiled extension.
+The extension host retains its separate document and activation ordering.
+
+The disk provider now delivers Git restores through the same file service
+as native writes. As in HistoryService.onDidFilesChange, history uses the
+event's delete membership and case rules, including deleted parents.
+EditorOpening still reloads clean inputs and preserves dirty content.
+Internal move and delete operations keep their working copy subscriptions.
+
 Git owns activation and the lifetime of its model, commands, provider and
 SCM selection listener. The native registration order and disabled state are
 described in [design](design.md). Plain stdin and Git patch reconstruction
