@@ -4596,22 +4596,6 @@ pub const TerminalWorkbench = struct {
         self.lifecycle.shutdown(.quit);
     }
 
-    pub fn cancelSashDrag(self: *TerminalWorkbench) bool {
-        const grid = &self.layout.workbench_grid;
-        var sidebar_drag = false;
-        if (self.activeSidebarViewContainer()) |container| {
-            sidebar_drag = container.header_press != null or container.sash_dragging != null or container.sash_hovered != null;
-            container.cancelHeaderDrag();
-            container.cancelSashDrag();
-            container.sash_hovered = null;
-        }
-        if (!sidebar_drag and self.part.active_sash == null and grid.activeSash() == null and grid.sashes.hovered == null and self.part.sashes.hovered == null) return false;
-        self.part.cancelSashDrag();
-        grid.onSashEnd();
-        self.ui_window.pointer = .default;
-        return true;
-    }
-
     /// Destroys a tab view that lost to an already-open editor, detaching the
     /// workbench registrations that keep raw pointers into it.
     fn discardTab(self: *TerminalWorkbench, tab: *Tab) void {
@@ -4801,11 +4785,12 @@ pub const TerminalWorkbench = struct {
     fn onWindowFocusChanged(focused: bool, self: *TerminalWorkbench) !void {
         if (focused) return;
         self.window_events.fireWindowEvent(.pointer_up);
-        var changed = false;
-        if (self.window_events.cancelPointerCapture()) changed = true;
-        self.terminal_controller.tabbed_view.cancelDrag();
-        if (self.cancelSashDrag()) changed = true;
-        if (changed) self.requestFrame();
+        self.cancelPointer();
+    }
+
+    fn cancelPointer(self: *TerminalWorkbench) void {
+        const captured = self.window_events.cancelPointerCapture();
+        if (self.ui_window.cancelPointer() or captured) self.requestFrame();
     }
 
     fn onListSelectionChanged(self: *TerminalWorkbench) !void {
@@ -5012,13 +4997,11 @@ pub const TerminalWorkbench = struct {
     }
 
     pub fn resize(self: *TerminalWorkbench, cols: usize, rows: usize) !void {
-        _ = self.cancelSashDrag();
-        self.editor_drop_target.clearTabDrag();
-        self.terminal_controller.tabbed_view.cancelDrag();
-        self.cancelFocusHints();
         const new_cols = @max(cols, 1);
         const new_rows = @max(rows, 1);
         if (new_cols == self.cols and new_rows == self.rows) return;
+        self.cancelPointer();
+        self.cancelFocusHints();
         self.window_events.fireWindowEvent(.resize);
 
         try self.ui_window.resize(new_cols, new_rows);

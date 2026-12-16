@@ -1059,6 +1059,12 @@ pub const ViewPaneContainer = struct {
 
     fn onSashDrag(context: ?*anyopaque, event: *ui.MouseEvent) void {
         const self: *ViewPaneContainer = @ptrCast(@alignCast(context.?));
+        if (event.kind == .cancel) {
+            self.cancelSashDrag();
+            self.sash_hovered = null;
+            event.stopPropagation();
+            return;
+        }
         _ = self.onSashMouse(event, self.sashAt(event.x, event.y));
         if (event.current_target.?.ownerDocument().defaultView()) |window| {
             if (event.kind == .up) _ = window.updateHoverAt(event.x, event.y) catch false;
@@ -1783,6 +1789,7 @@ pub const ViewPaneContainer = struct {
         const window = root.ownerDocument().defaultView() orelse return;
         event.preventDefault();
         event.stopPropagation();
+        if (event.kind == .cancel) return self.cancelHeaderDrag();
         if (event.kind == .up) if (self.header_host) |host| {
             if (host.drop(host.context, self, event)) return;
         };

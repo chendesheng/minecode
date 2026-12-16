@@ -1670,6 +1670,25 @@ test "Workbench: sash drag resizes the split" {
     const up = ui.MouseEvent{ .kind = .up, .x = 30, .y = 2, .button = .left };
     try dispatchWindowPointer(workbench, up);
     try std.testing.expect(workbench.part.active_sash == null);
+
+    // Blur and resize have no mouseup coordinates. Keep the last width and
+    // clear the root listener before any later motion can reach the sash.
+    for ([_]bool{ true, false }) |blur| {
+        try dispatchWindowPointer(workbench, .{ .kind = .down, .x = 30, .y = 2, .button = .left });
+        try std.testing.expect(workbench.part.active_sash != null);
+        try workbench.resize(workbench.cols, workbench.rows);
+        try std.testing.expect(workbench.part.active_sash != null);
+        if (blur) {
+            try workbench.host_service.setFocus(false);
+            try workbench.host_service.setFocus(true);
+        } else {
+            try workbench.resize(50, 12);
+        }
+        try std.testing.expect(workbench.part.active_sash == null);
+        try std.testing.expect(workbench.ui_window.document().pointer_capture == null);
+        try dispatchWindowPointer(workbench, .{ .kind = .move, .x = 5, .y = 2 });
+        try std.testing.expectEqual(@as(f64, 0.6), workbench.part.root.kind.split.ratio);
+    }
 }
 
 test "Workbench: tabs and editor content resolve pointer shapes" {
@@ -13322,7 +13341,8 @@ test "Workbench: dragging the sash above the bottom panel resizes it" {
     drag.y = workbench.layout.workbenchRows(workbench.rows);
     try dispatchWindowPointer(workbench, drag);
     try std.testing.expectEqual(workbench.panel_part.minimum_height, ui.cell.snap(workbench.panel_part.base.bounds.?.h));
-    try std.testing.expect(workbench.cancelSashDrag());
+    try std.testing.expect(workbench.ui_window.cancelPointer());
+    try std.testing.expect(workbench.ui_window.document().pointer_capture == null);
     try std.testing.expect(workbench.layout.workbench_grid.activeSash() == null);
 }
 

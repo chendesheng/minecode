@@ -366,6 +366,11 @@ pub const TerminalTabbedView = struct {
 
     fn onMouse(ctx: ?*anyopaque, event: *ui.MouseEvent) void {
         const self: *TerminalTabbedView = @ptrCast(@alignCast(ctx.?));
+        if (event.kind == .cancel) {
+            self.cancelDrag();
+            event.stopPropagation();
+            return;
+        }
         const service = self.service orelse return;
         const host = self.host orelse return;
         const root = self.body.element orelse return;

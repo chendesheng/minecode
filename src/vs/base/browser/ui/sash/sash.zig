@@ -3,6 +3,8 @@
 // The terminal document root is the window event target. Capture move/up
 // while dragging so controls under the pointer cannot consume the gesture.
 // Terminal events carry cell coordinates and have no touch pointer IDs.
+// A terminal blur or resize can lose the release. A pointercancel ends
+// capture without applying a final mouse coordinate.
 // The terminal highlights on motion immediately. There is no CSS hover
 // transition or linked orthogonal hover delay in the current port.
 const ui = @import("ui");
@@ -18,6 +20,7 @@ pub const MouseEventFactory = struct {
             .capture = true,
             .mouse_move = handler,
             .mouse_up = handler,
+            .pointer_cancel = handler,
         };
         try root.addEventListener(listener);
         errdefer _ = root.removeEventListener(listener);
@@ -227,6 +230,10 @@ pub fn SashContainer(comptime Boundary: type) type {
             event.stopPropagation();
             const window = event.current_target.?.ownerDocument().defaultView();
             self.handler(self.owner, boundary, event);
+            if (event.kind == .cancel) {
+                self.cancel();
+                return;
+            }
             if (event.kind == .up) {
                 self.cancel();
                 if (window) |surface| {

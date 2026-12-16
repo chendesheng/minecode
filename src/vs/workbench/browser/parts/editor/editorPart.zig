@@ -1176,7 +1176,7 @@ pub fn EditorPart(comptime GroupView: type) type {
             if (event.kind == .down and event.button == .left) self.active_sash = node;
             if (self.active_sash != node) return;
             if (event.kind == .move or event.kind == .up) self.resizeSash(node, event.x, event.y);
-            if (event.kind == .up) self.active_sash = null;
+            if (event.kind == .up or event.kind == .cancel) self.active_sash = null;
         }
 
         fn layoutDividers(self: *Self, parent: *ui.Node, node: *LayoutNode, origin: ui.Rect) !void {

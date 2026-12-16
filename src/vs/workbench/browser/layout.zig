@@ -596,6 +596,7 @@ pub const Layout = struct {
 
     fn onSashMouse(ctx: *anyopaque, sash: WorkbenchGrid.Sash, event: *ui.MouseEvent) void {
         const self: *Layout = @ptrCast(@alignCast(ctx));
+        if (event.kind == .cancel) return self.workbench_grid.onSashEnd();
         const geometry = self.terminal_geometry orelse return;
         const branch = &self.workbench_grid;
         const coordinate = sash.coordinate(event.x, event.y, self.getPanelPosition());
