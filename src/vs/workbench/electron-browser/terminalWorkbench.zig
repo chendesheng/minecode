@@ -1550,7 +1550,7 @@ pub const TerminalWorkbench = struct {
         self.output_service.views = self.views_api;
         self.output_api = self.output_service.interface();
         _ = try self.services.set(@import("../services/output/common/output.zig").output_service_id, &self.output_api);
-        self.output_view = .{ .service = &self.output_service, .views = self.views_api, .pane = &self.panel_part.pane, .layout = self.layout_api, .host = .{ .context = self, .changed = requestWorkbenchFrame, .open_path = openOutputPathHost }, .quick_input = self.quick_access.inputService() };
+        self.output_view = .{ .service = &self.output_service, .views = self.views_api, .pane = &self.panel_part.pane, .layout = self.layout_api, .host = .{ .context = self, .changed = requestWorkbenchFrame, .open_path = openOutputPathHost }, .quick_input = self.quick_input_api };
         errdefer {
             self.output_view.?.deinit();
             self.output_view = null;

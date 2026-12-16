@@ -134,51 +134,50 @@ fn clear(_: *anyopaque, accessor: ServicesAccessor) !void {
 }
 
 const SwitchState = struct {
-    allocator: std.mem.Allocator,
     arena: std.heap.ArenaAllocator,
-    service: *@import("outputServices.zig").OutputService,
-    items: []const QuickPickItem,
+    service: output.IOutputService,
+    preserve_focus: bool,
+
+    fn deinit(self: *SwitchState) void {
+        self.arena.deinit();
+        self.service.allocator.destroy(self);
+    }
 
     fn onPick(context: *anyopaque, item: ?*const quick_input.Item) anyerror!void {
         const self: *SwitchState = @ptrCast(@alignCast(context));
-        defer {
-            self.arena.deinit();
-            self.allocator.destroy(self);
-        }
+        defer self.deinit();
         const selected = item orelse return;
-        _ = try self.service.showChannel(selected.id, false);
+        _ = try self.service.showChannel(selected.id, self.preserve_focus);
     }
 };
 
 fn showChannels(_: *anyopaque, accessor: ServicesAccessor) !void {
-    const api = (try accessor.get(views_service.views_service_id)).*;
-    const view = api.getViewWithId(OutputView) orelse return;
-    const quick = (try accessor.get(quick_input.quick_input_service_id)).*;
-    var state = try view.service.allocator.create(SwitchState);
-    state.* = .{
-        .allocator = view.service.allocator,
-        .arena = .init(view.service.allocator),
-        .service = view.service,
-        .items = &.{},
-    };
-    errdefer {
-        state.arena.deinit();
-        state.allocator.destroy(state);
+    const service = try accessor.get(output.output_service_id);
+    const quick = try accessor.get(quick_input.quick_input_service_id);
+    try pickChannel(service.*, quick.*, false);
+}
+
+/// Enter in the terminal view uses the same picker as Show Output Channels.
+/// Copy descriptor data because extensions can unregister during a pick.
+pub fn pickChannel(service: output.IOutputService, quick: quick_input.IQuickInputService, preserve_focus: bool) !void {
+    const state = try service.allocator.create(SwitchState);
+    state.* = .{ .arena = .init(service.allocator), .service = service, .preserve_focus = preserve_focus };
+    errdefer state.deinit();
+    const arena = state.arena.allocator();
+    const channels = try service.getChannelDescriptors(arena);
+    if (channels.len == 0) return state.deinit();
+    var entries: std.ArrayList(QuickPickItem) = .empty;
+    try entries.ensureTotalCapacity(arena, channels.len + 1);
+    for ([_]bool{ true, false }) |extensions| {
+        if (!extensions and entries.items.len != 0 and entries.items.len < channels.len)
+            entries.appendAssumeCapacity(.{ .separator = .{} });
+        for (channels) |channel| {
+            if ((channel.extension_id != null) != extensions) continue;
+            entries.appendAssumeCapacity(.{ .item = .{
+                .id = try arena.dupe(u8, channel.id),
+                .label = try arena.dupe(u8, channel.label),
+            } });
+        }
     }
-    const a = state.arena.allocator();
-    const items = try a.alloc(QuickPickItem, view.service.channels.items.len);
-    for (view.service.channels.items, items) |channel, *item| {
-        item.* = .{ .item = .{
-            .id = try a.dupe(u8, channel.descriptor.id),
-            .label = try a.dupe(u8, channel.descriptor.label),
-        } };
-    }
-    state.items = items;
-    if (items.len == 0) {
-        state.arena.deinit();
-        state.allocator.destroy(state);
-        return;
-    }
-    const active_id = if (view.service.active) |channel| channel.descriptor.id else null;
-    try quick.pick(items, .{ .placeholder = "Select an output channel", .active_id = active_id }, SwitchState.onPick, state);
+    try quick.pick(entries.items, .{ .placeholder = "Select Output Channel" }, SwitchState.onPick, state);
 }

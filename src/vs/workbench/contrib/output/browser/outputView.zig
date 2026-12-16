@@ -11,9 +11,7 @@ const ui = @import("ui");
 const dom_list = @import("../../../../base/browser/ui/list/listView.zig");
 const output = @import("../../../services/output/common/output.zig");
 const OutputService = @import("outputServices.zig").OutputService;
-const QuickInputService = @import("../../../../platform/quickinput/browser/quickInputService.zig").QuickInputService;
-const QuickItem = @import("../../../../platform/quickinput/common/quickInput.zig").Item;
-const QuickPickItem = @import("../../../../platform/quickinput/common/quickInput.zig").QuickPickItem;
+const IQuickInputService = @import("../../../../platform/quickinput/common/quickInput.zig").IQuickInputService;
 const views_mod = @import("../../../services/views/common/viewsService.zig");
 const Layout = @import("../../../services/layout/browser/layoutService.zig");
 const PaneCompositePart = @import("../../../browser/parts/paneCompositePart.zig");
@@ -31,7 +29,7 @@ pub const OutputViewPane = struct {
         changed: *const fn (*anyopaque) void,
         open_path: ?*const fn (*anyopaque, []const u8) void = null,
     },
-    quick_input: ?*QuickInputService = null,
+    quick_input: ?IQuickInputService = null,
     /// When enabled new output keeps the bottom row visible; scrolling up
     /// turns it off until the view is returned to the bottom.
     auto_scroll: bool = true,
@@ -95,7 +93,8 @@ pub const OutputViewPane = struct {
 
     pub fn handleKey(self: *OutputViewPane, event: *const ui.KeyEvent) !bool {
         if (event.key == .enter) {
-            try self.pickChannel();
+            const input = self.quick_input orelse return false;
+            try @import("output.contribution.zig").pickChannel(self.service.interface(), input, true);
             return true;
         }
         if (event.key == .char and event.key.char == 'f' and event.mods.ctrl and !event.mods.alt) {
@@ -139,47 +138,6 @@ pub const OutputViewPane = struct {
         }
         self.host.changed(self.host.context);
         return true;
-    }
-
-    const ChannelPick = struct {
-        allocator: std.mem.Allocator,
-        arena: std.heap.ArenaAllocator,
-        service: *OutputService,
-        items: []const QuickPickItem,
-
-        fn destroy(self: *ChannelPick) void {
-            self.arena.deinit();
-            self.allocator.destroy(self);
-        }
-
-        fn selected(context: *anyopaque, item: ?*const QuickItem) !void {
-            const self: *ChannelPick = @ptrCast(@alignCast(context));
-            defer self.destroy();
-            const selected_item = item orelse return;
-            _ = try self.service.showChannel(selected_item.id, true);
-        }
-    };
-
-    fn pickChannel(self: *OutputViewPane) !void {
-        const input = self.quick_input orelse return;
-        if (self.service.channels.items.len == 0) return;
-        const state = try self.service.allocator.create(ChannelPick);
-        state.* = .{
-            .allocator = self.service.allocator,
-            .arena = .init(self.service.allocator),
-            .service = self.service,
-            .items = &.{},
-        };
-        errdefer state.destroy();
-        const a = state.arena.allocator();
-        const items = try a.alloc(QuickPickItem, self.service.channels.items.len);
-        for (self.service.channels.items, items) |channel, *item| item.* = .{ .item = .{
-            .id = try a.dupe(u8, channel.descriptor.id),
-            .label = try a.dupe(u8, channel.descriptor.label),
-        } };
-        state.items = items;
-        const active_id = if (self.service.active) |channel| channel.descriptor.id else null;
-        try input.pick(items, .{ .placeholder = "Select an output channel", .active_id = active_id }, ChannelPick.selected, state);
     }
 
     fn startFilter(self: *OutputViewPane) !void {

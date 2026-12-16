@@ -210,9 +210,12 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
             const wb = window.workbench;
             _ = try wb.output_service.registerChannel(.{ .id = "other", .label = "Other" });
             try std.testing.expect(try wb.output_service.setActiveChannel("other"));
+            _ = try wb.output_service.registerChannel(.{ .id = "extension", .label = "Extension", .extension_id = "example.test" });
             try wb.commands.execute("workbench.action.output.showOutputChannels");
             const picker = wb.quick_access.inputService().pickerRef();
             try std.testing.expect(picker.isVisible());
+            try std.testing.expectEqualStrings("extension", picker.items.items[0].item.id);
+            try std.testing.expect(picker.items.items[1] == .separator);
             var found = false;
             for (picker.items.items, 0..) |item, index| {
                 if (item != .item or !std.mem.eql(u8, item.item.label, "Tasks")) continue;
