@@ -187,11 +187,11 @@ fn eventuallyContributions(wb: *Workbench) !void {
 
 fn pumpDiffForTests(workbench: *Workbench) !void {
     var guard: usize = 0;
-    while (workbench.editor_opening.pending_diff != null and guard < 5000) : (guard += 1) {
+    while (workbench.editor_opening.isResolvingDiff() and guard < 5000) : (guard += 1) {
         _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
-        if (workbench.editor_opening.pending_diff != null) std.Io.sleep(workbench.async_io, .fromMilliseconds(1), .awake) catch {};
+        if (workbench.editor_opening.isResolvingDiff()) std.Io.sleep(workbench.async_io, .fromMilliseconds(1), .awake) catch {};
     }
-    try std.testing.expect(workbench.editor_opening.pending_diff == null);
+    try std.testing.expect(!workbench.editor_opening.isResolvingDiff());
 }
 
 // Pump the real window completion queue rather than assuming that the Git
@@ -19067,6 +19067,53 @@ test "Workbench: git scm integration resolves a Git revision and an outside work
     try expectLine(original.model, 1, "new revision");
     try std.testing.expect(!original.isDirty());
     try expectLine(working.model, 1, "unsaved outside");
+}
+
+test "Workbench: unopened virtual diff operands resolve together and detach on replacement" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const root = buffer[0..try tmp.dir.realPath(io, &buffer)];
+    if (!try runGitTest(a, root, &.{"init"})) return error.SkipZigTest;
+    for ([_][]const u8{ "original\n", "modified\n" }) |content| {
+        try tmp.dir.writeFile(io, .{ .sub_path = "file.txt", .data = content });
+        try std.testing.expect(try runGitTest(a, root, &.{ "add", "file.txt" }));
+        try std.testing.expect(try runGitTest(a, root, &.{ "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-m", "revision" }));
+    }
+    try tmp.dir.writeFile(io, .{ .sub_path = "file.txt", .data = "working\n" });
+    const window = try TestWindow.init(a, io, &.{}, 120, 25);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.initSidebar(root);
+    pumpSidebarForTests(wb);
+    try git_fixture.init(wb);
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    const scratch = arena.allocator();
+    const path = try std.fs.path.join(scratch, &.{ root, "file.txt" });
+    const uri = @import("../extensions/git/src/uri.zig");
+    const original = try uri.toGitUri(scratch, path, "HEAD~1");
+    const modified = try uri.toGitUri(scratch, path, "HEAD");
+    const missing = try uri.toGitUri(scratch, path, "refs/heads/missing");
+    try wb.editor_api.openDiff(.{ .resource = missing }, .{ .resource = original });
+    try pumpDiffForTests(wb);
+    try std.testing.expectEqual(@as(usize, 0), wb.tabCount());
+    try wb.editor_api.openDiff(.{ .resource = modified }, .{ .resource = original });
+    try std.testing.expect(wb.editor_opening.pending_diff_models != null);
+    try wb.editor_api.openDiff(.{ .labeled_resource = .{ .resource = original, .label = "before" } }, .{ .labeled_resource = .{ .resource = modified, .label = "after" } });
+    const target = wb.activePane().?;
+    const other = try wb.part.addGroup(target, .RIGHT);
+    try std.testing.expectEqual(other, wb.activePane().?);
+    try pumpDiffForTests(wb);
+    try std.testing.expectEqual(@as(usize, 1), wb.tabCount());
+    try std.testing.expect(other.activeTab() == null);
+    const tab = target.activeTab() orelse return error.TestExpectedDiff;
+    const diff = tab.diff orelse return error.TestExpectedDiff;
+    try expectLine(diff.widget.original_editor.model, 1, "original");
+    try expectLine(diff.widget.modified_editor.model, 1, "modified");
+    try std.testing.expect(diff.widget.modified_editor.isReadOnly());
 }
 
 test "Workbench: git scm integration URI models distinguish missing and binary resources and decode original buffers" {

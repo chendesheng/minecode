@@ -1,6 +1,7 @@
-// Port of the identity/label subset of
-// `src/vs/workbench/common/editor/diffEditorInput.ts`. Diff models, saving and
-// serialization are handled by the terminal editor services later.
+// Port of `src/vs/workbench/common/editor/diffEditorInput.ts`.
+// Virtual operands resolve concurrently on the window dispatcher in place
+// of Promise.all. The terminal service supplies live models and disk snapshots
+// and creates the diff widget after both sides have resolved.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const editor_input = @import("editorInput.zig");
@@ -8,6 +9,8 @@ const editor = @import("../editor.zig");
 const factory_mod = @import("editorFactory.zig");
 const EditorInput = editor_input.EditorInput;
 const SignalSubscription = @import("../../../base/common/event.zig").SignalSubscription;
+
+const resolver = @import("../../../editor/common/services/resolverService.zig");
 
 pub const ID = "workbench.editors.diffEditorInput";
 
@@ -20,6 +23,44 @@ pub const DiffEditorInput = struct {
     owned_name: ?[]u8 = null,
     owned_description: ?[]u8 = null,
     subscriptions: [7]?SignalSubscription = @splat(null),
+
+    /// The owner keeps this join at a stable address until completion or
+    /// cancellation. A null URI means the side already has a snapshot.
+    pub const ModelResolution = struct {
+        requests: [2]?resolver.ModelReferenceRequest = @splat(null),
+        references: [2]?resolver.ModelReference = @splat(null),
+        context: *anyopaque,
+        complete: *const fn (*anyopaque, ?anyerror) void,
+
+        pub fn start(self: *ModelResolution, models: resolver.ITextModelService, resources: [2]?std.Uri) !void {
+            errdefer self.dispose();
+            inline for (0..2) |i| {
+                if (resources[i]) |uri| {
+                    self.requests[i] = try models.createModelReference(uri, .{
+                        .context = self,
+                        .complete = struct {
+                            fn ready(context: *anyopaque, result: resolver.ModelReferenceResult) void {
+                                const join: *ModelResolution = @ptrCast(@alignCast(context));
+                                join.requests[i] = null;
+                                switch (result) {
+                                    .failure => |err| return join.complete(join.context, err),
+                                    .resolved => |ref| join.references[i] = ref,
+                                }
+                                if (join.requests[1 - i] == null) join.complete(join.context, null);
+                            }
+                        }.ready,
+                    });
+                }
+            }
+        }
+
+        pub fn dispose(self: *ModelResolution) void {
+            for (self.requests) |request| if (request) |pending| pending.cancel();
+            self.requests = @splat(null);
+            for (&self.references) |*entry| if (entry.*) |*ref| ref.dispose();
+            self.references = @splat(null);
+        }
+    };
 
     pub fn init(
         allocator: Allocator,

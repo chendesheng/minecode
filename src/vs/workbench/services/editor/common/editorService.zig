@@ -71,6 +71,7 @@ pub const EditorReplacement = struct { editor: *EditorInput, resource: []const u
 /// or a newly allocated untitled resource.
 pub const DiffOperand = union(enum) {
     resource: std.Uri,
+    labeled_resource: struct { resource: std.Uri, label: []const u8 },
     saved: std.Uri,
     clipboard: struct { resource: std.Uri, text: []const u8 },
     untitled,

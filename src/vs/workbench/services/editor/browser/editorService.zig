@@ -3,6 +3,7 @@
 // src/vs/workbench/services/editor/browser/editorService.ts.
 // Terminal groups retain one pane per tab and expose their mounted pane.
 const std = @import("std");
+const DiffModelResolution = @import("../../../common/editor/diffEditorInput.zig").DiffEditorInput.ModelResolution;
 const resource_uri = @import("../../../../base/common/stdUri.zig");
 const ui = @import("ui");
 const editor_mod = @import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig");
@@ -381,7 +382,19 @@ pub const EditorService = struct {
         const self: *EditorService = @ptrCast(@alignCast(context));
         const opening = self.opening orelse return error.EditorOpeningUnavailable;
         const source = try ResourceDiff.create(opening, original, modified);
-        try opening.requestOpenSnapshotDiff(if (opening.configuration) |service| service.* else null, source.right.resource.path, .{ .context = source, .read = ResourceDiff.read, .destroy = ResourceDiff.destroy }, source.left.label, source.right.label);
+        const resources = [2]?std.Uri{ source.left.unresolved, source.right.unresolved };
+        if (resources[0] == null and resources[1] == null) return source.open(opening);
+
+        errdefer ResourceDiff.destroy(source);
+        const previous = opening.takePendingOpen();
+        defer if (previous) |read| read.cancel();
+        opening.cancelPendingDiff();
+        opening.pending_diff_models = .{
+            .source = source,
+            .resolution = .{ .context = opening, .complete = EditorOpening.diffModelsResolved },
+        };
+        errdefer opening.pending_diff_models = null;
+        try opening.pending_diff_models.?.resolution.start(opening.text_model_resolver.interface(), resources);
     }
 
     pub fn openDiffSide(self: EditorService, input: text_diff_editor_mod.SideInput) !void {
@@ -773,6 +786,10 @@ pub const EditorOpening = struct {
     link_open_task: WindowTask = .{},
     diff_worker: ?*DiffWorker = null,
     diff_cache: diff_provider.Cache = .{},
+    pending_diff_models: ?struct {
+        source: *ResourceDiff,
+        resolution: DiffModelResolution,
+    } = null,
     pending_diff: ?struct {
         request: *DiffProvider.Request,
         options: text_diff_editor_mod.Options,
@@ -1092,6 +1109,10 @@ pub const EditorOpening = struct {
     }
 
     pub fn requestOpenSnapshotDiff(self: *EditorOpening, configuration: ?IConfigurationService, path: []const u8, source: diff_provider.SnapshotSource, left: []const u8, right: []const u8) !void {
+        return self.requestOpenSnapshotDiffInGroup(configuration, path, source, left, right, self.part.service.activeGroup().id);
+    }
+
+    fn requestOpenSnapshotDiffInGroup(self: *EditorOpening, configuration: ?IConfigurationService, path: []const u8, source: diff_provider.SnapshotSource, left: []const u8, right: []const u8, group: GroupIdentifier) !void {
         var source_owned = true;
         errdefer if (source_owned) source.destroy(source.context);
         const previous_read = self.takePendingOpen();
@@ -1122,7 +1143,7 @@ pub const EditorOpening = struct {
             .path = path_copy,
             .left = left_copy,
             .right = right_copy,
-            .group = self.part.service.activeGroup().id,
+            .group = group,
         };
         self.diff_progress = .{ .queue = self.window_events, .context = self, .run = showDiffProgress };
         self.diff_progress.schedule(now + 1000);
@@ -1135,7 +1156,29 @@ pub const EditorOpening = struct {
         return true;
     }
 
+    fn diffModelsResolved(context: *anyopaque, failure: ?anyerror) void {
+        const self: *EditorOpening = @ptrCast(@alignCast(context));
+        var pending = self.pending_diff_models.?;
+        self.pending_diff_models = null;
+        defer self.host.request_frame(self.host.context);
+        defer pending.resolution.dispose();
+        const source = pending.source;
+        source.finishResolution(self, &pending.resolution, failure) catch |err| {
+            self.setStatusHint("Open diff failed: {s}", .{@errorName(err)});
+        };
+    }
+
+    pub fn isResolvingDiff(self: *const EditorOpening) bool {
+        return self.pending_diff_models != null or self.pending_diff != null;
+    }
+
     pub fn cancelPendingDiff(self: *EditorOpening) void {
+        if (self.pending_diff_models) |pending| {
+            self.pending_diff_models = null;
+            var resolution = pending.resolution;
+            resolution.dispose();
+            ResourceDiff.destroy(pending.source);
+        }
         const pending = self.pending_diff orelse return;
         self.pending_diff = null;
         pending.request.cancel();
@@ -1939,6 +1982,7 @@ pub const EditorOpening = struct {
 
 const DiffOperand = @import("../common/editorService.zig").DiffOperand;
 const ResourceDiff = struct {
+    group: GroupIdentifier,
     arena: std.heap.ArenaAllocator,
     io: std.Io,
     left: Side,
@@ -1948,6 +1992,7 @@ const ResourceDiff = struct {
         resource: diff_provider.SnapshotSource.Resource,
         label: []const u8,
         text: ?[]const u8,
+        unresolved: ?std.Uri,
         untitled: ?@import("../../../../editor/common/services/resolverService.zig").ModelReference,
 
         const Loaded = struct { text: []const u8, resource: diff_provider.SnapshotSource.Resource };
@@ -1966,7 +2011,13 @@ const ResourceDiff = struct {
     fn create(opening: *EditorOpening, lhs: DiffOperand, rhs: DiffOperand) !*ResourceDiff {
         const self = try opening.allocator.create(ResourceDiff);
         errdefer opening.allocator.destroy(self);
-        self.* = .{ .arena = .init(opening.allocator), .io = @import("../../../../base/common/windowDispatch.zig").backingIo(opening.io), .left = undefined, .right = undefined };
+        self.* = .{
+            .group = opening.part.service.activeGroup().id,
+            .arena = .init(opening.allocator),
+            .io = @import("../../../../base/common/windowDispatch.zig").backingIo(opening.io),
+            .left = undefined,
+            .right = undefined,
+        };
         errdefer self.arena.deinit();
         self.left = try self.side(opening, lhs);
         errdefer if (self.left.untitled) |*ref| ref.dispose();
@@ -1981,6 +2032,7 @@ const ResourceDiff = struct {
         errdefer if (untitled) |*ref| ref.dispose();
         const uri = switch (operand) {
             .resource, .saved => |uri| uri,
+            .labeled_resource => |value| value.resource,
             .clipboard => |clip| clip.resource,
             .untitled => untitled.?.object.textEditorModel.uri(),
         };
@@ -2000,17 +2052,43 @@ const ResourceDiff = struct {
                 text = try a.dupe(u8, clip.text);
             },
             .untitled => text = "",
-            .resource => {
+            .resource, .labeled_resource => {
+                if (operand == .labeled_resource) label = try a.dupe(u8, operand.labeled_resource.label);
                 if (models.acquireModelReference(uri)) |value| {
                     var ref = value;
                     defer ref.dispose();
                     var contents = try ref.object.textEditorModel.getValue(null, false);
                     defer contents.deinit();
                     text = try a.dupe(u8, contents.items);
-                } else |err| if (err != error.UnableToResolveResource or !std.mem.eql(u8, identity.scheme, "file")) return err;
+                } else |err| if (err != error.UnableToResolveResource) return err;
             },
         }
-        return .{ .untitled = untitled, .resource = .{ .path = path, .uri = identity, .is_working_file = std.mem.eql(u8, identity.scheme, "file") }, .label = label, .text = text };
+        const working = std.mem.eql(u8, identity.scheme, "file");
+        return .{
+            .untitled = untitled,
+            .resource = .{ .path = path, .uri = identity, .is_working_file = working },
+            .label = label,
+            .text = text,
+            .unresolved = if (operand != .saved and !working and text == null) identity else null,
+        };
+    }
+
+    fn finishResolution(self: *ResourceDiff, opening: *EditorOpening, resolution: *const DiffModelResolution, failure: ?anyerror) !void {
+        {
+            errdefer destroy(self);
+            if (failure) |err| return err;
+            for ([_]*Side{ &self.left, &self.right }, resolution.references) |operand, reference| {
+                const ref = reference orelse continue;
+                var contents = try ref.object.textEditorModel.getValue(null, false);
+                defer contents.deinit();
+                operand.text = try self.arena.allocator().dupe(u8, contents.items);
+            }
+        }
+        try self.open(opening);
+    }
+
+    fn open(self: *ResourceDiff, opening: *EditorOpening) !void {
+        try opening.requestOpenSnapshotDiffInGroup(if (opening.configuration) |service| service.* else null, self.right.resource.path, .{ .context = self, .read = read, .destroy = destroy }, self.left.label, self.right.label, self.group);
     }
 
     fn read(ctx: *anyopaque, a: std.mem.Allocator) anyerror!diff_provider.SnapshotSource.Texts {
