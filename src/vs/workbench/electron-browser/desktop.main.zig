@@ -334,12 +334,10 @@ pub fn classifyPaths(
 // ownership moves to the portable workbench owners.
 const pager = @import("../contrib/files/browser/pager.zig");
 const word_character_classifier = @import("../../editor/common/core/wordCharacterClassifier.zig");
-const builtin = @import("builtin");
 const ui = @import("ui");
 const tui = ui.tty;
 const input = ui.input;
 const vscode_profile = @import("../../platform/environment/node/userDataPath.zig");
-const Editor = @import("../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const terminal_workbench = @import("./terminalHost.zig");
 const TerminalHostLoop = terminal_workbench.TerminalHostLoop;
 const Workbench = terminal_workbench.TerminalWorkbench;

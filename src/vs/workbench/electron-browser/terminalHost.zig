@@ -9,18 +9,7 @@ const time_compat = @import("../../base/common/timeCompat.zig");
 const shell = @import("./terminalWorkbench.zig");
 pub const TerminalWorkbench = shell.TerminalWorkbench;
 pub const Workbench = TerminalWorkbench;
-const GroupPane = shell.GroupPane;
-const layout_service_mod = @import("../services/layout/browser/layoutService.zig");
 const WorkbenchGrid = @import("../browser/layout.zig").WorkbenchGrid;
-const activity_bar_mod = @import("../browser/parts/activitybar/activitybarPart.zig");
-const panel_part_mod = @import("../browser/parts/panel/panelPart.zig");
-const pane_composite_mod = @import("../browser/parts/paneCompositePart.zig");
-const tab_bar = @import("../browser/parts/editor/multiEditorTabsControl.zig");
-const editor_drop_target_mod = @import("../browser/parts/editor/editorDropTarget.zig");
-const PROBLEMS_CONTAINER_ID = @import("../contrib/markers/common/markers.zig").Markers.MARKERS_CONTAINER_ID;
-const BulkEditPane = @import("../contrib/bulkEdit/browser/preview/bulkEditPane.zig").BulkEditPane;
-const TERMINAL_CONTAINER_ID = "terminal";
-const DEBUG_PANEL_ID = @import("../contrib/debug/browser/debug.contribution.zig").DEBUG_PANEL_ID;
 
 /// Creates the terminal document and its window element at a stable address.
 pub fn initUiWindow(surface: *ui.Window, allocator: std.mem.Allocator, cols: usize, rows: usize) !void {
