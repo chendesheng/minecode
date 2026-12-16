@@ -13,6 +13,8 @@ pub const MarkerViewModel = struct {
     marker: *const markers.Marker,
     multiline: bool = true,
     quick_fix_action: QuickFixAction,
+    controller: ?*quickfix.Controller = null,
+    model_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     pending_request: ?*quickfix.Request = null,
     action_set: ?*ActionSet = null,
     picker: ?*quickfix.Picker = null,
@@ -25,12 +27,29 @@ pub const MarkerViewModel = struct {
         self.quick_fix_action.autoFixable(actions.hasAutoFix());
     }
 
-    pub fn showLightBulb(self: *MarkerViewModel, controller: *quickfix.Controller) void {
-        if (self.pending_request != null or self.action_set != null) return;
-        controller.getCodeActions(self);
+    pub fn showLightBulb(self: *MarkerViewModel) void {
+        if (self.model_listener != null or self.pending_request != null or self.action_set != null) return;
+        const controller = self.controller orelse return;
+        if (controller.services.language_features_api == null) return;
+        const models = controller.services.model_service;
+        if (models.getModel(self.marker.resource.toUri())) |model| {
+            controller.getCodeActions(self, model.textEditorModel);
+        } else {
+            self.model_listener = models.on_model_added.listenDisposable(self, onModelAdded) catch return;
+        }
+    }
+
+    fn onModelAdded(added: @import("../../../../editor/common/services/resolverService.zig").IResolvedTextEditorModel, self: *MarkerViewModel) !void {
+        const controller = self.controller orelse return;
+        const model = controller.services.model_service.getModel(self.marker.resource.toUri()) orelse return;
+        if (model.textEditorModel != added.textEditorModel) return;
+        if (self.model_listener) |listener| listener.dispose();
+        self.model_listener = null;
+        controller.getCodeActions(self, model.textEditorModel);
     }
 
     fn destroy(self: *MarkerViewModel, allocator: Allocator) void {
+        if (self.model_listener) |listener| listener.dispose();
         if (self.pending_request) |pending| pending.cancel();
         self.quick_fix_action.deinit();
         if (self.picker) |picker| {
@@ -80,6 +99,7 @@ pub const MarkersViewModel = struct {
         view_model.* = .{ .marker = marker, .multiline = self.multiline, .quick_fix_action = .init(self.allocator, marker) };
         errdefer view_model.destroy(self.allocator);
         if (self.quick_fixes) |controller| {
+            view_model.controller = controller;
             _ = try view_model.quick_fix_action.on_show_quick_fixes.listen(controller, quickfix.Controller.onShowQuickFixes);
         }
         try self.states.put(marker, view_model);

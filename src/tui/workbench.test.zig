@@ -3621,6 +3621,35 @@ test "Workbench: Problems follows active editor events and excludes a same-path 
     try std.testing.expectEqualStrings("file", view.markerRows()[0].marker.message);
 }
 
+test "Workbench: Problems quick fixes wait for the selected model" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "later #1.txt", .data = "first" });
+    const path = try tmp.dir.realPathFileAlloc(io, "later #1.txt", a);
+    defer a.free(path);
+    const window = try TestWindow.init(a, io, &.{}, 100, 16);
+    defer window.deinit();
+    const wb = window.workbench;
+    const resource = markers_mod.Resource{ .scheme = "file", .path = path };
+    try wb.marker_service.changeOne("test", resource, &.{
+        .{ .severity = markers_mod.MarkerSeverity.Error, .message = "early", .start_line_number = 1, .start_column = 1 },
+    }, null);
+    try wb.showProblems();
+    const view = &wb.markers_controller.view.?;
+    try wb.enableLanguageFeatures();
+    const row = view.view_model.get(view.selectedMarker().?).?;
+    try std.testing.expect(row.model_listener != null);
+    const other = try seedFile(a, io, &tmp, "other.txt", "other");
+    defer a.free(other);
+    try wb.openPath(other);
+    try std.testing.expect(row.model_listener != null);
+    try wb.openPath(path);
+    try std.testing.expect(row.model_listener == null);
+    try std.testing.expect(row.action_set != null);
+}
+
 test "Workbench: Problems quick fixes cancel on marker removal and disposal" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

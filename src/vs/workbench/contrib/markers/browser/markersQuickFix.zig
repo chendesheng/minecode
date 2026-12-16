@@ -16,7 +16,6 @@ const model_service_mod = @import("../../../../editor/common/services/modelServi
 const language_features_mod = @import("../../../../editor/common/services/languageFeatures.zig");
 const bulk_edit_mod = @import("../../../../editor/browser/services/bulkEditService.zig");
 const TextModel = @import("../../../../editor/common/model/textModel.zig").TextModel;
-const std_uri = @import("../../../../base/common/stdUri.zig");
 
 pub const Services = struct {
     language_features_api: ?language_features_mod.ILanguageFeaturesService = null,
@@ -29,6 +28,8 @@ pub const Services = struct {
 pub const Request = struct {
     row: ?*MarkerViewModel,
     source: CancellationTokenSource,
+    model: *TextModel,
+    removal: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     in_call: bool = true,
     completed: bool = false,
     result: ?*code_action_mod.ManagedCodeActionSet = null,
@@ -36,6 +37,12 @@ pub const Request = struct {
     // Cancellation can complete synchronously, including from a provider
     // changing the selection during getCodeActions. Keep the source alive
     // until both the outer call and the completion callback have returned.
+    fn onModelRemoved(removed: @import("../../../../editor/common/services/resolverService.zig").IResolvedTextEditorModel, self: *Request) !void {
+        if (removed.textEditorModel != self.model) return;
+        if (self.row) |row| row.pending_request = null;
+        self.cancel();
+    }
+
     pub fn cancel(self: *Request) void {
         self.row = null;
         const starting = self.in_call;
@@ -47,6 +54,7 @@ pub const Request = struct {
 
     fn finish(self: *Request) void {
         const allocator = self.source.getAllocator();
+        if (self.removal) |listener| listener.dispose();
         self.source.deinit();
         defer allocator.destroy(self);
         if (self.row) |row| {
@@ -108,13 +116,12 @@ pub const Controller = struct {
         const view = self.view orelse return;
         const marker = view.selectedMarker() orelse return;
         const row = view.view_model.get(marker) orelse return;
-        row.showLightBulb(self);
+        row.showLightBulb();
     }
 
-    pub fn getCodeActions(self: *Controller, row: *MarkerViewModel) void {
+    pub fn getCodeActions(self: *Controller, row: *MarkerViewModel, model: *TextModel) void {
         const api = self.services.language_features_api orelse return;
         const marker = row.marker;
-        const model = self.findTextModel(marker) orelse return;
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
         const a = arena.allocator();
@@ -138,7 +145,11 @@ pub const Controller = struct {
             source.deinit();
             return;
         };
-        request.* = .{ .row = row, .source = source };
+        request.* = .{ .row = row, .source = source, .model = model };
+        request.removal = self.services.model_service.on_model_removed.listenDisposable(request, Request.onModelRemoved) catch {
+            request.finish();
+            return;
+        };
         row.pending_request = request;
         _ = code_action_mod.getCodeActions(
             self.allocator,
@@ -154,20 +165,6 @@ pub const Controller = struct {
         };
         request.in_call = false;
         if (request.completed) request.finish();
-    }
-
-    fn findTextModel(self: *Controller, marker: *const markers_mod.Marker) ?*TextModel {
-        var arena = std.heap.ArenaAllocator.init(self.allocator);
-        defer arena.deinit();
-        const a = arena.allocator();
-        const wanted = marker.resource.comparisonKey(a) catch return null;
-        const models = self.services.model_service.getModels(self.allocator) catch return null;
-        defer self.allocator.free(models);
-        for (models) |entry| {
-            const key = std_uri.resourceKey(a, entry.textEditorModel.uri()) catch continue;
-            if (std.mem.eql(u8, wanted, key)) return entry.textEditorModel;
-        }
-        return null;
     }
 };
 
