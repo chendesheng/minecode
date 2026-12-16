@@ -801,8 +801,13 @@ test "Workbench: opens two files, switches tabs and closes them" {
     try std.testing.expect(dispatchWindowKey(workbench, &ctrl_w));
     try std.testing.expectEqual(@as(usize, 1), workbench.tabCount());
     try std.testing.expectEqualStrings("a.txt", workbench.activeTab().?.input.getName());
+    const title = &workbench.activePane().?.title_control;
+    try std.testing.expect(title.menu != null);
     try std.testing.expect(dispatchWindowKey(workbench, &ctrl_w));
     try std.testing.expectEqual(@as(usize, 0), workbench.tabCount());
+    try std.testing.expect(title.menu == null);
+    try workbench.openPath(path_b);
+    try std.testing.expect(title.menu != null);
 }
 
 test "Workbench: ownsEditor follows tab ownership across close" {

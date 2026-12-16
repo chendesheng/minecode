@@ -36,9 +36,7 @@ pub const MultiDiffView = struct {
 
 pub const Host = struct {
     menus: *menus.MenuService,
-    parent_context: contextkey.IContext,
-    context: *anyopaque,
-    request_frame: *const fn (*anyopaque) void,
+    window: *@import("ui").Window,
 };
 
 pub const ToolbarHit = struct {
@@ -60,9 +58,9 @@ pub const EditorTitleControl = struct {
     widget_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     focused_side_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
 
-    pub fn attach(self: *EditorTitleControl, host: Host) !void {
+    pub fn createMenu(self: *EditorTitleControl) !void {
         if (self.menu != null) return;
-        self.host = host;
+        const host = self.host orelse return;
         const menu = try host.menus.createMenu(self.allocator, actions.menu_ids.EditorTitle, self.context());
         errdefer {
             menu.deinit();
@@ -73,13 +71,17 @@ pub const EditorTitleControl = struct {
     }
 
     pub fn deinit(self: *EditorTitleControl) void {
+        self.clearEditorActions();
+        self.host = null;
+    }
+
+    pub fn clearEditorActions(self: *EditorTitleControl) void {
         self.detachWidget();
         if (self.menu) |menu| {
             menu.deinit();
             self.allocator.destroy(menu);
         }
         self.menu = null;
-        self.host = null;
     }
 
     fn detachWidget(self: *EditorTitleControl) void {
@@ -124,7 +126,7 @@ pub const EditorTitleControl = struct {
     }
 
     fn onMenuChanged(self: *EditorTitleControl) !void {
-        if (self.host) |host| host.request_frame(host.context);
+        if (self.host) |host| host.window.requestPresentation();
     }
 
     fn context(self: *EditorTitleControl) contextkey.IContext {
@@ -169,7 +171,9 @@ pub const EditorTitleControl = struct {
             if (std.mem.eql(u8, key, "config.diffEditor.hideUnchangedRegions.enabled")) return .{ .boolean = state.hide_unchanged };
         }
         if (multi_view) |view| if (view.get_context_key(view.context, key)) |value| return value;
-        return if (self.host) |host| host.parent_context.getValue(key) else .undefined_value;
+        const host = self.host orelse return .undefined_value;
+        const parent = host.menus.context_service orelse return .undefined_value;
+        return parent.getValue(key);
     }
 
     pub fn primaryActions(self: *const EditorTitleControl) []const action_mod.IAction {

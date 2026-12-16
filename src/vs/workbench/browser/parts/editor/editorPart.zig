@@ -103,6 +103,7 @@ pub fn EditorPart(comptime GroupView: type) type {
         pub fn attachPresentation(self: *Self, win: *ui.Window, services: anytype) !void {
             try self.base.bindPresentation(win, self, services, 40, beforePaint);
             self.watermark_shortcuts = services.shortcuts;
+            self.title_host = .{ .menus = services.menu_service, .window = win };
             self.modal.registry = services.commands;
             self.tab_navigation = .{
                 .layout = services.layout_service.interface(),
@@ -1008,6 +1009,7 @@ pub fn EditorPart(comptime GroupView: type) type {
 
         fn mountGroup(self: *Self, group: *GroupView, parent: *ui.Node) !void {
             try group.createContainer(parent);
+            if (@hasDecl(GroupView, "attachTitleMenu")) if (self.title_host) |host| try group.attachTitleMenu(host);
             if (comptime @hasDecl(GroupView, "paneMouseEvent")) {
                 const container = group.dom.?.editor_container;
                 try container.setKeyDefaultAction(.{ .context = self, .run = onPaneTab });
@@ -1375,12 +1377,6 @@ pub fn EditorPart(comptime GroupView: type) type {
             if (@hasDecl(GroupView, "attachWindow")) for (self.group_views.items) |view| view.attachWindow(window);
         }
 
-        pub fn attachTitleMenus(self: *Self, host: @import("editorTitleControl.zig").Host) !void {
-            self.title_host = host;
-            errdefer self.disposeTitleMenus();
-            if (@hasDecl(GroupView, "attachTitleMenu")) for (self.group_views.items) |view| try view.attachTitleMenu(host);
-        }
-
         pub fn disposeTitleMenus(self: *Self) void {
             self.title_host = null;
             if (@hasDecl(GroupView, "disposeEditorMenus")) for (self.group_views.items) |view| view.disposeEditorMenus();
@@ -1403,7 +1399,6 @@ pub fn EditorPart(comptime GroupView: type) type {
             const container = if (self.service.modal_group == group) try self.modal.createContainer() else self.grid_element;
             if (@hasDecl(GroupView, "createContainer")) if (container) |parent| try self.mountGroup(view, parent);
             if (@hasDecl(GroupView, "registerModelListeners")) try view.registerModelListeners();
-            if (@hasDecl(GroupView, "attachTitleMenu")) if (self.title_host) |host| try view.attachTitleMenu(host);
             // Upstream `doCreateGroupView`: a focused group becomes the active
             // group (`doSetGroupActive`); the group view owns the focus event.
             _ = try view.on_did_focus.listen(self, onGroupDidFocus);

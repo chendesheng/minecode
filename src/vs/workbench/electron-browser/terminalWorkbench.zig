@@ -899,6 +899,7 @@ pub const TerminalWorkbench = struct {
         self.part.attachWindow(&self.window_events);
         self.part.attachUiWindow(surface, editorCursorHost(self));
         try self.part.attachPresentation(surface, .{
+            .menu_service = &self.menu_service,
             .code_editor_service = self.code_editor_api,
             .tab_focus = &self.tab_focus,
             .commands = &self.commands,
@@ -1576,8 +1577,6 @@ pub const TerminalWorkbench = struct {
             }.run,
         });
         self.menu_service.useContextService(self.context_keys.?);
-        try self.part.attachTitleMenus(.{ .menus = &self.menu_service, .parent_context = self.core.context_keys.getContext(), .context = self, .request_frame = requestWorkbenchFrame });
-        errdefer self.part.disposeTitleMenus();
     }
 
     fn registerPartServices(self: *TerminalWorkbench) !void {

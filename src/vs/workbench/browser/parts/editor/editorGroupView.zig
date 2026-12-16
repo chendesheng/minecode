@@ -161,14 +161,20 @@ pub fn EditorGroupView(comptime View: type) type {
         }
 
         pub fn attachTitleMenu(self: *Self, host: title_mod.Host) !void {
-            try self.title_control.attach(host);
+            self.title_control.host = host;
+            try self.createEditorActions();
+        }
+
+        // Like EditorGroupView.createEditorActions, the menu needs a live
+        // control for its context. An empty group has no editor actions.
+        fn createEditorActions(self: *Self) !void {
+            const tab = self.panes.activePane() orelse return self.title_control.clearEditorActions();
+            try self.title_control.createMenu();
+            if (comptime @hasField(@typeInfo(View).pointer.child, "multi_diff")) {
+                if (tab.multiDiffTitleView()) |view| return self.title_control.setActiveMultiDiff(view);
+            }
             if (comptime @hasField(@typeInfo(View).pointer.child, "diff")) {
-                if (self.panes.activePane()) |tab| {
-                    if (comptime @hasField(@typeInfo(View).pointer.child, "multi_diff")) {
-                        if (tab.multiDiffTitleView()) |view| return self.title_control.setActiveMultiDiff(view);
-                    }
-                    try self.title_control.setActiveDiff(if (tab.diff) |diff| diff.widget else null);
-                } else try self.title_control.setActiveDiff(null);
+                try self.title_control.setActiveDiff(if (tab.diff) |diff| diff.widget else null);
             }
         }
 
@@ -985,15 +991,9 @@ pub fn EditorGroupView(comptime View: type) type {
             self.panes.setActive(pane);
             if (pane != previous and !self.visible) self.panes.setVisible(false);
             if (pane != previous) {
-                if (comptime @hasField(@typeInfo(View).pointer.child, "diff")) {
-                    if (pane) |tab| {
-                        if (comptime @hasField(@typeInfo(View).pointer.child, "multi_diff")) {
-                            if (tab.multiDiffTitleView()) |view| {
-                                self.title_control.setActiveMultiDiff(view) catch {};
-                            } else self.title_control.setActiveDiff(if (tab.diff) |diff| diff.widget else null) catch {};
-                        } else self.title_control.setActiveDiff(if (tab.diff) |diff| diff.widget else null) catch {};
-                    } else self.title_control.setActiveDiff(null) catch {};
-                }
+                self.createEditorActions() catch |err| {
+                    std.log.warn("Editor title actions failed: {s}", .{@errorName(err)});
+                };
                 if (self.updateBreadcrumbsVisibility() and self.panes.page_position != null) self.layout();
             }
             if (pane != previous) {
