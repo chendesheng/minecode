@@ -167,25 +167,9 @@ fn paneTextAlloc(allocator: Allocator, pane: *@import("../vs/workbench/contrib/m
 
 const WorkspaceWatcher = @import("../vs/workbench/contrib/files/browser/workspaceWatcher.zig").WorkspaceWatcher;
 
-fn waitForContributions(wb: *Workbench) !void {
-    const deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
-    while (wb.contributions.idle_phase != null) {
-        const now = time_compat.milliTimestamp(std.testing.io);
-        if (now >= deadline) return error.WorkbenchContributionsTimeout;
-        _ = wb.window_events.dispatch(now);
-    }
-}
-
-fn restoreContributions(wb: *Workbench) !void {
-    if (!wb.lifecycle.phase.reached(.Restored)) try wb.lifecycle.setPhase(.Restored);
-    try waitForContributions(wb);
-}
-
-fn eventuallyContributions(wb: *Workbench) !void {
-    try restoreContributions(wb);
-    if (!wb.lifecycle.phase.reached(.Eventually)) try wb.lifecycle.setPhase(.Eventually);
-    try waitForContributions(wb);
-}
+const waitForContributions = TestWindow.waitForContributions;
+const restoreContributions = TestWindow.restoreContributions;
+const eventuallyContributions = TestWindow.eventuallyContributions;
 
 fn dispatchWindowKey(workbench: *Workbench, key: *const ui.KeyEvent) bool {
     var event = key.*;

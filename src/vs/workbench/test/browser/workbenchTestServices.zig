@@ -2,6 +2,7 @@
 // UI window and its document for the lifetime of the mounted workbench.
 const std = @import("std");
 const ui = @import("ui");
+const time_compat = @import("../../../base/common/timeCompat.zig");
 
 const WorkbenchOptions = @import("../../browser/workbench.zig").IWorkbenchOptions;
 
@@ -22,6 +23,26 @@ pub fn TestWindow(comptime Window: type, comptime factory: @import("../../browse
             errdefer ui_window.deinit();
             const workbench = try @import("../../electron-browser/desktop.main.zig").DesktopMain.open(factory, allocator, io, ui_window, paths, previous, options);
             return .{ .ui_window = ui_window, .workbench = workbench };
+        }
+
+        pub fn waitForContributions(wb: *Window) !void {
+            const deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
+            while (wb.contributions.idle_phase != null) {
+                const now = time_compat.milliTimestamp(std.testing.io);
+                if (now >= deadline) return error.WorkbenchContributionsTimeout;
+                _ = wb.window_events.dispatch(now);
+            }
+        }
+
+        pub fn restoreContributions(wb: *Window) !void {
+            if (!wb.lifecycle.phase.reached(.Restored)) try wb.lifecycle.setPhase(.Restored);
+            try waitForContributions(wb);
+        }
+
+        pub fn eventuallyContributions(wb: *Window) !void {
+            try restoreContributions(wb);
+            if (!wb.lifecycle.phase.reached(.Eventually)) try wb.lifecycle.setPhase(.Eventually);
+            try waitForContributions(wb);
         }
 
         pub fn deinit(self: Self) void {
