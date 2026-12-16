@@ -194,8 +194,15 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
             const wb = window.workbench;
             const id = @import("../../../../services/output/common/output.zig").OUTPUT_VIEW_ID;
             try std.testing.expect(try wb.output_service.setActiveChannel("tasks"));
+            const View = @import("../../../output/browser/outputView.zig").OutputViewPane;
+            try std.testing.expect(wb.views_api.getViewWithId(View) == null);
             try std.testing.expect(!wb.views_api.isViewVisible(id));
             try std.testing.expect(try wb.output_service.showChannel("tasks", true));
+            const original = wb.views_api.getActiveViewWithId(View).?;
+            try wb.views_api.closeView(id);
+            try std.testing.expect(!wb.output_service.visible);
+            try std.testing.expect(try wb.output_service.showChannel("tasks", true));
+            try std.testing.expectEqual(original, wb.views_api.getActiveViewWithId(View).?);
             try std.testing.expect(wb.views_api.isViewVisible(id));
             try std.testing.expect(!wb.panel_part.hasCompositeFocus(id));
             try std.testing.expect(try wb.output_service.showChannel("tasks", false));
@@ -238,7 +245,7 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
             const wb = window.workbench;
             _ = try wb.output_service.setActiveChannel("tasks");
             try wb.output_service.append("tasks", "keep this\nskip that\n");
-            const view = &wb.output_view.?;
+            const view = (try wb.views_api.openView(@import("../../../output/browser/outputView.zig").OutputViewPane, true)).?;
             const event: @import("ui").KeyEvent = .{ .key = .{ .char = 'f' }, .mods = .{ .ctrl = true } };
             try std.testing.expect(try view.handleKey(&event));
             const picker = wb.quick_access.inputService().pickerRef();
@@ -374,7 +381,7 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
             const window = try TestWindow.initWithOptions(a, io, &.{}, 80, 24, .{}, null);
             defer window.deinit();
             const wb = window.workbench;
-            const view = &wb.output_view.?;
+            const view = (try wb.views_api.openView(@import("../../../output/browser/outputView.zig").OutputViewPane, true)).?;
             try std.testing.expect(view.auto_scroll);
             try wb.commands.execute("workbench.output.action.toggleAutoScroll");
             try std.testing.expect(!view.auto_scroll);
@@ -392,7 +399,7 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
             const wb = window.workbench;
             _ = try wb.output_service.registerChannel(.{ .id = "other", .label = "Other" });
             _ = try wb.output_service.setActiveChannel("tasks");
-            const view = &wb.output_view.?;
+            const view = (try wb.views_api.openView(@import("../../../output/browser/outputView.zig").OutputViewPane, true)).?;
             try std.testing.expect(try view.handleKey(&.{ .key = .enter }));
             const picker = wb.quick_access.inputService().pickerRef();
             try std.testing.expect(picker.isVisible());

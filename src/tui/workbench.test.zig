@@ -3881,7 +3881,7 @@ test "Workbench: Output mounted link click opens its file and wheel scrolls once
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     try renderFrame(workbench, &out.writer);
-    const view = &workbench.output_view.?;
+    const view = workbench.views_api.getActiveViewWithId(@import("../vs/workbench/contrib/output/browser/outputView.zig").OutputViewPane).?;
     try std.testing.expect(view.body.element != null);
     try std.testing.expect(workbench.geometry().panelShown());
 

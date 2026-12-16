@@ -24,11 +24,7 @@ pub const OutputViewPane = struct {
     views: views_mod.IViewsService,
     pane: *PaneCompositePart.PaneCompositePart,
     layout: Layout.IWorkbenchLayoutService,
-    host: struct {
-        context: *anyopaque,
-        changed: *const fn (*anyopaque) void,
-        open_path: ?*const fn (*anyopaque, []const u8) void = null,
-    },
+    host: Host,
     quick_input: ?IQuickInputService = null,
     /// When enabled new output keeps the bottom row visible; scrolling up
     /// turns it off until the view is returned to the bottom.
@@ -42,7 +38,31 @@ pub const OutputViewPane = struct {
     close_listener: ?usize = null,
     visibility_listener: ?usize = null,
 
-    pub fn attach(self: *OutputViewPane) !void {
+    pub const Host = struct {
+        context: *anyopaque,
+        changed: *const fn (*anyopaque) void,
+        open_path: ?*const fn (*anyopaque, []const u8) void = null,
+    };
+    pub const Options = struct {
+        service: *OutputService,
+        pane: *PaneCompositePart.PaneCompositePart,
+        host: Host,
+    };
+
+    pub fn createView(accessor: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor, self: *OutputViewPane, options: Options) !void {
+        self.* = .{
+            .service = options.service,
+            .pane = options.pane,
+            .host = options.host,
+            .views = (try accessor.get(views_mod.views_service_id)).*,
+            .layout = (try accessor.get(Layout.layout_service_id)).*,
+            .quick_input = (try accessor.get(@import("../../../../platform/quickinput/common/quickInput.zig").quick_input_service_id)).*,
+        };
+        errdefer self.deinit();
+        try self.attach();
+    }
+
+    fn attach(self: *OutputViewPane) !void {
         self.model_listener = try self.service.on_did_change.listen(self, onChanged);
         self.active_listener = try self.service.on_active_output_channel.listen(self, onActiveChanged);
         self.open_listener = try self.pane.on_did_pane_composite_open.listen(self, onPanelOpened);

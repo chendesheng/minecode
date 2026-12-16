@@ -81,7 +81,7 @@ fn saveActiveLogAs(_: *anyopaque, accessor: ServicesAccessor) !void {
 
 fn toggleAutoScroll(_: *anyopaque, accessor: ServicesAccessor) !void {
     const api = (try accessor.get(views_service.views_service_id)).*;
-    const view = api.getViewWithId(OutputView) orelse return;
+    const view = api.getActiveViewWithId(OutputView) orelse return;
     view.toggleAutoScroll();
 }
 
