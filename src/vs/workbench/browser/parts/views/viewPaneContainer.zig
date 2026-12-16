@@ -196,6 +196,7 @@ pub const ViewPaneContainer = struct {
     visibility: std.ArrayList(PaneVisibility),
     model_listeners: [5]?SignalSubscription = @splat(null),
     on_title_area_update: Emitter(void),
+    on_did_change_view_focus: @import("../../../services/views/common/viewsService.zig").ViewFocusEmitter,
     on_did_change_view_visibility: @import("../../../services/views/common/viewsService.zig").ViewVisibilityEmitter,
     on_did_change_expansion_state: Emitter(ExpansionStateChange),
     on_did_change: Emitter(PaneChange),
@@ -246,6 +247,7 @@ pub const ViewPaneContainer = struct {
             .panes = .empty,
             .visibility = .empty,
             .on_title_area_update = .init(allocator),
+            .on_did_change_view_focus = .init(allocator),
             .on_did_change_view_visibility = .init(allocator),
             .on_did_change_expansion_state = .init(allocator),
             .on_did_change = .init(allocator),
@@ -259,6 +261,7 @@ pub const ViewPaneContainer = struct {
             self.headers.deinit(self.allocator);
             self.sections.deinit(self.allocator);
             self.on_title_area_update.deinit();
+            self.on_did_change_view_focus.deinit();
             self.on_did_change_view_visibility.deinit();
             self.on_did_change_expansion_state.deinit();
             self.on_did_change.deinit();
@@ -310,6 +313,7 @@ pub const ViewPaneContainer = struct {
         }
         for (self.model_listeners) |listener| if (listener) |value| value.dispose();
         self.on_title_area_update.deinit();
+        self.on_did_change_view_focus.deinit();
         self.on_did_change_view_visibility.deinit();
         self.on_did_change_expansion_state.deinit();
         self.on_did_change.deinit();
@@ -352,7 +356,7 @@ pub const ViewPaneContainer = struct {
         // If the model's visibility event preceded the factory mount, deliver
         // the pane's initial state now rather than waiting for layout.
         if (self.focused_body != null and idEquals(self.focused_body, pane.id)) {
-            if (pane.set_focused) |callback| callback(pane.context, true);
+            self.bodyFocusChanged(pane, true);
         }
         self.updateBodyVisibility();
         self.updateTitleArea();
@@ -381,7 +385,7 @@ pub const ViewPaneContainer = struct {
         }
         if (previous.view) if (pane.set_visible) |callback| callback(pane.context, false);
         if (idEquals(self.focused_body, id)) {
-            if (pane.set_focused) |callback| callback(pane.context, false);
+            self.bodyFocusChanged(pane, false);
             self.focused_body = null;
         }
         if (idEquals(self.active_id, id)) self.active_id = null;
@@ -505,18 +509,23 @@ pub const ViewPaneContainer = struct {
         self.updateFocusedBody();
     }
 
+    fn bodyFocusChanged(self: *ViewPaneContainer, pane: Pane, focused: bool) void {
+        if (pane.set_focused) |callback| callback(pane.context, focused);
+        self.on_did_change_view_focus.fire(.{ .id = pane.id, .focused = focused }) catch {};
+    }
+
     fn updateFocusedBody(self: *ViewPaneContainer) void {
         const next = if (self.focused and !self.fixed_header_focused and self.focused_header == null and self.active_id != null and self.model.isVisible(self.active_id.?) and !self.model.isCollapsed(self.active_id.?)) self.active_id else null;
         if (next == null and self.focused_body == null) return;
         if (next) |id| if (idEquals(self.focused_body, id)) return;
         if (self.focused_body) |id| if (self.paneIndex(id)) |index| {
             const pane = self.panes.items[index];
-            if (pane.set_focused) |callback| callback(pane.context, false);
+            self.bodyFocusChanged(pane, false);
         };
         self.focused_body = next;
         if (next) |id| if (self.paneIndex(id)) |index| {
             const pane = self.panes.items[index];
-            if (pane.set_focused) |callback| callback(pane.context, true);
+            self.bodyFocusChanged(pane, true);
         };
     }
 

@@ -50,6 +50,7 @@ pub const ViewsService = struct {
     focused_view_context_key: ?contextkey.IContextKey = null,
     on_did_change_focused_view: @import("../../../../base/common/event.zig").Emitter(void),
     panel_focus: ?Subscription = null,
+    sidebar_focus: ?Subscription = null,
     view_descriptor_service: *descriptors_mod.ViewDescriptorService,
     sidebar: *SidebarPart,
     panel: ?*PanelPart = null,
@@ -68,6 +69,7 @@ pub const ViewsService = struct {
             var iterator = self.custom_containers.keyIterator();
             self.disposeCustomContainer(iterator.next().?.*);
         }
+        if (self.sidebar_focus) |listener| listener.dispose();
         if (self.panel_focus) |listener| listener.dispose();
         if (self.focused_view_context_key) |key| {
             key.reset();
@@ -92,6 +94,7 @@ pub const ViewsService = struct {
         self.layout_service = layout;
         self.context_key_service = service;
         self.sidebar_visibility = try self.sidebar.pane.on_did_change_view_visibility.listenDisposable(self, onViewsVisibilityChanged);
+        self.sidebar_focus = try self.sidebar.pane.on_did_change_view_focus.listenDisposable(self, onViewFocusChanged);
         self.focused_view_context_key = try service.createKey(keys.FocusedViewContext, .{ .string = "" });
         if (self.panel) |panel| {
             self.panel_visibility = try panel.pane.on_did_change_view_visibility.listenDisposable(self, onViewsVisibilityChanged);

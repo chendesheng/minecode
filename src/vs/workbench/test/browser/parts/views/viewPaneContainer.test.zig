@@ -612,6 +612,12 @@ test "ViewPaneContainer: body visibility follows collapse, descriptor and compos
         count: usize = 0,
         consistent: bool = true,
 
+        focus: std.ArrayList(bool) = .empty,
+
+        fn onFocus(change: views_api.ViewFocusChange, self: *@This()) !void {
+            if (std.mem.eql(u8, change.id, "second")) try self.focus.append(testing.allocator, change.focused);
+        }
+
         fn changed(change: views_api.ViewVisibilityChange, self: *@This()) !void {
             if (!std.mem.eql(u8, change.id, "second")) return;
             self.count += 1;
@@ -621,6 +627,8 @@ test "ViewPaneContainer: body visibility follows collapse, descriptor and compos
     var observer = Observer{ .second = &second };
     var sidebar = @import("../../../../browser/parts/sidebar/sidebarPart.zig").SidebarPart.init(allocator, std.testing.io);
     defer sidebar.deinit();
+    defer observer.focus.deinit(allocator);
+    _ = try sidebar.pane.on_did_change_view_focus.listen(&observer, Observer.onFocus);
     _ = try sidebar.pane.on_did_change_view_visibility.listen(&observer, Observer.changed);
     try sidebar.registerViewPaneContainer(container);
     container.setVisible(true);
@@ -628,8 +636,13 @@ test "ViewPaneContainer: body visibility follows collapse, descriptor and compos
     try testing.expect(second.visible and !second.body);
     model.setCollapsed("second", false);
     try testing.expect(second.body);
+    container.setActive("second");
+    container.setFocused(true);
+    container.setFocused(true);
     model.setCollapsed("second", true);
     try testing.expect(!second.body);
+    try testing.expectEqualSlices(bool, &.{ true, false }, observer.focus.items);
+    container.setFocused(false);
     model.setVisible("first", false);
     try testing.expect(!first.visible and !first.body);
     // A single merged view has no collapsible header.

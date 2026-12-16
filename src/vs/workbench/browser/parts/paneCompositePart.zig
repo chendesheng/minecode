@@ -162,15 +162,23 @@ pub const ContainerRegistration = struct {
     container: *@import("views/viewPaneContainer.zig").ViewPaneContainer,
     title_listener: @import("../../../base/common/event.zig").SignalSubscription,
     visibility_listener: usize,
+    focus_listener: usize,
 
     pub fn init(part: *PaneCompositePart, container: *@import("views/viewPaneContainer.zig").ViewPaneContainer, owner: anytype, comptime titleChanged: fn (@TypeOf(owner)) anyerror!void) !ContainerRegistration {
         const title = try container.on_title_area_update.listenSignal(owner, titleChanged);
         errdefer title.dispose();
+        const focus = try container.on_did_change_view_focus.listen(part, onFocusChanged);
+        errdefer container.on_did_change_view_focus.unlisten(focus);
         return .{
             .container = container,
             .title_listener = title,
+            .focus_listener = focus,
             .visibility_listener = try container.on_did_change_view_visibility.listen(part, onVisibilityChanged),
         };
+    }
+
+    fn onFocusChanged(change: @import("../../services/views/common/viewsService.zig").ViewFocusChange, part: *PaneCompositePart) !void {
+        try part.on_did_change_view_focus.fire(change);
     }
 
     fn onVisibilityChanged(change: @import("../../services/views/common/viewsService.zig").ViewVisibilityChange, part: *PaneCompositePart) !void {
@@ -178,6 +186,7 @@ pub const ContainerRegistration = struct {
     }
 
     pub fn dispose(self: ContainerRegistration) void {
+        self.container.on_did_change_view_focus.unlisten(self.focus_listener);
         self.container.on_did_change_view_visibility.unlisten(self.visibility_listener);
         self.title_listener.dispose();
     }
