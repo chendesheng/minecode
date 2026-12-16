@@ -351,6 +351,11 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
             _ = try wb.output_service.setActiveChannel("tasks");
             try wb.output_service.append("tasks", "saved output\n");
             try wb.commands.execute("workbench.action.saveActiveLogOutputAs");
+            // The picker can outlive an active-channel change. The request
+            // belongs to the channel selected when the action started.
+            _ = try wb.output_service.registerChannel(.{ .id = "other", .label = "Other" });
+            try std.testing.expect(try wb.output_service.setActiveChannel("other"));
+            try wb.output_service.append("other", "different output");
             const picker = wb.quick_access.inputService().pickerRef();
             try std.testing.expect(picker.isVisible());
             try picker.setValue(path);

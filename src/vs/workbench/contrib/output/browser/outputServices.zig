@@ -15,6 +15,16 @@ pub const OutputChannel = struct {
     arena: std.heap.ArenaAllocator,
     descriptor: output.IOutputChannelDescriptor,
     model: FileOutputChannelModel,
+    service: *OutputService,
+
+    pub fn interface(self: *OutputChannel) output.IOutputChannel {
+        return .{ .id = self.descriptor.id, .label = self.descriptor.label, .source = self.descriptor.source, .context = self, .clear_fn = clear };
+    }
+
+    fn clear(context: *anyopaque) !void {
+        const channel: *OutputChannel = @ptrCast(@alignCast(context));
+        try channel.service.clearChannel(channel.descriptor.id);
+    }
 };
 
 pub const OutputService = struct {
@@ -39,6 +49,55 @@ pub const OutputService = struct {
 
     pub fn init(allocator: Allocator, service: files.IFileService, loggers: *FileLoggerService) OutputService {
         return .{ .allocator = allocator, .files_service = service, .loggers = loggers, .on_did_change = .init(allocator), .on_active_output_channel = .init(allocator), .on_visible_channel = .init(allocator) };
+    }
+
+    pub fn interface(self: *OutputService) output.IOutputService {
+        return .{
+            .allocator = self.allocator,
+            .context = self,
+            .get_active_channel = getActiveChannel,
+            .get_channel_descriptors = descriptorsFn,
+            .show_channel = show,
+            .save_output_as = saveOutputAs,
+            .set_filter_text = filter,
+            .set_filter_level = setLevel,
+            .filter_level_enabled = levelEnabled,
+        };
+    }
+
+    fn fromContext(context: *anyopaque) *OutputService {
+        return @ptrCast(@alignCast(context));
+    }
+
+    fn getActiveChannel(context: *anyopaque) ?output.IOutputChannel {
+        const active = fromContext(context).active orelse return null;
+        return active.interface();
+    }
+
+    fn descriptorsFn(context: *anyopaque, allocator: Allocator) ![]output.IOutputChannelDescriptor {
+        return fromContext(context).getChannelDescriptors(allocator);
+    }
+
+    fn show(context: *anyopaque, id: []const u8, preserve_focus: bool) !bool {
+        return fromContext(context).showChannel(id, preserve_focus);
+    }
+
+    fn saveOutputAs(context: *anyopaque, path: std.Uri, id: []const u8) !void {
+        const self = fromContext(context);
+        const channel = self.getChannel(id) orelse return;
+        try self.files_service.writeFile(path, channel.model.content, .{ .create = true, .overwrite = true });
+    }
+
+    fn filter(context: *anyopaque, text: []const u8) !void {
+        try fromContext(context).setFilterText(text);
+    }
+
+    fn setLevel(context: *anyopaque, level: OutputLogLevel, enabled: bool) void {
+        fromContext(context).setFilterLevel(level, enabled);
+    }
+
+    fn levelEnabled(context: *anyopaque, level: OutputLogLevel) bool {
+        return fromContext(context).filterLevelEnabled(level);
     }
 
     pub fn attach(self: *OutputService) !void {
@@ -143,11 +202,6 @@ pub const OutputService = struct {
         if (channel == self.active) try self.on_did_change.fire({});
     }
 
-    pub fn clearActive(self: *OutputService) !void {
-        const channel = self.active orelse return;
-        try self.clearChannel(channel.descriptor.id);
-    }
-
     pub fn replace(self: *OutputService, id: []const u8, bytes: []const u8) !void {
         const channel = self.getChannel(id) orelse return;
         try channel.model.replace(bytes);
@@ -158,6 +212,7 @@ pub const OutputService = struct {
         if (self.getChannel(descriptor.id)) |channel| return channel;
         const channel = try self.allocator.create(OutputChannel);
         errdefer self.allocator.destroy(channel);
+        channel.service = self;
         channel.arena = .init(self.allocator);
         errdefer channel.arena.deinit();
         const a = channel.arena.allocator();
@@ -286,7 +341,7 @@ pub const OutputService = struct {
     }
 };
 
-pub const OutputLogLevel = enum { trace, debug, info, warning, error_level };
+pub const OutputLogLevel = output.OutputLogLevel;
 
 pub const OutputFilters = struct {
     text: ?[]const u8 = null,

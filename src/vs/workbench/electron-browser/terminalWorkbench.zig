@@ -262,6 +262,7 @@ pub const TerminalWorkbench = struct {
     progress_service: @import("../services/progress/browser/progressService.zig").ProgressService,
     extension_logger_service: @import("../../platform/log/common/fileLog.zig").FileLoggerService,
     output_service: @import("../contrib/output/browser/outputServices.zig").OutputService,
+    output_api: @import("../services/output/common/output.zig").IOutputService,
     task_host: ?task_terminal_host.Controller = null,
     testing_contribution: *@import("../contrib/testing/browser/testing.contribution.zig").TestingContribution,
     debug_service: @import("../contrib/debug/browser/debugService.zig").DebugService,
@@ -1547,6 +1548,8 @@ pub const TerminalWorkbench = struct {
         }) |registration| try self.window_views.registerView(registration);
         self.views_api = self.window_views.interface();
         self.output_service.views = self.views_api;
+        self.output_api = self.output_service.interface();
+        _ = try self.services.set(@import("../services/output/common/output.zig").output_service_id, &self.output_api);
         self.output_view = .{ .service = &self.output_service, .views = self.views_api, .pane = &self.panel_part.pane, .layout = self.layout_api, .host = .{ .context = self, .changed = requestWorkbenchFrame, .open_path = openOutputPathHost }, .quick_input = self.quick_access.inputService() };
         errdefer {
             self.output_view.?.deinit();

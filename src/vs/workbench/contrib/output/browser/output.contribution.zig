@@ -37,42 +37,45 @@ pub const view_actions = [_]actions.Action2{
     .{ .command = .{ .id = "workbench.actions.workbench.panel.output.toggle.error", .title = "Show Error Output", .category = "Output" }, .f1 = true, .context = @constCast(&{}), .run_fn = toggleError },
 };
 
-fn toggleLevel(accessor: ServicesAccessor, level: @import("outputServices.zig").OutputLogLevel) !void {
-    const api = (try accessor.get(views_service.views_service_id)).*;
-    const view = api.getViewWithId(OutputView) orelse return;
-    view.service.setFilterLevel(level, !view.service.filterLevelEnabled(level));
+fn toggleLevel(accessor: ServicesAccessor, level: output.OutputLogLevel) !void {
+    const service = try accessor.get(output.output_service_id);
+    service.setFilterLevel(level, !service.filterLevelEnabled(level));
 }
 
 const SaveState = struct {
-    allocator: std.mem.Allocator,
-    service: *@import("outputServices.zig").OutputService,
+    service: output.IOutputService,
+    channel_id: []u8,
+
+    fn deinit(self: *SaveState) void {
+        const allocator = self.service.allocator;
+        allocator.free(self.channel_id);
+        allocator.destroy(self);
+    }
 
     fn accepted(context: *anyopaque, value: ?[]const u8) !void {
         const self: *SaveState = @ptrCast(@alignCast(context));
-        defer self.allocator.destroy(self);
+        defer self.deinit();
         const path = value orelse return;
         if (path.len == 0) return;
-        var arena = std.heap.ArenaAllocator.init(self.allocator);
+        var arena = std.heap.ArenaAllocator.init(self.service.allocator);
         defer arena.deinit();
-        const a = arena.allocator();
-        const encoded = try std_uri.encodedResource(a, .{ .scheme = "file", .path = .{ .raw = path } });
+        const encoded = try std_uri.encodedResource(arena.allocator(), .{ .scheme = "file", .path = .{ .raw = path } });
         const uri = std.Uri.parse(encoded) catch return;
-        const channel = self.service.active orelse return;
-        try self.service.files_service.writeFile(uri, channel.model.content, .{ .create = true, .overwrite = true });
+        try self.service.saveOutputAs(uri, self.channel_id);
     }
 };
 
 fn saveActiveLogAs(_: *anyopaque, accessor: ServicesAccessor) !void {
-    const api = (try accessor.get(views_service.views_service_id)).*;
-    const view = api.getViewWithId(OutputView) orelse return;
+    const service = (try accessor.get(output.output_service_id)).*;
+    const channel = service.getActiveChannel() orelse return;
     const quick = (try accessor.get(quick_input.quick_input_service_id)).*;
-    const state = try view.service.allocator.create(SaveState);
-    state.* = .{ .allocator = view.service.allocator, .service = view.service };
-    const default_path = if (view.service.active) |channel| if (channel.model.source) |source|
-        std_uri.fsPath(source, view.service.allocator) catch "output.log"
-    else
-        "output.log" else "output.log";
-    defer if (!std.mem.eql(u8, default_path, "output.log")) view.service.allocator.free(default_path);
+    const state = try service.allocator.create(SaveState);
+    errdefer service.allocator.destroy(state);
+    state.* = .{ .service = service, .channel_id = try service.allocator.dupe(u8, channel.id) };
+    errdefer service.allocator.free(state.channel_id);
+    // The terminal uses Quick Input in place of the native save dialog.
+    const default_path = try std.fmt.allocPrint(service.allocator, "{s}.log", .{channel.label});
+    defer service.allocator.free(default_path);
     try quick.input(default_path, SaveState.accepted, state);
 }
 
@@ -83,11 +86,10 @@ fn toggleAutoScroll(_: *anyopaque, accessor: ServicesAccessor) !void {
 }
 
 fn openActiveLogFile(_: *anyopaque, accessor: ServicesAccessor) !void {
-    const api = (try accessor.get(views_service.views_service_id)).*;
-    const view = api.getViewWithId(OutputView) orelse return;
-    const channel = view.service.active orelse return;
-    const source = channel.model.source orelse return;
-    var arena = std.heap.ArenaAllocator.init(view.service.allocator);
+    const service = try accessor.get(output.output_service_id);
+    const channel = service.getActiveChannel() orelse return;
+    const source = channel.source orelse return;
+    var arena = std.heap.ArenaAllocator.init(service.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     const opener = (try accessor.get(opener_mod.opener_service_id)).*;
@@ -101,9 +103,8 @@ fn openActiveLogFile(_: *anyopaque, accessor: ServicesAccessor) !void {
 }
 
 fn clearFilterText(_: *anyopaque, accessor: ServicesAccessor) !void {
-    const api = (try accessor.get(views_service.views_service_id)).*;
-    const view = api.getViewWithId(OutputView) orelse return;
-    try view.service.setFilterText("");
+    const service = try accessor.get(output.output_service_id);
+    try service.setFilterText("");
 }
 
 fn toggleTrace(_: *anyopaque, accessor: ServicesAccessor) !void {
@@ -128,9 +129,8 @@ fn toggle(_: *anyopaque, accessor: ServicesAccessor) !void {
 }
 
 fn clear(_: *anyopaque, accessor: ServicesAccessor) !void {
-    const api = (try accessor.get(views_service.views_service_id)).*;
-    const view = api.getViewWithId(OutputView) orelse return;
-    try view.service.clearActive();
+    const service = try accessor.get(output.output_service_id);
+    if (service.getActiveChannel()) |channel| try channel.clear();
 }
 
 const SwitchState = struct {
