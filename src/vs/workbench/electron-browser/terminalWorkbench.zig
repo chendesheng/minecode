@@ -615,7 +615,6 @@ pub const TerminalWorkbench = struct {
         self.model_service_api = self.text_model_resolver.modelService();
         self.user_keybindings = try user_keybindings_mod.UserKeybindingsLoader.create(allocator, io, self.async_io, &self.window_events);
         errdefer self.user_keybindings.destroy();
-        _ = try self.user_keybindings.on_did_change.listen(self, onUserKeybindingsChanged);
         self.window_keybindings = .{
             .window = surface,
             .context = self,
@@ -627,9 +626,11 @@ pub const TerminalWorkbench = struct {
             .editors = &self.code_editor_api,
             .context_keys = keybindingContext,
             .editor_defaults = .init(allocator),
+            .on_did_update_keybindings = .init(allocator),
         };
-        try self.window_keybindings.registerKeyListeners();
         errdefer self.window_keybindings.deinit();
+        try self.window_keybindings.registerKeyListeners();
+        _ = try self.window_keybindings.on_did_update_keybindings.listen(self, onDidUpdateKeybindings);
         try @import("../workbench.common.main.zig").registerEditorShortcutKeybindings(&self.window_keybindings.editor_defaults);
         self.search_window = undefined;
         self.search_window.view = null;
@@ -4273,18 +4274,13 @@ pub const TerminalWorkbench = struct {
         return palette.color(id, fallback);
     }
 
-    fn onUserKeybindingsChanged(_: void, self: *TerminalWorkbench) !void {
-        self.window_keybindings.updateResolver();
-        self.applyKeybindingConsumers();
-        self.requestFrame();
-    }
-
-    fn applyKeybindingConsumers(self: *TerminalWorkbench) void {
+    fn onDidUpdateKeybindings(_: void, self: *TerminalWorkbench) !void {
         const removals = self.user_keybindings.removals();
         for (self.part.group_views.items) |pane| {
             if (pane.watermark) |*watermark| watermark.invalidateShortcuts();
         }
         if (self.search_window.view) |view| view.reloadKeybindings(removals);
+        self.requestFrame();
     }
 
     fn ensureThemeService(self: *TerminalWorkbench) !*theme_service_mod.ThemeService {

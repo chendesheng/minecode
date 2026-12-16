@@ -4502,6 +4502,26 @@ test "Workbench: list keybindings route to the focused sidebar" {
     try std.testing.expect(dispatchWindowKey(workbench, &y));
     try std.testing.expectEqualStrings("b.txt", workbench.sidebar.?.selectedNode().?.name);
 
+    const Observer = struct {
+        bindings: *@import("../vs/workbench/services/keybinding/browser/keybindingService.zig").WindowKeybindings,
+        updates: usize = 0,
+        invalidated: bool = false,
+
+        fn changed(_: void, self: *@This()) !void {
+            self.updates += 1;
+            self.invalidated = self.bindings.current == null and self.bindings.editor_resolver == null;
+        }
+    };
+    const bindings = &workbench.window_keybindings;
+    _ = try bindings.getEditorResolver();
+    try std.testing.expect(bindings.current != null);
+    var observer = Observer{ .bindings = bindings };
+    const listener = try bindings.on_did_update_keybindings.listenDisposable(&observer, Observer.changed);
+    defer listener.dispose();
+    workbench.user_keybindings.reloadSync();
+    try std.testing.expectEqual(0, observer.updates);
+    try std.testing.expect(bindings.current != null and bindings.editor_resolver != null);
+
     // File-service notifications schedule the user-keybinding owner's reload
     // independently of settings.json, even while the editor is idle.
     const old = workbench.user_keybindings.current;
@@ -4514,6 +4534,8 @@ test "Workbench: list keybindings route to the focused sidebar" {
     try std.testing.expect(old != workbench.user_keybindings.current);
     try std.testing.expect(workbench.window_keybindings.current == null);
     try std.testing.expect(workbench.window_keybindings.editor_resolver == null);
+    try std.testing.expectEqual(1, observer.updates);
+    try std.testing.expect(observer.invalidated);
     workbench.focusEditor();
     try std.testing.expect(dispatchWindowKey(workbench, &y));
     const second_y = try workbench.activeTab().?.editor.model.getLineContent(1);

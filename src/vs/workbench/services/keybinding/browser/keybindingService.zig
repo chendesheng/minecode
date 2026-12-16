@@ -15,6 +15,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ui = @import("ui");
 const input = ui.input;
+const event_mod = @import("../../../../base/common/event.zig");
 const Editor = @import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const KeybindingDispatch = @import("../../../../editor/browser/services/keybindingDispatch.zig").KeybindingDispatch;
 const CodeEditors = @import("../../../../editor/browser/services/codeEditorService.zig").ICodeEditorService;
@@ -81,18 +82,32 @@ pub const WindowKeybindings = struct {
     editor_defaults: registry_module.KeybindingsRegistry,
     editor_resolver: ?*KeybindingService = null,
     target: ?*Editor = null,
+    user_listener: ?event_mod.SignalSubscription = null,
+    on_did_update_keybindings: event_mod.Emitter(void),
 
     pub fn registerKeyListeners(self: *WindowKeybindings) !void {
+        self.user_listener = try self.users.on_did_change.listenDisposable(self, onUserKeybindingsChanged);
         try self.window.addEventListener(.{ .context = self, .key_down = onKeyDown });
     }
 
     pub fn deinit(self: *WindowKeybindings) void {
         _ = self.window.removeEventListener(.{ .context = self, .key_down = onKeyDown });
-        self.updateResolver();
+        if (self.user_listener) |listener| listener.dispose();
+        self.on_did_update_keybindings.deinit();
+        self.clearResolvers();
         self.editor_defaults.deinit();
     }
 
-    pub fn updateResolver(self: *WindowKeybindings) void {
+    fn onUserKeybindingsChanged(_: void, self: *WindowKeybindings) !void {
+        try self.updateResolver();
+    }
+
+    pub fn updateResolver(self: *WindowKeybindings) !void {
+        self.clearResolvers();
+        try self.on_did_update_keybindings.fire({});
+    }
+
+    fn clearResolvers(self: *WindowKeybindings) void {
         if (self.current) |service| service.deinit();
         self.current = null;
         if (self.editor_resolver) |service| service.deinit();
