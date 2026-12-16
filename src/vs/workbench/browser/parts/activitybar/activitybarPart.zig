@@ -19,12 +19,15 @@ const terminal_icon = @import("../../../../platform/theme/common/iconPresentatio
 /// Upstream activity entries are view containers with an icon and an action.
 /// The terminal keeps the ThemeIcon plus the plain-mode fallback; the renderer
 /// resolves the Nerd Font glyph before measuring the rail slot.
+const ViewContainerActivityAction = @import("../paneCompositeBar.zig").ViewContainerActivityAction;
+
 pub const Activity = struct {
     id: []const u8,
     name: []const u8,
     icon: ?terminal_icon.Icon = null,
     order: usize = 0,
     visible: bool = true,
+    activity_action: ?*ViewContainerActivityAction = null,
 };
 
 const context_menu_service = @import("../../../../platform/contextview/browser/contextMenuService.zig");
@@ -42,8 +45,7 @@ pub const ActivityBarPart = struct {
     on_did_change: Emitter(void),
     panes: ?PaneService = null,
     manage: ?GlobalActivityActionViewItem = null,
-    activity_service: ?*const ActivityService = null,
-    activity_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
+    activity_source: ?ViewContainerActivityAction.Source = null,
     theme: ?*const theme_colors_mod.ThemeColors = null,
     sidebar_focused: bool = false,
     dom_root: ?*ui.Node = null,
@@ -72,15 +74,27 @@ pub const ActivityBarPart = struct {
     }
 
     pub fn attachWindow(self: *ActivityBarPart, window: *ui.Window, service: *ActivityService) !void {
-        const listener = try service.on_did_change_activity.listenSignal(self, onActivityChanged);
-        if (self.activity_listener) |old| old.dispose();
-        self.activity_listener = listener;
-        self.activity_service = service;
+        self.unbindActivities();
+        errdefer self.unbindActivities();
+        const source = ViewContainerActivityAction.Source{ .service = service, .context = self, .changed = onActivityChanged };
+        self.activity_source = source;
+        for (self.activities.items) |*item| {
+            item.activity_action = try ViewContainerActivityAction.create(self.allocator, item.id, source);
+        }
         self.base.attachBeforePaint(window, .{ .context = self, .run = beforePaint, .order = 20 });
         self.markDirty();
     }
 
-    fn onActivityChanged(self: *ActivityBarPart) !void {
+    fn unbindActivities(self: *ActivityBarPart) void {
+        for (self.activities.items) |*item| {
+            if (item.activity_action) |action| action.deinit();
+            item.activity_action = null;
+        }
+        self.activity_source = null;
+    }
+
+    fn onActivityChanged(context: *anyopaque) void {
+        const self: *ActivityBarPart = @ptrCast(@alignCast(context));
         self.markDirty();
         if (self.base.ui_window) |window| window.requestPresentation();
     }
@@ -100,11 +114,11 @@ pub const ActivityBarPart = struct {
         const self: *ActivityBarPart = @ptrCast(@alignCast(context));
         const parent = self.base.parent orelse return;
         const bounds = self.base.bounds orelse return;
-        try renderDom(self, self.activity_service, parent.ownerDocument(), bounds, self.activeIndex() orelse 0, self.sidebar_focused, self.theme);
+        try renderDom(self, parent.ownerDocument(), bounds, self.activeIndex() orelse 0, self.sidebar_focused, self.theme);
     }
 
     pub fn deinit(self: *ActivityBarPart) void {
-        if (self.activity_listener) |listener| listener.dispose();
+        self.unbindActivities();
         if (self.dom_root) |root| {
             if (self.dom_doc != null) root.remove();
         }
@@ -245,7 +259,10 @@ pub const ActivityBarPart = struct {
         self.dom_dirty = true;
         for (self.activities.items, 0..) |*existing, index| {
             if (std.mem.eql(u8, existing.id, activity.id)) {
+                const action = existing.activity_action;
                 existing.* = activity;
+                existing.activity_action = action;
+                if (action) |attached| attached.id = activity.id;
                 if (self.active_id == null and activity.visible) self.active_id = activity.id;
                 try self.on_did_change.fire({});
                 _ = index;
@@ -256,7 +273,10 @@ pub const ActivityBarPart = struct {
         while (insert_at < self.activities.items.len and self.activities.items[insert_at].order <= activity.order) {
             insert_at += 1;
         }
-        try self.activities.insert(self.allocator, insert_at, activity);
+        try self.activities.ensureUnusedCapacity(self.allocator, 1);
+        var item = activity;
+        item.activity_action = if (self.activity_source) |source| try ViewContainerActivityAction.create(self.allocator, activity.id, source) else null;
+        self.activities.insertAssumeCapacity(insert_at, item);
         if (self.active_id == null and activity.visible) self.active_id = activity.id;
         try self.on_did_change.fire({});
     }
@@ -265,6 +285,7 @@ pub const ActivityBarPart = struct {
         self.dom_dirty = true;
         for (self.activities.items, 0..) |activity, index| {
             if (!std.mem.eql(u8, activity.id, id)) continue;
+            if (activity.activity_action) |action| action.deinit();
             _ = self.activities.orderedRemove(index);
             if (self.active_id != null and std.mem.eql(u8, self.active_id.?, id)) {
                 self.active_id = self.firstVisibleId();
@@ -440,7 +461,6 @@ pub fn actionAt(part: *const ActivityBarPart, x: usize, y: usize) ?*ui.Node {
 
 pub fn renderDom(
     part: *ActivityBarPart,
-    service: ?*const ActivityService,
     doc: *ui.Document,
     rect: ui.Rect,
     active: usize,
@@ -503,7 +523,7 @@ pub fn renderDom(
         const restore = if (root.contains(previous)) previous.?.retain() else null;
         defer if (restore) |node| node.release();
         root.clearChildren();
-        try buildActivityRows(part, service, doc, root, rect, active, focused, colors, palette, overflow);
+        try buildActivityRows(part, doc, root, rect, active, focused, colors, palette, overflow);
         if (restore) |old| {
             var child = root.firstChild();
             while (child) |node| : (child = node.nextSibling()) {
@@ -594,7 +614,6 @@ fn appendAction(part: *ActivityBarPart, root: *ui.Node, row: usize, width: usize
 
 fn buildActivityRows(
     part: *ActivityBarPart,
-    service: ?*const ActivityService,
     doc: *ui.Document,
     root: *ui.Node,
     rect: ui.Rect,
@@ -634,21 +653,20 @@ fn buildActivityRows(
             false,
             if (is_active) null else colors.active_foreground,
         );
-        if (service) |activity_service| {
-            if (activity_service.getContainerBadgeDescription(activity.id)) |description| {
-                if (description.len > 0 and width > 0) {
-                    try appendGlyph(
-                        doc,
-                        action,
-                        width - 1,
-                        0,
-                        badgeText(description, palette),
-                        colors.badge_foreground,
-                        background,
-                        true,
-                        null,
-                    );
-                }
+        if (activity.activity_action) |activity_action| {
+            const description = activity_action.description.items;
+            if (description.len > 0 and width > 0) {
+                try appendGlyph(
+                    doc,
+                    action,
+                    width - 1,
+                    0,
+                    badgeText(description, palette),
+                    colors.badge_foreground,
+                    background,
+                    true,
+                    null,
+                );
             }
         }
         if (focused and is_active) try appendGlyph(doc, action, 0, 0, "\u{258E}", colors.active_foreground, colors.active_background, false, null);
@@ -744,7 +762,7 @@ test "activityBar: hit testing and cycling use the ported model" {
 
     const rect = ui.Rect.fromFloats(0, 0, 3, 10);
     part.base.parent = doc.root;
-    try renderDom(&part, null, doc, rect, 0, false, null);
+    try renderDom(&part, doc, rect, 0, false, null);
     for (default_activities, 1..) |activity, y| {
         try std.testing.expectEqualStrings(activity.id, actionAt(&part, 1, y).?.getAttribute("data-activity").?);
     }
@@ -788,6 +806,9 @@ test "activityBar: draws the active entry from the model" {
     try std.testing.expectEqual(@as(u32, '▎'), surface.grid().cluster[surface.grid().index(0, 2)]);
 
     const retained = part.dom_root.?;
+    try std.testing.expectEqual(part.count(), service.on_did_change_activity.listenerCount());
+    try service.showViewContainerActivity("unrelated", .{ .id = "other", .badge = .{ .description = "2" } });
+    try std.testing.expect(!part.dom_dirty);
     try service.showViewContainerActivity("search", .{
         .id = "search.results",
         .badge = .{ .description = "572" },
@@ -802,6 +823,14 @@ test "activityBar: draws the active entry from the model" {
     part.base.layout(3, 4, 0, 0);
     try surface.render(&output.writer, .{});
     try std.testing.expectEqualDeep(style, part.dom_root.?.style());
+
+    try part.attachWindow(&surface, &service);
+    try std.testing.expectEqual(part.count(), service.on_did_change_activity.listenerCount());
+    try part.removeActivity("search");
+    try std.testing.expectEqual(part.count(), service.on_did_change_activity.listenerCount());
+    try surface.render(&output.writer, .{});
+    service.removeActivity("search", "search.results");
+    try std.testing.expect(!part.dom_dirty);
 }
 
 test "activityBar: the manage gear uses the activity foreground on hover" {
@@ -831,7 +860,7 @@ test "activityBar: the manage gear uses the activity foreground on hover" {
     try std.testing.expectEqual(@as(?usize, 5), gearRow(&part, ui.Rect.fromFloats(0, 0, 3, 6)));
     const rect = ui.Rect.fromFloats(0, 0, 3, 7);
     try std.testing.expectEqual(@as(?usize, 5), gearRow(&part, rect));
-    try renderDom(&part, null, doc, rect, 0, false, null);
+    try renderDom(&part, doc, rect, 0, false, null);
     try surface.paintFrame();
     const colors = activityColors(null);
     const inactive = ui.cell.packColor(colors.foreground);
@@ -875,7 +904,7 @@ test "activityBar: overflow row lists hidden entries" {
     });
     doc.setRoot(root);
     part.base.parent = root;
-    try renderDom(&part, null, doc, rect, 0, false, null);
+    try renderDom(&part, doc, rect, 0, false, null);
     try surface.paintFrame();
     try std.testing.expectEqual(@as(u32, 0x2026), surface.grid().cluster[surface.grid().index(1, 3)]);
     try std.testing.expect(part.dom_root.?.lastChild().?.contains(try surface.elementFromPoint(1, 3)));
