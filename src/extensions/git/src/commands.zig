@@ -121,6 +121,10 @@ pub const Commands = struct {
         return error.InvalidScmResource;
     }
 
+    pub fn openResource(self: Commands, resource: *repository_mod.GitScmResource) !void {
+        try self.runGitResourceAction(resource.resolveDefaultCommand(), resource);
+    }
+
     fn runGitResourceAction(self: Commands, action: scm.ResourceAction, git_resource: *repository_mod.GitScmResource) !void {
         const host = self.host.resources orelse return error.ResourceActionsUnavailable;
         const provider = git_resource.provider;
@@ -2159,7 +2163,7 @@ pub const CommandContribution = struct {
 
     fn openChange(self: *CommandContribution) !void {
         const resource = self.host.selected_resource(self.host.context) orelse return;
-        try resource.open(false);
+        self.runResourceAction(.open_change, resource);
     }
 
     fn openFile(self: *CommandContribution) !void {

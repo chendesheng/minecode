@@ -140,7 +140,7 @@ pub const GitExtension = struct {
     fn activate(context: *anyopaque, _: *const api.IExtensionContext) !void {
         const self: *GitExtension = @ptrCast(@alignCast(context));
         self.options.host.context = self;
-        self.options.host.open_change = openChange;
+        self.options.host.open_resource = openResource;
         self.options.scan_repository = scan;
         try self.model.bindWorkspace(self.workspace, self.editors, .{ .context = self, .open_repository = scan, .close_repository = close, .init_repository = initRepository, .configuration_changed = configure });
         try configure(self);
@@ -178,9 +178,9 @@ pub const GitExtension = struct {
         self.model.unbindWorkspace();
     }
 
-    fn openChange(context: *anyopaque, provider: *Repository, resource: *repository.GitScmResource) !void {
+    fn openResource(context: *anyopaque, provider: *Repository, resource: *repository.GitScmResource) !void {
         const self: *GitExtension = @ptrCast(@alignCast(context));
-        try self.commands.commandsFor(provider).openChange(resource);
+        try self.commands.commandsFor(provider).openResource(resource);
     }
 
     fn optionsForOpen(self: *GitExtension, phase: Request.OpenPhase) Model.OpenOptions {

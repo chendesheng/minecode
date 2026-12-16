@@ -3703,8 +3703,6 @@ pub const TerminalWorkbench = struct {
             .configuration = self.configuration,
             .changes_host = .{
                 .context = self,
-                .open_change = scmViewOpen,
-                .resource_action = scmViewResourceAction,
                 .focus_editor = scmFocusEditor,
                 .status = scmViewStatus,
             },
@@ -3736,19 +3734,6 @@ pub const TerminalWorkbench = struct {
         right_label: []const u8,
     ) !void {
         try self.editor_opening.requestOpenSnapshotDiff(if (self.configuration) |config| config.interface() else null, path, source, left_label, right_label);
-    }
-
-    fn scmViewOpen(context: *anyopaque, resource: *scm_common.ISCMResource) !void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        if (resource.execute_command_fn != null and std.mem.eql(u8, resource.resource_group.provider.provider_id, "git")) {
-            return self.git_extension.commands.runResourceAction(.open_change, resource);
-        }
-        try resource.open(false);
-    }
-
-    fn scmViewResourceAction(context: *anyopaque, action: scm_view_mod.ResourceAction, resource: *scm_common.ISCMResource) anyerror!void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        self.git_extension.commands.runResourceAction(action, resource);
     }
 
     fn scmFocusEditor(context: *anyopaque) void {

@@ -213,6 +213,7 @@ pub const SCMContribution = struct {
         var changes_host = options.changes_host;
         const menus = try accessor.get(@import("../../../../platform/actions/common/menuService.zig").menu_service_id);
         changes_host.group_menus = .{ .service = menus, .keys = keys };
+        changes_host.command_service = (try accessor.get(@import("../../../../editor/common/languages.zig").provider_command_host_id)).*;
         changes_host.editor_service = (try accessor.get(@import("../../../services/editor/common/editorService.zig").editor_service_id)).*;
         changes_host.views_service = (try accessor.get(@import("../../../services/views/common/viewsService.zig").views_service_id)).*;
         changes_host.context_menu = (try accessor.get(@import("../../../../platform/contextview/browser/contextMenuService.zig").context_menu_service_id)).*;

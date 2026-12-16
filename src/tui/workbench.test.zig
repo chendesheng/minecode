@@ -13993,7 +13993,7 @@ test "Workbench: git scm integration stages selected inner changes through the d
     try git_fixture.init(workbench);
     const provider = workbench.git_extension.model.repository.?;
     const resource = provider.groups[2].resources.items[0];
-    try workbench.scm.changes.?.host.open_change(workbench.scm.changes.?.host.context, &resource.iface);
+    try workbench.scm.changes.?.openResource(&resource.iface);
     try pumpDiffForTests(workbench);
     const tab = workbench.activeTab().?;
     const widget = tab.diff.?.widget;
@@ -14508,10 +14508,16 @@ test "Workbench: git scm integration, shared working files and read-only revisio
     // Open the working-tree diff from SCM, which owns the resource path only
     // until the next refresh.
     try workbench.setUserConfigurationValue("diffEditor.useInlineViewWhenSpaceIsLimited", .{ .bool = false });
+    try workbench.setUserConfigurationValue("git.openDiffOnClick", .{ .bool = false });
+    try workbench.scm.changes.?.openResource(&provider.groups[2].resources.items[0].iface);
+    pumpOpenForTests(workbench);
+    try std.testing.expect(!workbench.activeTab().?.isDiff());
+    try std.testing.expectEqualStrings(path, workbench.activeTab().?.editor.path);
+    try workbench.setUserConfigurationValue("git.openDiffOnClick", .{ .bool = true });
     const working_resource = provider.groups[2].resources.items[0];
     const working_input = workbench.findOpenInput(path).?;
     try std.testing.expectEqualStrings("a.txt", working_resource.relative_path);
-    try workbench.scm.changes.?.host.open_change(workbench.scm.changes.?.host.context, &working_resource.iface);
+    try workbench.scm.changes.?.openResource(&working_resource.iface);
     try pumpDiffForTests(workbench);
     var tab = workbench.activeTab() orelse return error.TestExpectedTab;
     try std.testing.expect(tab.isDiff());
@@ -14603,7 +14609,7 @@ test "Workbench: git scm integration, shared working files and read-only revisio
     workbench.refreshGitStatus();
     const refreshed_resource = provider.groups[2].resources.items[0];
     try std.testing.expectEqualStrings("a.txt", refreshed_resource.relative_path);
-    try workbench.scm.changes.?.host.open_change(workbench.scm.changes.?.host.context, &refreshed_resource.iface);
+    try workbench.scm.changes.?.openResource(&refreshed_resource.iface);
     try pumpDiffForTests(workbench);
     try std.testing.expectEqual(tab, workbench.activeTab().?);
     try std.testing.expectEqual(initial_tabs + 4, workbench.tabCount());
@@ -14618,7 +14624,7 @@ test "Workbench: git scm integration, shared working files and read-only revisio
         }
     }
     const staged_resource = partially_staged orelse return error.TestExpectedPartiallyStagedResource;
-    try workbench.scm.changes.?.host.open_change(workbench.scm.changes.?.host.context, &staged_resource.iface);
+    try workbench.scm.changes.?.openResource(&staged_resource.iface);
     try pumpDiffForTests(workbench);
     try std.testing.expectEqual(index_working_tab, workbench.activeTab().?);
     try std.testing.expectEqual(initial_tabs + 4, workbench.tabCount());

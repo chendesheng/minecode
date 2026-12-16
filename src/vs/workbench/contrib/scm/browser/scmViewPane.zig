@@ -97,7 +97,6 @@ pub fn appendSecondary(menu: *Menu, service: *MenuService, parent: keys.IContext
     try menu.appendMenuActions(service, menus.menu_ids.SCMTitle, context.interface(), true);
 }
 
-pub const ResourceAction = scm.ResourceAction;
 fn resourceActionGlyph(action: *const MenuItemAction) u21 {
     const icon = action.item.icon orelse return '•';
     if (std.mem.eql(u8, icon, "go-to-file")) return '⇥';
@@ -164,10 +163,9 @@ pub const Config = struct {
 pub const Host = struct {
     const Menus = struct { service: *MenuService, keys: keys.IContextKeyService };
     context: *anyopaque,
-    open_change: *const fn (context: *anyopaque, resource: *ISCMResource) anyerror!void,
+    command_service: ?@import("../../../../editor/common/languages.zig").CommandHost = null,
     group_menus: ?Menus = null,
     editor_service: ?@import("../../../services/editor/common/editorService.zig").IEditorService = null,
-    resource_action: ?*const fn (context: *anyopaque, action: ResourceAction, resource: *ISCMResource) anyerror!void = null,
     focus_editor: *const fn (context: *anyopaque) void,
     context_menu: ?@import("../../../../platform/contextview/browser/contextMenuService.zig").IContextMenuService = null,
     views_service: ?@import("../../../services/views/common/viewsService.zig").IViewsService = null,
@@ -1593,7 +1591,7 @@ pub const SCMViewPane = struct {
     fn openResourceInMultiDiff(self: *SCMViewPane, resource: *ISCMResource) !bool {
         const service = self.host.editor_service orelse return false;
         if (resource.command) |command| {
-            if (!std.mem.eql(u8, command.id, "_workbench.open") and !std.mem.eql(u8, command.id, "_workbench.diff")) return false;
+            if (!isEditorCommand(command.id)) return false;
         }
         const original = if (resource.multi_diff_original_uri) |uri| try std.Uri.parse(uri) else null;
         const modified = if (resource.multi_diff_modified_uri) |uri| try std.Uri.parse(uri) else null;
@@ -1619,11 +1617,20 @@ pub const SCMViewPane = struct {
         return true;
     }
 
-    fn openResource(self: *SCMViewPane, resource: *ISCMResource) !void {
-        if (!self.config.open_diff_on_click) {
-            if (self.host.resource_action) |run| return run(self.host.context, .open_file, resource);
+    fn isEditorCommand(id: []const u8) bool {
+        const editor_commands = @import("../../../browser/parts/editor/editorCommands.zig");
+        return std.mem.eql(u8, id, editor_commands.API_OPEN_EDITOR_COMMAND_ID) or
+            std.mem.eql(u8, id, editor_commands.API_OPEN_DIFF_EDITOR_COMMAND_ID);
+    }
+
+    pub fn openResource(self: *SCMViewPane, resource: *const ISCMResource) !void {
+        if (resource.command) |command| {
+            if (isEditorCommand(command.id)) {
+                const service = self.host.command_service orelse return error.CommandNotFound;
+                return service.execute(service.context, command);
+            }
         }
-        try self.host.open_change(self.host.context, resource);
+        try resource.open(false);
     }
 
     pub const open_group_changes_glyph: u21 = '▤';
@@ -2859,8 +2866,11 @@ const TestHost = struct {
     status_buf: [128]u8 = undefined,
     last_status: ?[]const u8 = null,
 
-    fn openChange(context: *anyopaque, resource: *ISCMResource) anyerror!void {
-        const self: *TestHost = @ptrCast(@alignCast(context));
+    fn openChange(context: *anyopaque, preserve_focus: bool) anyerror!void {
+        try testing.expect(!preserve_focus);
+        const resource: *ISCMResource = @ptrCast(@alignCast(context));
+        const group: *TestGroup = @ptrCast(@alignCast(resource.resource_group.context));
+        const self = group.provider.host.?;
         self.opened += 1;
         self.last_opened = resource.source_path;
     }
@@ -2928,6 +2938,10 @@ const TestGroup = struct {
                     .color = resource_spec.color,
                 },
             });
+        }
+        for (self.resources.items) |*resource| {
+            resource.context = resource;
+            resource.open_fn = TestHost.openChange;
         }
         self.base = .{
             .context = self,
@@ -3063,7 +3077,6 @@ const Fixture = struct {
         self.view = SCMViewPane.init(allocator, &self.interface, .{
             .context = &self.host,
             .group_menus = services,
-            .open_change = TestHost.openChange,
             .focus_editor = TestHost.focusEditor,
             .status = TestHost.status,
         });
@@ -3200,7 +3213,6 @@ test "scmView: welcome text without providers" {
     var host = TestHost{};
     var view = SCMViewPane.init(allocator, &interface, .{
         .context = &host,
-        .open_change = TestHost.openChange,
         .focus_editor = TestHost.focusEditor,
         .status = TestHost.status,
     });

@@ -53,8 +53,8 @@ pub const Host = struct {
     auto_refresh: ?*const fn (*anyopaque) bool = null,
     refresh: ?*const fn (*anyopaque) void = null,
     context: *anyopaque,
-    /// Opens the change represented by `resource` (usually a diff tab).
-    open_change: ?*const fn (context: *anyopaque, provider: *Repository, resource: *GitScmResource) anyerror!void = null,
+    /// Executes the default resource command.
+    open_resource: ?*const fn (context: *anyopaque, provider: *Repository, resource: *GitScmResource) anyerror!void = null,
 };
 
 // The extension host normally awaits Git subprocesses. Here the window owns
@@ -474,6 +474,14 @@ pub const GitScmResource = struct {
     letter: [1]u8,
     decorations: scm.ISCMResourceDecorations,
     iface: scm.ISCMResource,
+
+    /// ResourceCommandResolver.resolveDefaultCommand reads the repository's
+    /// effective setting. Explicit Open Change always compares revisions.
+    pub fn resolveDefaultCommand(self: *const GitScmResource) scm.ResourceAction {
+        const config = self.provider.configuration_service orelse return .open_change;
+        const value = config.getValue("git.openDiffOnClick", .{ .resource = self.provider.root }) orelse return .open_change;
+        return if (value.* == .bool and !value.bool) .open_file else .open_change;
+    }
 
     /// Upstream ResourceCommandResolver.getLeftResource/getRightResource:
     /// a deleted-by-one-side conflict compares the common base to the
@@ -1674,7 +1682,7 @@ fn groupResources(context: *anyopaque) []const scm.ISCMResource {
 fn openResource(context: *anyopaque, preserve_focus: bool) anyerror!void {
     _ = preserve_focus;
     const resource: *GitScmResource = @ptrCast(@alignCast(context));
-    const open = resource.provider.host.open_change orelse return error.InvalidScmResource;
+    const open = resource.provider.host.open_resource orelse return error.InvalidScmResource;
     return open(
         resource.provider.host.context,
         resource.provider,
@@ -1790,7 +1798,7 @@ test "repository: submodule changes expose parent repository patch URIs" {
     defer repository.destroy();
     state.deinit(a);
     var host: TestHost = .{};
-    const provider = try Repository.create(a, null, repository, test_root, .{ .context = &host, .open_change = TestHost.openChange });
+    const provider = try Repository.create(a, null, repository, test_root, .{ .context = &host, .open_resource = TestHost.openChange });
     defer provider.destroy();
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();
@@ -1819,7 +1827,7 @@ test "repository: groups, status letters and resource opening" {
     var host = TestHost{};
     const provider = try Repository.create(allocator, null, repository, test_root, .{
         .context = &host,
-        .open_change = TestHost.openChange,
+        .open_resource = TestHost.openChange,
     });
     defer provider.destroy();
 
@@ -1877,7 +1885,7 @@ test "repository: refresh rebuilds from the repository state" {
     var host = TestHost{};
     const provider = try Repository.create(allocator, null, repository, test_root, .{
         .context = &host,
-        .open_change = TestHost.openChange,
+        .open_resource = TestHost.openChange,
     });
     defer provider.destroy();
 
@@ -1929,7 +1937,7 @@ test "repository: file changes debounce status, wait for focus and respect autor
     defer file_service.deinit();
     const provider = try Repository.create(allocator, null, repository, test_root, .{
         .context = &host,
-        .open_change = TestHost.openChange,
+        .open_resource = TestHost.openChange,
         .auto_refresh = HostState.enabledForWindow,
         .refresh = HostState.refreshStatus,
     });
@@ -1981,7 +1989,7 @@ test "repository: operation stays pending while its completion is suspended" {
     var window = dispatch.Queue.initWithWorkerIo(&scheduler);
     defer window.joinHandlers();
     var host: TestHost = .{};
-    const provider = try Repository.create(allocator, git, repository, test_root, .{ .context = &host, .open_change = TestHost.openChange });
+    const provider = try Repository.create(allocator, git, repository, test_root, .{ .context = &host, .open_resource = TestHost.openChange });
     defer provider.destroy();
     provider.attachWindow(&window);
 
@@ -2060,7 +2068,7 @@ test "repository: automatic status publishes detached reads on the window and co
     var host = HostState{ .owner = std.Thread.getCurrentId() };
     const provider = try Repository.create(allocator, git, repository, root, .{
         .context = &host,
-        .open_change = TestHost.openChange,
+        .open_resource = TestHost.openChange,
     });
     defer provider.destroy();
     const run_on_change = @import("../../../vs/base/common/observableInternal/utils/runOnChange.zig");

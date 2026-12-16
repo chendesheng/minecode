@@ -63,7 +63,7 @@ fn gitOpenOptions(self: *TerminalWorkbench) @import("../extensions/git/src/model
         .context_keys = if (self.context_keys) |keys| keys.interface() else null,
         .window = &self.window_events,
         .host_service = self.host_api,
-        .host = .{ .context = self, .open_change = providerOpenChange },
+        .host = .{ .context = self, .open_resource = providerOpenResource },
         .on_disabled = gitDisabled,
         .on_disabled_context = self,
         .scan_repository = scanGitRepository,
@@ -99,7 +99,7 @@ fn gitDisabled(context: ?*anyopaque, reason: []const u8) void {
     self.setStatusHint("Source Control disabled: {s}", .{reason});
 }
 
-fn providerOpenChange(context: *anyopaque, provider: *repository_mod.Repository, resource: *repository_mod.GitScmResource) anyerror!void {
+fn providerOpenResource(context: *anyopaque, provider: *repository_mod.Repository, resource: *repository_mod.GitScmResource) anyerror!void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    return self.git_extension.commands.commandsFor(provider).openChange(resource);
+    return self.git_extension.commands.commandsFor(provider).openResource(resource);
 }
