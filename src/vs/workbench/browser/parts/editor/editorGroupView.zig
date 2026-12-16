@@ -226,7 +226,16 @@ pub fn EditorGroupView(comptime View: type) type {
             if (self.dom != null) return;
             self.dom = try GroupDom.create(grid);
             try self.dom.?.group.addEventListener(.{ .context = self, .capture = true, .mouse_down = onContainerMouseDown });
+            if (comptime @hasDecl(@typeInfo(View).pointer.child, "hideEditorHovers")) {
+                try self.dom.?.editor_container.addEventListener(.{ .context = self, .mouse_leave = onPaneLeave });
+            }
             try self.updateContainer();
+        }
+
+        fn onPaneLeave(context: ?*anyopaque, _: *ui.MouseEvent) void {
+            const self: *Self = @ptrCast(@alignCast(context.?));
+            const tab = self.activeTab() orelse return;
+            if (tab.isMultiDiff()) tab.hideEditorHovers();
         }
 
         // Empty groups and mounted editor controls receive their press in

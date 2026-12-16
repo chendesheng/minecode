@@ -234,8 +234,7 @@ pub const BuiltinExtensionHost = struct {
 
     fn onEditorMouse(event: @import("../../../editor/browser/editorBrowser.zig").EditorMouseEvent, self: *BuiltinExtensionHost) !void {
         if (event.event.kind != .down) return;
-        const pane = self.services.editors.activeEditorPane() orelse return;
-        if (pane.view.dom_mouse) self.resetKeyInput();
+        self.resetKeyInput();
     }
 
     pub fn resetKeyInput(self: *BuiltinExtensionHost) void {

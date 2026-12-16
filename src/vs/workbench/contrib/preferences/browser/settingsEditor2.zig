@@ -231,6 +231,8 @@ pub const SettingsEditor2 = struct {
         _ = try parent.ownerDocument().registerSheet(settingsCss.sheet);
         const body = try parent.ownerDocument().createElement(.div);
         _ = try parent.appendChild(body);
+        errdefer body.remove();
+        try body.addEventListener(.{ .context = self, .mouse_down = onMouse, .mouse_up = onMouse, .mouse_move = onMouse, .wheel = onMouse });
         self.body = body.retain();
     }
 
@@ -1794,21 +1796,36 @@ pub const SettingsEditor2 = struct {
         return true;
     }
 
-    pub fn handleMouse(self: *SettingsEditor2, event: *const ui.MouseEvent) !bool {
-        const toc_width = self.tocWidth();
-        var changed = false;
-        if (self.body) |body| {
-            if (body.ownerDocument().defaultView()) |window| {
-                var mouse = event.*;
-                mouse.x += self.origin_x;
-                mouse.y += self.origin_y;
-                changed = try window.dispatchMouseAt(&mouse);
-                if (mouse.default_prevented or mouse.propagation_stopped) return true;
-            }
+    // Controls receive the original window event. Only uncanceled presses
+    // and scrolling bubble to the settings tree and query actions.
+    fn onMouse(context: ?*anyopaque, event: *ui.MouseEvent) void {
+        const self: *SettingsEditor2 = @ptrCast(@alignCast(context.?));
+        if (event.default_prevented) return;
+        var local = event.*;
+        local.x -|= self.origin_x;
+        local.y -|= self.origin_y;
+        if (event.kind == .move) if (event.document.?.defaultView()) |window| {
+            window.pointer = (self.pointerAt(local.x, local.y) catch null) orelse .default;
+        };
+        const handled = self.handleMouseDefault(&local) catch |err| {
+            std.log.warn("Settings input failed: {s}", .{@errorName(err)});
+            return;
+        };
+        if (handled) {
+            // The search toolbar places focus itself (clearSearchResults).
+            // Tree presses still need the document's normal blur and focus.
+            if (event.kind == .down and local.y == 0) event.preventDefault();
+            event.stopPropagation();
         }
+    }
+
+    fn handleMouseDefault(self: *SettingsEditor2, event: *const ui.MouseEvent) !bool {
+        const toc_width = self.tocWidth();
         if (self.handleScrollMouse(event)) return true;
         if (self.show_defaults) return false;
-        if (event.kind != .down) return changed;
+        if (event.kind != .down) return false;
+        // The window activates buttons and checkboxes on matching release.
+        if (event.button == .left and ui.Window.activationControl(event.target.?) != null) return false;
         if (self.suggestion_visible and event.y >= 3 and event.y - 3 < self.suggestionWindow().len and event.x >= 1 and event.x < 1 + self.suggestionWidth()) {
             self.suggestion_index = (self.suggestion_index + 1 -| self.suggestionWindow().len) + event.y - 3;
             try self.applySuggestion();

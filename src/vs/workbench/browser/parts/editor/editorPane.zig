@@ -193,7 +193,7 @@ pub const RegisteredPane = struct {
     set_input_options: ?*const fn (*anyopaque, *EditorInput) void = null,
     key: *const fn (*anyopaque, *const ui.KeyEvent) anyerror!bool,
     /// Whether the press had to activate the editor before delivery.
-    mouse: *const fn (*anyopaque, *const ui.MouseEvent, bool) anyerror!bool,
+    mouse: ?*const fn (*anyopaque, *const ui.MouseEvent, bool) anyerror!bool = null,
     layout: ?*const fn (*anyopaque, usize, usize) anyerror!void = null,
     redraw: ?*const fn (*anyopaque) void = null,
     reload: ?*const fn (*anyopaque) void = null,
@@ -235,7 +235,7 @@ pub const RegisteredPane = struct {
                 get(context).invalidateImages();
             }
         };
-        return .{ .context = pane, .paint = Adapter.paint, .pointer = Adapter.pointer, .theme = Adapter.theme, .destroy = Adapter.destroy, .key = Adapter.key, .mouse = Adapter.mouse, .mount = if (@hasDecl(@typeInfo(T).pointer.child, "mount")) Adapter.mount else null, .invalidate_images = if (@hasDecl(@typeInfo(T).pointer.child, "invalidateImages")) Adapter.invalidateImages else null };
+        return .{ .context = pane, .paint = Adapter.paint, .pointer = Adapter.pointer, .theme = Adapter.theme, .destroy = Adapter.destroy, .key = Adapter.key, .mouse = if (@hasDecl(@typeInfo(T).pointer.child, "handleMouse")) Adapter.mouse else null, .mount = if (@hasDecl(@typeInfo(T).pointer.child, "mount")) Adapter.mount else null, .invalidate_images = if (@hasDecl(@typeInfo(T).pointer.child, "invalidateImages")) Adapter.invalidateImages else null };
     }
 };
 
@@ -573,7 +573,8 @@ pub const Tab = struct {
 
     pub fn dispatchPaneMouse(self: *Tab, event: *ui.MouseEvent, focus_gained: bool) !bool {
         if (self.registered_pane) |pane| {
-            _ = try pane.mouse(pane.context, event, focus_gained);
+            const mouse = pane.mouse orelse return false;
+            _ = try mouse(pane.context, event, focus_gained);
         } else if (self.markdown_preview) |preview| {
             if (event.kind == .move) self.hideEditorHovers();
             preview.mouse(preview.delegate, self, event);
@@ -823,6 +824,7 @@ pub const Tab = struct {
     /// A pane that accepts window coordinates can receive pointer events
     /// directly from the box tree without the editor cell conversion.
     pub fn pointerElement(self: *const Tab, kind: ui.MouseKind) ?*ui.Node {
+        if (self.registered_pane) |pane| if (pane.mouse == null) return self.element;
         if (self.terminal_control != null or self.view.dom_mouse) return self.element;
         // The results editor still owns scrolling over the query form.
         return if (kind == .wheel) null else self.headerElement();

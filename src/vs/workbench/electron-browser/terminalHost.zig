@@ -247,16 +247,13 @@ pub fn beginMousePointer(self: *Workbench) void {
     self.ui_window.pointer = .default;
 }
 
-/// Mounted overlays receive window coordinates before the editor pane
-/// converts the sample to its local coordinate system.
-pub fn handleOverlayMouse(self: *Workbench, event: *ui.MouseEvent) !bool {
-    const surface = self.ui_window;
-    const target = try surface.elementFromPoint(event.x, event.y) orelse return false;
-    if (!self.layout.isOverlayTarget(target)) return false;
-
-    if (event.kind == .move) self.ui_window.pointer = target.computedStyle().pointer;
-    _ = try surface.dispatchMouseAt(event);
-    return true;
+/// Hit testing and propagation belong to the window. A control can select
+/// a pointer during motion before falling back to the target's CSS cursor.
+pub fn dispatchMouseAt(self: *Workbench, event: *ui.MouseEvent) !void {
+    const window = self.ui_window;
+    _ = try window.dispatchMouseAt(event);
+    if (event.kind == .move and window.pointer == .default)
+        window.pointer = (try window.pointerAt(event.x, event.y)) orelse .default;
 }
 
 /// Hosts call this after the kitty graphics probe (and when it changes).

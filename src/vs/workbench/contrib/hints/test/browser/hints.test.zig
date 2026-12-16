@@ -172,8 +172,8 @@ pub fn Tests(comptime terminal: type, comptime createView: anytype) type {
                     fn click(context: *anyopaque, x: usize, y: usize) !void {
                         const workbench: *terminal.TerminalWorkbench = @ptrCast(@alignCast(context));
                         inline for (.{ .down, .up }) |kind| {
-                            var target = workbench.part.editorMouseEvent(.{ .kind = kind, .button = .left, .x = x, .y = y }) orelse return error.ExpectedEditorTarget;
-                            _ = try target.tab.handleDiffMouse(&target.event);
+                            var event = ui.MouseEvent{ .kind = kind, .button = .left, .x = x, .y = y };
+                            _ = try workbench.ui_window.dispatchMouseAt(&event);
                         }
                     }
                 }.click });

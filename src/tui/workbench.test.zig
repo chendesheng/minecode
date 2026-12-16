@@ -4080,6 +4080,15 @@ fn findQuickPart(node: *ui.Node, part: []const u8, index_value: ?usize) ?*ui.Nod
     return null;
 }
 
+fn dispatchSettingsPointer(pane: *@import("../vs/workbench/contrib/preferences/browser/settingsEditor2.zig").SettingsEditor2, sample: *const ui.MouseEvent) !bool {
+    const window = pane.body.?.ownerDocument().defaultView().?;
+    var event = sample.*;
+    event.x += pane.origin_x;
+    event.y += pane.origin_y;
+    const changed = try window.dispatchMouseAt(&event);
+    return changed or event.default_prevented or event.propagation_stopped;
+}
+
 fn paintSettingsPane(workbench: *Workbench, pane: *@import("../vs/workbench/contrib/preferences/browser/settingsEditor2.zig").SettingsEditor2, width: usize, height: usize) !void {
     const window = workbench.ui_window;
     try workbench.resize(width, height);
@@ -5402,7 +5411,7 @@ test "Workbench: Settings modal routes clicks and Escape over an empty group" {
     const click = ui.MouseEvent{ .kind = .down, .button = .left, .x = view.rect.x.snap() + 4, .y = view.rect.y.snap() };
     try dispatchWindowPointer(wb, click);
     try std.testing.expectEqual(view, wb.part.modal.view.?);
-    const routed = wb.part.editorMouseEvent(click) orelse return error.MissingEditor;
+    const routed = view.paneMouseEvent(click) orelse return error.MissingEditor;
     try std.testing.expectEqual(wb.activeTab().?, routed.tab);
     try std.testing.expectEqual(4, routed.event.x);
     try std.testing.expectEqual(0, routed.event.y);
@@ -5633,12 +5642,12 @@ test "Workbench: Diff Editor settings category and controls update a mounted com
     const editor = for (pane.toc.rows.items, 0..) |row, i| {
         if (std.mem.eql(u8, row.group.id, "editor")) break i;
     } else return error.MissingEditorCategory;
-    try std.testing.expect(try pane.handleMouse(&.{ .kind = .down, .x = 0, .y = 2 + editor }));
+    try std.testing.expect(try dispatchSettingsPointer(pane, &.{ .kind = .down, .x = 0, .y = 2 + editor }));
     const category = for (pane.toc.rows.items, 0..) |row, i| {
         if (std.mem.eql(u8, row.group.id, "editor/diffEditor")) break i;
     } else return error.MissingDiffEditorCategory;
     try std.testing.expectEqual(@as(usize, 20), pane.toc.rows.items[category].group.count);
-    try std.testing.expect(try pane.handleMouse(&.{ .kind = .down, .x = 6, .y = 2 + category }));
+    try std.testing.expect(try dispatchSettingsPointer(pane, &.{ .kind = .down, .x = 6, .y = 2 + category }));
     try paintSettingsPane(wb, pane, 115, 36);
     try std.testing.expectEqualStrings("editor/diffEditor", pane.toc.selected.?);
     try std.testing.expectEqualStrings("editor", pane.rows.items[0].element.id);
@@ -5731,7 +5740,6 @@ test "Workbench: Settings paints section headings and hovers the entire setting 
     try wb.commands.execute("workbench.action.openSettings");
     const tab = wb.activeTab().?;
     const pane = @import("../vs/workbench/contrib/preferences/browser/settingsEditor2.zig").fromTab(tab).?;
-    const registered = tab.registered_pane.?;
     try paintSettingsPane(wb, pane, 80, 32);
     const grid = wb.ui_window.grid();
     const group = pane.rows.items[0];
@@ -5747,18 +5755,18 @@ test "Workbench: Settings paints section headings and hovers the entire setting 
     try std.testing.expect(grid.fg[grid.index(1, 2)] != grid.fg[title_cell]);
     const normal = grid.bg[padding_cell];
     const selected_before = pane.selected_row;
-    try std.testing.expect(try registered.mouse(registered.context, &.{ .kind = .move, .x = 1, .y = title_y }, false));
+    try std.testing.expect(try dispatchSettingsPointer(pane, &.{ .kind = .move, .x = 1, .y = title_y }));
     try paintSettingsPane(wb, pane, 80, 32);
     const hovered = grid.bg[padding_cell];
     try std.testing.expect(hovered != normal);
     try std.testing.expectEqual(hovered, grid.bg[title_cell]);
     try std.testing.expectEqual(normal, grid.bg[next_cell]);
     try std.testing.expectEqual(selected_before, pane.selected_row);
-    _ = try registered.mouse(registered.context, &.{ .kind = .down, .button = .left, .x = 1, .y = title_y }, false);
+    _ = try dispatchSettingsPointer(pane, &.{ .kind = .down, .button = .left, .x = 1, .y = title_y });
     try paintSettingsPane(wb, pane, 80, 32);
     const focused = grid.bg[padding_cell];
     try std.testing.expect(focused != hovered);
-    _ = try registered.mouse(registered.context, &.{ .kind = .move, .x = 1, .y = title_y + setting.height }, false);
+    _ = try dispatchSettingsPointer(pane, &.{ .kind = .move, .x = 1, .y = title_y + setting.height });
     try paintSettingsPane(wb, pane, 80, 32);
     try std.testing.expectEqual(focused, grid.bg[padding_cell]);
     try std.testing.expectEqual(hovered, grid.bg[next_cell]);
@@ -5813,14 +5821,14 @@ test "Workbench: Settings category selection preserves the navigator and filters
     try expectEditorCount(wb.ui_window.grid(), editor_index, editor_count);
     const last_count = pane.toc.rows.items[siblings - 1].group.count;
     const select_editor = ui.MouseEvent{ .kind = .down, .x = 5, .y = 2 + editor_index };
-    try std.testing.expect(try pane.handleMouse(&select_editor));
+    try std.testing.expect(try dispatchSettingsPointer(pane, &select_editor));
     try std.testing.expectEqualStrings("editor", pane.rows.items[0].element.id);
     try std.testing.expectEqual(siblings, pane.toc.rows.items.len);
     try std.testing.expectEqual(last_count, pane.toc.rows.items[siblings - 1].group.count);
     const list_rows = pane.rows.items.len;
-    try std.testing.expect(try pane.handleMouse(&.{ .kind = .down, .x = 28, .y = 2 }));
+    try std.testing.expect(try dispatchSettingsPointer(pane, &.{ .kind = .down, .x = 28, .y = 2 }));
     try std.testing.expectEqual(list_rows, pane.rows.items.len);
-    try std.testing.expect(try pane.handleMouse(&.{ .kind = .down, .x = 0, .y = 2 + editor_index }));
+    try std.testing.expect(try dispatchSettingsPointer(pane, &.{ .kind = .down, .x = 0, .y = 2 + editor_index }));
     try std.testing.expect(pane.toc.rows.items.len > siblings);
     try std.testing.expect(pane.toc.rows.items[editor_index + 1].depth > 0);
     try std.testing.expect(try pane.handleKey(&.{ .key = .down }));
@@ -5877,7 +5885,6 @@ test "Workbench: Settings wraps linked descriptions, reveals the target and comm
     try wb.setUserSettingsPaths(&.{path});
     try wb.commands.execute("workbench.action.openSettings");
     const pane = @import("../vs/workbench/contrib/preferences/browser/settingsEditor2.zig").fromTab(wb.activeTab().?).?;
-    const registered = wb.activeTab().?.registered_pane.?;
     pane.setOptions("@id:editor.tabSize", .user);
     try paintSettingsPane(wb, pane, 46, 36);
     const row = pane.rows.items[0];
@@ -5886,7 +5893,7 @@ test "Workbench: Settings wraps linked descriptions, reveals the target and comm
         var col: usize = 1;
         for (line) |span| {
             if (std.mem.eql(u8, span.link orelse "", "#editor.detectIndentation")) {
-                try std.testing.expect(try registered.mouse(registered.context, &.{ .kind = .down, .x = col, .y = 2 + row.title.len + i }, false));
+                try std.testing.expect(try dispatchSettingsPointer(pane, &.{ .kind = .down, .x = col, .y = 2 + row.title.len + i }));
                 break :outer;
             }
             col += @import("../vs/editor/common/markdown/markdownTerminalRenderer.zig").textWidth(span.text);
@@ -5896,7 +5903,7 @@ test "Workbench: Settings wraps linked descriptions, reveals the target and comm
     pane.setOptions("@id:editor.renderWhitespace", .user);
     try paintSettingsPane(wb, pane, 46, 36);
     const ctrl = pane.rows.items[0].control_line;
-    try std.testing.expect(try registered.mouse(registered.context, &.{ .kind = .down, .button = .left, .x = 5, .y = 2 + ctrl }, false));
+    try std.testing.expect(try dispatchSettingsPointer(pane, &.{ .kind = .down, .button = .left, .x = 5, .y = 2 + ctrl }));
     // The terminal read loop refreshes the active tab after each input batch.
     try wb.activeTab().?.refresh();
     const select = pane.enum_controls.get(pane.selected_row) orelse return error.TestUnexpectedResult;
@@ -5919,9 +5926,9 @@ test "Workbench: Settings wraps linked descriptions, reveals the target and comm
     // The host routes the popup above the pane, while the control itself
     // still belongs to the pane.
     var move = ui.MouseEvent{ .kind = .move, .x = 5, .y = 2 + ctrl };
-    try std.testing.expect(!try terminal_workbench.handleOverlayMouse(wb, &move));
+    try std.testing.expect(!try dispatchOverlayPointer(wb, &move));
     move = .{ .kind = .move, .x = x, .y = y };
-    try std.testing.expect(try terminal_workbench.handleOverlayMouse(wb, &move));
+    try std.testing.expect(try dispatchOverlayPointer(wb, &move));
     try std.testing.expectEqual(ui.Pointer.pointer, wb.ui_window.pointer);
     try paintSettingsPane(wb, pane, 46, 36);
     try std.testing.expectEqual(@as(?usize, 2), select.active);
@@ -5940,7 +5947,7 @@ test "Workbench: Settings wraps linked descriptions, reveals the target and comm
 
     try paintSettingsPane(wb, pane, 46, 36);
     const press = ui.MouseEvent{ .kind = .down, .button = .left, .x = 5, .y = 2 + pane.rows.items[0].control_line };
-    try std.testing.expect(try registered.mouse(registered.context, &press, false));
+    try std.testing.expect(try dispatchSettingsPointer(pane, &press));
     const reopened = pane.enum_controls.get(pane.selected_row).?;
     try std.testing.expect(reopened.isOpen());
     try paintSettingsPane(wb, pane, 46, 36);
@@ -5948,7 +5955,7 @@ test "Workbench: Settings wraps linked descriptions, reveals the target and comm
     const choice = try allocator.dupe(u8, reopened.items.items[2].value.?);
     defer allocator.free(choice);
     var click = ui.MouseEvent{ .kind = .down, .button = .left, .x = option.x.snap() + 1, .y = option.y.snap() };
-    try std.testing.expect(try terminal_workbench.handleOverlayMouse(wb, &click));
+    try std.testing.expect(try dispatchOverlayPointer(wb, &click));
     try std.testing.expect(!reopened.isOpen());
     try std.testing.expectEqualStrings(choice, wb.configuration_api.getString("editor.renderWhitespace").?);
 }
@@ -6033,12 +6040,12 @@ test "Workbench: Settings trees scroll independently and clamp to their content"
     const grid = wb.ui_window.grid();
     const thumb_color = grid.bg[grid.index(99, 2)];
     try std.testing.expect(thumb_color != grid.bg[grid.index(99, 4)]);
-    try std.testing.expect(try pane.handleMouse(&.{ .kind = .wheel, .x = 4, .y = 3, .delta_y = 2 }));
+    try std.testing.expect(try dispatchSettingsPointer(pane, &.{ .kind = .wheel, .x = 4, .y = 3, .delta_y = 2 }));
     try std.testing.expectEqual(@min(@as(usize, 2), pane.toc_view.?.maxScroll()), pane.toc.scroll);
     try std.testing.expectEqual(@as(usize, 0), pane.scroll_top);
-    try std.testing.expect(try pane.handleMouse(&.{ .kind = .down, .button = .left, .x = 99, .y = 2 }));
-    try std.testing.expect(try pane.handleMouse(&.{ .kind = .move, .x = 80, .y = 4 }));
-    try std.testing.expect(try pane.handleMouse(&.{ .kind = .up, .x = 80, .y = 4 }));
+    try std.testing.expect(try dispatchSettingsPointer(pane, &.{ .kind = .down, .button = .left, .x = 99, .y = 2 }));
+    try std.testing.expect(try dispatchSettingsPointer(pane, &.{ .kind = .move, .x = 80, .y = 4 }));
+    try std.testing.expect(try dispatchSettingsPointer(pane, &.{ .kind = .up, .x = 80, .y = 4 }));
     try std.testing.expectEqual(pane.results_view.?.maxScroll(), pane.scroll_top);
     try paintSettingsPane(wb, pane, 100, 5);
     try std.testing.expectEqual(thumb_color, grid.bg[grid.index(99, 4)]);
@@ -6076,17 +6083,16 @@ test "Workbench: Settings Boolean checkbox toggles from description and keyboard
     try std.testing.expectEqual(@as(u32, '☑'), grid.cluster[grid.index(x, y)]);
     try std.testing.expect(grid.cluster[grid.index(x + 1, y)] <= ' ');
     try std.testing.expectEqual(@as(u32, pane.rows.items[0].description[0][0].text[0]), grid.cluster[grid.index(x + 2, y)]);
-    const registered = wb.activeTab().?.registered_pane.?;
-    try std.testing.expect(try registered.mouse(registered.context, &.{ .kind = .down, .button = .left, .x = x, .y = y }, false));
+    try std.testing.expect(try dispatchSettingsPointer(pane, &.{ .kind = .down, .button = .left, .x = x, .y = y }));
     try std.testing.expect(wb.configuration_api.getBool("editor.insertSpaces", false));
     try paintSettingsPane(wb, pane, 80, 24);
-    try std.testing.expect(try registered.mouse(registered.context, &.{ .kind = .up, .button = .left, .x = x, .y = y }, false));
+    try std.testing.expect(try dispatchSettingsPointer(pane, &.{ .kind = .up, .button = .left, .x = x, .y = y }));
     try std.testing.expect(!wb.configuration_api.getBool("editor.insertSpaces", true));
     try paintSettingsPane(wb, pane, 80, 24);
     try std.testing.expect(try pane.handleKey(&.{ .key = .enter }));
     try std.testing.expect(wb.configuration_api.getBool("editor.insertSpaces", false));
     try paintSettingsPane(wb, pane, 80, 24);
-    try std.testing.expect(try pane.handleMouse(&.{ .kind = .down, .button = .left, .x = x + 2, .y = y }));
+    try std.testing.expect(try dispatchSettingsPointer(pane, &.{ .kind = .down, .button = .left, .x = x + 2, .y = y }));
     try paintSettingsPane(wb, pane, 80, 24);
     try std.testing.expectEqualStrings("☐", pane.checkboxes.get(0).?.node.firstChild().?.textData());
     try std.testing.expectEqual(false, wb.configuration_api.getBool("editor.insertSpaces", true));
@@ -6224,17 +6230,16 @@ test "Workbench: Settings object edits a pattern inline at the clicked row" {
     try std.testing.expectEqualStrings("search.exclude", row.element.id);
     const items = row.items.?;
     try std.testing.expectEqualStrings("Add Pattern", items.addLabel());
-    const registered = workbench.activeTab().?.registered_pane.?;
     var add = ui.MouseEvent{ .kind = .down, .button = .left, .x = 30, .y = 2 + row.control_line + items.count() };
     const grid = workbench.ui_window.grid();
     try std.testing.expect(grid.bg[grid.index(add.x, add.y)] != grid.bg[grid.index(70, add.y)]);
     const surface = workbench.ui_window;
     const hit_button = (try surface.elementFromPoint(add.x, add.y)).?;
     try std.testing.expectEqual(ui.dom.Tag.button, hit_button.tag());
-    try std.testing.expect(try registered.mouse(registered.context, &add, false));
+    try std.testing.expect(try dispatchSettingsPointer(pane, &add));
     try paintSettingsPane(workbench, pane, 105, 30);
     add.kind = .up;
-    try std.testing.expect(try registered.mouse(registered.context, &add, false));
+    try std.testing.expect(try dispatchSettingsPointer(pane, &add));
     try std.testing.expectEqual(.key, pane.list_widget.?.field);
     key = .{ .key = .{ .text = "**/dist" } };
     _ = try pane.handleKey(&key);
@@ -6390,7 +6395,7 @@ test "Workbench: settings search actions clear pending input, preserve words and
     try std.testing.expect(try pane.handleKey(&.{ .key = .{ .text = "scrollback @" } }));
     try std.testing.expect(pane.suggestion_visible);
     try std.testing.expectEqual(ui.Pointer.pointer, (try pane.pointerAt(95, 0)).?);
-    try std.testing.expect(try pane.handleMouse(&.{ .kind = .down, .button = .left, .x = 95, .y = 0 }));
+    try std.testing.expect(try dispatchSettingsPointer(pane, &.{ .kind = .down, .button = .left, .x = 95, .y = 0 }));
     try pane.flushSearch();
     try std.testing.expect(!pane.suggestion_visible);
     try std.testing.expectEqualStrings("", pane.search_box.getValue());
@@ -6404,7 +6409,7 @@ test "Workbench: settings search actions clear pending input, preserve words and
     const message = try grid.rowText(a, 2);
     defer a.free(message);
     try std.testing.expect(std.mem.indexOf(u8, message, "No Settings Found - Clear Filters") != null);
-    try std.testing.expect(try pane.handleMouse(&.{ .kind = .down, .button = .left, .x = 22, .y = 2 }));
+    try std.testing.expect(try dispatchSettingsPointer(pane, &.{ .kind = .down, .button = .left, .x = 22, .y = 2 }));
     try std.testing.expectEqualStrings("scrollback", pane.search_box.getValue());
     try pane.flushSearch();
     try std.testing.expect(pane.settings_count > 0);
@@ -6437,7 +6442,7 @@ test "Workbench: settings filter menu applies a modified filter" {
     defer out.deinit();
     try renderFrame(workbench, &out.writer);
     const click = ui.MouseEvent{ .kind = .down, .button = .left, .x = pane.width -| 2, .y = 0 };
-    try std.testing.expect(try pane.handleMouse(&click));
+    try std.testing.expect(try dispatchSettingsPointer(pane, &click));
     try std.testing.expect(workbench.context_menu_service.current != null);
     try chooseContextMenuItem(workbench, "Modified");
     try std.testing.expect(std.mem.indexOf(u8, pane.query.items, "@modified") != null);
@@ -6450,11 +6455,11 @@ test "Workbench: settings filter menu applies a modified filter" {
     }
     try std.testing.expect(found);
     try std.testing.expectEqual(.search, pane.focus);
-    try std.testing.expect(try pane.handleMouse(&click));
+    try std.testing.expect(try dispatchSettingsPointer(pane, &click));
     try std.testing.expect(workbench.context_menu_service.current.?.items.items[0].checked);
     try chooseContextMenuItem(workbench, "Modified");
     try std.testing.expectEqualStrings("", pane.search_box.getValue());
-    try std.testing.expect(try pane.handleMouse(&click));
+    try std.testing.expect(try dispatchSettingsPointer(pane, &click));
     try chooseContextMenuItem(workbench, "Language...");
     try std.testing.expect(pane.suggestion_visible);
     try std.testing.expect(std.mem.endsWith(u8, pane.search_box.getValue(), "@lang:"));
@@ -6465,7 +6470,7 @@ test "Workbench: settings filter menu applies a modified filter" {
     try std.testing.expect(std.mem.endsWith(u8, pane.search_box.getValue(), "@lang:"));
     try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &.{ .key = .escape }));
     try std.testing.expectEqualStrings("", pane.search_box.getValue());
-    try std.testing.expect(try pane.handleMouse(&click));
+    try std.testing.expect(try dispatchSettingsPointer(pane, &click));
     try chooseContextMenuItem(workbench, "Setting ID...");
     try std.testing.expect(!pane.suggestion_visible);
     try std.testing.expect(std.mem.endsWith(u8, pane.search_box.getValue(), "@id:"));
@@ -7037,9 +7042,7 @@ test "Workbench: search editor shows query controls and reruns with independent 
         .y = pane.rect.y.snap() + pane.chromeHeight() + query.headerRows() + 2,
     };
     for ([_]bool{ false, true }) |visible| {
-        try std.testing.expect(!dispatchDomPointer(workbench, &fold_click));
-        var target = workbench.part.editorMouseEvent(fold_click).?;
-        try std.testing.expect(try target.tab.view.dispatchMouse(&target.event));
+        try std.testing.expect(dispatchDomPointer(workbench, &fold_click));
         try std.testing.expectEqual(visible, tab.editor.isModelLineVisible(4));
         try renderFrame(workbench, &rendered.writer);
     }
@@ -8230,7 +8233,7 @@ test "Workbench: breadcrumb row shows the workspace-relative path" {
     try std.testing.expect(workbench.breadcrumbs.pickerVisible());
     try std.testing.expect(workbench.breadcrumbs.picker.?.file.?.selectedPath() != null);
     var outside = ui.MouseEvent{ .kind = .down, .button = .left, .x = 0, .y = 0 };
-    try std.testing.expect(try terminal_workbench.handleOverlayMouse(workbench, &outside));
+    try std.testing.expect(try dispatchOverlayPointer(workbench, &outside));
     try std.testing.expect(outside.default_prevented);
     try std.testing.expect(!workbench.breadcrumbs.pickerVisible());
     try std.testing.expect(dispatchDomPointer(workbench, &click));
@@ -9625,9 +9628,9 @@ test "Workbench: a capable terminal uploads and paints the image" {
     const click = ui.MouseEvent{ .kind = .down, .button = .left, .x = 2, .y = 2 };
     const registered = tab.registered_pane.?;
     const image = @import("../vs/workbench/contrib/mediaPreview/browser/imagePreviewPane.zig").fromTab(tab).?;
-    try std.testing.expect(try registered.mouse(registered.context, &click, true));
+    try std.testing.expect(try registered.mouse.?(registered.context, &click, true));
     try std.testing.expectEqual(@as(f64, 2), tagScale(image.currentScale()));
-    try std.testing.expect(try registered.mouse(registered.context, &click, false));
+    try std.testing.expect(try registered.mouse.?(registered.context, &click, false));
     try std.testing.expect(tagScale(image.currentScale()) > 2);
 }
 
@@ -14795,14 +14798,18 @@ fn dispatchWindowPointer(workbench: *Workbench, sample: ui.MouseEvent) !void {
     _ = try workbench.ui_window.dispatchMouseAt(&event);
 }
 
-// As in desktop input delivery, only pane-local events bypass the window
-// document. Keep the caller's sample intact for tests that reuse coordinates.
+fn dispatchOverlayPointer(workbench: *Workbench, event: *ui.MouseEvent) !bool {
+    const target = try workbench.ui_window.elementFromPoint(event.x, event.y) orelse return false;
+    if (!workbench.layout.isOverlayTarget(target)) return false;
+    if (event.kind == .move) terminal_workbench.beginMousePointer(workbench);
+    try terminal_workbench.dispatchMouseAt(workbench, event);
+    return true;
+}
+
+// Keep the caller's sample intact for tests that reuse coordinates.
 fn dispatchDomPointer(workbench: *Workbench, sample: *const ui.MouseEvent) bool {
-    if (workbench.part.editorMouseEvent(sample.*) != null) return false;
     var event = sample.*;
-    const window = workbench.ui_window;
-    _ = window.dispatchMouseAt(&event) catch return false;
-    if (event.kind == .move and window.pointer == .default) window.pointer = (window.pointerAt(event.x, event.y) catch null) orelse .default;
+    terminal_workbench.dispatchMouseAt(workbench, &event) catch return false;
     return event.document != null;
 }
 
@@ -15385,14 +15392,14 @@ test "Workbench: notification center and toast input use the mounted list" {
     try std.testing.expect(row.item != null);
     try std.testing.expect(doc.focusedElement() != controller.list.dom_root);
     var move = ui.MouseEvent{ .kind = .move, .x = row.rect.x.snap(), .y = row.rect.y.snap() };
-    try std.testing.expect(try terminal_workbench.handleOverlayMouse(wb, &move));
+    try std.testing.expect(try dispatchOverlayPointer(wb, &move));
     try std.testing.expect(controller.toasts.hovered == row.item);
     var leave = ui.MouseEvent{ .kind = .move, .x = 0, .y = 0 };
     _ = try wb.ui_window.dispatchMouseAt(&leave);
     try std.testing.expect(controller.toasts.hovered == null);
     const expanded = row.item.?.expanded;
     var click = ui.MouseEvent{ .kind = .click, .button = .left, .detail = 2, .x = move.x, .y = move.y };
-    try std.testing.expect(try terminal_workbench.handleOverlayMouse(wb, &click));
+    try std.testing.expect(try dispatchOverlayPointer(wb, &click));
     try std.testing.expect(row.item.?.expanded != expanded);
     try wb.commands.execute("notifications.focusToasts");
     try std.testing.expect(doc.focusedElement() == controller.list.dom_root);
@@ -15451,7 +15458,7 @@ test "Workbench: notification center commands render an actionable notification 
     };
     const action = hit orelse return error.MissingNotificationAction;
     var press = ui.MouseEvent{ .kind = .down, .button = .left, .x = action.rect.x.snap(), .y = action.rect.y.snap() };
-    try std.testing.expect(try terminal_workbench.handleOverlayMouse(wb, &press));
+    try std.testing.expect(try dispatchOverlayPointer(wb, &press));
     try std.testing.expect(press.default_prevented);
     try std.testing.expectEqual(@as(usize, 1), count);
     try std.testing.expectEqual(@as(usize, 0), wb.notification_service.model.notifications.items.len);
@@ -17920,18 +17927,18 @@ test "Diff editor commands: registered accessibility help presents read-only nav
     try renderFrame(wb, &frame.writer);
     const bounds = service.current.?.bounds;
     var body = ui.MouseEvent{ .kind = .down, .button = .left, .x = bounds.x.snap() + 2, .y = bounds.y.snap() + 1 };
-    try std.testing.expect(try terminal_workbench.handleOverlayMouse(wb, &body));
+    try std.testing.expect(try dispatchOverlayPointer(wb, &body));
     try std.testing.expect(service.visible());
     try std.testing.expectEqual(3, service.current.?.editor.modelSelection().startColumn);
     var up = ui.MouseEvent{ .kind = .up, .button = .left, .x = body.x, .y = body.y };
-    try std.testing.expect(try terminal_workbench.handleOverlayMouse(wb, &up));
+    try std.testing.expect(try dispatchOverlayPointer(wb, &up));
     var close = ui.MouseEvent{ .kind = .down, .button = .left, .x = bounds.right().snap() - 1, .y = bounds.y.snap() };
-    try std.testing.expect(try terminal_workbench.handleOverlayMouse(wb, &close));
+    try std.testing.expect(try dispatchOverlayPointer(wb, &close));
     try std.testing.expect(!service.visible());
     try wb.commands.execute("editor.action.accessibilityHelp");
     try renderFrame(wb, &frame.writer);
     var outside = ui.MouseEvent{ .kind = .down, .button = .left, .x = 0, .y = 0 };
-    try std.testing.expect(try terminal_workbench.handleOverlayMouse(wb, &outside));
+    try std.testing.expect(try dispatchOverlayPointer(wb, &outside));
     try std.testing.expect(!service.visible());
     try std.testing.expectEqual(.modified, widget.focused);
     try wb.commands.execute("editor.action.accessibilityHelp");
@@ -18280,8 +18287,7 @@ test "Workbench: git scm integration opens live Changes group and retains surviv
     const idle = wb.ui_window.grid().bg[icon];
     for ([_]usize{ open_x, open_rect.x.snap() - 1 }) |x| {
         terminal_workbench.beginMousePointer(wb);
-        var target = wb.part.editorMouseEvent(.{ .kind = .move, .x = x, .y = open_y }) orelse return error.TestExpectedEditorMouseTarget;
-        _ = try target.tab.handleDiffMouse(&target.event);
+        try dispatchWindowPointer(wb, .{ .kind = .move, .x = x, .y = open_y });
         try renderFrame(wb, &rendered_frame.writer);
         if (x == open_x) {
             try std.testing.expect(wb.ui_window.grid().bg[icon] != idle);
@@ -18384,8 +18390,9 @@ test "Workbench: git scm integration opens live Changes group and retains surviv
     try expectLine(surviving.original.?.textModel.?.model, 1, "b old");
     try renderFrame(wb, &rendered_frame.writer);
     const stage_rect = binding.toolbar_buttons[0].node.boundingRect();
-    mouse = .{ .kind = .down, .button = .left, .x = stage_rect.x.snap() - multi.widget.impl.origin_x + 1, .y = stage_rect.y.snap() - multi.widget.impl.origin_y };
-    try std.testing.expect(try multi.widget.dispatchMouse(&mouse));
+    // Deliver a native sample to the mounted pane. Its forwarded toolbar
+    // event must reach the button without re-entering the editor container.
+    try dispatchWindowPointer(wb, .{ .kind = .down, .button = .left, .x = stage_rect.x.snap() + 1, .y = stage_rect.y.snap() });
     for (0..6000) |_| {
         if (multi.input.entries.len == 1 and !multi.widget.getViewModel().?.isLoading()) break;
         _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));

@@ -1168,13 +1168,6 @@ const InputDelivery = struct {
                     self.needs_render.* = true;
                     return;
                 }
-                // Only motion re-resolves the whole workbench: a press or
-                // release keeps the shape the last move established, so a
-                // click on a row does not flicker back to the arrow.
-                var entered_editor = false;
-                defer if (event.kind == .move and !entered_editor) {
-                    if (workbench.activeTab()) |active| if (active.isMultiDiff()) active.hideEditorHovers();
-                };
                 if (event.kind == .move) terminal_workbench.beginMousePointer(workbench);
                 if (workbench.ui_window.document().pointer_capture != null) switch (event.kind) {
                     .move, .up, .click, .dblclick => {
@@ -1188,33 +1181,7 @@ const InputDelivery = struct {
                     const doc = workbench.ui_window.document();
                     return doc.dispatchMouse(doc.root.?, event);
                 }
-                if (workbench.quick_access.isOpen()) {
-                    const doc = workbench.ui_window.document();
-                    return doc.dispatchMouse(doc.elementFromPoint(event.x, event.y) orelse doc.root.?, event);
-                }
-                if (try terminal_workbench.handleOverlayMouse(workbench, event)) return;
-
-                // The editor pane resolves text/pointer/resize shapes from
-                // the surface's style tree before the event is routed.
-                var target = workbench.part.editorMouseEvent(event.*) orelse {
-                    const window = workbench.ui_window;
-                    _ = try window.dispatchMouseAt(event);
-                    if (event.kind == .move and window.pointer == .default) window.pointer = (try window.pointerAt(event.x, event.y)) orelse .default;
-                    return;
-                };
-                entered_editor = true;
-                const current = target.tab;
-                const adjusted = &target.event;
-                if (event.kind == .move) workbench.ui_window.pointer = current.pointerAt(adjusted.x, adjusted.y) catch .default;
-                const focus_gained = event.kind == .down and workbench.focus != .editor;
-                if (event.kind == .down) {
-                    workbench.focusEditor();
-                    if (!current.hasCustomControl() or workbench.statusbar.main_part.activeInput() != null) {
-                        const modal_host = self.helix_runtime.host orelse self.vim_runtime.host;
-                        if (modal_host) |host| host.resetKeyInput();
-                    }
-                }
-                _ = try current.dispatchPaneMouse(adjusted, focus_gained);
+                try terminal_workbench.dispatchMouseAt(workbench, event);
             },
         }
     }
