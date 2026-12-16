@@ -54,6 +54,22 @@ preparation, the terminal/editor/workspace feature seams still listed in
 Phase 4, the runWindow lifetime split and the extension transport readiness
 registration.
 
+**Progress (iteration log)** — Small verified commits since the staging move:
+`terminalServices.zig` is deleted (extension-host services take typed
+controllers); `ui.Window` gained owner-registered overlays
+(`addOverlay`), cursor providers (`addCursorProvider`/`resolveCursor`) and
+before-paint hooks (`addBeforePaint`), so menus, dialogs, drag images,
+notifications, accessible view, quick access, parts, the status bar and SCM
+hover register their own presentation and caret logic and
+`terminalHost.renderFrame` now only calls `ui.Window.render`; window blur
+cleanup moved to a host focus listener; the SCM Changes/Graph panes and the
+two-file diff moved to `SCMContribution` and `EditorOpening`; terminal,
+paste/drop, markers, list-search and extension view controllers own their
+state. Still open: `handle*Key`/`handle*Mouse` and `InputDelivery.route`
+(Phase 6), language-feature/explorer/panel mounting in
+`terminalWorkbench.zig`, the `NativeWindow` split and `IWorkbenchHost`
+removal, and the full verification/E2E matrix.
+
 The source inventory uses Minecode `77bfe5bd2` and the pinned
 [VS Code 1.147.0](https://github.com/microsoft/vscode/tree/e31c2e52f563620846caab877103f630ea361b9c).
 Recheck callers on the implementation branch before each extraction.
