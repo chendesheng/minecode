@@ -826,7 +826,7 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     };
     defer workbench.deinit();
     defer if (extension_host.host) |ext| {
-        workbench.markers_controller.quickfix.clear();
+        workbench.markers_controller.quickfix.deinit();
         ext.deinit();
     };
 

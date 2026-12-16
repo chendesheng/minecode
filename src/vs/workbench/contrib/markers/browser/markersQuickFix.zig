@@ -96,7 +96,12 @@ pub const Controller = struct {
     }
 
     pub fn deinit(self: *Controller) void {
+        const view = self.view orelse return;
         self.view = null;
+        view.view_model.quick_fixes = null;
+        // Provider disposables can call back into the extension host.
+        // Release them before its transport closes, even with a pick open.
+        view.view_model.clear();
     }
 
     fn requestSelection(self: *Controller) void {
@@ -166,11 +171,12 @@ pub const Controller = struct {
     }
 };
 
-/// One-shot pick that may outlive a marker refresh. The set's arena holds
-/// the borrowed titles until accept or dismissal.
+/// A one-shot pick owns copies of the displayed labels. A marker refresh
+/// can release the provider's set before the user accepts or dismisses it.
 pub const Picker = struct {
     row: ?*MarkerViewModel,
-    actions: *code_action_mod.ManagedCodeActionSet,
+    applying: bool = false,
+    retired: ?*code_action_mod.ManagedCodeActionSet = null,
     arena: std.heap.ArenaAllocator,
     services: Services,
 
@@ -179,20 +185,26 @@ pub const Picker = struct {
         const actions = row.action_set orelse return;
         if (actions.valid_actions.len == 0) return;
         const picker = try actions.allocator.create(Picker);
-        picker.* = .{ .row = row, .actions = actions, .services = services, .arena = .init(actions.allocator) };
+        picker.* = .{ .row = row, .services = services, .arena = .init(actions.allocator) };
         row.picker = picker;
         errdefer picker.destroy();
         const a = picker.arena.allocator();
         const items = try a.alloc(quick_input_common.QuickPickItem, actions.valid_actions.len);
         for (actions.valid_actions, items, 0..) |item, *target, index| {
-            target.* = .{ .item = .{ .id = try std.fmt.allocPrint(a, "{d}", .{index}), .label = item.action.title } };
+            target.* = .{ .item = .{ .id = try std.fmt.allocPrint(a, "{d}", .{index}), .label = try a.dupe(u8, item.action.title) } };
         }
         try services.quick_input.pick(items, .{ .placeholder = "Select a Quick Fix" }, onPickResult, picker);
     }
 
+    pub fn detach(self: *Picker, actions: *code_action_mod.ManagedCodeActionSet) void {
+        self.row = null;
+        if (self.applying) self.retired = actions else actions.dispose();
+    }
+
     fn destroy(self: *Picker) void {
-        const allocator = self.actions.allocator;
-        if (self.row) |row| row.picker = null else self.actions.dispose();
+        const allocator = self.arena.child_allocator;
+        if (self.row) |row| row.picker = null;
+        if (self.retired) |actions| actions.dispose();
         self.arena.deinit();
         allocator.destroy(self);
     }
@@ -200,10 +212,11 @@ pub const Picker = struct {
     fn onPickResult(context: *anyopaque, selected: ?*const quick_input_common.Item) !void {
         const self: *Picker = @ptrCast(@alignCast(context));
         defer self.destroy();
-        if (self.row == null) return;
+        const actions = (self.row orelse return).action_set orelse return;
+        self.applying = true;
         const index = try std.fmt.parseInt(usize, (selected orelse return).id, 10);
-        if (index >= self.actions.valid_actions.len) return;
-        const item = &self.actions.valid_actions[index];
+        if (index >= actions.valid_actions.len) return;
+        const item = &actions.valid_actions[index];
         if (item.action.edit) |edit| {
             if (edit.edits.len != 0) {
                 _ = try self.services.bulk_edit.apply(edit, .{ .token = .None, .label = item.action.title, .code = "undoredo.codeAction", .respect_auto_save_config = true }, .{ .context = self, .complete = onApplied });

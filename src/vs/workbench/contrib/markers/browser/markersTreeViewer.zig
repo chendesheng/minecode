@@ -34,8 +34,7 @@ pub const MarkerViewModel = struct {
         if (self.pending_request) |pending| pending.cancel();
         self.quick_fix_action.deinit();
         if (self.picker) |picker| {
-            // The pick still borrows the titles. It owns the set until hide.
-            picker.row = null;
+            picker.detach(self.action_set.?);
         } else if (self.action_set) |actions| actions.dispose();
         allocator.destroy(self);
     }
