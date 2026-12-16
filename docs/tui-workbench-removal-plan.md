@@ -211,16 +211,18 @@ through `Window.grid()`. `ui.Document` records
 its owning window (`ui.Window.windowOf`) and exposes its viewport body, while
 `Window.activeElement`/`focus`/`blur` delegate to the DOM focus contract.
 The presentation scheduler moved from the terminal window into `ui.Window`
-(`setPresentationScheduler`/`requestPresentation`); the host still owns the
-single presentation flush for pending work. DOM key, mouse, focus and UI
+(`setPresentationScheduler`/`requestPresentation`). `Window` now coalesces
+repeated requests while a presentation is pending and clears that state at the
+start of each paint/render flush, so work queued during paint schedules the
+following frame; the host still owns the single flush. The standalone window
+queue test covers this ordering. DOM key, mouse, focus and UI
 events now carry their document, whose `owner_window` identifies the owning
 window through `Window.windowOf`. Window teardown cancels every queued task
 before releasing the queue, and nested window-event deliveries are queued to
 preserve listener order. Key, mouse, UI and focus events traverse
 document-level and window-level listeners in capture/bubble order. Remaining contracts in the table (listeners on the
-Document/Window event path itself, presentation flush coalescing at the
-Window boundary, and disposable native readiness registrations) are still
-open.
+Document/Window event path itself and disposable native readiness
+registrations) are still open.
 
 ### Phase 2 — Complete service instantiation
 

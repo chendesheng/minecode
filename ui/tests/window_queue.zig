@@ -52,10 +52,16 @@ test "window queue: input, resize events, timers, worker wake, capture loss and 
     var presentations = Presentations{};
     window.setPresentationScheduler(.{ .context = &presentations, .request = Presentations.request });
     window.requestPresentation();
-    try std.testing.expectEqual(@as(usize, 1), presentations.count);
-    window.setPresentationScheduler(null);
     window.requestPresentation();
     try std.testing.expectEqual(@as(usize, 1), presentations.count);
+    // A completed frame consumes the queued request so later work schedules
+    // exactly one following presentation.
+    try window.paintFrame();
+    window.requestPresentation();
+    try std.testing.expectEqual(@as(usize, 2), presentations.count);
+    window.setPresentationScheduler(null);
+    window.requestPresentation();
+    try std.testing.expectEqual(@as(usize, 2), presentations.count);
 
     // Viewport resize updates both the document and the window event listeners.
     const Events = struct {

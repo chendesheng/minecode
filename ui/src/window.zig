@@ -97,6 +97,10 @@ pub const Window = struct {
     /// `requestPresentation` after changing model/view state; the host
     /// coalesces the request into one presentation for the next turn.
     presentation_scheduler: ?PresentationScheduler = null,
+    /// One host presentation request is outstanding for pending document work.
+    /// A presentation flush clears it before painting so work queued during
+    /// the paint schedules the following frame.
+    presentation_pending: bool = false,
 
     pub const PresentationScheduler = struct {
         context: *anyopaque,
@@ -140,6 +144,7 @@ pub const Window = struct {
     pub fn deinit(self: *Window) void {
         self.doc.owner_window = null;
         self.presentation_scheduler = null;
+        self.presentation_pending = false;
         self.setPressedControl(null);
         self.backing.ansi_buf.deinit(self.allocator);
         self.doc.images.setLayoutInvalidator(null);
@@ -221,10 +226,19 @@ pub const Window = struct {
 
     pub fn setPresentationScheduler(self: *Window, scheduler: ?PresentationScheduler) void {
         self.presentation_scheduler = scheduler;
+        if (scheduler == null) self.presentation_pending = false;
     }
 
     pub fn requestPresentation(self: *Window) void {
-        if (self.presentation_scheduler) |scheduler| scheduler.request(scheduler.context);
+        if (self.presentation_pending) return;
+        const scheduler = self.presentation_scheduler orelse return;
+        self.presentation_pending = true;
+        scheduler.request(scheduler.context);
+    }
+
+    /// Marks the queued presentation as consumed before a frame paints.
+    fn beginPresentation(self: *Window) void {
+        self.presentation_pending = false;
     }
 
     pub fn invalidate(self: *Window) void {
@@ -297,6 +311,7 @@ pub const Window = struct {
     /// Lays out the current tree and paints it into the next frame without
     /// encoding ANSI. The resulting cells are available through `grid()`.
     pub fn paintFrame(self: *Window) !void {
+        self.beginPresentation();
         self.backing.frame.begin();
         try self.paintInto(&self.backing.frame.next);
         self.backing.frame.swap();
@@ -366,6 +381,7 @@ pub const Window = struct {
         options: RenderOptions,
         overlay: ?Overlay,
     ) !void {
+        self.beginPresentation();
         if (self.first_frame) {
             try writer.writeAll("\x1b[2J\x1b[H");
             self.first_frame = false;
