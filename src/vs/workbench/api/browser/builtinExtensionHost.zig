@@ -43,11 +43,16 @@ const ArrayList = std.array_list.Managed;
 
 const Editor = @import("../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const EditorService = @import("../../services/editor/browser/editorService.zig").EditorService;
+const EditorOpening = @import("../../services/editor/browser/editorService.zig").EditorOpening;
+const HistoryService = @import("../../services/history/browser/historyService.zig").HistoryService;
 const CommandRegistry = @import("../../browser/commands.zig").CommandRegistry;
 const QuickInputService = @import("../../../platform/quickinput/browser/quickInputService.zig").QuickInputService;
 const ConfigurationService = @import("../../services/configuration/browser/configurationService.zig").ConfigurationService;
+const IConfigurationService = @import("../../../platform/configuration/common/configuration.zig").IConfigurationService;
 const LanguageFeaturesService = @import("../../../editor/common/services/languageFeaturesService.zig").LanguageFeaturesService;
 const TerminalInstance = @import("../../contrib/terminal/browser/terminalInstance.zig").TerminalInstance;
+const TerminalWindowController = @import("../../contrib/terminal/browser/terminalWindowController.zig").Controller;
+const FocusHintsController = @import("../../contrib/hints/browser/focusHintsController.zig").Controller;
 const EditorInput = @import("../../common/editor/editorInput.zig").EditorInput;
 const Tab = @import("../../browser/parts/editor/editorPane.zig").Tab;
 const time_compat = @import("../../../base/common/timeCompat.zig");
@@ -78,24 +83,22 @@ pub const Services = struct {
     io: std.Io,
     window: ?*@import("../../../base/common/windowDispatch.zig").Queue = null,
     editors: EditorService,
+    editor_opening: *EditorOpening,
+    history: *HistoryService,
+    terminal_controller: *TerminalWindowController,
+    focus_hints: ?*?FocusHintsController = null,
     commands: *CommandRegistry,
     statusbar: *statusbar_part.StatusbarService,
     editor_status: *@import("../../browser/parts/editor/editorStatus.zig").EditorStatus,
     quick_input: *QuickInputService,
-    language_features: *const fn (*anyopaque) ?*LanguageFeaturesService,
-    configuration: *const fn (*anyopaque) ?*ConfigurationService,
-    launch_terminal: *const fn (*anyopaque, []const u8, []const u8, []const []const u8, ?[]const u8) anyerror!*TerminalInstance,
-    terminal_instance: *const fn (*anyopaque, usize) ?*TerminalInstance,
-    update_configuration: *const fn (*anyopaque, []const u8, ?std.json.Value) anyerror!void,
+    language_features: *const ?*LanguageFeaturesService,
+    configuration: *const ?*ConfigurationService,
+    configuration_api: IConfigurationService,
+    ensure_configuration_ready: *const fn (*anyopaque) void,
     status_hint: *const fn (*anyopaque, []const u8) void,
     force_close_active: *const fn (*anyopaque) anyerror!void,
     force_close_active_group: *const fn (*anyopaque) anyerror!void,
-    open_path: *const fn (*anyopaque, []const u8) anyerror!void,
     switch_tab: *const fn (*anyopaque, isize) anyerror!void,
-    start_word_hints: ?*const fn (*anyopaque) anyerror!void = null,
-    history_back: *const fn (*anyopaque) anyerror!bool,
-    history_forward: *const fn (*anyopaque) anyerror!bool,
-    record_navigation: *const fn (*anyopaque) void,
     clipboard: IClipboardService,
 };
 
@@ -368,7 +371,7 @@ fn executeCommand(context: *anyopaque, id: []const u8) anyerror!bool {
 /// Built-in API command IDs map to the model-and-position commands in goToSymbol.ts.
 fn executeLocationProvider(context: *anyopaque, arena: Allocator, id: []const u8, model: *TextModel, position: Position) ![]const extension_api.LocationLink {
     const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
-    const features = self.services.language_features(self.services.context) orelse return &.{};
+    const features = self.services.language_features.* orelse return &.{};
     return collectLocationLinks(features, arena, id, model, position, .None);
 }
 
@@ -454,7 +457,7 @@ const LocationRequest = struct {
 
 fn requestLocationProvider(context: *anyopaque, arena: Allocator, id: []const u8, model: *TextModel, position: Position, callback: extension_api.LocationProviderCallback) !?extension_api.IDisposable {
     const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
-    const features = self.services.language_features(self.services.context) orelse {
+    const features = self.services.language_features.* orelse {
         callback.complete(callback.context, &.{});
         return null;
     };
@@ -591,24 +594,27 @@ fn createExtensionTerminal(context: *anyopaque, options: extension_api.TerminalO
     const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
     const executable = try @import("../../../platform/terminal/node/terminalProfiles.zig").findTerminalExecutable(self.allocator, self.services.io, options.shell_path) orelse return error.ExecutableNotFound;
     defer self.allocator.free(executable);
-    const instance = try self.services.launch_terminal(self.services.context, options.name, executable, options.shell_args, null);
+    const instance = try self.services.terminal_controller.launchProcess(options.name, executable, options.shell_args, null);
     return instance.id;
 }
 
 fn extensionTerminalRunning(context: *anyopaque, id: usize) bool {
     const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
-    const instance = self.services.terminal_instance(self.services.context, id) orelse return false;
+    const service = self.services.terminal_controller.service orelse return false;
+    const instance = service.getInstanceFromId(id) orelse return false;
     return instance.process_state == .running;
 }
 
 fn sendTerminalText(context: *anyopaque, id: usize, text: []const u8) void {
     const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
-    if (self.services.terminal_instance(self.services.context, id)) |instance| instance.writeInput(text);
+    const service = self.services.terminal_controller.service orelse return;
+    if (service.getInstanceFromId(id)) |instance| instance.writeInput(text);
 }
 
 fn updateUserConfiguration(context: *anyopaque, key: []const u8, value: ?std.json.Value) !void {
     const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
-    try self.services.update_configuration(self.services.context, key, value);
+    self.services.ensure_configuration_ready(self.services.context);
+    try self.services.configuration_api.requestUpdateValue(key, value, .USER);
 }
 
 fn setWindowMessage(context: *anyopaque, text: []const u8) void {
@@ -634,13 +640,13 @@ fn forceCloseActiveGroup(context: *anyopaque) anyerror!void {
 
 fn openPath(context: *anyopaque, path: []const u8) anyerror!void {
     const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
-    try self.services.open_path(self.services.context, path);
+    try self.services.editor_opening.openPathWithOptions(path, .{});
 }
 
 fn startWordHints(context: *anyopaque) anyerror!void {
     const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
-    const start = self.services.start_word_hints orelse return;
-    try start(self.services.context);
+    const slot = self.services.focus_hints orelse return;
+    if (slot.*) |*controller| try controller.startWordHints();
 }
 
 fn switchTab(context: *anyopaque, delta: isize) anyerror!void {
@@ -656,13 +662,13 @@ fn getTextDocument(context: *anyopaque, path: []const u8) ?*TextModel {
 
 fn getBool(context: *anyopaque, key: []const u8, default: bool) bool {
     const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
-    const configuration = self.services.configuration(self.services.context) orelse return default;
+    const configuration = self.services.configuration.* orelse return default;
     return configuration.getBool(key, default);
 }
 
 fn getString(context: *anyopaque, key: []const u8) ?[]const u8 {
     const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
-    const configuration = self.services.configuration(self.services.context) orelse return null;
+    const configuration = self.services.configuration.* orelse return null;
     const value = configuration.getValue(key, .{}) orelse return null;
     return switch (value.*) {
         .string => |text| text,
@@ -672,15 +678,15 @@ fn getString(context: *anyopaque, key: []const u8) ?[]const u8 {
 
 fn historyGoBack(context: *anyopaque) anyerror!bool {
     const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
-    return self.services.history_back(self.services.context);
+    return self.services.history.goBackInHistory();
 }
 
 fn historyGoForward(context: *anyopaque) anyerror!bool {
     const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
-    return self.services.history_forward(self.services.context);
+    return self.services.history.goForwardInHistory();
 }
 
 fn historyRecord(context: *anyopaque) void {
     const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
-    self.services.record_navigation(self.services.context);
+    self.services.history.recordActiveNavigation(.NAVIGATION);
 }

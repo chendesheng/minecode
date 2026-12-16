@@ -224,7 +224,6 @@ const SCMContribution = scm_contribution.SCMContribution;
 const extensions_workbench_service = @import("../contrib/extensions/browser/extensionsWorkbenchService.zig");
 const extensions_views = @import("../contrib/extensions/browser/extensionsViews.zig");
 const extensions_viewlet = @import("../contrib/extensions/browser/extensionsViewlet.zig");
-const workbench_services = @import("./terminalServices.zig");
 const workbench_desktop_main = @import("../workbench.desktop.main.zig");
 const ListSearch = @import("../../platform/list/browser/listSearch.zig").ListSearch;
 const TreeFindInput = @import("../../platform/list/browser/listSearch.zig").TreeFindInput;
@@ -2193,11 +2192,141 @@ pub const TerminalWorkbench = struct {
     }
 
     pub fn builtinExtensionServices(self: *TerminalWorkbench) @import("../api/browser/builtinExtensionHost.zig").Services {
-        return @import("./terminalServices.zig").builtinExtensionServices(self);
+        const Host = struct {
+            fn get(context: *anyopaque) *TerminalWorkbench {
+                return @ptrCast(@alignCast(context));
+            }
+            fn ensureConfigurationReady(context: *anyopaque) void {
+                get(context).ensureConfigurationReady();
+            }
+            fn statusHint(context: *anyopaque, message: []const u8) void {
+                get(context).setStatusHint("{s}", .{message});
+            }
+            fn closeActive(context: *anyopaque) !void {
+                try get(context).forceCloseActive();
+            }
+            fn closeActiveGroup(context: *anyopaque) !void {
+                try get(context).forceCloseActiveGroup();
+            }
+            fn switchTab(context: *anyopaque, delta: isize) !void {
+                try get(context).switchTab(delta);
+            }
+        };
+        return .{
+            .context = self,
+            .io = self.io,
+            .window = &self.window_events,
+            .editors = .{ .part = self.part },
+            .editor_opening = &self.editor_opening,
+            .history = &self.history,
+            .terminal_controller = &self.terminal_controller,
+            .focus_hints = &self.focus_hints,
+            .commands = &self.commands,
+            .statusbar = &self.statusbar,
+            .editor_status = self.editor_status.?,
+            .quick_input = self.quick_access.inputService(),
+            .language_features = &self.language_features,
+            .configuration = &self.configuration,
+            .configuration_api = self.configuration_api,
+            .ensure_configuration_ready = Host.ensureConfigurationReady,
+            .status_hint = Host.statusHint,
+            .force_close_active = Host.closeActive,
+            .force_close_active_group = Host.closeActiveGroup,
+            .switch_tab = Host.switchTab,
+            .clipboard = self.clipboard_api,
+        };
     }
 
     pub fn extensionHostServices(self: *TerminalWorkbench) @import("../api/browser/extensionHostServices.zig").Services {
-        return @import("./terminalServices.zig").extensionHostServices(self);
+        const Adapter = struct {
+            fn get(context: *anyopaque) *TerminalWorkbench {
+                return @ptrCast(@alignCast(context));
+            }
+            fn ensureConfigurationReady(context: *anyopaque) void {
+                get(context).ensureConfigurationReady();
+            }
+            fn contextKeys(context: *anyopaque) !*context_key_mod.ContextKeyService {
+                return get(context).ensureContextKeys();
+            }
+            fn hasEditorFocus(context: *anyopaque) bool {
+                return get(context).focus == .editor;
+            }
+            fn closePath(context: *anyopaque, path: []const u8) !bool {
+                return get(context).closePath(path);
+            }
+            fn closeActive(context: *anyopaque) !bool {
+                return get(context).closeActive();
+            }
+            fn splitActive(context: *anyopaque, direction: editor_groups.GroupDirection) !void {
+                try get(context).splitActiveInDirection(direction);
+            }
+            fn moveActiveEditor(context: *anyopaque, to: []const u8, by: []const u8, value: usize) !void {
+                try get(context).moveActiveEditor(to, by, value);
+            }
+            fn activateIndex(context: *anyopaque, index: usize) !void {
+                try get(context).activateIndex(index);
+            }
+            fn showHover(context: *anyopaque) !bool {
+                return get(context).showHover();
+            }
+            fn gotoSymbol(context: *anyopaque) !bool {
+                return get(context).gotoSymbolInEditor();
+            }
+            fn runLspAction(context: *anyopaque, id: []const u8) !bool {
+                return get(context).runLspAction(id);
+            }
+        };
+        var common = self.builtinExtensionServices();
+        // The Node host starts after the workbench service registrations, unlike
+        // the compiled extensions that are constructed during window startup.
+        common.editors = self.editors;
+        return .{
+            .common = common,
+            .window = &self.window_events,
+            .file_service = self.file_service_api,
+            .progress_service = &self.progress_service,
+            .logger_service = &self.extension_logger_service,
+            .output_service = &self.output_service,
+            .task_service = self.task_host.?.service.?,
+            .testing_service = &self.testing_service,
+            .debug_service = &self.debug_service,
+            .scm_service = self.scm.service_api.?.*,
+            .git_model = &self.git_model,
+            .scm_view_service = self.scm.view_service_api.?.*,
+            .language_status = self.language_status_api,
+            .text_files = &self.text_file_service,
+            .quick_access = self.quick_access,
+            .notification = self.notification_api,
+            .dialog = self.dialog_api,
+            .views = self.views_api,
+            .view_registration_service = &self.window_views,
+            .marker_service = self.marker_service,
+            .quick_diff = self.scm.quick_diff_api.?.*,
+            .quick_diff_models = self.scm.quick_diff_model_api.?.*,
+            .text_model_service = self.text_model_api,
+            .code_editor_service = self.code_editor_api,
+            .bulk_edit = self.bulk_edit_api,
+            .model_service = self.model_service_api,
+            .simple_browser = &self.simple_browser,
+            .extension_points = &self.extension_points,
+            .ensure_configuration_ready = Adapter.ensureConfigurationReady,
+            .context_keys = Adapter.contextKeys,
+            .configuration = self.configuration_api,
+            .workspace = self.workspace,
+            .trust_requests = self.trust_request_api,
+            .terminal_completions = &self.terminal_controller.suggest.service,
+            .has_editor_focus = Adapter.hasEditorFocus,
+            .close_path = Adapter.closePath,
+            .close_active = Adapter.closeActive,
+            .split_active = Adapter.splitActive,
+            .move_active_editor = Adapter.moveActiveEditor,
+            .activate_index = Adapter.activateIndex,
+            .show_hover = Adapter.showHover,
+            .goto_symbol = Adapter.gotoSymbol,
+            .run_lsp_action = Adapter.runLspAction,
+            .secrets = self.secrets_service,
+            .storage = self.storage_api,
+        };
     }
 
     pub fn extensionHostRuntimeHost(self: *TerminalWorkbench) @import("./extensionHostRuntime.zig").RuntimeHost {

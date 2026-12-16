@@ -52,13 +52,7 @@ pub const Services = struct {
     ensure_configuration_ready: *const fn (*anyopaque) void,
     context_keys: *const fn (*anyopaque) anyerror!*ContextKeyService,
     configuration: @import("../../../platform/configuration/common/configuration.zig").IConfigurationService,
-    configuration_data: *const fn (*anyopaque, std.mem.Allocator) anyerror!std.json.Value,
     workspace: *@import("../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService,
-    workspace_folder_path: *const fn (*anyopaque) ?[]const u8,
-    ensure_terminal_service: *const fn (*anyopaque) anyerror!*@import("../../contrib/terminal/browser/terminalService.zig").TerminalService,
-    show_terminal: *const fn (*anyopaque, usize, bool) anyerror!void,
-    hide_terminal: *const fn (*anyopaque, usize) void,
-    dispose_terminal: *const fn (*anyopaque, usize) anyerror!void,
     trust_requests: @import("../../../platform/workspace/common/workspaceTrust.zig").IWorkspaceTrustRequestService,
     terminal_completions: *@import("../../contrib/terminalContrib/suggest/browser/terminalCompletionService.zig").TerminalCompletionService,
     has_editor_focus: *const fn (*anyopaque) bool,
@@ -76,7 +70,19 @@ pub const Services = struct {
     storage: storage.IStorageService,
 
     pub fn preferredSideBySideDirection(self: Services) EditorGroups.GroupDirection {
-        const configuration = self.common.configuration(self.common.context);
+        const configuration = self.common.configuration.*;
         return EditorGroups.preferredSideBySideGroupDirection(if (configuration) |config| config.interface() else null);
+    }
+
+    pub fn workspaceFolderPath(self: Services) ?[]const u8 {
+        const folders = self.workspace.getWorkspace().folders.items;
+        if (folders.len == 0) return null;
+        return folders[0].resource;
+    }
+
+    pub fn configurationData(self: Services, arena: std.mem.Allocator) !std.json.Value {
+        self.ensure_configuration_ready(self.common.context);
+        const config = self.common.configuration.* orelse return .null;
+        return config.getConfigurationData(arena);
     }
 };

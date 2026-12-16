@@ -854,7 +854,7 @@ pub const Extensions = struct {
         try self.views_extension_point.?.registerExtensionPoints(services.extension_points);
         self.terminal_actor = .{
             .allocator = allocator,
-            .service = try services.ensure_terminal_service(services.common.context),
+            .service = try services.common.terminal_controller.ensureService(),
             .host = .{ .context = self, .notify = terminalNotify, .show = terminalShow, .hide = terminalHide, .dispose = terminalDispose, .changed = requestTerminalFrame },
         };
         errdefer self.terminal_actor.?.deinit();
@@ -986,7 +986,7 @@ pub const Extensions = struct {
             actor.point_descriptions = null;
         };
         try extension_service.doHandleExtensionPoints(self.services.extension_points, previous, current);
-        if (self.services.common.configuration(self.services.common.context)) |config| try config.reload();
+        if (self.services.common.configuration.*) |config| try config.reload();
     }
 
     const PendingDescriptionDelta = struct {
@@ -1192,7 +1192,7 @@ pub const Extensions = struct {
     }
 
     fn initLanguageActors(self: *Extensions) !void {
-        const features = self.services.common.language_features(self.services.common.context) orelse return;
+        const features = self.services.common.language_features.* orelse return;
         const marker_service = self.services.marker_service orelse return;
         self.language_features_actor = MainThreadLanguageFeatures.init(self.allocator, features, .{
             .context = self,
@@ -1263,17 +1263,17 @@ pub const Extensions = struct {
 
     fn terminalShow(context: *anyopaque, id: usize, preserve_focus: bool) !void {
         const self: *Extensions = @ptrCast(@alignCast(context));
-        try self.services.show_terminal(self.services.common.context, id, preserve_focus);
+        try self.services.common.terminal_controller.showExtensionTerminal(id, preserve_focus);
     }
 
     fn terminalHide(context: *anyopaque, id: usize) void {
         const self: *Extensions = @ptrCast(@alignCast(context));
-        self.services.hide_terminal(self.services.common.context, id);
+        self.services.common.terminal_controller.hideExtensionTerminal(id);
     }
 
     fn terminalDispose(context: *anyopaque, id: usize) !void {
         const self: *Extensions = @ptrCast(@alignCast(context));
-        try self.services.dispose_terminal(self.services.common.context, id);
+        try self.services.common.terminal_controller.disposeExtensionTerminal(id);
     }
 
     fn invokeTerminalService(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
@@ -1385,7 +1385,7 @@ pub const Extensions = struct {
 
     fn configurationValue(context: *anyopaque, key: []const u8) ?*const @import("../../../platform/configuration/common/configuration.zig").Value {
         const self: *Extensions = @ptrCast(@alignCast(context));
-        const service = self.services.common.configuration(self.services.common.context) orelse return null;
+        const service = self.services.common.configuration.* orelse return null;
         return service.getValue(key, .{});
     }
 
@@ -1700,7 +1700,7 @@ pub const Extensions = struct {
         }
         if (!std.mem.eql(u8, scheme.string, "file")) return false;
         const path = uriPath(uri) orelse return false;
-        self.services.common.open_path(self.services.common.context, path) catch return false;
+        self.services.common.editor_opening.openPathWithOptions(path, .{}) catch return false;
         self.requestRender();
         return true;
     }
@@ -2036,7 +2036,7 @@ pub const Extensions = struct {
         defer arena.deinit();
         const resource = try std.Uri.parse(try std_uri.encodedResourceFromJson(arena.allocator(), uri));
         if (std.mem.eql(u8, resource.scheme, "file")) {
-            try self.services.common.open_path(self.services.common.context, path);
+            try self.services.common.editor_opening.openPathWithOptions(path, .{});
         } else {
             const reference = try self.services.text_model_service.acquireModelReference(resource);
             const input = try TextResourceEditorInput.initFromReference(self.allocator, reference, std.fs.path.basename(path));
@@ -2076,7 +2076,7 @@ pub const Extensions = struct {
 
     fn configurationDataHost(context: *anyopaque, arena: Allocator) anyerror!std.json.Value {
         const self: *Extensions = @ptrCast(@alignCast(context));
-        return self.services.configuration_data(self.services.common.context, arena);
+        return self.services.configurationData(arena);
     }
 
     fn configurationNotifyHost(context: *anyopaque, arena: Allocator, data: std.json.Value, event: configuration.Change) anyerror!void {
@@ -2139,7 +2139,7 @@ pub const Extensions = struct {
             error.InitializeWorkspaceRejected,
         );
 
-        const configuration_data = try self.services.configuration_data(self.services.common.context, arena);
+        const configuration_data = try self.services.configurationData(arena);
         var config_args = [_]rpc.Arg{.{ .json = if (configuration_data == .null) try emptyConfig(arena) else configuration_data }};
         try self.callAndWait(
             ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostConfiguration),
@@ -2233,7 +2233,7 @@ pub const Extensions = struct {
             else => return err,
         };
 
-        const configuration_data = try self.services.configuration_data(self.services.common.context, arena);
+        const configuration_data = try self.services.configurationData(arena);
         var config_args = [_]rpc.Arg{.{ .json = if (configuration_data == .null) try emptyConfig(arena) else configuration_data }};
         _ = self.host.requestAwait(
             self.services.window,
@@ -2762,7 +2762,7 @@ pub const Extensions = struct {
             return .{ .json = .{ .bool = exists } };
         }
         if (std.mem.eql(u8, method, "$startFileSearch")) {
-            return .{ .json = try @import("mainThreadWorkspace.zig").findFiles(self.io, self.allocator, arena, self.services.workspace_folder_path(self.services.common.context), args) };
+            return .{ .json = try @import("mainThreadWorkspace.zig").findFiles(self.io, self.allocator, arena, self.services.workspaceFolderPath(), args) };
         }
         if (try @import("mainThreadWorkspace.zig").trustRequest(&self.trust_requests, arena, method, args)) |reply| return reply;
         return ext_host_proxy.unsupportedActorReply(protocol.MainThreadWorkspace.nid, method, arena);
@@ -3080,7 +3080,7 @@ fn runTaskInTerminal(context: *anyopaque, arena: Allocator, task: std.json.Value
     const self: *Extensions = @ptrCast(@alignCast(context));
     const system = @import("../../contrib/tasks/browser/terminalTaskSystem.zig");
     const task_types = @import("../../contrib/tasks/common/tasks.zig");
-    const terminal = try self.services.ensure_terminal_service(self.services.common.context);
+    const terminal = try self.services.common.terminal_controller.ensureService();
     const shell = if (terminal.profiles.defaultProfile()) |profile| profile.path else if (@import("builtin").os.tag == .windows) "C:\\Windows\\System32\\cmd.exe" else "/bin/sh";
     const execution = task_types.field(task, "execution");
     const launch: @import("../../contrib/terminal/browser/terminalService.zig").LaunchConfig = if (task_types.string(execution, "customExecution") != null) .{
@@ -3283,7 +3283,7 @@ fn executeHostCommand(context: *anyopaque, command: []const u8, command_args: st
         if (args.len > 0 and args[0] == .object) {
             if (args[0].object.get("path")) |path| {
                 if (path == .string) {
-                    self.services.common.open_path(self.services.common.context, path.string) catch {};
+                    self.services.common.editor_opening.openPathWithOptions(path.string, .{}) catch {};
                     self.requestRender();
                 }
             }
