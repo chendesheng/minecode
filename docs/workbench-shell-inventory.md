@@ -7,7 +7,7 @@ completion criteria. No production source imports `src/tui/`.
 | File | Lines | Role |
 | --- | ---: | --- |
 | `src/vs/workbench/electron-browser/terminalWorkbench.zig` | 6794 | Concrete native TerminalWorkbench window, service storage, remaining feature state and callbacks |
-| `src/vs/workbench/electron-browser/terminalHost.zig` | 1516 | Terminal readiness loop, frame preparation, caret resolution and input routing |
+| `src/vs/workbench/electron-browser/terminalHost.zig` | 1531 | Terminal readiness loop, frame preparation, caret resolution and input routing |
 | `src/vs/workbench/electron-browser/terminalServices.zig` | 400 | Terminal/theme/extension runtime adapters over the concrete window |
 | `src/vs/workbench/electron-browser/desktop.main.zig` | 1422 | Desktop window lifecycle plus the merged renderer bootstrap (`DesktopMain.open` work-in-progress): window startup, extension launch, session lifetime and input delivery |
 

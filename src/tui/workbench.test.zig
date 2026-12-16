@@ -21645,9 +21645,13 @@ test "Workbench: list-search and empty-view host overlays render through DOM" {
     try std.testing.expect(std.mem.indexOf(u8, text, "/abc") != null);
     try std.testing.expect(wb.list_search_label.?.parent == wb.layout.getContainer(.sidebar));
     const search_label = wb.list_search_label.?;
+    const search_segment = search_label.firstChild().?;
+    @memcpy(wb.list_search_controller.list_search.query[0..3], "abd");
     out.clearRetainingCapacity();
     try renderFrame(wb, &out.writer);
     try std.testing.expect(wb.list_search_label.? == search_label);
+    try std.testing.expect(search_label.firstChild().? == search_segment);
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), "/abd") != null);
 
     // An unknown active view exercises the host's empty-view fallback.
     wb.list_search_controller.list_search.active = false;

@@ -434,7 +434,6 @@ fn updateHostLabel(
     if (slot.*) |existing| {
         if (existing.parent == parent) {
             root = existing;
-            root.clearChildren();
         } else {
             existing.remove();
             existing.release();
@@ -456,9 +455,17 @@ fn updateHostLabel(
         .background = background,
     });
     if (created) _ = try parent.appendChild(root);
+    var child = root.firstChild();
     for (segments) |segment| {
         if (segment.x >= width) continue;
-        const node = try doc.createElement(.div);
+        const node = if (child) |existing| blk: {
+            child = existing.nextSibling();
+            break :blk existing;
+        } else blk: {
+            const created_child = try doc.createElement(.div);
+            _ = try root.appendChild(created_child);
+            break :blk created_child;
+        };
         try node.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = @floatFromInt(segment.x) },
@@ -469,8 +476,16 @@ fn updateHostLabel(
             .overflow = .hidden,
             .color = segment.color,
         });
-        if (segment.text.len > 0) _ = try node.appendChild(try doc.createText(segment.text));
-        _ = try root.appendChild(node);
+        if (node.firstChild()) |text_node| {
+            try text_node.setTextContent(segment.text);
+        } else if (segment.text.len > 0) {
+            _ = try node.appendChild(try doc.createText(segment.text));
+        }
+    }
+    while (child) |extra| {
+        const next = extra.nextSibling();
+        extra.remove();
+        child = next;
     }
     if (created) {
         slot.* = root.retain();

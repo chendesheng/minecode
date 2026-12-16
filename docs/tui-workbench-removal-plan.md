@@ -386,10 +386,10 @@ the panel first reveals the view.
   `renderEditorGroups` and overlay preparation into the existing part,
   pane, editor and controller lifecycles. Retain their nodes across frames.
 - [x] Host text labels for list search, tree find, Problems filters and empty
-  view placeholders now retain their DOM roots across frames: frame start hides
-  them and the active owner updates the same node in place (covered by the TUI
-  overlay test). Child segment nodes and remaining view labels still need the
-  same owner-driven update path.
+  view placeholders now retain their DOM roots and segment child nodes across
+  frames: frame start hides them and the active owner updates styles and text
+  storage in place (covered by the TUI overlay test). Remaining view labels and
+  owner-driven event updates still need the same treatment.
 - [ ] Create labels, badges, placeholders, list search, tree find, Problems
   filters and Search Editor queries in their view owners. Update them from
   the same events as upstream. Remove `removeHostLabels` and frame-time
