@@ -1211,6 +1211,20 @@ pub const ViewPaneContainer = struct {
         const self: *ViewPaneContainer = @ptrCast(@alignCast(context.?));
         const id = self.bodyForTarget(event.current_target) orelse return;
         if (event.kind == .move) self.enterPane(id);
+        if (event.kind == .down and event.button == .left) {
+            // Give the pressed view keyboard focus before its handler can
+            // open an editor or focus an input. Keep a focused descendant
+            // when the press is inside it.
+            const body = event.current_target orelse return;
+            const focused = body.ownerDocument().focusedElement();
+            if (focused == null or !body.contains(focused) or !focused.?.contains(event.target)) {
+                if (!body.isFocusableFlag()) {
+                    body.setFocusable(true);
+                    body.setTabIndex(-1) catch return;
+                }
+                _ = body.focus();
+            }
+        }
         const handled = self.handleBodyMouse(id, event) catch false;
         if (event.kind == .move) {
             const window = event.current_target.?.ownerDocument().defaultView() orelse return;

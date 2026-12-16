@@ -14486,10 +14486,21 @@ test "Workbench: git scm integration, shared working files and read-only revisio
     workbench.setCellBorderCapabilities(null);
     history_view.clearHover();
 
-    // Expanding the first commit appends its changed-file rows.
-    history_view.selection = 0;
+    // A press on Graph transfers focus from the Changes input. Right
+    // expands the commit immediately, before another presentation.
+    try renderFrame(workbench, &scm_frame.writer);
+    const message = workbench.scm.changes.?.input_box.currentNode() orelse return error.ExpectedCommitInput;
+    const input_rect = message.boundingRect();
+    try dispatchWindowPointer(workbench, .{ .kind = .down, .button = .left, .x = input_rect.x.snap() + 1, .y = input_rect.y.snap() });
+    try dispatchWindowPointer(workbench, .{ .kind = .up, .button = .left, .x = input_rect.x.snap() + 1, .y = input_rect.y.snap() });
+    const doc = workbench.ui_window.document();
+    try std.testing.expect(message.contains(doc.focusedElement()));
+    const graph_rect = scm_container.bodyRect("graph").?;
+    try dispatchWindowPointer(workbench, .{ .kind = .down, .button = .left, .x = graph_rect.x.snap() + 5, .y = graph_rect.y.snap() });
+    try dispatchWindowPointer(workbench, .{ .kind = .up, .button = .left, .x = graph_rect.x.snap() + 5, .y = graph_rect.y.snap() });
+    try std.testing.expectEqualStrings("graph", scm_container.bodyForTarget(doc.focusedElement()) orelse return error.ExpectedGraphFocus);
     const rows_before_expand = history_view.rows.items.len;
-    _ = try history_view.handleKey(&.{ .key = .right });
+    try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .right }));
     try std.testing.expect(history_view.rows.items.len > rows_before_expand);
 
     // The branch/status entry and activity badge follow the repository. The
