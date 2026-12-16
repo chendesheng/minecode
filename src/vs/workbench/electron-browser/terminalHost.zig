@@ -508,18 +508,6 @@ pub fn handleStatusbarMouse(self: *Workbench, event: *const ui.MouseEvent) bool 
     return true;
 }
 
-/// Keyboard input while the status bar owns focus. `Ctrl-Alt-S` is a
-/// TUI-specific shortcut for the upstream `focusStatusBar` command.
-pub fn handleStatusbarKey(self: *Workbench, event: *const ui.KeyEvent) !bool {
-    if (self.focus != .statusbar) {
-        const service = try self.ensureGlobalService();
-        const id = service.softDispatch(event.*).commandId orelse return false;
-        if (!std.mem.eql(u8, id, "workbench.action.focusStatusBar")) return false;
-    }
-    _ = try handleGlobalKey(self, event);
-    return true;
-}
-
 pub fn handleSidebarKey(self: *Workbench, event: *const ui.KeyEvent) !bool {
     if (self.list_search_controller.tree_find.active and shell.handleTreeFindKey(self, event)) return true;
     if (self.list_search_controller.list_search.active and shell.handleListSearchKey(self, event)) return true;

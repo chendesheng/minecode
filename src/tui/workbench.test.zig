@@ -7318,12 +7318,20 @@ test "Workbench: status bar spans the window and shows editor state" {
     try std.testing.expect(workbench.statusbar.main_part.focusedHandle() != null);
     try std.testing.expect(cursorCell(workbench) == null);
 
-    const right = ui.KeyEvent{ .key = .right };
-    try std.testing.expect(try terminal_workbench.handleStatusbarKey(workbench, &right));
-    const escape = ui.KeyEvent{ .key = .escape };
-    try std.testing.expect(try terminal_workbench.handleStatusbarKey(workbench, &escape));
+    _ = try workbench.ensureGlobalService();
+    var right = ui.KeyEvent{ .key = .right };
+    try std.testing.expect(workbench.dispatchFocusedDomKey(&right));
+    try std.testing.expect(right.default_prevented);
+    var escape = ui.KeyEvent{ .key = .escape };
+    try std.testing.expect(workbench.dispatchFocusedDomKey(&escape));
     try std.testing.expect(workbench.statusbar.main_part.focusedHandle() == null);
-    try std.testing.expect(try terminal_workbench.handleStatusbarKey(workbench, &escape));
+    try std.testing.expect(workbench.statusbar.main_part.element == workbench.ui_window.document().focusedElement());
+
+    var unbound = ui.KeyEvent{ .key = .{ .char = 'x' } };
+    try std.testing.expect(workbench.dispatchFocusedDomKey(&unbound));
+    try std.testing.expect(!unbound.default_prevented);
+    escape = .{ .key = .escape };
+    try std.testing.expect(workbench.dispatchFocusedDomKey(&escape));
     try std.testing.expectEqual(Focus.editor, workbench.focus);
 }
 
@@ -7339,10 +7347,15 @@ test "Workbench: Ctrl-Alt-S toggles status bar focus" {
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
 
+    _ = try workbench.ensureGlobalService();
     const toggle = ui.KeyEvent{ .key = .{ .char = 's' }, .mods = .{ .ctrl = true, .alt = true } };
-    try std.testing.expect(try terminal_workbench.handleStatusbarKey(workbench, &toggle));
+    var key = toggle;
+    workbench.ui_window.document().dispatchEvent(&key);
+    try std.testing.expect(key.default_prevented);
     try std.testing.expectEqual(Focus.statusbar, workbench.focus);
-    try std.testing.expect(try terminal_workbench.handleStatusbarKey(workbench, &toggle));
+    key = toggle;
+    try std.testing.expect(workbench.dispatchFocusedDomKey(&key));
+    try std.testing.expect(key.default_prevented);
     try std.testing.expectEqual(Focus.editor, workbench.focus);
 }
 
@@ -12450,7 +12463,9 @@ test "Workbench: status bar escape clears the hover tooltip" {
     part.setHovered(entry.handle);
     try std.testing.expect(part.hovered != null);
 
-    try std.testing.expect(try terminal_workbench.handleStatusbarKey(workbench, &.{ .key = .escape }));
+    _ = try workbench.ensureGlobalService();
+    var escape = ui.KeyEvent{ .key = .escape };
+    try std.testing.expect(workbench.dispatchFocusedDomKey(&escape));
     try std.testing.expect(part.hovered == null);
 }
 

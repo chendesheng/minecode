@@ -582,7 +582,11 @@ pub const StatusbarPart = struct {
             _ = entry.label_node.focus();
         } else if (self.element) |root| {
             const doc = root.ownerDocument();
-            if (root.contains(doc.focusedElement())) doc.blur();
+            // StatusbarPart.focus(false) returns focus to the bar itself.
+            // Only blur when the workbench has moved to a different part.
+            if (self.render_options.part_focused) {
+                _ = root.focus();
+            } else if (root.contains(doc.focusedElement())) doc.blur();
         }
     }
 
@@ -640,6 +644,8 @@ pub const StatusbarPart = struct {
 
         const root = self.element orelse blk: {
             const node = try doc.createElement(.div);
+            node.setFocusable(true);
+            try node.setTabIndex(0);
             _ = try parent.appendChild(node);
             try node.addEventListener(.{ .context = self, .mouse_move = onMouseMove, .mouse_down = onMouseDown });
             self.element = node.retain();

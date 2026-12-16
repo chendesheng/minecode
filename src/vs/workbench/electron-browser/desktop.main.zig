@@ -1247,7 +1247,6 @@ const InputDelivery = struct {
                     refresh_editor = false;
                     return;
                 }
-                if (try terminal_workbench.handleStatusbarKey(workbench, event)) return;
                 if (terminal_workbench.handleSearchEditorKey(workbench, event)) {
                     self.needs_render.* = true;
                     return;

@@ -5158,14 +5158,18 @@ pub const TerminalWorkbench = struct {
     /// using native keyboard adapters receive the event further down the loop.
     pub fn dispatchFocusedDomKey(self: *TerminalWorkbench, event: *ui.KeyEvent) bool {
         const doc = self.ui_window.document();
-        const focused = doc.focusedElement() orelse return false;
-        if (self.layout.main_container != null and self.layout.main_container.?.contains(focused)) {
+        const status = self.statusbar.main_part;
+        const status_focused = self.focus == .statusbar and status.activeInput() == null;
+        // A command can focus the bar before its first presentation. Until
+        // it has a label or a container, keydown still reaches the window.
+        const focused = doc.focusedElement();
+        if (focused == null and !status_focused) return false;
+        if (focused != null and self.layout.main_container != null and self.layout.main_container.?.contains(focused)) {
             const activity = self.activity_bar_part.dom_root;
-            const status = self.statusbar.main_part;
             const horizontal = self.sidebar_part.bar_element;
             const in_activity_bar = (activity != null and activity.?.contains(focused)) or
                 (horizontal != null and horizontal.?.contains(focused));
-            const in_status_bar = self.focus == .statusbar and status.activeInput() == null and
+            const in_status_bar = status_focused and
                 status.element != null and status.element.?.contains(focused);
             const in_tabs = if (self.activePane()) |pane| pane.tab_dom_root != null and pane.tab_dom_root.?.contains(focused) else false;
             const panel_title = self.panel_part.base.title_area;
@@ -5173,7 +5177,12 @@ pub const TerminalWorkbench = struct {
             if (!in_activity_bar and !in_status_bar and !in_tabs and !in_panel_title and self.titlebar_part.action != focused) return false;
         }
         doc.dispatchEvent(event);
-        return event.default_prevented or event.propagation_stopped;
+        if (event.default_prevented or event.propagation_stopped) return true;
+        if (!status_focused) return false;
+        // Leave unbound text in this focus scope. Replaying it through the
+        // global resolver or editor would deliver the same sample twice.
+        if (event.key == .tab or event.key == .backtab) _ = self.handleTabFocus(event);
+        return true;
     }
 
     pub fn takeHintAction(self: *TerminalWorkbench) ?hint_overlay.Action {
