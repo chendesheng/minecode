@@ -6,6 +6,12 @@ pub const IActionListItem = struct {
     kind: ActionListItemKind,
     label: []const u8,
     item: ?usize = null,
+    /// The terminal menu has a single icon column. PostEditWidget uses
+    /// Codicon.check for the applied edit and Codicon.blank for its peers.
+    group: ?struct {
+        title: []const u8,
+        icon: enum { check, blank },
+    } = null,
     disabled: bool = false,
     keybinding: []const u8 = "",
     can_preview: bool = false,

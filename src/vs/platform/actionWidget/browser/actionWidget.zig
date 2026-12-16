@@ -128,7 +128,12 @@ pub const ActionWidgetService = struct {
                 try popup.items.append(a, .{ .label = label, .enabled = false });
             } else {
                 const id = try std.fmt.allocPrint(a, "{d}", .{item.item orelse continue});
-                try popup.add(id, .{ .label = label, .enabled = !item.disabled, .accelerator = try a.dupe(u8, item.keybinding) });
+                try popup.add(id, .{
+                    .label = label,
+                    .enabled = !item.disabled,
+                    .accelerator = try a.dupe(u8, item.keybinding),
+                    .checked = if (item.group) |group| group.icon == .check else false,
+                });
             }
         }
         if (popup.items.items.len == 0) {
@@ -229,14 +234,18 @@ test "ActionWidget: focused items, preview activation and hide are delivered thr
     const items = [_]list.IActionListItem{
         .{ .kind = .Header, .label = "Quick Fix" },
         .{ .kind = .Action, .label = "Disabled", .item = 0, .disabled = true },
-        .{ .kind = .Action, .label = "Fix", .item = 1, .can_preview = true },
-        .{ .kind = .Action, .label = "Second", .item = 2, .can_preview = true },
+        .{ .kind = .Action, .label = "Fix", .item = 1, .can_preview = true, .group = .{ .title = "", .icon = .blank } },
+        .{ .kind = .Action, .label = "Second", .item = 2, .can_preview = true, .group = .{ .title = "", .icon = .check } },
     };
     const delegate: list.IActionListDelegate = .{ .context = &probe, .on_select = Probe.onSelect, .on_hide = Probe.onHide, .on_focus = Probe.onFocus };
     const api = service.interface();
     try api.show(&items, delegate, .{ .x = 0, .y = 0 });
     try std.testing.expect(api.isVisible());
     try std.testing.expect(contexts.interface().getContextKeyValue("codeActionMenuVisible").boolean);
+    // Selection and focus are independent. The first enabled row receives
+    // keyboard focus even when another row has the checkmark.
+    try std.testing.expect(!context_menu.current.?.items.items[2].checked);
+    try std.testing.expect(context_menu.current.?.items.items[3].checked);
     try std.testing.expectEqual(@as(?usize, 1), probe.focus);
     api.runAction(.next);
     try std.testing.expectEqual(@as(?usize, 2), probe.focus);
