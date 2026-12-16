@@ -15365,6 +15365,11 @@ test "Workbench: SCM headers toggle on click and Load More pages the history" {
 
     const container = workbench.scm.container orelse return error.TestExpectedScmContainer;
 
+    const keys = workbench.core.context_keys;
+    try std.testing.expect(keys.getContextKeyValue("view.workbench.scm.visible").boolean);
+    try std.testing.expect(keys.getContextKeyValue("view.workbench.scm.history.visible").boolean);
+    try std.testing.expect(keys.getContextKeyValue("view.graph.visible") == .undefined_value);
+
     // Pointer motion over the Graph header never collapses the section and
     // never runs a title action; only a left click does. Hovering a title
     // action marks it in the ui surface's hover chain, which paints its
@@ -15448,6 +15453,7 @@ test "Workbench: SCM headers toggle on click and Load More pages the history" {
     const header_click = ui.MouseEvent{ .kind = .click, .x = header_start + 1, .y = graph_header_y, .button = .left };
     try dispatchWindowPointer(workbench, header_click);
     try std.testing.expect(container.model.isCollapsed("graph"));
+    try std.testing.expect(!keys.getContextKeyValue("view.workbench.scm.history.visible").boolean);
     try renderFrame(workbench, &out.writer);
     const collapsed_y = ui.cell.snap(container.sections.items[1].header_rect.floatY());
     const expand_click = ui.MouseEvent{ .kind = .click, .x = header_start + 1, .y = collapsed_y, .button = .left };

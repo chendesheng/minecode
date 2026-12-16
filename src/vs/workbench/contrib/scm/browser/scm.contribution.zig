@@ -482,6 +482,7 @@ pub const SCMContribution = struct {
         const IContext = @import("../../../../platform/contextkey/common/contextkey.zig").IContext;
         return .{
             .id = "changes",
+            .view_id = scm_view.SCMViewPane.ID,
             .title = "Changes",
             .context = self,
             .mount = struct {
@@ -532,6 +533,7 @@ pub const SCMContribution = struct {
         const IContext = @import("../../../../platform/contextkey/common/contextkey.zig").IContext;
         return .{
             .id = "graph",
+            .view_id = scm_history.SCMHistoryViewPane.ID,
             .title = "Graph",
             .context = self,
             .mount = struct {
