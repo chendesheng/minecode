@@ -8,7 +8,7 @@ const Task = @import("../common/tasks.zig").Task;
 const configuration = @import("../../../../platform/configuration/common/configuration.zig");
 const storage = @import("../../../../platform/storage/common/storage.zig");
 const dialogs = @import("../../../../platform/dialogs/common/dialogs.zig");
-const WorkspaceTrust = @import("../../../services/workspaces/common/workspaceTrust.zig").WorkspaceTrustManagementService;
+const trust = @import("../../../../platform/workspace/common/workspaceTrust.zig");
 const event = @import("../../../../base/common/event.zig");
 const dispatch = @import("../../../../base/common/windowDispatch.zig");
 const Disposable = @import("../../../../base/common/lifecycle.zig").IDisposable;
@@ -17,6 +17,8 @@ const prompted_key = "task.hasPromptedForAutomaticTasks.v2";
 
 pub const RunAutomaticTasks = struct {
     service: *TaskService,
+    workspace_trust: trust.IWorkspaceTrustManagementService,
+    trust_listener: ?event.SignalSubscription = null,
     config: ?configuration.IConfigurationService = null,
     store: ?storage.IStorageService = null,
     dialogs_service: ?dialogs.IDialogService = null,
@@ -28,7 +30,8 @@ pub const RunAutomaticTasks = struct {
     tasks: std.ArrayList(std.json.Value) = .empty,
 
     pub fn createContribution(accessor: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor, service: **TaskService) !Disposable {
-        const self = try init(service.*);
+        const management = try accessor.get(trust.workspace_trust_management_service_id);
+        const self = try init(service.*, management.*);
         errdefer self.deinit();
         self.config = (try accessor.get(configuration.configuration_service_id)).*;
         self.store = (try accessor.get(storage.storage_service_id)).*;
@@ -36,14 +39,17 @@ pub const RunAutomaticTasks = struct {
         try self.tryRunTasks();
         return .from(RunAutomaticTasks, self, deinit);
     }
-    pub fn init(service: *TaskService) !*RunAutomaticTasks {
+    pub fn init(service: *TaskService, workspace_trust: trust.IWorkspaceTrustManagementService) !*RunAutomaticTasks {
         const self = try service.allocator.create(RunAutomaticTasks);
         errdefer service.allocator.destroy(self);
-        self.* = .{ .service = service, .arena = .init(service.allocator), .timeout = .{ .queue = service.host.window, .context = self, .run = timedOut } };
+        self.* = .{ .workspace_trust = workspace_trust, .service = service, .arena = .init(service.allocator), .timeout = .{ .queue = service.host.window, .context = self, .run = timedOut } };
         self.config_listener = try service.on_did_change_task_config.listenDisposable(self, configurationChanged);
+        errdefer self.stopWaiting();
+        if (workspace_trust.on_did_change_trust) |changes| self.trust_listener = try changes.listenDisposable(self, trustChanged);
         return self;
     }
     pub fn deinit(self: *RunAutomaticTasks) void {
+        if (self.trust_listener) |listener| listener.dispose();
         if (self.prompt) |prompt| prompt.cancel();
         self.stopWaiting();
         self.arena.deinit();
@@ -58,6 +64,9 @@ pub const RunAutomaticTasks = struct {
         const self: *RunAutomaticTasks = @ptrCast(@alignCast(ctx));
         self.stopWaiting();
         return false;
+    }
+    fn trustChanged(_: bool, self: *RunAutomaticTasks) !void {
+        try self.tryRunTasks();
     }
     fn configurationChanged(_: void, self: *RunAutomaticTasks) !void {
         if (!self.has_run_tasks) return self.tryRunTasks();
@@ -75,9 +84,7 @@ pub const RunAutomaticTasks = struct {
     }
     pub fn tryRunTasks(self: *RunAutomaticTasks) !void {
         if (self.has_run_tasks) return;
-        const workspace = self.service.host.workspace orelse return;
-        const trust = WorkspaceTrust{ .workspace = workspace.context, .io = workspace.io, .storage = self.store };
-        if (!trust.isWorkspaceTrusted()) return;
+        if (!self.workspace_trust.isWorkspaceTrusted()) return;
         if (self.config) |config| {
             const inspected = config.inspect(allow_setting, .{});
             if (inspected.user != null) if (inspected.value) |value| {

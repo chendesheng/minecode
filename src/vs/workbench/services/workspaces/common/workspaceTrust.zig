@@ -37,6 +37,15 @@ pub const WorkspaceTrustManagementService = struct {
     workspace: *WorkspaceContextService,
     storage: ?storage_mod.IStorageService = null,
 
+    pub fn interface(self: *WorkspaceTrustManagementService) api.IWorkspaceTrustManagementService {
+        return .{ .context = self, .is_workspace_trusted = workspaceTrusted };
+    }
+
+    fn workspaceTrusted(context: *anyopaque) bool {
+        const self: *WorkspaceTrustManagementService = @ptrCast(@alignCast(context));
+        return self.isWorkspaceTrusted();
+    }
+
     pub fn isWorkspaceTrusted(_: WorkspaceTrustManagementService) bool {
         return true;
     }

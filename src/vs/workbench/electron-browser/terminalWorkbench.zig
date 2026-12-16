@@ -484,6 +484,7 @@ pub const TerminalWorkbench = struct {
     list_focus_subscription: ?@import("../../base/common/event.zig").SignalSubscription = null,
     list_selection_subscription: ?@import("../../base/common/event.zig").SignalSubscription = null,
     trust_requests: @import("../services/workspaces/common/workspaceTrust.zig").WorkspaceTrustRequestService,
+    trust_management_api: @import("../../platform/workspace/common/workspaceTrust.zig").IWorkspaceTrustManagementService,
     trust_request_api: @import("../../platform/workspace/common/workspaceTrust.zig").IWorkspaceTrustRequestService,
     git_extension: @import("../../../extensions/git/src/main.zig").GitExtension = undefined,
     github_publish: @import("../../../extensions/github/src/commands.zig").PublishCommand,
@@ -704,6 +705,7 @@ pub const TerminalWorkbench = struct {
         errdefer self.workspace.deinit();
         self.trust_requests = .{ .allocator = self.allocator, .management = .{ .io = self.io, .workspace = self.workspace, .storage = self.storage_service.api }, .notifications = self.notification_api, .on_did_initiate_resources_trust_request = .init(self.allocator) };
         errdefer self.trust_requests.deinit();
+        self.trust_management_api = self.trust_requests.management.interface();
         self.trust_request_api = self.trust_requests.interface();
         for (options.initial_workspace_names, 0..) |name, index| {
             if (index >= self.workspace.workspace.folders.items.len) break;
@@ -1731,6 +1733,7 @@ pub const TerminalWorkbench = struct {
         self.host_api.open_window_fn = openWindowTarget;
         _ = try self.services.set(@import("../services/filesConfiguration/common/filesConfigurationService.zig").service_id, &self.files_configuration);
         _ = try self.services.set(@import("../services/history/browser/historyService.zig").history_service_id, &self.history);
+        _ = try self.services.set(@import("../../platform/workspace/common/workspaceTrust.zig").workspace_trust_management_service_id, &self.trust_management_api);
         _ = try self.services.set(@import("../../platform/workspace/common/workspaceTrust.zig").workspace_trust_request_service_id, &self.trust_request_api);
         if (self.task_host) |*tasks| {
             tasks.loadRecentTasks();

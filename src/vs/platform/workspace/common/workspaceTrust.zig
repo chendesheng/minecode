@@ -4,6 +4,20 @@
 const std = @import("std");
 const dialogs = @import("../../dialogs/common/dialogs.zig");
 const Emitter = @import("../../../base/common/event.zig").Emitter;
+pub const workspace_trust_management_service_id = @import("../../instantiation/common/instantiation.zig").ServiceIdentifier(IWorkspaceTrustManagementService, "workspaceTrustManagementService");
+
+/// Selected terminal roots have fixed trust for the lifetime of the window.
+/// Owners with mutable trust publish changes after updating the value.
+pub const IWorkspaceTrustManagementService = struct {
+    context: *anyopaque,
+    is_workspace_trusted: *const fn (*anyopaque) bool,
+    on_did_change_trust: ?*Emitter(bool) = null,
+
+    pub fn isWorkspaceTrusted(self: @This()) bool {
+        return self.is_workspace_trusted(self.context);
+    }
+};
+
 pub const workspace_trust_request_service_id = @import("../../instantiation/common/instantiation.zig").ServiceIdentifier(IWorkspaceTrustRequestService, "workspaceTrustRequestService");
 
 pub const ResourceTrustRequestOptions = struct {

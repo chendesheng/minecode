@@ -658,9 +658,26 @@ test "Automatic tasks run folderOpen tasks when enabled" {
         .resolve_config = Host.resolve,
     });
     defer service.deinit();
-    const automatic = try @import("../../browser/runAutomaticTasks.zig").RunAutomaticTasks.init(&service);
+    const Trust = struct {
+        trusted: bool = false,
+        fn isTrusted(context: *anyopaque) bool {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            return self.trusted;
+        }
+    };
+    var trust: Trust = .{};
+    var changed = @import("../../../../../base/common/event.zig").Emitter(bool).init(allocator);
+    defer changed.deinit();
+    const automatic = try @import("../../browser/runAutomaticTasks.zig").RunAutomaticTasks.init(&service, .{
+        .context = &trust,
+        .is_workspace_trusted = Trust.isTrusted,
+        .on_did_change_trust = &changed,
+    });
     defer automatic.deinit();
     try automatic.tryRunTasks();
+    try std.testing.expectEqual(0, host.runs);
+    trust.trusted = true;
+    try changed.fire(true);
     try std.testing.expectEqual(@as(usize, 1), host.runs);
     try automatic.tryRunTasks();
     try std.testing.expectEqual(@as(usize, 1), host.runs);
@@ -827,7 +844,8 @@ test "Allow Automatic Tasks writes the setting and starts folder-open tasks" {
         .set_configuration = Host.setConfig,
     });
     defer service.deinit();
-    const automatic = try @import("../../browser/runAutomaticTasks.zig").RunAutomaticTasks.init(&service);
+    var management = @import("../../../../services/workspaces/common/workspaceTrust.zig").WorkspaceTrustManagementService{ .io = io, .workspace = workspace };
+    const automatic = try @import("../../browser/runAutomaticTasks.zig").RunAutomaticTasks.init(&service, management.interface());
     defer automatic.deinit();
     try automatic.tryRunTasks();
     try commands.execute("workbench.action.tasks.allowAutomaticTasks");
