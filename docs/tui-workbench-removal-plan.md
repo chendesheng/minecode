@@ -469,7 +469,13 @@ one mounted list for the center and toasts. Toast hover ends on mouse leave.
 The desktop checks the window’s modal layer for dialog and menu capture. KeybindingService listens on the window and respects canceled keys.
 EditorDropTarget and PanelPart capture the pointer at press and handle
 motion and release outside the source. Single and multi-file comparisons
-deliver modal input to the focused side. PanelPart targets the active
+deliver modal input to the focused side. Text panes listen on the editor
+root. Widget presses use the original DOM target through the default action.
+Selection delivery follows the cursor event without an input-loop RPC pump.
+Vim and Helix status entries capture editing before the next paint and
+dismiss on outside presses. Inline suggestion actions use the keybinding
+service and editor context. Pending provider cancellation belongs to the
+controller. PanelPart targets the active
 composite and its focused descendants. MarkersView consumes filter input
 only in its own subtree. The status bar uses the window keybinding listener
 and keeps focus on the container after clearing an entry. Image preview
@@ -489,8 +495,8 @@ coordinates, including for wheel events over inactive groups.
 Sidebar list search uses DOM capture. The mounted tab strip and breadcrumb
 row handle their own presses and leave events. ModalEditorPart captures
 header and edge drags and handles backdrop dismissal. Desktop dispatch
-still checks Quick Input visibility, selects keyboard targets and
-delivers pane-local editor events. Some shortcuts bypass the global listener.
+still checks Quick Input and prompt visibility, selects keyboard targets and
+delivers local events to composite editor panes. Some shortcuts bypass the global listener.
 
 ### Phase 7 — Finish process launch and retire the shell
 
@@ -1050,6 +1056,54 @@ comparison includes all eight fresh profiles per build. All 16 exited
 cleanly. Arrow timing ranges overlap. The samples cannot establish a
 latency improvement or explain the allocation increase. Online fixtures,
 Linux and Windows remain unverified.
+
+### Editor input verification on 2026-12-16
+
+On macOS arm64 with Zig 0.17.1, `9a05ea881` passed all 218 combined
+steps (10,653 tests passed and 141 skipped), 392 default build steps and
+176 script validations. Only 82 of 84 installed offline cases passed.
+Sticky Scroll and Suggest stopped mouse-down propagation before the editor
+could remember a widget press. The focused regression in
+`src/tui/workbench.test.zig` received zero clicks instead of one.
+
+At `11114dbd1` the editor records widget presses during capture and keeps
+selection defaults on bubble. Native activation controls still receive a
+single window click. Both focused tests and both installed cases passed.
+The full rerun used the commands above with four test workers and four
+build jobs for the combined steps, three jobs for the default build and
+a fresh install prefix for offline tests.
+
+- All 218 combined steps succeeded. Zig reported 7,411 passing tests and
+  116 skips across the suites it reran. Cached steps account for the
+  difference in reported totals. All 392 default steps succeeded.
+- All 84 installed offline cases passed, including Git pager, inline
+  suggestions, Sticky Scroll and Suggest.
+- Separate PTY checks passed for early streaming, subsequent chunks,
+  split UTF-8, EOF and cancellation during a pending read. Empty input and
+  byte-exact redirection passed. Both merge choices saved the expected
+  result, left the sources untouched and exited cleanly.
+
+The matched Debug protocol above gave these results on a quiet build tree.
+The benchmark explicitly refreshes the active view. Installed timings
+exercise the ordinary window loop. Both installs had identical library and
+extension assets.
+
+| Measurement | `77bfe5bd2` | `11114dbd1` |
+| --- | ---: | ---: |
+| First frame median µs, six samples | 115,203.5 | 109,106 |
+| Allocations through first frame | 28,767 | 30,240 |
+| Requested bytes through first frame | 25,429,916 | 23,306,255 |
+| Live bytes after disposal | 0 | 0 |
+| Installed first source text, median ms (range) | 434.13 (401.69–560.92) | 422.41 (387.66–544.10) |
+| Median per-run arrow response, ms (range) | 5.85 (2.91–14.39) | 11.53 (2.72–15.59) |
+| Settled CPU, s | 0.00–0.01 | 0.00–0.01 |
+| Settled output | 0 bytes | 0 bytes |
+
+All 16 fresh profiles exited cleanly. Workbench creation and file open
+added 2,288 allocations while first presentation used 815 fewer. The
+arrow median rose by 5.68 ms in this sample. Its spread and the variation
+between baseline runs warrant further measurement. These results do not
+establish a speedup. Online fixtures, Linux and Windows remain unverified.
 
 **Done** means all seven baseline production files are retired, the pager and
 Git patch parser remain separately testable, and the executable uses

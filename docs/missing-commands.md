@@ -120,7 +120,8 @@ Selection-anchor actions were already registered in this checkout and are no lon
 - **Go to Symbol / Peek (`gotoSymbol/browser/goToCommands.ts`)**:
   - `editor.gotoNextSymbolFromResult`.
 - **Inline Completions (`inlineCompletions/browser/controller/commands.ts`)**:
-  - `editor.action.inlineSuggest.trigger`, `commit`, `hide`, `showNext`, `showPrevious`, `acceptNextWord`, `acceptNextLine`.
+  - The editor registers `editor.action.inlineSuggest.trigger`, `commit`, `hide` and `jump`.
+  - Cycling and partial acceptance remain open (`showNext`, `showPrevious`, `acceptNextWord`, `acceptNextLine`).
 - **Rename (`rename/browser/rename.ts`)**:
   - `focusNextRenameSuggestion`, `focusPreviousRenameSuggestion`.
 

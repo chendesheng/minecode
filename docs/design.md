@@ -3654,6 +3654,11 @@ InlineCompletionsController owns the editor event listeners, request deadlines,
 version and position checks and ghost-text actions. The extension-host adapter
 connects the active editor to RPC and releases provider lists. Background
 editors retain their controllers, with pending edits canceled on focus loss.
+The editor contribution registers trigger, accept, jump and hide actions.
+The terminal uses window context keys for the active editor. The controller
+sets visibility, indentation and edit position and clears them on dismissal
+or detachment. Tab can jump before accepting a distant edit. A pending
+provider request can still be canceled with Escape before a suggestion appears.
 Full inline suggestion cycling, partial acceptance and the upstream observable
 model graph remain separate porting work.
 

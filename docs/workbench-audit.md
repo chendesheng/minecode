@@ -43,8 +43,15 @@ sash highlighting. The delayed and linked hover behavior of
 `Sash.onMouseEnter` remains open.
 
 The terminal loop uses one presentation path. The editor's view-event
-handlers determine when to render. EditorPart hit tests mounted nodes and
-EditorGroupView translates window coordinates without a layout traversal.
+handlers determine when to render. Ordinary text editors handle pointer
+events on the view root, as in `mouseHandler.ts`. The widget hit test uses
+the retained container of the original target, corresponding to the
+fingerprint path in `mouseTarget.ts`. Re-rendering on press can detach a
+selectable hover row before the document performs its default action.
+For composite controls the desktop still asks EditorPart to hit test and
+EditorGroupView to translate window cells. The main-thread editor listener
+publishes a new selection before a following extension command. Desktop
+input no longer drains the extension transport after a pointer sample.
 
 The Quick Input controller follows `quickInputController.ts` in keeping its
 listeners across shows. Document capture lets a window dialog or context
@@ -397,7 +404,13 @@ Show All Commands resolves the quick input service through its Action2 handler.
   time and idle opportunities. Contributions observe lifecycle phases and session saving runs
   on the workbench will-shutdown event. The workbench forwards did-shutdown after
   persistence. The native host releases the window after event dispatch returns. Document symbols use one shared outline-model service.
-* The inline completion adapter uses the active editor service, content and cursor events, and window deadlines for provider requests.
+* The inline completion session attaches the active editor to provider RPC.
+  InlineCompletionsController owns request deadlines, editor listeners and
+  context updates. Editor commands resolve Tab and Escape for visible results.
+* The Vim and Helix status entries capture prompt input after Quick Input.
+  Each entry removes its document listeners when disposed. The compiled
+  extension host observes active editor changes and detaches the mouse
+  listener when the editor closes or the host shuts down.
 * The main-thread message adapter receives notification and dialog service interfaces; the native prompt queue replaces the previous modal quick picker.
 * Task providers, authentication account choices, file-icon theme data and
   sidebar moves have service owners. Simple Browser uses its bundled command
