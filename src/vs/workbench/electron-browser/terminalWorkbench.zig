@@ -5275,8 +5275,8 @@ pub const TerminalWorkbench = struct {
     fn runEditorTitleAction(context: *anyopaque, pane: *GroupPane, dropdown: bool, event: *const ui.MouseEvent) void {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         const tab = pane.activeTab() orelse return;
-        if (@import("../contrib/searchEditor/browser/searchEditorInput.zig").SearchEditorInput.fromBase(tab.input)) |input| {
-            input.search_editor.triggerSearch(0, true);
+        if (tab.triggerHeaderAction()) {
+            return;
         } else if (@import("../contrib/terminal/browser/terminalEditorInput.zig").TerminalEditorInput.instanceOf(tab.input)) |instance| {
             if (dropdown) {
                 self.terminal_controller.action_services.showMenu(.{ .profiles = pane.group.id }, self.context_menu_api, .mouse(event)) catch {};

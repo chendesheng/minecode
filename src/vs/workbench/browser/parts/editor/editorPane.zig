@@ -79,6 +79,11 @@ pub const TextEditorHeader = struct {
     focused: *const fn (*anyopaque) bool,
     configure: *const fn (*anyopaque, *@import("../../../services/configuration/browser/configurationService.zig").ConfigurationService) void,
     dispose: *const fn (*anyopaque) void,
+    set_theme: ?*const fn (*anyopaque, ?*const theme_colors_mod.ThemeColors) void = null,
+    paint: ?*const fn (*anyopaque, *ui.Node, usize, usize, usize, usize, bool) anyerror!void = null,
+    handle_key: ?*const fn (*anyopaque, *ui.KeyEvent) bool = null,
+    element: ?*const fn (*anyopaque) ?*ui.Node = null,
+    trigger_action: ?*const fn (*anyopaque) void = null,
 };
 pub const TerminalControl = struct {
     instance: *anyopaque,
@@ -282,6 +287,7 @@ pub const Tab = struct {
     registered_pane: ?RegisteredPane = null,
     terminal_control: ?TerminalControl = null,
     text_editor_header: ?TextEditorHeader = null,
+    header_tab_focused: bool = false,
     image_runtime: ?*ui.image.Runtime = null,
     /// Io handed over by the workbench for async preview/image loads.
     async_io: ?Io = null,
@@ -574,6 +580,9 @@ pub const Tab = struct {
         } else if (self.diff) |diff| {
             diff.setThemeColors(palette);
         } else self.view.setThemeColors(if (palette) |value| value.interface() else null);
+        if (self.text_editor_header) |header| {
+            if (header.set_theme) |set_theme| set_theme(header.context, palette);
+        }
     }
 
     pub fn refresh(self: *Tab) !void {
@@ -757,6 +766,32 @@ pub const Tab = struct {
         if (self.last_width != w or self.last_height != h) self.layoutCells(w, h);
         if (self.markdown_preview) |preview| return preview.paint(preview.context, x, y, w, h);
         try self.view.paint();
+        if (self.text_editor_header) |header| {
+            if (header.paint) |paint_header| {
+                if (self.element) |parent| {
+                    try paint_header(header.context, parent, x, y, w, h, self.header_tab_focused);
+                }
+            }
+        }
+    }
+
+    pub fn handleHeaderKey(self: *Tab, event: *ui.KeyEvent) bool {
+        const header = self.text_editor_header orelse return false;
+        const handle_key = header.handle_key orelse return false;
+        return handle_key(header.context, event);
+    }
+
+    pub fn headerElement(self: *const Tab) ?*ui.Node {
+        const header = self.text_editor_header orelse return null;
+        const get_element = header.element orelse return null;
+        return get_element(header.context);
+    }
+
+    pub fn triggerHeaderAction(self: *Tab) bool {
+        const header = self.text_editor_header orelse return false;
+        const trigger = header.trigger_action orelse return false;
+        trigger(header.context);
+        return true;
     }
 
     /// The pointer shape under a pane-relative cell. The tab resolves the

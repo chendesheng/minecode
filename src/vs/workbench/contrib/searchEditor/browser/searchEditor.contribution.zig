@@ -3,8 +3,11 @@
 // Native search editors mount into an existing editor group using the same
 // search service, result snapshot and window completion queue as the Search view.
 const std = @import("std");
+const ui = @import("ui");
 const Allocator = std.mem.Allocator;
 const search_editor = @import("searchEditor.zig");
+const search_view_mod = @import("../../search/browser/searchViewTerminal.zig");
+const ThemeColors = @import("../../../browser/themeColors.zig").ThemeColors;
 const search_editor_serialization = @import("searchEditorSerialization.zig");
 const search_editor_input_mod = @import("searchEditorInput.zig");
 const SearchEditorInput = search_editor_input_mod.SearchEditorInput;
@@ -34,13 +37,25 @@ fn createPane(context: *anyopaque, base: *EditorInput, _: pane_registry.PanePlac
     const tab = try opening.allocator.create(Tab);
     errdefer opening.allocator.destroy(tab);
     input.search_editor.form.setCopySupport(opening.copy_support);
+    Header.setTheme(input, if (opening.theme_palette) |palette| palette.* else null);
     tab.* = .{
         .allocator = opening.allocator,
         .editor = input.editor,
         .view = try opening.view_factory(opening.allocator, input.editor),
         .file_input = null,
         .input = base,
-        .text_editor_header = .{ .context = input, .rows = Header.rows, .focused = Header.focused, .configure = Header.configure, .dispose = Header.dispose },
+        .text_editor_header = .{
+            .context = input,
+            .rows = Header.rows,
+            .focused = Header.focused,
+            .configure = Header.configure,
+            .dispose = Header.dispose,
+            .set_theme = Header.setTheme,
+            .paint = Header.paint,
+            .handle_key = Header.handleKey,
+            .element = Header.element,
+            .trigger_action = Header.triggerAction,
+        },
     };
     return tab;
 }
@@ -54,6 +69,30 @@ const Header = struct {
     }
     fn focused(ctx: *anyopaque) bool {
         return input(ctx).search_editor.query_focused;
+    }
+    fn setTheme(ctx: *anyopaque, palette: ?*const ThemeColors) void {
+        const query = input(ctx).search_editor;
+        const bg = if (palette) |colors| colors.colorOr("editor.background", .{ .r = 30, .g = 30, .b = 33 }) else ui.Color{ .r = 30, .g = 30, .b = 33 };
+        const fg = if (palette) |colors| colors.colorOr("editor.foreground", .{ .r = 210, .g = 210, .b = 210 }) else ui.Color{ .r = 210, .g = 210, .b = 210 };
+        query.form.colors = search_view_mod.resolveWidgetColors(palette, bg, fg);
+        if (palette) |colors| query.form.colors.border = colors.colorOr("searchEditor.textInputBorder", query.form.colors.border);
+    }
+    fn paint(ctx: *anyopaque, parent: *ui.Node, x: usize, y: usize, width: usize, height: usize, tab_focused: bool) anyerror!void {
+        if (width == 0 or height == 0) return;
+        const query = input(ctx).search_editor;
+        if (parent.ownerDocument().defaultView()) |window| query.form.cell_borders = window.cellBorders();
+        query.form.setFocused(tab_focused and query.query_focused);
+        const origin = parent.boundingRect();
+        try query.renderForm(parent, x -| origin.x.snap(), y -| origin.y.snap(), width, height);
+    }
+    fn handleKey(ctx: *anyopaque, event: *ui.KeyEvent) bool {
+        return input(ctx).search_editor.dispatchKey(event);
+    }
+    fn element(ctx: *anyopaque) ?*ui.Node {
+        return input(ctx).search_editor.form.element;
+    }
+    fn triggerAction(ctx: *anyopaque) void {
+        input(ctx).search_editor.triggerSearch(0, true);
     }
     fn configure(ctx: *anyopaque, service: *ConfigurationService) void {
         input(ctx).search_editor.configure(service);

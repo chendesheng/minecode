@@ -1,7 +1,6 @@
 //! Terminal host for the workbench. Owns tty input bytes between reads,
 //! dispatches file-descriptor readiness and updates the window document.
 //! The UI library paints the document and presents the terminal output.
-const SearchEditorInput = @import("../contrib/searchEditor/browser/searchEditorInput.zig").SearchEditorInput;
 const std = @import("std");
 const terminal_markdown_preview = @import("../../../extensions/markdown-language-features/src/preview/previewTerminal.zig");
 const builtin = @import("builtin");
@@ -22,7 +21,6 @@ const panel_part_mod = @import("../browser/parts/panel/panelPart.zig");
 const pane_composite_mod = @import("../browser/parts/paneCompositePart.zig");
 const tab_bar = @import("../browser/parts/editor/multiEditorTabsControl.zig");
 const editor_drop_target_mod = @import("../browser/parts/editor/editorDropTarget.zig");
-const search_view_mod = @import("../contrib/search/browser/searchViewTerminal.zig");
 const PROBLEMS_CONTAINER_ID = @import("../contrib/markers/common/markers.zig").Markers.MARKERS_CONTAINER_ID;
 const BulkEditPane = @import("../contrib/bulkEdit/browser/preview/bulkEditPane.zig").BulkEditPane;
 const TERMINAL_CONTAINER_ID = "terminal";
@@ -367,7 +365,6 @@ fn renderEditorGroups(self: *Workbench) !void {
             try renderPane(self, pane);
         }
     }
-    try renderSearchEditorQueries(self);
 }
 
 fn renderOverlaysAndStatus(self: *Workbench) !void {
@@ -479,28 +476,6 @@ fn renderPanel(self: *Workbench) !void {
         try container.render(content, self.focus == .panel, self.theme_controller.theme_palette);
     } else {
         try renderPanelPlaceholder(self, content);
-    }
-}
-
-fn renderSearchEditorQueries(self: *Workbench) !void {
-    const palette = self.theme_controller.theme_palette;
-    const bg = self.themeColor("editor.background", .{ 30, 30, 33 });
-    const fg = self.themeColor("editor.foreground", .{ 210, 210, 210 });
-    for (self.part.group_views.items) |pane| {
-        if (self.part.maximized_group != null and self.part.maximized_group != pane) continue;
-        const tab = pane.activeTab() orelse continue;
-        const input = SearchEditorInput.fromBase(tab.input) orelse continue;
-        const query = input.search_editor;
-        const width = pane.rect.w.snap();
-        const height = pane.rect.h.snap() -| pane.chromeHeight();
-        if (width == 0 or height == 0) continue;
-        query.form.colors = search_view_mod.resolveWidgetColors(palette, bg, fg);
-        if (palette) |colors| query.form.colors.border = colors.colorOr("searchEditor.textInputBorder", query.form.colors.border);
-        query.form.cell_borders = self.part.cell_borders;
-        query.form.setFocused(self.focus == .editor and pane == self.activePane() and query.query_focused);
-        const parent = tab.element orelse continue;
-        const origin = parent.boundingRect();
-        try query.renderForm(parent, pane.rect.x.snap() -| origin.x.snap(), pane.rect.y.snap() + pane.chromeHeight() -| origin.y.snap(), width, height);
     }
 }
 
@@ -1066,15 +1041,13 @@ pub fn handlePanelKey(self: *Workbench, event: *const ui.KeyEvent) !bool {
 pub fn handleSearchEditorKey(self: *Workbench, event: *ui.KeyEvent) bool {
     if (self.focus != .editor) return false;
     const tab = self.activeTab() orelse return false;
-    const input = SearchEditorInput.fromBase(tab.input) orelse return false;
-    return input.search_editor.dispatchKey(event);
+    return tab.handleHeaderKey(event);
 }
 
 pub fn handleSearchEditorMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
     const pane = self.part.viewAt(event.x, event.y) orelse return false;
     const tab = pane.activeTab() orelse return false;
-    const input = SearchEditorInput.fromBase(tab.input) orelse return false;
-    const form = input.search_editor.form.element orelse return false;
+    const form = tab.headerElement() orelse return false;
     if (event.kind == .wheel or !form.contains(self.ui_window.elementFromPoint(event.x, event.y) catch null)) return false;
     if (event.kind == .down and event.button == .left) {
         self.service.activateGroup(pane.group);
