@@ -73,13 +73,11 @@ pub const Menu = struct {
     context_keys: std.StringHashMap(void),
     onDidChange: Emitter(void),
     registry_listener: usize,
-    context_listener: ?usize = null,
+    context_listener: ?@import("../../../base/common/event.zig").SignalSubscription = null,
 
     pub fn deinit(self: *Menu) void {
         self.service.registry.on_did_change.unlisten(self.registry_listener);
-        if (self.context_listener) |id| {
-            if (self.service.context_service) |service| service.onDidChangeContext.unlisten(id);
-        }
+        if (self.context_listener) |listener| listener.dispose();
         self.onDidChange.deinit();
         freeMenuIds(self.allocator, &self.menu_ids);
         freeMenuIds(self.allocator, &self.context_keys);
@@ -611,9 +609,8 @@ pub const MenuService = struct {
             .registry_listener = try self.registry.on_did_change.listen(menu, Menu.onRegistryChange),
         };
         errdefer self.registry.on_did_change.unlisten(menu.registry_listener);
-        if (self.context_service) |context_service| {
-            menu.context_listener = try context_service.onDidChangeContext.listen(menu, Menu.onContextChange);
-        }
+        const changes = context.on_did_change_context orelse if (self.context_service) |root| &root.onDidChangeContext else null;
+        if (changes) |event| menu.context_listener = try event.listenDisposable(menu, Menu.onContextChange);
         return menu;
     }
 
@@ -1179,6 +1176,41 @@ test "menu actions expose keybinding labels" {
     try std.testing.expectEqual(@as(usize, 2), labels.calls);
     try menu.refresh();
     try std.testing.expectEqual(@as(usize, 2), labels.calls);
+}
+
+test "live menus subscribe to their own context even when they share a menu id" {
+    const a = std.testing.allocator;
+    var registry = MenuRegistry.init(a);
+    defer registry.deinit();
+    var left = contextkey.ContextKeyService.init(a);
+    defer left.deinit();
+    var right = contextkey.ContextKeyService.init(a);
+    defer right.deinit();
+    var service = MenuService.init(a, &registry, null);
+    defer service.deinit();
+    const id = MenuId{ .id = "test.independentContexts" };
+    const when = contextkey.Expr{ .Defined = "active" };
+    try registry.appendMenuItem(id, .{ .command = .{ .id = "run", .title = "Run" }, .when = &when });
+    const left_key = try left.createKey("active", .{ .boolean = false });
+    const right_key = try right.createKey("active", .{ .boolean = false });
+    const first = try service.createMenu(a, id, left.asContext());
+    defer {
+        first.deinit();
+        a.destroy(first);
+    }
+    {
+        const second = try service.createMenu(a, id, right.asContext());
+        defer {
+            second.deinit();
+            a.destroy(second);
+        }
+        right_key.set(.{ .boolean = true });
+        try std.testing.expectEqual(0, first.getActions().len);
+        try std.testing.expectEqual(1, second.getActions().len);
+    }
+    try std.testing.expectEqual(0, right.onDidChangeContext.listenerCount());
+    left_key.set(.{ .boolean = true });
+    try std.testing.expectEqual(1, first.getActions().len);
 }
 
 test "menus refresh when context keys change" {

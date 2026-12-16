@@ -55,7 +55,14 @@ pub const ContextKeyValue = union(enum) {
 
 pub const IContext = struct {
     context: *anyopaque,
+    /// Live evaluation uses the originating scope's change event. Static
+    /// contexts only supply a lookup function.
+    on_did_change_context: ?*Emitter(ContextKeyChangeEvent) = null,
     get_value: *const fn (context: *anyopaque, key: []const u8) ContextKeyValue,
+
+    pub fn overlay(self: IContext, context: *anyopaque, get: @FieldType(IContext, "get_value")) IContext {
+        return .{ .context = context, .get_value = get, .on_did_change_context = self.on_did_change_context };
+    }
 
     pub fn getValue(self: IContext, key: []const u8) ContextKeyValue {
         return self.get_value(self.context, key);
@@ -1704,7 +1711,7 @@ pub const ContextKeyService = struct {
     }
 
     pub fn asContext(self: *ContextKeyService) IContext {
-        return .{ .context = self, .get_value = getValueFromContext };
+        return .{ .context = self, .get_value = getValueFromContext, .on_did_change_context = &self.onDidChangeContext };
     }
 
     fn setValue(self: *ContextKeyService, key: []const u8, value: ContextKeyValue) void {
@@ -1818,7 +1825,7 @@ pub const ScopedContextKeyService = struct {
     }
 
     pub fn asContext(self: *const ScopedContextKeyService) IContext {
-        return .{ .context = @constCast(self), .get_value = getValueFromContext };
+        return self.parent.asContext().overlay(@constCast(self), getValueFromContext);
     }
 
     fn getValueFromContext(context: *anyopaque, key: []const u8) ContextKeyValue {
