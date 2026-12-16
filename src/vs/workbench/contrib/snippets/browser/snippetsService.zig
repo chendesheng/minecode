@@ -29,6 +29,15 @@ pub const SnippetsService = struct {
         return .{ .io = io, .arena = .init(allocator), .contributions = .init(allocator) };
     }
 
+    pub fn interface(self: *SnippetsService) @import("snippets.zig").ISnippetsService {
+        return .{ .context = self, .get_snippets = getSnippetsImpl };
+    }
+
+    fn getSnippetsImpl(context: *anyopaque, language: []const u8) ![]const completion.CompletionItem {
+        const self: *SnippetsService = @ptrCast(@alignCast(context));
+        return self.getSnippets(language);
+    }
+
     pub fn deinit(self: *SnippetsService) void {
         if (self.lifecycle) |service| service.cancelWhen(.Restored, self.whenRestored());
         self.clearSnippetSuggestSupport();
@@ -38,7 +47,7 @@ pub const SnippetsService = struct {
     }
 
     pub fn registerExtensionPoint(self: *SnippetsService, points: *registry.ExtensionsRegistry, lifecycle: lifecycle_mod.ILifecycleService) !void {
-        self.provider = .{ .service = self };
+        self.provider = .{ .service = self.interface() };
         self.point = try points.registerExtensionPoint("snippets");
         self.lifecycle = lifecycle;
         try lifecycle.when(.Restored, self.whenRestored());
@@ -135,8 +144,9 @@ test "snippet completion: scoped upstream array prefixes and multiline bodies" {
     var provider = SnippetsService.init(std.testing.allocator, io);
     defer provider.deinit();
     provider.setCatalog(&catalog);
-    try std.testing.expectEqual(@as(usize, 0), (try provider.getSnippets("go")).len);
-    const items = try provider.getSnippets("markdown");
+    const service = provider.interface();
+    try std.testing.expectEqual(@as(usize, 0), (try service.getSnippets("go")).len);
+    const items = try service.getSnippets("markdown");
     for (items) |item| {
         if (std.mem.eql(u8, item.label, "fenced math")) {
             try std.testing.expectEqualStrings("$$\n${1:${TM_SELECTED_TEXT}}\n$$", item.insert_text);

@@ -10,7 +10,7 @@ const CancellationToken = @import("../../../../base/common/cancellation.zig").Ca
 const wordStartColumn = @import("../../../../editor/contrib/suggest/browser/suggestModel.zig").wordStartColumn;
 
 pub const SnippetCompletionProvider = struct {
-    service: *@import("snippetsService.zig").SnippetsService,
+    service: @import("snippets.zig").ISnippetsService,
     pub fn interface(self: *SnippetCompletionProvider) completion.CompletionItemProvider {
         return .{ .context = self, .is_snippet_provider = true, .provide_completion_items = provide, .resolve_completion_item = resolve };
     }
