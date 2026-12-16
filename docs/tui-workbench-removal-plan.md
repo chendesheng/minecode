@@ -1913,6 +1913,48 @@ the provider teardown order before this combined run. Performance
 figures above remain specific to `6aa80dce3`. Other operating systems
 and online extension scenarios were outside this run.
 
+### Panel descriptors and focus on 2026-12-17
+
+At `cfe89f337` the same macOS arm64 Debug release command completed
+218/218 steps (5,221 passes and 106 skips in uncached steps). This included
+43 extension-host passes, 2 skips and validation of 178 E2E scripts. The
+default install passed 392/392 steps. A fresh offline installation passed
+86/86 cases including Git pager and contributed panel trees. Separate PTYs
+checked empty input and exact redirection, early display, later chunks,
+split UTF-8, pending-read cancellation, EOF and both saved merge choices
+with untouched sources.
+
+The startup and panel tests cover early context service access, deferred
+workbench key binding, reentrant visibility changes, deregistration,
+preview activation before input and reset after restore. Debugger
+availability gating and moves across container locations remain open.
+
+The matched startup fixture and seed above were run six times per revision
+with alternating Debug builds. Figures are medians, with timings in ms.
+
+| Measurement | `77bfe5bd2` | `cfe89f337` |
+| --- | ---: | ---: |
+| Workbench and open | 66.52 | 48.13 |
+| First frame | 29.40 | 28.38 |
+| Time through first frame | 111.99 | 92.98 |
+| First-frame allocations | 2,275 | 1,460 |
+| First-frame requested bytes | 3,112,319 | 2,898,124 |
+| Live bytes through first frame | 15,221,337 | 15,475,787 |
+| Live bytes after disposal | 0 | 0 |
+
+Time through first frame ranged from 111.09 to 197.19 ms on the baseline
+and 91.64 to 95.88 ms on the candidate. Live bytes rose by 254,450 at
+the frame boundary. These measurements compare the whole migration with
+its baseline and cannot isolate the panel changes.
+
+The fresh install and baseline had identical `share` and `lib` trees.
+Eight interleaved 120×28 PTY launches per build used isolated profiles.
+Median launch to visible fixture text was 432.79 → 408.18 ms. For 512
+paced arrow responses per build the median was 16.17 → 15.74 ms, p95
+19.40 → 19.79 ms and maximum 25.74 → 28.40 ms. Both had zero median
+process CPU seconds and zero bytes emitted during the four-second idle
+interval. The higher tail latencies remain visible in this sample.
+
 **Done** means all seven baseline production files are retired, the pager and
 Git patch parser remain separately testable, and the executable uses
 the same startup and event paths as integration tests. The final review must
