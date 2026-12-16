@@ -1132,10 +1132,6 @@ const InputDelivery = struct {
                 if (try current.handleEditorKey(event, &workbench.is_pasting, now_ms, null)) return self.quit();
             },
             .mouse => |*event| {
-                if (event.kind == .wheel and workbench.handleHintScroll()) {
-                    self.needs_render.* = true;
-                    return;
-                }
                 switch (event.kind) {
                     .down => workbench.window_events.fireWindowEvent(.pointer_down),
                     .up, .click, .dblclick => workbench.window_events.fireWindowEvent(.pointer_up),

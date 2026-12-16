@@ -24775,7 +24775,9 @@ test "Workbench: Escape and scroll close hints and restore the cursor" {
     try std.testing.expect(cursorCell(workbench) != null);
 
     try workbench.startFocusHints();
-    try std.testing.expect(workbench.handleHintScroll());
+    var scroll = ui.MouseEvent{ .kind = .wheel, .x = 5, .y = 4, .delta_y = 1 };
+    _ = try workbench.ui_window.dispatchMouseAt(&scroll);
+    try std.testing.expect(scroll.default_prevented);
     try std.testing.expect(!workbench.hintOverlayActive());
     try std.testing.expect(workbench.ui_window.document().focusedElement() != null);
     try std.testing.expect(cursorCell(workbench) != null);

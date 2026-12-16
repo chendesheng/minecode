@@ -4865,11 +4865,6 @@ pub const TerminalWorkbench = struct {
         if (self.focus_hints) |*controller| try controller.startFocusHints();
     }
 
-    pub fn handleHintScroll(self: *TerminalWorkbench) bool {
-        if (self.focus_hints) |*controller| return controller.handleHintScroll();
-        return false;
-    }
-
     pub fn hintOverlayActive(self: *const TerminalWorkbench) bool {
         if (self.focus_hints) |*controller| return controller.isActive();
         return false;

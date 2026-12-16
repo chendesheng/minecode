@@ -82,6 +82,8 @@ pub const Controller = struct {
         const document = self.host.window.document();
         try overlay.start(document, document.cols, document.rows, foreground, background);
         overlay.setCloseListener(self, restoreHintFocus);
+        errdefer overlay.close();
+        try overlay.root.?.addEventListener(.{ .context = self, .wheel = onWheel });
         overlay.min_label_len = 2;
         return overlay;
     }
@@ -90,6 +92,7 @@ pub const Controller = struct {
         if (self.host.is_blocked(self.host.context)) return;
         const active = self.host.active_word_view(self.host.context) orelse return;
         var overlay = try self.beginOverlay();
+        errdefer overlay.close();
         const nodes = try hints.buildWordHintTargets(
             overlay.allocator(),
             active.view,
@@ -107,6 +110,7 @@ pub const Controller = struct {
     pub fn startFocusHints(self: *Controller) !void {
         if (self.host.is_blocked(self.host.context)) return;
         var overlay = try self.beginOverlay();
+        errdefer overlay.close();
         const document = self.host.window.document();
         const viewport = ui.Rect.fromFloats(0, 0, @floatFromInt(document.cols), @floatFromInt(document.rows));
         const flat = try hints.buildFlatTargets(overlay.allocator(), document, viewport);
@@ -129,10 +133,11 @@ pub const Controller = struct {
         self.host.request_frame(self.host.context);
     }
 
-    pub fn handleHintScroll(self: *Controller) bool {
-        if (!self.isActive()) return false;
+    fn onWheel(context: ?*anyopaque, event: *ui.MouseEvent) void {
+        const self: *Controller = @ptrCast(@alignCast(context.?));
+        event.preventDefault();
+        event.stopPropagation();
         self.cancel();
-        return true;
     }
 
     pub fn cancel(self: *Controller) void {
