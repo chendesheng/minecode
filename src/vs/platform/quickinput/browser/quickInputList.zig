@@ -340,14 +340,16 @@ pub const QuickPickWidget = struct {
                 if (node != self.input_row) node.remove();
             }
             try self.buildDom(doc, root, picker, layout);
-            if (self.input.currentNode()) |input| {
-                const active = doc.focusedElement();
-                const focus_input = self.focused_action == null and self.focused_button == null and !self.ok_focused and !self.list_focused;
-                if (focus_input and (opening or active == root or active == input)) {
-                    _ = doc.focus(input);
-                } else if (!focus_input and active == input) {
-                    _ = doc.focus(root);
-                }
+            // The terminal list uses the widget root as its focus target.
+            // A disabled or absent query must still take focus on open.
+            const input = self.input.currentNode();
+            const active = doc.focusedElement();
+            const focus_input = picker.enabled and input != null and self.focused_action == null and
+                self.focused_button == null and !self.ok_focused and !self.list_focused;
+            if (focus_input and (opening or active == root or active == input)) {
+                if (!doc.focus(input.?)) _ = doc.focus(root);
+            } else if (!focus_input and (opening or (input != null and active == input))) {
+                _ = doc.focus(root);
             }
             self.dom_fingerprint = state_hash;
             self.dom_dirty = false;
@@ -1741,6 +1743,15 @@ test "QuickPickWidget: focus survives model and viewport changes and returns to 
     try window.resize(60, 15);
     _ = try widget.render(host, &picker, 0);
     try std.testing.expectEqual(input, widget.input.currentNode().?);
+    try std.testing.expectEqual(input, doc.focusedElement().?);
+    try std.testing.expect(!widget.controller.hide());
+    try std.testing.expectEqual(opener, doc.focusedElement().?);
+
+    picker.enabled = false;
+    _ = try widget.render(host, &picker, 0);
+    try std.testing.expectEqual(widget.controller.container.?, doc.focusedElement().?);
+    picker.enabled = true;
+    _ = try widget.render(host, &picker, 0);
     try std.testing.expectEqual(input, doc.focusedElement().?);
     try std.testing.expect(!widget.controller.hide());
     try std.testing.expectEqual(opener, doc.focusedElement().?);

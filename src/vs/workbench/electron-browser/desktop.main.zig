@@ -1112,7 +1112,6 @@ const InputDelivery = struct {
                     return workbench.ui_window.document().dispatchEvent(event);
                 if (try terminal_workbench.dispatchPriorityKeybinding(workbench, event)) return;
                 workbench.statusbar.main_part.clearHover();
-                if (workbench.quick_access.isOpen()) return workbench.ui_window.document().dispatchEvent(event);
                 if (workbench.dispatchFocusedDomKey(event)) {
                     if (workbench.takeHintAction()) |action| try self.applyHintAction(action, now_ms);
                     self.needs_render.* = true;

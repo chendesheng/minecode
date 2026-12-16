@@ -15533,7 +15533,12 @@ test "editor and quick input focus events precede the next terminal frame" {
     try std.testing.expectEqual(a, wb.activeTab().?);
     try std.testing.expect(!keys.getValue("editorTextFocus").boolean);
     try std.testing.expect(!a.view.isFocused());
-    wb.quick_access.controller.hide();
+    const target = wb.ui_window.document().focusedElement() orelse return error.TestExpectedQuickInput;
+    try std.testing.expect(wb.layout.isOverlayTarget(target));
+    var escape = ui.KeyEvent{ .key = .escape };
+    try std.testing.expect(wb.dispatchFocusedDomKey(&escape));
+    try std.testing.expect(escape.default_prevented);
+    try std.testing.expect(!wb.quick_access.isOpen());
     try std.testing.expect(a.view.isFocused());
 
     wb.focusStatusBar();

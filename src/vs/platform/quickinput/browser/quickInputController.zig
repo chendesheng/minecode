@@ -19,6 +19,7 @@ pub const QuickInputController = struct {
         errdefer container.remove();
         try container.setStyle(.{ .display = .none });
         try container.addClass(css.Class.widget);
+        try container.setAttribute("data-overlay", "quick-input");
         container.setFocusable(true);
         try container.setTabIndex(-1);
         _ = try parent.appendChild(container);
