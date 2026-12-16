@@ -2,6 +2,8 @@
 // `src/vs/workbench/contrib/tasks/browser/abstractTaskService.ts`.
 //
 // The workbench owns this service independently of the Node extension host.
+// The terminal registers palette metadata before Restored. Handlers resolve
+// the same task service on invocation, including commands with arguments.
 // It loads configured workspace/user tasks, resolves contributed providers
 // through the extension host hooks, and starts process/shell/custom tasks in
 // the shared TerminalTaskSystem. Terminal persistence/reconnection, the
@@ -659,7 +661,18 @@ pub const AbstractTaskService = struct {
         }
     };
 
+    /// Standalone callers own both command registration and service.
     pub fn init(self: *@This(), allocator: Allocator, commands: *CommandRegistry, input: *QuickInputService, extensions: []const manager.ExtensionDescription, host: Host) !void {
+        try self.initService(allocator, commands, input, extensions, host);
+        errdefer self.deinit();
+        try registerCommands(commands, self, ready);
+    }
+
+    fn ready(self: *@This()) !*AbstractTaskService {
+        return self;
+    }
+
+    pub fn initService(self: *@This(), allocator: Allocator, commands: *CommandRegistry, input: *QuickInputService, extensions: []const manager.ExtensionDescription, host: Host) !void {
         self.* = .{
             .allocator = allocator,
             .commands = commands,
@@ -676,7 +689,6 @@ pub const AbstractTaskService = struct {
         self.completion = .{ .queue = host.window, .context = self, .run = completed, .progress = true };
         self.choose_task = .{ .queue = host.window, .context = self, .run = runDeferredChooseType, .progress = true };
         errdefer self.deinit();
-        try self.registerCommands();
         if (host.file_service) |file_service| self.files_listener = try file_service.on_did_files_change.listenDisposable(self, filesChanged);
     }
 
@@ -699,11 +711,7 @@ pub const AbstractTaskService = struct {
         self.execution_context.deinit();
         // input() and pick() wrap the callback context in a one-shot bridge.
         if (self.pending_input != null or self.quick_input.handler_context == @as(*anyopaque, self)) self.quick_input.hide();
-        for (task_commands) |entry| {
-            if (self.commands.get(entry.id)) |command| {
-                if (command.context == @as(*anyopaque, @ptrCast(self))) self.commands.unregister(entry.id);
-            }
-        }
+        unregisterCommands(self.commands, self);
         std.debug.assert(self.providers.count() == 0);
         self.providers.deinit(self.allocator);
         while (self.pending_dependencies.items.len > 0) self.pending_dependencies.items[self.pending_dependencies.items.len - 1].dispose();
@@ -779,11 +787,31 @@ pub const AbstractTaskService = struct {
         .{ .id = show_log_command, .title = "Show Task Log", .run = showLogCommand },
     };
 
-    fn registerCommands(self: *@This()) !void {
-        for (task_commands) |command| {
-            var registered = platform_commands.Command{ .id = command.id, .context = self, .run = command.run };
-            if (std.mem.eql(u8, command.id, run_command)) registered.run_with_argument = runTaskArgument;
-            try self.commands.registerCommand(registered, .{ .id = command.id, .title = command.title, .category = "Tasks" }, .{});
+    pub fn registerCommands(registry: *CommandRegistry, owner: anytype, comptime resolve: fn (@TypeOf(owner)) anyerror!*AbstractTaskService) !void {
+        errdefer unregisterCommands(registry, owner);
+        inline for (task_commands) |command| {
+            const Handler = struct {
+                fn run(context: *anyopaque) !void {
+                    return command.run(try resolve(@ptrCast(@alignCast(context))));
+                }
+                fn withArgument(context: *anyopaque, argument: platform_commands.CommandArgument) !void {
+                    return runTaskArgument(try resolve(@ptrCast(@alignCast(context))), argument);
+                }
+            };
+            try registry.registerCommand(.{
+                .id = command.id,
+                .context = owner,
+                .run = Handler.run,
+                .run_with_argument = if (comptime std.mem.eql(u8, command.id, run_command)) Handler.withArgument else null,
+            }, .{ .id = command.id, .title = command.title, .category = "Tasks" }, .{});
+        }
+    }
+
+    pub fn unregisterCommands(registry: *CommandRegistry, owner: *anyopaque) void {
+        for (task_commands) |entry| {
+            if (registry.get(entry.id)) |command| {
+                if (command.context == owner) registry.unregister(entry.id);
+            }
         }
     }
 

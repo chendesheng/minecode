@@ -72,10 +72,13 @@ pub const Controller = struct {
     task_terminal_ids: std.StringHashMapUnmanaged(usize) = .empty,
 
     pub fn init(self: *Controller) !void {
+        try task_service_mod.AbstractTaskService.registerCommands(self.host.commands, self, getService);
+        errdefer task_service_mod.AbstractTaskService.unregisterCommands(self.host.commands, self);
         self.user_tasks_path = userTasksPath(&self.host) catch null;
+        errdefer if (self.user_tasks_path) |path| self.host.allocator.free(path);
         const service = try self.host.allocator.create(task_service_mod.AbstractTaskService);
         errdefer self.host.allocator.destroy(service);
-        try service.init(self.host.allocator, self.host.commands, self.host.quick_input, &.{}, .{
+        try service.initService(self.host.allocator, self.host.commands, self.host.quick_input, &.{}, .{
             .context = self,
             .window = self.host.window,
             .workspace = .{ .context = self.host.workspace, .io = self.host.io },
@@ -107,7 +110,12 @@ pub const Controller = struct {
         }) catch {};
     }
 
+    pub fn getService(self: *Controller) !*task_service_mod.AbstractTaskService {
+        return self.service orelse error.ServiceDisposed;
+    }
+
     pub fn deinit(self: *Controller) void {
+        task_service_mod.AbstractTaskService.unregisterCommands(self.host.commands, self);
         if (self.service) |service| {
             service.deinit();
             self.host.allocator.destroy(service);
