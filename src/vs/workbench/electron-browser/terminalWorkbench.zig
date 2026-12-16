@@ -2902,7 +2902,7 @@ pub const TerminalWorkbench = struct {
     }
 
     fn ensureProblemsView(self: *TerminalWorkbench) !void {
-        try self.markers_controller.ensureView(&self.marker_service, &self.lists, self.workspace, self.configuration_api, self.storage_service, .{
+        try self.markers_controller.ensureView(&self.marker_service, &self.lists, (try self.ensureContextKeys()).interface(), self.workspace, self.configuration_api, self.storage_service, .{
             .context = self,
             .open_editor = problemsOpenEditor,
             .selection_changed = problemsSelectionChanged,
@@ -4177,11 +4177,6 @@ pub const TerminalWorkbench = struct {
             .problems_view_mode = if (self.markers_controller.view) |*view| @tagName(view.view_mode) else "tree",
             .problems_visible = self.problemsVisible(),
             .problems_filter_focus = if (self.markers_controller.view) |*view| view.filter_editing else false,
-            .problems_filter_errors = if (self.markers_controller.view) |*view| view.show_errors else true,
-            .problems_filter_warnings = if (self.markers_controller.view) |*view| view.show_warnings else true,
-            .problems_filter_info = if (self.markers_controller.view) |*view| view.show_infos else true,
-            .problems_filter_active_file = if (self.markers_controller.view) |*view| view.active_file else false,
-            .problems_filter_excluded_files = if (self.markers_controller.view) |*view| view.excluded_files else false,
             .quick_access_open = self.quick_access.isOpen(),
             .files_picker_open = self.quick_access.isOpen() and !self.quick_access.isPickOpen(),
             .workspace_folder_count = self.workspace.getWorkspace().folders.items.len,
@@ -4191,7 +4186,7 @@ pub const TerminalWorkbench = struct {
             .legacy_editor_read_only = if (target) |editor| editor.isReadOnly() else false,
         });
         if (self.markers_controller.view) |*view| {
-            if (view.active_file) view.syncActiveFileFilter() catch {};
+            if (view.filters.get(.active_file)) view.syncActiveFileFilter() catch {};
         }
     }
 

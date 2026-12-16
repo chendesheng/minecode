@@ -235,27 +235,27 @@ fn activeMarkersView(accessor: ServicesAccessor) !?*MarkersView {
 
 fn toggleErrorsAction(_: *anyopaque, accessor: ServicesAccessor) !void {
     const view = (try activeMarkersView(accessor)) orelse return;
-    try view.setSeverityFilters(!view.show_errors, view.show_warnings, view.show_infos);
+    try view.filters.toggle(.show_errors);
 }
 
 fn toggleWarningsAction(_: *anyopaque, accessor: ServicesAccessor) !void {
     const view = (try activeMarkersView(accessor)) orelse return;
-    try view.setSeverityFilters(view.show_errors, !view.show_warnings, view.show_infos);
+    try view.filters.toggle(.show_warnings);
 }
 
 fn toggleInfosAction(_: *anyopaque, accessor: ServicesAccessor) !void {
     const view = (try activeMarkersView(accessor)) orelse return;
-    try view.setSeverityFilters(view.show_errors, view.show_warnings, !view.show_infos);
+    try view.filters.toggle(.show_infos);
 }
 
 fn toggleActiveFileAction(_: *anyopaque, accessor: ServicesAccessor) !void {
     const view = (try activeMarkersView(accessor)) orelse return;
-    try view.setActiveFileFilter(!view.active_file);
+    try view.filters.toggle(.active_file);
 }
 
 fn toggleExcludedFilesAction(_: *anyopaque, accessor: ServicesAccessor) !void {
     const view = (try activeMarkersView(accessor)) orelse return;
-    try view.setExcludedFilesFilter(!view.excluded_files);
+    try view.filters.toggle(.excluded_files);
 }
 
 fn focusFilterAction(_: *anyopaque, accessor: ServicesAccessor) !void {

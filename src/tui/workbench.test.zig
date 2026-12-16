@@ -3427,12 +3427,12 @@ test "Workbench: Problems table mode renders rows and follows filter and tree sw
     try std.testing.expectEqualStrings("", view.filter_text);
     try std.testing.expectEqual(@as(usize, 2), view.table.?.length());
     try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_TOGGLE_ERRORS_ACTION_ID);
-    try std.testing.expect(!view.show_errors);
+    try std.testing.expect(!view.filters.get(.show_errors));
     try std.testing.expectEqual(@as(usize, 1), view.table.?.length());
     try std.testing.expectEqualStrings("second", view.table.?.items[0].marker.message);
     try std.testing.expect(!keys.getContextKeyValue("problems.filter.errors").boolean);
     try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_TOGGLE_ERRORS_ACTION_ID);
-    try std.testing.expect(view.show_errors);
+    try std.testing.expect(view.filters.get(.show_errors));
     try std.testing.expectEqual(@as(usize, 2), view.table.?.length());
 
     const external = markers_mod.Resource{ .scheme = "file", .path = "/elsewhere.ts" };
@@ -3441,12 +3441,12 @@ test "Workbench: Problems table mode renders rows and follows filter and tree sw
     }, null);
     try std.testing.expectEqual(@as(usize, 3), view.table.?.length());
     try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_TOGGLE_ACTIVE_FILE_ACTION_ID);
-    try std.testing.expect(view.active_file);
+    try std.testing.expect(view.filters.get(.active_file));
     try std.testing.expect(keys.getContextKeyValue("problems.filter.activeFile").boolean);
     try std.testing.expectEqual(@as(usize, 2), view.table.?.length());
     for (view.table.?.items) |item| try std.testing.expect(!std.mem.eql(u8, item.marker.message, "external"));
     try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_TOGGLE_ACTIVE_FILE_ACTION_ID);
-    try std.testing.expect(!view.active_file);
+    try std.testing.expect(!view.filters.get(.active_file));
     try std.testing.expect(!keys.getContextKeyValue("problems.filter.activeFile").boolean);
     try std.testing.expectEqual(@as(usize, 3), view.table.?.length());
 
@@ -3458,7 +3458,7 @@ test "Workbench: Problems table mode renders rows and follows filter and tree sw
     defer exclude_value.deinit();
     try workbench.setUserConfigurationValue("files.exclude", exclude_value.value);
     try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_TOGGLE_EXCLUDED_FILES_ACTION_ID);
-    try std.testing.expect(view.excluded_files);
+    try std.testing.expect(view.filters.get(.excluded_files));
     try std.testing.expect(keys.getContextKeyValue("problems.filter.excludedFiles").boolean);
     try std.testing.expectEqual(@as(usize, 1), view.table.?.length());
     // Change the setting while the existing view is filtered.
@@ -3468,7 +3468,7 @@ test "Workbench: Problems table mode renders rows and follows filter and tree sw
     try std.testing.expectEqual(@as(usize, 1), view.table.?.length());
     try std.testing.expectEqualStrings("external", view.table.?.items[0].marker.message);
     try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_TOGGLE_EXCLUDED_FILES_ACTION_ID);
-    try std.testing.expect(!view.excluded_files);
+    try std.testing.expect(!view.filters.get(.excluded_files));
     try std.testing.expectEqual(@as(usize, 3), view.table.?.length());
 
     var ctrl_f = ui.KeyEvent{ .key = .{ .char = 'f' }, .mods = .{ .ctrl = true } };
@@ -3630,11 +3630,11 @@ test "Workbench: Problems view mode persists across a fresh window reload" {
         try wb.showProblems();
         try std.testing.expectEqual(markers_common.MarkersViewMode.table, wb.markers_controller.view.?.view_mode);
         try std.testing.expectEqualStrings("boom", wb.markers_controller.view.?.filter_text);
-        try std.testing.expect(!wb.markers_controller.view.?.show_errors);
-        try std.testing.expect(wb.markers_controller.view.?.show_warnings);
-        try std.testing.expect(!wb.markers_controller.view.?.show_infos);
-        try std.testing.expect(wb.markers_controller.view.?.active_file);
-        try std.testing.expect(wb.markers_controller.view.?.excluded_files);
+        try std.testing.expect(!wb.markers_controller.view.?.filters.get(.show_errors));
+        try std.testing.expect(wb.markers_controller.view.?.filters.get(.show_warnings));
+        try std.testing.expect(!wb.markers_controller.view.?.filters.get(.show_infos));
+        try std.testing.expect(wb.markers_controller.view.?.filters.get(.active_file));
+        try std.testing.expect(wb.markers_controller.view.?.filters.get(.excluded_files));
         try std.testing.expectEqual(@as(usize, 2), wb.markers_controller.view.?.filter_history.items.len);
         try std.testing.expectEqualStrings("boom", wb.markers_controller.view.?.filter_history.items[0]);
         try std.testing.expectEqualStrings("second", wb.markers_controller.view.?.filter_history.items[1]);

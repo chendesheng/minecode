@@ -93,9 +93,11 @@ pub const State = struct {
         if (scoped.get("useFilesExclude")) |value| if (value == .bool) {
             use_files_exclude = value.bool;
         };
-        view.setSeverityFilters(show_errors, show_warnings, show_infos) catch {};
-        view.setExcludedFilesFilter(use_files_exclude) catch {};
-        view.setActiveFileFilter(active_file) catch {};
+        view.filters.set(.show_errors, show_errors) catch {};
+        view.filters.set(.show_warnings, show_warnings) catch {};
+        view.filters.set(.show_infos, show_infos) catch {};
+        view.filters.set(.excluded_files, use_files_exclude) catch {};
+        view.filters.set(.active_file, active_file) catch {};
         if (scoped.get("filterHistory")) |value| if (value == .array) {
             for (value.array.items) |item| if (item == .string) {
                 view.addFilterHistory(item.string) catch {};
@@ -109,11 +111,11 @@ pub const State = struct {
         const view = self.view orelse return;
         scoped.put("viewMode", .{ .string = @tagName(view.view_mode) }) catch return;
         scoped.put("filter", .{ .string = view.filter_text }) catch return;
-        scoped.put("showErrors", .{ .bool = view.show_errors }) catch return;
-        scoped.put("showWarnings", .{ .bool = view.show_warnings }) catch return;
-        scoped.put("showInfos", .{ .bool = view.show_infos }) catch return;
-        scoped.put("activeFile", .{ .bool = view.active_file }) catch return;
-        scoped.put("useFilesExclude", .{ .bool = view.excluded_files }) catch return;
+        scoped.put("showErrors", .{ .bool = view.filters.get(.show_errors) }) catch return;
+        scoped.put("showWarnings", .{ .bool = view.filters.get(.show_warnings) }) catch return;
+        scoped.put("showInfos", .{ .bool = view.filters.get(.show_infos) }) catch return;
+        scoped.put("activeFile", .{ .bool = view.filters.get(.active_file) }) catch return;
+        scoped.put("useFilesExclude", .{ .bool = view.filters.get(.excluded_files) }) catch return;
         var history = std.json.Array.init(scoped.arena.allocator());
         for (view.filter_history.items) |item| history.append(.{ .string = item }) catch return;
         scoped.put("filterHistory", .{ .array = history }) catch return;

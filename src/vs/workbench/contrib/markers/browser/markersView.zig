@@ -26,6 +26,7 @@ const Emitter = @import("../../../../base/common/event.zig").Emitter;
 const model_mod = @import("./markersModel.zig");
 const MarkersModel = model_mod.MarkersModel;
 const ResourceMarkers = model_mod.ResourceMarkers;
+const MarkersFilters = @import("markersViewActions.zig").MarkersFilters;
 const filter_mod = @import("./markersFilterOptions.zig");
 const table_mod = @import("./markersTable.zig");
 const common_markers = @import("../common/markers.zig");
@@ -130,11 +131,7 @@ pub const MarkersView = struct {
     filter_history: std.array_list.Managed([]u8),
     filter_history_index: ?usize = null,
     filter_editing: bool = false,
-    show_errors: bool = true,
-    show_warnings: bool = true,
-    show_infos: bool = true,
-    active_file: bool = false,
-    excluded_files: bool = false,
+    filters: MarkersFilters,
     active_file_path: ?[]u8 = null,
 
     pub fn setIconPresenter(self: *MarkersView, icons: ?icon_presentation.IIconPresenter) void {
@@ -226,7 +223,7 @@ pub const MarkersView = struct {
     }
 
     fn onConfigurationChange(change: configuration.Change, self: *MarkersView) !void {
-        if (self.excluded_files and configuration.affectsConfiguration(change, "files.exclude")) {
+        if (self.filters.get(.excluded_files) and configuration.affectsConfiguration(change, "files.exclude")) {
             try self.refreshFilterProjection();
         }
     }
@@ -245,14 +242,14 @@ pub const MarkersView = struct {
     }
 
     fn makeFilterOptions(self: *MarkersView) !filter_mod.FilterOptions {
-        const files_exclude_roots = if (self.excluded_files) try self.getFilesExcludeExpressions() else &.{};
+        const files_exclude_roots = if (self.filters.get(.excluded_files)) try self.getFilesExcludeExpressions() else &.{};
         defer self.allocator.free(files_exclude_roots);
-        const files_exclude = if (self.excluded_files and files_exclude_roots.len == 0 and self.configuration_service != null)
+        const files_exclude = if (self.filters.get(.excluded_files) and files_exclude_roots.len == 0 and self.configuration_service != null)
             self.configuration_service.?.getValue("files.exclude")
         else
             null;
         var sibling_query: ?filter_mod.SiblingQuery = null;
-        if (self.excluded_files) {
+        if (self.filters.get(.excluded_files)) {
             if (self.host) |host| {
                 if (host.has_sibling) |callback| sibling_query = .{ .context = host.context, .callback = callback };
             }
@@ -260,9 +257,9 @@ pub const MarkersView = struct {
         return filter_mod.FilterOptions.initWithFilesExcludeRoots(
             self.allocator,
             self.filter_text,
-            self.show_warnings,
-            self.show_errors,
-            self.show_infos,
+            self.filters.get(.show_warnings),
+            self.filters.get(.show_errors),
+            self.filters.get(.show_infos),
             files_exclude,
             files_exclude_roots,
             sibling_query,
@@ -270,7 +267,7 @@ pub const MarkersView = struct {
     }
 
     fn filterResources(self: *MarkersView, buffer: *std.ArrayList(*ResourceMarkers)) ![]const *ResourceMarkers {
-        if (!self.active_file) return self.model.resourceMarkers();
+        if (!self.filters.get(.active_file)) return self.model.resourceMarkers();
         if (self.active_file_path) |path| {
             for (self.model.resourceMarkers()) |group| {
                 if (sameActiveResourcePath(group.resource.path, path)) try buffer.append(self.allocator, group);
@@ -314,14 +311,6 @@ pub const MarkersView = struct {
         try self.refreshFilterProjection();
     }
 
-    pub fn setSeverityFilters(self: *MarkersView, show_errors: bool, show_warnings: bool, show_infos: bool) !void {
-        if (self.show_errors == show_errors and self.show_warnings == show_warnings and self.show_infos == show_infos) return;
-        self.show_errors = show_errors;
-        self.show_warnings = show_warnings;
-        self.show_infos = show_infos;
-        try self.refreshFilterProjection();
-    }
-
     fn refreshFilterProjection(self: *MarkersView) !void {
         var fingerprint = self.captureSelection();
         defer if (fingerprint) |*value| value.deinit(self.allocator);
@@ -335,26 +324,18 @@ pub const MarkersView = struct {
         self.notifyChanged();
     }
 
-    pub fn setActiveFileFilter(self: *MarkersView, enabled: bool) !void {
-        if (self.active_file == enabled) return;
-        if (enabled) {
-            const current = if (self.host) |host| if (host.active_resource) |callback| callback(host.context) else null else null;
-            const owned = if (current) |path| try self.allocator.dupe(u8, path) else null;
+    fn onFiltersChanged(field: MarkersFilters.Change, self: *MarkersView) !void {
+        if (field == .active_file) {
+            const resource = if (self.host) |host| if (host.active_resource) |callback| callback(host.context) else null else null;
+            const owned = if (self.filters.get(.active_file) and resource != null) try self.allocator.dupe(u8, resource.?) else null;
             if (self.active_file_path) |path| self.allocator.free(path);
             self.active_file_path = owned;
         }
-        self.active_file = enabled;
-        try self.refreshFilterProjection();
-    }
-
-    pub fn setExcludedFilesFilter(self: *MarkersView, enabled: bool) !void {
-        if (self.excluded_files == enabled) return;
-        self.excluded_files = enabled;
         try self.refreshFilterProjection();
     }
 
     pub fn syncActiveFileFilter(self: *MarkersView) !void {
-        if (!self.active_file) return;
+        if (!self.filters.get(.active_file)) return;
         const current = if (self.host) |host| if (host.active_resource) |callback| callback(host.context) else null else null;
         const same = if (self.active_file_path) |path|
             if (current) |value| sameActiveResourcePath(path, value) else false
@@ -554,8 +535,9 @@ pub const MarkersView = struct {
         }
     }
 
-    pub fn init(allocator: Allocator) MarkersView {
-        return .{
+    pub fn init(self: *MarkersView, allocator: Allocator, keys: @import("../../../../platform/contextkey/common/contextkey.zig").IContextKeyService) !void {
+        self.* = .{
+            .filters = try MarkersFilters.init(allocator, keys),
             .allocator = allocator,
             .model = MarkersModel.init(allocator),
             .view_model = model_mod.MarkersViewModel.init(allocator),
@@ -565,6 +547,8 @@ pub const MarkersView = struct {
             .filter_history = std.array_list.Managed([]u8).init(allocator),
             .on_did_change = Emitter(void).init(allocator),
         };
+        errdefer self.deinit();
+        _ = try self.filters.on_did_change.listen(self, onFiltersChanged);
     }
 
     /// Connect a mounted view after its owner has given it a stable address.
@@ -673,6 +657,7 @@ pub const MarkersView = struct {
         self.unlisten();
         if (self.list_focus) |*focus| focus.deinit();
         self.list_focus = null;
+        self.filters.deinit();
         self.on_did_change.deinit();
         if (self.table) |table| table.deinit();
         self.table = null;

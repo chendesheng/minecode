@@ -111,13 +111,18 @@ pub const Controller = struct {
         self: *Controller,
         marker_service: ?*MarkerService,
         lists: *ListService,
+        keys: @import("../../../../platform/contextkey/common/contextkey.zig").IContextKeyService,
         workspace: *@import("../../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService,
         configuration_api: configuration.IConfigurationService,
         storage: *storage_mod.StorageService,
         view_host: MarkersViewHost,
     ) !void {
         if (self.view != null) return;
-        self.view = MarkersView.init(self.allocator);
+        self.view = @as(MarkersView, undefined);
+        self.view.?.init(self.allocator, keys) catch |err| {
+            self.view = null;
+            return err;
+        };
         self.quickfix.view = &self.view.?;
         errdefer {
             self.quickfix.view = null;
