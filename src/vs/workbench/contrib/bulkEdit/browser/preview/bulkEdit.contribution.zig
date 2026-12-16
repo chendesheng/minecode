@@ -66,6 +66,7 @@ pub const BulkEditPreviewContribution = struct {
     editors: editor_service.IEditorService,
     dialogs: dialogs.IDialogService,
     registration: ?Disposable = null,
+    finished: ?@import("../../../../../base/common/event.zig").SignalSubscription = null,
     ctx_enabled: ?contexts.IContextKey = null,
     previous_panel: ?[]u8 = null,
     active: bool = false,
@@ -75,6 +76,7 @@ pub const BulkEditPreviewContribution = struct {
         if (self.registration == null) self.registration = try service.setPreviewHandler(.{ .context = self, .preview = showPreview });
     }
     pub fn deinit(self: *BulkEditPreviewContribution) void {
+        self.detachSession();
         if (self.registration) |registration| registration.dispose();
         self.registration = null;
         if (self.ctx_enabled) |key| key.dispose();
@@ -107,10 +109,18 @@ pub const BulkEditPreviewContribution = struct {
             listener.complete(listener.context, edits);
             return null;
         };
+        self.finished = try pane.on_did_finish.listenSignal(self, onPaneFinished);
+        errdefer self.detachSession();
         return try pane.setInput(edits, listener);
     }
 
-    pub fn onPaneFinished(self: *BulkEditPreviewContribution) void {
+    fn detachSession(self: *BulkEditPreviewContribution) void {
+        if (self.finished) |subscription| subscription.dispose();
+        self.finished = null;
+    }
+
+    fn onPaneFinished(self: *BulkEditPreviewContribution) !void {
+        self.detachSession();
         self.closePreviewEditors();
         if (!self.preserve_panel) self.restore();
     }

@@ -27,11 +27,6 @@ pub const BulkEditPane = struct {
     pub const ID = "refactorPreview";
     pub const Schema = "vscode-bulkeditpreview-multieditor";
     pub const title_menu_id = actions.menu_ids.BulkEditTitle;
-    pub const Host = struct {
-        context: *anyopaque,
-        changed: *const fn (*anyopaque) void,
-        finished: *const fn (*anyopaque) void,
-    };
     pub const Services = struct {
         files: files.IFileService,
         models: models.IModelService,
@@ -45,7 +40,9 @@ pub const BulkEditPane = struct {
     };
     allocator: Allocator,
     services: Services,
-    host: Host,
+    /// Settling setInput also runs the contribution's finally block on
+    /// cancellation, even if the caller detached its result listener.
+    on_did_finish: @import("../../../../../base/common/event.zig").Emitter(void),
     session: ?*Session = null,
     group_by_file: bool = true,
     focused: bool = false,
@@ -87,7 +84,7 @@ pub const BulkEditPane = struct {
         }
         fn checked(_: usize, self: *Session) !void {
             self.owner.updateContexts();
-            self.owner.host.changed(self.owner.host.context);
+            self.owner.requestPresentation();
         }
         fn conflictClosed(context: *anyopaque, _: ?usize) void {
             const self: *Session = @ptrCast(@alignCast(context));
@@ -96,12 +93,13 @@ pub const BulkEditPane = struct {
         }
     };
 
-    pub fn init(a: Allocator, services: Services, host: Host) BulkEditPane {
+    pub fn init(a: Allocator, services: Services) BulkEditPane {
         const grouping = if (services.storage) |value| if (value.get("refactorPreview.groupByFile", .profile, null)) |stored| !std.mem.eql(u8, stored, "false") else true else true;
-        return .{ .allocator = a, .services = services, .host = host, .group_by_file = grouping };
+        return .{ .allocator = a, .services = services, .on_did_finish = .init(a), .group_by_file = grouping };
     }
     pub fn deinit(self: *BulkEditPane) void {
         self.finish(false, true);
+        self.on_did_finish.deinit();
         self.body.deinit();
         for ([_]?contextkey.IContextKey{ self.context_categories, self.context_checked, self.context_grouping }) |key| if (key) |value| value.dispose();
     }
@@ -118,6 +116,11 @@ pub const BulkEditPane = struct {
         if (self.context_checked) |key| key.set(.{ .boolean = if (session) |value| value.operations.checked.checked_count > 0 else false });
         if (self.context_grouping) |key| key.set(.{ .boolean = self.group_by_file });
     }
+    fn requestPresentation(self: *BulkEditPane) void {
+        const element = self.body.element orelse return;
+        if (ui.Window.windowOf(element.ownerDocument())) |window| window.requestPresentation();
+    }
+
     pub fn setFocus(self: *BulkEditPane, focused: bool) void {
         self.focused = focused;
         if (self.session) |session| if (session.tree_view) |view| view.setFocus(focused);
@@ -143,7 +146,7 @@ pub const BulkEditPane = struct {
         if (operations.categories.items.len < 2) self.group_by_file = true;
         self.updateContexts();
         if (provider.remaining == 0) self.createTree(session);
-        self.host.changed(self.host.context);
+        self.requestPresentation();
         return Disposable.from(Session, session, Session.cancel);
     }
     fn createTree(self: *BulkEditPane, session: *Session) void {
@@ -153,14 +156,14 @@ pub const BulkEditPane = struct {
         } else {
             session.tree_view = tree.BulkEditTree.create(self.allocator, session.operations, self.services.models, self.group_by_file) catch {
                 self.status = "Unable to prepare refactoring preview";
-                self.host.changed(self.host.context);
+                self.requestPresentation();
                 return;
             };
             session.tree_view.?.setActivateHandler(self, activate);
             session.tree_view.?.setFocus(self.focused);
             self.status = "";
         }
-        self.host.changed(self.host.context);
+        self.requestPresentation();
     }
     pub fn accept(self: *BulkEditPane) !void {
         const session = self.session orelse return;
@@ -187,9 +190,9 @@ pub const BulkEditPane = struct {
         const listener = session.listener;
         const selection: preview.BulkFileOperations.WorkspaceSelection = if (accepted) session.operations.getWorkspaceEdit(allocator) catch .{ .edits = &.{}, .owned = false } else .{ .edits = &.{}, .owned = false };
         self.updateContexts();
-        self.host.finished(self.host.context);
+        self.on_did_finish.fire({}) catch {};
         session.dispose();
-        self.host.changed(self.host.context);
+        self.requestPresentation();
         if (notify) listener.complete(listener.context, selection.edits);
         if (selection.owned) allocator.free(selection.edits);
     }
@@ -220,14 +223,14 @@ pub const BulkEditPane = struct {
         self.group_by_file = by_file;
         if (self.services.storage) |service| try service.store("refactorPreview.groupByFile", .{ .boolean = by_file }, .profile, .user);
         self.updateContexts();
-        self.host.changed(self.host.context);
+        self.requestPresentation();
     }
     fn activate(context: ?*anyopaque, element: *tree.Element) void {
         const self: *BulkEditPane = @ptrCast(@alignCast(context orelse return));
         self.openElement(element) catch |err| {
             std.log.warn("Unable to open refactoring preview: {s}", .{@errorName(err)});
             self.status = "Unable to open refactoring preview";
-            self.host.changed(self.host.context);
+            self.requestPresentation();
         };
     }
     fn openElement(self: *BulkEditPane, element: *tree.Element) !void {

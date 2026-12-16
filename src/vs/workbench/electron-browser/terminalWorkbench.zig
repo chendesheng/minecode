@@ -131,7 +131,6 @@ const markers_contribution = @import("../contrib/markers/browser/markers.contrib
 /// Upstream `Markers.MARKERS_CONTAINER_ID` and `TERMINAL_VIEW_ID`.
 const PROBLEMS_CONTAINER_ID = markers_common.Markers.MARKERS_CONTAINER_ID;
 const BulkEditPane = @import("../contrib/bulkEdit/browser/preview/bulkEditPane.zig").BulkEditPane;
-const BulkEditPreviewContribution = @import("../contrib/bulkEdit/browser/preview/bulkEdit.contribution.zig").BulkEditPreviewContribution;
 const TERMINAL_CONTAINER_ID = "terminal";
 const DEBUG_PANEL_ID = @import("../contrib/debug/browser/debug.contribution.zig").DEBUG_PANEL_ID;
 const Repl = @import("../contrib/debug/browser/repl.zig").Repl;
@@ -1658,12 +1657,7 @@ pub const TerminalWorkbench = struct {
         for (self.workspace.getWorkspace().folders.items) |folder| try self.workspaces_api.addRecentlyOpened(.{ .kind = .folder, .path = folder.resource });
         _ = try self.services.set(@import("../services/host/browser/host.zig").host_service_id, &self.host_api);
         _ = try self.services.set(@import("../../platform/label/common/label.zig").label_service_id, &self.label_api);
-        self.bulk_edit_preview = BulkEditPane.init(self.allocator, .{ .files = self.file_service_api, .models = self.model_service_api, .text = self.text_model_api, .editors = self.editor_api, .window = &self.window_events, .dialogs = self.dialog_api, .storage = self.storage_service.api, .menus = &self.menu_service, .context_menu = self.context_menu_api }, .{ .context = self, .changed = requestWorkbenchFrame, .finished = struct {
-            fn finish(context: *anyopaque) void {
-                const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                if (host.contributions.getIfCreated(BulkEditPreviewContribution)) |contribution| contribution.onPaneFinished();
-            }
-        }.finish });
+        self.bulk_edit_preview = BulkEditPane.init(self.allocator, .{ .files = self.file_service_api, .models = self.model_service_api, .text = self.text_model_api, .editors = self.editor_api, .window = &self.window_events, .dialogs = self.dialog_api, .storage = self.storage_service.api, .menus = &self.menu_service, .context_menu = self.context_menu_api });
         const Body = @import("../browser/parts/paneCompositePart.zig").CompositeBody;
         try self.bulk_edit_preview.?.bindContextKeys(self.core.context_keys);
         try self.markers_controller.bindContextKeys(self.core.context_keys);

@@ -448,10 +448,6 @@ test "BulkEditPreview: DOM tree paints checked rows, token context, focus and ho
 
 test "BulkEditPreview: pane renders its empty message as DOM" {
     const Pane = @import("../../browser/preview/bulkEditPane.zig").BulkEditPane;
-    const Noop = struct {
-        fn changed(_: *anyopaque) void {}
-        fn finished(_: *anyopaque) void {}
-    };
     // Rendering the empty state only touches the pane's own DOM state; the
     // service interfaces are never resolved on this path.
     var ui_window = try ui.Window.init(a, .{ .cols = 48, .rows = 6 });
@@ -467,7 +463,7 @@ test "BulkEditPreview: pane renders its empty message as DOM" {
         .dialogs = undefined,
         .menus = undefined,
         .context_menu = undefined,
-    }, .{ .context = undefined, .changed = Noop.changed, .finished = Noop.finished });
+    });
     defer pane.deinit();
     try pane.body.mount(parent);
     pane.render(ui.Rect.fromFloats(0, 0, 48, 6), false, null);
@@ -502,11 +498,9 @@ test "BulkEditPreview: mounted Apply and Discard cancel on mismatched release" {
     const Host = struct {
         finished_count: usize = 0,
 
-        fn onFinished(context: *anyopaque) void {
-            const self: *@This() = @ptrCast(@alignCast(context));
+        fn onFinished(self: *@This()) !void {
             self.finished_count += 1;
         }
-        fn onChanged(_: *anyopaque) void {}
     };
 
     var queue: Queue = .{ .io = std.testing.io };
@@ -538,8 +532,10 @@ test "BulkEditPreview: mounted Apply and Discard cancel on mismatched release" {
         .dialogs = undefined,
         .menus = undefined,
         .context_menu = undefined,
-    }, .{ .context = &host, .changed = Host.onChanged, .finished = Host.onFinished });
+    });
     defer pane.deinit();
+    const finished = try pane.on_did_finish.listenSignal(&host, Host.onFinished);
+    defer finished.dispose();
     const listener: bulk.PreviewListener = .{ .context = &completion, .complete = Completion.complete };
 
     try pane.mount(root);
