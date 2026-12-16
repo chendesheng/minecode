@@ -100,9 +100,9 @@ fn ownsEditor(workbench: *const Workbench, editor: *const Editor) bool {
 
 fn clickActivity(workbench: *Workbench, y: usize) !void {
     var event = ui.MouseEvent{ .kind = .down, .button = .left, .x = 1, .y = y };
-    try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &event));
+    try dispatchWindowPointer(workbench, event);
     event.kind = .up;
-    try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &event));
+    try dispatchWindowPointer(workbench, event);
 }
 
 fn clickStatusEntry(workbench: *Workbench, id: []const u8) !bool {
@@ -2306,7 +2306,7 @@ test "Workbench: sidebar renders and opens a file" {
 
     const explorer_body = workbench.explorer.container.?.bodyRect("explorer").?;
     const click = ui.MouseEvent{ .kind = .down, .x = 4, .y = explorer_body.y.snap() + 1 };
-    try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &click));
+    try dispatchWindowPointer(workbench, click);
     pumpOpenForTests(workbench);
     try std.testing.expectEqual(@as(usize, 2), workbench.tabCount());
     try std.testing.expectEqualStrings("side_open.txt", workbench.activeTab().?.input.getName());
@@ -2649,7 +2649,7 @@ test "Workbench: search chevron and replace all confirmation update an open edit
         .y = y + control.y.snap(),
     };
     try std.testing.expect(!view.widget.replace_visible);
-    try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &down));
+    try dispatchWindowPointer(workbench, down);
     try std.testing.expect(view.widget.replace_visible);
     try view.widget.setValue(.search, "alpha");
     try view.widget.setValue(.replace, "omega");
@@ -2665,14 +2665,14 @@ test "Workbench: search chevron and replace all confirmation update an open edit
         .x = x + replace_all.x.snap(),
         .y = y + replace_all.y.snap(),
     };
-    try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &click));
+    try dispatchWindowPointer(workbench, click);
     try std.testing.expect(view.replace_confirmation != null);
     try std.testing.expectEqual(@as(usize, 3), view.matchCount());
     var escape = ui.KeyEvent{ .key = .escape };
     workbench.ui_window.document().dispatchEvent(&escape);
     try std.testing.expect(escape.default_prevented);
     try std.testing.expect(view.replace_confirmation == null);
-    try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &click));
+    try dispatchWindowPointer(workbench, click);
     var enter = ui.KeyEvent{ .key = .enter };
     workbench.ui_window.document().dispatchEvent(&enter);
     try std.testing.expect(enter.default_prevented);
@@ -2739,13 +2739,13 @@ test "Workbench: excludes gear toggles excluded and ignored files" {
     // checked state has to stay visible under the hover rule (upstream sets
     // the active background inline, which a :hover rule does not override).
     const move = ui.MouseEvent{ .kind = .move, .x = x, .y = y };
-    try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &move));
+    try dispatchWindowPointer(workbench, move);
     try renderFrame(workbench, &out.writer);
     const hovered = workbench.ui_window.grid();
     try std.testing.expectEqual(ui.cell.packColor(checked_bg), hovered.bg[hovered.index(x, y)]);
 
     const click = ui.MouseEvent{ .kind = .down, .button = .left, .x = x, .y = y };
-    try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &click));
+    try dispatchWindowPointer(workbench, click);
     try std.testing.expect(!view.widget.use_excludes);
     try renderFrame(workbench, &out.writer);
     const unchecked = workbench.ui_window.grid();
@@ -2753,7 +2753,7 @@ test "Workbench: excludes gear toggles excluded and ignored files" {
     try waitForSearch(workbench);
     try std.testing.expectEqual(@as(usize, 2), view.model.result.count());
 
-    try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &click));
+    try dispatchWindowPointer(workbench, click);
     try std.testing.expect(view.widget.use_excludes);
     try renderFrame(workbench, &out.writer);
     try waitForSearch(workbench);
@@ -2785,9 +2785,9 @@ test "Workbench: activity bar switches view containers" {
     defer out.deinit();
     try renderFrame(workbench, &out.writer);
     const search_click = ui.MouseEvent{ .kind = .down, .x = 1, .y = 2, .button = .left };
-    try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &search_click));
+    try dispatchWindowPointer(workbench, search_click);
     try std.testing.expectEqual(@as(usize, 0), workbench.activeActivity());
-    try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &.{ .kind = .up, .x = 1, .y = 3, .button = .left }));
+    try dispatchWindowPointer(workbench, .{ .kind = .up, .x = 1, .y = 3, .button = .left });
     try std.testing.expectEqual(@as(usize, 0), workbench.activeActivity());
     try clickActivity(workbench, 2);
     try std.testing.expectEqual(@as(usize, 1), workbench.activeActivity());
@@ -2816,7 +2816,7 @@ test "Workbench: activity bar switches view containers" {
 
     // A click below the last entry changes nothing.
     const empty_rail_click = ui.MouseEvent{ .kind = .down, .x = 1, .y = 5 };
-    try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &empty_rail_click));
+    try dispatchWindowPointer(workbench, empty_rail_click);
     try std.testing.expectEqual(@as(usize, 3), workbench.activeActivity());
     try std.testing.expectEqual(@as(usize, 4), workbench.activity_bar_part.count());
 
@@ -3775,7 +3775,7 @@ test "Workbench: opens a folder workspace with no initial tabs" {
 
     const explorer_body = workbench.explorer.container.?.bodyRect("explorer").?;
     const click = ui.MouseEvent{ .kind = .down, .x = 4, .y = explorer_body.y.snap() };
-    try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &click));
+    try dispatchWindowPointer(workbench, click);
     pumpOpenForTests(workbench);
     try std.testing.expectEqual(@as(usize, 1), workbench.tabCount());
     try std.testing.expectEqualStrings("folder_file.txt", workbench.activeTab().?.input.getName());
@@ -3810,7 +3810,7 @@ test "Workbench: Explorer click keeps list focus and j/k navigation" {
 
     const body = wb.explorer.container.?.bodyRect("explorer").?;
     const click = ui.MouseEvent{ .kind = .down, .x = 4, .y = body.y.snap() };
-    try std.testing.expect(terminal_workbench.handleSidebarMouse(wb, &click));
+    try dispatchWindowPointer(wb, click);
     pumpOpenForTests(wb);
     try std.testing.expectEqual(@as(usize, 1), wb.tabCount());
     try std.testing.expectEqualStrings("a.txt", wb.activeTab().?.input.getName());
@@ -3840,7 +3840,7 @@ test "Workbench: Explorer click keeps list focus and j/k navigation" {
 
     // Clicking the already-open preview again takes the existing-input path,
     // which focuses the editor unless the preview open preserves focus.
-    try std.testing.expect(terminal_workbench.handleSidebarMouse(wb, &click));
+    try dispatchWindowPointer(wb, click);
     pumpOpenForTests(wb);
     try std.testing.expectEqualStrings("a.txt", wb.activeTab().?.input.getName());
     try std.testing.expectEqual(Focus.sidebar, wb.focus);
@@ -6715,7 +6715,7 @@ test "Workbench: activity bar gear opens the manage menu" {
     try std.testing.expect(std.mem.indexOf(u8, gap_row, "⚙") == null);
 
     const click = ui.MouseEvent{ .kind = .down, .x = 1, .y = gear_y };
-    try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &click));
+    try dispatchWindowPointer(workbench, click);
     const popup = workbench.context_menu_service.current.?.popup.?;
     // The rail menu opens beside the gear row like upstream's right-aligned
     // activity action instead of covering the rail.
@@ -7185,7 +7185,7 @@ test "Workbench: wheel scrolls search results without moving the selection" {
     const x = view.last_rect.x.snap() + 2;
     const y = view.last_rect.y.snap() + view.results_y + 1;
     const wheel = ui.MouseEvent{ .kind = .wheel, .x = x, .y = y, .delta_y = 1 };
-    try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &wheel));
+    try dispatchWindowPointer(workbench, wheel);
     try std.testing.expect(view.scroll > scroll_before);
     try std.testing.expectEqual(selected_before, view.selected);
 
@@ -7227,8 +7227,8 @@ test "Workbench: search input focus follows presses, not hover" {
     // field keeps the caret and panel focus does not change.
     const x = view.last_rect.x.snap() + 2;
     const y = view.last_rect.y.snap() + view.header_rows + view.widget.layout.search_y;
-    var hover = ui.MouseEvent{ .kind = .move, .x = x, .y = y };
-    try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &hover));
+    const hover = ui.MouseEvent{ .kind = .move, .x = x, .y = y };
+    try dispatchWindowPointer(workbench, hover);
     try std.testing.expect(view.panel_focused);
     try std.testing.expectEqual(search_widget_mod.Field.replace, view.widget.focus_field);
     out.clearRetainingCapacity();
@@ -7237,8 +7237,8 @@ test "Workbench: search input focus follows presses, not hover" {
     try std.testing.expect(view.widget.replace.focused);
 
     // A press does move focus and the caret.
-    var down = ui.MouseEvent{ .kind = .down, .x = x, .y = y, .button = .left };
-    try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &down));
+    const down = ui.MouseEvent{ .kind = .down, .x = x, .y = y, .button = .left };
+    try dispatchWindowPointer(workbench, down);
     try std.testing.expectEqual(search_widget_mod.Field.search, view.widget.focus_field);
     out.clearRetainingCapacity();
     try renderFrame(workbench, &out.writer);
@@ -9992,7 +9992,7 @@ test "Workbench: Explorer expands a directory symlink and opens a file inside" {
         .y = top + (RowPosition.find(sidebar, link) orelse return error.TestUnexpectedResult),
         .button = .left,
     };
-    try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &link_click));
+    try dispatchWindowPointer(workbench, link_click);
     try std.testing.expect(sidebar.hasPendingLoad());
     // Drive the same window scheduler and completion event as the running
     // workbench rather than waiting on the old detached worker directly.
@@ -10010,7 +10010,7 @@ test "Workbench: Explorer expands a directory symlink and opens a file inside" {
         .y = top + (RowPosition.find(sidebar, inner_item) orelse return error.TestUnexpectedResult),
         .button = .left,
     };
-    try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &inner_click));
+    try dispatchWindowPointer(workbench, inner_click);
     pumpOpenForTests(workbench);
     const tab = workbench.activeTab() orelse return error.TestUnexpectedResult;
     try std.testing.expectEqualStrings(inner_path, tab.editor.path);
@@ -10306,15 +10306,15 @@ test "Workbench: Explorer resource navigator centralizes keyboard and pointer op
     const body = wb.explorer.container.?.bodyRect("explorer") orelse return error.ExpectedExplorerBody;
     const click_x = body.x.snap() + 10;
     const click_y = body.y.snap() + (Row.locate(sidebar, file_a) orelse return error.ExpectedFileRow);
-    var single_click = ui.MouseEvent{ .kind = .down, .button = .left, .x = click_x, .y = click_y };
-    try std.testing.expect(terminal_workbench.handleSidebarMouse(wb, &single_click));
+    const single_click = ui.MouseEvent{ .kind = .down, .button = .left, .x = click_x, .y = click_y };
+    try dispatchWindowPointer(wb, single_click);
     pumpOpenForTests(wb);
     try std.testing.expectEqual(@as(usize, 1), wb.tabCount());
     try std.testing.expectEqualStrings("navigator-b.txt", wb.activeTab().?.input.getName());
 
     var double_click = single_click;
     double_click.detail = 2;
-    try std.testing.expect(terminal_workbench.handleSidebarMouse(wb, &double_click));
+    try dispatchWindowPointer(wb, double_click);
     pumpOpenForTests(wb);
     try std.testing.expectEqual(@as(usize, 2), wb.tabCount());
     try std.testing.expectEqualStrings("navigator-a.txt", wb.activeTab().?.input.getName());
@@ -10327,8 +10327,8 @@ test "Workbench: Explorer resource navigator centralizes keyboard and pointer op
     wb.focusSidebar();
     const source_group = wb.part.service.activeGroup();
     const y_b = body.y.snap() + (Row.locate(sidebar, file_b) orelse return error.ExpectedFileRow);
-    var side_click = ui.MouseEvent{ .kind = .down, .button = .left, .x = click_x, .y = y_b, .mods = .{ .alt = true } };
-    try std.testing.expect(terminal_workbench.handleSidebarMouse(wb, &side_click));
+    const side_click = ui.MouseEvent{ .kind = .down, .button = .left, .x = click_x, .y = y_b, .mods = .{ .alt = true } };
+    try dispatchWindowPointer(wb, side_click);
     pumpOpenForTests(wb);
     try std.testing.expectEqual(@as(usize, 2), wb.groupCount());
     try std.testing.expect(wb.part.service.activeGroup() == source_group);
@@ -10341,7 +10341,7 @@ test "Workbench: Explorer resource navigator centralizes keyboard and pointer op
     }
     try std.testing.expectEqualStrings("navigator-b.txt", destination_name);
     // Repeated Alt-clicking reuses the side group without stealing focus.
-    try std.testing.expect(terminal_workbench.handleSidebarMouse(wb, &side_click));
+    try dispatchWindowPointer(wb, side_click);
     pumpOpenForTests(wb);
     try std.testing.expectEqual(@as(usize, 2), wb.groupCount());
     try std.testing.expect(wb.part.service.activeGroup() == source_group);
@@ -10390,8 +10390,8 @@ test "Workbench: Ctrl-click toggles Explorer selection without opening a resourc
     // onPointer, so no ResourceNavigator open event is emitted.
     try std.testing.expectEqual(@as(usize, 0), wb.tabCount());
     const before = selection.getSelection();
-    var ctrl_click = ui.MouseEvent{ .kind = .down, .button = .left, .x = body.x.snap() + 10, .y = y_b, .mods = .{ .ctrl = true } };
-    try std.testing.expect(terminal_workbench.handleSidebarMouse(wb, &ctrl_click));
+    const ctrl_click = ui.MouseEvent{ .kind = .down, .button = .left, .x = body.x.snap() + 10, .y = y_b, .mods = .{ .ctrl = true } };
+    try dispatchWindowPointer(wb, ctrl_click);
     pumpOpenForTests(wb);
     try std.testing.expectEqual(@as(usize, 0), wb.tabCount());
     try std.testing.expectEqual(@as(usize, 1), wb.groupCount());
@@ -10401,7 +10401,7 @@ test "Workbench: Ctrl-click toggles Explorer selection without opening a resourc
     try std.testing.expect(std.mem.indexOfScalar(usize, selection.getSelection(), Row.locate(sidebar, file_b).?) != null);
 
     // A second Ctrl-click removes the row again, still without opening it.
-    try std.testing.expect(terminal_workbench.handleSidebarMouse(wb, &ctrl_click));
+    try dispatchWindowPointer(wb, ctrl_click);
     pumpOpenForTests(wb);
     try std.testing.expectEqual(@as(usize, 0), wb.tabCount());
     try std.testing.expectEqual(@as(usize, 1), selection.getSelection().len);
@@ -11854,10 +11854,10 @@ test "Workbench: Settings Manage gear moves to the title bar with the horizontal
 
     // Clicking a composite bar item switches the view container.
     var search_click = ui.MouseEvent{ .kind = .down, .button = .left, .x = 4, .y = 1 };
-    try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &search_click));
+    try dispatchWindowPointer(workbench, search_click);
     try std.testing.expectEqual(@as(usize, 0), workbench.activeActivity());
     search_click.kind = .up;
-    try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &search_click));
+    try dispatchWindowPointer(workbench, search_click);
     try std.testing.expectEqual(@as(usize, 1), workbench.activeActivity());
 
     out.clearRetainingCapacity();
@@ -13063,8 +13063,11 @@ test "Workbench: right sidebar moves its rail, hit targets and snapping sash tog
     var frame = std.Io.Writer.Allocating.init(allocator);
     defer frame.deinit();
     try renderFrame(wb, &frame.writer);
-    try std.testing.expect(!terminal_workbench.handleSidebarMouse(wb, &.{ .x = 1, .y = 2, .kind = .move }));
-    try std.testing.expect(terminal_workbench.handleSidebarMouse(wb, &.{ .x = 89, .y = 1, .kind = .move }));
+    try dispatchWindowPointer(wb, .{ .x = 1, .y = 2, .kind = .move });
+    const rail = wb.activity_bar_part.dom_root.?;
+    try std.testing.expect(!rail.contains(wb.ui_window.document().hoverTarget()));
+    try dispatchWindowPointer(wb, .{ .x = 89, .y = 1, .kind = .move });
+    try std.testing.expect(rail.contains(wb.ui_window.document().hoverTarget()));
     const edge = rects.sidebar.x.snap();
     const initial = wb.layout.size(.sidebar);
     try sidebarMouseForTest(wb, .down, edge);
@@ -13395,9 +13398,9 @@ test "Workbench: side bar part paints the title and runs its actions" {
         }
     }
     var clear_click = ui.MouseEvent{ .kind = .down, .button = .left, .x = clear_x.?, .y = title_y };
-    try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &clear_click));
+    try dispatchWindowPointer(workbench, clear_click);
     clear_click.kind = .up;
-    try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &clear_click));
+    try dispatchWindowPointer(workbench, clear_click);
     try std.testing.expectEqual(@as(usize, 0), view.rows.items.len);
 
     const details = view.widget.controlRect(.more).?;
@@ -13408,7 +13411,7 @@ test "Workbench: side bar part paints the title and runs its actions" {
         .y = ui.cell.snap(view.last_rect.floatY() + details.floatY()),
     };
     try std.testing.expect(details_click.y > title_y);
-    try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &details_click));
+    try dispatchWindowPointer(workbench, details_click);
     try std.testing.expectEqual(!details_before, view.widget.details_visible);
     try std.testing.expectEqual(search_widget_mod.Field.includes, view.widget.focus_field);
 }
@@ -13451,7 +13454,7 @@ test "Workbench: search guides, preview ellipses and the Open in editor link" {
     try std.testing.expect(std.mem.indexOf(u8, snippet, "alpha") != null);
 
     const move = ui.MouseEvent{ .kind = .move, .x = x + 4, .y = y };
-    try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &move));
+    try dispatchWindowPointer(workbench, move);
     try renderFrame(workbench, &out.writer);
     const hovered = workbench.ui_window.grid();
     try std.testing.expectEqual(@as(u32, '│'), hovered.cluster[hovered.index(x, y)]);
@@ -13464,13 +13467,16 @@ test "Workbench: search guides, preview ellipses and the Open in editor link" {
     const status = try hovered.rowText(allocator, link_y);
     defer allocator.free(status);
     try std.testing.expect(std.mem.indexOf(u8, status, "2 results in 1 file - Open in editor") != null);
-    try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &.{ .kind = .move, .x = link_x, .y = link_y }));
+    try dispatchWindowPointer(workbench, .{ .kind = .move, .x = link_x, .y = link_y });
     try std.testing.expectEqual(ui.Pointer.pointer, workbench.ui_window.pointer);
+    try std.testing.expect(view.open_in_editor_hovered);
     try renderFrame(workbench, &out.writer);
+    try dispatchWindowPointer(workbench, .{ .kind = .move, .x = link_x, .y = workbench.rows - 1 });
+    try std.testing.expect(!view.open_in_editor_hovered);
     const after_hover = workbench.ui_window.grid();
     try std.testing.expectEqual(@as(u32, ' '), after_hover.cluster[after_hover.index(x, y)]);
 
-    try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &.{ .kind = .down, .button = .left, .x = link_x, .y = link_y }));
+    try dispatchWindowPointer(workbench, .{ .kind = .down, .button = .left, .x = link_x, .y = link_y });
     const snapshot = workbench.activeTab().?;
     try std.testing.expectEqualStrings("Search: alpha", snapshot.input.getName());
     try std.testing.expect(snapshot.editor.read_only);
@@ -13544,7 +13550,7 @@ test "Workbench: search aligns nested guides and keeps the link inline at the re
     try std.testing.expectEqual(@as(u32, '▾'), grid.cluster[grid.index(folder_col, y)]);
     try std.testing.expectEqual(@as(u32, '▾'), grid.cluster[grid.index(file_col, y + 1)]);
     const move = ui.MouseEvent{ .kind = .move, .x = x + 5, .y = y + 2 };
-    try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &move));
+    try dispatchWindowPointer(workbench, move);
     try renderFrame(workbench, &out.writer);
     const hovered = workbench.ui_window.grid();
     try std.testing.expect(hovered.borderSetAt(folder_col, y + 1).strokeAt(ui.cell_border.Segment.v_top) != null);
@@ -14205,13 +14211,13 @@ test "Workbench: git scm integration, shared working files and read-only revisio
             .x = header.x.snap() + 2,
             .y = header.y.snap(),
         };
-        try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &hover));
+        try dispatchWindowPointer(workbench, hover);
         try std.testing.expect(!workbench.scm.view_model.?.isCollapsed("changes"));
         hover.kind = .click;
         hover.button = .left;
-        try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &hover));
+        try dispatchWindowPointer(workbench, hover);
         try std.testing.expect(workbench.scm.view_model.?.isCollapsed("changes"));
-        try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &hover));
+        try dispatchWindowPointer(workbench, hover);
         try std.testing.expect(!workbench.scm.view_model.?.isCollapsed("changes"));
     }
 
@@ -14243,8 +14249,8 @@ test "Workbench: git scm integration, shared working files and read-only revisio
     defer hover_frame.deinit();
     try renderFrame(workbench, &hover_frame.writer);
     const graph_body = workbench.scm.container.?.bodyRect("graph") orelse return error.TestExpectedGraphBody;
-    var body_move = ui.MouseEvent{ .kind = .move, .x = graph_body.x.snap() + 2, .y = graph_body.y.snap() };
-    try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &body_move));
+    const body_move = ui.MouseEvent{ .kind = .move, .x = graph_body.x.snap() + 2, .y = graph_body.y.snap() };
+    try dispatchWindowPointer(workbench, body_move);
     try std.testing.expect(history_view.hoveredRow() != null);
     try std.testing.expect(history_view.hoverContent() != null);
     history_view.clearHover();
@@ -14594,8 +14600,8 @@ test "Workbench: SCM headers toggle on click and Load More pages the history" {
     const header_start = header.x.snap();
     const header_end = header_start + header.w.snap();
     const header_element = container.headers.items[3].body.element orelse return error.TestExpectedScmContainer;
-    var over_title = ui.MouseEvent{ .kind = .move, .x = header_start + 1, .y = graph_header_y };
-    try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &over_title));
+    const over_title = ui.MouseEvent{ .kind = .move, .x = header_start + 1, .y = graph_header_y };
+    try dispatchWindowPointer(workbench, over_title);
     try std.testing.expect(!container.model.isCollapsed("graph"));
     for (container.headers.items[3].nodes.items) |entry| {
         if (entry.id.len != 0) try std.testing.expect(!entry.node.isHovered());
@@ -14612,8 +14618,8 @@ test "Workbench: SCM headers toggle on click and Load More pages the history" {
     }
     try std.testing.expect(action_x != null);
     const mode_before = view.view_mode;
-    var over_action = ui.MouseEvent{ .kind = .move, .x = action_x.?, .y = graph_header_y };
-    try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &over_action));
+    const over_action = ui.MouseEvent{ .kind = .move, .x = action_x.?, .y = graph_header_y };
+    try dispatchWindowPointer(workbench, over_action);
     try std.testing.expectEqual(mode_before, view.view_mode);
     try std.testing.expect(!container.model.isCollapsed("graph"));
     const hovered = header_element.ownerDocument().hoverTarget();
@@ -14625,7 +14631,7 @@ test "Workbench: SCM headers toggle on click and Load More pages the history" {
     try std.testing.expect(on_action);
 
     const graph_press = ui.MouseEvent{ .kind = .down, .button = .left, .x = action_x.?, .y = graph_header_y };
-    try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &graph_press));
+    try dispatchWindowPointer(workbench, graph_press);
     try std.testing.expect(workbench.context_menu_service.current != null);
     const graph_menu = workbench.context_menu_service.current.?.popup.?;
     try std.testing.expect(!workbench.isQuickAccessOpen());
@@ -14651,27 +14657,27 @@ test "Workbench: SCM headers toggle on click and Load More pages the history" {
     try std.testing.expectEqual(.list, changes.viewMode());
 
     const header_context = ui.MouseEvent{ .kind = .down, .button = .right, .x = header_start + 1, .y = graph_header_y };
-    try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &header_context));
+    try dispatchWindowPointer(workbench, header_context);
     const view_items = workbench.context_menu_service.current.?.popup.?.items;
     try std.testing.expectEqualStrings("Graph", view_items[view_items.len - 1].label);
     try std.testing.expect(view_items[view_items.len - 1].checked);
     try std.testing.expect(workbench.context_menu_service.handleKey(&.{ .key = .escape }));
 
     // Moving back over the title clears the action hover.
-    try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &over_title));
+    try dispatchWindowPointer(workbench, over_title);
     for (container.headers.items[3].nodes.items) |entry| {
         if (entry.id.len != 0) try std.testing.expect(!entry.node.isHovered());
     }
 
     // The left click toggles the section; a second click restores it for the
     // Load More click below.
-    var header_click = ui.MouseEvent{ .kind = .click, .x = header_start + 1, .y = graph_header_y, .button = .left };
-    try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &header_click));
+    const header_click = ui.MouseEvent{ .kind = .click, .x = header_start + 1, .y = graph_header_y, .button = .left };
+    try dispatchWindowPointer(workbench, header_click);
     try std.testing.expect(container.model.isCollapsed("graph"));
     try renderFrame(workbench, &out.writer);
     const collapsed_y = ui.cell.snap(container.sections.items[1].header_rect.floatY());
-    var expand_click = ui.MouseEvent{ .kind = .click, .x = header_start + 1, .y = collapsed_y, .button = .left };
-    try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &expand_click));
+    const expand_click = ui.MouseEvent{ .kind = .click, .x = header_start + 1, .y = collapsed_y, .button = .left };
+    try dispatchWindowPointer(workbench, expand_click);
     try std.testing.expect(!container.model.isCollapsed("graph"));
     try renderFrame(workbench, &out.writer);
 
@@ -14679,8 +14685,8 @@ test "Workbench: SCM headers toggle on click and Load More pages the history" {
     try std.testing.expect(body.h.snap() >= 3);
     const x = body.x.snap() + 2;
     const y = body.y.snap() + 2;
-    var click = ui.MouseEvent{ .kind = .down, .x = x, .y = y, .button = .left };
-    try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &click));
+    const click = ui.MouseEvent{ .kind = .down, .x = x, .y = y, .button = .left };
+    try dispatchWindowPointer(workbench, click);
     try std.testing.expectEqual(@as(usize, 3), view.rows.items.len);
     try pumpHistoryForTests(workbench);
     try std.testing.expectEqual(@as(usize, 4), view.rows.items.len);
@@ -21556,8 +21562,8 @@ test "Workbench: git sync pushes commits created outside the workbench from both
         defer allocator.free(row);
         if (std.mem.indexOf(u8, row, "Sync Changes") != null) break row_y;
     } else return error.TestExpectedSyncButton;
-    var click = ui.MouseEvent{ .kind = .down, .x = body.x.snap() + 3, .y = click_y, .button = .left };
-    try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &click));
+    const click = ui.MouseEvent{ .kind = .down, .x = body.x.snap() + 3, .y = click_y, .button = .left };
+    try dispatchWindowPointer(workbench, click);
     try pumpGitOperations(workbench);
 
     try std.testing.expectEqual(@as(usize, 0), provider.repository.stateRef().head.?.ahead.?);

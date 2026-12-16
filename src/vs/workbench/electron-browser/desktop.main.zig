@@ -1227,7 +1227,6 @@ const InputDelivery = struct {
                     }
                 } else {
                     if (terminal_workbench.handleSashMouse(workbench, event)) return;
-                    if (terminal_workbench.handleSidebarMouse(workbench, event)) return;
                     if (terminal_workbench.handleTabMouse(workbench, event)) return;
                 }
 

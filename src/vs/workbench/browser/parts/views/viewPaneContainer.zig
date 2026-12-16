@@ -209,7 +209,6 @@ pub const ViewPaneContainer = struct {
     focused_body: ?[]const u8 = null,
     focused_action: ?usize = null,
     hovered_pane: ?[]const u8 = null,
-    pointer: ui.Pointer = .default,
     header_press: ?HeaderPress = null,
     header_events: ?MouseEventFactory = null,
     header_host: ?struct {
@@ -292,7 +291,7 @@ pub const ViewPaneContainer = struct {
         errdefer element.remove();
         element.setFocusable(true);
         try element.setTabIndex(-1);
-        try element.addEventListener(.{ .context = self, .key_down = onKeyDown, .mouse_move = onHeaderMouse, .mouse_down = onHeaderMouse, .click = onHeaderMouse });
+        try element.addEventListener(.{ .context = self, .key_down = onKeyDown, .mouse_move = onHeaderMouse, .mouse_leave = onMouseLeave, .mouse_down = onHeaderMouse, .click = onHeaderMouse });
         self.element = element.retain();
     }
 
@@ -1035,11 +1034,18 @@ pub const ViewPaneContainer = struct {
         return mouse.default_prevented;
     }
 
+    fn onMouseLeave(context: ?*anyopaque, _: *ui.MouseEvent) void {
+        const self: *ViewPaneContainer = @ptrCast(@alignCast(context.?));
+        self.clearHover();
+        self.sash_hovered = null;
+    }
+
     fn onSashTarget(context: ?*anyopaque, event: *ui.MouseEvent) void {
         const self: *ViewPaneContainer = @ptrCast(@alignCast(context.?));
         const node = event.current_target orelse return;
         const index = std.fmt.parseInt(usize, node.getAttribute("data-sash") orelse return, 10) catch return;
         if (index >= self.sashes.items.len or !self.onSashMouse(event, index)) return;
+        if (event.kind == .move) self.clearHover();
         if (self.sash_dragging != null and self.sash_events == null) {
             self.sash_events = MouseEventFactory.init(node, self, onSashDrag) catch {
                 self.cancelSashDrag();
@@ -1202,11 +1208,12 @@ pub const ViewPaneContainer = struct {
         if (event.kind == .move) self.enterPane(id);
         const handled = self.handleBodyMouse(id, event) catch false;
         if (event.kind == .move) {
+            const window = event.current_target.?.ownerDocument().defaultView() orelse return;
             if (event.current_target == self.fixed_header_element) {
-                self.pointer = .text;
+                window.pointer = .text;
             } else if (self.paneIndex(id)) |index| {
                 const pane = self.panes.items[index];
-                if (pane.pointer_at) |pointer| self.pointer = pointer(pane.context, event, self.bodyRect(id) orelse return);
+                if (pane.pointer_at) |pointer| window.pointer = pointer(pane.context, event, self.bodyRect(id) orelse return);
             }
         }
         if (handled) {
@@ -1303,6 +1310,7 @@ pub const ViewPaneContainer = struct {
                 .context = self,
                 .mouse_down = onSashTarget,
                 .mouse_move = onSashTarget,
+                .mouse_leave = onMouseLeave,
                 .mouse_up = onSashTarget,
             });
             _ = try layer.appendChild(node);
@@ -1736,7 +1744,7 @@ pub const ViewPaneContainer = struct {
         if (event.kind == .move) {
             self.enterPane(null);
             self.hovered_pane = viewAtHit(hit);
-            self.pointer = .pointer;
+            if (event.current_target.?.ownerDocument().defaultView()) |window| window.pointer = .pointer;
         }
         const result = self.handleHeaderTarget(event, hit) orelse return;
         event.preventDefault();
@@ -1862,7 +1870,6 @@ pub const ViewPaneContainer = struct {
             }
         };
         self.hovered_pane = id;
-        self.pointer = .default;
     }
 
     pub fn clearHover(self: *ViewPaneContainer) void {

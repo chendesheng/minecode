@@ -156,8 +156,16 @@ pub const SidebarPart = struct {
     fn createContentArea(base: *Part, parent: *ui.Node) !*ui.Node {
         const self: *SidebarPart = @fieldParentPtr("base", base);
         const content = try self.pane.createContentArea(parent);
-        try content.addEventListener(.{ .context = self, .capture = true, .key_down = onContentKey });
+        try content.addEventListener(.{ .context = self, .capture = true, .key_down = onContentKey, .mouse_down = onContentPress });
         return content;
+    }
+
+    // Focus the part before the target chooses a field or list. A press
+    // within the focused part must preserve the current search field.
+    fn onContentPress(ctx: ?*anyopaque, _: *ui.MouseEvent) void {
+        const self: *SidebarPart = @ptrCast(@alignCast(ctx.?));
+        if (self.focused) return;
+        if (self.layout_service_api) |service| service.focusPart(.sidebar);
     }
 
     // Terminal aliases for opening the numbered activities. Capture before
@@ -194,7 +202,6 @@ pub const SidebarPart = struct {
 
     fn onHeaderAction(context: *anyopaque, container: *ViewPaneContainer, result: @import("../views/viewPaneContainer.zig").HeaderEvent, event: *ui.MouseEvent) void {
         const self: *SidebarPart = @ptrCast(@alignCast(context));
-        if (event.kind == .down) if (self.layout_service_api) |service| service.focusPart(.sidebar);
         const menus = self.view_menus orelse return;
         switch (result) {
             .handled => {},

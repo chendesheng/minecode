@@ -635,8 +635,8 @@ test "benchmark: explorer sidebar scroll" {
     var best_us: i64 = std.math.maxInt(i64);
     for (0..frames) |_| {
         const start = nowUs(io);
-        const wheel = ui.MouseEvent{ .kind = .wheel, .x = x, .y = y, .delta_y = 1 };
-        _ = terminal_workbench.handleSidebarMouse(workbench, &wheel);
+        var wheel = ui.MouseEvent{ .kind = .wheel, .x = x, .y = y, .delta_y = 1 };
+        _ = try workbench.ui_window.dispatchMouseAt(&wheel);
         try renderFrame(workbench, &out.writer);
         out.clearRetainingCapacity();
         const elapsed = nowUs(io) - start;

@@ -1482,9 +1482,19 @@ pub const SearchView = struct {
         event.stopPropagation();
     }
 
+    fn onMouseLeave(ctx: ?*anyopaque, event: *ui.MouseEvent) void {
+        if (event.target != event.current_target) return;
+        const self: *SearchView = @ptrCast(@alignCast(ctx.?));
+        self.clearHover();
+    }
+
     fn onMouse(ctx: ?*anyopaque, event: *ui.MouseEvent) void {
         const self: *SearchView = @ptrCast(@alignCast(ctx.?));
-        if (self.handleMouse(event)) {
+        const handled = self.handleMouse(event);
+        if (event.kind == .move) {
+            if (event.current_target.?.ownerDocument().defaultView()) |window| window.pointer = self.pointerAt(event.x, event.y);
+        }
+        if (handled) {
             event.preventDefault();
             event.stopPropagation();
         }
@@ -1492,7 +1502,7 @@ pub const SearchView = struct {
 
     pub fn mount(self: *SearchView, parent: *ui.Node, rect: ui.Rect, show_header: bool) !void {
         self.header_rows = @intFromBool(show_header);
-        const listener = ui.Listener{ .context = self, .key_down = onKeyDown, .mouse_down = onMouse, .mouse_move = onMouse, .mouse_up = onMouse, .click = onMouse, .wheel = onMouse };
+        const listener = ui.Listener{ .context = self, .key_down = onKeyDown, .mouse_down = onMouse, .mouse_move = onMouse, .mouse_leave = onMouseLeave, .mouse_up = onMouse, .click = onMouse, .wheel = onMouse };
         try self.body.mountWithListener(parent, listener);
         const create = self.widget.element == null;
         if (parent.ownerDocument().defaultView()) |window| try window.ensureLayout();

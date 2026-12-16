@@ -15,7 +15,6 @@ const Tab = @import("../browser/parts/editor/editorPane.zig").Tab;
 const layout_service_mod = @import("../services/layout/browser/layoutService.zig");
 const WorkbenchGrid = @import("../browser/layout.zig").WorkbenchGrid;
 const activity_bar_mod = @import("../browser/parts/activitybar/activitybarPart.zig");
-const sidebar_part_mod = @import("../browser/parts/sidebar/sidebarPart.zig");
 const panel_part_mod = @import("../browser/parts/panel/panelPart.zig");
 const pane_composite_mod = @import("../browser/parts/paneCompositePart.zig");
 const tab_bar = @import("../browser/parts/editor/multiEditorTabsControl.zig");
@@ -262,8 +261,6 @@ pub fn handleCapturedMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
 pub fn handleSashMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
     if (self.editor_drop_target.editor_drag.source != null or self.quick_access.isOpen() or event.kind == .wheel) return false;
     if (handleCapturedMouse(self, event)) return true;
-    const pane = self.activeSidebarViewContainer();
-    if (pane) |view| view.sash_hovered = null;
     const node = (self.ui_window.elementFromPoint(event.x, event.y) catch null) orelse return false;
     var current: ?*ui.Node = node;
     while (current) |element| : (current = element.parent) {
@@ -273,9 +270,6 @@ pub fn handleSashMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
     var mouse = event.*;
     _ = self.ui_window.dispatchMouseAt(&mouse) catch return false;
     if (!mouse.default_prevented) return false;
-    if (event.kind == .move) {
-        if (pane) |view| if (view.sash_hovered != null) self.clearSidebarViewHover();
-    }
     self.ui_window.pointer = self.layout.workbench_grid.sashes.pointer() orelse self.part.sashes.pointer() orelse
         (self.ui_window.pointerAt(event.x, event.y) catch null) orelse .default;
     return true;
@@ -482,51 +476,6 @@ fn dispatchPartMouse(self: *Workbench, root: ?*ui.Node, event: *const ui.MouseEv
     var mouse = event.*;
     _ = window.dispatchMouseAt(&mouse) catch return false;
     self.ui_window.pointer = (window.pointerAt(mouse.x, mouse.y) catch null) orelse .default;
-    return true;
-}
-
-pub fn handleSidebarMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
-    if (dispatchPartMouse(self, self.activity_bar_part.dom_root, event)) {
-        if (event.kind == .move) self.clearSidebarViewHover();
-        return true;
-    }
-
-    if (!self.geometry().sidebarShown()) {
-        if (event.kind == .move) self.clearSidebarViewHover();
-        return false;
-    }
-
-    const frame = self.geometry().sidebarFrameRect();
-    if (!WorkbenchGrid.Rects.inColumn(frame, event.x) or event.y < frame.y.snap() or event.y >= frame.bottom().snap()) {
-        if (event.kind == .move) self.clearSidebarViewHover();
-        return false;
-    }
-
-    if (dispatchPartMouse(self, self.sidebar_part.bar_element, event) or
-        dispatchPartMouse(self, self.sidebar_part.base.title_area, event))
-    {
-        if (event.kind == .move) self.clearSidebarViewHover();
-        return true;
-    }
-
-    const rect = self.geometry().sidebarRect();
-    const content = sidebar_part_mod.contentRect(&self.sidebar_part, rect);
-    if (event.x < content.x.snap() or event.x >= content.right().snap() or
-        event.y < content.y.snap() or event.y >= content.bottom().snap())
-    {
-        if (event.kind == .move) self.clearSidebarViewHover();
-        return true;
-    }
-    if (event.kind == .down) self.setFocus(.sidebar);
-    if (self.activeSidebarViewContainer()) |container| {
-        _ = dispatchPartMouse(self, container.element, event);
-        if (event.kind == .move) self.ui_window.pointer = container.pointer;
-    } else {
-        _ = dispatchPartMouse(self, self.sidebar_part.pane.activeContainer(), event);
-        if (event.kind == .move) if (self.search_window.view) |view| {
-            self.ui_window.pointer = view.pointerAt(event.x, event.y);
-        };
-    }
     return true;
 }
 
