@@ -882,7 +882,10 @@ test "paste/drop host: editor button opens options below the tracked edit" {
     const picker = fixture.quick_input.pickerRef();
     try testing.expect(picker.isVisible());
     try testing.expectEqualStrings("Insert Markdown Link", picker.activeItem().?.label);
+    _ = view.setFocused(false);
+    try testing.expect(!editor.hasTextFocus());
     fixture.quick_input.hide();
+    try testing.expect(editor.hasTextFocus());
     try editor.setPosition(Position.init(1, 3));
     try view.paint();
     const controller = editor.getContribution(@import("../../../editor/contrib/dropOrPasteInto/browser/copyPasteController.zig").CopyPasteController).?;

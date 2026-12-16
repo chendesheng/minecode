@@ -740,6 +740,7 @@ pub fn PostEditWidgetManager(
             request.finish();
             if (manager.current != widget) return;
             widget.picker_open = false;
+            manager.host.focus(manager.host.context);
             if (index) |value| manager.selectEdit(value);
         }
     };

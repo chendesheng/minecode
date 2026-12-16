@@ -397,7 +397,11 @@ pub const Binding = struct {
         return self.configBool("editor.pasteAs.showPasteSelector", true);
     }
 
-    fn focusCallback(_: *anyopaque) void {}
+    fn focusCallback(context: *anyopaque) void {
+        const self: *Binding = @ptrCast(@alignCast(context));
+        const views = @import("../../../browser/widget/codeEditor/terminalEditorView.zig");
+        if (views.ViewBinding.currentView(self.editor)) |view| view.focusEditor();
+    }
 
     fn triggerPasteCallback(context: *anyopaque, payload: controller_mod.PastePayload) anyerror!void {
         const self: *Binding = @ptrCast(@alignCast(context));
