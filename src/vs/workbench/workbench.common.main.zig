@@ -6,6 +6,7 @@ const ServiceCollection = @import("../platform/instantiation/common/serviceColle
 const SingletonRegistry = @import("../platform/instantiation/common/extensions.zig").SingletonRegistry;
 const MenuRegistry = @import("../platform/actions/common/actions.zig").MenuRegistry;
 
+pub const EditorFeatures = editor_all.EditorFeatures;
 pub const registerFileEditorFactory = @import("contrib/files/browser/files.contribution.zig").registerFileEditorFactory;
 
 /// Editor contribution composition used by the terminal window while its

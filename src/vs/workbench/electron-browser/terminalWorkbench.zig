@@ -207,7 +207,7 @@ const MarkerChangeEvent = @import("../../platform/markers/common/markerService.z
 const MarkerDecorationsService = @import("../../editor/common/services/markerDecorationsService.zig").MarkerDecorationsService;
 const markers_mod = @import("../../platform/markers/common/markers.zig");
 const SnippetsService = @import("../contrib/snippets/browser/snippetsService.zig").SnippetsService;
-const WordBasedCompletionProvider = @import("../../editor/contrib/suggest/browser/wordBasedSuggestions.zig").WordBasedCompletionProvider;
+const EditorFeatures = @import("../workbench.common.main.zig").EditorFeatures;
 const Position = @import("../../editor/common/core/position.zig").Position;
 const Selection = @import("../../editor/common/core/selection.zig").Selection;
 const EOL = @import("../../editor/common/core/misc/eolCounter.zig").EOL;
@@ -514,19 +514,13 @@ pub const TerminalWorkbench = struct {
     markdown_registration: ?markdown_extension.Registration = null,
     link_opener: links_contrib_mod.OpenUrlHost,
     language_features: ?*LanguageFeaturesService = null,
-    language_features_api: @import("../../editor/common/services/languageFeatures.zig").ILanguageFeaturesService = undefined,
+    editor_features: ?*EditorFeatures,
     sticky_definition: sticky_definition_mod.Cache = .{},
     definitions_peek: definitions_peek_controller.Controller(Tab),
     document_semantic_tokens: ?*@import("../../editor/contrib/semanticTokens/browser/documentSemanticTokens.zig").DocumentSemanticTokensFeature = null,
     marker_service: ?*MarkerService = null,
     marker_decorations: ?*MarkerDecorationsService = null,
-    marker_navigation: ?@import("../../editor/contrib/gotoError/browser/markerNavigationService.zig").MarkerNavigationService = null,
-    marker_navigation_api: ?@import("../../editor/contrib/gotoError/browser/markerNavigationService.zig").IMarkerNavigationService = null,
     snippets: SnippetsService,
-    word_completion_provider: ?*WordBasedCompletionProvider = null,
-    word_completion_registration: ?IDisposable = null,
-    textual_highlight_feature: ?*@import("../../editor/contrib/wordHighlighter/browser/textualHighlightProvider.zig").TextualMultiDocumentHighlightFeature = null,
-    default_color_feature: ?*@import("../../editor/contrib/colorPicker/browser/defaultDocumentColorProvider.zig").DefaultDocumentColorProviderFeature = null,
     focus: Focus = .editor,
     focus_hints: ?focus_hints_controller.Controller = null,
     focus_subscriptions: [6]?@import("../../base/common/event.zig").SignalSubscription = .{ null, null, null, null, null, null },
@@ -756,12 +750,7 @@ pub const TerminalWorkbench = struct {
         self.document_semantic_tokens = null;
         self.marker_service = null;
         self.marker_decorations = null;
-        self.marker_navigation = null;
-        self.marker_navigation_api = null;
-        self.word_completion_provider = null;
-        self.word_completion_registration = null;
-        self.textual_highlight_feature = null;
-        self.default_color_feature = null;
+        self.editor_features = null;
         self.outline_view = null;
         self.workspace = if (options.initial_workspace_folders.len > 0)
             try WorkspaceContextService.initWithFolders(allocator, "workspace", options.initial_workspace_folders)
@@ -2629,7 +2618,7 @@ pub const TerminalWorkbench = struct {
         self.workspace.deinit();
         self.preferences.deinit();
         if (self.configuration_registry) |registry| registry.deinit();
-        if (self.document_semantic_tokens) |feature| feature.dispose();
+        if (self.editor_features) |features| features.disposeTokens();
         self.document_semantic_tokens = null;
         self.tab_focus.deinit();
         self.text_model_resolver.deinit();
@@ -2658,21 +2647,8 @@ pub const TerminalWorkbench = struct {
         self.ui_window.setImageRuntime(null);
         self.images.deinit();
         self.extension_points.deinit();
-        if (self.word_completion_registration) |registration| registration.dispose();
-        if (self.textual_highlight_feature) |feature| feature.dispose();
-        if (self.default_color_feature) |feature| feature.dispose();
-        if (self.word_completion_provider) |provider| self.allocator.destroy(provider);
-        if (self.marker_decorations) |service| service.deinit();
-        if (self.marker_navigation) |*service| service.deinit();
         self.files_configuration.marker_service = null;
-        if (self.marker_service) |service| {
-            service.deinit();
-            self.allocator.destroy(service);
-        }
-        if (self.language_features) |service| {
-            service.deinit();
-            self.allocator.destroy(service);
-        }
+        if (self.editor_features) |features| features.deinit();
         self.editor_opening.deinit();
         self.editor_panes.deinit();
         self.text_file_service.deinit();
@@ -3260,7 +3236,7 @@ pub const TerminalWorkbench = struct {
 
     fn quickFixServices(self: *TerminalWorkbench) markers_quickfix.Services {
         return .{
-            .language_features_api = if (self.language_features != null) self.language_features_api else null,
+            .language_features_api = if (self.editor_features) |features| features.api else null,
             .model_service = self.model_service_api,
             .bulk_edit = self.bulk_edit_api,
             .provider_command = self.provider_command_api,
@@ -3639,104 +3615,18 @@ pub const TerminalWorkbench = struct {
 
     pub const OpenOptions = editor_service_mod.OpenOptions;
 
-    /// Opens a path through the editor-groups service. If the resource is
-    /// already open in another group, the service reveals that group and the
-    /// newly created input is discarded.
     /// Creates the shared language-feature and marker services. Idempotent;
     /// app startup calls it before the extension host and JSON client attach.
     pub fn enableLanguageFeatures(self: *TerminalWorkbench) !void {
         if (self.language_features != null) return;
         try self.ensureConfiguration();
-        const features = try self.allocator.create(LanguageFeaturesService);
-        errdefer self.allocator.destroy(features);
-        features.* = LanguageFeaturesService.init(self.allocator);
-        errdefer features.deinit();
-        const paste_drop = try paste_drop_host_mod.PasteDropHost.init(self.allocator, .{
-            .io = self.io,
-            .clipboard = &self.clipboard_service,
-            .language_features = features.interface(),
-            .bulk_edit = self.bulk_edit_api,
-            .configuration = self.configuration_api,
-            .notify_context = self,
-            .notify = notifyPasteDropError,
-            .status_context = self,
-            .show_status = showPasteDropSelector,
-            .hide_status = hidePasteDropSelector,
-            .focus_context = self,
-            .has_text_focus = pasteDropHasTextFocus,
-            .quick_input = self.quick_input_api,
-        });
-        errdefer paste_drop.deinit();
-        const textual_highlights = try @import("../../editor/contrib/wordHighlighter/browser/textualHighlightProvider.zig").TextualMultiDocumentHighlightFeature.create(self.allocator, features.interface());
-        errdefer textual_highlights.dispose();
-        const default_colors = try @import("../../editor/contrib/colorPicker/browser/defaultDocumentColorProvider.zig").DefaultDocumentColorProviderFeature.create(self.allocator, features.interface());
-        errdefer default_colors.dispose();
-        const marker_service = try self.allocator.create(MarkerService);
-        errdefer self.allocator.destroy(marker_service);
-        marker_service.* = MarkerService.init(self.allocator);
-        errdefer marker_service.deinit();
-        const marker_decorations = try MarkerDecorationsService.init(self.allocator, marker_service);
-        errdefer marker_decorations.deinit();
-
-        const word_provider = try self.allocator.create(WordBasedCompletionProvider);
-        errdefer self.allocator.destroy(word_provider);
-        word_provider.* = WordBasedCompletionProvider.init();
-
-        try self.snippets.setSnippetSuggestSupport(features.interface());
-        errdefer self.snippets.clearSnippetSuggestSupport();
-        const words = try features.completion_provider.register(.{ .language = "*" }, word_provider.interface());
-        errdefer words.dispose();
-        try self.markers_controller.listenMarkerChanges(marker_service, self, onMarkersChanged);
-        errdefer self.markers_controller.detachMarkerListener();
-        const outline_models = try self.instantiation.invokeFunction(outline_model.getOutlineModelService, .{});
-        outline_models.attachWindow(&self.window_events);
-        const json_features = try @import("../services/language/common/jsonLanguageFeatures.zig").JsonLanguageFeatures.create(self.allocator, features, marker_service);
-        errdefer json_features.deinit();
-        if (self.json_client) |client| json_features.setClient(client);
-        const markdown_features = try @import("../services/language/common/markdownLanguageFeatures.zig").MarkdownLanguageFeatures.create(
-            self.allocator,
-            features,
-            self.worker_io,
-            &self.window_events,
-        );
-        errdefer markdown_features.deinit();
-        markdown_features.setWorkspaceFolder(self.workspaceFolderPath());
-        self.markdown_adapter = .{
-            .allocator = self.allocator,
-            .io = self.io,
-            .workspace = self.workspace,
-            .configuration_api = self.configuration_api,
-            .file_service_api = self.file_service_api,
-            .marker_service = marker_service,
-            .features = markdown_features,
-            .commands = &self.commands.platform,
-        };
-        errdefer self.markdown_adapter = null;
-        self.markdown_adapter.?.attach();
-        const DocumentSemanticTokensFeature = @import("../../editor/contrib/semanticTokens/browser/documentSemanticTokens.zig").DocumentSemanticTokensFeature;
-        self.document_semantic_tokens = try DocumentSemanticTokensFeature.create(self.allocator, self.model_service_api, &features.document_semantic_tokens_provider, &self.window_events, self.textResourceConfiguration(), self.configuration_api.on_did_change_configuration, if (self.theme_controller.theme_service) |service| service.getActiveTheme().interface() else null);
-        self.language_features_api = features.interface();
-        _ = try self.services.set(@import("../../editor/common/services/languageFeatures.zig").language_features_service_id, &self.language_features_api);
-        _ = try self.services.set(@import("../../editor/contrib/semanticTokens/browser/documentSemanticTokens.zig").document_semantic_tokens_id, self.document_semantic_tokens.?);
-        self.language_features = features;
-        self.marker_service = marker_service;
-        if (self.task_host) |*tasks| tasks.setMarkerService(marker_service);
-        self.files_configuration.marker_service = marker_service;
-        self.marker_decorations = marker_decorations;
-        self.outline_service.notifyOutlineChanged();
-        self.json_features = json_features;
-        self.markdown_features = markdown_features;
-        self.syncMarkdownWorkspaceFolders();
-        self.syncMarkdownConfiguration();
-        self.paste_drop_controller.host = paste_drop;
-        errdefer self.paste_drop_controller.host = null;
-        self.marker_navigation = .{ .allocator = self.allocator, .markers = marker_service, .configuration = self.configuration_api };
-        self.marker_navigation_api = self.marker_navigation.?.interface();
-        _ = try self.services.set(@import("../../editor/contrib/gotoError/browser/markerNavigationService.zig").marker_navigation_service_id, &self.marker_navigation_api.?);
-        self.word_completion_provider = word_provider;
-        self.word_completion_registration = words;
-        self.textual_highlight_feature = textual_highlights;
-        self.default_color_feature = default_colors;
+        try self.createLanguageServices();
+        const features = self.language_features.?;
+        const marker_service = self.marker_service.?;
+        const marker_decorations = self.marker_decorations.?;
+        const paste_drop = self.paste_drop_controller.host.?;
+        const json_features = self.json_features.?;
+        const markdown_features = self.markdown_features.?;
         if (self.markers_controller.markers_status) |status| status.attach(marker_service);
         if (self.markers_controller.view) |*view| view.setService(marker_service);
         if (self.outline_view) |view| try view.attachMarkerService(marker_service);
@@ -3778,6 +3668,81 @@ pub const TerminalWorkbench = struct {
             .instantiation = self.instantiation,
             .references = .{ .context = self, .active_resource = markdownFileReferencesActiveResource, .show_references = markdownFileReferencesShow },
         });
+    }
+
+    // Construct all providers before publishing them. Once editors can see
+    // them, even a later extension registration error must leave them alive.
+    fn createLanguageServices(self: *TerminalWorkbench) !void {
+        const providers = try EditorFeatures.create(self.allocator, self.configuration_api);
+        errdefer providers.deinit();
+        const features = &providers.features;
+        const marker_service = &providers.markers;
+        const paste_drop = try paste_drop_host_mod.PasteDropHost.init(self.allocator, .{
+            .io = self.io,
+            .clipboard = &self.clipboard_service,
+            .language_features = features.interface(),
+            .bulk_edit = self.bulk_edit_api,
+            .configuration = self.configuration_api,
+            .notify_context = self,
+            .notify = notifyPasteDropError,
+            .status_context = self,
+            .show_status = showPasteDropSelector,
+            .hide_status = hidePasteDropSelector,
+            .focus_context = self,
+            .has_text_focus = pasteDropHasTextFocus,
+            .quick_input = self.quick_input_api,
+        });
+        errdefer paste_drop.deinit();
+        try self.snippets.setSnippetSuggestSupport(features.interface());
+        errdefer self.snippets.clearSnippetSuggestSupport();
+        try providers.registerWordSuggestions();
+        try self.markers_controller.listenMarkerChanges(marker_service, self, onMarkersChanged);
+        errdefer self.markers_controller.detachMarkerListener();
+        const outline_models = try self.instantiation.invokeFunction(outline_model.getOutlineModelService, .{});
+        outline_models.attachWindow(&self.window_events);
+        const json_features = try @import("../services/language/common/jsonLanguageFeatures.zig").JsonLanguageFeatures.create(self.allocator, features, marker_service);
+        errdefer json_features.deinit();
+        if (self.json_client) |client| json_features.setClient(client);
+        const markdown_features = try @import("../services/language/common/markdownLanguageFeatures.zig").MarkdownLanguageFeatures.create(
+            self.allocator,
+            features,
+            self.worker_io,
+            &self.window_events,
+        );
+        errdefer markdown_features.deinit();
+        markdown_features.setWorkspaceFolder(self.workspaceFolderPath());
+        self.markdown_adapter = .{
+            .allocator = self.allocator,
+            .io = self.io,
+            .workspace = self.workspace,
+            .configuration_api = self.configuration_api,
+            .file_service_api = self.file_service_api,
+            .marker_service = marker_service,
+            .features = markdown_features,
+            .commands = &self.commands.platform,
+        };
+        errdefer self.markdown_adapter = null;
+        self.markdown_adapter.?.attach();
+        try providers.registerServices(&self.services, .{
+            .models = self.model_service_api,
+            .window = &self.window_events,
+            .resources = self.textResourceConfiguration(),
+            .configuration = self.configuration_api,
+            .theme = if (self.theme_controller.theme_service) |service| service.getActiveTheme().interface() else null,
+        });
+        self.editor_features = providers;
+        self.document_semantic_tokens = providers.tokens;
+        self.language_features = features;
+        self.marker_service = marker_service;
+        if (self.task_host) |*tasks| tasks.setMarkerService(marker_service);
+        self.files_configuration.marker_service = marker_service;
+        self.marker_decorations = providers.decorations;
+        self.outline_service.notifyOutlineChanged();
+        self.json_features = json_features;
+        self.markdown_features = markdown_features;
+        self.syncMarkdownWorkspaceFolders();
+        self.syncMarkdownConfiguration();
+        self.paste_drop_controller.host = paste_drop;
     }
 
     fn inlayHintMenu(

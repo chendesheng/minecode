@@ -317,3 +317,105 @@ pub fn attachDiffBreadcrumbs(accessor: @import("../platform/instantiation/common
     const factory = try @import("contrib/diffEditorBreadcrumbs/browser/contribution.zig").Factory.create(diff.allocator, features.*, models);
     try diff.attachBreadcrumbs(factory);
 }
+
+/// Editor-scoped provider registrations from editor.all.ts. Minecode can
+/// activate these after editors have opened. Keep the registries at a stable
+/// address until the last editor and its language providers have detached.
+pub const EditorFeatures = struct {
+    const Features = @import("common/services/languageFeaturesService.zig").LanguageFeaturesService;
+    const language = @import("common/services/languageFeatures.zig");
+    const Markers = @import("../platform/markers/common/markerService.zig").MarkerService;
+    const Decorations = @import("common/services/markerDecorationsService.zig").MarkerDecorationsService;
+    const navigation = @import("contrib/gotoError/browser/markerNavigationService.zig");
+    const Words = @import("contrib/suggest/browser/wordBasedSuggestions.zig").WordBasedCompletionProvider;
+    const Highlights = @import("contrib/wordHighlighter/browser/textualHighlightProvider.zig").TextualMultiDocumentHighlightFeature;
+    const Colors = @import("contrib/colorPicker/browser/defaultDocumentColorProvider.zig").DefaultDocumentColorProviderFeature;
+    const semantic = @import("contrib/semanticTokens/browser/documentSemanticTokens.zig");
+    const configuration = @import("../platform/configuration/common/configuration.zig");
+
+    allocator: Allocator,
+    features: Features,
+    api: language.ILanguageFeaturesService,
+    markers: Markers,
+    decorations: *Decorations,
+    marker_navigation: navigation.MarkerNavigationService,
+    marker_api: navigation.IMarkerNavigationService,
+    words: Words,
+    word_registration: @import("../base/common/lifecycle.zig").IDisposable = .none,
+    highlights: *Highlights,
+    colors: *Colors,
+    tokens: ?*semantic.DocumentSemanticTokensFeature = null,
+
+    pub fn create(allocator: Allocator, config: configuration.IConfigurationService) !*EditorFeatures {
+        const self = try allocator.create(EditorFeatures);
+        errdefer allocator.destroy(self);
+        self.* = .{
+            .allocator = allocator,
+            .features = Features.init(allocator),
+            .api = undefined,
+            .markers = Markers.init(allocator),
+            .decorations = undefined,
+            .marker_navigation = .{ .allocator = allocator, .configuration = config, .markers = &self.markers },
+            .marker_api = undefined,
+            .words = Words.init(),
+            .highlights = undefined,
+            .colors = undefined,
+        };
+        errdefer self.features.deinit();
+        errdefer self.markers.deinit();
+        self.api = self.features.interface();
+        self.marker_api = self.marker_navigation.interface();
+        self.highlights = try Highlights.create(allocator, self.api);
+        errdefer self.highlights.dispose();
+        self.colors = try Colors.create(allocator, self.api);
+        errdefer self.colors.dispose();
+        self.decorations = try Decorations.init(allocator, &self.markers);
+        return self;
+    }
+
+    /// Register after the snippet provider so equal-scoring completions
+    /// retain their existing precedence.
+    pub fn registerWordSuggestions(self: *EditorFeatures) !void {
+        self.word_registration = try self.features.completion_provider.register(.{ .language = "*" }, self.words.interface());
+    }
+
+    pub const TokenServices = struct {
+        configuration: configuration.IConfigurationService,
+        models: @import("common/services/modelService.zig").IModelService,
+        window: *@import("../base/common/windowDispatch.zig").Queue,
+        resources: ?@import("common/services/textResourceConfiguration.zig").ITextResourceConfigurationService,
+        theme: ?@import("../platform/theme/common/themeService.zig").IColorTheme,
+    };
+
+    pub fn registerServices(self: *EditorFeatures, services: *@import("../platform/instantiation/common/serviceCollection.zig").ServiceCollection, deps: TokenServices) !void {
+        self.tokens = try semantic.DocumentSemanticTokensFeature.create(self.allocator, deps.models, &self.features.document_semantic_tokens_provider, deps.window, deps.resources, deps.configuration.on_did_change_configuration, deps.theme);
+        // Publish the three borrowed instances together. A failed allocation
+        // must leave no reference to this owner in the service collection.
+        inline for (.{ language.language_features_service_id, semantic.document_semantic_tokens_id, navigation.marker_navigation_service_id }) |Id| {
+            if (services.get(Id)) |old| {
+                if (!std.mem.eql(u8, old.value_type, @typeName(Id.Value))) return error.ServiceTypeMismatch;
+            }
+        }
+        try services.entries.ensureUnusedCapacity(3);
+        _ = try services.set(language.language_features_service_id, &self.api);
+        _ = try services.set(semantic.document_semantic_tokens_id, self.tokens.?);
+        _ = try services.set(navigation.marker_navigation_service_id, &self.marker_api);
+    }
+
+    pub fn disposeTokens(self: *EditorFeatures) void {
+        if (self.tokens) |tokens| tokens.dispose();
+        self.tokens = null;
+    }
+
+    pub fn deinit(self: *EditorFeatures) void {
+        self.disposeTokens();
+        self.word_registration.dispose();
+        self.highlights.dispose();
+        self.colors.dispose();
+        self.decorations.deinit();
+        self.marker_navigation.deinit();
+        self.markers.deinit();
+        self.features.deinit();
+        self.allocator.destroy(self);
+    }
+};
