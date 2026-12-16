@@ -9,9 +9,9 @@ adapters, their direct importers and the tests covering each extraction.
 | --- | --- | --- |
 | Browser and services | UI queue, timers, capture, window listeners, presentation hooks, descriptors, singleton registry and strict startup | Remove application-specific native forwarding and finish extension transport readiness |
 | Desktop startup | DesktopMain.open, typed Workbench.startup, editor restoration and NativeWindow creation. IWorkbenchHost and workbenchHost.zig have been removed. | Split context consumers, remaining service construction and launch setup |
-| Feature owners | Editor provider lifetime, Explorer and Outline pane construction, composite mounting, Git dependency resolution and earlier controller extractions | Language-client and editor attachment, Git launch adapters and other Phase 4 rows |
+| Feature owners | Editor and model subscriptions, Explorer and Outline construction, composite mounting, Git activation, merge actions | Client startup, native service bindings and other Phase 4 rows |
 | Rendering | Part-owned presentation hooks, registered overlays and cursor providers. The terminal frame entry delegates to ui.Window. | Finish event-driven updates to retained elements, editor hit testing and caret ownership |
-| Input | Dialog and menu capture, window keybinding listener, tab drag cancellation, pane input and terminal reports | Remove InputDelivery.route and remaining handle*Key and handle*Mouse paths |
+| Input | Dialog, menu and Quick Input capture, window keybindings, tab drag cancellation, pane input and terminal reports | Remove InputDelivery.route and remaining handle*Key and handle*Mouse paths |
 | Launch and pager | CLI, reload loop, TerminalHostLoop.run, native wait-file lifetime, separate streaming and Git patch owners | Cross-platform verification and repeat performance checks |
 
 The source inventory uses Minecode `77bfe5bd2` and the pinned
@@ -353,14 +353,19 @@ status-bar instance binding, the editor range-highlight decoration and the
 marker-change listener lifetime. The window passes its live view host when the
 panel first reveals the view.
 
-The editor entry point now owns shared provider registration and disposal.
+The editor entry point owns provider registration and disposal. Code and
+diff editor registration events cover new and restored controls, including
+both sides of a comparison. PasteDropHost binds per code editor. JSON and
+Markdown follow the resolver's shared document lifetime even without a tab.
+Enabling providers no longer walks editor groups.
 ExplorerViewPaneContainer owns the model and movable pane descriptors,
 OutlineView creates the lazy outline, and the sidebar and panel register
 their bodies with PaneCompositePart. Switching composites detaches retained
 content. Reopening Refactor Preview reuses its original button listeners.
-The Git extension resolves service dependencies at registration and its
-file-system provider creates the open-document adapter. The window still
-connects language clients, feature consumers and native launch options.
+The Git extension resolves dependencies, owns its model, commands and
+filesystem provider and starts and stops active-repository tracking. The
+desktop supplies native launch options and still connects language client
+startup, configuration and some feature consumers.
 
 ### Phase 5 — Remove centralized frame preparation
 
@@ -433,9 +438,13 @@ drags outside the original bounds, focus loss, destruction mid-dispatch,
 modal quit interception and immediate typing after opening a file. No test
 relies on invoking a removed router to simulate user input.
 
-**Progress** — The merge editor's terminal keys moved into
-`MergeEditorSession.handleKey` in the merge contribution; the application only
-routes the result and sets its status hint. Breadcrumb popup key/mouse routing
+**Progress** — The merge editor registers navigation and toggle actions with
+`isMergeEditor` as their precondition. The result pane owns command scope
+and model cleanup. Alt-1/2 override tab selection only in that scope. Save
+uses the file action. Quick Access installs document listeners once per
+controller. A query click reaches the input box during the original mouse
+dispatch. The desktop still checks picker visibility and resolves priority
+shortcuts. Breadcrumb popup key/mouse routing
 (including chord precedence, global-key fallback, focus restoration and frame
 updates) now lives in `BreadcrumbsControlCollection.handlePopupKey`/`Mouse`
 with a narrow window host. Dialog capture consumes modal keyboard and mouse
@@ -792,6 +801,44 @@ successfully. Timings include process startup and terminal negotiation.
 The settled CPU values are at the precision of macOS `ps`. Both builds
 had a mix of fast and slow input runs. The startup ranges overlap and
 these samples do not establish an installed latency improvement.
+
+### Local verification after Git, editor lifecycle and picker changes
+
+At `b3a1cbd26`, macOS arm64, Zig 0.17.1 Debug, 2026-12-16. Same pin and
+host dependencies as the pane input run.
+
+| Command or scenario | Observed result |
+| --- | --- |
+| `zig build check check-tests check-workbench ui-test test-e2e-runner test test-extension-host -Dtest-workers=4 -j4 --summary all` | 218/218 steps succeeded, 8,277 passed and 118 skipped, excluding cached results |
+| `zig build -j3 --summary all` | 392/392 steps succeeded |
+| `zig build test-e2e -- --check --suite all` | 174 scripts validated |
+| `zig build test-e2e-local -Dtest-workers=4 --prefix "$prefix" -- --suite offline` | 82 passed, zero failed on a fresh install, including Git diff and show, merge result and Quick Input |
+| Separate installed PTYs | Plain pager passthrough, early output, split UTF-8, cancellation, EOF and quit passed. Both merge choices saved the expected text and left the source files untouched. |
+
+The first installed run exposed a nested dispatch on query clicks.
+The original mouse event now reaches the mounted input box. The initial
+merge run also exposed an Alt-1 collision with tab selection. The merge
+actions now take precedence inside the active result pane. The installed
+regression case checks both saved results and all three input files.
+
+The installed PTY comparison ran ABBA twice and BAAB twice against the
+same baseline, eight launches per build. Each run measured 20 alternating
+arrow keys until cursor display. The first two rows show medians and ranges.
+CPU samples cover the same early and settled four-second intervals as above.
+All sixteen processes exited successfully.
+
+| Installed PTY | `77bfe5bd2` | `b3a1cbd26` |
+| --- | ---: | ---: |
+| First visible source, ms | 418.2 (382.5–513.9) | 435.7 (423.3–557.6) |
+| Median arrow response per run, ms | 15.43 (13.04–16.18) | 15.52 (5.66–16.05) |
+| Early CPU, s | 0.42–0.46 | 0.27–0.37 |
+| Settled CPU, s | 0.00–0.00 | 0.00–0.01 |
+| Settled output, bytes | 0 | 0 |
+
+First visible source was 17.5 ms later at the median. Early main-process
+CPU was lower in each run. These measurements include terminal negotiation.
+The startup difference needs investigation before closing the launch work.
+Frame allocation measurements above cover the earlier menu revision.
 
 Linux, Windows/ConPTY and the remaining routing, preparation and activation
 work are open.

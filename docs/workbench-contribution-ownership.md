@@ -18,6 +18,11 @@ identity, failed constructors, existing and future panes and early shutdown.
 | AfterRestored | Word wrap context keys, workspace watcher, language status, Problems status and activity, Running Tasks, media preview status, active image context key, Quick Diff and active SCM repository |
 | Eventually | Document symbols outline creator and automatic tasks |
 
+The merge navigation and toggle commands are Action2 registrations.
+They resolve the active pane and use its MergeEditor session. Quick Access
+uses the window keybinding registry for opening shortcuts and owns input
+while visible. Neither change adds a lifecycle contribution to this table.
+
 The other changes follow the lifetime of each feature.
 
 * [Running Tasks](../src/vs/workbench/contrib/tasks/browser/task.contribution.zig)

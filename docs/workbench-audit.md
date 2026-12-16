@@ -30,6 +30,27 @@ For Markdown, the preview delegate handles the equivalents of webview
 offer a key to the terminal, editor or other parts. Header and pane
 pointer targeting still starts in the native adapter.
 
+The Quick Input controller follows `quickInputController.ts` in keeping its
+listeners across shows. Document capture lets a window dialog or context
+menu intercept input first. Input box mouse events continue to their DOM
+target. The four merge actions follow `mergeEditor/browser/commands/commands.ts`.
+The terminal keeps the ordinary result editor and binds a merge session to
+that pane. Other tabs retain their normal bindings.
+
+## Service lifetimes on 2026-12-16
+
+As in `abstractCodeEditorService.ts`, add and remove listeners see the updated
+control list. EditorFeatures and PasteDropHost subscribe before attaching to
+existing controls. The in-process JSON and Markdown clients use the model
+stream and synchronization eligibility from `mainThreadDocumentsAndEditors.ts`.
+They listen to each shared document's disposal and release subscriptions
+before resolver shutdown. The desktop still supplies native client options.
+
+Git owns activation and the lifetime of its model, commands, provider and
+SCM selection listener. The native registration order and disabled state are
+described in [design](design.md). Plain stdin and Git patch reconstruction
+remain independent of extension activation.
+
 ## Presentation ownership on 2026-12-16
 
 The activity bar, sidebar, editor, panel and status bar each own their window

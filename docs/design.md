@@ -759,6 +759,15 @@ message folding. The pinned catalog supplies language definitions, grammars
 and icons. The native extensions use the same registration path in windows
 with and without a JavaScript host. The pager skips Git activation.
 
+Following `extensions/git/src/main.ts`, the Git extension owns the model,
+commands and filesystem provider. Minecode constructs them at a stable
+address before activation so native actions can borrow them. The pin
+constructs the model inside activation. With `git.enabled` off, Minecode
+skips discovery and provider registration. Disabling Git cancels discovery
+and detaches the active-repository listener. SCMViewService owns the active
+repository and pinning policy. On enable the Git model subscribes and
+applies the current selection before listening for later changes.
+
 The model scans workspace folders on workers and listens for visible
 editors, workspace folders and possible new repositories. As in Git's
 `Model.openRepository`, the worker resolves the common Git directory.
