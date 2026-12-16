@@ -7335,6 +7335,24 @@ test "Workbench: status bar spans the window and shows editor state" {
     try std.testing.expectEqual(Focus.editor, workbench.focus);
 }
 
+test "Workbench: a menu opened before the first key uses the window shortcut" {
+    const allocator = std.testing.allocator;
+    const window = try TestWindow.init(allocator, std.testing.io, &.{}, 80, 8);
+    defer window.deinit();
+    const wb = window.workbench;
+    const id = @import("../vs/platform/actions/common/actions.zig").MenuId{ .id = "test.window.shortcuts" };
+    const command = "workbench.action.focusStatusBar";
+    try wb.commands.menus.appendMenuItem(id, .{ .command = .{ .id = command, .title = "Focus Status Bar" } });
+    var menu = try wb.menu_service.getMenuActions(allocator, id, wb.core.context_keys.getContext());
+    defer menu.deinit();
+    const item = @import("../vs/platform/actions/common/menuService.zig").MenuItemAction.from(menu.groups[0].actions[0]).?;
+    const label = item.keybindingLabel() orelse return error.MissingShortcut;
+    try std.testing.expect(label.len > 0);
+    const global = try wb.ensureGlobalService();
+    const resolved = (try global.service.lookupKeybinding(allocator, command, false)).?;
+    try std.testing.expectEqualStrings(resolved.getLabel().?, label);
+}
+
 test "Workbench: Ctrl-Alt-S toggles status bar focus" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

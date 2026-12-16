@@ -2024,7 +2024,7 @@ pub const TerminalWorkbench = struct {
         }
         self.working_copy_service = WorkingCopyService.init(self.allocator);
         errdefer self.working_copy_service.deinit();
-        self.menu_service = .initWithKeybindings(self.allocator, &self.commands.menus, &self.commands.platform, &self.commands.bindings);
+        self.menu_service = .initWithKeybindings(self.allocator, &self.commands.menus, &self.commands.platform, .{ .context = self, .lookup = menuKeybindingLabel });
         errdefer self.menu_service.deinit();
         self.commands.setEditorAvailability(self, hasActiveEditor);
 
@@ -5629,6 +5629,12 @@ fn quickLookupKeycaps(context: *anyopaque, arena: Allocator, id: []const u8) any
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     const binding = (try lookupCommandBinding(self, arena, id)) orelse return &.{};
     return @import("../contrib/quickaccess/browser/quickAccess.zig").keycaps(arena, binding);
+}
+
+fn menuKeybindingLabel(context: ?*anyopaque, id: []const u8) ?[]const u8 {
+    const self: *TerminalWorkbench = @ptrCast(@alignCast(context.?));
+    const binding = (lookupCommandBinding(self, self.allocator, id) catch return null) orelse return null;
+    return binding.getLabel();
 }
 
 fn accessibilityKeybindingLabel(context: *anyopaque, arena: Allocator, id: []const u8) !?[]const u8 {

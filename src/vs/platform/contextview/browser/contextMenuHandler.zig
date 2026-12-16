@@ -202,7 +202,7 @@ pub const Menu = struct {
         const registered = api.MenuItemAction.from(action);
         const radio = if (registered) |item| if (item.item.toggled) |expr| expr.* == .Equals else false else false;
         const shortcut = if (registered) |item| item.keybindingLabel() else null;
-        return self.clickable(.{ .registered = action }, .{ .label = try self.nativeLabel(action.label()), .enabled = action.enabled(), .type = if (radio) .radio else if (checked != null) .checkbox else .normal, .checked = checked orelse false, .accelerator = shortcut orelse "" });
+        return self.clickable(.{ .registered = action }, .{ .label = try self.nativeLabel(action.label()), .enabled = action.enabled(), .type = if (radio) .radio else if (checked != null) .checkbox else .normal, .checked = checked orelse false, .accelerator = if (shortcut) |label| try self.arena.allocator().dupe(u8, label) else "" });
     }
 
     pub fn notifyFocus(self: *Menu) void {

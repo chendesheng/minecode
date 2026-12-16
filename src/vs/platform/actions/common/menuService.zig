@@ -5,10 +5,8 @@
 // - `MenuService` is bound to explicit `MenuRegistry`/`CommandRegistry`
 //   instances. `when`/`precondition`/`toggled` evaluation takes an `IContext`
 //   instead of an `IContextKeyService`.
-// - Persisted hide state, menu change events/dependency tracking, implicit
-//   command-palette items and keybinding labels are not ported; the TUI does
-//   not have a menu UI yet. Items are returned with their group title,
-//   enablement and toggled state, which is the data the menu UI consumes.
+// - The terminal action exposes a borrowed shortcut label to the context
+//   menu and floating menu views. Only those views request a lookup.
 // - Actions own their backing structs in the returned `Menu` arena.
 const std = @import("std");
 const support_sort = @import("../../../../support/sort.zig");
@@ -21,9 +19,7 @@ const commands = @import("../../commands/common/commands.zig");
 const contextkey = @import("../../contextkey/common/contextkey.zig");
 const base_actions = @import("../../../base/common/actions.zig");
 const storage_mod = @import("../../storage/common/storage.zig");
-const keybinding_registry_mod = @import("../../keybinding/common/keybindingsRegistry.zig");
-const us_layout = @import("../../keybinding/common/usLayoutResolvedKeybinding.zig");
-const platform = @import("../../../base/common/platform.zig");
+const CommandKeybindingLabels = @import("../../keybinding/common/keybinding.zig").CommandKeybindingLabels;
 const StorageService = storage_mod.StorageService;
 const StorageScope = storage_mod.StorageScope;
 const StorageTarget = storage_mod.StorageTarget;
@@ -137,7 +133,7 @@ pub const MenuItemAction = struct {
     hidden: bool,
     is_modified_from_default: bool,
     label: []const u8,
-    keybinding_label: ?[]const u8,
+    keybindings: ?CommandKeybindingLabels = null,
     tooltip: []const u8,
     group_title: ?[]const u8,
     alt: ?*const IAction = null,
@@ -214,9 +210,11 @@ pub const MenuItemAction = struct {
         return self.tooltip;
     }
 
-    /// Default keybinding label, as a keybinding service would report it.
+    /// Mirror the view's lookupKeybinding(action.id). Registry and context
+    /// notifications can rebuild invisible menus without resolving shortcuts.
     pub fn keybindingLabel(self: *const MenuItemAction) ?[]const u8 {
-        return self.keybinding_label;
+        const bindings = self.keybindings orelse return null;
+        return bindings.lookup(bindings.context, self.item.id);
     }
 
     fn getClass(_: *anyopaque) ?[]const u8 {
@@ -496,10 +494,9 @@ pub const MenuService = struct {
     registry: *MenuRegistry,
     command_registry: ?*commands.CommandRegistry,
     hide_state: MenuHideState,
-    keybindings: ?*keybinding_registry_mod.KeybindingsRegistry = null,
+    keybindings: ?CommandKeybindingLabels = null,
     context_service: ?*contextkey.ContextKeyService = null,
     invoker: ?CommandInvoker = null,
-    os: platform.OperatingSystem = platform.OS,
 
     pub fn useContextService(self: *MenuService, service: *contextkey.ContextKeyService) void {
         self.context_service = service;
@@ -509,7 +506,7 @@ pub const MenuService = struct {
         allocator: Allocator,
         registry: *MenuRegistry,
         command_registry: ?*commands.CommandRegistry,
-        keybindings: *keybinding_registry_mod.KeybindingsRegistry,
+        keybindings: CommandKeybindingLabels,
     ) MenuService {
         var service = init(allocator, registry, command_registry);
         service.keybindings = keybindings;
@@ -518,23 +515,6 @@ pub const MenuService = struct {
 
     pub fn resetHiddenStates(self: *MenuService, menu: ?MenuId) void {
         self.hide_state.reset(menu);
-    }
-
-    fn keybindingLabel(self: *MenuService, allocator: Allocator, command_id: []const u8, context: contextkey.IContext) !?[]const u8 {
-        const registry = self.keybindings orelse return null;
-        const items = try registry.getDefaultKeybindingsForOS(allocator, self.os);
-        // Items are arena-allocated by the menu; only their decoded keybindings
-        // need the normal cleanup path, which the arena performs on deinit.
-        for (items) |item| {
-            if (item.command == null or !std.mem.eql(u8, item.command.?, command_id)) continue;
-            if (item.when) |expression| {
-                if (!expression.evaluate(context)) continue;
-            }
-            const keybinding = item.keybinding orelse continue;
-            const resolved = try us_layout.USLayoutResolvedKeybinding.resolveKeybinding(allocator, keybinding, self.os) orelse continue;
-            if (resolved.base.getLabel()) |label| return label;
-        }
-        return null;
     }
 
     pub fn init(allocator: Allocator, registry: *MenuRegistry, command_registry: ?*commands.CommandRegistry) MenuService {
@@ -686,7 +666,7 @@ pub const MenuService = struct {
                             .hidden = self.hide_state.isHidden(id, item.command.id),
                             .is_modified_from_default = self.hide_state.isModifiedFromDefault(id, item.command.id),
                             .label = label,
-                            .keybinding_label = self.keybindingLabel(allocator, item.command.id, context) catch null,
+                            .keybindings = self.keybindings,
                             .tooltip = commandTooltip(item.command, checked),
                             .group_title = group_title,
                             .command_registry = self.command_registry,
@@ -711,7 +691,7 @@ pub const MenuService = struct {
                                     }
                                     break :blk alt.title;
                                 } else alt.title,
-                                .keybinding_label = self.keybindingLabel(allocator, alt.id, context) catch null,
+                                .keybindings = self.keybindings,
                                 .tooltip = commandTooltip(alt, alt_checked),
                                 .group_title = group_title,
                                 .command_registry = self.command_registry,
@@ -879,7 +859,6 @@ test "action kind discriminates all concrete menu actions" {
         .hidden = false,
         .is_modified_from_default = false,
         .label = "Registered action",
-        .keybinding_label = null,
         .tooltip = "",
         .group_title = "Group",
         .command_registry = null,
@@ -1158,17 +1137,19 @@ test "menu tracks nested submenu registrations" {
 
 test "menu actions expose keybinding labels" {
     const allocator = std.testing.allocator;
-    const key_codes = @import("../../../base/common/keyCodes.zig");
     var registry = MenuRegistry.init(allocator);
     defer registry.deinit();
-    var keybindings = keybinding_registry_mod.KeybindingsRegistry.init(allocator);
-    defer keybindings.deinit();
-    var registration = try keybindings.registerKeybindingRule(.{
-        .id = "test.labelled",
-        .weight = 200,
-        .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyK) },
-    });
-    defer registration.dispose();
+    const Labels = struct {
+        calls: usize = 0,
+        current: []const u8 = "Ctrl+K",
+
+        fn lookup(ctx: ?*anyopaque, id: []const u8) ?[]const u8 {
+            const self: *@This() = @ptrCast(@alignCast(ctx.?));
+            self.calls += 1;
+            return if (std.mem.eql(u8, id, "test.labelled")) self.current else null;
+        }
+    };
+    var labels = Labels{};
 
     const menu_id = MenuId{ .id = "test.labels" };
     try registry.appendMenuItem(menu_id, .{ .command = .{ .id = "test.labelled", .title = "Labelled" } });
@@ -1182,7 +1163,7 @@ test "menu actions expose keybinding labels" {
         }
     };
 
-    var service = MenuService.initWithKeybindings(allocator, &registry, null, &keybindings);
+    var service = MenuService.initWithKeybindings(allocator, &registry, null, .{ .context = &labels, .lookup = Labels.lookup });
     defer service.deinit();
     var menu = try service.createMenu(allocator, menu_id, Context.context());
     defer {
@@ -1191,8 +1172,13 @@ test "menu actions expose keybinding labels" {
     }
 
     const action: *MenuItemAction = @ptrCast(@alignCast(menu.getActions()[0].actions[0].context));
-    try std.testing.expect(action.keybindingLabel() != null);
-    try std.testing.expect(action.keybindingLabel().?.len > 0);
+    try std.testing.expectEqual(@as(usize, 0), labels.calls);
+    try std.testing.expectEqualStrings("Ctrl+K", action.keybindingLabel().?);
+    labels.current = "Alt+K";
+    try std.testing.expectEqualStrings("Alt+K", action.keybindingLabel().?);
+    try std.testing.expectEqual(@as(usize, 2), labels.calls);
+    try menu.refresh();
+    try std.testing.expectEqual(@as(usize, 2), labels.calls);
 }
 
 test "menus refresh when context keys change" {
