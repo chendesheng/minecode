@@ -507,7 +507,6 @@ pub const TerminalWorkbench = struct {
     list_selection_subscription: ?@import("../../base/common/event.zig").SignalSubscription = null,
     list_scroll_subscription: ?@import("../../base/common/event.zig").SignalSubscription = null,
     is_pasting: bool = false,
-    suppress_global_command: bool = false,
     trust_requests: @import("../services/workspaces/common/workspaceTrust.zig").WorkspaceTrustRequestService,
     trust_request_api: @import("../../platform/workspace/common/workspaceTrust.zig").IWorkspaceTrustRequestService,
     git_extension: @import("../../../extensions/git/src/main.zig").GitExtension = undefined,
@@ -607,7 +606,6 @@ pub const TerminalWorkbench = struct {
         self.list_focus_subscription = null;
         self.list_selection_subscription = null;
         self.list_scroll_subscription = null;
-        self.suppress_global_command = false;
         self.scm = SCMContribution.init(allocator);
         self.shutdown_tracker = null;
         self.images = ui.image.Runtime.init(allocator);
@@ -5618,12 +5616,6 @@ fn lookupEditorKeybinding(context: *anyopaque, allocator: std.mem.Allocator, com
 
 fn executeGlobalCommand(context: *anyopaque, command_id: []const u8) anyerror!void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    if (self.terminalFocused() and !self.terminal_controller.skipsShell(command_id)) {
-        // The shell owns this chord. Tell handleGlobalKey it was not handled so
-        // the app can hand the bytes to the pty instead of the workbench.
-        self.suppress_global_command = true;
-        return;
-    }
     try self.commands.execute(command_id);
 }
 
@@ -6059,11 +6051,8 @@ fn terminalWindowHost(workbench: *TerminalWorkbench) terminal_window_controller.
         fn themePalette(context: *anyopaque) ?*const theme_colors_mod.ThemeColors {
             return get(context).theme_controller.theme_palette;
         }
-        fn ensureGlobalService(context: *anyopaque) anyerror!void {
-            _ = try get(context).ensureGlobalService();
-        }
-        fn handleGlobalKey(context: *anyopaque, event: *const ui.KeyEvent) anyerror!bool {
-            return @import("./terminalHost.zig").handleGlobalKey(get(context), event);
+        fn ensureGlobalService(context: *anyopaque) anyerror!*keybinding_service.KeybindingService {
+            return get(context).ensureGlobalService();
         }
     };
     return .{
@@ -6075,7 +6064,6 @@ fn terminalWindowHost(workbench: *TerminalWorkbench) terminal_window_controller.
         .panel_part = &workbench.panel_part,
         .lists = &workbench.lists,
         .pointer = &workbench.ui_window.pointer,
-        .suppress_global_command = &workbench.suppress_global_command,
         .configuration_api = Adapter.configApi,
         .part = Adapter.part,
         .groups_service = Adapter.groupsService,
@@ -6104,7 +6092,6 @@ fn terminalWindowHost(workbench: *TerminalWorkbench) terminal_window_controller.
         .workspace_multi_root = Adapter.workspaceMultiRoot,
         .theme_palette = Adapter.themePalette,
         .ensure_global_service = Adapter.ensureGlobalService,
-        .handle_global_key = Adapter.handleGlobalKey,
     };
 }
 

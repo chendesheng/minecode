@@ -315,21 +315,32 @@ pub const TerminalTabbedView = struct {
                 else => {},
             }
         } else {
-            const actions = (self.host orelse return).actions;
-            if (event.mods.alt and !event.mods.shift) {
-                switch (event.key) {
-                    .left, .up, .right, .down => if (!actions.focusPane(event.key == .right or event.key == .down)) return,
-                    else => return,
-                }
-            } else if (event.mods.ctrl and !event.mods.shift) {
-                switch (event.key) {
-                    .page_up, .page_down => actions.run(if (event.key == .page_down) .focus_next else .focus_previous) catch return,
-                    else => return,
-                }
-            } else return;
+            if (!self.handleNavigation(event)) {
+                const instance = service.active() orelse return;
+                if (!instance.handleKey(event)) return;
+            }
         }
         event.preventDefault();
         event.stopPropagation();
+    }
+
+    fn handleNavigation(self: *TerminalTabbedView, event: *const ui.KeyEvent) bool {
+        const actions = (self.host orelse return false).actions;
+        if (event.mods.alt and !event.mods.shift) {
+            switch (event.key) {
+                .left, .up, .right, .down => return actions.focusPane(event.key == .right or event.key == .down),
+                else => {},
+            }
+        } else if (event.mods.ctrl and !event.mods.shift) {
+            switch (event.key) {
+                .page_up, .page_down => {
+                    actions.run(if (event.key == .page_down) .focus_next else .focus_previous) catch return false;
+                    return true;
+                },
+                else => {},
+            }
+        }
+        return false;
     }
 
     pub fn dispatchKey(self: *TerminalTabbedView, key: *const ui.KeyEvent) bool {

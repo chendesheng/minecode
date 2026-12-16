@@ -36,6 +36,7 @@ const SignalSubscription = @import("../../../../base/common/event.zig").SignalSu
 const EnvironmentVariableService = @import("../common/environmentVariableService.zig").EnvironmentVariableService;
 
 pub const Options = struct {
+    keyboard: ?TerminalInstance.Keyboard = null,
     workspace_root: ?[]const u8 = null,
     window: ?*@import("../../../../base/common/windowDispatch.zig").Queue = null,
     exit_handler: ?instance_mod.ExitHandler = null,
@@ -359,6 +360,7 @@ pub const TerminalService = struct {
     fn launchInstance(self: *TerminalService, parent: ?*TerminalInstance, profile: ?*const terminal.ITerminalProfile, requested_cwd: ?[]const u8, extension: ?LaunchConfig) !*TerminalInstance {
         if (self.options.launch) |launch| {
             const instance = try launch(self, self.allocator);
+            instance.keyboard = self.options.keyboard;
             self.on_did_create_instance.fire(instance) catch {};
             return instance;
         }
@@ -368,6 +370,7 @@ pub const TerminalService = struct {
         const options = try self.resolveLaunchOptions(arena.allocator(), parent, profile, requested_cwd, extension);
         const instance = try TerminalInstance.create(self.allocator, self.io, self.next_id, options);
         self.next_id += 1;
+        instance.keyboard = self.options.keyboard;
         self.on_did_create_instance.fire(instance) catch {};
         return instance;
     }

@@ -1,6 +1,29 @@
-// Port of the terminal-instance reuse lifecycle used by task reruns.
+// Port of src/vs/workbench/contrib/terminal/test/browser/terminalInstance.test.ts.
+// The PTY lifecycle tests use the native backend and task reuse path.
 const std = @import("std");
 const TerminalInstance = @import("../../browser/terminalInstance.zig").TerminalInstance;
+
+test "TerminalInstance: custom key handler respects commands, Meta and chord mode" {
+    const Config = @import("../../browser/terminalConfigurationService.zig").TerminalConfigurationService;
+    const Resolution = @import("../../../../../platform/keybinding/common/keybindingResolver.zig").ResolutionResult;
+    const send = TerminalInstance.shouldSendToShell;
+    var config: Config = .{};
+    const zoom: Resolution = .{ .kind = .KbFound, .commandId = "workbench.action.zoomIn" };
+    const other: Resolution = .{ .kind = .KbFound, .commandId = "test.metaKeyInterceptCommand" };
+    const prefix: Resolution = .{ .kind = .MoreChordsNeeded };
+    try std.testing.expect(!send(.{}, zoom, false, &config, config.shouldCommandSkipShell(zoom.commandId.?)));
+    try std.testing.expect(send(.{}, other, false, &config, false));
+    try std.testing.expect(!send(.{ .meta_key = true }, other, false, &config, false));
+    try std.testing.expect(send(.{ .meta_key = true }, .{ .kind = .NoMatchingKb }, false, &config, false));
+    try std.testing.expect(!send(.{}, prefix, false, &config, false));
+    try std.testing.expect(send(.{ .key = "Escape" }, prefix, false, &config, false));
+    config.send_keybindings_to_shell = true;
+    try std.testing.expect(send(.{ .meta_key = true }, zoom, false, &config, true));
+    try std.testing.expect(!send(.{}, prefix, false, &config, false));
+    config.allow_chords = false;
+    try std.testing.expect(send(.{}, prefix, false, &config, false));
+    try std.testing.expect(!send(.{ .key = "Escape" }, prefix, true, &config, false));
+}
 
 test "TerminalInstance: exited native process is relaunched on reuse" {
     const allocator = std.testing.allocator;

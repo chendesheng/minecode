@@ -27,6 +27,8 @@ pub const defaults_json =
     \\        "separator": " - ",
     \\        "hideCondition": "singleTerminal"
     \\      },
+    \\      "allowChords": true,
+    \\      "sendKeybindingsToShell": false,
     \\      "commandsToSkipShell": [],
     \\      "scrollback": 1000,
     \\      "cursorStyle": "block",
@@ -215,6 +217,8 @@ pub const properties = [_]@import("../../../../platform/configuration/common/con
     .{ .key = "terminal.integrated.tabs.title", .value_type = "string", .description = "Controls the terminal title template.", .default = .{ .string = "${process}" } },
     .{ .key = "terminal.integrated.tabs.description", .value_type = "string", .description = "Controls the terminal description template.", .default = .{ .string = "${task}${separator}${local}${separator}${cwdFolder}" } },
     .{ .key = "terminal.integrated.tabs.separator", .value_type = "string", .description = "Controls the separator between terminal description variables.", .default = .{ .string = " - " } },
+    .{ .key = "terminal.integrated.allowChords", .value_type = "boolean", .default = .{ .bool = true }, .description = "Allow chord keybindings in the terminal. Disable to send chord prefixes such as Ctrl+K to the shell." },
+    .{ .key = "terminal.integrated.sendKeybindingsToShell", .value_type = "boolean", .default = .{ .bool = false }, .description = "Send most keybindings to the shell, overriding terminal.integrated.commandsToSkipShell." },
     .{ .key = "terminal.integrated.commandsToSkipShell", .value_type = "array", .items_json = "{\"type\":\"string\"}", .default_json = "[]", .description = "Commands handled by the workbench when the terminal has focus. Prefix a command ID with '-' to send its shortcut to the shell." },
     .{ .key = "terminal.integrated.scrollback", .value_type = "number", .description = "Controls the maximum amount of lines the terminal keeps in its buffer.", .default = .{ .integer = 1000 } },
     .{

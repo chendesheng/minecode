@@ -3,6 +3,9 @@
 //
 // The browser instance is dominated by xterm.js/DOM wiring. This slice keeps
 // the lifecycle, title/sequence/cwd state, renderer hand-off and exit state.
+// The custom key handler lets workbench chords bubble unconsumed because
+// the window listener honors preventDefault. The terminal wire format here
+// supplies Ctrl, Shift and Alt. The DOM policy also accepts Meta.
 // The xterm.js replacement is `terminalEmulator.zig`. Terminal processes come
 // from `ptyHostService.zig` (the ported pty-host boundary), while
 // `src/vs/platform/terminal/node/pty.zig` is the native backend inside the
@@ -86,6 +89,7 @@ pub const TerminalInstance = struct {
     extension_process: ?ExtensionProcess = null,
     emulator: TerminalEmulator,
     process_state: ProcessState = .running,
+    keyboard: ?Keyboard = null,
     exit: ?pty.Exit = null,
     onExit: Emitter(pty.Exit),
     onDidDispose: ?Emitter(*TerminalInstance) = null,
@@ -574,6 +578,41 @@ pub const TerminalInstance = struct {
         defer out.deinit(self.allocator);
         const written = self.input_encoder.mouse(self.allocator, &self.emulator, local, self.cols, self.rows, &out) catch false;
         if (written) self.writeInput(out.items);
+    }
+
+    /// xterm.attachCustomKeyEventHandler. Resolve without updating chord
+    /// state. Only a workbench key may reach the window's dispatch listener.
+    pub fn shouldSendToShell(
+        event: ui.event.KeyboardEvent,
+        result: @import("../../../../platform/keybinding/common/keybindingResolver.zig").ResolutionResult,
+        in_chord_mode: bool,
+        config: *const @import("terminalConfigurationService.zig").TerminalConfigurationService,
+        skip_command: bool,
+    ) bool {
+        const valid_chord = result.kind == .MoreChordsNeeded and config.allow_chords and !std.mem.eql(u8, event.key, "Escape");
+        if (in_chord_mode or valid_chord) return false;
+        if (!config.send_keybindings_to_shell and result.kind == .KbFound and result.commandId != null and
+            (event.meta_key or skip_command)) return false;
+        return true;
+    }
+
+    pub const Keyboard = struct {
+        context: *anyopaque,
+        configuration: *const @import("terminalConfigurationService.zig").TerminalConfigurationService,
+        keybindings: *const fn (*anyopaque) anyerror!*@import("../../../services/keybinding/browser/keybindingService.zig").KeybindingService,
+        skips_shell: *const fn (*anyopaque, []const u8) bool,
+    };
+
+    pub fn handleKey(self: *TerminalInstance, event: *const ui.KeyEvent) bool {
+        if (self.exit != null) return true;
+        if (self.keyboard) |keyboard| {
+            const bindings = keyboard.keybindings(keyboard.context) catch return true;
+            const result = bindings.softDispatch(event.*);
+            const skip = if (result.commandId) |id| keyboard.skips_shell(keyboard.context, id) else false;
+            if (!shouldSendToShell(event.asKeyboardEvent(), result, bindings.inChordMode(), keyboard.configuration, skip)) return false;
+        }
+        self.sendKey(event);
+        return true;
     }
 
     pub fn sendKey(self: *TerminalInstance, event: *const ui.KeyEvent) void {

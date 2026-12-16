@@ -58,7 +58,6 @@ pub const Host = struct {
     panel_part: *PanelPart,
     lists: *list_service.ListService,
     pointer: *ui.Pointer,
-    suppress_global_command: *bool,
     configuration_api: *const fn (*anyopaque) configuration_common.IConfigurationService,
     part: *const fn (*anyopaque) *EditorPart,
     groups_service: *const fn (*anyopaque) *editor_groups.EditorGroupsService,
@@ -86,8 +85,7 @@ pub const Host = struct {
     workspace_folder_path: *const fn (*anyopaque) ?[]const u8,
     workspace_multi_root: *const fn (*anyopaque) bool,
     theme_palette: *const fn (*anyopaque) ?*const ThemeColors,
-    ensure_global_service: *const fn (*anyopaque) anyerror!void,
-    handle_global_key: *const fn (*anyopaque, *const ui.KeyEvent) anyerror!bool,
+    ensure_global_service: *const fn (*anyopaque) anyerror!*@import("../../../services/keybinding/browser/keybindingService.zig").KeybindingService,
 };
 
 pub const Controller = struct {
@@ -311,7 +309,24 @@ pub const Controller = struct {
             self.output_subscription = null;
         }
         if (self.context_keys_initialized) try self.context_keys.attach(service);
+        service.options.keyboard = .{
+            .context = self,
+            .configuration = &self.configuration,
+            .keybindings = keybindings,
+            .skips_shell = skipsShellForInstance,
+        };
+        for (0..service.instanceCount()) |index| service.instanceAt(index).?.keyboard = service.options.keyboard;
         self.service = service;
+    }
+
+    fn keybindings(context: *anyopaque) !*@import("../../../services/keybinding/browser/keybindingService.zig").KeybindingService {
+        const self: *Controller = @ptrCast(@alignCast(context));
+        return self.host.ensure_global_service(self.host.context);
+    }
+
+    fn skipsShellForInstance(context: *anyopaque, command_id: []const u8) bool {
+        const self: *Controller = @ptrCast(@alignCast(context));
+        return self.skipsShell(command_id);
     }
 
     pub fn showTerminal(self: *Controller) !void {
@@ -517,15 +532,12 @@ pub const Controller = struct {
         const in_panel = self.host.panel_focused(self.host.context) and self.panelActive();
         if (in_panel and self.tabbed_view.tab_list.focused) return self.tabbed_view.dispatchKey(event);
         const instance = self.focusedTerminal() orelse return in_panel;
-        if (in_panel) {
-            try self.host.ensure_global_service(self.host.context);
-            self.host.suppress_global_command.* = false;
-            const handled = self.tabbed_view.dispatchKey(event);
-            if (handled and !self.host.suppress_global_command.*) return true;
-            self.host.suppress_global_command.* = false;
-        } else if (try self.host.handle_global_key(self.host.context, event)) return true;
-
-        instance.sendKey(event);
+        const bindings = try self.host.ensure_global_service(self.host.context);
+        if (in_panel and self.tabbed_view.terminals.element != null) {
+            _ = self.tabbed_view.dispatchKey(event);
+        } else if (!instance.handleKey(event)) {
+            _ = bindings.dispatch(event.*);
+        }
         return true;
     }
 

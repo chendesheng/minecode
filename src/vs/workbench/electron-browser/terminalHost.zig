@@ -316,6 +316,8 @@ fn invalidateImageParts(self: *Workbench) void {
 /// is open Ctrl+P navigates its list. Quit remains available above it.
 pub fn dispatchPriorityKeybinding(self: *Workbench, event: *const ui.KeyEvent) !bool {
     const service = try self.ensureGlobalService();
+    // TerminalInstance owns shortcut resolution before bytes reach the PTY.
+    if (!self.quick_access.isOpen() and self.terminalFocused()) return false;
     const command = service.softDispatch(event.*).commandId orelse return false;
     if (std.mem.eql(u8, command, @import("./desktop.contribution.zig").quit_id)) return service.dispatch(event.*);
     if (self.quick_access.isOpen()) return false;
@@ -336,14 +338,8 @@ pub fn dispatchPriorityKeybinding(self: *Workbench, event: *const ui.KeyEvent) !
 pub fn handleGlobalKey(self: *Workbench, event: *const ui.KeyEvent) !bool {
     _ = try self.ensureContextKeys();
     if (self.quick_access.isOpen()) return false;
-    self.suppress_global_command = false;
     const service = try self.ensureGlobalService();
-    const handled = service.dispatch(event.*);
-    if (self.suppress_global_command) {
-        self.suppress_global_command = false;
-        return false;
-    }
-    return handled;
+    return service.dispatch(event.*);
 }
 
 /// Native terminal state for the POSIX job-control stop behind
