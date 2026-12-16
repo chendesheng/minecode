@@ -163,12 +163,12 @@ pub const ResourceInput = @import("editor.zig").ResourceInput;
 pub const PreviewSurface = struct {
     /// The webview's input delegate stays bound when a panel changes source.
     delegate: *anyopaque,
-    key: *const fn (*anyopaque, *Tab, *const ui.KeyEvent) anyerror!void,
+    body: *@import("../../../../base/browser/ui/viewBody.zig").ViewBody,
+    listener: ui.Listener,
     mouse: *const fn (*anyopaque, *Tab, *ui.MouseEvent) void,
     theme: *const fn (*anyopaque, ?*const theme_colors_mod.ThemeColors) void,
     cancel_images: *const fn (*anyopaque) void,
     context: *anyopaque,
-    mount: *const fn (*anyopaque, *ui.Node) anyerror!void,
     destroy: *const fn (*anyopaque) void,
     paint: *const fn (*anyopaque, usize, usize, usize, usize) anyerror!void,
     pointer_at: *const fn (*anyopaque, usize, usize) anyerror!?ui.Pointer,
@@ -585,8 +585,6 @@ pub const Tab = struct {
     pub fn dispatchPaneKey(self: *Tab, event: *ui.KeyEvent) !bool {
         if (self.registered_pane) |pane| {
             _ = try pane.key(pane.context, event);
-        } else if (self.markdown_preview) |preview| {
-            try preview.key(preview.delegate, self, event);
         } else if (self.isDiff() or self.isMultiDiff()) {
             _ = self.handleDiffKey(event);
         } else return false;
@@ -786,7 +784,7 @@ pub const Tab = struct {
             if (pane.mount) |mount_pane| try mount_pane(pane.context, element);
             return;
         }
-        if (self.markdown_preview) |preview| return preview.mount(preview.context, element);
+        if (self.markdown_preview) |preview| return preview.body.mountWithListener(element, preview.listener);
         if (self.terminal_control != null or self.multi_diff != null) return;
         if (self.last_width != w or self.last_height != h) self.layoutCells(w, h);
         if (self.diff) |diff| {
@@ -837,7 +835,7 @@ pub const Tab = struct {
     /// Mounted query controls use ordinary DOM dispatch. The editor body
     /// still runs through its native input adapter before DOM defaults.
     pub fn hasNativeKeyFocus(self: *const Tab, target: *ui.Node) bool {
-        if (self.terminal_control != null) return false;
+        if (self.terminal_control != null or self.markdown_preview != null) return false;
         const element = self.element orelse return false;
         if (!element.contains(target)) return false;
         if (self.headerElement()) |header| if (header.contains(target)) return false;
@@ -897,8 +895,7 @@ pub const Tab = struct {
             if (pane.focus) |focus| focus(pane.context);
             return;
         }
-        if (self.markdown_preview != null) return;
-        if (self.terminal_control != null) return self.setEditorFocused(true);
+        if (self.markdown_preview != null or self.terminal_control != null) return self.setEditorFocused(true);
         if (self.multi_diff) |multi| {
             multi.vtable.focus(multi.context) catch {};
             return;
@@ -1004,14 +1001,14 @@ pub const Tab = struct {
     }
 
     pub fn setEditorFocused(self: *Tab, focused: bool) void {
-        if (self.terminal_control != null) {
-            const element = self.element orelse return;
+        if (self.terminal_control != null or self.markdown_preview != null) {
+            const element = (if (self.markdown_preview) |preview| preview.body.element else self.element) orelse return;
             if (focused) {
                 _ = @import("../../../../base/browser/ui/viewBody.zig").ViewBody.focusElement(element);
             } else element.blur();
             return;
         }
-        if (self.hasCustomControl() or self.markdown_preview != null) return;
+        if (self.hasCustomControl()) return;
         if (self.multi_diff) |multi| {
             multi.vtable.set_focused(multi.context, focused) catch {};
         } else if (self.diff) |diff| {

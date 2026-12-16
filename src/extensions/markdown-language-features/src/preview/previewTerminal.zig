@@ -213,13 +213,10 @@ pub const MarkdownPreview = struct {
     /// Attaches the workbench's terminal image runtime. Called once when the
     /// tab is created; a preview created without it keeps alt-text rendering.
     /// The preview's image store uploads and places the images.
-    fn surfaceInterface(self: *MarkdownPreview, delegate: *Manager) pane_mod.PreviewSurface {
+    fn surfaceInterface(self: *MarkdownPreview, delegate: *Manager, owner: *Tab) pane_mod.PreviewSurface {
         const Surface = struct {
             fn get(ctx: *anyopaque) *MarkdownPreview {
                 return @ptrCast(@alignCast(ctx));
-            }
-            fn mount(ctx: *anyopaque, parent: *ui.Node) !void {
-                try get(ctx).body.mount(parent);
             }
             fn destroy(ctx: *anyopaque) void {
                 get(ctx).deinit();
@@ -243,9 +240,17 @@ pub const MarkdownPreview = struct {
             fn theme(ctx: *anyopaque, palette: ?*const theme_colors_mod.ThemeColors) void {
                 get(ctx).setThemeColors(palette);
             }
-            fn key(ctx: *anyopaque, tab: *Tab, event: *const ui.KeyEvent) !void {
-                const manager: *Manager = @ptrCast(@alignCast(ctx));
-                try fromTab(tab).?.handleKey(event, manager.clipboard);
+            // The browser scrolls the focused webview. The terminal body
+            // supplies those defaults and copies from the virtual selection.
+            fn onKeyDown(ctx: ?*anyopaque, event: *ui.KeyEvent) void {
+                if (event.default_prevented) return;
+                const tab: *Tab = @ptrCast(@alignCast(ctx.?));
+                const surface = tab.markdown_preview orelse return;
+                const manager: *Manager = @ptrCast(@alignCast(surface.delegate));
+                if (get(surface.context).handleKey(event, manager.clipboard) catch false) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                }
             }
             // Like preview.ts onDidReceiveMessage, resolve the current
             // resource when the gesture completes. Opening it may close
@@ -265,12 +270,12 @@ pub const MarkdownPreview = struct {
         };
         return .{
             .delegate = delegate,
-            .key = Surface.key,
+            .body = &self.body,
+            .listener = .{ .context = owner, .key_down = Surface.onKeyDown },
             .mouse = Surface.mouse,
             .theme = Surface.theme,
             .cancel_images = Surface.cancel,
             .context = self,
-            .mount = Surface.mount,
             .destroy = Surface.destroy,
             .paint = Surface.paint,
             .pointer_at = Surface.pointer,
@@ -567,11 +572,11 @@ pub const MarkdownPreview = struct {
     }
 
     /// Native webviews scroll the focused document with navigation keys.
-    pub fn handleKey(self: *MarkdownPreview, event: *const ui.KeyEvent, clipboard: @import("../../../../vs/platform/clipboard/common/clipboardService.zig").IClipboardService) !void {
+    fn handleKey(self: *MarkdownPreview, event: *const ui.KeyEvent, clipboard: @import("../../../../vs/platform/clipboard/common/clipboardService.zig").IClipboardService) !bool {
         if (self.document) |*document| {
-            if (try self.selection.handleKey(document.rowSource(), self.allocator, event, .{ .context = clipboard.context, .write = clipboard.write_text })) return;
+            if (try self.selection.handleKey(document.rowSource(), self.allocator, event, .{ .context = clipboard.context, .write = clipboard.write_text })) return true;
         }
-        if (event.mods.alt or event.mods.ctrl) return;
+        if (event.mods.alt or event.mods.ctrl) return false;
         const target = switch (event.key) {
             .up => self.scroll -| 1,
             .down => self.scroll + 1,
@@ -579,10 +584,11 @@ pub const MarkdownPreview = struct {
             .page_down => self.scroll + self.height,
             .home => 0,
             .end => self.maxScroll(),
-            .char => |ch| if (ch == ' ') (if (event.mods.shift) self.scroll -| self.height else self.scroll + self.height) else return,
-            else => return,
+            .char => |ch| if (ch == ' ') (if (event.mods.shift) self.scroll -| self.height else self.scroll + self.height) else return false,
+            else => return false,
         };
         self.setScroll(target, .preview);
+        return true;
     }
 
     /// Translate the virtual preview viewport to the UI selection provider.
@@ -1427,7 +1433,7 @@ pub fn initMarkdownPanel(manager: *Manager, factory: EditorViewFactory, allocato
     const preview = try createMarkdownPreview(self, source.document, source_editor, config, palette);
     errdefer preview.deinit();
     self.markdown_panel = .{ .input = panel_input.input, .context = panel_input.context, .dispose = panel_input.dispose, .set_title = panel_input.set_title, .source = source.retain(), .source_group = group.id };
-    self.markdown_preview = preview.surfaceInterface(manager);
+    self.markdown_preview = preview.surfaceInterface(manager, self);
     return self;
 }
 
@@ -1452,12 +1458,18 @@ pub fn updateMarkdownPanel(self: *Tab, source: *FileEditorInput, source_editor: 
     errdefer preview.deinit();
     const title = try std.fmt.allocPrint(self.allocator, "Preview {s}", .{source.base.getName()});
     defer self.allocator.free(title);
-    if (old.body.element) |body| if (body.parent) |parent| try preview.body.mount(parent);
+    const surface = preview.surfaceInterface(manager, self);
+    var had_focus = false;
+    if (old.body.element) |body| if (body.parent) |parent| {
+        had_focus = body.contains(body.ownerDocument().focusedElement());
+        try surface.body.mountWithListener(parent, surface.listener);
+    };
     try panel.set_title(panel.context, title);
     old.deinit();
     panel.source.deinit();
     panel.source = source.retain();
-    self.markdown_preview = preview.surfaceInterface(manager);
+    self.markdown_preview = surface;
+    if (had_focus) self.focusEditor();
 }
 
 pub fn toggleMarkdownEditor(manager: *Manager, self: *Tab, config: MarkdownPreviewConfig, palette: ?*const theme_colors_mod.ThemeColors) !void {
@@ -1467,7 +1479,10 @@ pub fn toggleMarkdownEditor(manager: *Manager, self: *Tab, config: MarkdownPrevi
         if (self.file_input != null) self.input.editor_id = "default";
     } else {
         const preview = try createMarkdownPreview(self, self.editor.document, self.editor, config, palette);
-        self.markdown_preview = preview.surfaceInterface(manager);
+        errdefer preview.deinit();
+        const surface = preview.surfaceInterface(manager, self);
+        if (self.element) |parent| try surface.body.mountWithListener(parent, surface.listener);
+        self.markdown_preview = surface;
         if (self.file_input != null) self.input.editor_id = "vscode.markdown.preview.editor";
         self.view.detach();
     }

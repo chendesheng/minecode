@@ -989,6 +989,11 @@ test "Workbench: markdown preview link follows relative files and fragments from
         const preview = terminal_markdown_preview.fromTab(target) orelse return error.ExpectedPreview;
         try std.testing.expect(text_files.samePath(a, io, guide, preview.source_document.path));
         try std.testing.expectEqual(@as(usize, @intFromFloat(preview.document.?.anchorElement("usage").?.top)), preview.scroll);
+        const before = preview.scroll;
+        try std.testing.expect(dispatchWindowKey(wb, &.{ .key = .up }));
+        try std.testing.expectEqual(before - 1, preview.scroll);
+        try std.testing.expect(dispatchWindowKey(wb, &.{ .key = .down }));
+        try std.testing.expectEqual(before, preview.scroll);
         try clickMarkdownLink(wb, "LICENSE#L2");
         try waitForMarkdownLink(wb);
         try std.testing.expect(text_files.samePath(a, io, license, wb.activeTab().?.editor.path));
@@ -24626,9 +24631,8 @@ test "Workbench: markdown selection in rendered preview copies only rendered tex
     try renderFrame(wb, &frame.writer);
     try std.testing.expectEqual(preview, terminal_markdown_preview.fromTab(wb.activeTab().?).?);
     const copy: ui.KeyEvent = .{ .key = .{ .char = 'c' }, .mods = .{ .ctrl = true } };
-    try std.testing.expect(!try terminal_workbench.handleGlobalKey(wb, &copy));
-    var key = copy;
-    try std.testing.expect(try wb.activeTab().?.dispatchPaneKey(&key));
+    try std.testing.expectEqual(preview.body.element, wb.ui_window.document().focusedElement());
+    try std.testing.expect(dispatchWindowKey(wb, &copy));
     try std.testing.expectEqualStrings("world", wb.clipboard_service.text.?);
     const grid = wb.ui_window.grid();
     const origin = preview.body.element.?.boundingRect();
