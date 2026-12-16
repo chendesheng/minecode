@@ -8631,9 +8631,41 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqual(tab, wb.activeTab().?);
             try std.testing.expectEqual(@as(usize, 0), wb.activePane().?.group.model.indexOf(.{ .input = tab.input }).?);
             for (0..32) |_| _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
-            const close_result = try extensions.host.requestSync(arena, command_id, "$executeContributedCommand", &.{.{ .json = .{ .string = "fixture.closeComparison" } }}, null, 5000);
-            try std.testing.expect(close_result.bool);
-            for (0..32) |_| _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
+            // Like textModelResolverService.test.ts, wait for disposal.
+            // The close reply confirms the tab closed. Each model's last
+            // reference can be released on a later window turn.
+            const model_count = resources.len * 2;
+            const Removals = struct {
+                pending: [model_count]?*TextModel = @splat(null),
+                count: usize = 0,
+
+                fn removed(entry: @import("../../../editor/common/services/resolverService.zig").IResolvedTextEditorModel, self: *@This()) !void {
+                    for (&self.pending) |*expected| {
+                        if (expected.* != entry.textEditorModel) continue;
+                        expected.* = null;
+                        self.count += 1;
+                        break;
+                    }
+                }
+            };
+            var removals = Removals{};
+            for (vm.items(), 0..) |item, i| {
+                removals.pending[2 * i] = item.original.model;
+                removals.pending[2 * i + 1] = item.modified.model;
+            }
+            {
+                const listener = try extensions.services.model_service.on_model_removed.listenDisposable(&removals, Removals.removed);
+                defer listener.dispose();
+                const close_result = try extensions.host.requestSync(arena, command_id, "$executeContributedCommand", &.{.{ .json = .{ .string = "fixture.closeComparison" } }}, null, 5000);
+                try std.testing.expect(close_result.bool);
+                const close_deadline = time_compat.milliTimestamp(io) + 5000;
+                while (removals.count < removals.pending.len and time_compat.milliTimestamp(io) < close_deadline) {
+                    _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                    _ = extensions.pump();
+                    if (removals.count < removals.pending.len) time_compat.sleepMillis(io, 1);
+                }
+                try std.testing.expectEqual(removals.pending.len, removals.count);
+            }
             const closed = try extensions.host.requestSync(arena, command_id, "$executeContributedCommand", command_args, null, 5000);
             try std.testing.expectEqual(@as(usize, 1), closed.object.get("documents").?.array.items.len);
             try std.testing.expect(for (closed.object.get("tabEvents").?.array.items) |event| {
