@@ -99,7 +99,7 @@ pub const State = struct {
         view.filters.set(.active_file, active_file) catch {};
         if (scoped.get("filterHistory")) |value| if (value == .array) {
             for (value.array.items) |item| if (item == .string) {
-                view.addFilterHistory(item.string) catch {};
+                view.filter_widget.addToHistory(item.string) catch {};
             };
         };
     }
@@ -109,14 +109,14 @@ pub const State = struct {
         const scoped = memento.getMemento(.workspace, .machine) catch return;
         const view = self.view orelse return;
         scoped.put("viewMode", .{ .string = @tagName(view.viewMode()) }) catch return;
-        scoped.put("filter", .{ .string = view.filter_text }) catch return;
+        scoped.put("filter", .{ .string = view.filter_widget.getFilterText() }) catch return;
         scoped.put("showErrors", .{ .bool = view.filters.get(.show_errors) }) catch return;
         scoped.put("showWarnings", .{ .bool = view.filters.get(.show_warnings) }) catch return;
         scoped.put("showInfos", .{ .bool = view.filters.get(.show_infos) }) catch return;
         scoped.put("activeFile", .{ .bool = view.filters.get(.active_file) }) catch return;
         scoped.put("useFilesExclude", .{ .bool = view.filters.get(.excluded_files) }) catch return;
         var history = std.json.Array.init(scoped.arena.allocator());
-        for (view.filter_history.items) |item| history.append(.{ .string = item }) catch return;
+        for (view.filter_widget.history.items) |item| history.append(.{ .string = item }) catch return;
         scoped.put("filterHistory", .{ .array = history }) catch return;
         memento.saveMemento() catch {};
     }

@@ -4175,7 +4175,6 @@ pub const TerminalWorkbench = struct {
             .repl_view_focused = self.focus == .repl,
             .active_panel = if (geometry_value.panelShown()) geometry_value.activePanelId() else "",
             .problems_visible = self.problemsVisible(),
-            .problems_filter_focus = if (self.markers_controller.view) |*view| view.filter_editing else false,
             .quick_access_open = self.quick_access.isOpen(),
             .files_picker_open = self.quick_access.isOpen() and !self.quick_access.isPickOpen(),
             .workspace_folder_count = self.workspace.getWorkspace().folders.items.len,

@@ -56,12 +56,13 @@ pub const Controller = struct {
 
     fn unmountBody(context: *anyopaque) void {
         const self: *Controller = @ptrCast(@alignCast(context));
-        if (self.view) |*view| view.blurFilter();
+        if (self.view) |*view| view.filter_widget.blur();
     }
 
-    fn layoutControls(context: *anyopaque, _: *ui.Node, bounds: ui.Rect, options: composite.CompositeLayout) void {
+    fn layoutControls(context: *anyopaque, parent: *ui.Node, bounds: ui.Rect, options: composite.CompositeLayout) void {
         const self: *Controller = @ptrCast(@alignCast(context));
-        if (self.view) |*view| view.layoutFilter(
+        if (self.view) |*view| view.filter_widget.layout(
+            parent,
             bounds,
             options.content,
             options.color("input.foreground", .{ 204, 204, 204 }),

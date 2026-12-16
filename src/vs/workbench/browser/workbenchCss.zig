@@ -15,6 +15,7 @@ pub const part = @import("media/part_css.zig");
 pub const gridview = @import("../../base/browser/ui/grid/gridview_css.zig");
 pub const splitview = @import("../../base/browser/ui/splitview/splitview_css.zig");
 pub const editor_drop_target = @import("parts/editor/media/editordroptarget_css.zig");
+pub const views = @import("parts/views/media/views_css.zig");
 pub const pane_viewlet = @import("parts/views/media/paneviewlet_css.zig");
 pub const modal_editor = @import("parts/editor/media/modalEditorPart_css.zig");
 pub const editor_group = @import("parts/editor/media/editorgroupview_css.zig");
@@ -31,6 +32,7 @@ pub fn register(doc: *ui.Document) !void {
     _ = try doc.registerSheet(modal_editor.sheet);
     _ = try doc.registerSheet(editor_drop_target.sheet);
     _ = try doc.registerSheet(pane_viewlet.sheet);
+    _ = try doc.registerSheet(views.sheet);
 }
 
 test "workbench css: registers the part and search sheets" {
@@ -42,6 +44,8 @@ test "workbench css: registers the part and search sheets" {
     const main = doc.classStyle(@backingInt(workbench.Class.monaco_workbench)).?;
     try std.testing.expectEqual(ui.Position.relative, main.position.?);
     try std.testing.expectEqual(1, main.z_index.?);
+    const filter = doc.classStyle(@backingInt(views.Class.viewpane_filter)).?;
+    try std.testing.expectEqual(ui.Position.absolute, filter.position.?);
     const header = doc.classStyle(@backingInt(pane_viewlet.Class.pane_header)).?;
     try std.testing.expectEqual(ui.Display.flex, header.display.?);
     const drop = doc.classStyle(@backingInt(editor_drop_target.Class.editor_drop_overlay)).?;
@@ -128,6 +132,7 @@ test "workbench css: shared class ranges are disjoint" {
         pane_viewlet,
         editor_drop_target,
         contrib.post_edit,
+        views,
     };
     var next: usize = 0;
     inline for (modules) |module| {

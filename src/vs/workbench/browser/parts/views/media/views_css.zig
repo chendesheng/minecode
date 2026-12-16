@@ -1,0 +1,17 @@
+// Port of src/vs/workbench/browser/parts/views/media/views.css.
+// The filter occupies one terminal row over the pane. Cell widths reserve
+// a label and trailing controls instead of CSS pixel heights and margins.
+const ui = @import("ui");
+
+pub const base: u16 = 0x02a0;
+pub const Class = enum(u16) { viewpane_filter = base, label, input, controls };
+pub const indent = 9;
+
+pub const styles = [_]ui.Style{
+    .{ .position = .absolute, .display = .flex, .align_items = .center, .height = .{ .cells = 1 }, .overflow = .hidden },
+    .{ .position = .absolute, .left = .{ .cells = 1 }, .width = .{ .cells = indent - 1 }, .top = .{ .cells = 0 }, .height = .{ .cells = 1 }, .white_space = .pre },
+    .{ .position = .absolute, .left = .{ .cells = indent }, .top = .{ .cells = 0 }, .height = .{ .cells = 1 }, .overflow = .hidden },
+    .{ .position = .absolute, .top = .{ .cells = 0 }, .height = .{ .cells = 1 }, .white_space = .pre, .dim = true },
+};
+
+pub const sheet = ui.css.Sheet{ .base = base, .styles = &styles };

@@ -13,7 +13,7 @@ const icon_presentation = @import("../../../../platform/theme/common/iconPresent
 const ui = @import("ui");
 const configuration = @import("../../../../platform/configuration/common/configuration.zig");
 const WorkspaceContextService = @import("../../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService;
-const dom_text = @import("../../../../base/browser/ui/domText.zig");
+const FilterWidget = @import("../../../browser/parts/views/viewFilter.zig").FilterWidget;
 const dom_list = @import("../../../../base/browser/ui/list/listView.zig");
 const list_service = @import("../../../../platform/list/browser/listService.zig");
 const Allocator = std.mem.Allocator;
@@ -114,8 +114,7 @@ pub const MarkersView = struct {
     header_counts: ?*ui.Node = null,
     header_divider: ?*ui.Node = null,
     empty_message: ?*ui.Node = null,
-    filter_label: dom_text.RetainedOverlayLabel = .{},
-    filter_layout: ?FilterLayout = null,
+    filter_widget: FilterWidget,
     on_did_change: Emitter(void),
     workspace: ?*WorkspaceContextService = null,
     configuration_service: ?configuration.IConfigurationService = null,
@@ -127,10 +126,6 @@ pub const MarkersView = struct {
     widget_mode: MarkersViewMode = .tree,
     table: ?*table_mod.MarkersTable = null,
     table_dirty: bool = true,
-    filter_text: []u8 = &.{},
-    filter_history: std.array_list.Managed([]u8),
-    filter_history_index: ?usize = null,
-    filter_editing: bool = false,
     filters: MarkersFilters,
     active_file_path: ?[]u8 = null,
 
@@ -259,7 +254,7 @@ pub const MarkersView = struct {
         }
         return filter_mod.FilterOptions.initWithFilesExcludeRoots(
             self.allocator,
-            self.filter_text,
+            self.filter_widget.getFilterText(),
             self.filters.get(.show_warnings),
             self.filters.get(.show_errors),
             self.filters.get(.show_infos),
@@ -307,10 +302,10 @@ pub const MarkersView = struct {
 
     /// Marker text filter consumed by both tree and table projections.
     pub fn setFilter(self: *MarkersView, filter_text: []const u8) !void {
-        const copy = try self.allocator.dupe(u8, filter_text);
-        if (self.filter_text.len > 0) self.allocator.free(self.filter_text);
-        self.filter_text = copy;
-        try self.updateFilterInput();
+        try self.filter_widget.setFilterText(filter_text);
+    }
+
+    fn onFilterTextChanged(_: void, self: *MarkersView) !void {
         try self.refreshFilterProjection();
     }
 
@@ -352,193 +347,26 @@ pub const MarkersView = struct {
     }
 
     pub fn focusFilter(self: *MarkersView) void {
-        self.filter_history_index = null;
-        self.filter_editing = true;
-        self.updateFilterInput() catch {
-            self.filter_editing = false;
-            return;
-        };
-        if (self.filter_label.node) |node| {
-            if (!ViewBody.focusElement(node)) return self.blurFilter();
-            self.updateFilterCursor(node);
-        }
-        self.notifyChanged();
-    }
-
-    pub fn focusProblemsFromFilter(self: *MarkersView) void {
-        if (!self.filter_editing) return;
-        self.addFilterHistory(self.filter_text) catch {};
-        self.finishFilter();
-    }
-
-    fn finishFilter(self: *MarkersView) void {
-        self.blurFilter();
-        if (self.body.element) |body| _ = ViewBody.focusElement(body);
-    }
-
-    pub fn blurFilter(self: *MarkersView) void {
-        if (!self.filter_editing) return;
-        self.filter_history_index = null;
-        self.filter_editing = false;
-        self.filter_label.hide();
-        self.notifyChanged();
-    }
-
-    fn onFilterBlur(context: ?*anyopaque, _: *ui.FocusEvent) void {
-        const self: *MarkersView = @ptrCast(@alignCast(context.?));
-        self.blurFilter();
-    }
-
-    const FilterLayout = struct {
-        bounds: ui.Rect,
-        content: ui.Rect,
-        foreground: ui.Color,
-        background: ui.Color,
-    };
-
-    pub fn layoutFilter(self: *MarkersView, bounds: ui.Rect, content: ui.Rect, foreground: ui.Color, background: ui.Color) void {
-        self.filter_layout = .{ .bounds = bounds, .content = content, .foreground = foreground, .background = background };
-        self.updateFilterInput() catch {};
-    }
-
-    fn updateFilterCursor(self: *MarkersView, node: *ui.Node) void {
-        const doc = node.ownerDocument();
-        if (doc.focusedElement() == node) doc.text_cursor = .{ .owner = node, .column = 9 + dom_text.textCellWidth(self.filter_text) };
-    }
-
-    fn updateFilterInput(self: *MarkersView) !void {
-        if (!self.filter_editing) return;
-        const placement = self.filter_layout orelse return;
-        const parent = (self.body.element orelse return).parent orelse return;
-        const content = placement.content;
-        const width = content.w.snap();
-        const foreground = placement.foreground;
-        const suffix_x = 9 + dom_text.textCellWidth(self.filter_text) + 2;
-        const segments = [_]dom_text.Segment{
-            .{ .x = 1, .text = "Filter: ", .color = foreground },
-            .{ .x = 9, .text = self.filter_text, .color = foreground },
-            .{ .x = suffix_x, .text = "Esc clears", .color = .{ .r = 150, .g = 150, .b = 150 } },
-        };
-        const previous = self.filter_label.node;
-        try self.filter_label.update(parent, placement.bounds, content.x.snap(), content.y.snap(), width, 1, placement.background, &segments);
-        const node = self.filter_label.node.?;
-        if (node != previous) {
-            errdefer self.filter_label.deinit();
-            try node.addEventListener(.{ .context = self, .key_down = onKeyDown, .blur = onFilterBlur });
-        }
-        self.updateFilterCursor(node);
+        self.filter_widget.focus();
     }
 
     pub fn clearFilterText(self: *MarkersView) !void {
-        self.filter_history_index = null;
-        try self.setFilter("");
+        try self.filter_widget.clearFilterText();
     }
 
-    pub fn addFilterHistory(self: *MarkersView, text: []const u8) !void {
-        if (text.len == 0) return;
-        const copy = try self.allocator.dupe(u8, text);
-        errdefer self.allocator.free(copy);
-        var index: usize = 0;
-        while (index < self.filter_history.items.len) {
-            if (std.mem.eql(u8, self.filter_history.items[index], text)) {
-                const removed = self.filter_history.orderedRemove(index);
-                self.allocator.free(removed);
-            } else {
-                index += 1;
-            }
-        }
-        try self.filter_history.append(copy);
-        while (self.filter_history.items.len > 100) {
-            const removed = self.filter_history.orderedRemove(0);
-            self.allocator.free(removed);
-        }
+    fn onAcceptFilterText(_: void, self: *MarkersView) !void {
+        self.focusProblemsFromFilter();
     }
 
-    fn navigateFilterHistory(self: *MarkersView, delta: isize) !void {
-        if (self.filter_history.items.len == 0) return;
-        if (delta < 0) {
-            if (self.filter_history_index) |index| {
-                self.filter_history_index = if (index > 0) index - 1 else 0;
-            } else if (self.filter_text.len > 0) {
-                try self.addFilterHistory(self.filter_text);
-                if (self.filter_history.items.len < 2) return;
-                self.filter_history_index = self.filter_history.items.len - 2;
-            } else {
-                self.filter_history_index = self.filter_history.items.len - 1;
-            }
-            if (self.filter_history_index) |index| try self.setFilter(self.filter_history.items[index]);
-        } else if (self.filter_history_index) |index| {
-            if (index + 1 < self.filter_history.items.len) {
-                self.filter_history_index = index + 1;
-                try self.setFilter(self.filter_history.items[index + 1]);
-            } else {
-                self.filter_history_index = null;
-                try self.setFilter("");
-            }
-        }
-    }
-
-    /// Terminal input for the Problems filter. Text is applied immediately to
-    /// the active (table) projection; Escape clears and closes, Enter closes
-    /// while retaining the filter.
-    fn filterInputKey(self: *MarkersView, event: *const ui.KeyEvent) !bool {
-        if (!self.filter_editing) return false;
-        switch (event.key) {
-            .up => {
-                if (event.mods.ctrl or event.mods.alt) return false;
-                try self.navigateFilterHistory(-1);
-                return true;
-            },
-            .down => {
-                if (event.mods.ctrl or event.mods.alt) return false;
-                try self.navigateFilterHistory(1);
-                return true;
-            },
-            .escape => {
-                try self.setFilter("");
-                self.finishFilter();
-                return true;
-            },
-            .enter => {
-                try self.addFilterHistory(self.filter_text);
-                self.finishFilter();
-                return true;
-            },
-            .backspace => {
-                if (self.filter_text.len == 0) return true;
-                self.filter_history_index = null;
-                var index = self.filter_text.len - 1;
-                while (index > 0 and (self.filter_text[index] & 0xC0) == 0x80) index -= 1;
-                try self.setFilter(self.filter_text[0..index]);
-                return true;
-            },
-            .char => |codepoint| {
-                if (event.mods.ctrl or event.mods.alt) return false;
-                self.filter_history_index = null;
-                var encoded: [4]u8 = undefined;
-                const len = std.unicode.utf8Encode(codepoint, &encoded) catch return true;
-                var buffer: [512]u8 = undefined;
-                if (self.filter_text.len + len > buffer.len) return true;
-                @memcpy(buffer[0..self.filter_text.len], self.filter_text);
-                @memcpy(buffer[self.filter_text.len..][0..len], encoded[0..len]);
-                try self.setFilter(buffer[0 .. self.filter_text.len + len]);
-                return true;
-            },
-            .text => |text| {
-                if (event.mods.ctrl or event.mods.alt) return false;
-                self.filter_history_index = null;
-                var buffer: [512]u8 = undefined;
-                if (self.filter_text.len + text.len > buffer.len) return true;
-                @memcpy(buffer[0..self.filter_text.len], self.filter_text);
-                @memcpy(buffer[self.filter_text.len..][0..text.len], text);
-                try self.setFilter(buffer[0 .. self.filter_text.len + text.len]);
-                return true;
-            },
-            else => return false,
-        }
+    pub fn focusProblemsFromFilter(self: *MarkersView) void {
+        if (!self.filter_widget.hasFocus()) return;
+        self.filter_widget.addToHistory(self.filter_widget.getFilterText()) catch {};
+        self.filter_widget.blur();
+        if (self.body.element) |body| _ = ViewBody.focusElement(body);
     }
 
     pub fn init(self: *MarkersView, allocator: Allocator, keys: contextkey.IContextKeyService, mode_key: contextkey.IContextKey) !void {
+        const focus_key = try keys.createKey(common_markers.MARKERS_VIEW_FILTER_FOCUS_CONTEXT_KEY, .{ .boolean = false });
         self.* = .{
             .filters = try MarkersFilters.init(allocator, keys),
             .allocator = allocator,
@@ -547,12 +375,14 @@ pub const MarkersView = struct {
             .rows = std.array_list.Managed(Row).init(allocator),
             .marker_rows = std.array_list.Managed(MarkerRow).init(allocator),
             .dom_placements = std.array_list.Managed(ui.RowPlacement).init(allocator),
-            .filter_history = std.array_list.Managed([]u8).init(allocator),
+            .filter_widget = .init(allocator, focus_key),
             .on_did_change = Emitter(void).init(allocator),
         };
         errdefer self.deinit();
         _ = try self.view_model.on_did_change_view_mode.listen(self, onDidChangeViewMode);
         _ = try self.filters.on_did_change.listen(self, onFiltersChanged);
+        _ = try self.filter_widget.on_did_change_filter_text.listen(self, onFilterTextChanged);
+        _ = try self.filter_widget.on_did_accept_filter_text.listen(self, onAcceptFilterText);
     }
 
     /// Connect a mounted view after its owner has given it a stable address.
@@ -657,7 +487,7 @@ pub const MarkersView = struct {
 
     pub fn deinit(self: *MarkersView) void {
         if (self.configuration_listener) |listener| listener.dispose();
-        self.filter_editing = false;
+        self.filter_widget.deinit();
         self.unlisten();
         if (self.list_focus) |*focus| focus.deinit();
         self.list_focus = null;
@@ -665,10 +495,6 @@ pub const MarkersView = struct {
         self.on_did_change.deinit();
         if (self.table) |table| table.deinit();
         self.table = null;
-        if (self.filter_text.len > 0) self.allocator.free(self.filter_text);
-        self.filter_text = &.{};
-        for (self.filter_history.items) |entry| self.allocator.free(entry);
-        self.filter_history.deinit();
         if (self.active_file_path) |path| self.allocator.free(path);
         self.active_file_path = null;
         if (self.row_host) |*host| {
@@ -678,7 +504,6 @@ pub const MarkersView = struct {
             self.row_host = null;
         }
         self.dom_placements.deinit();
-        self.filter_label.deinit();
         self.body.deinit();
         self.rows.deinit();
         self.marker_rows.deinit();
@@ -1022,9 +847,7 @@ pub const MarkersView = struct {
     fn onKeyDown(ctx: ?*anyopaque, event: *ui.KeyEvent) void {
         const self: *MarkersView = @ptrCast(@alignCast(ctx.?));
         if (event.default_prevented) return;
-        // Escape edits the filter first. Otherwise it bubbles to the
-        // workbench bindings, including the Zen Mode chord.
-        if ((self.filterInputKey(event) catch false) or (event.key != .escape and (self.handleKey(event) catch false))) {
+        if (event.key != .escape and (self.handleKey(event) catch false)) {
             event.preventDefault();
             event.stopPropagation();
         }

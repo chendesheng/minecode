@@ -3360,7 +3360,7 @@ test "Workbench: Problems table mode renders rows and follows filter and tree sw
     try std.testing.expect(try workbenchFrameHasText(workbench, allocator, "boom"));
     try std.testing.expect(!try workbenchFrameHasText(workbench, allocator, "second"));
     try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_CLEAR_FILTER_TEXT);
-    try std.testing.expectEqualStrings("", view.filter_text);
+    try std.testing.expectEqualStrings("", view.filter_widget.getFilterText());
     try std.testing.expectEqual(@as(usize, 2), view.markerCount());
     out.clearRetainingCapacity();
     try renderFrame(workbench, &out.writer);
@@ -3375,56 +3375,64 @@ test "Workbench: Problems table mode renders rows and follows filter and tree sw
     try std.testing.expect(keys.getContextKeyValue("problemsVisibility").boolean);
     try std.testing.expect(keys.getContextKeyValue("problems.filter.errors").boolean);
     try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_FOCUS_FILTER);
-    try std.testing.expect(view.filter_editing);
-    try std.testing.expectEqualStrings("boom", view.filter_text);
+    try std.testing.expect(view.filter_widget.hasFocus());
+    try std.testing.expectEqualStrings("boom", view.filter_widget.getFilterText());
     try std.testing.expect(keys.getContextKeyValue("problemsFilterFocus").boolean);
     try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .escape }));
-    try std.testing.expect(!view.filter_editing);
-    try std.testing.expectEqualStrings("", view.filter_text);
+    try std.testing.expect(!view.filter_widget.hasFocus());
+    try std.testing.expectEqualStrings("", view.filter_widget.getFilterText());
     try std.testing.expectEqual(@as(usize, 2), view.table.?.length());
     try std.testing.expect(!keys.getContextKeyValue("problemsFilterFocus").boolean);
 
     try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_FOCUS_FILTER);
     try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .{ .text = "sec" } }));
-    try std.testing.expectEqualStrings("sec", view.filter_text);
+    try std.testing.expectEqualStrings("sec", view.filter_widget.getFilterText());
     try std.testing.expectEqual(@as(usize, 1), view.table.?.length());
     try std.testing.expectEqualStrings("second", view.table.?.items[0].marker.message);
     try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .backspace }));
-    try std.testing.expectEqualStrings("se", view.filter_text);
-    const filter = view.filter_label.node orelse return error.ExpectedFilterBeforePaint;
+    try std.testing.expectEqualStrings("se", view.filter_widget.getFilterText());
+    const filter = view.filter_widget.input.currentNode() orelse return error.ExpectedFilterBeforePaint;
     const doc = filter.ownerDocument();
     try std.testing.expectEqual(filter, doc.focusedElement().?);
     try std.testing.expectEqual(filter, doc.text_cursor.?.owner);
-    try std.testing.expectEqual(11, doc.text_cursor.?.column);
+    try std.testing.expectEqual(2, doc.text_cursor.?.column);
+    try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .left }));
+    try std.testing.expectEqual(1, doc.text_cursor.?.column);
+    try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .end }));
+    try std.testing.expectEqual(2, doc.text_cursor.?.column);
     out.clearRetainingCapacity();
     try renderFrame(workbench, &out.writer);
     try std.testing.expect(try workbenchFrameHasText(workbench, allocator, "Filter: se"));
+    try std.testing.expect(try workbenchFrameHasText(workbench, allocator, "Esc clears"));
     const problems = workbench.panel_part.pane.activeContainer().?;
     const caret = workbench.ui_window.textCursor() orelse return error.ExpectedFilterCursor;
-    try std.testing.expectEqual(filter.boundingRect().x.snap() + 11, caret.col);
+    const filter_row = view.filter_widget.element.?;
+    try std.testing.expect(filter_row.hasClass(workbench_css.views.Class.viewpane_filter));
+    try std.testing.expectEqual(filter_row.boundingRect().x.snap() + 11, caret.col);
+    try std.testing.expectEqual(filter.boundingRect().x.snap() + 2, caret.col);
     try std.testing.expectEqual(filter.boundingRect().y.snap(), caret.row);
-    try std.testing.expect(filter.parent == problems);
+    try std.testing.expect(filter_row.parent == problems and filter_row.contains(filter));
     try std.testing.expect(try workbench.openPanelContainer(DEBUG_CONTAINER_ID));
     try renderFrame(workbench, &out.writer);
     try std.testing.expect(problems.parent == null);
-    try std.testing.expect(!view.filter_editing);
+    try std.testing.expect(!view.filter_widget.hasFocus());
     try std.testing.expect(doc.text_cursor == null or doc.text_cursor.?.owner != filter);
     try std.testing.expect(!try workbenchFrameHasText(workbench, allocator, "Filter: se"));
     // The inactive Problems filter must not consume Debug Console input.
     try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .{ .text = "x" } }));
-    try std.testing.expectEqualStrings("se", view.filter_text);
+    try std.testing.expectEqualStrings("se", view.filter_widget.getFilterText());
     try workbench.showProblems();
     try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_FOCUS_FILTER);
     try renderFrame(workbench, &out.writer);
-    try std.testing.expectEqual(filter, view.filter_label.node.?);
+    try std.testing.expectEqual(filter, view.filter_widget.input.currentNode().?);
     try std.testing.expect(try workbenchFrameHasText(workbench, allocator, "Filter: se"));
     try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .enter }));
-    try std.testing.expect(!view.filter_editing);
+    try std.testing.expect(!view.filter_widget.hasFocus());
     try std.testing.expectEqual(view.body.element, doc.focusedElement());
-    try std.testing.expectEqualStrings("se", view.filter_text);
+    try std.testing.expectEqualStrings("se", view.filter_widget.getFilterText());
 
     try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_CLEAR_FILTER_TEXT);
-    try std.testing.expectEqualStrings("", view.filter_text);
+    try std.testing.expectEqualStrings("", view.filter_widget.getFilterText());
     try std.testing.expectEqual(@as(usize, 2), view.table.?.length());
     try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_TOGGLE_ERRORS_ACTION_ID);
     try std.testing.expect(!view.filters.get(.show_errors));
@@ -3473,11 +3481,11 @@ test "Workbench: Problems table mode renders rows and follows filter and tree sw
 
     var ctrl_f = ui.KeyEvent{ .key = .{ .char = 'f' }, .mods = .{ .ctrl = true } };
     try std.testing.expect(dispatchWindowKey(workbench, &ctrl_f));
-    try std.testing.expect(view.filter_editing);
+    try std.testing.expect(view.filter_widget.hasFocus());
     try std.testing.expect(keys.getContextKeyValue("problemsFilterFocus").boolean);
     var ctrl_down = ui.KeyEvent{ .key = .down, .mods = .{ .ctrl = true } };
     try std.testing.expect(dispatchWindowKey(workbench, &ctrl_down));
-    try std.testing.expect(!view.filter_editing);
+    try std.testing.expect(!view.filter_widget.hasFocus());
 
     try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_AS_TREE_ACTION_ID);
     try std.testing.expectEqual(@as(usize, 3), view.markerCount());
@@ -3496,22 +3504,22 @@ test "Workbench: Problems table mode renders rows and follows filter and tree sw
     try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_FOCUS_FILTER);
     try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .{ .text = "boom" } }));
     try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .enter }));
-    try std.testing.expectEqual(@as(usize, 2), view.filter_history.items.len);
-    try std.testing.expectEqualStrings("se", view.filter_history.items[0]);
-    try std.testing.expectEqualStrings("boom", view.filter_history.items[1]);
+    try std.testing.expectEqual(@as(usize, 2), view.filter_widget.history.items.len);
+    try std.testing.expectEqualStrings("se", view.filter_widget.history.items[0]);
+    try std.testing.expectEqualStrings("boom", view.filter_widget.history.items[1]);
     try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_CLEAR_FILTER_TEXT);
-    try std.testing.expectEqualStrings("", view.filter_text);
-    try std.testing.expectEqual(@as(usize, 2), view.filter_history.items.len);
+    try std.testing.expectEqualStrings("", view.filter_widget.getFilterText());
+    try std.testing.expectEqual(@as(usize, 2), view.filter_widget.history.items.len);
     try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_FOCUS_FILTER);
     try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .up }));
-    try std.testing.expectEqualStrings("boom", view.filter_text);
+    try std.testing.expectEqualStrings("boom", view.filter_widget.getFilterText());
     try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .up }));
-    try std.testing.expectEqualStrings("se", view.filter_text);
+    try std.testing.expectEqualStrings("se", view.filter_widget.getFilterText());
     try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .down }));
-    try std.testing.expectEqualStrings("boom", view.filter_text);
+    try std.testing.expectEqualStrings("boom", view.filter_widget.getFilterText());
     try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .down }));
-    try std.testing.expectEqualStrings("", view.filter_text);
-    try std.testing.expectEqual(@as(usize, 2), view.filter_history.items.len);
+    try std.testing.expectEqualStrings("", view.filter_widget.getFilterText());
+    try std.testing.expectEqual(@as(usize, 2), view.filter_widget.history.items.len);
 }
 
 test "Workbench: Problems quick fixes discover, list and apply" {
@@ -3623,8 +3631,8 @@ test "Workbench: Problems view mode persists across a fresh window reload" {
         try filters.set(.show_infos, false);
         try filters.set(.active_file, true);
         try filters.set(.excluded_files, true);
-        try wb.markers_controller.view.?.addFilterHistory("boom");
-        try wb.markers_controller.view.?.addFilterHistory("second");
+        try wb.markers_controller.view.?.filter_widget.addToHistory("boom");
+        try wb.markers_controller.view.?.filter_widget.addToHistory("second");
     }
     {
         const window = try TestWindow.initWithOptions(allocator, io, &.{}, 90, 16, options, null);
@@ -3632,15 +3640,15 @@ test "Workbench: Problems view mode persists across a fresh window reload" {
         const wb = window.workbench;
         try wb.showProblems();
         try std.testing.expectEqual(markers_common.MarkersViewMode.table, wb.markers_controller.view.?.viewMode());
-        try std.testing.expectEqualStrings("boom", wb.markers_controller.view.?.filter_text);
+        try std.testing.expectEqualStrings("boom", wb.markers_controller.view.?.filter_widget.getFilterText());
         try std.testing.expect(!wb.markers_controller.view.?.filters.get(.show_errors));
         try std.testing.expect(wb.markers_controller.view.?.filters.get(.show_warnings));
         try std.testing.expect(!wb.markers_controller.view.?.filters.get(.show_infos));
         try std.testing.expect(wb.markers_controller.view.?.filters.get(.active_file));
         try std.testing.expect(wb.markers_controller.view.?.filters.get(.excluded_files));
-        try std.testing.expectEqual(@as(usize, 2), wb.markers_controller.view.?.filter_history.items.len);
-        try std.testing.expectEqualStrings("boom", wb.markers_controller.view.?.filter_history.items[0]);
-        try std.testing.expectEqualStrings("second", wb.markers_controller.view.?.filter_history.items[1]);
+        try std.testing.expectEqual(@as(usize, 2), wb.markers_controller.view.?.filter_widget.history.items.len);
+        try std.testing.expectEqualStrings("boom", wb.markers_controller.view.?.filter_widget.history.items[0]);
+        try std.testing.expectEqualStrings("second", wb.markers_controller.view.?.filter_widget.history.items[1]);
         const keys = (try wb.ensureContextKeys()).interface();
         try std.testing.expectEqualStrings("table", keys.getContextKeyValue("problemsViewMode").string);
     }
