@@ -1161,6 +1161,8 @@ fn workbenchPagedDelegate() list_mod.VirtualDelegate {
 
 test "WorkbenchPagedList registers focus, selection, scroll and navigation with ListService" {
     const allocator = std.testing.allocator;
+    var keys = contextkey.ContextKeyService.init(allocator);
+    defer keys.deinit();
     var service = mod.ListService.init(allocator);
     defer service.deinit();
     var model = PagedTestModel{};
@@ -1175,6 +1177,7 @@ test "WorkbenchPagedList registers focus, selection, scroll and navigation with 
             .{},
         );
         defer paged.deinit();
+        try service.bindContextKeyService(&keys);
         try paged.attachList(&service);
         try std.testing.expect(paged.paged.widget().multiple_selection_controller != null);
 
@@ -1220,6 +1223,7 @@ test "WorkbenchPagedList registers focus, selection, scroll and navigation with 
         try paged.updateOptions(.{ .multiple_selection_support = false });
         try std.testing.expect(!service.supportsMultiselect());
         try std.testing.expect(!paged.paged.widget().multiple_selection_support);
+        try std.testing.expect(!keys.getValue("listSupportsMultiselect").boolean);
 
         try paged.updateOptions(.{ .padding_bottom = 2 });
         try std.testing.expectEqual(@as(f64, 2), paged.paged.widget().view.padding_bottom);
@@ -1634,6 +1638,8 @@ test "ListService scopes context keys per registration and follows focused scope
     try std.testing.expect(!keys.getValue("listSupportsFind").boolean);
 
     state_a.count = 2;
+    focus_a.notifyScrollChanged();
+    try std.testing.expect(!scope_a.getValue("listDoubleSelection").boolean);
     focus_a.notifySelectionChanged();
     try std.testing.expect(scope_a.getValue("listDoubleSelection").boolean);
     try std.testing.expect(scope_b.getValue("listMultiSelection").boolean);

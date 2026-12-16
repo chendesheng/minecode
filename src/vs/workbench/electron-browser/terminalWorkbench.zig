@@ -485,7 +485,6 @@ pub const TerminalWorkbench = struct {
     native_listeners: NativeListeners = .{},
     list_focus_subscription: ?@import("../../base/common/event.zig").SignalSubscription = null,
     list_selection_subscription: ?@import("../../base/common/event.zig").SignalSubscription = null,
-    list_scroll_subscription: ?@import("../../base/common/event.zig").SignalSubscription = null,
     trust_requests: @import("../services/workspaces/common/workspaceTrust.zig").WorkspaceTrustRequestService,
     trust_request_api: @import("../../platform/workspace/common/workspaceTrust.zig").IWorkspaceTrustRequestService,
     git_extension: @import("../../../extensions/git/src/main.zig").GitExtension = undefined,
@@ -588,7 +587,6 @@ pub const TerminalWorkbench = struct {
         self.native_listeners = .{};
         self.list_focus_subscription = null;
         self.list_selection_subscription = null;
-        self.list_scroll_subscription = null;
         self.scm = SCMContribution.init(allocator);
         self.shutdown_tracker = null;
         self.images = ui.image.Runtime.init(allocator);
@@ -1813,7 +1811,6 @@ pub const TerminalWorkbench = struct {
         errdefer self.lists.deinit();
         self.list_focus_subscription = try self.lists.on_did_change_focus.listenSignal(self, updatePartFocus);
         self.list_selection_subscription = try self.lists.on_did_change_selection.listenSignal(self, onListSelectionChanged);
-        self.list_scroll_subscription = try self.lists.on_did_change_scroll.listenSignal(self, onListScrollChanged);
         try self.terminal_controller.attachList();
         self.list_search_controller = .{ .host = listSearchHost(self) };
         self.list_search_controller.attachWindow(self.ui_window, self, sidebarTitleRect);
@@ -1966,8 +1963,6 @@ pub const TerminalWorkbench = struct {
         self.list_focus_subscription = null;
         if (self.list_selection_subscription) |subscription| subscription.dispose();
         self.list_selection_subscription = null;
-        if (self.list_scroll_subscription) |subscription| subscription.dispose();
-        self.list_scroll_subscription = null;
         self.lists.deinit();
         self.core.disposeListeners();
         self.dialog_handler.destroy();
@@ -4335,7 +4330,6 @@ pub const TerminalWorkbench = struct {
 
     fn updateContextKeys(self: *TerminalWorkbench) void {
         const handler = self.core.context_handler orelse return;
-        self.lists.refreshContextKeyScopes();
         const active = self.activeTab();
         const terminal_editor = if (active) |tab| tab.terminal_control != null else false;
         const markdown_preview = if (active) |tab| tab.markdown_preview != null else false;
@@ -4388,10 +4382,6 @@ pub const TerminalWorkbench = struct {
             .list_has_selection_or_focus = self.lists.hasSelectionOrFocus(),
             .list_double_selection = self.lists.hasDoubleSelection(),
             .list_multi_selection = self.lists.hasMultiSelection(),
-            .list_selection_navigation = self.lists.selectionNavigation(),
-            .list_supports_multiselect = self.lists.supportsMultiselect(),
-            .list_supports_find = self.lists.supportsFind(),
-            .list_scroll_at_boundary = @tagName(self.lists.scrollAtBoundary()),
             .tree_element_can_collapse = if (tree_element) |state| state.can_collapse else false,
             .tree_element_has_parent = if (tree_element) |state| state.has_parent else false,
             .tree_element_can_expand = if (tree_element) |state| state.can_expand else false,
@@ -4824,10 +4814,6 @@ pub const TerminalWorkbench = struct {
     }
 
     fn onListSelectionChanged(self: *TerminalWorkbench) !void {
-        self.updateContextKeys();
-    }
-
-    fn onListScrollChanged(self: *TerminalWorkbench) !void {
         self.updateContextKeys();
     }
 

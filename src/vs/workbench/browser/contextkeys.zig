@@ -59,10 +59,6 @@ pub const WindowContextState = struct {
     list_has_selection_or_focus: bool = false,
     list_double_selection: bool = false,
     list_multi_selection: bool = false,
-    list_selection_navigation: bool = false,
-    list_supports_multiselect: bool = true,
-    list_supports_find: bool = true,
-    list_scroll_at_boundary: []const u8 = "none",
     tree_element_can_collapse: bool = false,
     tree_element_has_parent: bool = false,
     tree_element_can_expand: bool = false,
@@ -155,14 +151,10 @@ const WindowContextKeys = struct {
     list_has_selection_or_focus: contextkeys.IContextKey,
     list_double_selection: contextkeys.IContextKey,
     list_multi_selection: contextkeys.IContextKey,
-    list_selection_navigation: contextkeys.IContextKey,
     /// Raw type-navigation overrides read by ListService.typeNavigationMode;
     /// their empty/true defaults preserve upstream's undefined fallthrough.
     list_type_navigation_mode: contextkeys.IContextKey,
     list_automatic_keyboard_navigation: contextkeys.IContextKey,
-    list_supports_multiselect: contextkeys.IContextKey,
-    list_supports_find: contextkeys.IContextKey,
-    list_scroll_at_boundary: contextkeys.IContextKey,
     tree_element_can_collapse: contextkeys.IContextKey,
     tree_element_has_parent: contextkeys.IContextKey,
     tree_element_can_expand: contextkeys.IContextKey,
@@ -263,12 +255,8 @@ const WindowContextKeys = struct {
             .list_has_selection_or_focus = try service.createKey("listHasSelectionOrFocus", .{ .boolean = false }),
             .list_double_selection = try service.createKey("listDoubleSelection", .{ .boolean = false }),
             .list_multi_selection = try service.createKey("listMultiSelection", .{ .boolean = false }),
-            .list_selection_navigation = try service.createKey("listSelectionNavigation", .{ .boolean = false }),
             .list_type_navigation_mode = try service.createKey("listTypeNavigationMode", .{ .string = "" }),
             .list_automatic_keyboard_navigation = try service.createKey("listAutomaticKeyboardNavigation", .{ .boolean = true }),
-            .list_supports_multiselect = try service.createKey("listSupportsMultiselect", .{ .boolean = true }),
-            .list_supports_find = try service.createKey("listSupportsFind", .{ .boolean = true }),
-            .list_scroll_at_boundary = try service.createKey("listScrollAtBoundary", .{ .string = "none" }),
             .tree_element_can_collapse = try service.createKey("treeElementCanCollapse", .{ .boolean = false }),
             .tree_element_has_parent = try service.createKey("treeElementHasParent", .{ .boolean = false }),
             .tree_element_can_expand = try service.createKey("treeElementCanExpand", .{ .boolean = false }),
@@ -478,10 +466,6 @@ pub const WorkbenchContextKeysHandler = struct {
         keys.list_has_selection_or_focus.set(.{ .boolean = state.list_has_selection_or_focus });
         keys.list_double_selection.set(.{ .boolean = state.list_double_selection });
         keys.list_multi_selection.set(.{ .boolean = state.list_multi_selection });
-        keys.list_selection_navigation.set(.{ .boolean = state.list_selection_navigation });
-        keys.list_supports_multiselect.set(.{ .boolean = state.list_supports_multiselect });
-        keys.list_supports_find.set(.{ .boolean = state.list_supports_find });
-        keys.list_scroll_at_boundary.set(.{ .string = state.list_scroll_at_boundary });
         keys.tree_element_can_collapse.set(.{ .boolean = state.tree_element_can_collapse });
         keys.tree_element_has_parent.set(.{ .boolean = state.tree_element_has_parent });
         keys.tree_element_can_expand.set(.{ .boolean = state.tree_element_can_expand });

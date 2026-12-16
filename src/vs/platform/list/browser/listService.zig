@@ -697,8 +697,16 @@ pub const ListService = struct {
             self.service.on_did_change_selection.fire({}) catch {};
         }
 
+        // createScrollObserver updates only the boundary key. A scroll can
+        // arrive while selection and focus are still changing during a splice.
+        fn updateScrollBoundary(self: *Registration) void {
+            const scope = self.widget.context_scope orelse return;
+            const boundary = if (self.widget.scroll_boundary) |read| read(self.widget.context) else .none;
+            scope.setValue("listScrollAtBoundary", .{ .string = @tagName(boundary) });
+        }
+
         fn onScrollChange(_: void, self: *Registration) !void {
-            self.service.refreshScopedContext(self);
+            self.updateScrollBoundary();
             self.service.on_did_change_scroll.fire({}) catch {};
         }
 
@@ -735,6 +743,11 @@ pub const ListService = struct {
     /// listService.ts. Scopes are stable for the registration lifetime and the
     /// focused widget's scope is the active lookup target on the root service.
     pub fn bindContextKeyService(self: *ListService, service: *contextkey.ContextKeyService) !void {
+        // Defaults when no list has an active scope.
+        _ = try service.createKey("listSelectionNavigation", .{ .boolean = false });
+        _ = try service.createKey("listSupportsMultiselect", .{ .boolean = true });
+        _ = try service.createKey("listSupportsFind", .{ .boolean = true });
+        _ = try service.createKey("listScrollAtBoundary", .{ .string = "none" });
         self.context_key_service = service;
         for (self.lists.items) |entry| {
             try self.ensureContextScope(entry);
@@ -753,6 +766,10 @@ pub const ListService = struct {
         const scope = try keys.createScoped();
         entry.widget.context_scope = scope;
         const widget = entry.widget;
+        entry.updateScrollBoundary();
+        scope.setValue("listSelectionNavigation", .{ .boolean = widget.selection_navigation });
+        scope.setValue("listSupportsMultiselect", .{ .boolean = widget.multiple_selection_support });
+        scope.setValue("listSupportsFind", .{ .boolean = widget.supports_find });
         scope.setValue("treeFindOpen", .{ .boolean = if (widget.tree_find) |tree_find| tree_find.is_open(tree_find.context) else false });
         if (entry.widget.on_context_scope) |changed| changed(entry.widget.context, entry.widget.context_scope);
     }
@@ -770,11 +787,6 @@ pub const ListService = struct {
         scope.setValue("listHasSelectionOrFocus", .{ .boolean = hasSelectionOrFocusForWidget(widget) });
         scope.setValue("listDoubleSelection", .{ .boolean = count == 2 });
         scope.setValue("listMultiSelection", .{ .boolean = count > 1 });
-        scope.setValue("listSelectionNavigation", .{ .boolean = widget.selection_navigation });
-        scope.setValue("listSupportsMultiselect", .{ .boolean = widget.multiple_selection_support });
-        scope.setValue("listSupportsFind", .{ .boolean = widget.supports_find });
-        const boundary = if (widget.scroll_boundary) |scroll_boundary| scroll_boundary(widget.context) else .none;
-        scope.setValue("listScrollAtBoundary", .{ .string = @tagName(boundary) });
         var can_collapse = false;
         var has_parent = false;
         var can_expand = false;
@@ -794,10 +806,13 @@ pub const ListService = struct {
         scope.setValue("treestickyScrollFocused", .{ .boolean = sticky });
     }
 
-    /// Public refresh hook for owners/tests that mutate registration options
-    /// after registration (for example `selection_navigation`).
-    pub fn refreshContextKeyScopes(self: *ListService) void {
-        for (self.lists.items) |entry| self.refreshScopedContext(entry);
+    fn updateMultipleSelectionSupport(self: *ListService, focus: *ListFocus, value: bool) void {
+        for (self.lists.items) |entry| {
+            if (entry.widget.focus != focus) continue;
+            entry.widget.multiple_selection_support = value;
+            if (entry.widget.context_scope) |scope| scope.setValue("listSupportsMultiselect", .{ .boolean = value });
+            return;
+        }
     }
 
     pub fn interface(self: *ListService) IListService {
@@ -1671,12 +1686,7 @@ pub const WorkbenchTable = struct {
         try self.table.updateOptions(options);
         if (options.multiple_selection_support) |value| {
             self.multiple_selection_support = value;
-            if (self.service) |service| {
-                for (service.lists.items) |entry| {
-                    if (entry.widget.focus == &self.focus) entry.widget.multiple_selection_support = value;
-                }
-            }
-            if (self.service) |service| service.refreshContextKeyScopes();
+            if (self.service) |service| service.updateMultipleSelectionSupport(&self.focus, value);
         }
     }
 
@@ -1939,11 +1949,7 @@ pub fn WorkbenchPagedList(comptime T: type) type {
             try self.paged.updateOptions(options);
             if (options.multiple_selection_support) |value| {
                 self.multiple_selection_support = value;
-                if (self.service) |service| {
-                    for (service.lists.items) |entry| {
-                        if (entry.widget.focus == &self.focus) entry.widget.multiple_selection_support = value;
-                    }
-                }
+                if (self.service) |service| service.updateMultipleSelectionSupport(&self.focus, value);
             }
         }
     };
