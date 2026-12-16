@@ -720,6 +720,9 @@ input bytes. Both disposal checks finished with zero live bytes.
 
 ### Installed PTY comparison on 2026-12-16
 
+This historical run used a baseline without the extension host bundle.
+See the matched installed comparison below.
+
 Compared `77bfe5bd2` with `fe420f8ee` in four fresh-profile launches per
 build, ordered ABBA twice, after compilation finished. Both used the same
 Debug settings, 120 × 28 PTY, xterm-256color and the fixed file above.
@@ -786,6 +789,9 @@ At `6876a2f12` on 2026-12-16, macOS arm64, Zig 0.17.1 Debug, pin
 | `zig build test-e2e-local -Dtest-workers=4 --prefix "$prefix" -- --suite offline` | Fresh install, 81 passed and zero failed. Includes the single and multiple file comparisons and real Git show in `git-pager`. |
 | Separate installed `--pager` PTY | Early output before EOF, split UTF-8, later chunks, quit with a pending read, normal EOF and quit all passed. Empty and redirected input were byte-exact. |
 
+The original installed comparison used a baseline without the runtime
+bundle. See the corrected comparison below for matched measurements.
+
 The installed PTY comparison repeated the same ABBA sequence twice
 against `77bfe5bd2` with four fresh launches per build. All eight exited
 successfully. Timings include process startup and terminal negotiation.
@@ -821,24 +827,37 @@ merge run also exposed an Alt-1 collision with tab selection. The merge
 actions now take precedence inside the active result pane. The installed
 regression case checks both saved results and all three input files.
 
-The installed PTY comparison ran ABBA twice and BAAB twice against the
-same baseline, eight launches per build. Each run measured 20 alternating
-arrow keys until cursor display. The first two rows show medians and ranges.
-CPU samples cover the same early and settled four-second intervals as above.
-All sixteen processes exited successfully.
+### Matched installed performance on macOS
+
+The initial comparison measured 418.2 ms versus 435.7 ms to visible
+source. The baseline lacked `lib/minecode/extensionHost.mjs`. In twelve
+launches per build, the median interval from the workspace/Git log entry
+to extension host startup was 0 ms for that baseline and 21 ms for the new
+install. Those launches compared different workloads.
+
+The repeat used the same installed `lib` and `share` trees with each Debug
+binary. The host sources were identical. In twelve launches per build,
+the median interval for the same host stage was 25 ms for the baseline and
+21 ms for the new build. The corresponding first-frame log times were
+384.5 and 375.5 ms. These are internal elapsed times, excluding process
+launch and the startup of any child that continues past the first frame.
+
+A separate PTY run repeated ABBA and BAAB twice with eight fresh profiles
+per build. The timer started before process launch. Each run measured
+20 alternating arrow keys until the cursor appeared. CPU samples cover
+1.2–5.2 and 5.2–9.2 seconds after source first appeared. The first two rows
+report medians and ranges. All sixteen processes exited successfully.
 
 | Installed PTY | `77bfe5bd2` | `b3a1cbd26` |
 | --- | ---: | ---: |
-| First visible source, ms | 418.2 (382.5–513.9) | 435.7 (423.3–557.6) |
-| Median arrow response per run, ms | 15.43 (13.04–16.18) | 15.52 (5.66–16.05) |
-| Early CPU, s | 0.42–0.46 | 0.27–0.37 |
-| Settled CPU, s | 0.00–0.00 | 0.00–0.01 |
-| Settled output, bytes | 0 | 0 |
+| First visible source, ms | 432.6 (428.5–435.7) | 423.6 (419.0–443.1) |
+| Median arrow response per run, ms | 15.78 (8.40–16.40) | 15.51 (10.84–16.10) |
+| Early CPU, s | 0.25–0.41 | 0.22–0.35 |
+| Settled CPU, s | 0.00–0.01 | 0.00–0.00 |
+| Maximum settled output, bytes | 0 | 0 |
 
-First visible source was 17.5 ms later at the median. Early main-process
-CPU was lower in each run. These measurements include terminal negotiation.
-The startup difference needs investigation before closing the launch work.
-Frame allocation measurements above cover the earlier menu revision.
+These samples include terminal negotiation and do not establish a latency
+improvement. Frame allocation measurements above cover the earlier menu revision.
 
 Linux, Windows/ConPTY and the remaining routing, preparation and activation
 work are open.
