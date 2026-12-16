@@ -900,7 +900,8 @@ pub const MultiDiffEditorWidgetImpl = struct {
                 }
             } else if (binding.editor) |editor| {
                 const handled = editor.dispatchKey(event);
-                try self.syncInnerScroll(binding, editor.focusedEditor().scrollTop());
+                // A window command may have closed the entire Multi Diff.
+                if (!event.default_prevented) try self.syncInnerScroll(binding, editor.focusedEditor().scrollTop());
                 return handled;
             } else if (event.key == .enter) {
                 try self.runItemAction(item, .open_binary_diff);

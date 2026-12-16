@@ -1004,7 +1004,7 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     return finishWindow(workbench.lifecycle.shutdown_reason, workbench.workspace, workbench.working_copy_backups, workbench.layout, workbench.part, &session_boot.registry.?, next_reload_state, allocator);
 }
 
-const InputDelivery = struct {
+pub const InputDelivery = struct {
     workbench: *Workbench,
     needs_render: *bool,
     failure: *?anyerror,
@@ -1058,10 +1058,10 @@ const InputDelivery = struct {
                 if (event.document != null) return;
 
                 if (workbench.focus == .editor and workbench.builtin_host.dispatchEditorKey(event)) return;
-                if (try terminal_workbench.handleGlobalKey(workbench, event)) return;
 
-                const current = workbench.activeTab() orelse return;
-                if (try current.dispatchPaneKey(event)) return;
+                // Mounted editors deliver keydown through their edit context.
+                // A window without an editor still has a keybinding listener.
+                const current = workbench.activeTab() orelse return workbench.ui_window.document().dispatchEvent(event);
                 try current.handleEditorKey(event, now_ms, null);
             },
             .mouse => |*event| _ = try terminal_workbench.dispatchPointerInput(workbench, event),

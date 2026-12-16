@@ -4812,13 +4812,13 @@ pub const TerminalWorkbench = struct {
         // A command can focus the bar before its first presentation. Until
         // it has a label or a container, keydown still reaches the window.
         const focused = doc.focusedElement();
-        if (focused == null and !status_focused and !bar_focused) return false;
         const in_overlay = if (focused) |target| self.layout.isOverlayTarget(target) else false;
         if (!in_overlay and !bar_focused and !status_focused) {
             // Only mounted bodies with a native input adapter defer dispatch.
             // The rest of the document follows focus, including nested fields.
-            const target = focused orelse return false;
-            if (self.activeTab()) |tab| if (tab.hasNativeKeyFocus(target)) return false;
+            if (focused) |target| {
+                if (self.activeTab()) |tab| if (tab.hasNativeKeyFocus(target)) return false;
+            }
         }
         if (ui.event.dispatchEventInFocusScope(doc, event, null) or in_overlay) return true;
         if (!status_focused and !bar_focused) return false;

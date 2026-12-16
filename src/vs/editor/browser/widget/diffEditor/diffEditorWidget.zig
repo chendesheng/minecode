@@ -1746,7 +1746,8 @@ pub const DiffEditorWidget = struct {
         if (self.handleDeletedSelectionKey(event)) return true;
         if (self.native_input_services) |services| {
             const handled = services.handle_key(services.context, event) catch false;
-            self.syncScrollAfterInput();
+            // A canceled keydown can have disposed this editor.
+            if (!event.default_prevented) self.syncScrollAfterInput();
             return handled;
         }
         if (self.focusedView().dispatchKey(event)) return true;

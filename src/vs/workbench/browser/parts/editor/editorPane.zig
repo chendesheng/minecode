@@ -578,15 +578,6 @@ pub const Tab = struct {
         if (self.multi_diff) |multi| multi.widget.impl.syncScrollAfterInput() catch {};
     }
 
-    /// Route to the mounted control. Only a text pane falls through to
-    /// editor input. An unbound key in another pane must not edit its model.
-    pub fn dispatchPaneKey(self: *Tab, event: *ui.KeyEvent) !bool {
-        if (self.isDiff() or self.isMultiDiff()) {
-            _ = self.handleDiffKey(event);
-        } else return false;
-        return true;
-    }
-
     pub fn dispatchPaneMouse(self: *Tab, event: *ui.MouseEvent, focus_gained: bool) !bool {
         if (self.registered_pane) |pane| {
             const mouse = pane.mouse orelse return false;
@@ -609,6 +600,10 @@ pub const Tab = struct {
 
     pub fn handleEditorKey(self: *Tab, event: *ui.KeyEvent, now_ms: i64, fallback: ?ui.KeyEvent) !void {
         if (self.isDiff() or self.isMultiDiff()) {
+            if (fallback == null) {
+                _ = self.handleDiffKey(event);
+                return;
+            }
             const widget = self.activeDiffWidget() orelse return;
             return editor_input_dispatch.handleViewKey(widget.focusedEditor(), widget.focusedView(), event, now_ms, fallback);
         }
@@ -992,7 +987,8 @@ pub const Tab = struct {
         self.ensureControllers() catch return diff.handleKey(event);
         const controllers = (if (diff.widget.focused == .original) self.original_controllers else self.controllers) orelse return diff.handleKey(event);
         editor_input_dispatch.handleViewKey(controllers.editor, controllers.view, event, time_compat.milliTimestamp(controllers.editor.clockIo()), null) catch return false;
-        diff.widget.syncScrollAfterInput();
+        // A window binding can synchronously close this pane during keydown.
+        if (!event.default_prevented) diff.widget.syncScrollAfterInput();
         return true;
     }
 

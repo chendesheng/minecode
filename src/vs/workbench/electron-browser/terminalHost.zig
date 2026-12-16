@@ -279,16 +279,6 @@ fn invalidateImageParts(self: *Workbench) void {
     }
 }
 
-/// Workbench-global shortcuts through the abstract keybinding service.
-/// Skipped while quick access owns the keyboard so Ctrl+P keeps cycling
-/// the open picker.
-pub fn handleGlobalKey(self: *Workbench, event: *const ui.KeyEvent) !bool {
-    _ = try self.ensureContextKeys();
-    if (self.quick_access.isOpen()) return false;
-    const service = try self.ensureGlobalService();
-    return service.dispatch(event.*);
-}
-
 /// Native terminal state for the POSIX job-control stop behind
 /// `workbench.action.suspend`.
 pub const SuspendHost = struct {

@@ -262,6 +262,42 @@ test "app: quick input owns keyboard focus with an empty editor and extension ho
     try std.testing.expect(!probe.pending);
 }
 
+test "app: decoded editor keydown can cancel a window shortcut before dispatch" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "delivery.txt", .data = "test" });
+    var path: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const n = try tmp.dir.realPathFile(io, "delivery.txt", &path);
+    const window = try TestWindow.init(a, io, &.{path[0..n]}, 80, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+    var render = false;
+    var failure: ?anyerror = null;
+    var delivery = app.InputDelivery{ .workbench = wb, .needs_render = &render, .failure = &failure };
+    const editor = wb.activeTab().?.editor;
+    var count: usize = 0;
+    const listener = try editor.on_did_key_down.listen(&count, struct {
+        fn cancelFirst(key: *ui.KeyEvent, calls: *usize) !void {
+            calls.* += 1;
+            if (calls.* == 1) key.preventDefault();
+        }
+    }.cancelFirst);
+    defer editor.on_did_key_down.unlisten(listener);
+    var keys = try input.decodeKeys(a, "\x10\x10");
+    defer keys.deinit(a);
+    try delivery.dispatch(.{ .key = keys.items[0] }, 0);
+    if (failure) |err| return err;
+    try std.testing.expect(render);
+    try std.testing.expectEqual(1, count);
+    try std.testing.expect(!wb.quick_access.isOpen());
+    try delivery.dispatch(.{ .key = keys.items[1] }, 1);
+    if (failure) |err| return err;
+    try std.testing.expectEqual(2, count);
+    try std.testing.expect(wb.quick_access.isOpen());
+}
+
 test "app: vim motions reach the hover before the extension key handler" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
