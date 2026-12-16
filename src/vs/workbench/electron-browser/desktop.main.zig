@@ -1200,7 +1200,14 @@ const InputDelivery = struct {
                     if (workbench.activeTab()) |active| if (active.isMultiDiff()) active.hideEditorHovers();
                 };
                 if (event.kind == .move) terminal_workbench.beginMousePointer(workbench);
-                if (terminal_workbench.handleCapturedMouse(workbench, event)) return;
+                if (workbench.ui_window.document().pointer_capture != null) switch (event.kind) {
+                    .move, .up, .click, .dblclick => {
+                        if (event.kind != .move) event.kind = .up;
+                        _ = try workbench.ui_window.dispatchMouseAt(event);
+                        return;
+                    },
+                    else => {},
+                };
                 if (workbench.isDialogOpen() or workbench.context_menu_service.current != null) {
                     const doc = workbench.ui_window.document();
                     return doc.dispatchMouse(doc.root.?, event);
@@ -1226,7 +1233,6 @@ const InputDelivery = struct {
                         return;
                     }
                 } else {
-                    if (terminal_workbench.handleSashMouse(workbench, event)) return;
                     if (terminal_workbench.handleTabMouse(workbench, event)) return;
                 }
 

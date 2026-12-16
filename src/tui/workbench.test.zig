@@ -1627,17 +1627,17 @@ test "Workbench: sash drag resizes the split" {
     try std.testing.expectEqual(@as(usize, 25), workbench.part.root.kind.split.first.rect.w.snap());
     const boundary = workbench.part.root.kind.split.first.rect.right().snap();
 
-    var down = ui.MouseEvent{ .kind = .down, .x = boundary, .y = 2, .button = .left };
-    try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &down));
+    const down = ui.MouseEvent{ .kind = .down, .x = boundary, .y = 2, .button = .left };
+    try dispatchWindowPointer(workbench, down);
     try std.testing.expect(workbench.part.active_sash != null);
 
-    var move = ui.MouseEvent{ .kind = .move, .x = 30, .y = 2, .button = .left };
-    try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &move));
+    const move = ui.MouseEvent{ .kind = .move, .x = 30, .y = 2, .button = .left };
+    try dispatchWindowPointer(workbench, move);
     try std.testing.expectEqual(@as(f64, 0.6), workbench.part.root.kind.split.ratio);
     try std.testing.expectEqual(@as(usize, 30), workbench.part.root.kind.split.first.rect.w.snap());
 
-    var up = ui.MouseEvent{ .kind = .up, .x = 30, .y = 2, .button = .left };
-    try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &up));
+    const up = ui.MouseEvent{ .kind = .up, .x = 30, .y = 2, .button = .left };
+    try dispatchWindowPointer(workbench, up);
     try std.testing.expect(workbench.part.active_sash == null);
 }
 
@@ -7936,7 +7936,7 @@ test "Workbench: decoded divider drag resizes the split" {
                     doc.dispatchMouse(doc.root.?, mouse);
                     continue;
                 }
-                if (terminal_workbench.handleSashMouse(workbench, mouse)) continue;
+                _ = try workbench.ui_window.dispatchMouseAt(mouse);
             },
         }
     }
@@ -7970,19 +7970,19 @@ test "Workbench: sash follows drag motion without button bits" {
     const first = workbench.part.root.kind.split.first;
     const boundary = first.rect.right().snap();
 
-    var down = ui.MouseEvent{ .kind = .down, .x = boundary, .y = 2, .button = .left };
-    try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &down));
+    const down = ui.MouseEvent{ .kind = .down, .x = boundary, .y = 2, .button = .left };
+    try dispatchWindowPointer(workbench, down);
     try std.testing.expect(workbench.part.active_sash != null);
 
     // Mode 1003 terminals may report drag motion with button `none`; the
     // grabbed sash still follows the pointer instead of ending the drag.
-    var move = ui.MouseEvent{ .kind = .move, .x = boundary + 6, .y = 2, .button = .none };
-    try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &move));
+    const move = ui.MouseEvent{ .kind = .move, .x = boundary + 6, .y = 2, .button = .none };
+    try dispatchWindowPointer(workbench, move);
     try std.testing.expect(workbench.part.active_sash != null);
     try std.testing.expectEqual(@as(f64, 30.0 / 49.0), workbench.part.root.kind.split.ratio);
 
-    var up = ui.MouseEvent{ .kind = .up, .x = boundary + 6, .y = 2, .button = .left };
-    try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &up));
+    const up = ui.MouseEvent{ .kind = .up, .x = boundary + 6, .y = 2, .button = .left };
+    try dispatchWindowPointer(workbench, up);
     try std.testing.expect(workbench.part.active_sash == null);
 }
 
@@ -8024,7 +8024,7 @@ test "Workbench: decoded divider drag resizes a vertical split" {
                     doc.dispatchMouse(doc.root.?, mouse);
                     continue;
                 }
-                if (terminal_workbench.handleSashMouse(workbench, mouse)) continue;
+                _ = try workbench.ui_window.dispatchMouseAt(mouse);
             },
         }
     }
@@ -10981,10 +10981,10 @@ test "Workbench: markdown preview to the side uses an ordinary editor group and 
         try std.testing.expectEqual(source.editor, terminal_markdown_preview.fromTab(preview).?.editor);
         const boundary = source_group.rect.right().snap();
         const y = source_group.rect.y.snap() + source_group.chromeHeight() + 1;
-        try std.testing.expect(terminal_workbench.handleSashMouse(wb, &.{ .kind = .down, .button = .left, .x = boundary, .y = y }));
+        try dispatchWindowPointer(wb, .{ .kind = .down, .button = .left, .x = boundary, .y = y });
         try std.testing.expect(wb.part.active_sash == wb.part.root);
-        try std.testing.expect(terminal_workbench.handleSashMouse(wb, &.{ .kind = .move, .x = boundary + 6, .y = y }));
-        try std.testing.expect(terminal_workbench.handleSashMouse(wb, &.{ .kind = .up, .x = boundary + 6, .y = y }));
+        try dispatchWindowPointer(wb, .{ .kind = .move, .x = boundary + 6, .y = y });
+        try dispatchWindowPointer(wb, .{ .kind = .up, .x = boundary + 6, .y = y });
         try std.testing.expectEqual(boundary + 6, source_group.rect.right().snap());
         try renderFrame(wb, &out.writer);
         try std.testing.expectEqual(target.rect.w.snap(), terminal_markdown_preview.fromTab(preview).?.width);
@@ -11405,7 +11405,7 @@ test "Workbench: stacked editor dividers use the editor background and sash colo
         }
 
         terminal_workbench.beginMousePointer(workbench);
-        try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &.{ .kind = .move, .x = x, .y = y }));
+        try dispatchWindowPointer(workbench, .{ .kind = .move, .x = x, .y = y });
         try std.testing.expectEqual(ui.Pointer.ns_resize, workbench.pointerShape());
         try renderFrame(workbench, &out.writer);
         try std.testing.expectEqual(expected_highlight, cells.bg[background_at]);
@@ -11417,7 +11417,7 @@ test "Workbench: stacked editor dividers use the editor background and sash colo
             try std.testing.expectEqual(expected_bg, cells.fg[at]);
         }
 
-        try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &.{ .kind = .down, .x = x, .y = y, .button = .left }));
+        try dispatchWindowPointer(workbench, .{ .kind = .down, .x = x, .y = y, .button = .left });
         try renderFrame(workbench, &out.writer);
         try std.testing.expectEqual(expected_highlight, cells.bg[background_at]);
         if (borders) {
@@ -11428,10 +11428,10 @@ test "Workbench: stacked editor dividers use the editor background and sash colo
             try std.testing.expectEqual(expected_bg, cells.fg[at]);
         }
 
-        try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &.{ .kind = .up, .x = x, .y = y, .button = .left }));
+        try dispatchWindowPointer(workbench, .{ .kind = .up, .x = x, .y = y, .button = .left });
         try std.testing.expectEqual(ui.Pointer.ns_resize, workbench.pointerShape());
         terminal_workbench.beginMousePointer(workbench);
-        try std.testing.expect(!terminal_workbench.handleSashMouse(workbench, &.{ .kind = .move, .x = x, .y = y - 2 }));
+        try dispatchWindowPointer(workbench, .{ .kind = .move, .x = x, .y = y - 2 });
         try std.testing.expectEqual(ui.Pointer.default, workbench.pointerShape());
         try renderFrame(workbench, &out.writer);
         try std.testing.expectEqual(idle_background, cells.bg[background_at]);
@@ -12437,9 +12437,9 @@ test "Workbench: panel positions, alignment and orthogonal sash sizes follow Lay
     const y = rects.panel.y.snap() + 4;
     try std.testing.expectEqual(@import("../vs/workbench/browser/layout.zig").WorkbenchGrid.Sash.panel, wb.layout.workbench_grid.sashes.target(try wb.ui_window.elementFromPoint(x, y)).?);
     try std.testing.expectEqual(ui.Pointer.ew_resize, (try wb.ui_window.pointerAt(x, y)).?);
-    try std.testing.expect(terminal_workbench.handleSashMouse(wb, &.{ .kind = .down, .button = .left, .x = x, .y = y }));
-    try std.testing.expect(terminal_workbench.handleSashMouse(wb, &.{ .kind = .move, .button = .left, .x = x - 3, .y = y }));
-    try std.testing.expect(terminal_workbench.handleSashMouse(wb, &.{ .kind = .up, .button = .left, .x = x - 3, .y = y }));
+    try dispatchWindowPointer(wb, .{ .kind = .down, .button = .left, .x = x, .y = y });
+    try dispatchWindowPointer(wb, .{ .kind = .move, .button = .left, .x = x - 3, .y = y });
+    try dispatchWindowPointer(wb, .{ .kind = .up, .button = .left, .x = x - 3, .y = y });
     try std.testing.expectEqual(@as(f64, 27), wb.geometry().workbenchGridLayout().panel.floatW());
     try wb.commands.execute("workbench.action.positionPanelLeft");
     rects = wb.geometry().workbenchGridLayout();
@@ -12907,10 +12907,13 @@ test "Workbench: sidebar and single editor have outlines with and without cell b
             const x = ui.cell.snap(workbench.sidebar_part.base.bounds.?.right()) - 1 + cell;
             const border_x = x - cell;
             const background_at = grid_cells.index(border_x, 3);
-            terminal_workbench.beginMousePointer(workbench);
+            // The previous drag can finish over the resized sash. Move
+            // back into the editor before sampling its idle appearance.
+            try dispatchWindowPointer(workbench, .{ .kind = .move, .x = x + 4, .y = 3 });
+            try std.testing.expect(!workbench.layout.isSashHighlighted(.sidebar));
             try renderFrame(workbench, &out.writer);
             const idle_background = grid_cells.bg[background_at];
-            try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &.{ .kind = .move, .x = x, .y = 3 }));
+            try dispatchWindowPointer(workbench, .{ .kind = .move, .x = x, .y = 3 });
             try std.testing.expectEqual(ui.Pointer.ew_resize, workbench.pointerShape());
             try renderFrame(workbench, &out.writer);
             const highlight = ui.cell.packColor(sash_css.hoverStyle(if (workbench.theme_controller.theme_palette) |theme| theme.sashHoverBorder() else null).background.?);
@@ -12920,17 +12923,17 @@ test "Workbench: sidebar and single editor have outlines with and without cell b
                 try std.testing.expectEqual(highlight, ui.cell.packColor(stroke.color.rgb));
             }
             terminal_workbench.beginMousePointer(workbench);
-            try std.testing.expect(!terminal_workbench.handleSashMouse(workbench, &.{ .kind = .move, .x = x + 4, .y = 3 }));
+            try dispatchWindowPointer(workbench, .{ .kind = .move, .x = x + 4, .y = 3 });
             try renderFrame(workbench, &out.writer);
             try std.testing.expectEqual(idle_background, grid_cells.bg[background_at]);
 
-            try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &.{ .kind = .down, .x = x, .y = 3, .button = .left }));
-            try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &.{ .kind = .up, .x = x, .y = 3, .button = .left }));
+            try dispatchWindowPointer(workbench, .{ .kind = .down, .x = x, .y = 3, .button = .left });
+            try dispatchWindowPointer(workbench, .{ .kind = .up, .x = x, .y = 3, .button = .left });
             try std.testing.expectEqual(width, workbench.layout.size(.sidebar));
 
-            try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &.{ .kind = .down, .x = x, .y = 3, .button = .left }));
-            try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &.{ .kind = .move, .x = x + 2, .y = 3 }));
-            try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &.{ .kind = .up, .x = x + 2, .y = 3, .button = .left }));
+            try dispatchWindowPointer(workbench, .{ .kind = .down, .x = x, .y = 3, .button = .left });
+            try dispatchWindowPointer(workbench, .{ .kind = .move, .x = x + 2, .y = 3 });
+            try dispatchWindowPointer(workbench, .{ .kind = .up, .x = x + 2, .y = 3, .button = .left });
             try std.testing.expectEqual(width + 2, workbench.layout.size(.sidebar));
         }
         workbench.part.restoreGroupSizes();
@@ -12940,12 +12943,12 @@ test "Workbench: sidebar and single editor have outlines with and without cell b
         const editor_sash_x = editor_split.first.rect.right().snap();
         const sidebar_sash_x = ui.cell.snap(workbench.sidebar_part.base.bounds.?.right()) - 1;
         const initial_capture_count = workbench.ui_window.document().active_capture_listeners;
-        try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &.{ .kind = .down, .x = editor_sash_x, .y = 3, .button = .left }));
+        try dispatchWindowPointer(workbench, .{ .kind = .down, .x = editor_sash_x, .y = 3, .button = .left });
         try std.testing.expectEqual(initial_capture_count + 1, workbench.ui_window.document().active_capture_listeners);
         terminal_workbench.beginMousePointer(workbench);
-        try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &.{ .kind = .move, .x = sidebar_sash_x, .y = 3 }));
+        try dispatchWindowPointer(workbench, .{ .kind = .move, .x = sidebar_sash_x, .y = 3 });
         try std.testing.expect(editor_split.first.rect.right().snap() < editor_sash_x);
-        try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &.{ .kind = .up, .x = sidebar_sash_x, .y = 3, .button = .left }));
+        try dispatchWindowPointer(workbench, .{ .kind = .up, .x = sidebar_sash_x, .y = 3, .button = .left });
         try std.testing.expectEqual(initial_capture_count, workbench.ui_window.document().active_capture_listeners);
         try workbench.group_actions.joinAllGroups();
 
@@ -12988,7 +12991,7 @@ test "Workbench: dragging the sash above the bottom panel resizes it" {
             const y = panel.y.snap() - inset;
             var event = ui.MouseEvent{ .kind = .move, .x = x, .y = y };
             terminal_workbench.beginMousePointer(workbench);
-            try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &event));
+            try dispatchWindowPointer(workbench, event);
             try std.testing.expectEqual(ui.Pointer.ns_resize, workbench.ui_window.pointer);
             try renderFrame(workbench, &output.writer);
             const grid = workbench.ui_window.grid();
@@ -12996,16 +12999,16 @@ test "Workbench: dragging the sash above the bottom panel resizes it" {
 
             event.kind = .down;
             event.button = .left;
-            try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &event));
+            try dispatchWindowPointer(workbench, event);
             try std.testing.expectEqual(@as(usize, 10), ui.cell.snap(workbench.panel_part.base.bounds.?.h));
             event.kind = .move;
             event.button = .none;
             event.y -= 3;
-            try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &event));
+            try dispatchWindowPointer(workbench, event);
             try std.testing.expectEqual(@as(usize, 13), ui.cell.snap(workbench.panel_part.base.bounds.?.h));
             event.kind = .up;
             event.y += 5;
-            try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &event));
+            try dispatchWindowPointer(workbench, event);
             try std.testing.expectEqual(@as(usize, 8), ui.cell.snap(workbench.panel_part.base.bounds.?.h));
             try std.testing.expectEqual(Focus.editor, workbench.focus);
         }
@@ -13016,22 +13019,23 @@ test "Workbench: dragging the sash above the bottom panel resizes it" {
     const y = ui.cell.snap(title.y);
     try std.testing.expect(panel_part_mod.hitTest(&workbench.panel_part, title, x, y) != null);
     const title_press = ui.MouseEvent{ .kind = .down, .x = x, .y = y, .button = .left };
-    try std.testing.expect(!terminal_workbench.handleSashMouse(workbench, &title_press));
+    try std.testing.expect(workbench.layout.workbench_grid.sashes.target(try workbench.ui_window.elementFromPoint(x, y)) == null);
     try dispatchWindowPointer(workbench, title_press);
 
     const panel = workbench.panel_part.base.bounds.?;
     const divider_x = ui.cell.snap(panel.floatX() + panel.floatW() / 2);
     var drag = ui.MouseEvent{ .kind = .down, .x = divider_x, .y = panel.y.snap(), .button = .left };
-    try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &drag));
-    const wheel = ui.MouseEvent{ .kind = .wheel, .x = drag.x, .y = drag.y, .delta_y = 3 };
-    try std.testing.expect(!terminal_workbench.handleSashMouse(workbench, &wheel));
+    try dispatchWindowPointer(workbench, drag);
+    var wheel = ui.MouseEvent{ .kind = .wheel, .x = drag.x, .y = drag.y, .delta_y = 3 };
+    _ = try workbench.ui_window.dispatchMouseAt(&wheel);
+    try std.testing.expect(!wheel.default_prevented);
     drag.kind = .move;
     drag.y = 0;
-    try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &drag));
+    try dispatchWindowPointer(workbench, drag);
     try std.testing.expectEqual(editor_part.min_pane_height, workbench.part.base.bounds.?.h.snap());
     try std.testing.expectEqual(workbench.layout.workbenchRows(workbench.rows) - editor_part.min_pane_height, ui.cell.snap(workbench.panel_part.base.bounds.?.h));
     drag.y = workbench.layout.workbenchRows(workbench.rows);
-    try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &drag));
+    try dispatchWindowPointer(workbench, drag);
     try std.testing.expectEqual(workbench.panel_part.minimum_height, ui.cell.snap(workbench.panel_part.base.bounds.?.h));
     try std.testing.expect(workbench.cancelSashDrag());
     try std.testing.expect(workbench.layout.workbench_grid.activeSash() == null);
@@ -13089,8 +13093,8 @@ test "Workbench: right sidebar moves its rail, hit targets and snapping sash tog
     try std.testing.expect(wb.layout.isVisible(.sidebar));
     try sidebarMouseForTest(wb, .up, hidden_edge - minimum);
     const alt_edge = wb.geometry().workbenchGridLayout().sidebarSashCell();
-    try std.testing.expect(terminal_workbench.handleSashMouse(wb, &.{ .kind = .down, .x = alt_edge, .y = 2, .button = .left, .mods = .{ .alt = true } }));
-    try std.testing.expect(terminal_workbench.handleSashMouse(wb, &.{ .kind = .move, .x = 89, .y = 2, .mods = .{ .alt = true } }));
+    try dispatchWindowPointer(wb, .{ .kind = .down, .x = alt_edge, .y = 2, .button = .left, .mods = .{ .alt = true } });
+    try dispatchWindowPointer(wb, .{ .kind = .move, .x = 89, .y = 2, .mods = .{ .alt = true } });
     try std.testing.expect(wb.layout.isVisible(.sidebar));
     try sidebarMouseForTest(wb, .up, 89);
     try wb.setUserConfigurationValue("workbench.sideBar.location", .{ .string = "left" });
@@ -13138,9 +13142,9 @@ test "Workbench: dragging the sidebar divider resizes the side bar" {
 
     // The editor minimum, not a fraction of the window, stops the sash.
     const far = ui.MouseEvent{ .kind = .down, .x = ui.cell.snap(workbench.activity_bar_part.base.bounds.?.w) + workbench.layout.size(.sidebar), .y = 2, .button = .left };
-    try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &far));
+    try dispatchWindowPointer(workbench, far);
     const drag_far = ui.MouseEvent{ .kind = .move, .x = 10_000, .y = 2, .button = .left };
-    try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &drag_far));
+    try dispatchWindowPointer(workbench, drag_far);
     try std.testing.expect(workbench.layout.size(.sidebar) > workbench.cols / 2);
     try std.testing.expectEqual(editor_part.min_pane_width, workbench.part.base.bounds.?.w.snap());
 
@@ -13197,13 +13201,13 @@ test "Workbench: dragging the sidebar divider resizes the side bar" {
     const alt_start = workbench.layout.size(.sidebar);
     const alt_edge = ui.cell.snap(workbench.sidebar_part.base.bounds.?.right()) - 1;
     for ([_]ui.MouseKind{ .down, .move, .up }) |kind| {
-        try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &.{
+        try dispatchWindowPointer(workbench, .{
             .kind = kind,
             .x = if (kind == .down) alt_edge else 0,
             .y = 2,
             .button = .left,
             .mods = .{ .alt = true },
-        }));
+        });
     }
     try std.testing.expectEqual(alt_start - (alt_start - workbench.sidebar_part.minimum_width) / 2, workbench.layout.size(.sidebar));
 
@@ -14232,12 +14236,12 @@ test "Workbench: git scm integration, shared working files and read-only revisio
         .y = sash.y.snap(),
         .button = .left,
     };
-    try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &drag_sash));
+    try dispatchWindowPointer(workbench, drag_sash);
     drag_sash.kind = .move;
     drag_sash.y += 2;
-    try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &drag_sash));
+    try dispatchWindowPointer(workbench, drag_sash);
     drag_sash.kind = .up;
-    try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &drag_sash));
+    try dispatchWindowPointer(workbench, drag_sash);
     try renderFrame(workbench, &scm_frame.writer);
     try std.testing.expectEqual(before.add(ui.LayoutUnit.fromInt(2)), scm_container.bodyRect("changes").?.h);
     try std.testing.expect(!workbench.scm.view_model.?.isCollapsed("graph"));
@@ -14735,12 +14739,11 @@ fn sendDragMouse(workbench: *Workbench, report: usize, x: usize, y: usize, relea
     try std.testing.expectEqual(@as(usize, 1), decoded.items.len);
     const mouse = &decoded.items[0].mouse;
     if (dispatchCapturedPointer(workbench, mouse)) return;
-    if (terminal_workbench.handleSashMouse(workbench, mouse)) return;
-    _ = terminal_workbench.handleTabMouse(workbench, mouse);
+    if (!terminal_workbench.handleTabMouse(workbench, mouse)) _ = try workbench.ui_window.dispatchMouseAt(mouse);
 }
 
 fn sidebarMouseForTest(workbench: *Workbench, kind: ui.MouseKind, x: usize) !void {
-    try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &.{ .kind = kind, .x = x, .y = 2, .button = .left }));
+    try dispatchWindowPointer(workbench, .{ .kind = kind, .x = x, .y = 2, .button = .left });
 }
 
 fn runGitTest(allocator: Allocator, root: []const u8, args: []const []const u8) !bool {

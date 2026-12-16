@@ -1046,6 +1046,7 @@ pub const ViewPaneContainer = struct {
         const index = std.fmt.parseInt(usize, node.getAttribute("data-sash") orelse return, 10) catch return;
         if (index >= self.sashes.items.len or !self.onSashMouse(event, index)) return;
         if (event.kind == .move) self.clearHover();
+        if (node.ownerDocument().defaultView()) |window| window.pointer = self.sashPointer() orelse .default;
         if (self.sash_dragging != null and self.sash_events == null) {
             self.sash_events = MouseEventFactory.init(node, self, onSashDrag) catch {
                 self.cancelSashDrag();
@@ -1059,6 +1060,10 @@ pub const ViewPaneContainer = struct {
     fn onSashDrag(context: ?*anyopaque, event: *ui.MouseEvent) void {
         const self: *ViewPaneContainer = @ptrCast(@alignCast(context.?));
         _ = self.onSashMouse(event, self.sashAt(event.x, event.y));
+        if (event.current_target.?.ownerDocument().defaultView()) |window| {
+            if (event.kind == .up) _ = window.updateHoverAt(event.x, event.y) catch false;
+            window.pointer = self.sashPointer() orelse .default;
+        }
         event.stopPropagation();
     }
 
@@ -1769,6 +1774,7 @@ pub const ViewPaneContainer = struct {
         };
         const hit = self.hitForTarget(window.elementFromPoint(event.x, event.y) catch null);
         _ = self.handleHeaderTarget(event, hit);
+        if (self.dragging_header) window.pointer = .grabbing;
         if (event.kind == .move) if (self.header_host) |host| {
             _ = host.drop(host.context, self, event);
         };

@@ -3,6 +3,8 @@
 // The terminal document root is the window event target. Capture move/up
 // while dragging so controls under the pointer cannot consume the gesture.
 // Terminal events carry cell coordinates and have no touch pointer IDs.
+// The terminal highlights on motion immediately. There is no CSS hover
+// transition or linked orthogonal hover delay in the current port.
 const ui = @import("ui");
 
 pub const MouseEventFactory = struct {
@@ -146,6 +148,7 @@ pub fn SashContainer(comptime Boundary: type) type {
                     .context = self,
                     .mouse_down = onPointerStart,
                     .mouse_move = onPointerStart,
+                    .mouse_leave = onMouseLeave,
                     .mouse_up = onPointerStart,
                     .dblclick = onPointerStart,
                 });
@@ -185,6 +188,7 @@ pub fn SashContainer(comptime Boundary: type) type {
         pub fn endLayout(self: *Self) void {
             while (self.items.items.len > self.count) {
                 const item = self.items.pop().?;
+                if (self.hovered == item.boundary) self.hovered = null;
                 item.node.remove();
                 item.node.release();
             }
@@ -193,6 +197,11 @@ pub fn SashContainer(comptime Boundary: type) type {
         pub fn target(self: *const Self, node: ?*ui.Node) ?Boundary {
             for (self.items.items) |item| if (item.node == node) return item.boundary;
             return null;
+        }
+
+        fn onMouseLeave(context: ?*anyopaque, event: *ui.MouseEvent) void {
+            const self: *Self = @ptrCast(@alignCast(context.?));
+            if (self.hovered == self.target(event.current_target)) self.hovered = null;
         }
 
         fn onPointerStart(context: ?*anyopaque, event: *ui.MouseEvent) void {
@@ -207,7 +216,9 @@ pub fn SashContainer(comptime Boundary: type) type {
                 self.capture = MouseEventFactory.init(node, self, onPointerChange) catch return;
                 self.active = boundary;
             }
+            const window = node.ownerDocument().defaultView();
             self.handler(self.owner, boundary, event);
+            if (window) |surface| surface.pointer = self.pointer() orelse .default;
         }
 
         fn onPointerChange(context: ?*anyopaque, event: *ui.MouseEvent) void {
@@ -218,8 +229,12 @@ pub fn SashContainer(comptime Boundary: type) type {
             self.handler(self.owner, boundary, event);
             if (event.kind == .up) {
                 self.cancel();
-                if (window) |surface| self.hovered = self.target(surface.elementFromPoint(event.x, event.y) catch null);
+                if (window) |surface| {
+                    _ = surface.updateHoverAt(event.x, event.y) catch return;
+                    self.hovered = self.target(surface.document().hoverTarget());
+                }
             }
+            if (window) |surface| surface.pointer = self.pointer() orelse .default;
         }
 
         pub fn pointer(self: *const Self) ?ui.Pointer {

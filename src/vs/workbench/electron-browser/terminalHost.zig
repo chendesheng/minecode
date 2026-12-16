@@ -228,7 +228,6 @@ pub const TerminalHostLoop = struct {
     }
 };
 
-const sash_css = @import("../../base/browser/ui/sash/sash_css.zig");
 /// Presents the window directly through `ui.Window`. Mounted parts and overlays
 /// synchronize their retained DOM nodes through registered `BeforePaintHook`s.
 pub fn renderFrame(workbench: *Workbench, writer: *std.Io.Writer) !void {
@@ -241,40 +240,6 @@ pub fn cursorCell(workbench: *Workbench) ?@import("../../editor/standalone/brows
 }
 
 // Native input and terminal-capability adapters.
-/// Deliver window-level listeners before hit testing an unrelated part.
-/// Mouse reporting can continue outside the terminal viewport.
-pub fn handleCapturedMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
-    if (event.kind != .move and event.kind != .up and event.kind != .click and event.kind != .dblclick) return false;
-    const window = self.ui_window;
-    if (window.document().pointer_capture == null) return false;
-    var mouse = event.*;
-    if (mouse.kind != .move) mouse.kind = .up;
-    _ = window.dispatchMouseAt(&mouse) catch return false;
-    if (self.activeSidebarViewContainer()) |view| {
-        if (view.dragging_header) self.ui_window.pointer = .grabbing;
-        if (view.sashPointer()) |pointer| self.ui_window.pointer = pointer;
-    }
-    self.ui_window.pointer = self.layout.workbench_grid.sashes.pointer() orelse self.part.sashes.pointer() orelse self.ui_window.pointer;
-    return true;
-}
-
-pub fn handleSashMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
-    if (self.editor_drop_target.editor_drag.source != null or self.quick_access.isOpen() or event.kind == .wheel) return false;
-    if (handleCapturedMouse(self, event)) return true;
-    const node = (self.ui_window.elementFromPoint(event.x, event.y) catch null) orelse return false;
-    var current: ?*ui.Node = node;
-    while (current) |element| : (current = element.parent) {
-        if (element.isElement() and element.hasClass(sash_css.Class.sash) and
-            std.mem.eql(u8, element.getAttribute("role") orelse "", "separator")) break;
-    } else return false;
-    var mouse = event.*;
-    _ = self.ui_window.dispatchMouseAt(&mouse) catch return false;
-    if (!mouse.default_prevented) return false;
-    self.ui_window.pointer = self.layout.workbench_grid.sashes.pointer() orelse self.part.sashes.pointer() orelse
-        (self.ui_window.pointerAt(event.x, event.y) catch null) orelse .default;
-    return true;
-}
-
 pub fn handleModalEditorMouse(self: *Workbench, event: *const ui.MouseEvent) !bool {
     const commands = @import("../browser/parts/editor/editorCommands.zig");
     const view = self.part.modal.view orelse return false;
@@ -344,8 +309,6 @@ pub fn handleTabMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
 /// Presses and releases keep the shape the last move established.
 pub fn beginMousePointer(self: *Workbench) void {
     self.ui_window.pointer = .default;
-    self.layout.workbench_grid.sashes.hovered = null;
-    self.part.sashes.hovered = null;
 }
 
 /// Match renderFrame's viewport overlays. A select popup is a sibling of
