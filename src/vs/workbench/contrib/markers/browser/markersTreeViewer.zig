@@ -1,0 +1,72 @@
+// Port of src/vs/workbench/contrib/markers/browser/markersTreeViewer.ts.
+// Marker pointers identify rows for the lifetime of a service projection.
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const markers = @import("../../../../platform/markers/common/markers.zig");
+const MarkersViewMode = @import("../common/markers.zig").MarkersViewMode;
+const QuickFixAction = @import("markersViewActions.zig").QuickFixAction;
+
+pub const MarkerViewModel = struct {
+    marker: *const markers.Marker,
+    multiline: bool = true,
+    quick_fix_action: QuickFixAction = .{},
+};
+
+/// Portable per-marker view-model state plus view-mode/multiline state needed
+/// by the Markers table. Upstream uses marker ids and disposable map entries;
+/// the terminal uses the stable marker pointer as the map key.
+pub const MarkersViewModel = struct {
+    allocator: Allocator,
+    multiline: bool = true,
+    view_mode: MarkersViewMode = .tree,
+    states: std.AutoHashMap(*const markers.Marker, *MarkerViewModel),
+
+    pub fn init(allocator: Allocator) MarkersViewModel {
+        return .{
+            .allocator = allocator,
+            .states = std.AutoHashMap(*const markers.Marker, *MarkerViewModel).init(allocator),
+        };
+    }
+
+    pub fn deinit(self: *MarkersViewModel) void {
+        var iterator = self.states.valueIterator();
+        while (iterator.next()) |view_model| self.allocator.destroy(view_model.*);
+        self.states.deinit();
+        self.* = undefined;
+    }
+
+    pub fn add(self: *MarkersViewModel, marker: *const markers.Marker) !*MarkerViewModel {
+        if (self.states.get(marker)) |existing| return existing;
+        const view_model = try self.allocator.create(MarkerViewModel);
+        view_model.* = .{ .marker = marker, .multiline = self.multiline };
+        try self.states.put(marker, view_model);
+        return view_model;
+    }
+
+    pub fn get(self: *const MarkersViewModel, marker: *const markers.Marker) ?*MarkerViewModel {
+        return self.states.get(marker);
+    }
+
+    pub fn remove(self: *MarkersViewModel, marker: *const markers.Marker) void {
+        if (self.states.fetchRemove(marker)) |entry| self.allocator.destroy(entry.value);
+    }
+
+    pub fn clear(self: *MarkersViewModel) void {
+        var iterator = self.states.valueIterator();
+        while (iterator.next()) |view_model| self.allocator.destroy(view_model.*);
+        self.states.clearRetainingCapacity();
+    }
+
+    pub fn setMultiline(self: *MarkersViewModel, value: bool) void {
+        if (self.multiline == value) return;
+        self.multiline = value;
+        var iterator = self.states.valueIterator();
+        while (iterator.next()) |view_model| view_model.*.multiline = value;
+    }
+
+    pub fn setViewMode(self: *MarkersViewModel, mode: MarkersViewMode) bool {
+        if (self.view_mode == mode) return false;
+        self.view_mode = mode;
+        return true;
+    }
+};

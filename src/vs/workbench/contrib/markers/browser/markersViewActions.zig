@@ -49,3 +49,20 @@ pub const MarkersFilters = struct {
         try self.set(field, !self.get(field));
     }
 };
+
+/// Portable quick-fix/action state for a marker row. Code-action discovery is
+/// a language-feature service concern and remains outside this model.
+pub const QuickFixAction = struct {
+    quick_fixes: []const []const u8 = &.{},
+    enabled: bool = false,
+    auto_fixable: bool = false,
+
+    pub fn setQuickFixes(self: *QuickFixAction, quick_fixes: []const []const u8) void {
+        self.quick_fixes = quick_fixes;
+        self.enabled = quick_fixes.len > 0;
+    }
+
+    pub fn autoFixable(self: *QuickFixAction, auto_fixable: bool) void {
+        self.auto_fixable = auto_fixable;
+    }
+};

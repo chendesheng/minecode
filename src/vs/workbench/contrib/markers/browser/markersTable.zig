@@ -89,7 +89,7 @@ pub const markers_table_columns = [_]table_mod.TableColumn{
 };
 
 pub const RendererContext = struct {
-    view_model: ?*model_mod.MarkersViewModel = null,
+    view_model: ?*@import("./markersTreeViewer.zig").MarkersViewModel = null,
     file_label: ?filter_mod.FileLabel = null,
 };
 

@@ -87,7 +87,7 @@ test "markersModel: table item metadata and MarkersViewModel state" {
     item.message_matches = try @import("../../../../../base/common/filters.zig").matchesFuzzy(allocator, "brok", marker.message) orelse &.{};
     try std.testing.expect(item.message_matches.len > 0);
 
-    var view_model = model_mod.MarkersViewModel.init(allocator);
+    var view_model = @import("../../browser/markersTreeViewer.zig").MarkersViewModel.init(allocator);
     defer view_model.deinit();
     const first = try view_model.add(marker);
     try std.testing.expect(try view_model.add(marker) == first);
