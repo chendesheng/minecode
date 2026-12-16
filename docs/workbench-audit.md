@@ -9,6 +9,29 @@ The reference is `vscode/src/vs/workbench/browser/workbench.ts` at
 The [shell inventory](workbench-shell-inventory.md) tracks the remaining
 desktop adapters, importers, tests and ownership gaps.
 
+## Presentation ownership on 2026-12-16
+
+The activity bar, sidebar, editor, panel and status bar each own their window
+presentation callback. Layout provides the bounds and applies the main
+background on theme changes. EditorPart mounts the active panes, then
+EditorGroupView presents each visible title and pane. The modal group paints
+last within the editor area. The sidebar and panel delegate to the registered
+composite body, following `CompositePart.showComposite` and `layout`.
+The terminal adapts the browser's content dimension to cell bounds and
+reserves space for the terminal toolbar on the panel title row.
+
+`ActivityUpdater` starts at Restored and updates the Problems badge when
+diagnostics change. The fixed Problems container displays separate error
+and warning counts. The upstream browser uses a total and resolves the
+container through the view descriptor service. General view relocation
+and arbitrary user-defined badge formats remain open.
+
+The terminal window no longer synchronizes the surface before every paint
+and hit test. Resize and pointer changes go directly to the UI window.
+Editor hit testing can still mount a changed pane before the next frame.
+Per-part presentation may still visit unchanged groups and reconstruct tab
+children. Those retained-view and event gaps remain open.
+
 ## Baseline at 47925902
 
 | Measurement | Count |
@@ -271,8 +294,8 @@ Show All Commands resolves the quick input service through its Action2 handler.
 * The native window supplies its parent document and terminal cell surface. Startup mounts the main container under that parent and disposal removes just the workbench subtree.
 * Startup creates the activity bar, sidebar, editor, panel and status bar containers
   through their registered Parts in pinned source order before laying out the grid. EditorPart creates the grid
-  container and EditorGroupView mounts its pane and watermark. The other
-  terminal parts still have independent paint surfaces.
+  container and EditorGroupView mounts its pane and watermark. All registered
+  parts share the window document and terminal surface.
 * The workbench options accept extra stylesheet class IDs and a layout reset.
   A reset skips stored profile sizes and workspace layout state.
 * EditorService owns the shared sync/async text-editor opening path and the existing-file/image input lookup. TextFileService owns canonical path identity; the created editor, FileEditorInput and pane transfer ownership once. HistoryService merges stored and already-open files in MRU order. The terminal

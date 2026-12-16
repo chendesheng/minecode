@@ -1398,6 +1398,13 @@ Editor and panel tab drags use window pointer capture in place of browser
 drag events. The [shell inventory](workbench-shell-inventory.md) identifies
 the remaining central routing and view callbacks.
 
+The panel sends keydown to the active mounted body. A hidden Problems
+filter retains its text while Debug Console owns input. Clearing a status
+entry returns focus to the status bar container, where another Escape can
+focus the editor. The image preview uses the registered pane callbacks for
+keys and mouse input. Its message button targets the preview's own input
+through `reopenInTextEditor`, including when another group is active.
+
 ### Contribution ownership
 
 [The ownership audit](workbench-contribution-ownership.md) lists the workbench

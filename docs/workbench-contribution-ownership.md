@@ -3,7 +3,7 @@
 ## Current implementation
 
 [Shared composition](../src/vs/workbench/workbench.common.main.zig) registers
-14 workbench contributions per window. The
+15 workbench contributions per window. The
 [registry](../src/vs/workbench/common/contributions.zig) owns their instances,
 isolates constructor failures and cancels pending activation at shutdown.
 It supports lazy lookup by ID and activation on editor pane creation.
@@ -15,7 +15,7 @@ identity, failed constructors, existing and future panes and early shutdown.
 | --- | --- |
 | BlockStartup | SCM multi-diff source resolver |
 | BlockRestore | Workspace trust request handler and bulk edit preview handler |
-| AfterRestored | Word wrap context keys, workspace watcher, language status, Problems, Running Tasks, media preview status, active image context key, Quick Diff and active SCM repository |
+| AfterRestored | Word wrap context keys, workspace watcher, language status, Problems status and activity, Running Tasks, media preview status, active image context key, Quick Diff and active SCM repository |
 | Eventually | Document symbols outline creator and automatic tasks |
 
 The other changes follow the lifetime of each feature.

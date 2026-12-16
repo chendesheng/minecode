@@ -10,9 +10,9 @@ adapters, their direct importers and the tests covering each extraction.
 | Browser and services | UI queue, timers, capture, window listeners, presentation hooks, descriptors, singleton registry and strict startup | Remove application-specific native forwarding and finish extension transport readiness |
 | Desktop startup | DesktopMain.open, typed Workbench.startup, editor restoration and NativeWindow creation. IWorkbenchHost and workbenchHost.zig have been removed. | Split the native context bindings, remaining service construction and launch setup |
 | Feature owners | Editor provider lifetime, Explorer and Outline pane construction, composite mounting, Git dependency resolution and earlier controller extractions | Language-client and editor attachment, Git launch adapters and other Phase 4 rows |
-| Rendering | Registered before-paint hooks, overlays and cursor providers. The terminal frame entry delegates to ui.Window. | Move the remaining window-bound part callbacks and feature decisions into their owners |
+| Rendering | Part-owned presentation hooks, registered overlays and cursor providers. The terminal frame entry delegates to ui.Window. | Finish event-driven updates to retained elements, editor hit testing and caret ownership |
 | Input | Dialog capture, window keybinding listener, editor and panel tab pointer capture, focused diff input | Remove InputDelivery.route and remaining handle*Key and handle*Mouse paths |
-| Launch and pager | CLI, reload loop, TerminalHostLoop.run, native wait-file lifetime, separate streaming and Git patch owners | Cross-platform verification and performance comparison |
+| Launch and pager | CLI, reload loop, TerminalHostLoop.run, native wait-file lifetime, separate streaming and Git patch owners | Cross-platform verification and repeat performance checks |
 
 The source inventory uses Minecode `77bfe5bd2` and the pinned
 [VS Code 1.147.0](https://github.com/microsoft/vscode/tree/e31c2e52f563620846caab877103f630ea361b9c).
@@ -49,8 +49,8 @@ The [framebuffer migration](cell-grid-migration-plan.md) already established
 one retained document per workbench window. Preserve that work. The remaining
 problem is **who decides what updates, what receives an event and how long it
 lives**. The terminal loop still chooses among some targets before DOM
-dispatch, and before-paint callbacks in the concrete window still know
-about individual parts. Continue the [migration ledger](workbench-shell-inventory.md)
+dispatch, and some part callbacks still rebuild children
+when a retained view could update in response to an event. Continue the [migration ledger](workbench-shell-inventory.md)
 as each field, callback and caller changes owner.
 
 ## Ownership and execution order
@@ -439,7 +439,12 @@ with a narrow window host. Dialog capture consumes modal keyboard and mouse
 events. KeybindingService listens on the window and respects canceled keys.
 EditorDropTarget and PanelPart capture the pointer at press and handle
 motion and release outside the source. Single and multi-file comparisons
-deliver modal input to the focused side. Desktop dispatch still checks for
+deliver modal input to the focused side. PanelPart targets the active
+composite and its focused descendants. MarkersView consumes filter input
+only in its own subtree. The status bar uses the window keybinding listener
+and keeps focus on the container after clearing an entry. Image preview
+input goes through the registered editor pane. Its fallback opens the
+specific pane input in a text editor. Desktop dispatch still checks for
 an open dialog, handles Escape and selects among the other input targets.
 
 ### Phase 7 — Finish process launch and retire the shell
@@ -575,7 +580,7 @@ Make each checker change in the same change as the corresponding migration.
   register them in the owning layer roots. Preserve terminal integration
   scenarios and all existing behavior assertions.
 - [x] The benchmark default and help use `src/vs/workbench/browser/workbench.zig`.
-- [ ] Run the before/after comparison with the same fixed baseline input.
+- [x] Run the before/after comparison with the same fixed baseline input.
 - [x] Update [design](design.md), [terminal UI](terminal-ui.md), the
   [workbench audit](workbench-audit.md), [ownership notes](workbench-contribution-ownership.md),
   [shell inventory](workbench-shell-inventory.md) and [view audit](view-audit.md).
@@ -647,8 +652,78 @@ focused control as Multi Diff. The extension-host suite also exposed fixture
 references to theme fields moved into the theme controller. Both were
 corrected before the successful runs above.
 
-Linux, Windows/ConPTY, the fixed-workload performance comparison and the
-remaining routing, preparation and activation work are open.
+### Local verification after image input migration
+
+At `fe420f8ee` on 2026-12-16, macOS arm64, Zig 0.17.1 Debug, with
+`host/node_modules` installed and the same VS Code pin, the following passed.
+
+| Command or scenario | Observed result |
+| --- | --- |
+| `zig build check check-tests check-workbench ui-test test-e2e-runner test test-extension-host -Dtest-workers=4 -j4 --summary all` | 218/218 build steps, 5,136 tests passed and 105 skipped. The totals exclude cached layers. |
+| `zig build -j3 --summary all` | 392/392 steps |
+| `zig build test-e2e -- --check --suite all` | 173 scripts validated |
+| `zig build test-e2e-local -Dtest-workers=4 --prefix "$prefix" -- --suite offline` | 81 passed and zero failed on a fresh install, including `git-pager` |
+| Separate installed `--pager` PTY | Early display before EOF, a split UTF-8 character and later chunks worked. Quit after EOF and quit with an open pipe both returned zero. Empty input and redirected output were byte-exact. |
+
+The first full run during the sidebar changes failed one extension tree
+test. Fixtures that remounted their tree at the document root now render
+through the workbench window and use the mounted body bounds. Regression
+tests reproduced a hidden Problems filter receiving Debug Console keys and
+the status bar losing DOM focus on the first Escape before the fixes.
+
+### Part presentation comparison on 2026-12-16
+
+Compared `77bfe5bd2` with `8c6a29a17` on macOS arm64 using Zig 0.17.1
+Debug, the same pinned submodules and a single external copy of the old
+entry point. Both `bench-open` runs passed all 35 tests.
+
+```sh
+git show 77bfe5bd2:src/tui/app.zig > "$fixture/app.zig"
+zig build bench-open -Dbench-file="$fixture/app.zig" -j3 --summary all
+```
+
+| Workload | Baseline | Part-owned presentation |
+| --- | ---: | ---: |
+| Startup through first frame | 125,622 µs | 129,912 µs |
+| Startup allocations / requested bytes | 28,969 / 26,055,199 | 28,796 / 25,451,431 |
+| First frame allocations / requested bytes | 1,413 / 2,741,058 | 1,413 / 2,741,058 |
+| Ten scrolls, allocations / requested bytes | 3,174 / 2,653,653 | 3,174 / 2,653,653 |
+| Ten cursor moves, allocations / requested bytes | 5,241 / 1,112,588 | 5,242 / 1,112,860 |
+| Three edits, allocations / requested bytes | 3,388 / 1,202,110 | 3,388 / 1,202,110 |
+| Open through disposal, allocations / final live bytes | 24,774 / 0 | 24,804 / 0 |
+| Best edit frame / best scroll | 3,931 / 2,938 µs | 3,883 / 3,021 µs |
+
+The full runs overlapped with other builds. The startup test discovers
+extensions relative to the working directory. The baseline initially
+scanned the upstream tree while the current checkout had staged extensions,
+so those startup totals are diagnostic only. The file workload had the same
+input bytes. Both disposal checks finished with zero live bytes.
+
+### Installed PTY comparison on 2026-12-16
+
+Compared `77bfe5bd2` with `fe420f8ee` in four fresh-profile launches per
+build, ordered ABBA twice, after compilation finished. Both used the same
+Debug settings, 120 × 28 PTY, xterm-256color and the fixed file above.
+Measured from fork to the first source text, and from writing each arrow
+to the cursor-show sequence in the response. Each process handled 20
+alternating Right and Left keys, with a 40 ms pause between responses.
+
+| Median or range | Baseline | Image input revision |
+| --- | ---: | ---: |
+| First visible source, median (range) | 406 ms (403–416) | 438 ms (399–465) |
+| Median of per-run median cursor latency | 15.34 ms | 15.88 ms |
+| Main process CPU over four settled seconds, range | 0–0.01 s | 0–0.01 s |
+| Idle PTY output | 0 bytes | 0 bytes |
+
+An earlier two-second window included startup work. The repeat waited
+5.2 seconds after the first text before measuring CPU. Separate macOS
+samples showed blocked waits in both builds. One initial harness check
+examined process exit immediately after PTY closure. The repeat allowed
+the process to exit and verified all eight exit statuses. The higher
+startup median and spread warrant further investigation.
+
+Linux, Windows/ConPTY and the remaining routing, preparation and activation
+work are open.
 
 **Done** means all seven baseline production files are retired, the pager and
 Git patch parser remain separately testable, and the executable uses

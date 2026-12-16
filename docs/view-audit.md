@@ -13,10 +13,13 @@ fix (or the documented terminal exception), and the tests that cover it.
 
 | Interaction | Owner and evidence | Remaining work |
 | --- | --- | --- |
-| Tab gestures | `editorDropTarget.zig:413` and `panelPart.zig:603` take window pointer capture. `src/tui/workbench.test.zig:1943`, `:3625` and `:11424` cover copy, reorder and cancellation. | Initial tab targeting, Escape and window blur still involve native adapters. |
-| View lifetime | `paneCompositePart.zig:187` shows registered bodies. `src/tui/workbench.test.zig:16087` verifies Refactor Preview button identity and interaction after reopen. | Sidebar and panel before-paint callbacks still select feature renderers. |
-| Modal input | `dialog.web.contribution.zig:68` captures keys before `keybindingService.zig:171`. `src/tui/workbench.test.zig:15389` covers the modal shortcut. | The native entry still checks dialog visibility before dispatch. |
-| Diff focus | `desktop.main.zig:1467` and `builtinExtensionHost.zig:7` select the focused control. `scripts/e2e/cases/git-pager.e2e` exercises both sides in the installed application. | Modal extension selection still passes through desktop input delivery. |
+| Tab gestures | `editorDropTarget.zig:414` and `panelPart.zig:678` take window pointer capture. `src/tui/workbench.test.zig:1947`, `:3653` and `:11465` cover copy, reorder and cancellation. | Initial tab targeting, Escape and window blur still involve native adapters. |
+| View lifetime | `paneCompositePart.zig:245` mounts the registered body. `sidebarPart.zig:308` and `panelPart.zig:418` delegate layout to it. `src/tui/workbench.test.zig:16083` verifies Refactor Preview button identity and interaction after reopen. | Some bodies still rebuild children on presentation. |
+| Panel keyboard focus | `panelPart.zig:468` dispatches to the active body through `paneCompositePart.zig:269`. `src/tui/workbench.test.zig:3038` verifies that Debug Console input leaves the hidden Problems filter alone. | The desktop still chooses between the panel, sidebar and editor. |
+| Status bar keyboard focus | `statusbarPart.zig:578` focuses the bar after clearing a label. `src/tui/workbench.test.zig:7271` and `:7338` cover window dispatch, Escape and Ctrl-Alt-S. | `terminalWorkbench.zig:5160` still selects the initial DOM scope. |
+| Image input | `imagePreviewPane.zig:786` and `:832` bind input and run actions on the pane. `src/tui/workbench.test.zig:9340` and `:9388` cover group identity and focus before zoom. | Editor hit testing still translates coordinates centrally. |
+| Modal input | `dialog.web.contribution.zig:68` captures keys before `keybindingService.zig:171`. `src/tui/workbench.test.zig:15448` covers the modal shortcut. | The native entry still checks dialog visibility before dispatch. |
+| Diff focus | `desktop.main.zig:1439` and `builtinExtensionHost.zig:7` select the focused control. `scripts/e2e/cases/git-pager.e2e` exercises both sides in the installed application. | Modal extension selection still passes through desktop input delivery. |
 
 ## Remediation status dashboard (2026-12-03)
 
