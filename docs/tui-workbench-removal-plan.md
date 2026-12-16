@@ -380,7 +380,11 @@ panel first reveals the view.
 
 The editor entry point owns provider registration and disposal. Code and
 diff editor registration events cover new and restored controls, including
-both sides of a comparison. PasteDropHost binds per code editor. JSON and
+both sides of a comparison. DocumentSemanticTokensFeature observes the
+theme service directly. Outline follows active pane and control changes,
+including the modified side of a text diff. The document symbol provider
+adapter updates the shared outline on marker and configuration changes.
+PasteDropHost binds per code editor. JSON and
 Markdown follow the resolver's shared document lifetime even without a tab.
 Enabling providers no longer walks editor groups. File changes from disk
 watchers and Git restore reach history, editor opening, JSON and Markdown

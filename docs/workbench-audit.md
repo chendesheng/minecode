@@ -385,7 +385,10 @@ Git resolves workspace, editor, file, trust, host,
 context and notification services through the registration accessor. The
 window still provides launch-specific options, model access and callbacks.
 
-OutlinePane now subscribes to active/visible-editor, outline-creator and marker events while its body is visible. ViewContainerModel descriptor/collapse events and SidebarPart composite visibility drive ViewPaneContainer body visibility; the native render and input paths no longer synchronize the outline by reading editor state.
+OutlinePane follows active and mounted editor events, control changes and
+outline creator registrations while its body is visible. The pane releases
+its listeners on hide or disposal. DocumentSymbolsOutline handles live
+markers and configuration changes for Outline and breadcrumbs. ViewContainerModel descriptor/collapse events and SidebarPart composite visibility drive ViewPaneContainer body visibility; the native render and input paths no longer synchronize the outline by reading editor state.
 
 ViewPaneContainer emits title-area updates from its descriptor and pane events. SidebarPart collects the merged view toolbar and registered container overflow; Search owns its title updates on composite open. SCM registers its own overflow rather than the native window filtering feature-specific command IDs.
 

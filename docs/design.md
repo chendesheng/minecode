@@ -1691,11 +1691,15 @@ remains separate from the service's optional delegate.
   hierarchy indentation and twisties, selection and Enter-to-reveal,
   Collapse All / Expand All, Follow Cursor, Filter on Type, Sort By
   Position/Name/Category title actions, and problem count/rollup badges from
-  the marker service. Cursor and content changes come through the editor's
-  `ViewCursorStateChanged` / `ViewLinesChanged` view events; the terminal has
-  no timer service, so content rebuilds run directly from the line-change
-  event instead of a workbench polling loop. It is the Outline view of the
-  Explorer view
+  the marker service. The pane follows the active editor service and
+  control changes. A text diff supplies its modified editor. Multi Diff
+  and custom navigation adapters remain separate gaps. The pane detaches
+  on hide and on pane or control disposal. DocumentSymbolsOutline uses
+  the shared model service’s debounce delay for content changes and a
+  150 ms timer for cursor changes. Marker and configuration events update
+  existing outlines without requesting symbols again. Providers without
+  a change event still refresh on editor line events.
+  It is the Outline view of the Explorer view
   container, stacked under the file tree with its own collapsible section
   header, matching upstream `outline.contribution.ts`; `outline.focus` expands
   and focuses it. Tree state is not persisted, and the browser data-tree find
@@ -2865,6 +2869,10 @@ implementation and records remaining differences.
   disposes it on `onDidShutdown` while editors and their services are live.
   Direct native teardown disposes the same instances. The window releases
   root singleton services after the editor panes, then releases their storage.
+  DocumentSemanticTokensFeature listens to the theme service. It clears
+  tokens immediately on a theme change, releases the provider result and
+  requests a full result with the new styling. The terminal theme event
+  carries no borrowed theme. Styling reads the active theme on demand.
   Viewport semantic tokens schedule work on scroll and read configuration at
   the scheduled deadline. Scrolling preserves outstanding range requests.
   The terminal joins pending file saves before the final veto reads dirty state.

@@ -76,7 +76,9 @@ you can stage or unstage that file from its header. Each file keeps its
 [folded unchanged regions](docs/usage.md#diff-editor-settings) as you scroll.
 By default, diffs switch to inline view when the diff editor is 80 columns
 wide or narrower. Set `diffEditor.renderSideBySideInlineBreakpoint` in columns
-to change that threshold.
+to change that threshold. In a single-file diff, Explorer’s Outline shows
+symbols from the modified document when a provider is available.
+
 [`minecode --pager`](docs/usage.md#use-minecode-as-a-git-pager)
 opens other output in a read-only text editor with your usual Helix or Vim
 bindings. To read a text file this way, run `minecode --pager < file` in a
