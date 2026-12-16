@@ -17,6 +17,8 @@ const Range = @import("../../../../common/core/range.zig").Range;
 const languages = @import("../../../../common/languages.zig");
 const bulk_edit = @import("../../../../browser/services/bulkEditService.zig");
 const snippet_parser = @import("../../../snippet/browser/snippetParser.zig");
+const action_list = @import("../../../../../platform/actionWidget/browser/actionList.zig");
+const action_widget = @import("../../../../../platform/actionWidget/browser/actionWidget.zig");
 const post_edit = @import("../../browser/postEditWidget.zig");
 const cancellation = @import("../../../../../base/common/cancellation.zig");
 const IDisposable = @import("../../../../../base/common/lifecycle.zig").IDisposable;
@@ -37,6 +39,8 @@ pub const TestHost = struct {
     watchers: std.array_list.Managed(post_edit.StateListener),
     picker_items: []const post_edit.PickerItem = &.{},
     picker_active_index: usize = 0,
+    actions: []post_edit.PickerItem = &.{},
+    delegate: ?action_list.IActionListDelegate = null,
     picker_completion: ?post_edit.PickCompletion = null,
     picker_show_count: usize = 0,
     picker_hide_count: usize = 0,
@@ -59,6 +63,7 @@ pub const TestHost = struct {
     pub fn deinit(self: *TestHost) void {
         self.test_model.deinit();
         self.watchers.deinit();
+        self.allocator.free(self.actions);
         if (self.last_error) |value| self.allocator.free(value);
         if (self.clipboard_metadata) |value| self.allocator.free(value);
         if (self.clipboard_mime) |value| self.allocator.free(value);
@@ -195,7 +200,41 @@ pub const TestHost = struct {
         self.completePick(null);
     }
 
+    fn showActions(context: *anyopaque, items: []const action_list.IActionListItem, delegate: action_list.IActionListDelegate, _: @import("../../../../../platform/contextview/browser/contextMenuHandler.zig").Anchor) !void {
+        const self: *TestHost = @ptrCast(@alignCast(context));
+        const entries = try self.allocator.alloc(post_edit.PickerItem, items.len);
+        for (entries, items, 0..) |*entry, item, i| {
+            entry.* = .{ .label = item.label, .edit_index = item.item };
+            if (item.group.?.icon == .check) self.picker_active_index = i;
+        }
+        self.allocator.free(self.actions);
+        self.actions = entries;
+        self.picker_items = entries;
+        self.delegate = delegate;
+        self.picker_show_count += 1;
+    }
+
+    fn hideActions(context: *anyopaque, owner: ?*anyopaque) void {
+        const self: *TestHost = @ptrCast(@alignCast(context));
+        const delegate = self.delegate orelse return;
+        if (owner != null and owner != delegate.context) return;
+        self.completePick(null);
+    }
+
+    fn actionsVisible(context: *anyopaque) bool {
+        const self: *TestHost = @ptrCast(@alignCast(context));
+        return self.delegate != null;
+    }
+
+    fn runAction(_: *anyopaque, _: action_widget.Action) void {}
+
     pub fn completePick(self: *TestHost, index: ?usize) void {
+        if (self.delegate) |delegate| {
+            self.delegate = null;
+            delegate.on_hide(delegate.context, index == null);
+            if (index) |selected| delegate.on_select(delegate.context, selected, false) catch unreachable;
+            return;
+        }
         const completion = self.picker_completion orelse return;
         self.picker_completion = null;
         completion.complete(completion.context, index);
@@ -249,6 +288,7 @@ pub const TestHost = struct {
             .undo = undo,
             .decoration_owner_id = 0,
             .notification = .{ .context = self, .err = notifyError },
+            .action_widget = .{ .context = self, .show_fn = showActions, .hide_fn = hideActions, .visible_fn = actionsVisible, .action_fn = runAction },
             .picker = .{ .context = self, .show = pickerShow, .hide = pickerHide },
         };
     }

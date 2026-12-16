@@ -1,10 +1,12 @@
 // Port of `src/vs/editor/contrib/dropOrPasteInto/browser/postEditWidget.ts`.
 //
 // A one-cell insert button is attached below the tracked edit range.
-// The terminal uses Quick Input for the list of edits. The widget keeps
+// The shared action widget lists the available edits. The button keeps
 // the edit session while its editor changes views and releases it on
 // cursor movement, model change or disposal.
 const ui = @import("ui");
+const action_list = @import("../../../../platform/actionWidget/browser/actionList.zig");
+const action_widget = @import("../../../../platform/actionWidget/browser/actionWidget.zig");
 const css = @import("postEditWidget_css.zig");
 const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const views = @import("../../../browser/widget/codeEditor/terminalEditorView.zig");
@@ -80,6 +82,7 @@ pub const Host = struct {
     decoration_owner_id: usize = 0,
     notification: Notification,
     picker: Picker,
+    action_widget: action_widget.IActionWidgetService,
 };
 
 pub fn EditSet(comptime T: type) type {
@@ -141,7 +144,7 @@ pub fn PostEditWidgetManager(
             session: Session,
 
             cursor_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
-            picker_open: bool = false,
+            button: ?*ui.Node = null,
 
             view: ?*views.IEditorView = null,
             view_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
@@ -170,6 +173,7 @@ pub fn PostEditWidgetManager(
                     .height = height,
                     .build = build,
                     .update = update,
+                    .on_before_node_removed = onBeforeNodeRemoved,
                     .allow_editor_overflow = true,
                     .suppress_mouse_down = true,
                     .focus_node = focusNode,
@@ -209,7 +213,13 @@ pub fn PostEditWidgetManager(
                 try button.setAttribute("title", self.manager.show_command.label);
                 _ = try button.appendChild(try doc.createText(self.glyph()));
                 try button.addEventListener(.{ .context = self, .mouse_down = onDown, .click = onClick, .mouse_enter = onEnter, .mouse_leave = onLeave });
+                self.button = button;
                 return button;
+            }
+
+            fn onBeforeNodeRemoved(context: *anyopaque) void {
+                const self: *Widget = @ptrCast(@alignCast(context));
+                self.button = null;
             }
 
             fn glyph(self: *Widget) []const u8 {
@@ -255,17 +265,44 @@ pub fn PostEditWidgetManager(
                 if (self.cursor_listener) |listener| listener.dispose();
                 if (self.view_listener) |listener| listener.dispose();
                 if (self.view) |view| view.removeContentWidget(getId(self)) catch {};
-                if (self.picker_open) {
-                    const picker = self.manager.host.picker;
-                    if (picker.hide) |hide| hide(picker.context);
-                }
+                self.manager.host.action_widget.hide(self);
                 self.manager.allocator.free(self.ranges);
                 self.session.deinit();
                 self.manager.allocator.destroy(self);
             }
 
             fn showSelector(self: *Widget) void {
-                self.manager.showPicker(self);
+                const allocator = self.manager.allocator;
+                const items = allocator.alloc(action_list.IActionListItem, self.edits.all_edits.len) catch return;
+                defer allocator.free(items);
+                for (self.edits.all_edits, 0..) |edit, index| {
+                    items[index] = .{
+                        .kind = .Action,
+                        .label = title_of(edit),
+                        .item = index,
+                        .group = .{ .title = "", .icon = if (index == self.edits.active_edit_index) .check else .blank },
+                    };
+                }
+                const pos = if (self.button) |button| button.boundingRect() else ui.Rect{};
+                const service = self.manager.host.action_widget;
+                service.show(items, .{ .context = self, .on_hide = onHide, .on_select = onSelect }, .{
+                    .x = pos.x.snap() + pos.w.snap(),
+                    .y = pos.y.snap() + pos.h.snap(),
+                }) catch |err| {
+                    const notification = self.manager.host.notification;
+                    notification.err(notification.context, @errorName(err));
+                };
+            }
+
+            fn onHide(context: *anyopaque, _: bool) void {
+                const self: *Widget = @ptrCast(@alignCast(context));
+                if (self.manager.current == self) self.manager.host.focus(self.manager.host.context);
+            }
+
+            fn onSelect(context: *anyopaque, index: usize, _: bool) !void {
+                const self: *Widget = @ptrCast(@alignCast(context));
+                self.manager.host.action_widget.hide(self);
+                self.manager.selectEdit(index);
             }
         };
 
@@ -650,7 +687,7 @@ pub fn PostEditWidgetManager(
 
         pub fn tryShowSelector(self: *Self) void {
             const widget = self.current orelse return;
-            self.showPicker(widget);
+            widget.showSelector();
         }
 
         pub fn clear(self: *Self) void {
@@ -696,53 +733,6 @@ pub fn PostEditWidgetManager(
         }
 
         fn noopComplete(_: *anyopaque, _: bool) void {}
-
-        const PickerRequest = struct {
-            manager: *Self,
-            widget: *Widget,
-            allocator: Allocator,
-            arena: std.heap.ArenaAllocator,
-
-            fn finish(self: *PickerRequest) void {
-                self.arena.deinit();
-                self.allocator.destroy(self);
-            }
-        };
-
-        fn showPicker(self: *Self, widget: *Widget) void {
-            if (widget.picker_open) return;
-            const request = self.allocator.create(PickerRequest) catch return;
-            request.* = .{
-                .manager = self,
-                .widget = widget,
-                .allocator = self.allocator,
-                .arena = std.heap.ArenaAllocator.init(self.allocator),
-            };
-            const allocator = request.arena.allocator();
-            const items = allocator.alloc(PickerItem, widget.edits.all_edits.len) catch {
-                request.finish();
-                return;
-            };
-            for (widget.edits.all_edits, 0..) |edit, index| {
-                items[index] = .{ .label = title_of(edit), .edit_index = index };
-            }
-            widget.picker_open = true;
-            self.host.picker.show(self.host.picker.context, items, widget.edits.active_edit_index, .{
-                .context = request,
-                .complete = pickComplete,
-            });
-        }
-
-        fn pickComplete(context: *anyopaque, index: ?usize) void {
-            const request: *PickerRequest = @ptrCast(@alignCast(context));
-            const manager = request.manager;
-            const widget = request.widget;
-            request.finish();
-            if (manager.current != widget) return;
-            widget.picker_open = false;
-            manager.host.focus(manager.host.context);
-            if (index) |value| manager.selectEdit(value);
-        }
     };
 }
 

@@ -14,7 +14,7 @@
 //    pending and the applied result once the asynchronous provider chain has
 //    completed. Tests drive provider continuations explicitly.
 //  * Inline progress remains unported. PostEditWidget mounts an insert
-//    button in the editor and opens the terminal quick pick.
+//    button in the editor and opens the shared action widget.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 

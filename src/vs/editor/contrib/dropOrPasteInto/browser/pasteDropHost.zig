@@ -20,10 +20,8 @@
 // first, so `Ctrl+C` stays the shell interrupt while this host owns the editor
 // copy path.
 //
-// The post-edit picker is rendered with the window's quick-input service: the
-// manager's `Picker` contract becomes a quick pick whose active item preserves
-// the currently applied edit, whose accepted item selects another variant, and
-// whose dismissal leaves the default edit in place.
+// Explicit Paste As uses Quick Input. PostEditWidget uses the action
+// widget anchored at the lower right corner of the insert button.
 //
 // Terminal host gaps:
 // - there is no OS drag source, so drops are synthetic;
@@ -55,6 +53,7 @@ const editor_mod = @import("../../../browser/widget/codeEditor/codeEditorWidgetT
 const Editor = editor_mod.Editor;
 const controller_mod = @import("./copyPasteController.zig");
 const drop_mod = @import("./dropIntoEditorController.zig");
+const action_widget = @import("../../../../platform/actionWidget/browser/actionWidget.zig");
 const post_edit = @import("./postEditWidget.zig");
 const quick_input_mod = @import("../../../../platform/quickinput/common/quickInput.zig");
 const platform_commands = @import("../../../../platform/commands/common/commands.zig");
@@ -71,7 +70,8 @@ pub const Services = struct {
     bulk_edit: bulk_edit.IBulkEditService,
     configuration: ?IConfigurationService = null,
     notifications: ?notification.INotificationService = null,
-    /// Window quick-pick service used for the post-paste/drop variant picker.
+    action_widget: action_widget.IActionWidgetService,
+    /// Window quick-pick service used for explicit Paste As.
     /// When absent (bare test host) the picker completes as "no selection".
     quick_input: ?quick_input_mod.IQuickInputService = null,
 };
@@ -478,6 +478,7 @@ pub const Binding = struct {
             .undo = undoCallback,
             .decoration_owner_id = 0,
             .notification = .{ .context = self, .err = notifyErrorCallback },
+            .action_widget = self.host.services.action_widget,
             .picker = .{ .context = self, .show = pickerShowCallback, .hide = pickerHideCallback },
         };
     }
@@ -491,9 +492,7 @@ pub const Binding = struct {
         }
     }
 
-    /// One quick-pick session for the post-edit manager's picker request.
-    /// Labels are copied because the manager frees its request arena as soon
-    /// as we report a selection.
+    /// Explicit Paste As owns the edit labels until the pick completes.
     const PickerSession = struct {
         allocator: Allocator,
         binding: *Binding,
@@ -581,7 +580,7 @@ pub const Binding = struct {
             const completion = self.completion;
             const selected = self.selected;
             if (binding.picker_session == self) binding.picker_session = null;
-            // The manager frees its request (and the item labels) inside this
+            // The operation frees its request (and the item labels) inside this
             // callback, so report before releasing our copies.
             completion.complete(completion.context, selected);
             self.arena.deinit();
@@ -753,6 +752,7 @@ pub const CommandController = struct {
             .language_features = options.language,
             .bulk_edit = (try accessor.get(bulk_edit.bulk_edit_service_id)).*,
             .configuration = (try accessor.get(configuration.configuration_service_id)).*,
+            .action_widget = (try accessor.get(action_widget.action_widget_service_id)).*,
             .quick_input = (try accessor.get(quick_input_mod.quick_input_service_id)).*,
             .notifications = (try accessor.get(notification.notification_service_id)).*,
         });

@@ -4,7 +4,7 @@
 // same host boundary the workbench installs (`PasteDropHost`), including the
 // clipboard metadata round trip that `updatePastedLinks` needs, the media/file
 // workspace copies (through the shared bulk file-edit path), the
-// update-pasted-links workspace adapter and the quick-pick variant picker.
+// update-pasted-links workspace adapter and the action widget.
 const ITextModel = @import("../../../editor/common/model.zig").ITextModel;
 const editor_all = @import("../../../editor/editor.all.zig");
 const std = @import("std");
@@ -39,8 +39,8 @@ const undo_mod = @import("../../../platform/undoRedo/common/undoRedo.zig");
 const undo_service_mod = @import("../../../platform/undoRedo/common/undoRedoService.zig");
 const bulk_file_edits = @import("../../contrib/bulkEdit/browser/bulkFileEdits.zig");
 
-const quick_input_service_mod = @import("../../../platform/quickinput/browser/quickInputService.zig");
-const quick_input_common = @import("../../../platform/quickinput/common/quickInput.zig");
+const ContextMenuService = @import("../../../platform/contextview/browser/contextMenuService.zig").ContextMenuService;
+const ActionWidgetService = @import("../../../platform/actionWidget/browser/actionWidget.zig").ActionWidgetService;
 
 const paste_drop_providers = @import("../../../../extensions/markdown-language-features/src/languageFeatures/pasteDropProviders.zig");
 const markdown_uri = @import("../../../../extensions/markdown-language-features/src/util/uri.zig");
@@ -294,9 +294,8 @@ const Fixture = struct {
     bundle: *paste_drop_providers.Bundle,
     registrations: paste_drop_providers.Registrations,
     host: *PasteDropHost,
-    quick_input: *quick_input_service_mod.QuickInputService,
-    quick_show: @import("../../../base/common/event.zig").Emitter(void),
-    quick_hide: @import("../../../base/common/event.zig").Emitter(void),
+    context_menu: ContextMenuService,
+    actions: ActionWidgetService,
 
     /// Workspace/resources used by the injected Markdown workspace adapter.
     workspace_folders: []const []const u8 = &.{"/workspace"},
@@ -326,16 +325,10 @@ const Fixture = struct {
         self.files = try FileEdits.init(allocator);
         errdefer self.files.deinit();
         self.bulk.files = self.files;
-        self.quick_show = .init(allocator);
-        errdefer self.quick_show.deinit();
-        self.quick_hide = .init(allocator);
-        errdefer self.quick_hide.deinit();
-        self.quick_input = try quick_input_service_mod.QuickInputService.init(allocator, testing.io, .{
-            .context = self,
-            .show = quickInputShow,
-            .hide = quickInputHide,
-        });
-        errdefer self.quick_input.deinit();
+        self.context_menu = .init(allocator, self, report);
+        errdefer self.context_menu.deinit();
+        self.actions = .{ .allocator = allocator, .context_menu = self.context_menu.interface() };
+        errdefer self.actions.deinit();
         self.bundle = try paste_drop_providers.Bundle.create(allocator, .{});
         errdefer self.bundle.destroy();
         self.bundle.workspace = .{
@@ -357,7 +350,7 @@ const Fixture = struct {
             .clipboard = self.clipboard.interface(),
             .language_features = api,
             .bulk_edit = self.bulk.interface(),
-            .quick_input = self.quickInputInterface(),
+            .action_widget = self.actions.interface(),
         });
         return self;
     }
@@ -367,9 +360,8 @@ const Fixture = struct {
         self.allocator.destroy(self.host);
         self.registrations.dispose();
         self.bundle.destroy();
-        self.quick_input.deinit();
-        self.quick_show.deinit();
-        self.quick_hide.deinit();
+        self.actions.deinit();
+        self.context_menu.deinit();
         self.files.deinit();
         self.clipboard.deinit();
         self.bulk.deinit();
@@ -378,18 +370,21 @@ const Fixture = struct {
         allocator.destroy(self);
     }
 
-    fn quickInputInterface(self: *Fixture) quick_input_common.IQuickInputService {
-        return .{
-            .quick_access = .{ .context = undefined, .show_fn = quickAccessShow },
-            .context = self.quick_input,
-            .pick_fn = quickPick,
-            .input_fn = quickInput,
-            .show_session_fn = quickShowSession,
-            .update_session_fn = quickUpdateSession,
-            .hide_session_fn = quickHideSession,
-            .on_show = &self.quick_show,
-            .on_hide = &self.quick_hide,
-        };
+    fn report(_: *anyopaque, err: anyerror) void {
+        std.debug.panic("post-edit action failed: {s}", .{@errorName(err)});
+    }
+
+    fn selectEdit(self: *Fixture, label: []const u8) !void {
+        const items = self.context_menu.current.?.items.items;
+        const api = self.actions.interface();
+        for (items) |item| {
+            if (std.mem.eql(u8, item.label, label)) {
+                api.runAction(.accept);
+                return;
+            }
+            api.runAction(.next);
+        }
+        return error.MissingEdit;
     }
 
     // ─── workspace adapter ────────────────────────────────────────────────
@@ -461,42 +456,6 @@ const Fixture = struct {
         return 0;
     }
 };
-
-fn quickInputShow(context: *anyopaque, picker: *@import("../../../platform/quickinput/browser/quickInput.zig").QuickPick) !void {
-    _ = context;
-    _ = picker;
-}
-
-fn quickInputHide(_: *anyopaque) void {}
-
-fn quickAccessShow(_: *anyopaque, _: []const u8) anyerror!void {
-    return error.Unsupported;
-}
-
-fn quickPick(context: *anyopaque, items: []const quick_input_common.QuickPickItem, options: quick_input_common.IPickOptions, handler: quick_input_common.PickResultHandler, handler_context: *anyopaque) anyerror!void {
-    const service: *quick_input_service_mod.QuickInputService = @ptrCast(@alignCast(context));
-    try service.pick(items, options, handler, handler_context);
-}
-
-fn quickInput(context: *anyopaque, placeholder: []const u8, handler: quick_input_common.InputResultHandler, handler_context: *anyopaque) anyerror!void {
-    const service: *quick_input_service_mod.QuickInputService = @ptrCast(@alignCast(context));
-    try service.input(placeholder, handler, handler_context);
-}
-
-fn quickShowSession(context: *anyopaque, options: quick_input_common.SessionOptions, callbacks: quick_input_common.SessionCallbacks) anyerror!void {
-    const service: *quick_input_service_mod.QuickInputService = @ptrCast(@alignCast(context));
-    try service.showSession(options, callbacks);
-}
-
-fn quickUpdateSession(context: *anyopaque, owner: *anyopaque, update: quick_input_common.SessionUpdate) anyerror!bool {
-    const service: *quick_input_service_mod.QuickInputService = @ptrCast(@alignCast(context));
-    return service.updateSession(owner, update);
-}
-
-fn quickHideSession(context: *anyopaque, owner: *anyopaque) void {
-    const service: *quick_input_service_mod.QuickInputService = @ptrCast(@alignCast(context));
-    service.hideSession(owner);
-}
 
 /// Creates a Markdown editor view and registers its model with the fixture's
 /// workspace edit applier.
@@ -813,29 +772,21 @@ test "paste/drop host: picker selects a non-default paste edit and cancel keeps 
 
     // Open the post-paste picker and pick the custom, non-default edit.
     fixture.host.changePasteType(editor);
-    const picker = fixture.quick_input.pickerRef();
+    const picker = fixture.actions.interface();
     try testing.expect(picker.isVisible());
-    try testing.expect(picker.items.items.len >= 2);
-    // The currently applied edit stays the active/default picker selection.
-    try testing.expectEqualStrings("Insert Markdown Link", picker.activeItem().?.label);
-    var custom_row: ?usize = null;
-    for (picker.items.items, 0..) |item, index| switch (item) {
-        .item => |value| if (std.mem.eql(u8, value.label, "Custom text")) {
-            custom_row = index;
-        },
-        .separator => {},
-    };
-    try testing.expect(custom_row != null);
-    picker.setActiveIndex(custom_row.?);
-    picker.accept();
+    const items = fixture.context_menu.current.?.items.items;
+    try testing.expect(items.len >= 2);
+    try testing.expect(items[0].checked);
+    try testing.expectEqualStrings("Insert Markdown Link", items[0].label);
+    try fixture.selectEdit("Custom text");
     try expectValue(editor, "custom");
     try testing.expect(!picker.isVisible());
 
     // Cancelling the picker keeps the already-applied default edit.
     try expectValue(editor, "custom");
     fixture.host.changePasteType(editor);
-    try testing.expect(fixture.quick_input.pickerRef().isVisible());
-    fixture.quick_input.hide();
+    try testing.expect(fixture.actions.interface().isVisible());
+    fixture.actions.interface().runAction(.hide);
     try expectValue(editor, "custom");
 }
 
@@ -879,12 +830,12 @@ test "paste/drop host: editor button opens options below the tracked edit" {
     _ = try window.dispatchMouseAt(&down);
     var up = ui.MouseEvent{ .kind = .up, .button = .left, .x = x, .y = y };
     _ = try window.dispatchMouseAt(&up);
-    const picker = fixture.quick_input.pickerRef();
+    const picker = fixture.actions.interface();
     try testing.expect(picker.isVisible());
-    try testing.expectEqualStrings("Insert Markdown Link", picker.activeItem().?.label);
+    try testing.expectEqualStrings("Insert Markdown Link", fixture.context_menu.current.?.items.items[0].label);
     _ = view.setFocused(false);
     try testing.expect(!editor.hasTextFocus());
-    fixture.quick_input.hide();
+    fixture.actions.interface().runAction(.hide);
     try testing.expect(editor.hasTextFocus());
     try editor.setPosition(Position.init(1, 3));
     try view.paint();
@@ -904,7 +855,7 @@ test "paste/drop host: moving the cursor dismisses the selector and pending pick
 
     try testing.expect(try fixture.host.paste(editor, "https://www.microsoft.com/"));
     fixture.host.changePasteType(editor);
-    const picker = fixture.quick_input.pickerRef();
+    const picker = fixture.actions.interface();
     try testing.expect(picker.isVisible());
     try editor.setPosition(Position.init(1, 3));
     try testing.expect(!picker.isVisible());
@@ -926,10 +877,10 @@ test "paste/drop host: closing the editor dismisses a pending picker without lea
 
     _ = try fixture.host.paste(editor, "https://www.microsoft.com/");
     fixture.host.changePasteType(editor);
-    try testing.expect(fixture.quick_input.pickerRef().isVisible());
+    try testing.expect(fixture.actions.interface().isVisible());
 
     destroyEditor(fixture, editor);
-    try testing.expect(!fixture.quick_input.pickerRef().isVisible());
+    try testing.expect(!fixture.actions.interface().isVisible());
 }
 
 test "paste/drop host: update-pasted-links uses the resource-scoped config" {
@@ -979,18 +930,8 @@ test "paste/drop host: drop variant picker selects a non-default drop edit" {
     try expectValue(editor, "[text](other.md)");
 
     fixture.host.changeDropType(editor);
-    const picker = fixture.quick_input.pickerRef();
-    try testing.expect(picker.isVisible());
-    var custom_row: ?usize = null;
-    for (picker.items.items, 0..) |item, index| switch (item) {
-        .item => |value| if (std.mem.eql(u8, value.label, "Custom drop")) {
-            custom_row = index;
-        },
-        .separator => {},
-    };
-    try testing.expect(custom_row != null);
-    picker.setActiveIndex(custom_row.?);
-    picker.accept();
+    try testing.expect(fixture.actions.interface().isVisible());
+    try fixture.selectEdit("Custom drop");
     try expectValue(editor, "customdrop");
 }
 
