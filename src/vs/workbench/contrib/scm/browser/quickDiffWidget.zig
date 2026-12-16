@@ -217,7 +217,7 @@ pub const QuickDiffWidget = struct {
     }
 
     fn menuContext(self: *QuickDiffWidget) contextkey.IContext {
-        return .{ .context = self, .get_value = contextValue };
+        return self.controller.menu_host.?.parent_context.overlay(self, contextValue);
     }
 
     fn contextValue(context: *anyopaque, key: []const u8) contextkey.ContextKeyValue {

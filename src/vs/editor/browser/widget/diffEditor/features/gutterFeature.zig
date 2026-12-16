@@ -225,7 +225,7 @@ pub const DiffGutterToolbar = struct {
     }
 
     fn context(self: *DiffGutterToolbar) contextkey.IContext {
-        return .{ .context = self, .get_value = getValue };
+        return self.host.?.parent_context.overlay(self, getValue);
     }
 
     fn getValue(ptr: *anyopaque, key: []const u8) contextkey.ContextKeyValue {

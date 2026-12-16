@@ -32,7 +32,7 @@ pub const SCMMenusItem = struct {
             self.owner = owner;
             self.state = if (state) |value| try allocator.dupe(u8, value) else null;
             errdefer if (self.state) |value| allocator.free(value);
-            self.menu = try owner.menu.service.createMenuWithOptions(allocator, ids.SCMResourceContext, .{ .context = self, .get_value = resourceValue }, .{ .should_forward_args = true });
+            self.menu = try owner.menu.service.createMenuWithOptions(allocator, ids.SCMResourceContext, owner.parent.getContext().overlay(self, resourceValue), .{ .should_forward_args = true });
             errdefer {
                 self.menu.deinit();
                 allocator.destroy(self.menu);
@@ -89,7 +89,7 @@ pub const SCMMenusItem = struct {
         const self = try allocator.create(SCMMenusItem);
         errdefer allocator.destroy(self);
         self.* = .{ .group = group, .parent = parent, .config = config, .menu = undefined, .metadata = undefined };
-        self.menu = try service.createMenuWithOptions(allocator, ids.SCMResourceGroupContext, .{ .context = self, .get_value = getValue }, .{ .should_forward_args = true });
+        self.menu = try service.createMenuWithOptions(allocator, ids.SCMResourceGroupContext, parent.getContext().overlay(self, getValue), .{ .should_forward_args = true });
         errdefer self.disposeMenu();
         self.metadata = try group.on_did_change.listenSignal(self, groupChanged);
         return self;

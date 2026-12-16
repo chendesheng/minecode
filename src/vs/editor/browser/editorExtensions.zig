@@ -90,7 +90,7 @@ pub const EditorScopedContext = struct {
     const contextkey = @import("../../platform/contextkey/common/contextkey.zig");
 
     pub fn interface(self: *EditorScopedContext) contextkey.IContext {
-        return .{ .context = self, .get_value = get };
+        return self.parent.overlay(self, get);
     }
     fn get(context: *anyopaque, key: []const u8) contextkey.ContextKeyValue {
         const self: *EditorScopedContext = @ptrCast(@alignCast(context));

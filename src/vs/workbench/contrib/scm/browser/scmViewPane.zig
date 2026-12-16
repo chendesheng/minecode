@@ -3128,7 +3128,6 @@ test "scmView: hover reveals ancestor guides and resource actions" {
     defer context_keys.deinit();
     var menu_provider = MenuService.init(allocator, &registry, &commands);
     defer menu_provider.deinit();
-    menu_provider.useContextService(&context_keys);
     const busy = try context_keys.createKey("busy", .{ .boolean = false });
     const available = keys.Expr{ .Not = "busy" };
     const tracked = keys.Expr{ .NotEquals = .{ .key = "scmResourceState", .value = .{ .string = "untracked" } } };

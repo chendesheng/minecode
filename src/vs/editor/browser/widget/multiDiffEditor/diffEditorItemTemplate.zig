@@ -287,7 +287,7 @@ pub const DiffEditorItemTemplate = struct {
             try self.runWithEditorAnchor(false, line, update);
         }
         fn toolbarContext(self: *Binding) contextkey.IContext {
-            return .{ .context = self, .get_value = toolbarContextValue };
+            return self.template.host.file_toolbar.?.parent_context.getContext().overlay(self, toolbarContextValue);
         }
         fn toolbarContextValue(context: *anyopaque, key: []const u8) contextkey.ContextKeyValue {
             const self: *Binding = @ptrCast(@alignCast(context));
