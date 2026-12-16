@@ -1578,14 +1578,6 @@ pub const TerminalWorkbench = struct {
         self.menu_service.useContextService(self.context_keys.?);
         try self.part.attachTitleMenus(.{ .menus = &self.menu_service, .parent_context = self.core.context_keys.getContext(), .context = self, .request_frame = requestWorkbenchFrame });
         errdefer self.part.disposeTitleMenus();
-        try self.panel_part.attachTitleMenu(&self.menu_service, self.core.context_keys.getContext());
-        try self.panel_part.attachViewTitleMenu(BulkEditPane.ID, BulkEditPane.title_menu_id, &self.menu_service, self.core.context_keys.getContext());
-        try self.panel_part.attachViewTitleMenu(
-            markers_common.Markers.MARKERS_CONTAINER_ID,
-            @import("../../platform/actions/common/actions.zig").menu_ids.ViewTitle,
-            &self.menu_service,
-            self.core.context_keys.getContext(),
-        );
     }
 
     fn registerPartServices(self: *TerminalWorkbench) !void {
@@ -1866,6 +1858,7 @@ pub const TerminalWorkbench = struct {
         self.panel_part = PanelPart.init(self.allocator);
         errdefer self.panel_part.deinit();
         try self.panel_part.attachPresentation(self.ui_window, .{
+            .menu_service = &self.menu_service,
             .layout_service = self.layout,
             .palette = &self.theme_controller.theme_palette,
             .activities = &self.activity_service,

@@ -50,6 +50,8 @@ pub const CompositeLayout = struct {
 /// such as the terminal need an explicit unmount when detached.
 pub const CompositeBody = struct {
     context: *anyopaque,
+    /// A single view can merge its title actions into the composite bar.
+    title_menu_id: ?@import("../../../platform/actions/common/actions.zig").MenuId = null,
     mount: ?*const fn (*anyopaque, *ui.Node) anyerror!void = null,
     unmount: ?*const fn (*anyopaque) void = null,
     layout: ?*const fn (*anyopaque, *ui.Node, CompositeLayout) anyerror!bool = null,
@@ -73,7 +75,12 @@ pub const CompositeBody = struct {
                 return true;
             }
         };
-        return .{ .context = slot, .mount = Adapter.show, .layout = Adapter.layout };
+        return .{
+            .context = slot,
+            .mount = Adapter.show,
+            .layout = Adapter.layout,
+            .title_menu_id = if (@hasDecl(T, "title_menu_id")) T.title_menu_id else null,
+        };
     }
 };
 

@@ -38,6 +38,7 @@ pub const Controller = struct {
     pub fn compositeBody(self: *Controller) composite.CompositeBody {
         return .{
             .context = self,
+            .title_menu_id = @import("../../../../platform/actions/common/actions.zig").menu_ids.ViewTitle,
             .mount = mountBody,
             .layout = layoutBody,
         };

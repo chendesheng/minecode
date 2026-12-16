@@ -15494,6 +15494,7 @@ test "workbench starts contribution and editor factory registries before context
             try std.testing.expectEqual(@as(usize, 1), self.stage);
             const layout = try accessor.get(@import("../vs/workbench/services/layout/browser/layoutService.zig").layout_service_id);
             try std.testing.expect(layout.getContainer(.editor) == null);
+            try std.testing.expect(self.window.panel_part.title_menu == null);
             try std.testing.expect(self.window.context_keys == null);
             try std.testing.expect(self.window.core.context_handler == null);
             try std.testing.expect(self.window.native_window == null);
@@ -15507,6 +15508,8 @@ test "workbench starts contribution and editor factory registries before context
     try std.testing.expectEqual(@as(usize, 0), probe.stage);
     _ = try wb.startup();
     try std.testing.expectEqual(@as(usize, 2), probe.stage);
+    try std.testing.expect(wb.panel_part.title_menu != null);
+    try std.testing.expectEqual(0, wb.panel_part.view_title_menus.count());
     try std.testing.expect(wb.context_keys != null);
     try std.testing.expect(wb.core.context_handler != null);
     try std.testing.expect(wb.layout.main_container != null);

@@ -102,6 +102,7 @@ pub const PanelPart = struct {
     /// Title elements used for hit testing in the window document.
     title_nodes: std.array_list.Managed(TitleNode),
     title_action_nodes: std.array_list.Managed(TitleNode),
+    menu_service: ?*menus.MenuService = null,
     title_menu: ?*menus.Menu = null,
     view_title_menus: std.StringHashMapUnmanaged(*menus.Menu) = .empty,
     on_did_change: Emitter(void),
@@ -167,6 +168,13 @@ pub const PanelPart = struct {
             .mouse_leave = onTitleLeave,
             .key_down = onTitleKey,
         });
+        // AbstractPaneCompositePart.createTitleArea creates the global
+        // toolbar. A composite contributes its own actions when opened.
+        if (self.menu_service) |service| {
+            const context = service.context_service orelse return error.MissingContextKeyService;
+            try self.attachTitleMenu(service, context.interface().getContext());
+            if (self.pane.active_id) |id| try self.createViewTitleMenu(id);
+        }
         return node.retain();
     }
 
@@ -307,7 +315,7 @@ pub const PanelPart = struct {
 
     /// AbstractPaneCompositePart's title toolbar resolves its menu through
     /// MenuService and refreshes on the menu/context-key event.
-    pub fn attachTitleMenu(self: *PanelPart, service: *menus.MenuService, context: @import("../../../../platform/contextkey/common/contextkey.zig").IContext) !void {
+    fn attachTitleMenu(self: *PanelPart, service: *menus.MenuService, context: @import("../../../../platform/contextkey/common/contextkey.zig").IContext) !void {
         if (self.title_menu != null) return;
         const menu = try service.createMenu(self.allocator, @import("../../../../platform/actions/common/actions.zig").menu_ids.PanelTitle, context);
         errdefer {
@@ -322,8 +330,13 @@ pub const PanelPart = struct {
 
     /// ViewPaneContainer merges a sole active pane's title toolbar with
     /// the composite toolbar. The registered menu ID belongs to that view.
-    pub fn attachViewTitleMenu(self: *PanelPart, view_id: []const u8, menu_id: @import("../../../../platform/actions/common/actions.zig").MenuId, service: *menus.MenuService, context: @import("../../../../platform/contextkey/common/contextkey.zig").IContext) !void {
-        if (self.view_title_menus.contains(view_id)) return;
+    fn createViewTitleMenu(self: *PanelPart, view_id: []const u8) !void {
+        if (self.title_menu == null or self.view_title_menus.contains(view_id)) return;
+        const body = self.pane.bodies.get(view_id) orelse return;
+        const menu_id = body.title_menu_id orelse return;
+        const service = self.menu_service orelse return;
+        const keys = service.context_service orelse return error.MissingContextKeyService;
+        const context = keys.interface().getContext();
         const menu = try service.createMenu(self.allocator, menu_id, context);
         errdefer {
             menu.deinit();
@@ -425,6 +438,7 @@ pub const PanelPart = struct {
     pub fn attachPresentation(self: *PanelPart, window: *ui.Window, services: anytype) !void {
         try self.base.bindPresentation(window, self, services, 50, beforePaint);
         self.layout_service = services.layout_service;
+        self.menu_service = services.menu_service;
     }
 
     fn beforePaint(self: *PanelPart, services: anytype) !void {
@@ -558,8 +572,8 @@ pub const PanelPart = struct {
                 container.setVisible(false);
             }
         }
-        const opened = try self.pane.openPaneComposite(id, focus);
-        if (opened == null) return false;
+        const opened = try self.pane.openPaneComposite(id, focus) orelse return false;
+        try self.createViewTitleMenu(opened.id);
         if (!self.visible) {
             self.visible = true;
             try self.base.setVisible(true);
