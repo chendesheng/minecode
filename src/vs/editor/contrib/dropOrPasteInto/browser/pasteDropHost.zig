@@ -87,22 +87,14 @@ pub const PasteDropHost = struct {
     shared: controller_mod.CopyPasteControllerShared,
     bindings: std.ArrayList(*Binding),
     editor_added: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
-    /// Heap copy of `Services.language_features`; the per-editor controllers
-    /// retain this pointer for their lifetime.
-    language_features: *features.ILanguageFeaturesService,
 
     pub fn init(allocator: Allocator, services: Services) !*PasteDropHost {
         const self = try allocator.create(PasteDropHost);
-        errdefer allocator.destroy(self);
-        const language_features = try allocator.create(features.ILanguageFeaturesService);
-        errdefer allocator.destroy(language_features);
-        language_features.* = services.language_features;
         self.* = .{
             .allocator = allocator,
             .services = services,
             .shared = controller_mod.CopyPasteControllerShared.init(allocator),
             .bindings = .empty,
-            .language_features = language_features,
         };
         return self;
     }
@@ -127,7 +119,6 @@ pub const PasteDropHost = struct {
         }
         self.bindings.deinit(self.allocator);
         self.shared.deinit();
-        self.allocator.destroy(self.language_features);
     }
 
     pub fn bindingCount(self: *const PasteDropHost) usize {

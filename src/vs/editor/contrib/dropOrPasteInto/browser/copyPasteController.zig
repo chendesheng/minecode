@@ -1546,7 +1546,7 @@ pub const CopyPasteController = struct {
         self.detach();
         if (!self.editor.hasModel()) return;
         const binding = @import("pasteDropHost.zig").Binding.get(self.editor) orelse return;
-        self.session = try Session.init(self.editor.allocator, binding.host.services.io, binding.pasteEditorHost(), &binding.host.shared, binding.host.language_features);
+        self.session = try Session.init(self.editor.allocator, binding.host.services.io, binding.pasteEditorHost(), &binding.host.shared, &binding.host.services.language_features);
     }
 
     fn paste(e: *ClipboardPasteEvent, self: *@This()) !void {

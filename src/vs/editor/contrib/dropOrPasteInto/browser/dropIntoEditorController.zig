@@ -572,7 +572,7 @@ pub const DropIntoEditorController = struct {
         self.detach();
         if (!self.editor.hasModel()) return;
         const binding = @import("pasteDropHost.zig").Binding.get(self.editor) orelse return;
-        self.session = try Session.init(self.editor.allocator, binding.dropEditorHost(), binding.host.language_features);
+        self.session = try Session.init(self.editor.allocator, binding.dropEditorHost(), &binding.host.services.language_features);
     }
 
     fn drop(e: @import("../../../browser/editorBrowser.zig").IEditorDropEvent, self: *@This()) !void {
