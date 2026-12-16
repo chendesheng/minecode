@@ -44,7 +44,7 @@ pub const Controller = struct {
             .context = self,
             .title_menu_id = @import("../../../../platform/actions/common/actions.zig").menu_ids.ViewTitle,
             .mount = mountBody,
-            .has_view = hasView,
+            .single_view = .from(MarkersView, &self.view),
             .layout_controls = layoutControls,
             .unmount = unmountBody,
             .layout = layoutBody,
@@ -55,11 +55,6 @@ pub const Controller = struct {
         const self: *Controller = @ptrCast(@alignCast(context));
         if (self.view == null) try self.factory.instantiation.invokeFunction(createView, .{self});
         try self.view.?.mount(parent);
-    }
-
-    fn hasView(context: *anyopaque) bool {
-        const self: *Controller = @ptrCast(@alignCast(context));
-        return self.view != null;
     }
 
     fn unmountBody(context: *anyopaque) void {

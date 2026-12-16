@@ -35,15 +35,6 @@ pub const ViewRegistration = struct {
             }
         }.get };
     }
-
-    pub fn valueSlot(comptime View: type, slot: *?View, location: ViewLocation) ViewRegistration {
-        return .{ .id = View.ID, .location = location, .context = @ptrCast(slot), .get = struct {
-            fn get(context: *anyopaque) ?*anyopaque {
-                const value: *?View = @ptrCast(@alignCast(context));
-                return if (value.*) |*view| view else null;
-            }
-        }.get };
-    }
 };
 
 pub const ViewsService = struct {
@@ -207,6 +198,24 @@ pub const ViewsService = struct {
         return .{ .context = self, .get_active_view = getActiveViewWithId, .get_view = getViewWithId, .open_view = openView, .is_view_visible = isViewVisible, .close_view = closeView };
     }
 
+    fn resolveView(self: *ViewsService, id: []const u8) ?ViewRegistration {
+        if (self.view_registrations.get(id)) |registered| return registered;
+        // Like openView, require an active descriptor before resolving a
+        // composite. Its registered body can be mounted by openPaneComposite.
+        const model = self.view_descriptor_service.getViewContainerByViewId(id) orelse return null;
+        const container = model.container.id;
+        const location = self.view_descriptor_service.getViewContainerLocationById(container) orelse return null;
+        const part = switch (location) {
+            .panel => &(self.panel orelse return null).pane,
+            .sidebar => &self.sidebar.pane,
+            .auxiliary_bar => return null,
+        };
+        const body = part.bodies.get(container) orelse return null;
+        const view = body.single_view orelse return null;
+        if (!std.mem.eql(u8, view.id, id)) return null;
+        return .{ .id = id, .location = .{ .container = container }, .context = view.context, .get = view.get };
+    }
+
     fn containerId(self: *ViewsService, registration: ViewRegistration) ?[]const u8 {
         return switch (registration.location) {
             .container => |id| id,
@@ -235,14 +244,14 @@ pub const ViewsService = struct {
 
     fn getViewWithId(context: *anyopaque, id: []const u8) ?*anyopaque {
         const self: *ViewsService = @ptrCast(@alignCast(context));
-        const registration = self.view_registrations.get(id) orelse return null;
+        const registration = self.resolveView(id) orelse return null;
         _ = self.containerId(registration) orelse return null;
         return registration.get(registration.context);
     }
 
     fn getActiveViewWithId(context: *anyopaque, id: []const u8) ?*anyopaque {
         const self: *ViewsService = @ptrCast(@alignCast(context));
-        const registration = self.view_registrations.get(id) orelse return null;
+        const registration = self.resolveView(id) orelse return null;
         const container = self.containerId(registration) orelse return null;
         const location = self.view_descriptor_service.getViewContainerLocationById(container) orelse return null;
         if (!self.isViewContainerVisible(container, location)) return null;
@@ -256,7 +265,7 @@ pub const ViewsService = struct {
     fn isViewVisible(context: *anyopaque, id: []const u8) bool {
         const self: *ViewsService = @ptrCast(@alignCast(context));
         _ = getActiveViewWithId(context, id) orelse return false;
-        const registration = self.view_registrations.get(id) orelse return false;
+        const registration = self.resolveView(id) orelse return false;
         if (registration.location == .container) return true;
         const container = self.containerId(registration) orelse return false;
         const location = self.view_descriptor_service.getViewContainerLocationById(container) orelse return false;
@@ -266,7 +275,7 @@ pub const ViewsService = struct {
 
     fn openView(context: *anyopaque, id: []const u8, focus: bool) !?*anyopaque {
         const self: *ViewsService = @ptrCast(@alignCast(context));
-        const registration = self.view_registrations.get(id) orelse return null;
+        const registration = self.resolveView(id) orelse return null;
         const container = self.containerId(registration) orelse return null;
         const location = self.view_descriptor_service.getViewContainerLocationById(container) orelse return null;
         if (!try self.pane_composite_service.openPaneComposite(container, location, registration.location == .container and focus)) return null;
@@ -284,7 +293,7 @@ pub const ViewsService = struct {
     fn closeView(context: *anyopaque, id: []const u8) !void {
         const self: *ViewsService = @ptrCast(@alignCast(context));
         _ = getActiveViewWithId(context, id) orelse return;
-        const registration = self.view_registrations.get(id) orelse return;
+        const registration = self.resolveView(id) orelse return;
         const container = self.containerId(registration) orelse return;
         const location = self.view_descriptor_service.getViewContainerLocationById(container) orelse return;
         if (registration.location == .descriptor) {

@@ -51,6 +51,7 @@ pub const CompositeLayout = struct {
 /// such as the terminal need an explicit unmount when detached.
 pub const CompositeBody = struct {
     context: *anyopaque,
+    single_view: ?SingleView = null,
     /// A single view can merge its title actions into the composite bar.
     title_menu_id: ?@import("../../../platform/actions/common/actions.zig").MenuId = null,
     mount: ?*const fn (*anyopaque, *ui.Node) anyerror!void = null,
@@ -67,13 +68,31 @@ pub const CompositeBody = struct {
     /// Some terminal composites register before their lazy view is created.
     has_view: ?*const fn (*anyopaque) bool = null,
 
+    /// The merged single-view body supplies the same live view to layout
+    /// and IViewsService. Lazy factories may populate the slot during mount.
+    pub const SingleView = struct {
+        id: []const u8,
+        context: *anyopaque,
+        get: *const fn (*anyopaque) ?*anyopaque,
+
+        pub fn from(comptime T: type, slot: *?T) SingleView {
+            return .{ .id = T.ID, .context = slot, .get = struct {
+                fn resolve(context: *anyopaque) ?*anyopaque {
+                    const value: *?T = @ptrCast(@alignCast(context));
+                    return if (value.*) |*view| view else null;
+                }
+            }.resolve };
+        }
+    };
+
+    fn hasView(self: CompositeBody) bool {
+        if (self.single_view) |view| return view.get(view.context) != null;
+        if (self.has_view) |has_view| return has_view(self.context);
+        return true;
+    }
+
     pub fn viewSlot(comptime T: type, slot: *?T) CompositeBody {
         const Adapter = struct {
-            fn hasView(context: *anyopaque) bool {
-                const value: *?T = @ptrCast(@alignCast(context));
-                return value.* != null;
-            }
-
             fn show(context: *anyopaque, parent: *ui.Node) !void {
                 const value: *?T = @ptrCast(@alignCast(context));
                 if (value.*) |*view| try view.mount(parent);
@@ -89,7 +108,7 @@ pub const CompositeBody = struct {
         return .{
             .context = slot,
             .mount = Adapter.show,
-            .has_view = Adapter.hasView,
+            .single_view = .from(T, slot),
             .layout = Adapter.layout,
             .title_menu_id = if (@hasDecl(T, "title_menu_id")) T.title_menu_id else null,
         };
@@ -259,7 +278,7 @@ pub const PaneCompositePart = struct {
         const options = placement.options;
         if (!self.visible) return part.hidePlaceholder();
         if (self.activeBody()) |body| {
-            if (body.layout != null and (if (body.has_view) |has_view| has_view(body.context) else true)) {
+            if (body.layout != null and body.hasView()) {
                 part.hidePlaceholder();
                 if (body.layout_controls) |layout| layout(body.context, self.activeContainer() orelse return, part.bounds orelse return, options);
                 return;

@@ -136,7 +136,6 @@ const TERMINAL_CONTAINER_ID = "terminal";
 const DEBUG_PANEL_ID = @import("../contrib/debug/browser/debug.contribution.zig").DEBUG_PANEL_ID;
 const Repl = @import("../contrib/debug/browser/repl.zig").Repl;
 const OUTPUT_VIEW_ID = @import("../services/output/common/output.zig").OUTPUT_VIEW_ID;
-const MarkersView = @import("../contrib/markers/browser/markersView.zig").MarkersView;
 const markers_window_controller = @import("../contrib/markers/browser/markersWindowController.zig");
 const panel_part_mod = @import("../browser/parts/panel/panelPart.zig");
 const PanelPart = panel_part_mod.PanelPart;
@@ -1539,10 +1538,6 @@ pub const TerminalWorkbench = struct {
         self.window_views.attach(self.pane_composite_api, self.layout_api);
         self.window_views.panel = &self.panel_part;
         for ([_]ViewRegistration{
-            ViewRegistration.valueSlot(MarkersView, &self.markers_controller.view, .{ .container = PROBLEMS_CONTAINER_ID }),
-            ViewRegistration.valueSlot(@import("../contrib/output/browser/outputView.zig").OutputViewPane, &self.output_view, .{ .container = @import("../services/output/common/output.zig").OUTPUT_VIEW_ID }),
-            ViewRegistration.valueSlot(Repl, &self.repl_view, .{ .container = DEBUG_PANEL_ID }),
-            ViewRegistration.valueSlot(BulkEditPane, &self.bulk_edit_preview, .{ .container = BulkEditPane.ID }),
             ViewRegistration.pointerSlot(SearchView, &self.search_window.view, .{ .container = "search" }),
             ViewRegistration.pointerSlot(Sidebar, &self.sidebar, .{ .descriptor = "explorer" }),
             ViewRegistration.pointerSlot(OutlinePane, &self.outline_pane.view, .{ .descriptor = "outline" }),

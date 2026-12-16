@@ -17416,6 +17416,9 @@ test "Diff editor commands: refactor preview shows real multi-diff models and ap
     const original = wb.activeTab().?.editor.model;
     const initial_panel = wb.geometry().panelShown();
     try std.testing.expect(wb.bulk_edit_api.hasPreviewHandler());
+    try std.testing.expect(wb.views_api.getViewWithId(Pane) == null);
+    try std.testing.expect(try wb.views_api.openView(Pane, true) == null);
+    try std.testing.expectEqual(initial_panel, wb.geometry().panelShown());
     const Reveal = struct {
         window: @TypeOf(wb),
         enabled_before_input: bool = false,
@@ -17440,6 +17443,7 @@ test "Diff editor commands: refactor preview shows real multi-diff models and ap
     try std.testing.expect(pane.hasInput());
     try std.testing.expectEqualStrings(Pane.ID, wb.geometry().activePanelId());
     try std.testing.expect(reveal.enabled_before_input);
+    try std.testing.expectEqual(pane, wb.views_api.getActiveViewWithId(Pane).?);
     try std.testing.expect(wb.panel_part.pane.bar.findItem(Pane.ID).?.visible);
     try std.testing.expect(wb.view_descriptor_service.getViewContainerByViewId(Pane.ID) != null);
     for (0..32) |_| _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io) + 1000);
