@@ -468,6 +468,7 @@ pub const Binding = struct {
 
     fn postEditHost(self: *Binding) post_edit.Host {
         return .{
+            .editor = self.editor,
             .context = self,
             .get_model = getModelCallback,
             .focus = focusCallback,

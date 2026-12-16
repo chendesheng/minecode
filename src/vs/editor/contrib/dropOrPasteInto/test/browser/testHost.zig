@@ -194,6 +194,7 @@ pub const TestHost = struct {
     pub fn pickerHide(context: *anyopaque) void {
         const self: *TestHost = @ptrCast(@alignCast(context));
         self.picker_hide_count += 1;
+        self.completePick(null);
     }
 
     pub fn completePick(self: *TestHost, index: ?usize) void {

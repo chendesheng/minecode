@@ -65,6 +65,7 @@ pub const ApplyEditFn = *const fn (
 ) anyerror!?IDisposable;
 
 pub const Host = struct {
+    editor: ?*@import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor = null,
     context: *anyopaque,
     get_model: *const fn (context: *anyopaque) ?*TextModel,
     focus: *const fn (context: *anyopaque) void,
@@ -137,7 +138,19 @@ pub fn PostEditWidgetManager(
             token: CancellationToken,
             session: Session,
 
+            cursor_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
+            picker_open: bool = false,
+
+            fn cursorChanged(_: @import("../../../common/cursorEvents.zig").ICursorPositionChangedEvent, self: *Widget) !void {
+                self.manager.clear();
+            }
+
             fn deinit(self: *Widget) void {
+                if (self.cursor_listener) |listener| listener.dispose();
+                if (self.picker_open) {
+                    const picker = self.manager.host.picker;
+                    if (picker.hide) |hide| hide(picker.context);
+                }
                 self.manager.allocator.free(self.ranges);
                 self.session.deinit();
                 self.manager.allocator.destroy(self);
@@ -518,6 +531,12 @@ pub fn PostEditWidgetManager(
                 .token = token,
                 .session = session,
             };
+            if (self.host.editor) |editor| {
+                widget.cursor_listener = editor.on_did_change_cursor_position.listenDisposable(widget, Widget.cursorChanged) catch {
+                    widget.deinit();
+                    return;
+                };
+            }
             self.current = widget;
             self.host.show_selector(self.host.context, self.show_command.id, self.show_command.label);
         }
@@ -585,6 +604,7 @@ pub fn PostEditWidgetManager(
         };
 
         fn showPicker(self: *Self, widget: *Widget) void {
+            if (widget.picker_open) return;
             const request = self.allocator.create(PickerRequest) catch return;
             request.* = .{
                 .manager = self,
@@ -600,6 +620,7 @@ pub fn PostEditWidgetManager(
             for (widget.edits.all_edits, 0..) |edit, index| {
                 items[index] = .{ .label = title_of(edit), .edit_index = index };
             }
+            widget.picker_open = true;
             self.host.picker.show(self.host.picker.context, items, widget.edits.active_edit_index, .{
                 .context = request,
                 .complete = pickComplete,
@@ -609,9 +630,11 @@ pub fn PostEditWidgetManager(
         fn pickComplete(context: *anyopaque, index: ?usize) void {
             const request: *PickerRequest = @ptrCast(@alignCast(context));
             const manager = request.manager;
-            const selected = index;
+            const widget = request.widget;
             request.finish();
-            if (selected) |value| manager.selectEdit(value);
+            if (manager.current != widget) return;
+            widget.picker_open = false;
+            if (index) |value| manager.selectEdit(value);
         }
     };
 }

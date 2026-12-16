@@ -857,6 +857,26 @@ test "paste/drop host: picker selects a non-default paste edit and cancel keeps 
     try expectValue(editor, "custom");
 }
 
+test "paste/drop host: moving the cursor dismisses the selector and pending picker" {
+    const fixture = try Fixture.init(testing.allocator);
+    defer fixture.deinit();
+    var custom = CustomPasteProvider{};
+    const registration = try registerCustomPaste(fixture, &custom);
+    defer registration.dispose();
+    const editor = try createEditor(fixture, "/workspace/docs/picker-cursor.md", "");
+    defer destroyEditor(fixture, editor);
+
+    try testing.expect(try fixture.host.paste(editor, "https://www.microsoft.com/"));
+    fixture.host.changePasteType(editor);
+    const picker = fixture.quick_input.pickerRef();
+    try testing.expect(picker.isVisible());
+    try editor.setPosition(Position.init(1, 3));
+    try testing.expect(!picker.isVisible());
+    fixture.host.changePasteType(editor);
+    try testing.expect(!picker.isVisible());
+    try expectValue(editor, "[text](https://www.microsoft.com/)");
+}
+
 test "paste/drop host: closing the editor dismisses a pending picker without leaking" {
     const allocator = testing.allocator;
     const fixture = try Fixture.init(allocator);
