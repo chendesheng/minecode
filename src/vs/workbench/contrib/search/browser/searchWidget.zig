@@ -118,6 +118,7 @@ pub const SearchWidget = struct {
     replace_all_enabled: bool = false,
     controls: [std.enums.values(Control).len]?*ui.Node = @splat(null),
     nodes: [4]?*ui.Node = @splat(null),
+    input_rows: [4]?*ui.Node = @splat(null),
     /// State that produced the retained surface. A frame whose signature is
     /// unchanged skips the rebuild, so focus/hover and the input DOM survive.
     last_render_signature: ?u64 = null,
@@ -189,7 +190,9 @@ pub const SearchWidget = struct {
     }
 
     pub fn setValue(self: *SearchWidget, field: Field, text: []const u8) !void {
-        try self.input(field).setValue(text);
+        const box = self.input(field);
+        try box.setValue(text);
+        self.refreshInput(box);
     }
 
     pub fn setReplaceVisible(self: *SearchWidget, visible: bool) void {
@@ -224,6 +227,7 @@ pub const SearchWidget = struct {
 
     fn updateInputFocus(self: *SearchWidget) void {
         self.pending_focus = false;
+        if (self.editor_mode) self.updateEditorControls();
         inline for ([_]Field{ .search, .replace, .includes, .excludes }) |field| {
             self.setBoxFocus(self.input(field), self.focused and self.focus_control == null and self.focus_field == field);
         }
@@ -238,10 +242,49 @@ pub const SearchWidget = struct {
 
     fn setBoxFocus(self: *SearchWidget, box: *ui.InputBox, wanted: bool) void {
         if (box.currentNode()) |node| {
+            const was_focused = box.focused;
+            defer if (was_focused != box.focused) self.refreshInput(box);
             if (wanted) {
                 self.pending_focus = !node.focus();
             } else node.blur();
         } else if (wanted) self.pending_focus = true;
+    }
+
+    // The editor form is laid out on mount and resize. Deliver edits and
+    // caret moves to the retained borderless InputBox at its assigned width.
+    fn refreshInput(self: *SearchWidget, box: *ui.InputBox) void {
+        if (self.editor_mode and box.currentNode() != null) box.render(box.last_width) catch {};
+    }
+
+    fn updateEditorControls(self: *SearchWidget) void {
+        for (self.input_rows, 0..) |maybe, index| {
+            const row = maybe orelse continue;
+            const focused = self.focused and @backingInt(self.focus_field) == index;
+            row.setStyleField(.border_color, if (focused) self.colors.focus_border else self.colors.border) catch {};
+        }
+        for (self.controls, 0..) |maybe, index| {
+            const node = maybe orelse continue;
+            const control: Control = @fromBackingInt(@intCast(index));
+            const focused = self.focused and self.focus_control == control;
+            const checked = switch (control) {
+                .context_lines => {
+                    node.setStyleField(.border_color, if (focused) self.colors.focus_border else self.colors.border) catch {};
+                    continue;
+                },
+                .toggle_context => self.context_enabled,
+                .use_excludes => self.use_excludes,
+                .match_case => self.match_case,
+                .whole_word => self.whole_word,
+                .regex => self.regex,
+                .more => false,
+                else => continue,
+            };
+            var style = node.style();
+            style.background = if (focused) self.colors.focus_border else if (checked) self.colors.option_active else null;
+            style.color = if (checked) self.colors.option_foreground else self.colors.foreground;
+            node.setStyle(style) catch {};
+            node.setHoverStyle(if (checked) null else .{ .background = if (control == .more or control == .toggle_context) self.colors.hover else self.colors.option_hover }) catch {};
+        }
     }
 
     pub fn detach(self: *SearchWidget) void {
@@ -346,6 +389,7 @@ pub const SearchWidget = struct {
         if (signature == self.last_render_signature) return;
         self.last_render_signature = null;
         self.nodes = @splat(null);
+        self.input_rows = @splat(null);
         self.controls = @splat(null);
         const previous = root.firstChild();
         const content = try appendElement(doc, root, null, .{ .position = .relative, .width = .{ .percent = 100 }, .height = cells(layout.height) });
@@ -544,6 +588,7 @@ pub const SearchWidget = struct {
         });
         const node = try mountInput(box, holder, width);
         self.nodes[@backingInt(field)] = node;
+        self.input_rows[@backingInt(field)] = parent;
     }
 
     const OptionPlacement = union(enum) {
@@ -658,7 +703,7 @@ pub const SearchWidget = struct {
                     self.focus_control = .context_lines;
                     self.updateInputFocus();
                 }
-                _ = self.context_lines.handleMouse(event);
+                if (self.context_lines.handleMouse(event)) self.refreshInput(&self.context_lines);
             } else if (activating) self.activate(control);
             return true;
         }
@@ -668,13 +713,15 @@ pub const SearchWidget = struct {
             const field: Field = @fromBackingInt(@intCast(index));
             if (activating) self.focusField(field);
             if (event.kind == .move and field != self.focus_field) return true;
-            _ = self.input(field).handleMouse(event);
+            const box = self.input(field);
+            if (box.handleMouse(event)) self.refreshInput(box);
             return true;
         }
         return false;
     }
 
     fn activate(self: *SearchWidget, control: Control) void {
+        defer if (self.editor_mode) self.updateEditorControls();
         const callbacks = self.callbacks orelse return;
         switch (control) {
             .context_lines => {},
@@ -715,12 +762,18 @@ pub const SearchWidget = struct {
                 }
                 if (event.key == .char and !event.mods.ctrl and !event.mods.alt and
                     (event.key.char < '0' or event.key.char > '9')) return true;
-                return self.context_lines.handleKey(event);
+                return self.inputKey(&self.context_lines, event);
             }
             if (event.key == .enter or (event.key == .char and event.key.char == ' ')) self.activate(control);
             return event.key != .up and event.key != .down;
         }
-        return self.input(self.focus_field).handleKey(event);
+        return self.inputKey(self.input(self.focus_field), event);
+    }
+
+    fn inputKey(self: *SearchWidget, box: *ui.InputBox, event: *ui.KeyEvent) bool {
+        const handled = box.handleKey(event);
+        if (handled) self.refreshInput(box);
+        return handled;
     }
 
     fn onInputChange(context: ?*anyopaque, text: []const u8) void {

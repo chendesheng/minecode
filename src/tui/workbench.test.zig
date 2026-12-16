@@ -7197,6 +7197,10 @@ test "Workbench: search editor shows query controls and reruns with independent 
     query.setQueryFocused(true);
 
     try query.form.setValue(.search, "beta");
+    const query_node = query.form.search.currentNode().?;
+    const input_text = try query_node.textContentAlloc(allocator);
+    defer allocator.free(input_text);
+    try std.testing.expectEqualStrings("beta", input_text);
     var enter = ui.KeyEvent{ .key = .enter };
     workbench.setFocus(.sidebar);
     try std.testing.expect(!query.form.focused);

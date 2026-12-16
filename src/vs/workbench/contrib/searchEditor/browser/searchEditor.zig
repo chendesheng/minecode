@@ -126,7 +126,7 @@ pub const SearchEditor = struct {
     pub fn renderForm(self: *SearchEditor, parent: *ui.Node, left: usize, top: usize, width: usize, height: usize) !void {
         const create = self.form.element == null;
         try self.form.render(parent, left, top, width, height);
-        if (create) try self.form.element.?.addEventListener(.{ .context = self, .capture = true, .key_down = onKeyDown, .mouse_down = onMouse, .mouse_move = onMouse, .mouse_up = onMouse });
+        if (create) try self.form.element.?.addEventListener(.{ .context = self, .capture = true, .key_down = onKeyDown, .mouse_down = onMouse, .mouse_move = onMouse, .mouse_up = onMouse, .wheel = onMouse });
     }
 
     pub fn registerEditorListeners(self: *SearchEditor, editor: *Editor, context: *anyopaque, open: *const fn (*anyopaque, []const u8, ?Range) anyerror!void) !void {
