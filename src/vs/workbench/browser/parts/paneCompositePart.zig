@@ -143,6 +143,9 @@ pub const PaneCompositePart = struct {
     trailing_separator: bool = false,
     /// `CompositePart.activeComposite` / `lastActiveCompositeId`.
     active_id: ?[]const u8 = null,
+    /// Logical focus survives overlays and a preserveFocus reveal. Like
+    /// active_id this borrows its registered descriptor until removal.
+    focused_id: ?[]const u8 = null,
     // CompositePart.showComposite creates the content container once, then
     // detaches it on hide without disposing its view or losing its state.
     content_area: ?*ui.Node = null,
@@ -282,7 +285,17 @@ pub const PaneCompositePart = struct {
         return layout(body.context, self.activeContainer() orelse return false, options);
     }
 
-    pub fn focusActiveComposite(self: *const PaneCompositePart) void {
+    pub fn setFocusTarget(self: *PaneCompositePart, focused: bool) void {
+        self.focused_id = if (focused) self.active_id else null;
+    }
+
+    pub fn activeCompositeFocused(self: *const PaneCompositePart) bool {
+        const id = self.active_id orelse return false;
+        return std.mem.eql(u8, self.focused_id orelse return false, id);
+    }
+
+    pub fn focusActiveComposite(self: *PaneCompositePart) void {
+        self.setFocusTarget(true);
         const body = self.activeBody() orelse return;
         if (body.focus) |focus| return focus(body.context);
         self.focusBody();
@@ -361,6 +374,15 @@ pub const PaneCompositePart = struct {
     pub fn addPaneComposite(self: *PaneCompositePart, descriptor: PaneCompositeDescriptor) !void {
         for (self.pane_composites.items, 0..) |*existing, index| {
             if (std.mem.eql(u8, existing.id, descriptor.id)) {
+                if (self.active_id) |id| {
+                    if (std.mem.eql(u8, id, descriptor.id)) self.active_id = descriptor.id;
+                }
+                if (self.focused_id) |id| {
+                    if (std.mem.eql(u8, id, descriptor.id)) self.focused_id = descriptor.id;
+                }
+                if (self.last_active_id) |id| {
+                    if (std.mem.eql(u8, id, descriptor.id)) self.last_active_id = descriptor.id;
+                }
                 existing.* = descriptor;
                 _ = index;
                 _ = try self.bar.add(descriptor.id, descriptor.name, descriptor.order, null);
@@ -379,6 +401,12 @@ pub const PaneCompositePart = struct {
     pub fn removePaneComposite(self: *PaneCompositePart, id: []const u8) !void {
         for (self.pane_composites.items, 0..) |descriptor, index| {
             if (!std.mem.eql(u8, descriptor.id, id)) continue;
+            if (self.focused_id) |focused| {
+                if (std.mem.eql(u8, focused, id)) self.focused_id = null;
+            }
+            if (self.last_active_id) |last| {
+                if (std.mem.eql(u8, last, id)) self.last_active_id = null;
+            }
             self.unregisterBody(id);
             if (self.composite_containers.fetchRemove(id)) |entry| {
                 entry.value.remove();

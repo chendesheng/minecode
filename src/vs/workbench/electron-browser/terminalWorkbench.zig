@@ -198,7 +198,7 @@ pub const SplitDirection = grid_mod.Orientation;
 /// Target selector shared by the move/copy editor and group commands, port of
 /// upstream `SelectedEditorsMoveCopyArguments.to`.
 pub const GroupLocation = editor_groups.GroupLocation;
-pub const Focus = enum { editor, sidebar, statusbar, breadcrumbs, terminal, problems, bulk_edit, output, repl, panel };
+pub const Focus = enum { editor, sidebar, statusbar, breadcrumbs, panel };
 
 pub const DiffRef = git_mod.DiffRef;
 
@@ -2909,10 +2909,6 @@ pub const TerminalWorkbench = struct {
         return self.geometry().panelShown() and std.mem.eql(u8, self.geometry().activePanelId(), PROBLEMS_CONTAINER_ID);
     }
 
-    fn problemsFocused(self: *const TerminalWorkbench) bool {
-        return self.focus == .problems and self.problemsVisible();
-    }
-
     pub fn hidePanel(self: *TerminalWorkbench) void {
         self.layout.setPartHidden(true, .panel) catch {};
     }
@@ -2939,20 +2935,8 @@ pub const TerminalWorkbench = struct {
         if (!try self.panel_part.openPaneCompositeWithFocus(id, focus)) return false;
         if (was_hidden) try self.layout.onPanelOpened();
         try self.syncPanelContainerVisibility();
-        if (std.mem.eql(u8, id, PROBLEMS_CONTAINER_ID)) {
-            if (focus) self.setFocus(.problems);
-        } else if (focus and std.mem.eql(u8, id, OUTPUT_VIEW_ID)) {
-            self.setFocus(.output);
-        } else if (focus and std.mem.eql(u8, id, DEBUG_PANEL_ID)) {
-            self.setFocus(.repl);
-        } else if (focus and std.mem.eql(u8, id, BulkEditPane.ID)) {
-            self.setFocus(.bulk_edit);
-        } else if (focus and std.mem.eql(u8, id, TERMINAL_CONTAINER_ID)) {
-            self.setFocus(.terminal);
-        } else if (focus and self.panel_part.getViewPaneContainer(id) != null) {
-            self.setFocus(.panel);
-        }
         if (focus) {
+            self.setFocus(.panel);
             self.statusbar.main_part.clearFocus();
             if (self.breadcrumbs.activeControl()) |control| control.setFocused(false);
             if (self.search_window.view) |view| view.blur();
@@ -4129,9 +4113,9 @@ pub const TerminalWorkbench = struct {
             .breadcrumbs_picker_focused = self.breadcrumbs.pickerVisible(),
             .statusbar_focused = self.focus == .statusbar,
             .terminal_focused = self.terminalFocused(),
-            .panel_focused = (self.focus == .terminal or self.focus == .problems or self.focus == .bulk_edit or self.focus == .output or self.focus == .repl or self.focus == .panel) and geometry_value.panelShown(),
-            .bulk_edit_preview_focused = self.focus == .bulk_edit,
-            .repl_view_focused = self.focus == .repl,
+            .panel_focused = self.focus == .panel and geometry_value.panelShown(),
+            .bulk_edit_preview_focused = self.panel_part.hasCompositeFocus(BulkEditPane.ID),
+            .repl_view_focused = self.panel_part.hasCompositeFocus(DEBUG_PANEL_ID),
             .active_panel = if (geometry_value.panelShown()) geometry_value.activePanelId() else "",
             .problems_visible = self.problemsVisible(),
             .quick_access_open = self.quick_access.isOpen(),
@@ -4386,14 +4370,7 @@ pub const TerminalWorkbench = struct {
             }
         }
         self.focus = focus;
-        self.panel_part.focused_composite = switch (focus) {
-            .terminal => TERMINAL_CONTAINER_ID,
-            .problems => PROBLEMS_CONTAINER_ID,
-            .bulk_edit => BulkEditPane.ID,
-            .output => OUTPUT_VIEW_ID,
-            .repl => DEBUG_PANEL_ID,
-            else => null,
-        };
+        self.panel_part.pane.setFocusTarget(focus == .panel);
         self.sidebar_part.setFocused(focus == .sidebar);
         self.activity_bar_part.setSidebarFocused(focus == .sidebar);
         self.statusbar.main_part.setPartFocused(focus == .statusbar);
@@ -4433,12 +4410,9 @@ pub const TerminalWorkbench = struct {
     fn updatePartFocus(self: *TerminalWorkbench) !void {
         const blocked = self.isDialogOpen() or self.quick_access.isOpen() or self.accessible_view.visible();
         self.part.setEditorFocus(!blocked and self.focus == .editor);
-        self.panel_part.setFocused(!blocked and switch (self.focus) {
-            .panel, .bulk_edit, .repl, .output, .problems => true,
-            else => false,
-        });
-        if (self.markers_controller.view) |*view| view.setListFocused(!blocked and self.problemsFocused());
-        if (self.bulk_edit_preview) |*pane| pane.setFocus(!blocked and self.focus == .bulk_edit);
+        self.panel_part.setFocused(!blocked and self.panel_part.pane.activeCompositeFocused());
+        if (self.markers_controller.view) |*view| view.setListFocused(!blocked and self.panel_part.hasCompositeFocus(PROBLEMS_CONTAINER_ID));
+        if (self.bulk_edit_preview) |*pane| pane.setFocus(!blocked and self.panel_part.hasCompositeFocus(BulkEditPane.ID));
         self.terminal_controller.syncFocusedInstance(blocked);
         self.updateContextKeys();
     }
@@ -4517,7 +4491,7 @@ pub const TerminalWorkbench = struct {
         }
         return switch (self.focus) {
             .sidebar => .sidebar,
-            .terminal, .problems, .bulk_edit, .output, .repl, .panel => .panel,
+            .panel => .panel,
             .statusbar => .statusbar,
             .breadcrumbs, .editor => .editor,
         };
@@ -4529,21 +4503,8 @@ pub const TerminalWorkbench = struct {
             .activitybar => if (!self.activity_bar_part.focus()) self.focusEditor(),
             .sidebar => if (self.geometry().sidebarShown()) self.focusSidebar() else self.focusEditor(),
             .panel => {
-                if (self.problemsVisible()) {
-                    self.setFocus(.problems);
-                } else if (std.mem.eql(u8, self.geometry().activePanelId(), OUTPUT_VIEW_ID) and self.geometry().panelShown()) {
-                    self.setFocus(.output);
-                } else if (std.mem.eql(u8, self.geometry().activePanelId(), DEBUG_PANEL_ID) and self.geometry().panelShown()) {
-                    self.setFocus(.repl);
-                } else if (std.mem.eql(u8, self.geometry().activePanelId(), BulkEditPane.ID) and self.geometry().panelShown()) {
-                    self.setFocus(.bulk_edit);
-                } else if (self.terminalPanelActive()) {
-                    // An empty terminal panel is still a valid focus target;
-                    // falling back to the editor would undo maximization.
-                    self.setFocus(.terminal);
-                } else if (self.panel_part.activeViewPaneContainer() != null and self.geometry().panelShown()) {
-                    self.setFocus(.panel);
-                } else return self.focusEditor();
+                if (!self.geometry().panelShown() or self.panel_part.activePaneComposite() == null) return self.focusEditor();
+                self.setFocus(.panel);
                 self.statusbar.main_part.clearFocus();
                 if (self.search_window.view) |view| view.blur();
             },
@@ -5246,7 +5207,7 @@ fn terminalWindowHost(workbench: *TerminalWorkbench) terminal_window_controller.
             return get(context).geometry().activePanelId();
         }
         fn panelFocused(context: *anyopaque) bool {
-            return get(context).focus == .terminal;
+            return get(context).panel_part.hasCompositeFocus(TERMINAL_CONTAINER_ID);
         }
         fn editorFocused(context: *anyopaque) bool {
             return get(context).focus == .editor;
@@ -5267,7 +5228,7 @@ fn terminalWindowHost(workbench: *TerminalWorkbench) terminal_window_controller.
             get(context).hidePanel();
         }
         fn focusPanel(context: *anyopaque) void {
-            get(context).setFocus(.terminal);
+            get(context).setFocus(.panel);
         }
         fn focusEditor(context: *anyopaque) void {
             get(context).focusEditor();

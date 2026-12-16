@@ -248,3 +248,22 @@ test "paneCompositePart: retained controls receive size on attach, resize and re
     _ = try part.openPaneComposite("first", false);
     try std.testing.expectEqualSlices(usize, &.{ 30, 20, 25 }, probe.widths[0..probe.count]);
 }
+
+test "paneCompositePart: preserve focus across reveals until blur or deregistration" {
+    var part = PaneCompositePart.init(std.testing.allocator, "panel", "panel", .panel);
+    defer part.deinit();
+    try part.addPaneComposite(.{ .id = "one", .name = "One", .order = 0 });
+    try part.addPaneComposite(.{ .id = "two", .name = "Two", .order = 1 });
+    _ = try part.openPaneComposite("one", true);
+    try std.testing.expect(part.activeCompositeFocused());
+    _ = try part.openPaneComposite("two", false);
+    try std.testing.expect(!part.activeCompositeFocused());
+    _ = try part.openPaneComposite("one", false);
+    try std.testing.expect(part.activeCompositeFocused());
+    part.setFocusTarget(false);
+    try std.testing.expect(!part.activeCompositeFocused());
+    _ = try part.openPaneComposite("one", true);
+    try part.removePaneComposite("one");
+    try std.testing.expect(part.focused_id == null);
+    try std.testing.expect(!part.activeCompositeFocused());
+}

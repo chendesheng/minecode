@@ -82,9 +82,6 @@ pub const PanelPart = struct {
     pane: pane.PaneCompositePart,
     visible: bool = false,
     focused: bool = false,
-    /// A panel can be revealed with preserveFocus. Keep the actual focused
-    /// composite separate from the visible one during those transitions.
-    focused_composite: ?[]const u8 = null,
     layout_service: ?*layout_mod.Layout = null,
     palette: ?*const ?*theme_colors_mod.ThemeColors = null,
     show_labels: bool = true,
@@ -476,7 +473,7 @@ pub const PanelPart = struct {
         if (shown) {
             const rect = geom.panelRect();
             const toolbar_width = self.pane.activeToolbarWidth(rect);
-            try renderTitle(self, rect, self.focused_composite != null or self.focused, palette, toolbar_width);
+            try renderTitle(self, rect, self.pane.focused_id != null or self.focused, palette, toolbar_width);
             try manager.layoutSashes(toolbar_width);
             const options = pane.CompositeLayout{
                 .content = contentRect(rect),
@@ -485,7 +482,7 @@ pub const PanelPart = struct {
                     .end = titleContentEnd(self, rect),
                     .actions_start = titleActionsStart(self, rect),
                 },
-                .focused = if (self.focused_composite) |id| std.mem.eql(u8, id, geom.activePanelId()) else self.focused,
+                .focused = if (self.pane.focused_id != null) self.pane.activeCompositeFocused() else self.focused,
                 .palette = palette,
             };
             _ = try self.pane.layoutActiveComposite(options);
@@ -503,6 +500,10 @@ pub const PanelPart = struct {
             sash_css.hoverStyle(if (palette) |colors| colors.sashHoverBorder() else null).background.?,
             palette,
         );
+    }
+
+    pub fn hasCompositeFocus(self: *const PanelPart, id: []const u8) bool {
+        return self.visible and self.pane.activeCompositeFocused() and std.mem.eql(u8, self.pane.active_id.?, id);
     }
 
     pub fn setFocused(self: *PanelPart, focused: bool) void {

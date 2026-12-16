@@ -3192,7 +3192,8 @@ test "Workbench: Problems panel, status count and range highlight" {
     try workbench.showProblems();
     try std.testing.expect(workbench.geometry().panelShown());
     try std.testing.expectEqualStrings(PROBLEMS_CONTAINER_ID, workbench.geometry().activePanelId());
-    try std.testing.expectEqual(Focus.problems, workbench.focus);
+    try std.testing.expectEqual(Focus.panel, workbench.focus);
+    try std.testing.expect(workbench.panel_part.hasCompositeFocus(PROBLEMS_CONTAINER_ID));
     const problems = &workbench.markers_controller.view.?;
     try std.testing.expect(problems.range_highlights.?.highlighted);
     problems.setListFocused(false);
@@ -3210,7 +3211,8 @@ test "Workbench: Problems panel, status count and range highlight" {
 
     const down = ui.KeyEvent{ .key = .down };
     try std.testing.expect(dispatchWindowKey(workbench, &down));
-    try std.testing.expectEqual(Focus.problems, workbench.focus);
+    try std.testing.expectEqual(Focus.panel, workbench.focus);
+    try std.testing.expect(workbench.panel_part.hasCompositeFocus(PROBLEMS_CONTAINER_ID));
     try std.testing.expectEqual(@as(usize, 3), workbench.activeTab().?.editor.modelCursorPosition().lineNumber);
     try std.testing.expect(workbench.markers_controller.view.?.range_highlights.?.highlighted);
     try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .up }));
@@ -4048,7 +4050,8 @@ test "Workbench: panel title hosts the four upstream panel tabs" {
     try std.testing.expect(try workbench.openPanelContainer(DEBUG_CONTAINER_ID));
     try std.testing.expect(workbench.geometry().panelShown());
     try std.testing.expectEqualStrings(DEBUG_CONTAINER_ID, workbench.geometry().activePanelId());
-    try std.testing.expectEqual(Focus.repl, workbench.focus);
+    try std.testing.expectEqual(Focus.panel, workbench.focus);
+    try std.testing.expect(workbench.panel_part.hasCompositeFocus(DEBUG_CONTAINER_ID));
 
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
@@ -4081,7 +4084,8 @@ test "Workbench: panel title hosts the four upstream panel tabs" {
     try std.testing.expect(!dispatchCapturedPointer(workbench, &tab_up));
     try dispatchWindowPointer(workbench, tab_up);
     try std.testing.expectEqualStrings(OUTPUT_CONTAINER_ID, workbench.geometry().activePanelId());
-    try std.testing.expectEqual(Focus.output, workbench.focus);
+    try std.testing.expectEqual(Focus.panel, workbench.focus);
+    try std.testing.expect(workbench.panel_part.hasCompositeFocus(OUTPUT_CONTAINER_ID));
 
     // Moving DOM focus across the action bar does not activate the tab
     // until Enter. Redrawing a hovered label must preserve that focus.
@@ -4100,14 +4104,16 @@ test "Workbench: panel title hosts the four upstream panel tabs" {
     var activate = ui.KeyEvent{ .key = .enter };
     try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &activate, null));
     try std.testing.expectEqualStrings(DEBUG_CONTAINER_ID, workbench.geometry().activePanelId());
-    try std.testing.expectEqual(Focus.repl, workbench.focus);
+    try std.testing.expectEqual(Focus.panel, workbench.focus);
+    try std.testing.expect(workbench.panel_part.hasCompositeFocus(DEBUG_CONTAINER_ID));
     try workbench.commands.execute("workbench.debug.action.toggleRepl");
     try std.testing.expect(!workbench.geometry().panelShown());
 
     // Return to the Debug Console for the keyboard assertions.
     try workbench.commands.execute("workbench.debug.action.toggleRepl");
     try std.testing.expectEqualStrings(DEBUG_CONTAINER_ID, workbench.geometry().activePanelId());
-    try std.testing.expectEqual(Focus.repl, workbench.focus);
+    try std.testing.expectEqual(Focus.panel, workbench.focus);
+    try std.testing.expect(workbench.panel_part.hasCompositeFocus(DEBUG_CONTAINER_ID));
 
     // Escape hands focus back to the editor, then the toggle command hides and
     // re-reveals the Debug Console container.
@@ -4118,7 +4124,8 @@ test "Workbench: panel title hosts the four upstream panel tabs" {
     try workbench.commands.execute("workbench.debug.action.toggleRepl");
     try std.testing.expect(workbench.geometry().panelShown());
     try std.testing.expectEqualStrings(DEBUG_CONTAINER_ID, workbench.geometry().activePanelId());
-    try std.testing.expectEqual(Focus.repl, workbench.focus);
+    try std.testing.expectEqual(Focus.panel, workbench.focus);
+    try std.testing.expect(workbench.panel_part.hasCompositeFocus(DEBUG_CONTAINER_ID));
 
     // Ctrl-Shift-Y is the upstream Debug Console binding.
     const ctrl_y = ui.KeyEvent{ .key = .{ .char = 'y' }, .mods = .{ .ctrl = true, .shift = true } };
@@ -10099,7 +10106,8 @@ test "Workbench: wheel scrolls the terminal viewport without moving focus" {
     };
     _ = try workbench.ui_window.dispatchMouseAt(&click);
     try std.testing.expect(click.default_prevented);
-    try std.testing.expect(workbench.focus == .terminal);
+    try std.testing.expect(workbench.focus == .panel);
+    try std.testing.expect(workbench.panel_part.hasCompositeFocus(TERMINAL_CONTAINER_ID));
     try std.testing.expect(instance.view_focused);
 }
 
@@ -13162,7 +13170,8 @@ test "Workbench: maximize panel hides editor and restores remembered height and 
     try std.testing.expect(!wb.layout_api.isVisible(.editor));
     try std.testing.expectEqual(wb.geometry().workbenchRows(), wb.geometry().panelHeight());
     try std.testing.expectEqual(@as(usize, 0), wb.layout_api.getSize(.editor).height);
-    try std.testing.expectEqual(Focus.problems, wb.focus);
+    try std.testing.expectEqual(Focus.panel, wb.focus);
+    try std.testing.expect(wb.panel_part.hasCompositeFocus(PROBLEMS_CONTAINER_ID));
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     try renderFrame(wb, &out.writer);
