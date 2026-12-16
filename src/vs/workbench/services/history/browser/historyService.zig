@@ -174,6 +174,7 @@ pub const HistoryService = struct {
     paths: std.ArrayList([]u8),
     max: usize = max_history_items,
     storage: ?storage_mod.IStorageService = null,
+    workspaces: ?recent.IWorkspacesService = null,
     workspace: ?*WorkspaceContextService = null,
     /// Upstream `workbench.editor.navigationScope`.
     navigation_scope: GoScope = .DEFAULT,
@@ -668,13 +669,13 @@ pub const HistoryService = struct {
 
     /// Moves `path` to the front, deduplicating by exact path.
     pub fn add(self: *HistoryService, path: []const u8) !void {
-        if (self.storage) |store| {
+        if (self.workspaces) |workspaces| {
             if (std.fs.path.isAbsolute(path)) {
-                try recent.record(self.allocator, store, .{ .kind = .file, .path = path });
+                try workspaces.addRecentlyOpened(.{ .kind = .file, .path = path });
             } else if (self.editor_host) |host| {
                 const absolute = try text_files.absolutePath(self.allocator, host.io, path);
                 defer self.allocator.free(absolute);
-                try recent.record(self.allocator, store, .{ .kind = .file, .path = absolute });
+                try workspaces.addRecentlyOpened(.{ .kind = .file, .path = absolute });
             }
         }
         if (!self.included(path)) return;

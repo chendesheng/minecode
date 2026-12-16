@@ -345,6 +345,8 @@ pub const TerminalWorkbench = struct {
     language_status_api: @import("../services/languageStatus/common/languageStatusService.zig").ILanguageStatusService,
     statusbar_api: statusbar_types.IStatusbarService,
     storage_service: *storage_mod.StorageService,
+    workspaces_service: @import("../services/workspaces/electron-browser/workspacesService.zig").NativeWorkspacesService,
+    workspaces_api: @import("../../platform/workspaces/common/workspaces.zig").IWorkspacesService,
     secrets_service: *secrets_mod.SecretStorageService,
     secret_backend: ?secret_backend_mod.FileSecretBackend = null,
     history_initialized: bool = false,
@@ -521,6 +523,9 @@ pub const TerminalWorkbench = struct {
             .keybindings_paths = undefined,
         };
         self.storage_service = storage;
+        self.workspaces_service = .init(allocator, storage.api);
+        errdefer self.workspaces_service.deinit();
+        self.workspaces_api = self.workspaces_service.interface();
         self.previous_state = state;
         self.native_window = null;
         self.working_copy_backups = options.working_copy_backups;
@@ -1737,8 +1742,10 @@ pub const TerminalWorkbench = struct {
         self.panel_part.attachStorage(self.storage_service.api);
         try self.panel_part.restoreCompositeBarOrder();
         self.syncPanelContainerVisibility() catch {};
+        _ = try self.services.set(@import("../../platform/workspaces/common/workspaces.zig").workspaces_service_id, &self.workspaces_api);
+        self.history.workspaces = self.workspaces_api;
         self.history.setStorageService(self.storage_service.api);
-        for (self.workspace.getWorkspace().folders.items) |folder| try @import("../../platform/workspaces/common/workspaces.zig").record(self.allocator, self.storage_service.api, .{ .kind = .folder, .path = folder.resource });
+        for (self.workspace.getWorkspace().folders.items) |folder| try self.workspaces_api.addRecentlyOpened(.{ .kind = .folder, .path = folder.resource });
         _ = try self.services.set(@import("../services/host/browser/host.zig").host_service_id, &self.host_api);
         _ = try self.services.set(@import("../../platform/label/common/label.zig").label_service_id, &self.label_api);
         self.bulk_edit_preview = BulkEditPane.init(self.allocator, .{ .files = self.file_service_api, .models = self.model_service_api, .text = self.text_model_api, .editors = self.editor_api, .window = &self.window_events, .dialogs = self.dialog_api, .storage = self.storage_service.api, .menus = &self.menu_service, .context_menu = self.context_menu_api }, .{ .context = self, .changed = requestWorkbenchFrame, .finished = struct {
@@ -2494,6 +2501,7 @@ pub const TerminalWorkbench = struct {
         // turn, removes its storage subscription when that root is released.
         self.core.deinit();
         self.services.deinit();
+        self.workspaces_service.deinit();
         self.storage_service.deinit();
         self.paste_drop_controller.deinit(self.allocator);
         // The cached Settings editor input/model reference the configuration
@@ -2699,10 +2707,9 @@ pub const TerminalWorkbench = struct {
         self.layoutAll();
         try self.quick_access.setWorkspace(self.workspace);
         try self.workspace.notifyWorkspaceFoldersChanged(replacement.getWorkspace());
-        const recent = @import("../../platform/workspaces/common/workspaces.zig");
         if (configuration_path) |path| {
-            try recent.record(self.allocator, self.storage_service.api, .{ .kind = .workspace, .path = path });
-        } else for (folders) |path| try recent.record(self.allocator, self.storage_service.api, .{ .kind = .folder, .path = path });
+            try self.workspaces_api.addRecentlyOpened(.{ .kind = .workspace, .path = path });
+        } else for (folders) |path| try self.workspaces_api.addRecentlyOpened(.{ .kind = .folder, .path = path });
         self.updateContextKeys();
     }
 

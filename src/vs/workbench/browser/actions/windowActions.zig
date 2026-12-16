@@ -2,7 +2,6 @@
 const std = @import("std");
 const quick = @import("../../../platform/quickinput/common/quickInput.zig");
 const recent = @import("../../../platform/workspaces/common/workspaces.zig");
-const storage = @import("../../../platform/storage/common/storage.zig");
 const dialogs = @import("../../services/dialogs/browser/abstractFileDialogService.zig");
 const Accessor = @import("../../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
 const keys = @import("../../../base/common/keyCodes.zig");
@@ -16,7 +15,7 @@ fn open(_: *anyopaque, accessor: Accessor) !void {
     state.* = .{
         .arena = .init(a),
         .services = services,
-        .storage = (try accessor.get(storage.storage_service_id)).*,
+        .workspaces = (try accessor.get(recent.workspaces_service_id)).*,
         .input = try accessor.get(quick.quick_input_service_id),
         .notifications = try accessor.get(@import("../../../platform/notification/common/notification.zig").notification_service_id),
     };
@@ -35,12 +34,12 @@ const Pick = struct {
     services: dialogs.OpenServices,
     input: *quick.IQuickInputService,
     notifications: *@import("../../../platform/notification/common/notification.zig").INotificationService,
-    storage: storage.IStorageService,
+    workspaces: recent.IWorkspacesService,
     entries: []const recent.Recent = &.{},
 
     fn items(self: *Pick) ![]const quick.QuickPickItem {
         const a = self.arena.allocator();
-        self.entries = try recent.entries(a, self.storage);
+        self.entries = try self.workspaces.getRecentlyOpened(a);
         const has_workspace = for (self.entries) |entry| {
             if (entry.kind == .workspace) break true;
         } else false;
@@ -80,7 +79,7 @@ const Pick = struct {
 
     fn button(ctx: *anyopaque, id: ?[]const u8, _: quick.Button) void {
         const self: *Pick = @ptrCast(@alignCast(ctx));
-        recent.remove(self.arena.child_allocator, self.storage, id orelse return) catch return;
+        self.workspaces.removeRecentlyOpened(id orelse return) catch return;
         const rows = self.items() catch return;
         _ = self.input.updateSession(self, .{ .items = rows }) catch {};
     }
