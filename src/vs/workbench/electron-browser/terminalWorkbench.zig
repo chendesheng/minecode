@@ -2548,6 +2548,7 @@ pub const TerminalWorkbench = struct {
         // registry; release them with the window, after the panes.
         self.configuration_binding.deinit();
         for (self.configuration_point_handlers) |handler| handler.dispose();
+        self.terminal_controller.clearConfiguration();
         if (self.configuration) |configuration| configuration.deinit();
         freeOwnedPaths(self.allocator, self.user_settings_paths);
         self.workspace.deinit();
@@ -2850,7 +2851,7 @@ pub const TerminalWorkbench = struct {
         if (self.core.notification_controller) |controller| try controller.attachConfiguration(self.configuration);
         try self.configuration.?.onDidChangeConfiguration(self, onWorkbenchConfigurationChange);
         try self.tab_focus.setTabFocusMode(self.configuration.?.getBool("editor.tabFocusMode", false));
-        self.terminal_controller.setConfiguration(self.configuration);
+        try self.terminal_controller.setConfiguration(self.configuration.?);
         self.settings_watcher = SettingsWatcher.init(self.allocator, self.io, self.configuration.?, self.file_service_api, &self.window_events) catch null;
         if (self.settings_watcher) |watcher| {
             watcher.setAsyncIo(self.async_io);

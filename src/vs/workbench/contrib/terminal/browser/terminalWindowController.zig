@@ -39,7 +39,6 @@ const terminal_service_mod = @import("terminalService.zig");
 const TerminalService = terminal_service_mod.TerminalService;
 const TerminalInstance = terminal_service_mod.TerminalInstance;
 const terminal_configuration = @import("../common/terminalConfiguration.zig");
-const terminal_common = @import("../common/terminal.zig");
 const terminal_actions = @import("terminalActions.zig");
 const terminal_panel = @import("terminalTabbedView.zig");
 const terminal_renderer = @import("terminalRenderer.zig");
@@ -100,6 +99,7 @@ pub const Controller = struct {
     action_services: terminal_actions.TerminalActionServices = undefined,
     context_keys: TerminalContextKeysHandler = undefined,
     context_keys_initialized: bool = false,
+    configuration: @import("terminalConfigurationService.zig").TerminalConfigurationService = .{},
     suggest: terminal_suggest.Registration = undefined,
     focus_subscription: ?SignalSubscription = null,
     output_subscription: ?SignalSubscription = null,
@@ -219,10 +219,12 @@ pub const Controller = struct {
     }
 
     pub fn clearConfiguration(self: *Controller) void {
+        self.configuration.detach();
         if (self.service) |service| service.options.configuration = null;
     }
 
-    pub fn setConfiguration(self: *Controller, config: ?*ConfigurationService) void {
+    pub fn setConfiguration(self: *Controller, config: *ConfigurationService) !void {
+        try self.configuration.attach(config);
         if (self.service) |service| service.options.configuration = config;
     }
 
@@ -244,7 +246,7 @@ pub const Controller = struct {
     }
 
     pub fn skipsShell(self: *Controller, command_id: []const u8) bool {
-        return self.suggest.skipsShell(command_id, self.host.configuration.*) orelse terminal_common.skipsShell(command_id);
+        return self.configuration.shouldCommandSkipShell(command_id) and (self.suggest.skipsShell(command_id, self.host.configuration.*) orelse true);
     }
 
     pub fn terminalVisible(self: *const Controller) bool {

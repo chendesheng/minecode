@@ -9471,6 +9471,30 @@ test "Workbench: same-file navigation reuses the current editor across path form
     try std.testing.expectEqual(@as(usize, 2), workbench.activeTab().?.editor.modelCursorPosition().lineNumber);
 }
 
+test "terminal command overrides follow changes and detach on configuration replacement" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const settings = try seedFile(a, std.testing.io, &tmp, "terminal.json",
+        \\{"terminal.integrated.commandsToSkipShell":["-workbench.action.quickOpen","test.add","-test.add","test.add"]}
+    );
+    defer a.free(settings);
+    const window = try TestWindow.init(a, std.testing.io, &.{}, 70, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+    const controller = &wb.terminal_controller;
+    try wb.setUserSettingsPaths(&.{settings});
+    wb.ensureConfigurationReady();
+    try std.testing.expect(!controller.skipsShell("workbench.action.quickOpen"));
+    try std.testing.expect(controller.skipsShell("test.add"));
+    try wb.configuration.?.updateValue("terminal.integrated.commandsToSkipShell", null, .USER);
+    try std.testing.expect(controller.skipsShell("workbench.action.quickOpen"));
+    try std.testing.expect(!controller.skipsShell("test.add"));
+    try wb.setUserSettingsPaths(&.{});
+    wb.ensureConfigurationReady();
+    try std.testing.expect(controller.skipsShell("workbench.action.quickOpen"));
+}
+
 test "Workbench: new terminal creates one tab and hover does not act" {
     if (builtin.os.tag == .windows) return error.SkipZigTest;
     const allocator = std.testing.allocator;
