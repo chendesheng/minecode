@@ -1015,6 +1015,71 @@ pub const EditorOpening = struct {
     }
 
     /// Consumes the provider's virtual document source on all outcomes.
+    /// Opens two file operands as one diff editor, preserving original/modified
+    /// order (`code --diff original modified`). The snapshot source reads both
+    /// files and marks them as working-file resources; the existing diff pane
+    /// owns the side order and labels.
+    pub fn openFileDiff(self: *EditorOpening, configuration: ?IConfigurationService, original_path: []const u8, modified_path: []const u8) !void {
+        const DiffSource = struct {
+            allocator: Allocator,
+            io: std.Io,
+            original_path: []u8,
+            modified_path: []u8,
+
+            fn read(context: *anyopaque, allocator: Allocator) anyerror!diff_provider.SnapshotSource.Texts {
+                const state: *@This() = @ptrCast(@alignCast(context));
+                const original = try std.Io.Dir.cwd().readFileAlloc(state.io, state.original_path, allocator, .limited(256 * 1024 * 1024));
+                errdefer allocator.free(original);
+                const modified = try std.Io.Dir.cwd().readFileAlloc(state.io, state.modified_path, allocator, .limited(256 * 1024 * 1024));
+                errdefer allocator.free(modified);
+                const original_resource = try allocator.dupe(u8, state.original_path);
+                errdefer allocator.free(original_resource);
+                const modified_resource = try allocator.dupe(u8, state.modified_path);
+                return .{
+                    .original = original,
+                    .modified = modified,
+                    .original_resource = .{
+                        .path = original_resource,
+                        .uri = .{ .scheme = "file", .path = .{ .raw = original_resource } },
+                        .is_working_file = true,
+                    },
+                    .modified_resource = .{
+                        .path = modified_resource,
+                        .uri = .{ .scheme = "file", .path = .{ .raw = modified_resource } },
+                        .is_working_file = true,
+                    },
+                };
+            }
+
+            fn destroy(context: *anyopaque) void {
+                const state: *@This() = @ptrCast(@alignCast(context));
+                state.allocator.free(state.original_path);
+                state.allocator.free(state.modified_path);
+                state.allocator.destroy(state);
+            }
+        };
+
+        const source = try self.allocator.create(DiffSource);
+        errdefer self.allocator.destroy(source);
+        const original_copy = try self.allocator.dupe(u8, original_path);
+        errdefer self.allocator.free(original_copy);
+        const modified_copy = try self.allocator.dupe(u8, modified_path);
+        errdefer self.allocator.free(modified_copy);
+        source.* = .{
+            .allocator = self.allocator,
+            .io = self.io,
+            .original_path = original_copy,
+            .modified_path = modified_copy,
+        };
+        try self.requestOpenSnapshotDiff(
+            configuration,
+            modified_copy,
+            .{ .context = source, .read = DiffSource.read, .destroy = DiffSource.destroy },
+            std.fs.path.basename(original_copy),
+            std.fs.path.basename(modified_copy),
+        );
+    }
+
     pub fn requestOpenSnapshotDiff(self: *EditorOpening, configuration: ?IConfigurationService, path: []const u8, source: diff_provider.SnapshotSource, left: []const u8, right: []const u8) !void {
         var source_owned = true;
         errdefer if (source_owned) source.destroy(source.context);

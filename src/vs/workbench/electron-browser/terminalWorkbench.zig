@@ -1078,7 +1078,12 @@ pub const TerminalWorkbench = struct {
                 .context = self,
                 .focus_editor = scmFocusEditor,
                 .refresh_resources = scmRefresh,
-                .did_run_operation = onScmOperation,
+                .did_run_operation = struct {
+                    fn run(context: *anyopaque) void {
+                        const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
+                        SCMContribution.onDidRunOperation(&host.scm);
+                    }
+                }.run,
                 .request_frame = requestWorkbenchFrame,
                 .files_changed = struct {
                     fn run(context: *anyopaque, changes: []const @import("../../platform/files/common/files.zig").FileChange) void {
@@ -1990,58 +1995,11 @@ pub const TerminalWorkbench = struct {
                 }
             }.run,
         };
-        panes[2] = .{
-            .id = "changes",
-            .title = "Changes",
-            .context = self,
-            .mount = scmChangesMount,
-            .render_body = scmChangesRenderBody,
-            .handle_key = ScmChangesInput.key,
-            .set_focused = struct {
-                fn run(context: *anyopaque, focused: bool) void {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    if (host.scm.changes) |pane| pane.setPaneFocused(focused);
-                }
-            }.run,
-            .handle_mouse = ScmChangesInput.mouse,
-            .pointer_at = ScmChangesInput.pointer,
-            .clear_hover = ScmChangesInput.clear,
-            .title_actions = scmChangesTitleActions,
-            .overflow_action_id = scm_view_mod.CHANGES_MENU_ACTION_ID,
-            .append_secondary_actions = struct {
-                fn run(context: *anyopaque, menu: *Menu, service: *@import("../../platform/actions/common/menuService.zig").MenuService, keys: @import("../../platform/contextkey/common/contextkey.zig").IContext) !void {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    if (host.scm.changes) |view| try scm_view_mod.appendSecondary(menu, service, keys, view);
-                }
-            }.run,
-        };
-        panes[3] = .{
-            .id = "graph",
-            .title = "Graph",
-            .context = self,
-            .mount = scmHistoryMount,
-            .render_body = scmHistoryRenderBody,
-            .handle_key = ScmHistoryInput.key,
-            .set_focused = struct {
-                fn run(context: *anyopaque, focused: bool) void {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    if (host.scm.history) |pane| pane.setPaneFocused(focused);
-                }
-            }.run,
-            .handle_mouse = ScmHistoryInput.mouse,
-            .pointer_at = ScmHistoryInput.pointer,
-            .clear_hover = ScmHistoryInput.clear,
-            .title_actions = scmHistoryTitleActions,
-            .overflow_action_id = scm_history_view_mod.GRAPH_MENU_ACTION_ID,
-            .append_secondary_actions = struct {
-                fn run(context: *anyopaque, menu: *Menu, service: *@import("../../platform/actions/common/menuService.zig").MenuService, keys: @import("../../platform/contextkey/common/contextkey.zig").IContext) !void {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    if (host.scm.history) |view| try scm_history_view_mod.appendSecondary(menu, service, keys, view);
-                }
-            }.run,
-            .show_actions = .when_expanded,
-        };
-        for (panes) |*pane| pane.run_title_action = runPaneTitleAction;
+        panes[0].run_title_action = runPaneTitleAction;
+        panes[1].run_title_action = runPaneTitleAction;
+        self.scm.title_action_host = .{ .context = self, .run = runPaneTitleAction };
+        panes[2] = self.scm.changesPane();
+        panes[3] = self.scm.historyPane();
         const container = try self.sidebar_part.createViewPaneContainer(&self.view_descriptor_service, model, panes);
         self.explorer_panes = panes;
         self.explorer_view_model = model;
@@ -4159,10 +4117,7 @@ pub const TerminalWorkbench = struct {
     }
 
     pub fn refreshGitStatus(self: *TerminalWorkbench) void {
-        const views = self.scm.view_service_api orelse return;
-        const entry = views.activeRepository() orelse return;
-        const provider = entry.repository.provider;
-        if (provider.refresh_fn) |refresh| refresh(provider.context);
+        self.scm.refreshActiveRepository();
     }
 
     /// Opens a diff between two refs of `path`. `working` uses the open buffer
@@ -4172,69 +4127,8 @@ pub const TerminalWorkbench = struct {
         try self.git_commands.openDiff(path, left_ref, right_ref);
     }
 
-    /// Opens two file operands as one diff editor, preserving original/modified
-    /// order (`code --diff original modified`). The snapshot source reads both
-    /// files and marks them as working-file resources; the existing diff pane
-    /// owns the side order and labels.
     pub fn openFileDiff(self: *TerminalWorkbench, original_path: []const u8, modified_path: []const u8) !void {
-        const DiffSource = struct {
-            allocator: Allocator,
-            io: Io,
-            original_path: []u8,
-            modified_path: []u8,
-
-            fn read(context: *anyopaque, allocator: Allocator) anyerror!@import("../../editor/browser/widget/diffEditor/diffProviderFactoryService.zig").SnapshotSource.Texts {
-                const state: *@This() = @ptrCast(@alignCast(context));
-                const original = try std.Io.Dir.cwd().readFileAlloc(state.io, state.original_path, allocator, .limited(256 * 1024 * 1024));
-                errdefer allocator.free(original);
-                const modified = try std.Io.Dir.cwd().readFileAlloc(state.io, state.modified_path, allocator, .limited(256 * 1024 * 1024));
-                errdefer allocator.free(modified);
-                const original_resource = try allocator.dupe(u8, state.original_path);
-                errdefer allocator.free(original_resource);
-                const modified_resource = try allocator.dupe(u8, state.modified_path);
-                return .{
-                    .original = original,
-                    .modified = modified,
-                    .original_resource = .{
-                        .path = original_resource,
-                        .uri = .{ .scheme = "file", .path = .{ .raw = original_resource } },
-                        .is_working_file = true,
-                    },
-                    .modified_resource = .{
-                        .path = modified_resource,
-                        .uri = .{ .scheme = "file", .path = .{ .raw = modified_resource } },
-                        .is_working_file = true,
-                    },
-                };
-            }
-
-            fn destroy(context: *anyopaque) void {
-                const state: *@This() = @ptrCast(@alignCast(context));
-                state.allocator.free(state.original_path);
-                state.allocator.free(state.modified_path);
-                state.allocator.destroy(state);
-            }
-        };
-
-        const source = try self.allocator.create(DiffSource);
-        errdefer self.allocator.destroy(source);
-        const original_copy = try self.allocator.dupe(u8, original_path);
-        errdefer self.allocator.free(original_copy);
-        const modified_copy = try self.allocator.dupe(u8, modified_path);
-        errdefer self.allocator.free(modified_copy);
-        source.* = .{
-            .allocator = self.allocator,
-            .io = self.io,
-            .original_path = original_copy,
-            .modified_path = modified_copy,
-        };
-        try self.editor_opening.requestOpenSnapshotDiff(
-            if (self.configuration) |config| config.interface() else null,
-            modified_copy,
-            .{ .context = source, .read = DiffSource.read, .destroy = DiffSource.destroy },
-            std.fs.path.basename(original_copy),
-            std.fs.path.basename(modified_copy),
-        );
+        try self.editor_opening.openFileDiff(if (self.configuration) |config| config.interface() else null, original_path, modified_path);
     }
 
     fn openSnapshotDiff(
@@ -4289,54 +4183,6 @@ pub const TerminalWorkbench = struct {
     fn scmBranchAction(context: *anyopaque, action: scm_view_mod.BranchAction) void {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         self.git_commands.runBranchAction(action);
-    }
-
-    fn onScmOperation(context: *anyopaque) void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        self.refreshGitStatus();
-        if (self.scm.history) |view| view.refresh(.reload) catch {};
-    }
-
-    fn scmChangesMount(context: *anyopaque, parent: *ui.Node) !void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        if (self.scm.changes) |view| try view.mountInput(parent);
-    }
-
-    fn scmChangesRenderBody(
-        context: *anyopaque,
-        rect: ui.Rect,
-        focused: bool,
-    ) anyerror!void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        const view = self.scm.changes orelse return;
-        try view.render(rect, focused, .{ .show_header = false });
-    }
-
-    fn scmChangesTitleActions(context: *anyopaque) []const views_mod.TitleAction {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        const view = self.scm.changes orelse return &.{};
-        return view.titleActions();
-    }
-
-    fn scmHistoryMount(context: *anyopaque, parent: *ui.Node) !void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        if (self.scm.history) |view| try view.body.mount(parent);
-    }
-
-    fn scmHistoryRenderBody(
-        context: *anyopaque,
-        rect: ui.Rect,
-        focused: bool,
-    ) anyerror!void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        const view = self.scm.history orelse return;
-        try view.render(rect, focused);
-    }
-
-    fn scmHistoryTitleActions(context: *anyopaque) []const views_mod.TitleAction {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        const view = self.scm.history orelse return &.{};
-        return view.titleActions();
     }
 
     fn historyOpenChange(context: *anyopaque, item: *const scm_common_history.ISCMHistoryItem, change: *const scm_common_history.ISCMHistoryItemChange) !void {
@@ -7177,19 +7023,5 @@ const OutlineInput = view_pane_container_mod.Pane.Input(OutlinePane, struct {
     fn get(ctx: *anyopaque) ?*OutlinePane {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(ctx));
         return self.outline_view;
-    }
-}.get);
-
-const ScmChangesInput = view_pane_container_mod.Pane.Input(scm_view_mod.SCMViewPane, struct {
-    fn get(ctx: *anyopaque) ?*scm_view_mod.SCMViewPane {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(ctx));
-        return self.scm.changes;
-    }
-}.get);
-
-const ScmHistoryInput = view_pane_container_mod.Pane.Input(scm_history_view_mod.SCMHistoryViewPane, struct {
-    fn get(ctx: *anyopaque) ?*scm_history_view_mod.SCMHistoryViewPane {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(ctx));
-        return self.scm.history;
     }
 }.get);

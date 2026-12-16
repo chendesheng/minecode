@@ -57,6 +57,10 @@ pub const SCMContribution = struct {
     activity: ?*SCMActiveRepositoryController = null,
     configuration_service: ?*ConfigurationService = null,
     configuration_listener: ?usize = null,
+    title_action_host: ?struct {
+        context: *anyopaque,
+        run: *const fn (*anyopaque, []const u8) void,
+    } = null,
 
     const ProviderBinding = struct {
         repository: *scm.ISCMRepository,
@@ -399,6 +403,142 @@ pub const SCMContribution = struct {
         self.quick_diff_api = quick_api;
         self.quick_diff_model_service = models;
         self.quick_diff_model_api = models_api;
+    }
+
+    pub fn refreshActiveRepository(self: *SCMContribution) void {
+        const views = self.view_service_api orelse return;
+        const entry = views.activeRepository() orelse return;
+        const provider = entry.repository.provider;
+        if (provider.refresh_fn) |refresh| refresh(provider.context);
+    }
+
+    pub fn onDidRunOperation(context: *anyopaque) void {
+        const self: *SCMContribution = @ptrCast(@alignCast(context));
+        self.refreshActiveRepository();
+        if (self.history) |view| view.refresh(.reload) catch {};
+    }
+
+    const ChangesInput = pane_container.Pane.Input(scm_view.SCMViewPane, struct {
+        fn get(ctx: *anyopaque) ?*scm_view.SCMViewPane {
+            const self: *SCMContribution = @ptrCast(@alignCast(ctx));
+            return self.changes;
+        }
+    }.get);
+
+    const HistoryInput = pane_container.Pane.Input(scm_history.SCMHistoryViewPane, struct {
+        fn get(ctx: *anyopaque) ?*scm_history.SCMHistoryViewPane {
+            const self: *SCMContribution = @ptrCast(@alignCast(ctx));
+            return self.history;
+        }
+    }.get);
+
+    fn runTitleAction(context: *anyopaque, id: []const u8) void {
+        const self: *SCMContribution = @ptrCast(@alignCast(context));
+        const host = self.title_action_host orelse return;
+        host.run(host.context, id);
+    }
+
+    pub fn changesPane(self: *SCMContribution) pane_container.Pane {
+        const ui = @import("ui");
+        const views_common = @import("../../../common/views.zig");
+        const Menu = @import("../../../../platform/contextview/browser/contextMenuService.zig").Menu;
+        const MenuService = @import("../../../../platform/actions/common/menuService.zig").MenuService;
+        const IContext = @import("../../../../platform/contextkey/common/contextkey.zig").IContext;
+        return .{
+            .id = "changes",
+            .title = "Changes",
+            .context = self,
+            .mount = struct {
+                fn run(context: *anyopaque, parent: *ui.Node) !void {
+                    const owner: *SCMContribution = @ptrCast(@alignCast(context));
+                    if (owner.changes) |view| try view.mountInput(parent);
+                }
+            }.run,
+            .render_body = struct {
+                fn run(context: *anyopaque, rect: ui.Rect, focused: bool) anyerror!void {
+                    const owner: *SCMContribution = @ptrCast(@alignCast(context));
+                    const view = owner.changes orelse return;
+                    try view.render(rect, focused, .{ .show_header = false });
+                }
+            }.run,
+            .handle_key = ChangesInput.key,
+            .set_focused = struct {
+                fn run(context: *anyopaque, focused: bool) void {
+                    const owner: *SCMContribution = @ptrCast(@alignCast(context));
+                    if (owner.changes) |pane| pane.setPaneFocused(focused);
+                }
+            }.run,
+            .handle_mouse = ChangesInput.mouse,
+            .pointer_at = ChangesInput.pointer,
+            .clear_hover = ChangesInput.clear,
+            .title_actions = struct {
+                fn run(context: *anyopaque) []const views_common.TitleAction {
+                    const owner: *SCMContribution = @ptrCast(@alignCast(context));
+                    const view = owner.changes orelse return &.{};
+                    return view.titleActions();
+                }
+            }.run,
+            .run_title_action = runTitleAction,
+            .overflow_action_id = scm_view.CHANGES_MENU_ACTION_ID,
+            .append_secondary_actions = struct {
+                fn run(context: *anyopaque, menu: *Menu, service: *MenuService, keys: IContext) !void {
+                    const owner: *SCMContribution = @ptrCast(@alignCast(context));
+                    if (owner.changes) |view| try scm_view.appendSecondary(menu, service, keys, view);
+                }
+            }.run,
+        };
+    }
+
+    pub fn historyPane(self: *SCMContribution) pane_container.Pane {
+        const ui = @import("ui");
+        const views_common = @import("../../../common/views.zig");
+        const Menu = @import("../../../../platform/contextview/browser/contextMenuService.zig").Menu;
+        const MenuService = @import("../../../../platform/actions/common/menuService.zig").MenuService;
+        const IContext = @import("../../../../platform/contextkey/common/contextkey.zig").IContext;
+        return .{
+            .id = "graph",
+            .title = "Graph",
+            .context = self,
+            .mount = struct {
+                fn run(context: *anyopaque, parent: *ui.Node) !void {
+                    const owner: *SCMContribution = @ptrCast(@alignCast(context));
+                    if (owner.history) |view| try view.body.mount(parent);
+                }
+            }.run,
+            .render_body = struct {
+                fn run(context: *anyopaque, rect: ui.Rect, focused: bool) anyerror!void {
+                    const owner: *SCMContribution = @ptrCast(@alignCast(context));
+                    const view = owner.history orelse return;
+                    try view.render(rect, focused);
+                }
+            }.run,
+            .handle_key = HistoryInput.key,
+            .set_focused = struct {
+                fn run(context: *anyopaque, focused: bool) void {
+                    const owner: *SCMContribution = @ptrCast(@alignCast(context));
+                    if (owner.history) |pane| pane.setPaneFocused(focused);
+                }
+            }.run,
+            .handle_mouse = HistoryInput.mouse,
+            .pointer_at = HistoryInput.pointer,
+            .clear_hover = HistoryInput.clear,
+            .title_actions = struct {
+                fn run(context: *anyopaque) []const views_common.TitleAction {
+                    const owner: *SCMContribution = @ptrCast(@alignCast(context));
+                    const view = owner.history orelse return &.{};
+                    return view.titleActions();
+                }
+            }.run,
+            .run_title_action = runTitleAction,
+            .overflow_action_id = scm_history.GRAPH_MENU_ACTION_ID,
+            .append_secondary_actions = struct {
+                fn run(context: *anyopaque, menu: *Menu, service: *MenuService, keys: IContext) !void {
+                    const owner: *SCMContribution = @ptrCast(@alignCast(context));
+                    if (owner.history) |view| try scm_history.appendSecondary(menu, service, keys, view);
+                }
+            }.run,
+            .show_actions = .when_expanded,
+        };
     }
 
     pub fn deinit(self: *SCMContribution) void {
