@@ -477,12 +477,6 @@ const ExtensionBootstrap = struct {
         });
     }
 
-    fn hasEnabledExtensions(self: *const ExtensionBootstrap) bool {
-        if (self.service) |service| return service.enabledDescriptions().len > 0;
-        if (self.declarative) |catalog| return catalog.extensions.len > 0;
-        return false;
-    }
-
     fn deinit(self: *ExtensionBootstrap) void {
         @import("../services/textMate/browser/textMateTokenizationFeature.zig").setGrammarCatalog(&.{});
         if (self.declarative) |*registry| registry.deinit();
@@ -819,9 +813,13 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     // resources notify the extension host when disposed, so release them
     // before the host is destroyed. The host in turn still borrows workbench
     // services during teardown, so the workbench must outlive it.
-    var extension_host: ?*extensions.Extensions = null;
+    var extension_host = @import("./extensionHostRuntime.zig").WindowExtensionHost{
+        .runtime_host = workbench.extensionHostRuntimeHost(),
+        .log = log_service,
+        .start_ms = startup_start_ms,
+    };
     defer workbench.deinit();
-    defer if (extension_host) |ext| {
+    defer if (extension_host.host) |ext| {
         workbench.markers_controller.quickfix.clear();
         ext.deinit();
     };
@@ -961,101 +959,18 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
         std.Io.Timestamp.now(io, .awake).toMilliseconds() - startup_start_ms,
     });
 
-    const proposal_policy: @import("../services/extensions/common/extensionHostManager.zig").ProposalPolicy = .{
-        .enabled_extensions = args.proposedApiIds(),
-        .enable_all = args.enablesAllProposedApi(),
-    };
-    var fallback_ext_start: ?*extensions.Extensions.AsyncStart = null;
-    defer if (fallback_ext_start) |pending| pending.cancel();
-    const HostRuntime = @import("./extensionHostRuntime.zig").ExtensionHostRuntime;
-    var extension_runtime: ?HostRuntime = null;
-    defer if (extension_runtime) |*runtime| runtime.detach();
-    const ExtStartLog = struct {
-        log: ?log_module.ILogger,
-        io: Io,
-        start_ms: i64,
-        host_slot: *?*extensions.Extensions,
-        fallback_slot: *?*extensions.Extensions.AsyncStart,
-        fn onRuntimeStatus(ctx: ?*anyopaque, started: bool, err: ?anyerror) void {
-            const self: *@This() = @ptrCast(@alignCast(ctx orelse return));
-            if (started) {
-                infoLog(self.log, "startup: extension-host-ready={d}ms", .{
-                    std.Io.Timestamp.now(self.io, .awake).toMilliseconds() - self.start_ms,
-                });
-            } else if (err) |e| {
-                report(self.log, "extension host disabled: {s}", .{@errorName(e)});
-            }
-        }
-        fn onFallbackComplete(ctx: *anyopaque, started: ?*extensions.Extensions, err: ?anyerror) void {
-            const self: *@This() = @ptrCast(@alignCast(ctx));
-            self.fallback_slot.* = null;
-            if (started) |host| {
-                self.host_slot.* = host;
-                infoLog(self.log, "startup: extension-host-ready={d}ms", .{
-                    std.Io.Timestamp.now(self.io, .awake).toMilliseconds() - self.start_ms,
-                });
-            } else if (err) |e| {
-                report(self.log, "extension host disabled: {s}", .{@errorName(e)});
-            }
-        }
-    };
-    var ext_start_log: ExtStartLog = .{
-        .log = log_service,
-        .io = io,
-        .start_ms = startup_start_ms,
-        .host_slot = &extension_host,
-        .fallback_slot = &fallback_ext_start,
-    };
-
-    const has_enabled_extensions = ext_bootstrap.hasEnabledExtensions();
-    const host_script_path = try std.fs.path.join(allocator, &.{ runtime_dir, "extensionHost.mjs" });
-    defer allocator.free(host_script_path);
-    const host_bundle_exists = if (std.Io.Dir.cwd().access(io, host_script_path, .{})) |_| true else |_| false;
-
-    if (args.pager) {
-        // The built-in modal runtimes above own pager input. No Node host.
-    } else if (!has_enabled_extensions) {
-        infoLog(log_service, "extension host disabled: no enabled extensions installed", .{});
-        if (ext_bootstrap.service) |service| if (profile.user_data_dir) |data_dir| {
-            extension_runtime = .{ .runtime_host = workbench.extensionHostRuntimeHost(), .service = service, .host = &extension_host, .user_data_dir = data_dir, .runtime_dir = runtime_dir, .proposal_policy = proposal_policy };
-            try extension_runtime.?.attach();
-        };
-    } else if (profile.user_data_dir == null) {
-        infoLog(log_service, "extension host disabled: no user data directory", .{});
-    } else if (!host_bundle_exists) {
-        report(log_service, "extension host disabled: installed extensionHost.mjs is missing; run `zig build host` (details in README)", .{});
-    } else {
-        const user_data_dir = profile.user_data_dir.?;
-        std.Io.Dir.cwd().createDirPath(io, user_data_dir) catch {};
-        const abstract_extensions = @import("../services/extensions/common/abstractExtensionService.zig");
-        const extension_paths = if (ext_bootstrap.service) |service|
-            try abstract_extensions.resolveEnabledPaths(allocator, io, service.enabledDescriptions(), runtime_dir)
-        else
-            try abstract_extensions.resolveCatalogPaths(allocator, io, ext_bootstrap.declarative.?.extensions, runtime_dir);
-        defer abstract_extensions.freePaths(allocator, extension_paths);
-        if (ext_bootstrap.service) |service| {
-            extension_runtime = .{ .runtime_host = workbench.extensionHostRuntimeHost(), .service = service, .host = &extension_host, .user_data_dir = user_data_dir, .runtime_dir = runtime_dir, .proposal_policy = proposal_policy };
-            try extension_runtime.?.attach();
-            extension_runtime.?.startAsync(extension_paths, &ext_start_log, ExtStartLog.onRuntimeStatus) catch |err| {
-                report(log_service, "extension host disabled: {s}", .{@errorName(err)});
-            };
-        } else {
-            fallback_ext_start = extensions.Extensions.AsyncStart.start(
-                allocator,
-                io,
-                workbench.extensionHostServices(),
-                extension_paths,
-                user_data_dir,
-                runtime_dir,
-                proposal_policy,
-                &ext_start_log,
-                ExtStartLog.onFallbackComplete,
-            ) catch |err| blk: {
-                report(log_service, "extension host disabled: {s}", .{@errorName(err)});
-                break :blk null;
-            };
-        }
-    }
+    // The streaming pager only needs the built-in modal runtimes.
+    defer extension_host.detach();
+    if (!args.pager) try extension_host.start(.{
+        .service = ext_bootstrap.service,
+        .catalog = if (ext_bootstrap.declarative) |catalog| catalog.extensions else &.{},
+        .user_data_dir = profile.user_data_dir,
+        .runtime_dir = runtime_dir,
+        .proposal_policy = .{
+            .enabled_extensions = args.proposedApiIds(),
+            .enable_all = args.enablesAllProposedApi(),
+        },
+    });
     infoLog(log_service, "startup: extension-host={d}ms", .{
         std.Io.Timestamp.now(io, .awake).toMilliseconds() - startup_start_ms,
     });
@@ -1102,7 +1017,7 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     const shutdown_exit = &native.shutdown;
     var delivery = InputDelivery{
         .workbench = workbench,
-        .extension_host = &extension_host,
+        .extension_host = &extension_host.host,
         .vim_runtime = vim_runtime,
         .helix_runtime = helix_runtime,
         .shutdown = shutdown_exit,

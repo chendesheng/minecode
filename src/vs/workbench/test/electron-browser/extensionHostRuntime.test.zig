@@ -11,6 +11,60 @@ pub fn Tests(comptime Workbench: type) type {
         @import("../../../editor/standalone/browser/terminalEditorView.zig").View.createWorkbenchHandle,
     );
     return struct {
+        const WindowExtensionHost = @import("../../electron-browser/extensionHostRuntime.zig").WindowExtensionHost;
+
+        test "WindowExtensionHost: empty inventory attaches without a process and releases listeners" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            const enablement = try extensions_enablement.ExtensionEnablementService.init(allocator, null);
+            defer enablement.deinit();
+            const service = try extensions_service_mod.ExtensionsWorkbenchService.init(allocator, io, .{ .enablement = enablement });
+            defer service.deinit();
+            const window = try TestWindow.init(allocator, io, &.{}, 80, 24);
+            defer window.deinit();
+            var launch = WindowExtensionHost{ .runtime_host = window.workbench.extensionHostRuntimeHost() };
+            const count = service.on_did_change_enabled_descriptions.listenerCount();
+            const options = WindowExtensionHost.Options{ .service = service, .user_data_dir = ".", .runtime_dir = "absent" };
+            {
+                defer launch.detach();
+                try launch.start(options);
+                try launch.start(options);
+                try std.testing.expect(service.restart_host != null);
+                try std.testing.expectEqual(count + 1, service.on_did_change_enabled_descriptions.listenerCount());
+                try std.testing.expect(launch.runtime.?.pending_start == null);
+                try std.testing.expect(launch.host == null);
+            }
+            try std.testing.expectEqual(count, service.on_did_change_enabled_descriptions.listenerCount());
+            try std.testing.expect(service.restart_host == null);
+        }
+
+        test "Host integration: window disposal cancels pending catalog startup" {
+            if (!@import("build_options").host_integration) return error.SkipZigTest;
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const root = try tmp.dir.realPathFileAlloc(io, ".", allocator);
+            defer allocator.free(root);
+            const window = try TestWindow.init(allocator, io, &.{}, 80, 24);
+            defer window.deinit();
+            var launch = WindowExtensionHost{ .runtime_host = window.workbench.extensionHostRuntimeHost() };
+            defer if (launch.host) |ext| ext.deinit();
+            {
+                defer launch.detach();
+                try launch.start(.{
+                    .service = null,
+                    .catalog = &.{.{ .root = "host/test-fixtures/slow-startup", .identifier = "minecode.slow-startup", .is_builtin = false }},
+                    .user_data_dir = root,
+                    .runtime_dir = "host/dist",
+                });
+                try std.testing.expect(launch.fallback != null);
+            }
+            _ = window.workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+            try std.testing.expect(launch.fallback == null);
+            try std.testing.expect(launch.host == null);
+        }
+
         test "Host integration: host restart applies active removal without closing editors" {
             try verifyRestart(false);
         }
@@ -45,14 +99,14 @@ pub fn Tests(comptime Workbench: type) type {
             const workbench = window.workbench;
             workbench.setExtensionsService(service);
             const abstract = @import("../../services/extensions/common/abstractExtensionService.zig");
-            const paths = try abstract.resolveEnabledPaths(allocator, io, service.enabledDescriptions(), "host/dist");
-            defer abstract.freePaths(allocator, paths);
-            const Extensions = @import("../../api/browser/extensionHostAdapter.zig").Extensions;
-            var host: ?*Extensions = try Extensions.init(allocator, io, workbench.extensionHostServices(), paths, root, "host/dist");
-            defer if (host) |ext| ext.deinit();
-            var runtime: @import("../../electron-browser/extensionHostRuntime.zig").ExtensionHostRuntime = .{ .runtime_host = workbench.extensionHostRuntimeHost(), .service = service, .host = &host, .user_data_dir = root, .runtime_dir = "host/dist" };
-            try runtime.attach();
-            defer runtime.detach();
+            var launch = WindowExtensionHost{
+                .runtime_host = workbench.extensionHostRuntimeHost(),
+            };
+            defer if (launch.host) |ext| ext.deinit();
+            defer launch.detach();
+            try launch.start(.{ .service = service, .user_data_dir = root, .runtime_dir = "host/dist" });
+            const runtime = &launch.runtime.?;
+            try std.testing.expect(runtime.pending_start != null);
             const deadline = time_compat.milliTimestamp(io) + 10_000;
             while ((workbench.commands.get("fixture.active.command") == null or service.getRuntimeStatus("fixture.active").?.activation_times == null) and time_compat.milliTimestamp(io) < deadline) {
                 _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
@@ -66,7 +120,7 @@ pub fn Tests(comptime Workbench: type) type {
             try std.testing.expect(activation.activate_call_time >= 0);
             const tab = workbench.activeTab().?;
             if (from_extension) {
-                const original_host = host.?;
+                const original_host = launch.host.?;
                 var vetoed = false;
                 const listener = try runtime.on_will_stop.?.listenDisposable(&vetoed, struct {
                     fn veto(event: @import("../../services/extensions/common/extensions.zig").WillStopEvent, called: *bool) !void {
@@ -76,7 +130,7 @@ pub fn Tests(comptime Workbench: type) type {
                 }.veto);
                 try workbench.commands.execute("workbench.action.restartExtensionHost");
                 try std.testing.expect(vetoed);
-                try std.testing.expect(host == original_host);
+                try std.testing.expect(launch.host == original_host);
                 try std.testing.expect(!runtime.restarting);
                 listener.dispose();
                 // Windows can reuse the closed child process handle. Observe the
@@ -100,7 +154,7 @@ pub fn Tests(comptime Workbench: type) type {
                     time_compat.sleepMillis(io, 1);
                 }
                 try std.testing.expect(restarted);
-                try std.testing.expect(host != null);
+                try std.testing.expect(launch.host != null);
                 try std.testing.expect(!runtime.restarting);
                 try std.testing.expect(workbench.commands.get("fixture.active.command") != null);
                 try std.testing.expect(workbench.activeTab().? == tab);
@@ -110,7 +164,7 @@ pub fn Tests(comptime Workbench: type) type {
                 _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
                 try std.testing.expectEqual(abstract.RuntimeInventory.Action.RestartExtensions, service.runtimeState("fixture.active").?);
                 try service.restartExtensions();
-                try std.testing.expect(host == null);
+                try std.testing.expect(launch.host == null);
                 try std.testing.expect(service.getRuntimeStatus("fixture.active") == null);
                 try std.testing.expect(workbench.commands.get("fixture.active.command") == null);
                 try std.testing.expect(!workbench.configuration.?.registry.getConfigurationProperties().contains("fixture.active.enabled"));

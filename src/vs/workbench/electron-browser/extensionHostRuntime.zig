@@ -34,6 +34,107 @@ pub const RuntimeHost = struct {
     extension_host_services: *const fn (context: *anyopaque) ExtensionServices,
 };
 
+const process_log = @import("../../platform/log/common/processLog.zig");
+const ProposalPolicy = @import("../services/extensions/common/extensionHostManager.zig").ProposalPolicy;
+const Extension = @import("../services/extensions/common/extensionsRegistry.zig").Extension;
+
+/// NativeExtensionService starts a local process for this window. The Zig
+/// adapter can also start from the built-in catalog after a scan failure.
+/// The launch owns both pending paths. The installed service remains attached
+/// with an empty inventory so enabling an extension can request a restart.
+pub const WindowExtensionHost = struct {
+    runtime_host: RuntimeHost,
+    log: ?@import("../../platform/log/common/log.zig").ILogger = null,
+    start_ms: i64 = 0,
+    host: ?*Extensions = null,
+    runtime: ?ExtensionHostRuntime = null,
+    fallback: ?*Extensions.AsyncStart = null,
+
+    pub const Options = struct {
+        service: ?*Service,
+        catalog: []const Extension = &.{},
+        user_data_dir: ?[]const u8,
+        runtime_dir: []const u8,
+        proposal_policy: ProposalPolicy = .{},
+    };
+
+    pub fn start(self: *WindowExtensionHost, options: Options) !void {
+        if (self.runtime != null or self.fallback != null or self.host != null) return;
+        const native = self.runtime_host;
+        const enabled = if (options.service) |service| service.enabledDescriptions().len != 0 else options.catalog.len != 0;
+        if (!enabled) process_log.infoLog(self.log, "extension host disabled: no enabled extensions installed", .{});
+        const data_dir = options.user_data_dir orelse {
+            if (enabled) process_log.infoLog(self.log, "extension host disabled: no user data directory", .{});
+            return;
+        };
+        if (enabled) {
+            const script = try std.fs.path.join(native.allocator, &.{ options.runtime_dir, "extensionHost.mjs" });
+            defer native.allocator.free(script);
+            std.Io.Dir.cwd().access(native.io, script, .{}) catch {
+                process_log.report(self.log, "extension host disabled: installed extensionHost.mjs is missing; run `zig build host` (details in README)", .{});
+                return;
+            };
+            std.Io.Dir.cwd().createDirPath(native.io, data_dir) catch {};
+        }
+        if (options.service) |service| {
+            self.runtime = .{
+                .runtime_host = native,
+                .service = service,
+                .host = &self.host,
+                .user_data_dir = data_dir,
+                .runtime_dir = options.runtime_dir,
+                .proposal_policy = options.proposal_policy,
+            };
+            try self.runtime.?.attach();
+        }
+        if (!enabled) return;
+        const paths = if (options.service) |service|
+            try abstract.resolveEnabledPaths(native.allocator, native.io, service.enabledDescriptions(), options.runtime_dir)
+        else
+            try abstract.resolveCatalogPaths(native.allocator, native.io, options.catalog, options.runtime_dir);
+        defer abstract.freePaths(native.allocator, paths);
+        if (self.runtime) |*runtime| {
+            runtime.startAsync(paths, self, onStatus) catch |err| onStatus(self, false, err);
+        } else {
+            self.fallback = Extensions.AsyncStart.start(
+                native.allocator,
+                native.io,
+                native.extension_host_services(native.context),
+                paths,
+                data_dir,
+                options.runtime_dir,
+                options.proposal_policy,
+                self,
+                onCatalogStart,
+            ) catch |err| return onStatus(self, false, err);
+        }
+    }
+
+    fn onCatalogStart(context: *anyopaque, started: ?*Extensions, err: ?anyerror) void {
+        const self: *WindowExtensionHost = @ptrCast(@alignCast(context));
+        self.fallback = null;
+        self.host = started;
+        onStatus(self, started != null, err);
+    }
+
+    fn onStatus(context: ?*anyopaque, started: bool, err: ?anyerror) void {
+        const self: *WindowExtensionHost = @ptrCast(@alignCast(context.?));
+        if (started) {
+            process_log.infoLog(self.log, "startup: extension-host-ready={d}ms", .{
+                std.Io.Timestamp.now(self.runtime_host.io, .awake).toMilliseconds() - self.start_ms,
+            });
+        } else if (err) |e| process_log.report(self.log, "extension host disabled: {s}", .{@errorName(e)});
+    }
+
+    /// Stop work before releasing any of the services borrowed by callbacks.
+    /// The host stays alive while language-feature consumers release results.
+    pub fn detach(self: *WindowExtensionHost) void {
+        if (self.runtime) |*runtime| runtime.detach();
+        if (self.fallback) |pending| pending.cancel();
+        self.fallback = null;
+    }
+};
+
 pub const ExtensionHostRuntime = struct {
     pub const StatusCallback = *const fn (context: ?*anyopaque, started: bool, err: ?anyerror) void;
 
@@ -42,7 +143,7 @@ pub const ExtensionHostRuntime = struct {
     host: *?*Extensions,
     user_data_dir: []const u8,
     runtime_dir: []const u8,
-    proposal_policy: @import("../services/extensions/common/extensionHostManager.zig").ProposalPolicy = .{},
+    proposal_policy: ProposalPolicy = .{},
     description_listener: ?SignalSubscription = null,
     reconcile_task: dispatch.Task = .{},
     pending_snapshot: ?abstract.RuntimeInventory = null,
