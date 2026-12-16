@@ -525,7 +525,7 @@ pub const TerminalWorkbench = struct {
     default_color_feature: ?*@import("../../editor/contrib/colorPicker/browser/defaultDocumentColorProvider.zig").DefaultDocumentColorProviderFeature = null,
     focus: Focus = .editor,
     focus_hints: ?focus_hints_controller.Controller = null,
-    focus_subscriptions: [5]?@import("../../base/common/event.zig").SignalSubscription = .{ null, null, null, null, null },
+    focus_subscriptions: [6]?@import("../../base/common/event.zig").SignalSubscription = .{ null, null, null, null, null, null },
     list_focus_subscription: ?@import("../../base/common/event.zig").SignalSubscription = null,
     list_selection_subscription: ?@import("../../base/common/event.zig").SignalSubscription = null,
     list_scroll_subscription: ?@import("../../base/common/event.zig").SignalSubscription = null,
@@ -626,7 +626,7 @@ pub const TerminalWorkbench = struct {
         self.is_pasting = false;
         self.terminal_controller.initInPlace(terminalWindowHost(self), options.pty_host);
         errdefer self.terminal_controller.suggest.service.deinit();
-        self.focus_subscriptions = .{ null, null, null, null, null };
+        self.focus_subscriptions = .{ null, null, null, null, null, null };
         self.list_focus_subscription = null;
         self.list_selection_subscription = null;
         self.list_scroll_subscription = null;
@@ -1537,6 +1537,7 @@ pub const TerminalWorkbench = struct {
         self.focus_subscriptions[2] = try self.quick_input_api.on_show.listenSignal(self, updatePartFocus);
         self.focus_subscriptions[3] = try self.quick_input_api.on_hide.listenSignal(self, updatePartFocus);
         self.focus_subscriptions[4] = try self.activity_bar_part.on_did_change.listenSignal(self, onActivityBarChanged);
+        self.focus_subscriptions[5] = try self.host_api.on_did_change_focus.listenDisposable(self, onWindowFocusChanged);
         self.activity_bar_subscription = try self.activity_service.on_did_change_activity.listenSignal(self, updateActivityBar);
         _ = try self.layout.on_did_change.listen(self, onGridChanged);
         self.menu_service.useContextService(self.context_keys.?);
@@ -5389,6 +5390,21 @@ pub const TerminalWorkbench = struct {
         self.pointer = .default;
         self.updatePartFocus() catch {};
         self.requestFrame();
+    }
+
+    fn onWindowFocusChanged(focused: bool, self: *TerminalWorkbench) !void {
+        if (focused) return;
+        self.window_events.fireWindowEvent(.pointer_up);
+        var changed = false;
+        if (self.context_menu_service.current != null) {
+            self.context_menu_service.hideContextMenu();
+            changed = true;
+        }
+        if (self.editor_drop_target.cancelEditorDrag()) changed = true;
+        self.panel_part.cancelDrag();
+        self.terminal_controller.tabbed_view.cancelDrag();
+        if (self.cancelSashDrag()) changed = true;
+        if (changed) self.requestFrame();
     }
 
     fn onListSelectionChanged(self: *TerminalWorkbench) !void {

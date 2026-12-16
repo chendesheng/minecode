@@ -382,8 +382,297 @@ pub fn runWindowFromLauncher(
 }
 
 const BackupService = @import("../services/workingCopy/common/workingCopyBackupService.zig").WorkingCopyBackupService;
+const NativeParsedArgs = @import("../../platform/environment/common/argv.zig").NativeParsedArgs;
 
-pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const @import("../../platform/environment/common/argv.zig").NativeParsedArgs, profile: *const vscode_profile.Profile, paths: []const []const u8, installed_extensions: []const u8, executable_dir: []const u8, log_service: ?log_module.ILogger, reload_state: *const ReloadState, next_reload_state: *ReloadState, invocation: ?*native_window.EditorInvocation) !u8 {
+const MergeOperands = struct { input1: []const u8, input2: []const u8, base: []const u8, result: []const u8 };
+
+/// Owns the extension enablement store, local extension scan, and declarative
+/// contribution catalog for one desktop window lifetime.
+const ExtensionBootstrap = struct {
+    allocator: Allocator,
+    state_storage: ?ExtensionStateStorage = null,
+    enablement: ?*ExtensionEnablementService = null,
+    service: ?*ExtensionsWorkbenchService = null,
+    declarative: ?extensions_registry.Registry = null,
+
+    fn initInPlace(
+        self: *ExtensionBootstrap,
+        allocator: Allocator,
+        io: Io,
+        environ_map: *std.process.Environ.Map,
+        profile: *const vscode_profile.Profile,
+        installed_extensions: []const u8,
+        folders: []const []const u8,
+        log_service: ?log_module.ILogger,
+        startup_start_ms: i64,
+    ) !void {
+        self.* = .{ .allocator = allocator };
+        errdefer self.deinit();
+
+        if (profile.user_data_dir) |dir| {
+            self.state_storage = ExtensionStateStorage.init(allocator, io, dir) catch |err| blk: {
+                report(log_service, "extension state storage unavailable: {s}", .{@errorName(err)});
+                break :blk null;
+            };
+        }
+        self.enablement = ExtensionEnablementService.init(
+            allocator,
+            if (self.state_storage) |*storage| storage.store() else null,
+        ) catch |err| blk: {
+            report(log_service, "extension enablement unavailable: {s}", .{@errorName(err)});
+            break :blk null;
+        };
+        if (self.enablement) |enablement| {
+            try enablement.configureWorkspaceStorage(io, profile.user_data_dir);
+            const initial_workspace = try @import("../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService.initWithFolders(allocator, "workspace", folders);
+            defer initial_workspace.deinit();
+            _ = try enablement.setWorkspace(initial_workspace.getWorkspace());
+            self.service = ExtensionsWorkbenchService.init(allocator, io, .{
+                .system_location = installed_extensions,
+                .user_location = profile.extensions_dir,
+                .enablement = enablement,
+                .gallery_url = environ_map.get("MINECODE_EXTENSION_GALLERY_URL") orelse @import("../../platform/product/common/product.zig").extension_gallery_service_url,
+            }) catch |err| blk: {
+                report(log_service, "extension scan failed: {s}", .{@errorName(err)});
+                break :blk null;
+            };
+        }
+        if (self.service) |service| {
+            infoLog(log_service, "extensions: system={d} user={d} total={d} enabled={d} disabled={d} ({d}ms)", .{
+                service.systemExtensions().len,
+                service.userExtensions().len,
+                service.queryLocal().len,
+                service.enabledDescriptions().len,
+                service.queryLocal().len - service.enabledDescriptions().len,
+                std.Io.Timestamp.now(io, .awake).toMilliseconds() - startup_start_ms,
+            });
+        }
+        self.declarative = if (self.service) |service|
+            service.scanDeclarative(folders) catch |err| blk: {
+                report(log_service, "extension contribution scan failed: {s}", .{@errorName(err)});
+                break :blk null;
+            }
+        else
+            extensions_registry.scan(allocator, io, &.{installed_extensions}) catch |err| blk: {
+                report(log_service, "built-in extension scan failed: {s}", .{@errorName(err)});
+                break :blk null;
+            };
+        const tokenizer = @import("../services/textMate/browser/textMateTokenizationFeature.zig");
+        if (self.declarative) |*registry| tokenizer.setGrammarCatalog(registry.grammars);
+        infoLog(log_service, "startup: declarative-scan={d}ms", .{
+            std.Io.Timestamp.now(io, .awake).toMilliseconds() - startup_start_ms,
+        });
+    }
+
+    fn hasEnabledExtensions(self: *const ExtensionBootstrap) bool {
+        if (self.service) |service| return service.enabledDescriptions().len > 0;
+        if (self.declarative) |catalog| return catalog.extensions.len > 0;
+        return false;
+    }
+
+    fn deinit(self: *ExtensionBootstrap) void {
+        @import("../services/textMate/browser/textMateTokenizationFeature.zig").setGrammarCatalog(&.{});
+        if (self.declarative) |*registry| registry.deinit();
+        if (self.service) |service| service.deinit();
+        if (self.enablement) |service| service.deinit();
+        if (self.state_storage) |*storage| storage.deinit();
+        self.* = .{ .allocator = self.allocator };
+    }
+};
+
+/// Owns the storage paths, working-copy backups, editor serializers, and
+/// editor factory registry used during window startup, restore, and shutdown.
+const SessionBootstrap = struct {
+    const DiffSerializer = @import("../common/editor/diffEditorInput.zig").DiffEditorSerializer;
+    const multi_diff = @import("../contrib/multiDiffEditor/browser/multiDiffEditorInput.zig");
+    const UntitledSerializer = @import("../common/editor/textResourceEditorInput.zig").UntitledSerializer;
+
+    allocator: Allocator,
+    empty_identity: ?[]u8 = null,
+    identity: ?[]const u8 = null,
+    workspace_profile: ?[]const u8 = null,
+    workspace_storage_path: ?[]u8 = null,
+    explicit_backup_storage: ?[]u8 = null,
+    backup_service: ?BackupService = null,
+    automatic_session: ?[]u8 = null,
+    session_path: ?[]const u8 = null,
+    profile_storage_path: ?[]u8 = null,
+    application_storage_path: ?[]u8 = null,
+    shared_storage_path: ?[]u8 = null,
+    file_serializer: ?FileEditorSerializer = null,
+    image_serializer: ?ImagePreviewEditorInputSerializer = null,
+    diff_serializer: ?DiffSerializer = null,
+    multi_diff_serializer: multi_diff.MultiDiffEditorSerializer = undefined,
+    untitled_serializer: UntitledSerializer = undefined,
+    registry: ?EditorFactoryRegistry = null,
+
+    fn initInPlace(
+        self: *SessionBootstrap,
+        allocator: Allocator,
+        io: Io,
+        args: *const NativeParsedArgs,
+        profile: *const vscode_profile.Profile,
+        cwd_path: []const u8,
+        paths: []const []const u8,
+        folders: []const []const u8,
+        reloading: bool,
+        reload_state: *const ReloadState,
+        size: tui.Size,
+        log_service: ?log_module.ILogger,
+    ) !void {
+        self.* = .{ .allocator = allocator };
+        errdefer self.deinit();
+
+        if (folders.len == 0 and args.session == null) {
+            var hash = std.hash.Wyhash.init(0);
+            hash.update(cwd_path);
+            for (paths) |path| {
+                hash.update("\x00");
+                hash.update(path);
+            }
+            self.empty_identity = try std.fmt.allocPrint(allocator, ".minecode-window-{x}", .{hash.final()});
+        }
+        self.identity = args.session orelse self.empty_identity;
+        // External editors have no workspace memento, disk backups or saved
+        // layout. Without a backup tracker the normal shutdown veto asks to save.
+        self.workspace_profile = if (args.editor or args.pager) null else profile.user_data_dir;
+        self.workspace_storage_path = if (self.workspace_profile) |dir| try workspaceStoragePath(allocator, io, dir, folders, self.identity) else null;
+        // Explicit session files have an independent backup identity even in the
+        // same folder workspace. Layout storage remains workspace scoped.
+        self.explicit_backup_storage = if (args.session) |path| if (profile.user_data_dir) |dir| try workspaceStoragePath(allocator, io, dir, &.{}, path) else null else null;
+        const window_directory = if (self.explicit_backup_storage orelse self.workspace_storage_path) |path| std.fs.path.dirname(path) else null;
+        self.backup_service = if (window_directory) |dir|
+            @import("../services/workingCopy/electron-browser/windowBackups.zig").openWindowBackups(allocator, io, dir, reload_state.backup_root) catch |err| blk: {
+                if (reloading and reload_state.backup_root != null) return err;
+                report(log_service, "working-copy backups unavailable: {s}", .{@errorName(err)});
+                break :blk null;
+            }
+        else
+            null;
+        self.automatic_session = if (self.backup_service) |*backups| blk: {
+            const root = backups.disk.?.root;
+            const directory = if (std.mem.eql(u8, std.fs.path.basename(root), "Backups")) window_directory.? else root;
+            break :blk try std.fs.path.join(allocator, &.{ directory, "editors.state.json" });
+        } else null;
+        // The explicit session path belongs to its primary window. A second
+        // live window sharing that path gets its own editor memento too.
+        self.session_path = if (self.backup_service != null and !std.mem.eql(u8, std.fs.path.basename(self.backup_service.?.disk.?.root), "Backups"))
+            self.automatic_session
+        else
+            args.session orelse self.automatic_session;
+
+        const restored_editor_height = @max(size.height -| 2, 1);
+        self.file_serializer = FileEditorSerializer.init(allocator, io, size.width, restored_editor_height);
+        self.file_serializer.?.backups = if (self.backup_service) |*value| value else null;
+        self.image_serializer = ImagePreviewEditorInputSerializer.init(allocator);
+        self.multi_diff_serializer = multi_diff.MultiDiffEditorSerializer.init(allocator);
+        self.untitled_serializer = .{
+            .allocator = allocator,
+            .backups = if (self.backup_service) |*value| value else null,
+        };
+        self.registry = EditorFactoryRegistry.init(allocator);
+        try self.registry.?.registerEditorSerializerFactory(@import("../common/editor/textResourceEditorInput.zig").TextResourceEditorInput.ID, .{ .context = &self.untitled_serializer, .create = UntitledSerializer.create });
+        try self.registry.?.registerEditorSerializerFactory(FileEditorInput.TYPE_ID, factory_registry.SerializerFactory.bound(FileEditorSerializer, &self.file_serializer.?));
+        try self.registry.?.registerEditorSerializerFactory(ImagePreviewEditorInput.ID, factory_registry.SerializerFactory.bound(ImagePreviewEditorInputSerializer, &self.image_serializer.?));
+        self.diff_serializer = DiffSerializer.init(allocator, &self.registry.?);
+        try self.registry.?.registerEditorSerializerFactory(@import("../common/editor/diffEditorInput.zig").ID, factory_registry.SerializerFactory.bound(DiffSerializer, &self.diff_serializer.?));
+        try self.registry.?.registerEditorSerializerFactory(multi_diff.ID, factory_registry.SerializerFactory.bound(multi_diff.MultiDiffEditorSerializer, &self.multi_diff_serializer));
+
+        self.profile_storage_path = if (args.pager) null else if (profile.user_data_dir) |dir| try std.fs.path.join(allocator, &.{ dir, "User", "globalStorage", "state.vscdb" }) else null;
+        self.application_storage_path = if (args.pager) null else if (profile.user_data_dir) |dir| try std.fs.path.join(allocator, &.{ dir, "User", "globalStorage", "application.state.vscdb" }) else null;
+        self.shared_storage_path = if (args.pager) null else if (profile.user_data_dir) |dir| try std.fs.path.join(allocator, &.{ dir, "sharedStorage", "state.vscdb" }) else null;
+    }
+
+    fn workbenchOptions(
+        self: *SessionBootstrap,
+        profile: *const vscode_profile.Profile,
+        folders: []const []const u8,
+        reloading: bool,
+        reload_state: *const ReloadState,
+        declarative: ?*const extensions_registry.Registry,
+        is_pager: bool,
+    ) @import("./terminalWorkbench.zig").IWorkbenchOptions {
+        return .{
+            .initial_user_settings_paths = profile.settings_paths,
+            .initial_workspace_folders = folders,
+            .initial_workspace_names = if (reloading) reload_state.names else &.{},
+            .initial_workspace_configuration = if (reloading) reload_state.configuration else null,
+            .working_copy_backups = if (self.backup_service) |*value| value else null,
+            .initial_declarative = declarative,
+            .profile_storage_path = self.profile_storage_path,
+            .application_storage_path = self.application_storage_path,
+            .shared_storage_path = self.shared_storage_path,
+            .workspace_storage_path = self.workspace_storage_path,
+            .pty_host = !is_pager,
+        };
+    }
+
+    fn deinit(self: *SessionBootstrap) void {
+        if (self.shared_storage_path) |path| self.allocator.free(path);
+        if (self.application_storage_path) |path| self.allocator.free(path);
+        if (self.profile_storage_path) |path| self.allocator.free(path);
+        if (self.registry) |*value| value.deinit();
+        if (self.file_serializer) |*value| value.deinit();
+        if (self.automatic_session) |path| self.allocator.free(path);
+        if (self.backup_service) |*backups| backups.deinit();
+        if (self.explicit_backup_storage) |path| self.allocator.free(path);
+        if (self.workspace_storage_path) |path| self.allocator.free(path);
+        if (self.empty_identity) |value| self.allocator.free(value);
+        self.* = .{ .allocator = self.allocator };
+    }
+};
+
+fn openInitialEditors(
+    allocator: Allocator,
+    io: Io,
+    args: *const NativeParsedArgs,
+    workbench: *Workbench,
+    files: []const []const u8,
+    folders: []const []const u8,
+    merge_request: ?MergeOperands,
+    restored: bool,
+    source: *?pager.Input,
+    page: *?pager.Page,
+    merge_session: *?*MergeEditorSession,
+) !void {
+    const diff_request: ?struct { original: []const u8, modified: []const u8 } =
+        if (files.len == 2 and folders.len == 0) .{ .original = files[0], .modified = files[1] } else null;
+    if (source.*) |*stream| {
+        page.* = try pager.Page.open(allocator, io, stream, workbench.text_model_api, workbench.editor_api);
+    } else if (!restored) {
+        if (args.merge and merge_request != null) {
+            try workbench.openPath(merge_request.?.result);
+            if (workbench.findOpenInput(merge_request.?.result)) |file_input| {
+                merge_session.* = try MergeEditorSession.create(
+                    allocator,
+                    io,
+                    merge_request.?.base,
+                    merge_request.?.input1,
+                    merge_request.?.input2,
+                    merge_request.?.result,
+                    file_input.document,
+                    workbench.configuration,
+                );
+                var status_buffer: [128]u8 = undefined;
+                workbench.setStatusHint("{s}", .{merge_session.*.?.stateText(&status_buffer)});
+            }
+        } else if (args.diff and diff_request != null) {
+            try workbench.openFileDiff(diff_request.?.original, diff_request.?.modified);
+        } else {
+            for (files) |path| {
+                if (args.editor) {
+                    try workbench.openPathWithOptions(path, .{ .pinned = true, .force_text = true });
+                } else if (args.goto) {
+                    try openGotoPath(allocator, workbench, path);
+                } else {
+                    try workbench.openPath(path);
+                }
+            }
+        }
+    }
+}
+
+pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const NativeParsedArgs, profile: *const vscode_profile.Profile, paths: []const []const u8, installed_extensions: []const u8, executable_dir: []const u8, log_service: ?log_module.ILogger, reload_state: *const ReloadState, next_reload_state: *ReloadState, invocation: ?*native_window.EditorInvocation) !u8 {
     const io = init.io;
     var source = if (args.pager) try pager.Input.open(allocator, io) else null;
     if (args.pager and source == null) return 0;
@@ -409,15 +698,12 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
 
     if (args.editor and folders.items.len != 0) return error.ExpectedFile;
 
-    const merge_request: ?struct { input1: []const u8, input2: []const u8, base: []const u8, result: []const u8 } =
+    const merge_request: ?MergeOperands =
         if (files.items.len == 4 and folders.items.len == 0)
             .{ .input1 = files.items[0], .input2 = files.items[1], .base = files.items[2], .result = files.items[3] }
         else
             null;
     if (args.merge and merge_request != null) {
-        // The workspace merge mode opens the result resource and rewrites it
-        // from the model; VS Code requires the file to exist, so a missing
-        // result operand is created empty first.
         const result_path = merge_request.?.result;
         if (cwd.statFile(io, result_path, .{}) catch null) |_| {} else {
             if (cwd.createFile(io, result_path, .{})) |file| {
@@ -426,70 +712,9 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
         }
     }
 
-    // Extension inventory: installed built-ins plus the effective VS Code
-    // extensions directory. The scanner owns the manifests; the enablement
-    // service persists the disabled ids in the profile's global storage.
-    var extension_state_storage: ?ExtensionStateStorage = null;
-    if (profile.user_data_dir) |dir| {
-        extension_state_storage = ExtensionStateStorage.init(allocator, io, dir) catch |err| blk: {
-            report(log_service, "extension state storage unavailable: {s}", .{@errorName(err)});
-            break :blk null;
-        };
-    }
-    defer if (extension_state_storage) |*storage| storage.deinit();
-    const extension_enablement: ?*ExtensionEnablementService = ExtensionEnablementService.init(
-        allocator,
-        if (extension_state_storage) |*storage| storage.store() else null,
-    ) catch |err| blk: {
-        report(log_service, "extension enablement unavailable: {s}", .{@errorName(err)});
-        break :blk null;
-    };
-    defer if (extension_enablement) |service| service.deinit();
-    var extension_service: ?*ExtensionsWorkbenchService = null;
-    if (extension_enablement) |enablement| {
-        try enablement.configureWorkspaceStorage(io, profile.user_data_dir);
-        const initial_workspace = try @import("../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService.initWithFolders(allocator, "workspace", folders.items);
-        defer initial_workspace.deinit();
-        _ = try enablement.setWorkspace(initial_workspace.getWorkspace());
-        extension_service = ExtensionsWorkbenchService.init(allocator, io, .{
-            .system_location = installed_extensions,
-            .user_location = profile.extensions_dir,
-            .enablement = enablement,
-            .gallery_url = init.environ_map.get("MINECODE_EXTENSION_GALLERY_URL") orelse @import("../../platform/product/common/product.zig").extension_gallery_service_url,
-        }) catch |err| blk: {
-            report(log_service, "extension scan failed: {s}", .{@errorName(err)});
-            break :blk null;
-        };
-    }
-    defer if (extension_service) |service| service.deinit();
-    if (extension_service) |service| {
-        infoLog(log_service, "extensions: system={d} user={d} total={d} enabled={d} disabled={d} ({d}ms)", .{
-            service.systemExtensions().len,
-            service.userExtensions().len,
-            service.queryLocal().len,
-            service.enabledDescriptions().len,
-            service.queryLocal().len - service.enabledDescriptions().len,
-            std.Io.Timestamp.now(io, .awake).toMilliseconds() - startup_start_ms,
-        });
-    }
-
-    var declarative: ?extensions_registry.Registry = if (extension_service) |service|
-        service.scanDeclarative(folders.items) catch |err| blk: {
-            report(log_service, "extension contribution scan failed: {s}", .{@errorName(err)});
-            break :blk null;
-        }
-    else
-        extensions_registry.scan(allocator, io, &.{installed_extensions}) catch |err| blk: {
-            report(log_service, "built-in extension scan failed: {s}", .{@errorName(err)});
-            break :blk null;
-        };
-    defer if (declarative) |*registry| registry.deinit();
-    const tokenizer = @import("../services/textMate/browser/textMateTokenizationFeature.zig");
-    if (declarative) |*registry| tokenizer.setGrammarCatalog(registry.grammars);
-    defer tokenizer.setGrammarCatalog(&.{});
-    infoLog(log_service, "startup: declarative-scan={d}ms", .{
-        std.Io.Timestamp.now(io, .awake).toMilliseconds() - startup_start_ms,
-    });
+    var ext_bootstrap: ExtensionBootstrap = undefined;
+    try ext_bootstrap.initInPlace(allocator, io, init.environ_map, profile, installed_extensions, folders.items, log_service, startup_start_ms);
+    defer ext_bootstrap.deinit();
 
     const runtime_dir = try std.fs.path.resolveAlloc(allocator, &.{ executable_dir, "../lib/minecode" });
     defer allocator.free(runtime_dir);
@@ -512,97 +737,17 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     // the terminal round-trip with local workbench initialization below.
     const probe_session = try terminal_session.startProbe();
 
-    // Give file-only windows a stable identity even without --session.
-    var empty_identity: ?[]u8 = null;
-    defer if (empty_identity) |value| allocator.free(value);
-    if (folders.items.len == 0 and args.session == null) {
-        var hash = std.hash.Wyhash.init(0);
-        hash.update(cwd_path);
-        for (paths) |path| {
-            hash.update("\x00");
-            hash.update(path);
-        }
-        empty_identity = try std.fmt.allocPrint(allocator, ".minecode-window-{x}", .{hash.final()});
-    }
-    const identity = args.session orelse empty_identity;
-    // External editors have no workspace memento, disk backups or saved
-    // layout. Without a backup tracker the normal shutdown veto asks to save.
-    const workspace_profile = if (args.editor or args.pager) null else profile.user_data_dir;
-    const workspace_storage_path = if (workspace_profile) |dir| try workspaceStoragePath(allocator, io, dir, folders.items, identity) else null;
-    defer if (workspace_storage_path) |path| allocator.free(path);
-    // Explicit session files have an independent backup identity even in the
-    // same folder workspace. Layout storage remains workspace scoped.
-    const explicit_backup_storage = if (args.session) |path| if (profile.user_data_dir) |dir| try workspaceStoragePath(allocator, io, dir, &.{}, path) else null else null;
-    defer if (explicit_backup_storage) |path| allocator.free(path);
-    const window_directory = if (explicit_backup_storage orelse workspace_storage_path) |path| std.fs.path.dirname(path) else null;
-    var backup_service: ?BackupService = if (window_directory) |dir|
-        @import("../services/workingCopy/electron-browser/windowBackups.zig").openWindowBackups(allocator, io, dir, reload_state.backup_root) catch |err| blk: {
-            if (reloading and reload_state.backup_root != null) return err;
-            report(log_service, "working-copy backups unavailable: {s}", .{@errorName(err)});
-            break :blk null;
-        }
-    else
-        null;
-    defer if (backup_service) |*backups| backups.deinit();
-    const automatic_session = if (backup_service) |*backups| blk: {
-        const root = backups.disk.?.root;
-        const directory = if (std.mem.eql(u8, std.fs.path.basename(root), "Backups")) window_directory.? else root;
-        break :blk try std.fs.path.join(allocator, &.{ directory, "editors.state.json" });
-    } else null;
-    defer if (automatic_session) |path| allocator.free(path);
-    // The explicit session path belongs to its primary window. A second
-    // live window sharing that path gets its own editor memento too.
-    const session_path = if (backup_service != null and !std.mem.eql(u8, std.fs.path.basename(backup_service.?.disk.?.root), "Backups")) automatic_session else args.session orelse automatic_session;
-
-    var file_serializer: ?FileEditorSerializer = null;
-    defer if (file_serializer) |*value| value.deinit();
-    var image_serializer: ?ImagePreviewEditorInputSerializer = null;
-    const DiffSerializer = @import("../common/editor/diffEditorInput.zig").DiffEditorSerializer;
-    var diff_serializer: ?DiffSerializer = null;
-    const multi_diff = @import("../contrib/multiDiffEditor/browser/multiDiffEditorInput.zig");
-    var multi_diff_serializer = multi_diff.MultiDiffEditorSerializer.init(allocator);
-    var untitled_serializer: @import("../common/editor/textResourceEditorInput.zig").UntitledSerializer = .{
-        .allocator = allocator,
-        .backups = if (backup_service) |*value| value else null,
-    };
-    var registry: ?EditorFactoryRegistry = null;
-    defer if (registry) |*value| value.deinit();
-    {
-        // The workbench status bar takes one row and each group's tab strip
-        // takes one; restored editors are opened as workbench panes, so their
-        // content height is the remaining rows.
-        const restored_editor_height = @max(size.height -| 2, 1);
-        file_serializer = FileEditorSerializer.init(allocator, io, size.width, restored_editor_height);
-        file_serializer.?.backups = if (backup_service) |*value| value else null;
-        image_serializer = ImagePreviewEditorInputSerializer.init(allocator);
-        registry = EditorFactoryRegistry.init(allocator);
-        try registry.?.registerEditorSerializerFactory(@import("../common/editor/textResourceEditorInput.zig").TextResourceEditorInput.ID, .{ .context = &untitled_serializer, .create = @TypeOf(untitled_serializer).create });
-        try registry.?.registerEditorSerializerFactory(FileEditorInput.TYPE_ID, factory_registry.SerializerFactory.bound(FileEditorSerializer, &file_serializer.?));
-        try registry.?.registerEditorSerializerFactory(ImagePreviewEditorInput.ID, factory_registry.SerializerFactory.bound(ImagePreviewEditorInputSerializer, &image_serializer.?));
-        diff_serializer = DiffSerializer.init(allocator, &registry.?);
-        try registry.?.registerEditorSerializerFactory(@import("../common/editor/diffEditorInput.zig").ID, factory_registry.SerializerFactory.bound(DiffSerializer, &diff_serializer.?));
-        try registry.?.registerEditorSerializerFactory(multi_diff.ID, factory_registry.SerializerFactory.bound(multi_diff.MultiDiffEditorSerializer, &multi_diff_serializer));
-    }
-
-    const profile_storage_path = if (args.pager) null else if (profile.user_data_dir) |dir| try std.fs.path.join(allocator, &.{ dir, "User", "globalStorage", "state.vscdb" }) else null;
-    defer if (profile_storage_path) |path| allocator.free(path);
-    const application_storage_path = if (args.pager) null else if (profile.user_data_dir) |dir| try std.fs.path.join(allocator, &.{ dir, "User", "globalStorage", "application.state.vscdb" }) else null;
-    defer if (application_storage_path) |path| allocator.free(path);
-    const shared_storage_path = if (args.pager) null else if (profile.user_data_dir) |dir| try std.fs.path.join(allocator, &.{ dir, "sharedStorage", "state.vscdb" }) else null;
-    defer if (shared_storage_path) |path| allocator.free(path);
-    const startup_options: @import("./terminalWorkbench.zig").IWorkbenchOptions = .{
-        .initial_user_settings_paths = profile.settings_paths,
-        .initial_workspace_folders = folders.items,
-        .initial_workspace_names = if (reloading) reload_state.names else &.{},
-        .initial_workspace_configuration = if (reloading) reload_state.configuration else null,
-        .working_copy_backups = if (backup_service) |*value| value else null,
-        .initial_declarative = if (declarative) |*decl_ext| decl_ext else null,
-        .profile_storage_path = profile_storage_path,
-        .application_storage_path = application_storage_path,
-        .shared_storage_path = shared_storage_path,
-        .workspace_storage_path = workspace_storage_path,
-        .pty_host = !args.pager,
-    };
+    var session_boot: SessionBootstrap = undefined;
+    try session_boot.initInPlace(allocator, io, args, profile, cwd_path, paths, folders.items, reloading, reload_state, size, log_service);
+    defer session_boot.deinit();
+    const startup_options = session_boot.workbenchOptions(
+        profile,
+        folders.items,
+        reloading,
+        reload_state,
+        if (ext_bootstrap.declarative) |*decl_ext| decl_ext else null,
+        args.pager,
+    );
 
     var surface: ui.Window = undefined;
     try terminal_workbench.initUiWindow(&surface, allocator, size.width, size.height);
@@ -610,10 +755,10 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     var workbench: *Workbench = undefined;
     var restored = false;
     if (reloading) {
-        workbench = try startWorkbenchWithOptions(allocator, io, &surface, &.{}, .{ .data = reload_state.part, .registry = &registry.? }, startup_options);
+        workbench = try startWorkbenchWithOptions(allocator, io, &surface, &.{}, .{ .data = reload_state.part, .registry = &session_boot.registry.? }, startup_options);
         restored = true;
-    } else if (session_path != null and (args.session != null or files.items.len == 0 or (backup_service != null and backup_service.?.backupCount() > 0))) {
-        const loaded = session.loadPart(allocator, io, session_path.?) catch |err| blk: {
+    } else if (session_boot.session_path != null and (args.session != null or files.items.len == 0 or (session_boot.backup_service != null and session_boot.backup_service.?.backupCount() > 0))) {
+        const loaded = session.loadPart(allocator, io, session_boot.session_path.?) catch |err| blk: {
             report(log_service, "session load failed: {s}", .{@errorName(err)});
             break :blk null;
         };
@@ -621,7 +766,7 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
             var owned = data;
             defer owned.deinit(allocator);
 
-            const created = startWorkbenchWithOptions(allocator, io, &surface, &.{}, .{ .data = data, .registry = &registry.? }, startup_options) catch |err| blk: {
+            const created = startWorkbenchWithOptions(allocator, io, &surface, &.{}, .{ .data = data, .registry = &session_boot.registry.? }, startup_options) catch |err| blk: {
                 report(log_service, "session restore failed: {s}", .{@errorName(err)});
                 break :blk @as(?*Workbench, null);
             };
@@ -637,14 +782,14 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
         infoLog(log_service, "session restored: {d} tab(s)", .{workbench.tabCount()});
     }
     if (!restored) {
-        if (!args.pager and files.items.len == 0 and folders.items.len == 0 and !reloading and (backup_service == null or backup_service.?.backupCount() == 0)) {
+        if (!args.pager and files.items.len == 0 and folders.items.len == 0 and !reloading and (session_boot.backup_service == null or session_boot.backup_service.?.backupCount() == 0)) {
             report(log_service, "no files or folders to open and no restorable session", .{});
             return 0;
         }
-        workbench = try startWorkbenchWithOptions(allocator, io, &surface, &.{}, if (registry) |*value| .{ .registry = value } else null, startup_options);
+        workbench = try startWorkbenchWithOptions(allocator, io, &surface, &.{}, if (session_boot.registry) |*value| .{ .registry = value } else null, startup_options);
     }
-    if (file_serializer) |*value| value.clearResolvedDocuments();
-    untitled_serializer.models = workbench.text_model_api;
+    if (session_boot.file_serializer) |*value| value.clearResolvedDocuments();
+    session_boot.untitled_serializer.models = workbench.text_model_api;
     infoLog(log_service, "startup: workbench-init={d}ms", .{
         std.Io.Timestamp.now(io, .awake).toMilliseconds() - startup_start_ms,
     });
@@ -691,7 +836,7 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     // the sequence and the frame is unaffected.
     workbench.setPointerShapes(true);
     if (!args.pager) {
-        if (extension_service) |service| {
+        if (ext_bootstrap.service) |service| {
             workbench.setExtensionsService(service);
             try service.attachUpdateChecks(workbench.configuration_api, workbench.lifecycle_api, workbench.storage_api);
         }
@@ -703,7 +848,7 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
 
     try workbench.prepareSidebarFromWorkspace();
     const LayoutStorage = @import("../services/storage/browser/layoutStorage.zig").LayoutStorage;
-    var layout_storage: ?LayoutStorage = if (workspace_profile) |dir| try .init(workbench.allocator, workbench.io, workbench.layout, workbench.workspace.getWorkspace().folders.items, dir, identity) else null;
+    var layout_storage: ?LayoutStorage = if (session_boot.workspace_profile) |dir| try .init(workbench.allocator, workbench.io, workbench.layout, workbench.workspace.getWorkspace().folders.items, dir, session_boot.identity) else null;
     defer if (layout_storage) |*storage| storage.deinit();
     var saved_layout: ?@import("../browser/layout.zig").Layout.WorkspaceState = null;
     if (layout_storage) |*storage| {
@@ -718,13 +863,7 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
         if (reload_state.layout_profile) |sizes| try workbench.layout.restorePartSizes(sizes);
     }
     try workbench.layout.initializeSidebarVisibility(saved_layout);
-    // Color themes come from the enabled declarative catalog: the installed
-    // built-ins (including theme-defaults) followed by user extensions in
-    // scan order, so later registrations still win for duplicate theme ids. A
-    // missing submodule leaves only the fallback syntax theme installed by the
-    // workbench. Apply before opening files so async grammar warmups and new
-    // tabs start with the configured theme.
-    if (declarative) |*decl_ext| {
+    if (ext_bootstrap.declarative) |*decl_ext| {
         workbench.registerThemeSources(decl_ext.themes) catch |err| {
             report(log_service, "extension themes unavailable: {s}", .{@errorName(err)});
         };
@@ -733,49 +872,15 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     infoLog(log_service, "startup: themes={d}ms", .{
         std.Io.Timestamp.now(io, .awake).toMilliseconds() - startup_start_ms,
     });
-    const diff_request: ?struct { original: []const u8, modified: []const u8 } =
-        if (files.items.len == 2 and folders.items.len == 0) .{ .original = files.items[0], .modified = files.items[1] } else null;
     var merge_session: ?*MergeEditorSession = null;
     defer if (merge_session) |value| value.deinit();
     var page: ?pager.Page = null;
     defer if (page) |*value| value.deinit();
-    if (source) |*stream| {
-        page = try pager.Page.open(allocator, io, stream, workbench.text_model_api, workbench.editor_api);
-    } else if (!restored) {
-        if (args.merge and merge_request != null) {
-            try workbench.openPath(merge_request.?.result);
-            if (workbench.findOpenInput(merge_request.?.result)) |file_input| {
-                merge_session = try MergeEditorSession.create(
-                    allocator,
-                    io,
-                    merge_request.?.base,
-                    merge_request.?.input1,
-                    merge_request.?.input2,
-                    merge_request.?.result,
-                    file_input.document,
-                    workbench.configuration,
-                );
-                var status_buffer: [128]u8 = undefined;
-                workbench.setStatusHint("{s}", .{merge_session.?.stateText(&status_buffer)});
-            }
-        } else if (args.diff and diff_request != null) {
-            try workbench.openFileDiff(diff_request.?.original, diff_request.?.modified);
-        } else {
-            for (files.items) |path| {
-                if (args.editor) {
-                    try workbench.openPathWithOptions(path, .{ .pinned = true, .force_text = true });
-                } else if (args.goto) {
-                    try openGotoPath(allocator, workbench, path);
-                } else {
-                    try workbench.openPath(path);
-                }
-            }
-        }
-    }
+    try openInitialEditors(allocator, io, args, workbench, files.items, folders.items, merge_request, restored, &source, &page, &merge_session);
 
-    if (backup_service) |*backups| {
-        try recoverWorkingCopies(workbench.allocator, backups, &workbench.working_copy_service, workbench.editor_api, &registry.?);
-        file_serializer.?.clearResolvedDocuments();
+    if (session_boot.backup_service) |*backups| {
+        try recoverWorkingCopies(workbench.allocator, backups, &workbench.working_copy_service, workbench.editor_api, &session_boot.registry.?);
+        session_boot.file_serializer.?.clearResolvedDocuments();
     }
 
     // Native Vim and Helix are compiled-in modal built-ins. Their runtimes
@@ -811,8 +916,8 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     });
 
     var session_writer: WindowSessionOnShutdown = undefined;
-    if (session_path) |path| {
-        session_writer = .{ .allocator = workbench.allocator, .io = workbench.io, .part = workbench.part, .registry = &registry.?, .path = path, .log = log_service, .report_err = reportText };
+    if (session_boot.session_path) |path| {
+        session_writer = .{ .allocator = workbench.allocator, .io = workbench.io, .part = workbench.part, .registry = &session_boot.registry.?, .path = path, .log = log_service, .report_err = reportText };
         _ = try workbench.core.on_will_shutdown.listen(&session_writer, WindowSessionOnShutdown.save);
         _ = try workbench.storage_api.on_will_save_state.listen(&session_writer, WindowSessionOnShutdown.onWillSaveState);
     }
@@ -882,12 +987,7 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
         .fallback_slot = &fallback_ext_start,
     };
 
-    const has_enabled_extensions = if (extension_service) |service|
-        service.enabledDescriptions().len > 0
-    else if (declarative) |*catalog|
-        catalog.extensions.len > 0
-    else
-        false;
+    const has_enabled_extensions = ext_bootstrap.hasEnabledExtensions();
     const host_script_path = try std.fs.path.join(allocator, &.{ runtime_dir, "extensionHost.mjs" });
     defer allocator.free(host_script_path);
     const host_bundle_exists = if (std.Io.Dir.cwd().access(io, host_script_path, .{})) |_| true else |_| false;
@@ -896,7 +996,7 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
         // The built-in modal runtimes above own pager input. No Node host.
     } else if (!has_enabled_extensions) {
         infoLog(log_service, "extension host disabled: no enabled extensions installed", .{});
-        if (extension_service) |service| if (profile.user_data_dir) |data_dir| {
+        if (ext_bootstrap.service) |service| if (profile.user_data_dir) |data_dir| {
             extension_runtime = .{ .runtime_host = workbench.extensionHostRuntimeHost(), .service = service, .host = &extension_host, .user_data_dir = data_dir, .runtime_dir = runtime_dir, .proposal_policy = proposal_policy };
             try extension_runtime.?.attach();
         };
@@ -908,12 +1008,12 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
         const user_data_dir = profile.user_data_dir.?;
         std.Io.Dir.cwd().createDirPath(io, user_data_dir) catch {};
         const abstract_extensions = @import("../services/extensions/common/abstractExtensionService.zig");
-        const extension_paths = if (extension_service) |service|
+        const extension_paths = if (ext_bootstrap.service) |service|
             try abstract_extensions.resolveEnabledPaths(allocator, io, service.enabledDescriptions(), runtime_dir)
         else
-            try abstract_extensions.resolveCatalogPaths(allocator, io, declarative.?.extensions, runtime_dir);
+            try abstract_extensions.resolveCatalogPaths(allocator, io, ext_bootstrap.declarative.?.extensions, runtime_dir);
         defer abstract_extensions.freePaths(allocator, extension_paths);
-        if (extension_service) |service| {
+        if (ext_bootstrap.service) |service| {
             extension_runtime = .{ .runtime_host = workbench.extensionHostRuntimeHost(), .service = service, .host = &extension_host, .user_data_dir = user_data_dir, .runtime_dir = runtime_dir, .proposal_policy = proposal_policy };
             try extension_runtime.?.attach();
             extension_runtime.?.startAsync(extension_paths, &ext_start_log, ExtStartLog.onRuntimeStatus) catch |err| {
@@ -1006,12 +1106,12 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
         const now_ms = time_compat.milliTimestamp(workbench.async_io);
         if (try workbench.window_events.dispatchChecked(now_ms)) needs_render = true;
         if (terminal_host.failure) |err| return err;
-        if (shutdown_exit.requested) return finishWindow(workbench.lifecycle.shutdown_reason, workbench.workspace, workbench.working_copy_backups, workbench.layout, workbench.part, &registry.?, next_reload_state, allocator);
+        if (shutdown_exit.requested) return finishWindow(workbench.lifecycle.shutdown_reason, workbench.workspace, workbench.working_copy_backups, workbench.layout, workbench.part, &session_boot.registry.?, next_reload_state, allocator);
         var timeout = workbench.window_events.nextTimeout(now_ms, 250);
         timeout = restore_timer.nextTimeout(timeout);
         const polled = try terminal_host.wait(if (needs_render) 0 else timeout);
         if (terminal_host.failure) |err| return err;
-        if (shutdown_exit.requested) return finishWindow(workbench.lifecycle.shutdown_reason, workbench.workspace, workbench.working_copy_backups, workbench.layout, workbench.part, &registry.?, next_reload_state, allocator);
+        if (shutdown_exit.requested) return finishWindow(workbench.lifecycle.shutdown_reason, workbench.workspace, workbench.working_copy_backups, workbench.layout, workbench.part, &session_boot.registry.?, next_reload_state, allocator);
         if (polled.redraw) needs_render = true;
         const ready = polled.input or terminal_host.hasBufferedInput();
         if (restore_timer.callback != null) try workbench.window_events.dispatchEvent(InputDelivery.restore, .{ &delivery, &restore_timer, !ready and !needs_render });
@@ -1029,7 +1129,7 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
             needs_render = true;
         }
         if (terminal_host.failure) |err| return err;
-        if (shutdown_exit.requested) return finishWindow(workbench.lifecycle.shutdown_reason, workbench.workspace, workbench.working_copy_backups, workbench.layout, workbench.part, &registry.?, next_reload_state, allocator);
+        if (shutdown_exit.requested) return finishWindow(workbench.lifecycle.shutdown_reason, workbench.workspace, workbench.working_copy_backups, workbench.layout, workbench.part, &session_boot.registry.?, next_reload_state, allocator);
         if (needs_render) {
             if (!ready or delivery.refresh_editor) {
                 if (workbench.activeTab()) |current| try current.refresh();
@@ -1119,19 +1219,8 @@ const InputDelivery = struct {
         };
         switch (item.*) {
             .focus => |focused| {
+                if (!focused) self.click_tracker.reset();
                 try workbench.host_service.setFocus(focused);
-                if (!focused) {
-                    self.click_tracker.reset();
-                    workbench.window_events.fireWindowEvent(.pointer_up);
-                    if (workbench.context_menu_service.current != null) {
-                        workbench.context_menu_service.hideContextMenu();
-                        self.needs_render.* = true;
-                    }
-                    if (workbench.editor_drop_target.cancelEditorDrag()) self.needs_render.* = true;
-                    workbench.panel_part.cancelDrag();
-                    workbench.terminal_controller.tabbed_view.cancelDrag();
-                    if (workbench.cancelSashDrag()) self.needs_render.* = true;
-                }
             },
             .key => |*event| {
                 if (event.key == .escape and workbench.editor_drop_target.cancelEditorDrag()) {

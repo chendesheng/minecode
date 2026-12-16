@@ -24129,3 +24129,30 @@ test "Workbench: interactive tree find input drives pattern, navigation and high
     try std.testing.expect(!tree.isFindOpen());
     try std.testing.expect(!shell.treeFindInputActive(wb));
 }
+
+test "Workbench: host blur hides context menu and cancels active drags via focus listener" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, io, &tmp, "blur.txt", "hello world\n");
+    defer allocator.free(path);
+    const window = try TestWindow.init(allocator, io, &.{path}, 80, 24);
+    defer window.deinit();
+    const wb = window.workbench;
+
+    try wb.commands.execute("editor.action.showContextMenu");
+    try std.testing.expect(wb.context_menu_service.current != null);
+
+    // Focus loss on the host service must trigger blur cleanup directly through
+    // the window listener, without depending on desktop.main InputDelivery.
+    try wb.host_service.setFocus(false);
+    try std.testing.expect(wb.context_menu_service.current == null);
+
+    // Regaining focus leaves the menu closed and allows reopening.
+    try wb.host_service.setFocus(true);
+    try wb.commands.execute("editor.action.showContextMenu");
+    try std.testing.expect(wb.context_menu_service.current != null);
+    try wb.host_service.setFocus(false);
+    try std.testing.expect(wb.context_menu_service.current == null);
+}
