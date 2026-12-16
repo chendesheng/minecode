@@ -19,6 +19,7 @@ const codeeditor = @import("../../../browser/codeeditor.zig");
 pub const Controller = struct {
     allocator: Allocator,
     view: ?MarkersView = null,
+    factory: Factory = undefined,
     mode_key: ?contextkey.IContextKey = null,
     keys: ?contextkey.IContextKeyService = null,
     state: markers_view_state.State,
@@ -27,8 +28,19 @@ pub const Controller = struct {
     activity: @import("markers.contribution.zig").ActivityUpdater = .{},
     const composite = @import("../../../browser/parts/paneCompositePart.zig");
 
-    pub fn compositeBody(self: *Controller) composite.CompositeBody {
-        return .{
+    // ViewPaneContainer.createView instantiates its descriptor on first
+    // reveal. The terminal body supplies the stable placement for the view.
+    pub const Factory = struct {
+        instantiation: *@import("../../../../platform/instantiation/common/instantiationService.zig").InstantiationService,
+        window: *@import("../../../../base/common/windowDispatch.zig").Queue,
+        lists: *ListService,
+        storage: *storage_mod.StorageService,
+        highlight_host: codeeditor.Host,
+    };
+
+    pub fn register(self: *Controller, pane: *composite.PaneCompositePart, factory: Factory) !void {
+        self.factory = factory;
+        try pane.registerBody(@import("../common/markers.zig").Markers.MARKERS_CONTAINER_ID, .{
             .context = self,
             .title_menu_id = @import("../../../../platform/actions/common/actions.zig").menu_ids.ViewTitle,
             .mount = mountBody,
@@ -36,12 +48,13 @@ pub const Controller = struct {
             .layout_controls = layoutControls,
             .unmount = unmountBody,
             .layout = layoutBody,
-        };
+        });
     }
 
     fn mountBody(context: *anyopaque, parent: *ui.Node) !void {
         const self: *Controller = @ptrCast(@alignCast(context));
-        if (self.view) |*view| try view.mount(parent);
+        if (self.view == null) try self.factory.instantiation.invokeFunction(createView, .{self});
+        try self.view.?.mount(parent);
     }
 
     fn hasView(context: *anyopaque) bool {
@@ -98,18 +111,10 @@ pub const Controller = struct {
         self.keys = service;
     }
 
-    pub fn ensureView(
-        accessor: ServicesAccessor,
-        self: *Controller,
-        window: *@import("../../../../base/common/windowDispatch.zig").Queue,
-        lists: *ListService,
-        storage: *storage_mod.StorageService,
-        highlight_host: codeeditor.Host,
-    ) !void {
-        if (self.view != null) return;
+    fn createView(accessor: ServicesAccessor, self: *Controller) !void {
         const keys = self.keys orelse return error.MissingContextKeyService;
         self.view = @as(MarkersView, undefined);
-        self.view.?.init(self.allocator, keys, self.mode_key.?, window) catch |err| {
+        self.view.?.init(self.allocator, keys, self.mode_key.?, self.factory.window) catch |err| {
             self.view = null;
             return err;
         };
@@ -126,11 +131,11 @@ pub const Controller = struct {
         const editors = try accessor.get(@import("../../../services/editor/common/editorService.zig").editor_service_id);
         try self.view.?.bindEditorService(editors.*);
         try self.quickfix.attach(accessor, &self.view.?);
-        self.view.?.range_highlights = .init(self.allocator, highlight_host);
+        self.view.?.range_highlights = .init(self.allocator, self.factory.highlight_host);
         self.view.?.setService(try accessor.get(@import("../../../../platform/markers/common/markerService.zig").marker_service_id));
-        try self.view.?.attachList(lists);
+        try self.view.?.attachList(self.factory.lists);
         self.state.configuration = configuration_api;
-        self.state.storage = storage;
+        self.state.storage = self.factory.storage;
         self.state.view = &self.view.?;
         errdefer self.state.view = null;
         try self.state.ensureMemento();

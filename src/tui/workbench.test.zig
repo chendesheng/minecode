@@ -3223,6 +3223,20 @@ test "Workbench: Problems panel, status count and range highlight" {
     try std.testing.expect(workbench.activity_service.getContainerBadgeDescription(PROBLEMS_CONTAINER_ID) == null);
 }
 
+test "Workbench: panel mounting creates Problems once without a window open callback" {
+    const window = try TestWindow.init(std.testing.allocator, std.testing.io, &.{}, 90, 16);
+    defer window.deinit();
+    const wb = window.workbench;
+    try std.testing.expect(wb.markers_controller.view == null);
+    try std.testing.expect(try wb.panel_part.openPaneCompositeWithFocus(PROBLEMS_CONTAINER_ID, false));
+    const view = if (wb.markers_controller.view) |*value| value else return error.MissingProblemsView;
+    const root = view.body.element orelse return error.MissingProblemsBody;
+    try std.testing.expect(view.service == &wb.marker_service);
+    _ = try wb.panel_part.pane.hideActiveComposite();
+    try std.testing.expect(try wb.panel_part.openPaneCompositeWithFocus(PROBLEMS_CONTAINER_ID, false));
+    try std.testing.expectEqual(root, wb.markers_controller.view.?.body.element.?);
+}
+
 test "Workbench: diagnostics outlive language activation and populate restored Problems" {
     const window = try TestWindow.init(std.testing.allocator, std.testing.io, &.{}, 90, 16);
     defer window.deinit();

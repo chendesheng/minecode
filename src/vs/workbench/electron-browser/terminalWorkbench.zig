@@ -1688,7 +1688,13 @@ pub const TerminalWorkbench = struct {
         try self.panel_part.pane.registerBody(OUTPUT_VIEW_ID, Body.viewSlot(@import("../contrib/output/browser/outputView.zig").OutputViewPane, &self.output_view));
         try self.panel_part.pane.registerBody(DEBUG_PANEL_ID, Body.viewSlot(Repl, &self.repl_view));
         try self.panel_part.pane.registerBody(BulkEditPane.ID, Body.viewSlot(BulkEditPane, &self.bulk_edit_preview));
-        try self.panel_part.pane.registerBody(PROBLEMS_CONTAINER_ID, self.markers_controller.compositeBody());
+        try self.markers_controller.register(&self.panel_part.pane, .{
+            .instantiation = self.instantiation,
+            .window = &self.window_events,
+            .lists = &self.lists,
+            .storage = self.storage_service,
+            .highlight_host = range_highlight_mod.Host.forEditorPart(self.part, self.io),
+        });
         try self.panel_part.pane.registerBody(TERMINAL_CONTAINER_ID, self.terminal_controller.compositeBody());
         self.terminal_controller.initServices();
         self.github_publish = .{
@@ -2889,16 +2895,6 @@ pub const TerminalWorkbench = struct {
         if (self.search_window.view) |view| view.blur();
     }
 
-    fn ensureProblemsView(self: *TerminalWorkbench) !void {
-        try self.instantiation.invokeFunction(markers_window_controller.Controller.ensureView, .{
-            &self.markers_controller,
-            &self.window_events,
-            &self.lists,
-            self.storage_service,
-            range_highlight_mod.Host.forEditorPart(self.part, self.io),
-        });
-    }
-
     /// Upstream `workbench.actions.view.problems`: open the Problems container
     /// in the panel and move focus to the list.
     pub fn showProblems(self: *TerminalWorkbench) !void {
@@ -2940,7 +2936,6 @@ pub const TerminalWorkbench = struct {
 
     fn openPanelContainerWithFocus(self: *TerminalWorkbench, id: []const u8, focus: bool) !bool {
         const was_hidden = !self.layout.isVisible(.panel);
-        if (std.mem.eql(u8, id, PROBLEMS_CONTAINER_ID)) try self.ensureProblemsView();
         if (!try self.panel_part.openPaneCompositeWithFocus(id, focus)) return false;
         if (was_hidden) try self.layout.onPanelOpened();
         try self.syncPanelContainerVisibility();
