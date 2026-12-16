@@ -76,7 +76,7 @@ pub fn ModalEditorPart(comptime GroupView: type) type {
             const y = if (custom) |b| std.math.clamp(b.y, a.y, a.y + a.height - h) else @max(a.y, (a.y + a.height - h) / 2);
             self.bounds = .{ .x = x, .y = y, .width = w, .height = h };
             view.rect = ui.Rect.fromFloats(@floatFromInt(x + 1), @floatFromInt(y + 1), @floatFromInt(w -| 2), @floatFromInt(h -| 2));
-            view.updatePartOptions(if (self.use_modal_for_all and view.tabs.items.len > 1) .multiple else .none, false);
+            view.updatePartOptions(if (self.use_modal_for_all and view.group.model.count() > 1) .multiple else .none, false);
             view.layout();
         }
 

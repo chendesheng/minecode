@@ -1341,6 +1341,13 @@ const TestView = struct {
     visible: bool = true,
     boundary_sashes: ?sash_mod.IBoundarySashes = null,
     on_did_focus: Emitter(*TestView),
+    tabs_mode: @import("../../../services/layout/browser/layoutService.zig").EditorTabsMode = .multiple,
+    breadcrumbs: bool = true,
+
+    pub fn updatePartOptions(self: *TestView, tabs_mode: @import("../../../services/layout/browser/layoutService.zig").EditorTabsMode, breadcrumbs: bool) void {
+        self.tabs_mode = tabs_mode;
+        self.breadcrumbs = breadcrumbs;
+    }
 
     pub fn init(allocator: Allocator, group: *editor_groups.EditorGroup) TestView {
         return .{ .group = group, .on_did_focus = Emitter(*TestView).init(allocator) };
@@ -1384,6 +1391,18 @@ test "EditorPart: creates the first group view and lays it out" {
     part.layout(ui.Rect.fromFloats(0, 0, 40, 10));
     try std.testing.expectEqual(@as(usize, 40), ui.cell.snap(part.group_views.items[0].rect.floatW()));
     try std.testing.expectEqual(@as(usize, 1), part.group_views.items[0].layouts);
+}
+
+test "EditorPart: modal layout hides the single editor title and breadcrumbs" {
+    const service = try editor_groups.EditorGroupsService.init(std.testing.allocator, .{});
+    defer service.deinit();
+    const part = try TestPart.init(std.testing.allocator, service);
+    defer part.deinit();
+    part.modal.layoutContainer(null, 100, 40, 1);
+    const view = try part.createModalEditorPart();
+    try std.testing.expectEqual(.none, view.tabs_mode);
+    try std.testing.expect(!view.breadcrumbs);
+    try std.testing.expect(view.layouts > 0);
 }
 
 test "EditorPart: splitGroup inserts a view and removeView demotes the branch" {
