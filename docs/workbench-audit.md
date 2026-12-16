@@ -131,7 +131,7 @@ events update the active view. The window resolver receives unconsumed
 keys, including the editor-focus fallback for Escape. The integrated
 terminal uses its mounted listener for shell keys and bracketed paste.
 
-## Presentation ownership on 2026-12-16
+## Presentation ownership on 2026-12-17
 
 The activity bar, sidebar, editor, panel and status bar each own their window
 presentation callback. Layout provides the bounds and applies the main
@@ -141,6 +141,16 @@ last within the editor area. The sidebar and panel delegate to the registered
 composite body, following `CompositePart.showComposite` and `layout`.
 The terminal adapts the browser's content dimension to cell bounds and
 reserves space for the terminal toolbar on the panel title row.
+
+The composite bar subscribes to container activities through each
+`ViewContainerActivityAction`. Removal disposes the action's listener.
+The sidebar title gets its cell placement from `Part.layout` and listens to
+color theme changes. In `abstractTree.ts`, `onDidChangeValue` publishes the
+pattern before `applyPattern` refilters, moves focus and calls `render`.
+The terminal forwards that sequence to the list title. It also renders the
+focused match ordinal and a visible `/` query for type navigation. A repaint
+alone used to pull match counts and mode from the tree. The regression
+tests check the text before that repaint. The title still shares list focus.
 
 `ActivityUpdater` starts at Restored and updates the Problems badge when
 diagnostics change. The fixed Problems container displays separate error

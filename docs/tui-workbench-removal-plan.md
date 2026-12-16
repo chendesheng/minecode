@@ -411,10 +411,17 @@ configuration and some feature consumers.
   The registered parts, views and controls own their labels. Integration
   tests cover retained list search, tree find, Problems filters and
   placeholder nodes over repeated presentation.
-- [ ] Finish updating labels, badges, placeholders, list search, tree find,
-  Problems filters and Search Editor queries from the same events as
-  upstream. For example, `SidebarPart.beforePaint` still collects activity
-  badges and asks the list search controller to render the title overlay.
+- [ ] Finish updating labels, placeholders, Problems filters and Search
+  Editor queries from the same events as upstream. Placeholder updates
+  in the sidebar and panel still run at paint.
+- [x] Drive the retained title input from type navigation, tree find, part
+  layout and theme changes. Query changes precede filtering. Match status
+  follows projection and focus. The shared list focus still uses a cursor
+  provider which measures the rendered query segment.
+- [x] Move container badge updates onto `ViewContainerActivityAction`.
+  Sidebar, panel and activity rail items subscribe to activity changes.
+  The terminal displays the first description and uses a compact glyph
+  on the rail. The horizontal bar has no fixed badge count limit.
 - [ ] Keep layout policy in Layout, Grid, SplitView and the registered parts.
   Port CSS by hand following the [stylesheet rules](css.md). Check class ID
   ranges across the shared editor and workbench document.

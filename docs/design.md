@@ -2175,15 +2175,30 @@ remains separate from the service's optional delegate.
 
 ### Activity bar and side bar
 
-- The activity bar is split into the ported model
-  (`src/vs/workbench/browser/parts/activitybar/activitybarPart.zig`), the
-  activity service model
-  (`src/vs/workbench/services/activity/browser/activityService.zig`) and the
-  terminal view (`src/vs/workbench/browser/parts/activitybar/activitybarPart.zig`). The Search activity shows a badge
-  dot while matches are present (the exact count is in the panel); the service
-  also supports view and global badges. It
-  switches between the Explorer, Search, Source Control and Extensions
-  containers; Explorer is wired to the file tree, Search to the workspace
+- The sidebar title displays the active list's type-navigation query or
+  tree find input. `AbstractTree` publishes the new pattern before it
+  refilters. Its find view updates after projection and focus changes,
+  including a terminal match ordinal. `listSearch.Controller` releases
+  its view listener on blur, close and disposal. The breadcrumb picker
+  forwards the visible tree's events. The terminal uses one retained
+  title across these modes and measures its query box for the caret.
+  The list retains keyboard focus. Upstream uses a separate tree find
+  widget and keeps list type navigation invisible.
+- Each composite bar item owns a `ViewContainerActivityAction` from
+  `src/vs/workbench/browser/parts/paneCompositeBar.zig`. It reads the
+  first badge description on creation and subscribes to changes for
+  its own container. Reordering preserves that subscription. Removal
+  releases it. The terminal activity rail and horizontal sidebar show
+  one digit or a marker for larger counts. Panel tabs display the text
+  supplied by the activity. These views no longer fetch descriptions
+  from the service during paint. The horizontal bar can show badges
+  on every visible item that fits the viewport.
+- `activityService.zig` supports container, view and global activities.
+  Search shows a dot when matches are present. The Search panel has
+  the exact count.
+- `activitybarPart.zig` switches between the Explorer, Search, Source
+  Control and Extensions containers. Explorer is wired to the file tree,
+  Search to the workspace
   text-search panel, Source Control to the git SCM view and Extensions to the
   local extension inventory described in [Using minecode](usage.md#extensions-side-panel). `Alt-1..4` switches containers
   while the side panel has focus. There is no Settings container: upstream's
