@@ -199,16 +199,21 @@ declarations, `registerSingleton`, `getSingletonServiceDescriptors` and typed
 `createInstance`. The singleton registry is owned by the composition root for
 each window instead of a module-level array, so two windows get independent
 service instances while a window's action and contribution share one. Eager
-declared dependencies are constructed before their consumer; delayed
-descriptors are created on the first lookup. `OutlineModelService`,
+dependencies are constructed before the consumer. `OutlineModelService`,
 `CodeLensCache`, `LanguageFeatureDebounceService`,
-`TextResourceConfigurationService` and `GitService` now register through that
-registry as delayed singletons. `TerminalWorkbench.code_lens_cache` and the
-window's eager cache resolution were removed; the CodeLens controller and the
-regression test resolve the cache through the instantiation service.
-Proxy-based early event subscription and idle activation for delayed services
-remain unported because Zig has no runtime property lookup on service
-values.
+`TextResourceConfigurationService` and `GitService` register as delayed
+singletons. Declared delayed dependencies and `getDelayed` queue one idle
+task per service in the descriptor owner's scope. `DelayedService.listen`
+records early event subscriptions in order. The returned subscription
+can detach before or after construction. A concrete lookup cancels
+pending work and constructs immediately. Disposal cancels idle tasks
+and disconnects listeners before owned services are destroyed.
+
+The Zig reference replaces JavaScript property interception. A factory
+that uses `accessor.get` still requests a concrete value. CodeLens injects
+a reference and first reads the cache after the enabled and model size
+checks in `_onModelChange`. The diff widget test uses the real cache
+registration and checks the transition with both sides mounted.
 
 Problems view ownership now sits with the markers contribution:
 `markersQuickFix.Controller` owns quick-fix requests/actions/pickers and

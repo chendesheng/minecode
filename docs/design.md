@@ -1449,8 +1449,11 @@ in [terminal-ui.md](terminal-ui.md).
 
 ### Desktop startup and terminal input
 
-The desktop composition entry creates the window-scoped service collection,
-loads user settings and attaches native listeners before Ready.
+DesktopMain creates the window-scoped service collection and initializes
+application, shared, profile and workspace storage before constructing
+the portable Workbench in place. Each unavailable SQLite scope logs its
+error and keeps its in-memory store. The desktop loads user settings and
+attaches native listeners before Ready.
 Workbench.startup resolves services, starts contributions and editor
 factories, creates the context-key handler, parts and notifications,
 builds the layout and restores
@@ -1458,6 +1461,14 @@ editors. DesktopMain then creates NativeWindow through the returned
 instantiation service. NativeWindow observes completed shutdown and tracks
 wait files for external editing and paging. The terminal document is ready
 synchronously. Its host loop joins input handlers before desktop teardown.
+
+A delayed dependency or `ServicesAccessor.getDelayed` schedules a task on
+the service owner's window idle queue. The typed handle can subscribe to
+events before activation. A concrete lookup activates the service and
+cancels pending idle work. The owner detaches early subscriptions and
+cancels idle work on disposal. Direct `accessor.get` still requests an
+instance. The CodeLens controller can now bind to a disabled diff pane
+without opening the cache during construction.
 
 The desktop sends each decoded key to the document. The focused
 element receives keydown before the window binding listener. Reloading

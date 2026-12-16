@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `fa188f38b`.
+This snapshot covers the 2026-12-17 working tree based on `2bc947533`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -10,16 +10,17 @@ Paths are relative to `src/vs/workbench/`.
 
 | File | Lines | Responsibility | Remaining work |
 | --- | ---: | --- | --- |
-| `browser/workbench.zig` | 335 | Strict instantiation, registry startup, context-key handler, lifecycle listeners, part construction, notifications, layout and restore | Separate the cell geometry and editor listener dependencies still reached through Layout |
-| `electron-browser/desktop.main.zig` | 1051 | DesktopMain.open, launch setup, restore and reload, launch options, input delivery | Finish separating launch-only service setup from the renderer |
+| `browser/workbench.zig` | 336 | Strict instantiation, registry startup, context-key handler, lifecycle listeners, part construction, notifications, layout and restore | Separate the cell geometry and editor listener dependencies still reached through Layout |
+| `electron-browser/desktop.main.zig` | 1060 | DesktopMain.open, launch setup, restore and reload, launch options, input delivery | Finish separating launch-only service setup from the renderer |
 | `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
 | `electron-browser/terminalHost.zig` | 243 | Readiness, decoding, resize, presentation and image reports | Keep terminal report normalization at the boundary |
-| `electron-browser/terminalWorkbench.zig` | 5941 | Concrete storage, service and context bindings, part wiring and feature adapters | Split configuration and context initialization, provider setup and remaining feature callbacks |
+| `electron-browser/terminalWorkbench.zig` | 5920 | Concrete storage, service and context bindings, part wiring and feature adapters | Split configuration and context initialization, provider setup and remaining feature callbacks |
 
 The production import graph has no `src/tui/` exceptions. The earlier
 `terminalServices.zig` adapter and `browser/workbenchHost.zig` have been
-removed. DesktopMain and TerminalWorkbench still import each other. Only
-DesktopMain imports TerminalHost in production.
+removed. TerminalWorkbench imports DesktopMain for the portable Workbench
+and options types. DesktopMain constructs the workbench. Only DesktopMain
+imports TerminalHost in production.
 
 ## Direct importers
 
@@ -29,7 +30,7 @@ These are explicit Zig imports. Paths here are relative to `src/`, with
 | Module | Production | Tests and benchmarks |
 | --- | --- | --- |
 | `desktop/terminalWorkbench.zig` | `desktop/terminalHost.zig`, `desktop/desktop.main.zig` | `tui/workbench.test.zig`, `tui/gitTestFixture.zig` |
-| `desktop/terminalHost.zig` | `desktop/desktop.main.zig` | `tui/app.test.zig`, `tui/benchmark.zig`, `tui/test/goldenFrame.zig`, `tui/workbench.test.zig`, `tui_tests.zig`, `extension_host_tests.zig` |
+| `desktop/terminalHost.zig` | `desktop/desktop.main.zig` | `tui/app.test.zig`, `tui/benchmark.zig`, `tui/test/goldenFrame.zig`, `tui/workbench.test.zig`, `tui_tests.zig`, `extension_host_tests.zig`, `vs/workbench/test/browser/workbenchTestServices.zig` |
 | `desktop/desktop.main.zig` | `main.zig`, `vs/code/electron-main/app.zig`, `desktop/terminalWorkbench.zig` | `tui/app.test.zig`, `tui/benchmark.zig`, `tui/workbench.test.zig`, `vs/workbench/test/browser/workbenchTestServices.zig` |
 | `desktop/window.zig` | `vs/code/electron-main/app.zig`, `desktop/desktop.main.zig`, `desktop/terminalWorkbench.zig`, `vs/workbench/contrib/files/browser/pager.zig` | `tui/app.test.zig` |
 
@@ -42,6 +43,8 @@ entry and the generic workbench test fixture.
 
 | Previous entry point | Current owner and lifetime | Verification |
 | --- | --- | --- |
+| Delayed services | InstantiationService queues activation in the descriptor owner and hands off early subscriptions. The CodeLens controller requests its cache after the model and option guards. | Child scope disposal, idle and explicit activation, early cancellation, diff pane enablement |
+| Desktop storage | DesktopMain initializes storage before Workbench construction. The window releases storage after the root service collection. | Failure before adoption, disposal before startup, profile and workspace reload |
 | Host startup callbacks | DesktopMain supplies window-scoped registries. Workbench.startup starts contributions and serializers before context bindings and parts. NativeWindow is created after startup returns. | Startup ordering, duplicate startup, disposal before startup, restore and reload tests |
 | Settings and listener order | DesktopMain.initServices applies user settings and editor options before Ready. The window retains native subscriptions before Workbench.startup. Workbench creates and releases WorkbenchContextKeysHandler. Task and history consumers still bind on context resolution. | Startup probe checks settings and listeners before the context service is resolved, plus disposal and partial startup tests |
 | Host notification and restore callbacks | Notifications factory in `browser/parts/notifications/notificationsCommands.zig` and one-shot Restoration in `browser/parts/editor/editorRestoration.zig` | Notification, session and workspace restoration tests |

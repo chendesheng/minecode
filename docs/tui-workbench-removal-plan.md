@@ -209,14 +209,15 @@ Build on them using the pinned `platform/instantiation/common` sources and
 - [x] Port `SyncDescriptor`, `InstantiationType`, `registerSingleton`,
   `getSingletonServiceDescriptors` and typed `createInstance`. Explicit Zig
   dependency declarations take the place of decorator metadata.
-- [ ] Distinguish construction when a consumer depends on an eager service
-  from construction on first use of a delayed service. Preserve deferred
-  event subscriptions, listener disposal before activation and upstream idle
-  activation where applicable. Avoid constructing every singleton at startup.
-  Declared eager dependencies are created before their consumer and delayed
-  dependencies stay unconstructed until first lookup. The JavaScript proxy
-  that makes event subscriptions before activation is not available in Zig;
-  event pre-subscription and idle activation remain open.
+- [x] Distinguish eager dependencies from delayed services. Eager
+  dependencies are ready before their consumer. A delayed injection
+  schedules one cancellable task on the descriptor owner's idle queue.
+  `getDelayed` supplies a typed reference. Its `listen` registers an early
+  subscription without constructing the service. Cancellation works
+  before and after activation. A concrete `get` forces construction.
+  Standalone scopes without a window queue activate only on use.
+  CodeLens uses this path for the cache. Other direct `accessor.get`
+  callers still request a concrete instance at lookup.
 - [x] Resolve dependencies in the scope that owns the descriptor. Preserve
   child overrides, missing-service errors, cycle diagnostics and the limited
   lifetime of `ServicesAccessor`. No feature may retain an accessor.
@@ -264,6 +265,8 @@ bridges confined to existing files and delete each with its final caller.
 
 **Progress** — Launch, reload, benchmarks and TestWindow share
 `DesktopMain.open`. The terminal document is ready synchronously.
+`DesktopMain.createWorkbench` initializes and registers storage, constructs
+the portable Workbench in place and attaches the terminal services.
 `DesktopMain.initServices` supplies window-scoped registries and native
 bindings. `Workbench.startup` resolves them through a strict instantiation
 service and starts the contribution and editor factory registries before
@@ -404,24 +407,26 @@ configuration and some feature consumers.
   EditorPart hit tests mounted groups without laying them out on motion.
 - [ ] Finish moving overlay preparation into the view and controller
   lifecycles. Retain their nodes across frames.
-- [x] Host text labels for list search, tree find, Problems filters and empty
-  view placeholders now retain their DOM roots and segment child nodes across
-  frames: frame start hides them and the active owner updates styles and text
-  storage in place (covered by the TUI overlay test). Remaining view labels and
-  owner-driven event updates still need the same treatment.
-- [ ] Create labels, badges, placeholders, list search, tree find, Problems
-  filters and Search Editor queries in their view owners. Update them from
-  the same events as upstream. Remove `removeHostLabels` and frame-time
-  reconstruction.
+- [x] The generic host label list and `removeHostLabels` are gone.
+  The registered parts, views and controls own their labels. Integration
+  tests cover retained list search, tree find, Problems filters and
+  placeholder nodes over repeated presentation.
+- [ ] Finish updating labels, badges, placeholders, list search, tree find,
+  Problems filters and Search Editor queries from the same events as
+  upstream. For example, `SidebarPart.beforePaint` still collects activity
+  badges and asks the list search controller to render the title overlay.
 - [ ] Keep layout policy in Layout, Grid, SplitView and the registered parts.
   Port CSS by hand following the [stylesheet rules](css.md). Check class ID
   ranges across the shared editor and workbench document.
 - [ ] Preserve the editor's `View`, `ViewPart`, `shouldRender`,
   `prepareRender`, `render` and scheduled flush sequence. Resize the existing
   window in place and keep inactive panes and tab state alive.
-- [ ] Replace the feature checks in `cursorCell` and `resolveCursor` with
-  focused DOM caret geometry. Support the emulator caret, modal suppression
-  and extension inputs through their focused elements.
+- [x] Remove feature checks from `cursorCell` and `resolveCursor`. The host
+  reads the window cursor. The window consults registered overrides,
+  the focused element and finally fallback providers.
+- [ ] Finish moving caret geometry into focused elements. The emulator,
+  overlay suppression and some editor controls still use registered
+  cursor providers.
 - [x] Menus, dialogs and drag previews own their window overlay
   registrations. The host calls `ui.Window.render` without frame-specific
   selectors. The UI window handles clipping, stacking, modal pointer
@@ -649,8 +654,8 @@ Make each checker change in the same change as the corresponding migration.
   window edge from [the import list](../scripts/workbench-imports.txt) and
   update [checker fixtures](../scripts/check-workbench-fixtures.zig).
   Keep strict feature, layer, cycle, framebuffer and test discovery checks.
-  `desktop.main.zig` now owns `initPortableWorkbench`, the sole composition
-  edge is listed against that owner, and the checker no longer requires a
+  `DesktopMain.createWorkbench` calls `PortableWorkbench.init` directly.
+  The composition edge belongs to that owner. The checker no longer requires a
   terminal-window file to exist.
 - [x] Check the production import graph from `src/main.zig` for reachable
   `src/tui/` sources. Add negative fixtures for a transitive TUI dependency,
@@ -659,14 +664,12 @@ Make each checker change in the same change as the corresponding migration.
   Checker fixtures cover a transitive `src/tui/` dependency, a feature import
   from the portable Workbench, and an inline-test-only import that stays
   allowed. The production exception list is empty.
-- [ ] Migrate `workbenchTestServices.TestWindow`, TUI integration tests,
-  extension-host suites, Git fixtures, golden frames and benchmarks to the
-  production bootstrap with injectable test services. Resolve services at
-  the test boundary. Avoid a test facade that reconstructs the old window.
-  `TestWindow` now delegates to the production
-  `desktop.main.createWorkbenchWithFactory` (keeping its explicit editor-view
-  factory); three workbench tests still construct `TerminalWorkbench` directly
-  to exercise startup-failure paths.
+- [x] Use the production bootstrap for TUI, extension-host and Git fixtures,
+  benchmarks and golden frames. `workbenchTestServices.TestWindow` shares
+  `initUiWindow` and `DesktopMain.open` with production and supplies its
+  editor-view factory. Disposal, injected-service and startup-order tests
+  enter `DesktopMain.createWorkbench` and stop before `startup` where needed.
+  The missing-parent regression covers the storage handoff on failure.
 - [ ] Move owner-specific cases into their matching upstream test paths and
   register them in the owning layer roots. Preserve terminal integration
   scenarios and all existing behavior assertions.
