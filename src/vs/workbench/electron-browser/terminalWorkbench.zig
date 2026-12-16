@@ -226,7 +226,6 @@ pub const TerminalWorkbench = struct {
     native_window: ?*@import("window.zig").NativeWindow,
     notification_factory: @import("../browser/parts/notifications/notificationsCommands.zig").Factory,
     restoration: @import("../browser/parts/editor/editorRestoration.zig").Restoration,
-    context_binding: ContextBinding,
     lists: @import("../../platform/list/browser/listService.zig").ListService,
     list_api: @import("../../platform/list/browser/listService.zig").IListService,
     list_search_api: list_service.IListSearchService,
@@ -377,7 +376,7 @@ pub const TerminalWorkbench = struct {
     shutdown_tracker: ?*WorkingCopyBackupTracker = null,
     working_copy_backups: ?*@import("../services/workingCopy/common/workingCopyBackupService.zig").WorkingCopyBackupService = null,
     window_keybindings: keybinding_service.WindowKeybindings,
-    context_keys: ?*context_key_mod.ContextKeyService,
+    context_keys: context_key_mod.ContextKeyService,
     tab_focus: @import("../../editor/browser/config/tabFocus.zig").TabFocus,
     configuration_context: @import("../../platform/contextkey/browser/contextKeyService.zig").ConfigAwareContextValuesContainer,
     terminal_controller: terminal_window_controller.Controller,
@@ -518,7 +517,8 @@ pub const TerminalWorkbench = struct {
         self.cols = surface.document().cols;
         self.input_failure = null;
         self.focus_hints = .{ .allocator = allocator, .host = focusHintsHost(self) };
-        self.context_keys = null;
+        self.context_keys = .init(allocator);
+        errdefer self.context_keys.deinit();
         self.secret_backend = null;
         self.history_initialized = false;
         self.editor_status = null;
@@ -632,9 +632,11 @@ pub const TerminalWorkbench = struct {
         self.action_widget_service = .{ .allocator = allocator, .context_menu = self.context_menu_service.interface() };
         self.action_widget_api = self.action_widget_service.interface();
         errdefer self.action_widget_service.deinit();
+        try self.action_widget_service.bindContextKeys(self.context_keys.interface());
         self.accessible_view = .init(allocator, io, view_factory, .{ .context = self, .request_frame = requestWorkbenchFrame, .lookup_keybinding = accessibilityKeybindingLabel, .visibility_changed = accessibilityVisibilityChanged, .resolve_key = resolveWindowKey, .window = &self.window_events });
         self.accessible_view.attachWindow(surface);
         errdefer self.accessible_view.deinit();
+        try self.accessible_view.bindContextKeys(self.context_keys.interface());
         try @import("../workbench.common.main.zig").registerAccessibleViews(&self.accessible_view.registry);
         self.accessible_view_api = self.accessible_view.interface();
         self.clipboard_service = .init(allocator);
@@ -691,6 +693,9 @@ pub const TerminalWorkbench = struct {
         errdefer self.configuration_binding.deinit();
         self.configuration_api = self.configuration_binding.interface();
         try self.lists.bindConfiguration(self.configuration_api);
+        self.configuration_context = .init(allocator, &self.context_keys, self.configuration_api);
+        errdefer self.configuration_context.deinit();
+        try self.configuration_context.registerListeners();
         self.language_extensions = .{};
         self.settings_watcher = null;
         self.contributions = contributions_mod.WorkbenchContributions.init(allocator);
@@ -932,6 +937,7 @@ pub const TerminalWorkbench = struct {
         });
         self.breadcrumbs.attachWindow(surface);
         errdefer self.breadcrumbs.deinit();
+        try self.breadcrumbs.bindContextKeys(self.context_keys.interface());
         self.editor_drop_target.init(allocator, self.part, &self.window_events, &self.configuration, &self.theme_controller.theme_palette, &self.ui_window.pointer, .{
             .context = self,
             .overlay_document = struct {
@@ -1371,20 +1377,6 @@ pub const TerminalWorkbench = struct {
         try self.editors.watchVisibleEditors(self.file_service_api, self.workspace);
     }
 
-    /// The scoped context belongs to the window, including on partial startup failure.
-    const ContextBinding = struct {
-        window: *TerminalWorkbench,
-        const id = @import("../../platform/instantiation/common/instantiation.zig").ServiceIdentifier(ContextBinding, "desktopContextBinding");
-
-        fn create(_: Allocator, accessor: @import("../../platform/instantiation/common/instantiation.zig").ServicesAccessor) !*context_key_mod.IContextKeyService {
-            const self = (try accessor.get(id)).window;
-            self.core.context_keys = (try self.ensureContextKeys()).interface();
-            return &self.core.context_keys;
-        }
-
-        fn release(_: Allocator, _: *context_key_mod.IContextKeyService) void {}
-    };
-
     pub fn registerNativeServices(self: *TerminalWorkbench) !void {
         const notifications = @import("../browser/parts/notifications/notificationsCommands.zig");
         self.notification_factory = .{
@@ -1400,9 +1392,11 @@ pub const TerminalWorkbench = struct {
             },
         };
         _ = try self.services.set(notifications.factory_id, &self.notification_factory);
-        self.context_binding = .{ .window = self };
-        _ = try self.services.set(ContextBinding.id, &self.context_binding);
-        _ = try self.services.setFactory(context_key_mod.context_key_service_id, ContextBinding.create, ContextBinding.release);
+        // BlockRestore contributions can inject the root service before
+        // WorkbenchContextKeysHandler binds its keys after editor factories.
+        self.core.context_keys = self.context_keys.interface();
+        _ = try self.context_keys.createKey("isDevelopment", .{ .boolean = @import("builtin").mode == .debug and !@import("builtin").is_test });
+        _ = try self.services.set(context_key_mod.context_key_service_id, &self.core.context_keys);
         try self.registerPartServices();
         try self.theme_controller.registerService(&self.services);
         if (self.previous_state) |previous| if (previous.data) |data| {
@@ -1684,6 +1678,8 @@ pub const TerminalWorkbench = struct {
             }
         }.finish });
         const Body = @import("../browser/parts/paneCompositePart.zig").CompositeBody;
+        try self.bulk_edit_preview.?.bindContextKeys(self.core.context_keys);
+        try self.markers_controller.bindContextKeys(self.core.context_keys);
         try self.sidebar_part.pane.registerBody("search", self.search_window.compositeBody());
         try self.panel_part.pane.registerBody(OUTPUT_VIEW_ID, Body.viewSlot(@import("../contrib/output/browser/outputView.zig").OutputViewPane, &self.output_view));
         try self.panel_part.pane.registerBody(DEBUG_PANEL_ID, Body.viewSlot(Repl, &self.repl_view));
@@ -1697,6 +1693,7 @@ pub const TerminalWorkbench = struct {
         });
         try self.panel_part.pane.registerBody(TERMINAL_CONTAINER_ID, self.terminal_controller.compositeBody());
         self.terminal_controller.initServices();
+        try self.terminal_controller.initContextKeys(self.core.context_keys);
         self.github_publish = .{
             .allocator = self.allocator,
             .io = self.io,
@@ -1740,6 +1737,7 @@ pub const TerminalWorkbench = struct {
     fn initShellModels(self: *TerminalWorkbench, options: IWorkbenchOptions) !void {
         self.lists = .init(self.allocator);
         errdefer self.lists.deinit();
+        try self.lists.bindContextKeyService(&self.context_keys);
         self.list_focus_subscription = try self.lists.on_did_change_focus.listenSignal(self, onListContextChanged);
         self.list_selection_subscription = try self.lists.on_did_change_selection.listenSignal(self, onListContextChanged);
         try self.terminal_controller.attachList();
@@ -1812,6 +1810,8 @@ pub const TerminalWorkbench = struct {
         errdefer self.debug_service.deinit();
         self.testing_service = .init(self.allocator, self.io);
         errdefer self.testing_service.deinit();
+        try self.testing_service.bindContextKeys(self.context_keys.interface());
+        try self.testing_service.results.bindContextKeys(self.context_keys.interface());
         self.secret_backend = null;
         if (options.application_storage_path) |path| if (std.fs.path.dirname(path)) |directory| {
             const secret_path = try std.fs.path.join(self.allocator, &.{ directory, "secrets.json" });
@@ -1930,6 +1930,7 @@ pub const TerminalWorkbench = struct {
         self.history_initialized = true;
 
         self.commands = CommandRegistry.init(self.allocator);
+        self.commands.context_keys = self.context_keys.interface();
         errdefer self.commands.deinit();
         self.working_copy_service = WorkingCopyService.init(self.allocator);
         errdefer self.working_copy_service.deinit();
@@ -2044,7 +2045,7 @@ pub const TerminalWorkbench = struct {
                 get(context).ensureConfigurationReady();
             }
             fn contextKeys(context: *anyopaque) !*context_key_mod.ContextKeyService {
-                return get(context).ensureContextKeys();
+                return &get(context).context_keys;
             }
             fn hasEditorFocus(context: *anyopaque) bool {
                 return get(context).focus == .editor;
@@ -2404,11 +2405,8 @@ pub const TerminalWorkbench = struct {
         // keys when their owning editor contributions are disposed.
         self.menu_service.deinit();
         self.commands.deinit();
-        if (self.context_keys) |service| {
-            self.configuration_context.deinit();
-            service.deinit();
-            self.allocator.destroy(service);
-        }
+        self.configuration_context.deinit();
+        self.context_keys.deinit();
         // Editor contributions borrow root singletons. CodeLensCache, in
         // turn, removes its storage subscription when that root is released.
         self.core.deinit();
@@ -4028,34 +4026,6 @@ pub const TerminalWorkbench = struct {
         self.part.toggleExpandGroup(pane);
     }
 
-    pub fn ensureContextKeys(self: *TerminalWorkbench) !*context_key_mod.ContextKeyService {
-        if (self.context_keys) |service| return service;
-        const service = try self.allocator.create(context_key_mod.ContextKeyService);
-        errdefer self.allocator.destroy(service);
-        service.* = context_key_mod.ContextKeyService.init(self.allocator);
-        errdefer service.deinit();
-        try self.lists.bindContextKeyService(service);
-        errdefer self.lists.unbindContextKeyService();
-        _ = try service.createKey("isDevelopment", .{ .boolean = @import("builtin").mode == .debug and !@import("builtin").is_test });
-        self.configuration_context = .init(self.allocator, service, self.configuration_api);
-        errdefer self.configuration_context.deinit();
-        try self.configuration_context.registerListeners();
-        try self.terminal_controller.initContextKeys(service.interface());
-        errdefer self.terminal_controller.disposeListeners();
-        try self.accessible_view.bindContextKeys(service.interface());
-        try self.action_widget_service.bindContextKeys(service.interface());
-        if (self.bulk_edit_preview) |*pane| try pane.bindContextKeys(service.interface());
-        try self.testing_service.bindContextKeys(service.interface());
-        errdefer self.testing_service.disposeContextKeys();
-        try self.testing_service.results.bindContextKeys(service.interface());
-        try self.breadcrumbs.bindContextKeys(service.interface());
-        try self.markers_controller.bindContextKeys(service.interface());
-        self.context_keys = service;
-        self.commands.context_keys = service.interface();
-        self.updateContextKeys();
-        return service;
-    }
-
     fn updateContextKeys(self: *TerminalWorkbench) void {
         const handler = self.core.context_handler orelse return;
         const active = self.activeTab();
@@ -4228,7 +4198,7 @@ pub const TerminalWorkbench = struct {
 
     fn keybindingContext(ctx: *anyopaque) anyerror!*context_key_mod.ContextKeyService {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(ctx));
-        return self.ensureContextKeys();
+        return &self.context_keys;
     }
 
     /// Port of the window close request: start the lifecycle shutdown. The
@@ -4940,7 +4910,7 @@ fn themeLifecycleHost(workbench: *TerminalWorkbench) theme_controller_mod.Host {
 
 fn listSearchContextKeys(context: *anyopaque) ?*context_key_mod.ContextKeyService {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    return self.context_keys;
+    return &self.context_keys;
 }
 
 fn listSearchSidebarShown(context: *anyopaque) bool {

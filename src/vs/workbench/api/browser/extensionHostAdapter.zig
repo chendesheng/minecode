@@ -7218,7 +7218,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqualStrings(" inline result", tab.view.ghost_text.text().?);
             var before_inline = try model.getLineContent(1);
             defer before_inline.deinit();
-            const inline_keys = try workbench.ensureContextKeys();
+            const inline_keys = &workbench.context_keys;
             try std.testing.expect(inline_keys.getValue("inlineSuggestionVisible").boolean);
             var accept_key = @import("ui").KeyEvent{ .key = .tab };
             const resolver = try workbench.ensureGlobalService();
@@ -9989,7 +9989,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 time_compat.sleepMillis(std.testing.io, 10);
             }
             const action = workbench.commands.getRegistration(command) orelse return error.MissingMergeCommand;
-            try std.testing.expect(action.isInPalette() and (try workbench.ensureContextKeys()).contextMatchesRules(action.descriptor.precondition.?));
+            try std.testing.expect(action.isInPalette() and workbench.context_keys.contextMatchesRules(action.descriptor.precondition.?));
             try workbench.commands.execute(command);
             while (time_compat.milliTimestamp(std.testing.io) < deadline) {
                 _ = host.pump();

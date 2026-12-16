@@ -743,7 +743,7 @@ test "Workbench: resource tab focus option is ORed with the global toggle" {
     try std.testing.expect(!wb.tab_focus.getTabFocusMode());
     try std.testing.expect(tab.editor.getTabFocusMode());
     try std.testing.expect(tab.view.terminal_view_host.options.get(.tabFocusMode));
-    const keys = try wb.ensureContextKeys();
+    const keys = &wb.context_keys;
     try std.testing.expect(keys.getValue("editorTabMovesFocus").boolean);
     try wb.commands.execute("editor.action.toggleTabFocusMode");
     try std.testing.expect(wb.tab_focus.getTabFocusMode());
@@ -3105,7 +3105,7 @@ test "Workbench: zen tab actions are only available in zen mode" {
     workbench.ensureConfigurationReady();
 
     const menu_id = @import("../vs/platform/actions/common/actions.zig").menu_ids.CommandPalette;
-    const keys = try workbench.ensureContextKeys();
+    const keys = &workbench.context_keys;
     const hide = workbench.commands.menus.getMenuItemPtr(menu_id, zen_mode_contribution.zen_hide_editor_tabs_id).?;
     const multiple = workbench.commands.menus.getMenuItemPtr(menu_id, zen_mode_contribution.zen_show_multiple_editor_tabs_id).?;
     const single = workbench.commands.menus.getMenuItemPtr(menu_id, zen_mode_contribution.zen_show_single_editor_tab_id).?;
@@ -3270,7 +3270,7 @@ test "Workbench: Problems view mode setting, context and title actions persist" 
     const window = try TestWindow.init(allocator, io, &.{}, 90, 16);
     defer window.deinit();
     const wb = window.workbench;
-    const keys = (try wb.ensureContextKeys()).interface();
+    const keys = wb.context_keys.interface();
     try wb.setUserSettingsPaths(&.{settings_path});
     wb.ensureConfigurationReady();
     try std.testing.expectEqualStrings("tree", keys.getContextKeyValue("problemsViewMode").string);
@@ -3409,7 +3409,7 @@ test "Workbench: Problems table mode renders rows and follows filter and tree sw
     try std.testing.expectEqual(@as(usize, 1), view.table.?.length());
     try std.testing.expectEqualStrings("boom", view.table.?.items[0].marker.message);
 
-    const keys = (try workbench.ensureContextKeys()).interface();
+    const keys = workbench.context_keys.interface();
     try std.testing.expect(keys.getContextKeyValue("problemsVisibility").boolean);
     try std.testing.expect(keys.getContextKeyValue("problems.filter.errors").boolean);
     try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_FOCUS_FILTER);
@@ -3846,7 +3846,7 @@ test "Workbench: Problems view mode persists across a fresh window reload" {
         try std.testing.expectEqual(@as(usize, 2), wb.markers_controller.view.?.filter_widget.history.items.len);
         try std.testing.expectEqualStrings("boom", wb.markers_controller.view.?.filter_widget.history.items[0]);
         try std.testing.expectEqualStrings("second", wb.markers_controller.view.?.filter_widget.history.items[1]);
-        const keys = (try wb.ensureContextKeys()).interface();
+        const keys = wb.context_keys.interface();
         try std.testing.expectEqualStrings("table", keys.getContextKeyValue("problemsViewMode").string);
     }
 }
@@ -4814,7 +4814,7 @@ test "Workbench: list keybindings route to the focused sidebar" {
     defer workbench_window.deinit();
     // This test exercises keybinding reloads rather than printable type-ahead;
     // pin trigger mode so an unbound printable key stays a no-op.
-    const context_keys = try workbench.ensureContextKeys();
+    const context_keys = &workbench.context_keys;
     const automatic_keyboard_navigation = try context_keys.createKey("listAutomaticKeyboardNavigation", .{ .boolean = true });
     automatic_keyboard_navigation.set(.{ .boolean = false });
     try workbench.setWorkspaceFolders(&.{root});
@@ -5039,7 +5039,7 @@ test "Workbench: Vim list keys ignore text inputs and unregistered lists" {
     wb.focusSidebar();
     try std.testing.expectEqualStrings("a.txt", wb.sidebar.?.selectedNode().?.name);
 
-    const keys = try wb.ensureContextKeys();
+    const keys = &wb.context_keys;
     var j = ui.KeyEvent{ .key = .{ .char = 'j' } };
 
     // The search input owns the keyboard; the list bindings do not match.
@@ -5185,7 +5185,7 @@ test "Workbench: automatic type navigation starts on printable sidebar input" {
     // A focused search input owns the keyboard instead of the focused list.
     _ = try wb.showActivityById("search");
     wb.focusSidebar();
-    const keys = try wb.ensureContextKeys();
+    const keys = &wb.context_keys;
     try std.testing.expect(keys.getValue("inputFocus").boolean);
     var delta_text = ui.KeyEvent{ .key = .{ .text = "delta" } };
     _ = dispatchWindowKey(wb, &delta_text);
@@ -5220,7 +5220,7 @@ test "Workbench: typeNavigationMode setting and context keys choose automatic or
     const settings_path = try seedFile(allocator, io, &tmp, "type-navigation-settings.json", "{}");
     defer allocator.free(settings_path);
     try wb.setUserSettingsPaths(&.{settings_path});
-    const keys = try wb.ensureContextKeys();
+    const keys = &wb.context_keys;
     try std.testing.expectEqualStrings("", keys.getValue("listTypeNavigationMode").string);
     try std.testing.expect(keys.getValue("listAutomaticKeyboardNavigation").boolean);
 
@@ -8876,7 +8876,7 @@ test "Workbench: Vim list keys navigate the breadcrumb picker" {
     const window = try TestWindow.init(allocator, io, &.{path_a}, 90, 20);
     defer window.deinit();
     const wb = window.workbench;
-    const keys = (try wb.ensureContextKeys()).interface();
+    const keys = wb.context_keys.interface();
     try wb.commands.execute("breadcrumbs.focusAndSelect");
     try std.testing.expect(wb.breadcrumbs.pickerVisible());
     const picker = wb.breadcrumbs.picker.?.file.?;
@@ -10173,7 +10173,7 @@ test "Workbench: a capable terminal uploads and paints the image" {
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
     try restoreContributions(workbench);
-    try std.testing.expect((try workbench.ensureContextKeys()).getValue("activeImagePreview").boolean);
+    try std.testing.expect(workbench.context_keys.getValue("activeImagePreview").boolean);
     terminal_workbench.setImageProtocol(workbench, .unicode_placeholders);
     terminal_workbench.setCellPixelSize(workbench, 8, 16);
     const tab = workbench.activeTab().?;
@@ -10742,7 +10742,7 @@ test "Workbench: explorer sticky headers pin the folder ancestors" {
     try std.testing.expect(std.mem.indexOf(u8, sticky_a, "aaa") != null);
     try std.testing.expect(std.mem.indexOf(u8, sticky_b, "bbb") != null);
     try std.testing.expect(std.mem.indexOf(u8, sticky_c, "ccc") != null);
-    const keys = (try workbench.ensureContextKeys()).interface();
+    const keys = workbench.context_keys.interface();
     try std.testing.expect(!keys.getContextKeyValue("treestickyScrollFocused").boolean);
     try std.testing.expect(keys.getContextKeyValue("listFocus").boolean);
 
@@ -11190,7 +11190,7 @@ test "Workbench: content widgets show diagnostics in a rounded hover" {
     defer out.deinit();
     try renderFrame(workbench, &out.writer);
     try tab.editor.setCursorPosition(Position.init(2, 2));
-    const keys = (try workbench.ensureContextKeys()).interface();
+    const keys = workbench.context_keys.interface();
     try std.testing.expect(!keys.getContextKeyValue("hoverVisible").boolean);
     try std.testing.expect(try workbench.showHover());
     const controllers = tab.controllers orelse return error.TestUnexpectedResult;
@@ -12659,7 +12659,7 @@ test "Workbench: listHasSelectionOrFocus follows list selection and focus events
     const wb = window.workbench;
     try wb.initSidebar(root);
     pumpSidebarForTests(wb);
-    const keys = (try wb.ensureContextKeys()).interface();
+    const keys = wb.context_keys.interface();
     wb.focusSidebar();
     const explorer = wb.sidebar.?;
 
@@ -12704,7 +12704,7 @@ test "Workbench: list selection and capability context keys follow the focused l
     const wb = window.workbench;
     try wb.initSidebar(root);
     pumpSidebarForTests(wb);
-    const keys = (try wb.ensureContextKeys()).interface();
+    const keys = wb.context_keys.interface();
     wb.focusSidebar();
     const explorer = wb.sidebar.?;
     const explorer_list = &explorer.tree.tree.view.widget;
@@ -12927,7 +12927,7 @@ test "Workbench: listScrollAtBoundary follows the focused list scroll position" 
     const window = try TestWindow.init(allocator, io, &.{first_path}, 80, 20);
     defer window.deinit();
     const wb = window.workbench;
-    const keys = (try wb.ensureContextKeys()).interface();
+    const keys = wb.context_keys.interface();
     try wb.initSidebar(root);
     pumpSidebarForTests(wb);
     wb.focusSidebar();
@@ -12973,7 +12973,7 @@ test "Workbench: tree find state, filter, commands and default settings" {
     const window = try TestWindow.init(allocator, io, &.{alpha}, 70, 16);
     defer window.deinit();
     const wb = window.workbench;
-    const keys = (try wb.ensureContextKeys()).interface();
+    const keys = wb.context_keys.interface();
     try wb.setUserSettingsPaths(&.{settings_path});
     wb.ensureConfigurationReady();
     try wb.initSidebar(root);
@@ -13046,7 +13046,7 @@ test "Workbench: list.clear clears the focused list selection and anchor" {
     const window = try TestWindow.init(allocator, io, &.{path}, 80, 20);
     defer window.deinit();
     const wb = window.workbench;
-    const keys = (try wb.ensureContextKeys()).interface();
+    const keys = wb.context_keys.interface();
     try wb.initSidebar(root);
     pumpSidebarForTests(wb);
     wb.focusSidebar();
@@ -13126,7 +13126,7 @@ test "Workbench: panel positions, alignment and orthogonal sash sizes follow Lay
     try std.testing.expectEqual(rects.sidebar.floatX(), rects.panel.floatX());
     try std.testing.expectEqual(rects.editor.right(), rects.panel.right());
     try std.testing.expectEqual(rects.editor.bottom(), rects.sidebar.bottom());
-    const keys = (try wb.ensureContextKeys()).interface();
+    const keys = wb.context_keys.interface();
     try std.testing.expectEqualStrings("justify", keys.getContextKeyValue("panelAlignment").string);
     try std.testing.expectEqualStrings("bottom", keys.getContextKeyValue("panelPosition").string);
     const profile = wb.layout.profileState();
@@ -13164,7 +13164,7 @@ test "Workbench: maximize panel hides editor and restores remembered height and 
     const before = wb.geometry().panelHeight();
     try wb.commands.execute("workbench.action.toggleMaximizedPanel");
     try std.testing.expect(wb.layout_api.isPanelMaximized());
-    const keys = (try wb.ensureContextKeys()).interface();
+    const keys = wb.context_keys.interface();
     try std.testing.expect(keys.getContextKeyValue("panelMaximized").boolean);
     try std.testing.expect(!keys.getContextKeyValue("mainEditorAreaVisible").boolean);
     try std.testing.expect(!wb.layout_api.isVisible(.editor));
@@ -13327,7 +13327,7 @@ test "Workbench: terminal splits share one group and preserve panel geometry on 
     defer workbench_window.deinit();
     const service = try TerminalService.init(allocator, io, .{ .launch = launchTestTerminal });
     try workbench.attachTerminalService(service);
-    const keys = try workbench.ensureContextKeys();
+    const keys = &workbench.context_keys;
     try std.testing.expectEqual(@as(f64, 0), keys.getValue("terminalCount").number);
     workbench.commands.execute(terminal_ids.new) catch |err| switch (err) {
         error.PtyOpenFailed => return error.SkipZigTest,
@@ -13513,7 +13513,7 @@ test "Workbench: terminal editor moves the live instance between hosts and close
     try std.testing.expectEqual(instance, @import("../vs/workbench/contrib/terminal/browser/terminalEditorInput.zig").TerminalEditorInput.instanceOf(tab.input).?);
     try std.testing.expectEqual(@as(usize, 0), service.count());
     try std.testing.expectEqual(@as(usize, 1), workbench.terminalCount());
-    const keys = try workbench.ensureContextKeys();
+    const keys = &workbench.context_keys;
     try std.testing.expect(keys.getValue("terminalEditorActive").boolean);
     try std.testing.expectEqual(@as(f64, 1), keys.getValue("terminalCount").number);
     try std.testing.expectEqual(@as(f64, 0), keys.getValue("terminalGroupCount").number);
@@ -15570,7 +15570,7 @@ test "workbench context keys observe part visibility and dirty working copies be
     const workbench_window = try TestWindow.init(allocator, io, &.{path}, 60, 16);
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
-    const keys = try workbench.ensureContextKeys();
+    const keys = &workbench.context_keys;
     try std.testing.expect(keys.getValue("mainEditorAreaVisible").boolean);
     try std.testing.expect(!keys.getValue("dirtyWorkingCopies").boolean);
     try workbench.layout.setPartHidden(false, .panel);
@@ -15977,7 +15977,9 @@ test "workbench starts contribution and editor factory registries before context
             const layout = try accessor.get(@import("../vs/workbench/services/layout/browser/layoutService.zig").layout_service_id);
             try std.testing.expect(layout.getContainer(.editor) == null);
             try std.testing.expect(self.window.panel_part.title_menu == null);
-            try std.testing.expect(self.window.context_keys == null);
+            const keys = try accessor.get(@import("../vs/platform/contextkey/common/contextkey.zig").context_key_service_id);
+            try std.testing.expect(keys.context == @as(*anyopaque, &self.window.context_keys));
+            try std.testing.expect(keys.getContextKeyValue("mainEditorAreaVisible") == .undefined_value);
             try std.testing.expect(self.window.history.editor_host == null);
             try std.testing.expect(self.window.core.context_handler == null);
             try std.testing.expect(self.window.native_window == null);
@@ -15995,7 +15997,7 @@ test "workbench starts contribution and editor factory registries before context
     try std.testing.expect(wb.history.save_listener != null);
     try std.testing.expect(wb.panel_part.title_menu != null);
     try std.testing.expectEqual(0, wb.panel_part.view_title_menus.count());
-    try std.testing.expect(wb.context_keys != null);
+    try std.testing.expect(wb.context_keys.getValue("mainEditorAreaVisible").boolean);
     try std.testing.expect(wb.core.context_handler != null);
     try std.testing.expect(wb.layout.main_container != null);
     try std.testing.expect(wb.core.notification_controller != null);
@@ -16255,7 +16257,7 @@ test "editor and quick input focus events precede the next terminal frame" {
     try std.testing.expect(!b.view.isFocused());
 
     const group = wb.service.activeGroup();
-    const keys = try wb.ensureContextKeys();
+    const keys = &wb.context_keys;
     try std.testing.expect(keys.getValue("editorTextFocus").boolean);
     try wb.quick_access.showCommandPicker();
     try std.testing.expectEqual(group, wb.service.activeGroup());
@@ -16401,7 +16403,7 @@ test "Workbench: context keys follow language read-only and search focus events 
     const window = try TestWindow.init(allocator, io, &.{path}, 80, 24);
     defer window.deinit();
     const wb = window.workbench;
-    const keys = (try wb.ensureContextKeys()).interface();
+    const keys = wb.context_keys.interface();
     const first = wb.activeTab().?.editor;
     try first.setLanguage("markdown");
     try std.testing.expectEqualStrings("markdown", keys.getContextKeyValue("editorLangId").string);
@@ -16732,7 +16734,7 @@ test "Zen tab actions derive palette preconditions from configuration context ev
     defer window.deinit();
     const wb = window.workbench;
     try wb.setUserSettingsPaths(&.{settings});
-    const keys = try wb.ensureContextKeys();
+    const keys = &wb.context_keys;
     const config_key = "config.zenMode.showTabs";
     try std.testing.expectEqualStrings("multiple", keys.getValue(config_key).string);
     const zen = @import("../vs/workbench/browser/workbench.zenMode.contribution.zig");
@@ -16828,7 +16830,7 @@ test "Workbench: merge commands follow the active result pane and release it on 
     var merge = @import("../vs/workbench/contrib/mergeEditor/browser/view/mergeEditor.zig").MergeEditor{};
     defer merge.deinit();
     const tab = wb.activeTab().?;
-    const keys = try wb.ensureContextKeys();
+    const keys = &wb.context_keys;
     const resolver = try wb.ensureGlobalService();
     const events = wb.editor_api.on_did_active_editor_change;
     const before = events.listenerCount();
@@ -17336,7 +17338,7 @@ test "Diff editor commands: Quick Fix queries the focused real model and execute
     try std.testing.expectEqualStrings("Fix selection", menu.items.items[1].label);
     try std.testing.expect(wb.context_menu_service.handleKey(&.{ .key = .home }));
     const controller = widget.modified_editor.getInstantiatedContribution(Controller).?;
-    try std.testing.expect(wb.context_keys.?.interface().getContextKeyValue("codeActionMenuVisible").boolean);
+    try std.testing.expect(wb.context_keys.interface().getContextKeyValue("codeActionMenuVisible").boolean);
     try std.testing.expectEqual(@as(usize, 1), controller.highlight_ids.len);
     try std.testing.expectEqual(Range.init(1, 1, 1, 3), widget.modified_editor.model.getDecorationRange(controller.highlight_ids[0]).?);
     try wb.commands.execute("selectNextCodeAction");
@@ -17346,7 +17348,7 @@ test "Diff editor commands: Quick Fix queries the focused real model and execute
     try wb.commands.execute("acceptSelectedCodeAction");
     try std.testing.expectEqual(@as(usize, 1), provider.runs);
     try std.testing.expectEqual(@as(usize, 0), controller.highlight_ids.len);
-    try std.testing.expect(!wb.context_keys.?.interface().getContextKeyValue("codeActionMenuVisible").boolean);
+    try std.testing.expect(!wb.context_keys.interface().getContextKeyValue("codeActionMenuVisible").boolean);
     widget.setFocus(.original);
     try wb.commands.execute("editor.action.quickFix");
     for (0..12) |_| _ = wb.window_events.dispatch(std.math.maxInt(i64));
@@ -17367,7 +17369,7 @@ test "Diff editor commands: Quick Fix queries the focused real model and execute
     try std.testing.expect(bulb != widget.modified_editor.getInstantiatedContribution(LightBulb).?);
     const mouse_listeners = widget.original_editor.on_did_mouse_event.listenerCount();
     try std.testing.expectEqualStrings("No organize imports action available", message.message.?);
-    try std.testing.expect(wb.context_keys.?.interface().getContextKeyValue("messageVisible").boolean);
+    try std.testing.expect(wb.context_keys.interface().getContextKeyValue("messageVisible").boolean);
     try wb.commands.execute("leaveEditorMessage");
     try std.testing.expect(!message.isVisible());
     try std.testing.expectEqual(mouse_listeners - 1, widget.original_editor.on_did_mouse_event.listenerCount());
@@ -17378,7 +17380,7 @@ test "Diff editor commands: Quick Fix queries the focused real model and execute
     try std.testing.expectEqual(0, bulb.on_click.listenerCount());
     try std.testing.expectEqual(bulb, widget.original_editor.getContribution(LightBulb).?);
     try wb.commands.execute("leaveEditorMessage");
-    try std.testing.expect(!wb.context_keys.?.interface().getContextKeyValue("messageVisible").boolean);
+    try std.testing.expect(!wb.context_keys.interface().getContextKeyValue("messageVisible").boolean);
 }
 
 test "Diff editor commands: refactor preview shows real multi-diff models and applies only checked changes" {
@@ -17917,8 +17919,8 @@ test "Diff editor commands: active workspace snippet edits preserve tabstops and
     try expectLine(widget.original_editor.model, 1, "original");
     try std.testing.expect(editor.snippet_state.in_snippet_mode);
     try std.testing.expectEqual(Selection.init(1, 1, 1, 5), editor.modelSelection());
-    try std.testing.expect(wb.context_keys.?.interface().getContextKeyValue("inSnippetMode").boolean);
-    try std.testing.expect(!(wb.context_keys.?.interface().getContextKeyValue("hasPrevTabstop").boolean));
+    try std.testing.expect(wb.context_keys.interface().getContextKeyValue("inSnippetMode").boolean);
+    try std.testing.expect(!(wb.context_keys.interface().getContextKeyValue("hasPrevTabstop").boolean));
     try wb.commands.execute("jumpToNextSnippetPlaceholder");
     try std.testing.expectEqual(Selection.init(1, 6, 1, 11), editor.modelSelection());
     try std.testing.expect(editor.snippet_state.has_prev_tabstop);
@@ -18421,7 +18423,7 @@ test "Workbench: status bar navigation uses upstream context-key command registr
     const window = try TestWindow.init(allocator, io, &.{path}, 80, 12);
     defer window.deinit();
     const wb = window.workbench;
-    const context = (try wb.ensureContextKeys()).interface();
+    const context = wb.context_keys.interface();
     wb.focusEditor();
     try std.testing.expect(!context.getContextKeyValue("statusBarFocused").boolean);
     try std.testing.expect(wb.commands.get("workbench.statusBar.focusFirst") != null);
@@ -18667,7 +18669,7 @@ test "Diff editor commands: registered accessibility help presents read-only nav
     defer a.free(painted);
     try std.testing.expect(std.mem.indexOf(u8, painted, "Accessibility Help") != null);
     try std.testing.expect(std.mem.indexOf(u8, painted, "You are in a diff editor.") != null);
-    const keys = try wb.ensureContextKeys();
+    const keys = &wb.context_keys;
     try std.testing.expect(keys.getValue("accessibilityHelpIsShown").boolean);
     try std.testing.expect(!keys.getValue("editorTextFocus").boolean);
     var select: ui.KeyEvent = .{ .key = .{ .char = 'a' }, .mods = .{ .ctrl = true } };
@@ -18823,7 +18825,7 @@ test "Workbench: git scm integration opens Graph Open Changes as a real virtuali
     try std.testing.expect(original_find.isOpen() and !modified_find.isOpen());
     try std.testing.expect(tab.handleDiffKey(&escape_key));
     try wb.commands.execute("workbench.action.compareEditor.focusPrimarySide");
-    const keys_service = try wb.ensureContextKeys();
+    const keys_service = &wb.context_keys;
     try std.testing.expectEqualStrings("multiDiffEditor", keys_service.getValue("activeEditor").string);
     const first_item = vm.activeDiffItem().?;
     const next_key: ui.KeyEvent = .{ .key = .f5, .mods = .{ .alt = true } };
@@ -18921,7 +18923,7 @@ test "Workbench: git scm integration opens live Changes group and retains surviv
     wb.setFocus(.sidebar);
     // The group toolbar observes the registered command precondition even
     // after the row has been rendered. A disabled click must not open a tab.
-    const busy = try wb.context_keys.?.interface().createKey("operationInProgress", .{ .boolean = false });
+    const busy = try wb.context_keys.interface().createKey("operationInProgress", .{ .boolean = false });
     defer busy.dispose();
     busy.set(.{ .boolean = true });
     const before_group_click = wb.activeTab();
@@ -19104,7 +19106,7 @@ test "Workbench: git scm integration opens live Changes group and retains surviv
     _ = binding.focusHeader(true);
     try wb.commands.execute("editor.action.toggleTabFocusMode");
     try std.testing.expect(wb.tab_focus.getTabFocusMode());
-    const tab_keys = try wb.ensureContextKeys();
+    const tab_keys = &wb.context_keys;
     try std.testing.expect(tab_keys.getValue("editorTabMovesFocus").boolean);
     const version = binding.editor.?.modified_editor.model.getVersionId();
     var focus_key: ui.KeyEvent = .{ .key = .tab };
@@ -19437,7 +19439,7 @@ test "Workbench: serialize and restore multiple diff file list actions share foc
     try std.testing.expectEqualStrings("readme.png", file_list.files[0].name);
     try std.testing.expectEqualStrings("config", file_list.files[1].name);
     try std.testing.expectEqualStrings("multiDiffEditor", wb.editor_api.activeEditorPane().?.getId());
-    const keys = try wb.ensureContextKeys();
+    const keys = &wb.context_keys;
     try std.testing.expect(keys.getValue("multiDiffEditorFileListAvailable").boolean);
     try std.testing.expect(keys.getValue("multiDiffEditorFileListVisible").boolean);
     const editor_title = wb.activePane().?.title_control.primaryActions();
@@ -20060,7 +20062,7 @@ test "Workbench: git scm integration stays empty without the Git extension" {
     try std.testing.expectEqual(0, wb.scm.service_api.?.repositoryCount());
     try std.testing.expectEqual(0, wb.git_extension.model.repositories().len);
     try std.testing.expect(wb.git_extension.model.git == null);
-    const keys = try wb.ensureContextKeys();
+    const keys = &wb.context_keys;
     const palette = @import("../vs/platform/actions/common/actions.zig").menu_ids.CommandPalette;
     for ([_][]const u8{ "git.checkout", "git.commit", "git.refresh", "git.sync", "git.viewChanges" }) |id| {
         const item = wb.commands.menus.getMenuItemPtr(palette, id).?;
@@ -21019,7 +21021,7 @@ test "Diff editor commands: View Problem mounts marker navigation and follows li
     try wb.editors.openSnapshotDiff(wb.view_factory, io, null, path, "original\nsecond line\nthird", "modified\nsecond line\nthird", "Original", "Modified");
     const tab = wb.activeTab().?;
     const diff = tab.diff.?.widget;
-    const keys = try wb.ensureContextKeys();
+    const keys = &wb.context_keys;
     var frame: std.Io.Writer.Allocating = .init(a);
     defer frame.deinit();
     for ([_]*Editor{ diff.original_editor, diff.modified_editor }) |editor| {
@@ -21225,7 +21227,7 @@ test "Diff editor commands: accessible hover uses the focused real pane and upda
         var value = try service.current.?.editor.model.getValue(null, false);
         defer value.deinit();
         try std.testing.expectEqualStrings(summary, value.items);
-        const keys = try wb.ensureContextKeys();
+        const keys = &wb.context_keys;
         try std.testing.expect(keys.getValue("accessibleViewIsShown").boolean);
         var tab_key: ui.KeyEvent = .{ .key = .tab };
         try std.testing.expect(ui.event.dispatchEventInFocusScope(wb.ui_window.document(), &tab_key, null));
@@ -21266,7 +21268,7 @@ test "Word highlights drive the active editor context and upstream F7 action bef
     const window = try TestWindow.init(a, io, &.{path}, 100, 24);
     defer window.deinit();
     const wb = window.workbench;
-    const keys = (try wb.ensureContextKeys()).interface();
+    const keys = wb.context_keys.interface();
     const tab = wb.activeTab().?;
     const contribution = tab.editor.getInstantiatedContribution(@import("../vs/editor/contrib/wordHighlighter/browser/wordHighlighter.zig").WordHighlighterContribution).?;
     try std.testing.expect(!keys.getContextKeyValue("hasWordHighlights").boolean);
@@ -22985,14 +22987,13 @@ test "Workbench: cancelling a running Git operation stops it and clears state" {
     defer window.deinit();
     const workbench = window.workbench;
     try restoreContributions(workbench);
-    _ = try workbench.ensureContextKeys();
     const settings = try std.fs.path.join(allocator, &.{ root, ".git", "test-settings.json" });
     defer allocator.free(settings);
     try workbench.setUserSettingsPaths(&.{settings});
     try workbench.initSidebar(root);
     pumpSidebarForTests(workbench);
     try git_fixture.init(workbench);
-    const keys = (try workbench.ensureContextKeys()).interface();
+    const keys = workbench.context_keys.interface();
 
     const provider = workbench.git_extension.model.repository orelse return error.TestExpectedRepository;
     const scm_repository = workbench.scm.service_api.?.repositories()[0];
@@ -23100,7 +23101,7 @@ test "Workbench: View: Toggle Word Wrap command, Alt+Z keybinding, split and dif
     const window = try TestWindow.init(allocator, io, &.{}, 40, 12);
     defer window.deinit();
     const wb = window.workbench;
-    const keys = (try wb.ensureContextKeys()).interface();
+    const keys = wb.context_keys.interface();
 
     // Reach LifecyclePhase.Restored so WorkbenchPhase.after_restored starts EditorWordWrapContextKeyTracker.
     const Clock = struct {
@@ -23365,7 +23366,7 @@ test "Missing commands: tab navigation uses the group actions and layout setting
     try std.testing.expectEqualStrings(second, wb.activeTab().?.editor.path);
     try wb.commands.execute("workbench.action.previousEditorInGroup");
     try std.testing.expectEqualStrings(first, wb.activeTab().?.editor.path);
-    const keys = try wb.ensureContextKeys();
+    const keys = &wb.context_keys;
     try wb.commands.execute("workbench.action.hideEditorTabs");
     try finishConfigurationUpdates(wb);
     try std.testing.expectEqualStrings("none", keys.getValue("config.workbench.editor.showTabs").string);
@@ -23479,7 +23480,7 @@ test "Missing commands: multi cursor selection and focus use the active editor" 
     try std.testing.expectEqual(@as(usize, 3), editor.cursorCount());
     try wb.commands.execute("workbench.action.toggleMultiCursorModifier");
     try finishConfigurationUpdates(wb);
-    const keys = try wb.ensureContextKeys();
+    const keys = &wb.context_keys;
     try std.testing.expectEqualStrings("ctrlCmd", keys.getValue("config.editor.multiCursorModifier").string);
     try wb.commands.execute("workbench.action.toggleMultiCursorModifier");
     try finishConfigurationUpdates(wb);
@@ -23681,7 +23682,7 @@ test "Workbench: suspend is bound to ctrl+z unless the terminal has focus" {
 
     // A focused integrated terminal keeps Ctrl+Z for the process running in
     // it, matching the shell's own job control on the same chord.
-    const keys = try wb.ensureContextKeys();
+    const keys = &wb.context_keys;
     const terminal_focus = try keys.createKey("terminalFocus", .{ .boolean = true });
     terminal_focus.set(.{ .boolean = true });
     defer terminal_focus.set(.{ .boolean = false });
@@ -23812,7 +23813,7 @@ test "Remaining commands: view toggles use configuration and layout services" {
     defer window.deinit();
     const wb = window.workbench;
     try wb.setUserSettingsPaths(&.{settings});
-    const keys = try wb.ensureContextKeys();
+    const keys = &wb.context_keys;
     try wb.commands.execute("breadcrumbs.toggle");
     try finishConfigurationUpdates(wb);
     try std.testing.expect(!keys.getValue("config.breadcrumbs.enabled").boolean);
@@ -23877,7 +23878,7 @@ test "Remaining commands: history traverses filtered stops and previous index" {
     try std.testing.expectEqual(@as(usize, 2), editor.getSelection().positionLineNumber);
     try wb.commands.execute("workbench.action.navigateForwardInNavigationLocations");
     try std.testing.expectEqual(@as(usize, 3), editor.getSelection().positionLineNumber);
-    const keys = try wb.ensureContextKeys();
+    const keys = &wb.context_keys;
     try std.testing.expect(keys.getValue("canNavigateBack").boolean);
     try wb.commands.execute("workbench.action.navigateBack");
     try std.testing.expectEqual(@as(usize, 2), editor.getSelection().positionLineNumber);
@@ -23953,7 +23954,7 @@ test "Remaining commands: find with arguments and match picker navigate live" {
     try std.testing.expectEqualStrings("one", controller.find_widget.find_input.getValue());
     try std.testing.expectEqualStrings("two", controller.find_widget.replace_input.getValue());
     try std.testing.expectEqual(@as(usize, 3), controller.state.matches_count);
-    const keys = try wb.ensureContextKeys();
+    const keys = &wb.context_keys;
     try std.testing.expect(keys.getValue("findWidgetVisible").boolean);
     try wb.commands.execute("editor.action.goToMatchFindAction");
     const picker = wb.quick_access.inputService().pickerRef();
@@ -24111,7 +24112,7 @@ test "Remaining commands: symbol peek and open to side use provider targets" {
     const registration = try wb.language_features.?.definition_provider.register(.{ .language = "*" }, .{ .context = &context, .provide_definition = Fake.definition });
     defer registration.dispose();
     const editor = wb.activeTab().?.editor;
-    const keys = try wb.ensureContextKeys();
+    const keys = &wb.context_keys;
     try editor.setCursorPosition(Position.init(3, 1));
     try wb.commands.execute("editor.action.peekDefinition");
     try std.testing.expect(wb.definitions_peek.peek != null);
@@ -25777,7 +25778,6 @@ test "Workbench: interactive tree find input drives pattern, navigation and high
     try wb.initSidebar(root);
     pumpSidebarForTests(wb);
     wb.focusSidebar();
-    _ = try wb.ensureContextKeys();
     const explorer = wb.sidebar.?;
     const tree = explorer.tree.tree.view;
     const initial_count = tree.count();
@@ -25786,7 +25786,7 @@ test "Workbench: interactive tree find input drives pattern, navigation and high
     const listeners = tree.on_did_render_find.listenerCount();
     tree.openFind();
     try std.testing.expect(shell.treeFindInputActive(wb));
-    try std.testing.expect(wb.context_keys.?.interface().getContextKeyValue("treeFindOpen").boolean);
+    try std.testing.expect(wb.context_keys.interface().getContextKeyValue("treeFindOpen").boolean);
     try std.testing.expectEqual(listeners + 1, tree.on_did_render_find.listenerCount());
     wb.focusEditor();
     try std.testing.expect(!shell.treeFindInputActive(wb));
@@ -25797,7 +25797,7 @@ test "Workbench: interactive tree find input drives pattern, navigation and high
     tree.closeFind();
     try std.testing.expectEqual(listeners, tree.on_did_render_find.listenerCount());
     try std.testing.expect(!shell.treeFindInputActive(wb));
-    try std.testing.expect(!wb.context_keys.?.interface().getContextKeyValue("treeFindOpen").boolean);
+    try std.testing.expect(!wb.context_keys.interface().getContextKeyValue("treeFindOpen").boolean);
 
     try wb.commands.execute("list.find");
     try std.testing.expect(tree.isFindOpen());

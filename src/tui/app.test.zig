@@ -206,7 +206,7 @@ test "app: quick input owns keyboard focus with an empty editor and extension ho
     var probe = Probe{};
     const Inline = @import("../vs/editor/contrib/inlineCompletions/browser/controller/inlineCompletionsController.zig").InlineCompletionsController;
     const Keys = @import("../vs/editor/contrib/inlineCompletions/browser/controller/inlineCompletionContextKeys.zig").InlineCompletionContextKeys;
-    const context_keys = try workbench.ensureContextKeys();
+    const context_keys = &workbench.context_keys;
     var keys = try Keys.init(context_keys.interface());
     defer keys.deinit();
     const ctrl = editor_tab.editor.getContribution(Inline).?;

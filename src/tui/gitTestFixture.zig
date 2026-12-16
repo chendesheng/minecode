@@ -60,7 +60,7 @@ fn gitOpenOptions(self: *TerminalWorkbench) @import("../extensions/git/src/model
     return .{
         .io = self.io,
         .configuration = self.configuration,
-        .context_keys = if (self.context_keys) |keys| keys.interface() else null,
+        .context_keys = self.context_keys.interface(),
         .window = &self.window_events,
         .host_service = self.host_api,
         .host = .{ .context = self, .open_resource = providerOpenResource },

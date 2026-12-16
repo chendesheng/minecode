@@ -668,7 +668,7 @@ fn openInitialEditors(
                     workbench.configuration,
                 );
                 errdefer merge.deinit();
-                try merge_editor.mount(tab, merge, workbench.editor_api, (try workbench.ensureContextKeys()).interface(), .{
+                try merge_editor.mount(tab, merge, workbench.editor_api, workbench.core.context_keys, .{
                     .context = workbench,
                     .show = struct {
                         fn show(context: *anyopaque, text: []const u8) void {
@@ -922,8 +922,6 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
         _ = try workbench.core.storage_api.on_will_save_state.listen(&session_writer, WindowSessionOnShutdown.onWillSaveState);
     }
 
-    // Git contributes `operationInProgress` and other command preconditions.
-    _ = workbench.ensureContextKeys() catch {};
     if (!args.pager) {
         try workbench.initSCM();
         try workbench.git_extension.register(workbench.instantiation, .{
