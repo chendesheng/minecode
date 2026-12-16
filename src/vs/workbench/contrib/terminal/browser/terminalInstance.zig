@@ -601,38 +601,31 @@ pub const TerminalInstance = struct {
         configuration: *const @import("terminalConfigurationService.zig").TerminalConfigurationService,
         tab_focus: *const @import("../../../../editor/browser/config/tabFocus.zig").TabFocus,
         keybindings: *const fn (*anyopaque) anyerror!*@import("../../../services/keybinding/browser/keybindingService.zig").KeybindingService,
+        report_error: *const fn (*anyopaque, anyerror) void,
         skips_shell: *const fn (*anyopaque, []const u8) bool,
     };
 
     pub fn handleKey(self: *TerminalInstance, event: *const ui.KeyEvent) bool {
         if (self.exit != null) return true;
-        if (self.keyboard) |keyboard| {
+        if (event.key == .paste_start or event.key == .paste_end) return true;
+        if (!event.from_paste) if (self.keyboard) |keyboard| {
             if ((event.key == .tab or event.key == .backtab) and keyboard.tab_focus.getTabFocusMode()) return false;
             const bindings = keyboard.keybindings(keyboard.context) catch return true;
             const result = bindings.softDispatch(event.*);
             const skip = if (result.commandId) |id| keyboard.skips_shell(keyboard.context, id) else false;
             if (!shouldSendToShell(event.asKeyboardEvent(), result, bindings.inChordMode(), keyboard.configuration, skip)) return false;
+        };
+        var out: std.ArrayList(u8) = .empty;
+        defer out.deinit(self.allocator);
+        self.input_encoder.key(self.allocator, &self.emulator, event.*, &out) catch |err| {
+            if (event.from_paste) if (self.keyboard) |keyboard| keyboard.report_error(keyboard.context, err);
+            return true;
+        };
+        if (out.items.len > 0) {
+            self.writeInput(out.items);
+            self.scrollToBottom();
         }
-        self.sendKey(event);
         return true;
-    }
-
-    pub fn sendKey(self: *TerminalInstance, event: *const ui.KeyEvent) void {
-        var out: std.ArrayList(u8) = .empty;
-        defer out.deinit(self.allocator);
-        self.input_encoder.key(self.allocator, &self.emulator, event.*, &out) catch return;
-        if (out.items.len == 0) return;
-        self.writeInput(out.items);
-        self.scrollToBottom();
-    }
-
-    pub fn paste(self: *TerminalInstance, content: []const u8) !void {
-        var out: std.ArrayList(u8) = .empty;
-        defer out.deinit(self.allocator);
-        try self.input_encoder.paste(&self.emulator, self.allocator, content, &out);
-        if (out.items.len == 0) return;
-        self.writeInput(out.items);
-        self.scrollToBottom();
     }
 
     pub fn writeInput(self: *TerminalInstance, bytes: []const u8) void {

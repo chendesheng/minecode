@@ -13055,7 +13055,7 @@ test "Workbench: terminal editor moves the live instance between hosts and close
     try std.testing.expect(keys.getValue("terminalEditorActive").boolean);
     try std.testing.expectEqual(@as(f64, 1), keys.getValue("terminalCount").number);
     try std.testing.expectEqual(@as(f64, 0), keys.getValue("terminalGroupCount").number);
-    try std.testing.expect(workbench.terminalAcceptsPaste());
+    try std.testing.expectEqual(instance, workbench.terminal_controller.focusedTerminal().?);
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     try renderFrame(workbench, &out.writer);

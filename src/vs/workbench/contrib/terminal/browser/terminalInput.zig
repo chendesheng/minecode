@@ -5,9 +5,8 @@
 // the bytes follow the current terminal modes (application cursor keys, kitty
 // keyboard protocol, mouse format, bracketed paste).
 //
-// Bracketed paste is taken from the raw input stream because `ui.input` turns
-// pasted control bytes into editor key events. The scanner only runs while the
-// terminal owns focus; the editor path is untouched.
+// ui.input supplies a complete bracketed paste as one text event. Only
+// the focused terminal encodes that run using the child PTY's current mode.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -21,7 +20,7 @@ pub const Encoder = struct {
     button_down: ?abi.MouseButton = null,
 
     pub fn key(self: *Encoder, allocator: Allocator, emulator: *const TerminalEmulator, event: ui.KeyEvent, out: *std.ArrayList(u8)) !void {
-        _ = self;
+        if (event.from_paste and event.key == .text) return self.paste(emulator, allocator, event.key.text, out);
         if (event.key == .paste_start or event.key == .paste_end) return;
         var buffer: [512]u8 = undefined;
         var encoded = abi.Output.init(&buffer);
@@ -181,54 +180,32 @@ fn unshifted(codepoint: u21, mods: ui.Modifiers) u21 {
     return codepoint;
 }
 
-pub const PasteScan = union(enum) {
-    none,
-    incomplete,
-    taken: []u8,
-};
-
-/// Removes the first complete bracketed paste from `buffer`, returning its
-/// raw content. An incomplete paste keeps the whole buffer for the next read.
-/// The caller owns the returned content.
-pub fn takePaste(allocator: Allocator, buffer: *std.ArrayList(u8)) !PasteScan {
-    const start_marker = "\x1b[200~";
-    const end_marker = "\x1b[201~";
-    const start = std.mem.indexOf(u8, buffer.items, start_marker) orelse return .none;
-    const content_start = start + start_marker.len;
-    const end = std.mem.indexOfPos(u8, buffer.items, content_start, end_marker) orelse
-        return .incomplete;
-    const content = try allocator.dupe(u8, buffer.items[content_start..end]);
-    errdefer allocator.free(content);
-    const after_start = end + end_marker.len;
-    const remaining = buffer.items.len - after_start;
-    std.mem.copyForwards(u8, buffer.items[start .. start + remaining], buffer.items[after_start..]);
-    buffer.items.len -= after_start - start;
-    return .{ .taken = content };
+test "terminalInput: mixed keys and bracketed paste reach the encoder in wire order" {
+    if (@import("builtin").os.tag == .windows) return error.SkipZigTest;
+    const allocator = std.testing.allocator;
+    var emulator: TerminalEmulator = undefined;
+    try emulator.init(allocator, std.testing.io, .{ .cols = 80, .rows = 24, .host = .{ .context = undefined } });
+    defer emulator.deinit();
+    emulator.feed("\x1b[?2004h");
+    const input = "a\x1b[200~one\ntwo\x1b[201~b";
+    var keys = try ui.input.decodeKeys(allocator, input);
+    defer keys.deinit(allocator);
+    var encoder = Encoder{};
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(allocator);
+    for (keys.items) |key_event| try encoder.key(allocator, &emulator, key_event, &out);
+    try std.testing.expectEqualStrings(input, out.items);
 }
 
-test "terminalInput: takePaste extracts and removes one paste" {
+test "terminalInput: an incomplete paste leaves only its prefix available" {
     const allocator = std.testing.allocator;
-    var buffer: std.ArrayList(u8) = .empty;
-    defer buffer.deinit(allocator);
-    try buffer.appendSlice(allocator, "a\x1b[200~one\ntwo\x1b[201~b");
-    const scan = try takePaste(allocator, &buffer);
-    switch (scan) {
-        .taken => |content| {
-            defer allocator.free(content);
-            try std.testing.expectEqualStrings("one\ntwo", content);
-            try std.testing.expectEqualStrings("ab", buffer.items);
-        },
-        else => return error.TestUnexpectedResult,
-    }
-}
-
-test "terminalInput: takePaste waits for the end marker" {
-    const allocator = std.testing.allocator;
-    var buffer: std.ArrayList(u8) = .empty;
-    defer buffer.deinit(allocator);
-    try buffer.appendSlice(allocator, "\x1b[200~unfinished");
-    const scan = try takePaste(allocator, &buffer);
-    try std.testing.expect(scan == .incomplete);
+    var result = try ui.input.decodeWithRemainder(allocator, "a\x1b[200~unfinished");
+    defer result.items.deinit(allocator);
+    try std.testing.expectEqual(@as(usize, 1), result.consumed);
+    try std.testing.expectEqual(@as(usize, 1), result.items.items.len);
+    const first = result.items.items[0].key;
+    try std.testing.expect(!first.from_paste);
+    try std.testing.expectEqualStrings("a", first.key.text);
 }
 
 test "terminalInput: named keys encode through ghostty" {

@@ -85,6 +85,7 @@ pub const Host = struct {
     workspace_folder_path: *const fn (*anyopaque) ?[]const u8,
     workspace_multi_root: *const fn (*anyopaque) bool,
     theme_palette: *const fn (*anyopaque) ?*const ThemeColors,
+    report_error: *const fn (*anyopaque, anyerror) void,
     ensure_global_service: *const fn (*anyopaque) anyerror!*@import("../../../services/keybinding/browser/keybindingService.zig").KeybindingService,
 };
 
@@ -316,6 +317,7 @@ pub const Controller = struct {
             .tab_focus = self.host.tab_focus,
             .keybindings = keybindings,
             .skips_shell = skipsShellForInstance,
+            .report_error = reportError,
         };
         for (0..service.instanceCount()) |index| service.instanceAt(index).?.keyboard = service.options.keyboard;
         self.service = service;
@@ -325,6 +327,11 @@ pub const Controller = struct {
     fn keybindings(context: *anyopaque) !*@import("../../../services/keybinding/browser/keybindingService.zig").KeybindingService {
         const self: *Controller = @ptrCast(@alignCast(context));
         return self.host.ensure_global_service(self.host.context);
+    }
+
+    fn reportError(context: *anyopaque, err: anyerror) void {
+        const self: *Controller = @ptrCast(@alignCast(context));
+        self.host.report_error(self.host.context, err);
     }
 
     fn skipsShellForInstance(context: *anyopaque, command_id: []const u8) bool {
@@ -539,11 +546,6 @@ pub const Controller = struct {
         if (self.tabbed_view.tab_list.focused) return null;
         const content = self.tabbed_view.layoutForService(self.host.panel_rect(self.host.context), service).terminal;
         return terminal_renderer.cursorCell(&instance.emulator, service.group.paneRect(content, service.group.active));
-    }
-
-    pub fn paste(self: *Controller, content: []const u8) !void {
-        const instance = self.focusedTerminal() orelse return;
-        try instance.paste(content);
     }
 
     pub fn mouseHost(self: *Controller) terminal_panel.TerminalTabbedView.MouseHost {

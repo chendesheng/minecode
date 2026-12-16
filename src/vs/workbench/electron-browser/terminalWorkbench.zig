@@ -3377,10 +3377,6 @@ pub const TerminalWorkbench = struct {
         return self.terminal_controller.panelActive();
     }
 
-    pub fn terminalAcceptsPaste(self: *const TerminalWorkbench) bool {
-        return self.terminalFocused() and self.context_menu_service.current == null and !self.quick_access.isOpen() and !self.isDialogOpen();
-    }
-
     fn showTerminalRename(self: *TerminalWorkbench, instance: *terminal_service_mod.TerminalInstance) !void {
         try self.terminal_controller.showRename(instance);
     }
@@ -6085,6 +6081,7 @@ fn terminalWindowHost(workbench: *TerminalWorkbench) terminal_window_controller.
         .workspace_multi_root = Adapter.workspaceMultiRoot,
         .theme_palette = Adapter.themePalette,
         .ensure_global_service = Adapter.ensureGlobalService,
+        .report_error = reportInputFailure,
     };
 }
 

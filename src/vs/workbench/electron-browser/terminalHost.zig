@@ -5,7 +5,6 @@ const std = @import("std");
 const builtin = @import("builtin");
 const ui = @import("ui");
 const tui = ui.tty;
-const terminal_input = @import("../contrib/terminal/browser/terminalInput.zig");
 const time_compat = @import("../../base/common/timeCompat.zig");
 const shell = @import("./terminalWorkbench.zig");
 pub const TerminalWorkbench = shell.TerminalWorkbench;
@@ -191,29 +190,8 @@ pub const TerminalHostLoop = struct {
     }
 
     pub fn readEvents(self: *TerminalHostLoop, input_ready: bool) !ui.input.DecodeResult {
-        const w = self.workbench;
-        _ = try self.loop.readInput(w.io, input_ready);
-        if (w.terminalAcceptsPaste()) {
-            while (true) {
-                switch (try terminal_input.takePaste(w.allocator, &self.loop.input_buffer)) {
-                    .taken => |bytes| {
-                        errdefer w.allocator.free(bytes);
-                        try w.window_events.dispatchEvent(paste, .{ self, bytes });
-                    },
-                    .incomplete => return .{ .items = .empty, .consumed = 0 },
-                    .none => break,
-                }
-            }
-        }
+        _ = try self.loop.readInput(self.workbench.io, input_ready);
         return self.loop.decode();
-    }
-
-    fn paste(self: *TerminalHostLoop, bytes: []u8) void {
-        defer self.workbench.allocator.free(bytes);
-        pasteTerminal(self.workbench, bytes) catch |err| {
-            self.failure = err;
-        };
-        self.workbench.requestFrame();
     }
 
     /// Decoded events may borrow input bytes until dispatch finishes.
@@ -361,10 +339,6 @@ pub fn suspendToBackground(context: *anyopaque) !void {
     // The terminal no longer holds the previous frame; present every cell.
     host.workbench.ui_window.invalidate();
     host.needs_render.* = true;
-}
-
-pub fn pasteTerminal(self: *Workbench, content: []const u8) !void {
-    try self.terminal_controller.paste(content);
 }
 
 pub fn workbenchSashHighlighted(self: *const Workbench, sash: WorkbenchGrid.Sash) bool {
