@@ -194,6 +194,7 @@ pub const SearchView = struct {
     visible_rows: usize = 0,
     scrollbar_drag: bool = false,
     last_rect: ui.Rect = .{},
+    part_bounds: ui.Rect = .{},
     /// Rows above the search widget: one while the view paints its own
     /// section header, zero when the side bar part paints the title.
     header_rows: usize = 1,
@@ -1397,16 +1398,27 @@ pub const SearchView = struct {
         const form = self.widget.element orelse return;
         const parent = form.parent orelse return;
         if (self.last_rect.w.snap() == 0 or self.last_rect.h.snap() == 0) return;
-        try self.mount(parent, self.last_rect, self.header_rows != 0);
+        try self.layoutForm(parent);
     }
 
-    pub fn mount(self: *SearchView, parent: *ui.Node, rect: ui.Rect, show_header: bool) !void {
-        self.header_rows = @intFromBool(show_header);
+    pub fn layoutControls(self: *SearchView, parent: *ui.Node, bounds: ui.Rect, rect: ui.Rect, options: RenderOptions) !void {
+        self.part_bounds = bounds;
+        self.last_rect = rect;
+        self.header_rows = @intFromBool(options.show_header);
+        self.widget.cell_borders = options.cell_borders;
+        const background = if (self.theme) |palette| palette.colorOr("sideBar.background", base_background) else base_background;
+        const foreground = if (self.theme) |palette| palette.colorOr("sideBar.foreground", base_foreground) else base_foreground;
+        self.widget.colors = resolveWidgetColors(self.theme, background, foreground);
+        self.widget.colors.icons = if (self.theme) |palette| palette.icons else null;
+        try self.layoutForm(parent);
+    }
+
+    fn layoutForm(self: *SearchView, parent: *ui.Node) !void {
+        const rect = self.last_rect;
+        const origin = self.part_bounds;
         const listener = ui.Listener{ .context = self, .key_down = onKeyDown, .mouse_down = onMouse, .mouse_move = onMouse, .mouse_leave = onMouseLeave, .mouse_up = onMouse, .click = onMouse, .wheel = onMouse };
         try self.body.mountWithListener(parent, listener);
         const create = self.widget.element == null;
-        if (parent.ownerDocument().defaultView()) |window| try window.ensureLayout();
-        const origin = parent.boundingRect();
         try self.widget.render(parent, rect.x.snap() -| origin.x.snap(), rect.y.snap() + self.header_rows -| origin.y.snap(), rect.w.snap(), rect.h.snap() -| self.header_rows);
         if (create) {
             var form_listener = listener;
@@ -1416,7 +1428,6 @@ pub const SearchView = struct {
     }
 
     pub fn render(self: *SearchView, parent: *ui.Node, rect: ui.Rect, options: RenderOptions) !void {
-        self.last_rect = rect;
         self.open_in_editor_rect = .{};
         const x = rect.x.snap();
         const y = rect.y.snap();
@@ -1435,11 +1446,6 @@ pub const SearchView = struct {
             header_background = palette.colorOr("sideBarSectionHeader.background", base_header_background);
             selected_background = palette.colorOr("list.activeSelectionBackground", base_selected_background);
         }
-
-        self.widget.cell_borders = options.cell_borders;
-        self.widget.colors = resolveWidgetColors(self.theme, background, foreground);
-        self.widget.colors.icons = if (self.theme) |palette| palette.icons else null;
-        try self.mount(parent, rect, options.show_header);
 
         const root = try self.body.layout(x, y, width, height, background);
         const doc = root.ownerDocument();
@@ -2586,7 +2592,7 @@ pub const SearchWindow = struct {
     const composite = @import("../../../browser/parts/paneCompositePart.zig");
 
     pub fn compositeBody(self: *SearchWindow) composite.CompositeBody {
-        return .{ .context = self, .has_view = hasView, .layout = layoutBody, .focus = focusBody, .unmount = blurBody };
+        return .{ .context = self, .has_view = hasView, .layout_controls = layoutControls, .layout = layoutBody, .focus = focusBody, .unmount = blurBody };
     }
 
     fn hasView(context: *anyopaque) bool {
@@ -2594,10 +2600,19 @@ pub const SearchWindow = struct {
         return self.view != null;
     }
 
+    fn layoutControls(context: *anyopaque, parent: *ui.Node, bounds: ui.Rect, options: composite.CompositeLayout) void {
+        const self: *SearchWindow = @ptrCast(@alignCast(context));
+        const view = self.view orelse return;
+        view.bindContext(self.context_keys.*, parent) catch return;
+        view.layoutControls(parent, bounds, options.content, .{
+            .show_header = false,
+            .cell_borders = options.cell_borders,
+        }) catch return;
+    }
+
     fn layoutBody(context: *anyopaque, parent: *ui.Node, options: composite.CompositeLayout) !bool {
         const self: *SearchWindow = @ptrCast(@alignCast(context));
         const view = self.view orelse return false;
-        try view.bindContext(self.context_keys.*, parent);
         try view.render(parent, options.content, .{
             .show_header = false,
             .cell_borders = options.cell_borders,
@@ -2618,7 +2633,10 @@ pub const SearchWindow = struct {
 
     pub fn setThemeColors(self: *SearchWindow, palette: ?*const theme_colors_mod.ThemeColors) void {
         self.theme = palette;
-        if (self.view) |view| view.setThemeColors(palette);
+        if (self.view) |view| {
+            view.setThemeColors(palette);
+            self.title_pane.onBodyChanged("search");
+        }
     }
 
     /// The CLI can replace the workspace context service when it switches
@@ -2741,6 +2759,7 @@ pub const SearchWindow = struct {
         self.service = service;
         view.model.delivery.attach(self.window, view, SearchView.dispatchSearch);
         self.view = view;
+        self.title_pane.onBodyChanged("search");
     }
 
     fn onSearchFocusChanged(self: *SearchWindow) !void {

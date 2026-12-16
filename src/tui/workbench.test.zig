@@ -2472,8 +2472,14 @@ test "Workbench: Search options use the scoped action IDs and user overrides" {
     const view = wb.search_window.view.?;
     const alt_c = ui.KeyEvent{ .key = .{ .char = 'c' }, .mods = .{ .alt = true } };
     const alt_w = ui.KeyEvent{ .key = .{ .char = 'w' }, .mods = .{ .alt = true } };
+    const toggle = view.widget.controls[@backingInt(search_widget_mod.Control.match_case)].?;
     try std.testing.expect(dispatchWindowKey(wb, &alt_c));
     try std.testing.expect(view.widget.match_case);
+    try std.testing.expectEqual(view.widget.colors.option_active, toggle.style().background.?);
+    var frame = std.Io.Writer.Allocating.init(allocator);
+    defer frame.deinit();
+    try renderFrame(wb, &frame.writer);
+    try std.testing.expectEqual(toggle, view.widget.controls[@backingInt(search_widget_mod.Control.match_case)].?);
     try wb.setKeybindingsPaths(&.{path});
     _ = dispatchWindowKey(wb, &alt_c);
     try std.testing.expect(view.widget.match_case);
@@ -7327,7 +7333,7 @@ test "Workbench: search editor shows query controls and reruns with independent 
     try query.form.setValue(.search, "beta");
     const query_node = query.form.search.currentNode().?;
     const toolbar = query.form.controls[@backingInt(search_widget_mod.Control.more)].?;
-    try std.testing.expect(query.form.last_render_signature == null);
+    try std.testing.expect(query.form.focused);
     const input_text = try query_node.textContentAlloc(allocator);
     defer allocator.free(input_text);
     try std.testing.expectEqualStrings("beta", input_text);

@@ -152,10 +152,6 @@ pub const SearchWidget = struct {
     controls: [std.enums.values(Control).len]?*ui.Node = @splat(null),
     nodes: [4]?*ui.Node = @splat(null),
     input_rows: [4]?*ui.Node = @splat(null),
-    /// The sidebar still presents its form with the results. The editor
-    /// instead receives layout, theme, focus and input events directly.
-    last_render_signature: ?u64 = null,
-
     pub fn init(allocator: Allocator) !*SearchWidget {
         const self = try allocator.create(SearchWidget);
         errdefer allocator.destroy(self);
@@ -440,9 +436,6 @@ pub const SearchWidget = struct {
             .background = self.colors.background,
             .color = self.colors.foreground,
         });
-        const signature = if (self.editor_mode) null else self.renderSignature(width, layout);
-        if (signature != null and signature == self.last_render_signature) return;
-        self.last_render_signature = null;
         self.nodes = @splat(null);
         self.input_rows = @splat(null);
         self.controls = @splat(null);
@@ -479,49 +472,6 @@ pub const SearchWidget = struct {
 
         if (previous) |old| old.remove();
         if (self.pending_focus) self.updateInputFocus();
-        self.last_render_signature = signature;
-    }
-
-    fn hashInput(hasher: *std.hash.Wyhash, box: *const ui.InputBox) void {
-        hasher.update(box.getValue());
-        hasher.update(std.mem.asBytes(&box.cursor));
-        hasher.update(std.mem.asBytes(&box.anchor));
-        hasher.update(std.mem.asBytes(&box.scroll_x.offset));
-        if (box.flash.active()) {
-            hasher.update(std.mem.asBytes(&box.flashed_range.start));
-            hasher.update(std.mem.asBytes(&box.flashed_range.end));
-            hasher.update(std.mem.asBytes(&box.flash_colors));
-        }
-        hasher.update(&[_]u8{ @intFromBool(box.focused), @intFromBool(box.enabled) });
-    }
-
-    fn renderSignature(self: *const SearchWidget, width: usize, layout: Layout) u64 {
-        var hasher = std.hash.Wyhash.init(0);
-        hasher.update(std.mem.asBytes(&width));
-        hasher.update(std.mem.asBytes(&layout));
-        hasher.update(std.mem.asBytes(&self.colors));
-        hasher.update(&[_]u8{
-            @intFromBool(self.editor_mode),
-            @intFromBool(self.context_enabled),
-            @intFromBool(self.focused),
-            @intFromBool(self.replace_visible),
-            @intFromBool(self.details_visible),
-            @intFromBool(self.match_case),
-            @intFromBool(self.whole_word),
-            @intFromBool(self.regex),
-            @intFromBool(self.preserve_case),
-            @intFromBool(self.use_excludes),
-            @intFromBool(self.cell_borders),
-            @intFromBool(self.replace_all_enabled),
-            @backingInt(self.focus_field),
-        });
-        if (self.focus_control) |control| hasher.update(&.{@backingInt(control)}) else hasher.update(&.{255});
-        hashInput(&hasher, &self.search);
-        hashInput(&hasher, &self.replace);
-        hashInput(&hasher, &self.includes);
-        hashInput(&hasher, &self.excludes);
-        hashInput(&hasher, &self.context_lines);
-        return hasher.final();
     }
 
     fn mountInput(box: *ui.InputBox, holder: *ui.Node, width: usize) !*ui.Node {
@@ -1097,14 +1047,17 @@ test "SearchWidget: an unchanged frame keeps its retained nodes" {
     try renderTest(widget, &window, 32);
     const more = widget.controls[@backingInt(Control.more)].?;
     const search_box = widget.search.currentNode().?;
-    try renderTest(widget, &window, 32);
+    try window.paintFrame();
     try std.testing.expectEqual(more, widget.controls[@backingInt(Control.more)].?);
     try std.testing.expectEqual(search_box, widget.search.currentNode().?);
 
-    // A state change rebuilds the tree and updates the signature.
+    const toggle = widget.controls[@backingInt(Control.match_case)].?;
     widget.match_case = true;
-    try renderTest(widget, &window, 32);
-    try std.testing.expect(widget.last_render_signature != null);
+    widget.updateControls();
+    try std.testing.expectEqual(widget.colors.option_active, toggle.style().background.?);
+    try window.paintFrame();
+    try std.testing.expectEqual(toggle, widget.controls[@backingInt(Control.match_case)].?);
+    try std.testing.expectEqual(search_box, widget.search.currentNode().?);
 }
 
 test "SearchWidget: narrow toolbar gives the input the remaining columns" {

@@ -167,6 +167,7 @@ test "Search View: result body is DOM and keeps focus, hover and status link out
     try std.testing.expectEqual(@as(usize, 2), search_view.rows.items.len);
 
     const rect = ui.Rect.fromFloats(0, 0, 60, 20);
+    try search_view.layoutControls(parent, rect, rect, .{ .show_header = false });
     try search_view.render(parent, rect, .{ .show_header = false });
     try window.paintFrame();
 
@@ -296,6 +297,7 @@ test "Search View: shared result tree expands and collapses retained rows" {
     try std.testing.expectEqual(@as(usize, 1), search_view.depths.items[1]);
 
     const rect = ui.Rect.fromFloats(0, 0, 60, 20);
+    try search_view.layoutControls(parent, rect, rect, .{ .show_header = false });
     try search_view.render(parent, rect, .{ .show_header = false });
     try window.paintFrame();
     const body = search_view.body.element.?;
