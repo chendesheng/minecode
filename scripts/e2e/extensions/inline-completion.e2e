@@ -1,0 +1,18 @@
+install-extension fixtures/language-features.vsix --proposed-api
+file example.json "{}\n"
+launch example.json
+expect extension-host() ready
+expect screen(.editor) ":{}"
+type End " "
+expect screen(.editor) "{}  inline result"
+type Escape
+expect-not screen(.editor) "inline result"
+type Ctrl+S
+expect file("example.json") equals "{} \n"
+type "y"
+type Ctrl+P ">Trigger Inline Suggestion"
+expect screen(.picker) "Trigger Inline Suggestion"
+type Enter
+expect screen(.editor) "{} y inline result"
+type Tab Ctrl+S
+expect file("example.json") equals "{} y inline result\n"
