@@ -188,16 +188,63 @@ test "markersView: rows, counts and selection" {
 
 const testing = std.testing;
 
+const editor_service = @import("../../../../services/editor/common/editorService.zig");
+const editor = @import("../../../../common/editor.zig");
+const EditorInput = @import("../../../../common/editor/editorInput.zig").EditorInput;
+const Emitter = @import("../../../../../base/common/event.zig").Emitter;
+
 const TestHost = struct {
+    active: Emitter(?*EditorInput) = .init(std.testing.allocator),
+    visible: Emitter(void) = .init(std.testing.allocator),
+    closed: Emitter(editor_service.IEditorCloseEvent) = .init(std.testing.allocator),
+    opened_line: ?usize = null,
     previews: usize = 0,
     opens: usize = 0,
     changes: usize = 0,
     focused: usize = 0,
 
-    fn openEditor(context: *anyopaque, _: *const markers.Marker, preserve_focus: bool, pinned: bool) anyerror!void {
+    fn deinit(self: *TestHost) void {
+        self.active.deinit();
+        self.visible.deinit();
+        self.closed.deinit();
+    }
+
+    pub fn interface(self: *TestHost) editor_service.IEditorService {
+        return .{
+            .context = self,
+            .active_editor_pane_fn = activePane,
+            .active_editor_fn = activeEditor,
+            .open_editor_fn = openEditor,
+            .request_open_editor = requestOpen,
+            .get_editors = editors,
+            .replace_editors = replaceEditors,
+            .on_did_active_editor_change = &self.active,
+            .on_did_visible_editors_change = &self.visible,
+            .on_did_close_editor = &self.closed,
+        };
+    }
+
+    fn activePane(_: *anyopaque) ?editor.IVisibleEditorPane {
+        return null;
+    }
+    fn activeEditor(_: *anyopaque) ?*EditorInput {
+        return null;
+    }
+    fn requestOpen(_: *anyopaque, _: []const u8, _: editor_service.OpenOptions, _: editor_service.EditorTarget) !void {
+        return error.UnexpectedRequest;
+    }
+    fn editors(_: *anyopaque, _: std.mem.Allocator) ![]editor_service.IEditorIdentifier {
+        return &.{};
+    }
+    fn replaceEditors(_: *anyopaque, _: []const editor_service.EditorReplacement, _: editor.GroupIdentifier) !void {
+        return error.UnexpectedReplacement;
+    }
+    fn openEditor(context: *anyopaque, _: []const u8, options: editor_service.OpenOptions) !void {
         const self: *TestHost = @ptrCast(@alignCast(context));
-        try std.testing.expectEqual(!preserve_focus, pinned);
-        if (preserve_focus) self.previews += 1 else self.opens += 1;
+        try std.testing.expectEqual(!options.preserve_focus, options.pinned);
+        try std.testing.expect(options.reveal_if_visible);
+        self.opened_line = (options.selection_model orelse return error.MissingSelection).startLineNumber;
+        if (options.preserve_focus) self.previews += 1 else self.opens += 1;
     }
     fn changed(context: *anyopaque) void {
         const self: *TestHost = @ptrCast(@alignCast(context));
@@ -217,6 +264,7 @@ test "problemsView: empty state and list rendering" {
     var service = MarkerService.init(allocator);
     defer service.deinit();
     var host = TestHost{};
+    defer host.deinit();
     var ui_window = try ui.Window.init(allocator, .{ .cols = 40, .rows = 10 });
     defer ui_window.deinit();
     const parent = try ui_window.document().createElement(.div);
@@ -227,9 +275,9 @@ test "problemsView: empty state and list rendering" {
     var window_events: @import("../../../../../base/common/windowDispatch.zig").Queue = .{ .io = std.testing.io };
     try view.init(allocator, keys.interface(), try MarkersViewModel.bindViewMode(keys.interface()), &window_events);
     defer view.deinit();
+    try view.bindEditorService(host.interface());
     try view.attach(&service, .{
         .context = &host,
-        .open_editor = TestHost.openEditor,
         .selection_changed = TestHost.changed,
         .workspace_root = TestHost.root,
         .focus_editor = TestHost.focus,
@@ -292,15 +340,16 @@ test "problemsView: selection previews, enter opens and escape focuses editor" {
     }, null);
 
     var host = TestHost{};
+    defer host.deinit();
     var keys = ContextKeyService.init(allocator);
     defer keys.deinit();
     var view: view_mod.MarkersView = undefined;
     var window_events: @import("../../../../../base/common/windowDispatch.zig").Queue = .{ .io = std.testing.io };
     try view.init(allocator, keys.interface(), try MarkersViewModel.bindViewMode(keys.interface()), &window_events);
     defer view.deinit();
+    try view.bindEditorService(host.interface());
     try view.attach(&service, .{
         .context = &host,
-        .open_editor = TestHost.openEditor,
         .selection_changed = TestHost.changed,
         .workspace_root = TestHost.root,
         .focus_editor = TestHost.focus,
@@ -314,6 +363,7 @@ test "problemsView: selection previews, enter opens and escape focuses editor" {
     const enter = ui.KeyEvent{ .key = .enter };
     try testing.expect(try view.handleKey(&enter));
     try testing.expectEqual(@as(usize, 1), host.opens);
+    try testing.expectEqual(2, host.opened_line.?);
 
     const escape = ui.KeyEvent{ .key = .escape };
     try testing.expect(try view.handleKey(&escape));
@@ -330,6 +380,7 @@ test "embedded Problems list clicks the displayed marker without a standalone he
     var service = MarkerService.init(allocator);
     defer service.deinit();
     var host = TestHost{};
+    defer host.deinit();
     var ui_window = try ui.Window.init(allocator, .{ .cols = 40, .rows = 10 });
     defer ui_window.deinit();
     const parent = try ui_window.document().createElement(.div);
@@ -340,9 +391,9 @@ test "embedded Problems list clicks the displayed marker without a standalone he
     var window_events: @import("../../../../../base/common/windowDispatch.zig").Queue = .{ .io = std.testing.io };
     try view.init(allocator, keys.interface(), try MarkersViewModel.bindViewMode(keys.interface()), &window_events);
     defer view.deinit();
+    try view.bindEditorService(host.interface());
     try view.attach(&service, .{
         .context = &host,
-        .open_editor = TestHost.openEditor,
         .selection_changed = TestHost.changed,
         .workspace_root = TestHost.root,
         .focus_editor = TestHost.focus,
@@ -368,6 +419,7 @@ test "problemsView: DOM body structure, focused header and pointer shape" {
     var service = MarkerService.init(allocator);
     defer service.deinit();
     var host = TestHost{};
+    defer host.deinit();
     var ui_window = try ui.Window.init(allocator, .{ .cols = 40, .rows = 10 });
     defer ui_window.deinit();
     const parent = try ui_window.document().createElement(.div);
@@ -378,9 +430,9 @@ test "problemsView: DOM body structure, focused header and pointer shape" {
     var window_events: @import("../../../../../base/common/windowDispatch.zig").Queue = .{ .io = std.testing.io };
     try view.init(allocator, keys.interface(), try MarkersViewModel.bindViewMode(keys.interface()), &window_events);
     defer view.deinit();
+    try view.bindEditorService(host.interface());
     try view.attach(&service, .{
         .context = &host,
-        .open_editor = TestHost.openEditor,
         .selection_changed = TestHost.changed,
         .workspace_root = TestHost.root,
         .focus_editor = TestHost.focus,
@@ -422,6 +474,7 @@ test "problemsView: row host reuses templates and resolves nested DOM targets" {
     var service = MarkerService.init(allocator);
     defer service.deinit();
     var host = TestHost{};
+    defer host.deinit();
     var ui_window = try ui.Window.init(allocator, .{ .cols = 40, .rows = 10 });
     defer ui_window.deinit();
     const parent = try ui_window.document().createElement(.div);
@@ -432,9 +485,9 @@ test "problemsView: row host reuses templates and resolves nested DOM targets" {
     var window_events: @import("../../../../../base/common/windowDispatch.zig").Queue = .{ .io = std.testing.io };
     try view.init(allocator, keys.interface(), try MarkersViewModel.bindViewMode(keys.interface()), &window_events);
     defer view.deinit();
+    try view.bindEditorService(host.interface());
     try view.attach(&service, .{
         .context = &host,
-        .open_editor = TestHost.openEditor,
         .selection_changed = TestHost.changed,
         .workspace_root = TestHost.root,
         .focus_editor = TestHost.focus,
@@ -519,6 +572,7 @@ test "problemsView: host detach and remount rebuilds the retained row host" {
     var service = MarkerService.init(allocator);
     defer service.deinit();
     var host = TestHost{};
+    defer host.deinit();
     var ui_window = try ui.Window.init(allocator, .{ .cols = 40, .rows = 8 });
     defer ui_window.deinit();
     const parent = try ui_window.document().createElement(.div);
@@ -529,9 +583,9 @@ test "problemsView: host detach and remount rebuilds the retained row host" {
     var window_events: @import("../../../../../base/common/windowDispatch.zig").Queue = .{ .io = std.testing.io };
     try view.init(allocator, keys.interface(), try MarkersViewModel.bindViewMode(keys.interface()), &window_events);
     defer view.deinit();
+    try view.bindEditorService(host.interface());
     try view.attach(&service, .{
         .context = &host,
-        .open_editor = TestHost.openEditor,
         .selection_changed = TestHost.changed,
         .workspace_root = TestHost.root,
         .focus_editor = TestHost.focus,
@@ -614,6 +668,8 @@ test "markersView: independent focus follows selection navigation" {
         .{ .message = "three", .severity = markers.MarkerSeverity.Info, .start_line_number = 3 },
     }, null);
 
+    var host = TestHost{};
+    defer host.deinit();
     var lists = list_service.ListService.init(allocator);
     defer lists.deinit();
     var keys = ContextKeyService.init(allocator);
@@ -622,10 +678,9 @@ test "markersView: independent focus follows selection navigation" {
     var window_events: @import("../../../../../base/common/windowDispatch.zig").Queue = .{ .io = std.testing.io };
     try view.init(allocator, keys.interface(), try MarkersViewModel.bindViewMode(keys.interface()), &window_events);
     defer view.deinit();
-    var host = TestHost{};
+    try view.bindEditorService(host.interface());
     try view.attach(&markers_service, .{
         .context = &host,
-        .open_editor = TestHost.openEditor,
         .selection_changed = TestHost.changed,
         .workspace_root = TestHost.root,
         .focus_editor = TestHost.focus,

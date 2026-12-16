@@ -73,7 +73,6 @@ const Fingerprint = struct {
 
 pub const Host = struct {
     context: *anyopaque,
-    open_editor: *const fn (context: *anyopaque, marker: *const markers.Marker, preserve_focus: bool, pinned: bool) anyerror!void,
     selection_changed: *const fn (context: *anyopaque) void,
     workspace_root: *const fn (context: *anyopaque) ?[]const u8,
     focus_editor: *const fn (context: *anyopaque) void,
@@ -131,6 +130,8 @@ pub const MarkersView = struct {
     table: ?*table_mod.MarkersTable = null,
     filter_options: filter_mod.FilterOptions,
     filters: MarkersFilters,
+    editor_service: ?IEditorService = null,
+    range_highlights: ?*@import("../../../browser/codeeditor.zig").RangeHighlightDecorations = null,
     active_editor_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     current_active_resource: ?[]u8 = null,
     relative_file: ?[]u8 = null,
@@ -359,6 +360,7 @@ pub const MarkersView = struct {
         try self.setCurrentActiveEditor(editors.activeEditor());
         if (self.active_editor_listener) |old| old.dispose();
         self.active_editor_listener = listener;
+        self.editor_service = editors;
     }
 
     fn onActiveEditorChanged(input: ?*EditorInput, self: *MarkersView) !void {
@@ -949,7 +951,6 @@ pub const MarkersView = struct {
         return .init(marker.start_line_number, marker.start_column, marker.end_line_number, marker.end_column);
     }
 
-    /// The terminal editor service opens local file resources in the active group.
     pub fn showQuickFixes(self: *MarkersView, marker: *const markers.Marker) void {
         const host = self.host orelse return;
         const callback = host.show_quick_fixes orelse return;
@@ -957,9 +958,22 @@ pub const MarkersView = struct {
     }
 
     pub fn openFileAtElement(self: *MarkersView, marker: *const markers.Marker, preserve_focus: bool, pinned: bool) !void {
-        const host = self.host orelse return;
+        const editors = self.editor_service orelse return;
         if (!std.mem.eql(u8, marker.resource.scheme, "file")) return;
-        try host.open_editor(host.context, marker, preserve_focus, pinned);
+        // Opening can dispatch a marker change before it returns. Keep the
+        // selection and resource independent of the service-owned row.
+        const selection = markerRange(marker);
+        const path = try self.allocator.dupe(u8, marker.resource.path);
+        defer self.allocator.free(path);
+        try editors.openEditor(path, .{
+            .selection_model = selection,
+            .preserve_focus = preserve_focus,
+            .pinned = pinned,
+            .reveal_if_visible = true,
+        });
+        if (self.range_highlights) |highlights| {
+            if (preserve_focus) highlights.highlightRange(path, selection) else highlights.removeHighlightRange();
+        }
     }
 
     /// Clicking a marker row selects and previews it. Clicking a file group row

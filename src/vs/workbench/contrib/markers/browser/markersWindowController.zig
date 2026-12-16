@@ -145,6 +145,7 @@ pub const Controller = struct {
         }
         try self.view.?.bindConfiguration(workspace, configuration_api);
         try self.view.?.bindEditorService(editors);
+        self.view.?.range_highlights = self.range_highlights;
         try self.view.?.attach(marker_service, view_host);
         try self.view.?.attachList(lists);
         self.state.configuration = configuration_api;

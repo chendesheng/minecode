@@ -2904,7 +2904,6 @@ pub const TerminalWorkbench = struct {
     fn ensureProblemsView(self: *TerminalWorkbench) !void {
         try self.markers_controller.ensureView(&self.window_events, self.editor_api, &self.marker_service, &self.lists, self.workspace, self.configuration_api, self.storage_service, .{
             .context = self,
-            .open_editor = problemsOpenEditor,
             .selection_changed = problemsSelectionChanged,
             .workspace_root = problemsWorkspaceRoot,
             .focus_editor = problemsFocusEditor,
@@ -4901,19 +4900,6 @@ fn problemsHasSibling(context: *anyopaque, path: []const u8, name: []const u8) b
         if (std.mem.eql(u8, child.name, name)) return true;
     }
     return false;
-}
-
-fn problemsOpenEditor(context: *anyopaque, marker: *const markers_mod.Marker, preserve_focus: bool, pinned: bool) anyerror!void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    try self.openPathWithOptions(marker.resource.path, .{ .pinned = pinned, .preserve_focus = preserve_focus });
-    const tab = self.activeTab() orelse return;
-    try tab.editor.setSelection(tab.editor.model.validateRange(MarkersView.markerRange(marker)));
-    if (preserve_focus) {
-        self.updateProblemsHighlight();
-    } else {
-        self.focusEditor();
-        tab.focusEditor();
-    }
 }
 
 fn problemsSelectionChanged(context: *anyopaque) void {
