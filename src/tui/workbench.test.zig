@@ -19110,12 +19110,15 @@ test "Workbench: Git activation keeps command and provider bindings through enab
     try git_fixture.init(wb);
     const extension = &wb.git_extension;
     const model = &extension.model;
+    const changed = wb.scm.view_service_api.?.on_did_change_active_repository;
+    const initial = changed.listenerCount();
     try std.testing.expect(!extension.enabled);
     try std.testing.expect(extension.provider.registration == null);
     try std.testing.expect(model.workspace_listener == null);
     for (0..2) |_| {
         try wb.setUserConfigurationValue("git.enabled", .{ .bool = true });
         try std.testing.expect(extension.enabled);
+        try std.testing.expectEqual(initial + 1, changed.listenerCount());
         try std.testing.expect(extension.provider.registration != null);
         try std.testing.expect(model.workspace_listener != null);
         try std.testing.expectEqual(model, extension.commands.model);
@@ -19123,6 +19126,7 @@ test "Workbench: Git activation keeps command and provider bindings through enab
 
         try wb.setUserConfigurationValue("git.enabled", .{ .bool = false });
         try std.testing.expect(!extension.enabled);
+        try std.testing.expectEqual(initial, changed.listenerCount());
         try std.testing.expect(extension.provider.registration == null);
         try std.testing.expect(model.workspace_listener == null);
     }

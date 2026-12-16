@@ -13,6 +13,7 @@ const files = @import("../../../vs/platform/files/common/files.zig");
 const editor = @import("../../../vs/workbench/services/editor/common/editorService.zig");
 const config = @import("../../../vs/platform/configuration/common/configuration.zig");
 const CommandContribution = @import("commands.zig").CommandContribution;
+const scm_common = @import("../../../vs/workbench/contrib/scm/common/scm.zig");
 const SCMContribution = @import("../../../vs/workbench/contrib/scm/browser/scm.contribution.zig").SCMContribution;
 const Model = @import("model.zig").Model;
 const Request = @import("model.zig").RepositoryOpenRequest;
@@ -34,6 +35,7 @@ pub const Registration = struct {
 /// Compiled-in equivalent of activating git-base before vscode.git.
 /// The extension host owns deactivation and provider disposables.
 pub fn register(accessor: @import("../../../vs/platform/instantiation/common/instantiation.zig").ServicesAccessor, extension: *GitExtension, host: *BuiltinHost, services: Registration) !void {
+    extension.views = try accessor.get(scm_common.scm_view_service_id);
     extension.trust = services.trust;
     extension.workspace = try accessor.get(workspace.workspace_context_service_id);
     extension.trust_requests = (try accessor.get(@import("../../../vs/platform/workspace/common/workspaceTrust.zig").workspace_trust_request_service_id)).*;
@@ -65,6 +67,7 @@ pub const GitExtension = struct {
     provider: FileSystem,
     scm: *SCMContribution,
     // Supplied by the extension host at registration.
+    views: *scm_common.ISCMViewService = undefined,
     workspace: *workspace.WorkspaceContextService = undefined,
     trust: trust.WorkspaceTrustManagementService = undefined,
     trust_requests: @import("../../../vs/platform/workspace/common/workspaceTrust.zig").IWorkspaceTrustRequestService = undefined,
@@ -122,6 +125,7 @@ pub const GitExtension = struct {
         try self.provider.register(self.file_service, self.open_documents);
         self.enabled = true;
         errdefer self.stop();
+        try self.model.watchActiveRepository(self.views);
         try self.model.watchWorkspace(self.file_service, self.options.window);
         try self.model.doInitialScan();
     }

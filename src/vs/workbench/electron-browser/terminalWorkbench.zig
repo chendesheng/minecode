@@ -1717,7 +1717,6 @@ pub const TerminalWorkbench = struct {
         const scm_view = try self.scm.ensureViewService(self.editor_api);
         _ = try self.services.set(@import("../contrib/scm/common/scm.zig").scm_view_service_id, scm_view);
         _ = try self.services.set(@import("../contrib/scm/common/scm.zig").scm_service_id, try self.scm.ensureService());
-        _ = try scm_view.on_did_change_active_repository.listen(self, onActiveScmRepositoryChanged);
         _ = try self.services.set(@import("../../platform/files/common/files.zig").file_service_id, &self.file_service_api);
         _ = try self.services.set(@import("../services/workingCopy/common/workingCopyFileService.zig").working_copy_file_service_id, &self.working_copy_file_api);
         _ = try self.services.set(@import("../../editor/common/services/resolverService.zig").text_model_service_id, &self.text_model_api);
@@ -3854,10 +3853,6 @@ pub const TerminalWorkbench = struct {
     }
 
     // --- begin git / source control
-
-    fn onActiveScmRepositoryChanged(active: ?@import("../contrib/scm/common/scm.zig").ActiveRepository, self: *TerminalWorkbench) !void {
-        self.git_extension.model.setActiveRepository(if (active) |entry| entry.repository.id else null);
-    }
 
     pub fn activateGit(self: *TerminalWorkbench) !void {
         try self.activateGitWithHelpers(null);

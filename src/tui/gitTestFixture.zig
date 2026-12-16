@@ -26,6 +26,7 @@ pub fn initAsync(wb: *TerminalWorkbench) !void {
 }
 
 pub fn enableUriDiscovery(wb: *TerminalWorkbench) !void {
+    try wb.git_extension.model.watchActiveRepository(wb.scm.view_service_api.?);
     try wb.git_extension.provider.register(wb.file_service_api, .forResolver(&wb.text_model_resolver));
     wb.git_extension.provider.setRepositoryDiscovery(.{ .context = wb, .open = discoverGitResourceRepository, .capture = captureGitResourceRepository, .publish = publishGitResourceRepository });
 }

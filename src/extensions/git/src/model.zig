@@ -1,5 +1,8 @@
 // Port of `vscode/extensions/git/src/model.ts`. Repository opens use cancellable window workers.
+// The compiled extension observes SCMViewService's selected repository
+// directly. The service owns editor/focus ordering and pinning policy.
 const std = @import("std");
+const scm = @import("../../../vs/workbench/contrib/scm/common/scm.zig");
 const Allocator = std.mem.Allocator;
 const files = @import("../../../vs/platform/files/common/files.zig");
 const extpath = @import("../../../vs/base/common/extpath.zig");
@@ -284,6 +287,7 @@ pub const Model = struct {
     possible_paths: std.StringHashMapUnmanaged(void) = .empty,
     possible_task: dispatch.Task = .{},
     workspace_files: ?files.IFileService = null,
+    active_repository_listener: ?@import("../../../vs/base/common/event.zig").SignalSubscription = null,
     workspace_listener: ?usize = null,
     workspace_binding: ?WorkspaceBinding = null,
     configuration_service: ?*ConfigurationService = null,
@@ -475,6 +479,8 @@ pub const Model = struct {
     }
 
     pub fn cancelDiscovery(self: *Model) void {
+        if (self.active_repository_listener) |listener| listener.dispose();
+        self.active_repository_listener = null;
         if (self.workspace_listener) |listener| self.workspace_files.?.on_did_files_change.unlisten(listener);
         self.workspace_listener = null;
         self.workspace_files = null;
@@ -989,7 +995,15 @@ pub const Model = struct {
         return self.open_repositories.items;
     }
 
-    pub fn setActiveRepository(self: *Model, id: ?[]const u8) void {
+    pub fn watchActiveRepository(self: *Model, views: *scm.ISCMViewService) !void {
+        const next = try views.on_did_change_active_repository.listenDisposable(self, onActiveRepositoryChanged);
+        if (self.active_repository_listener) |previous| previous.dispose();
+        self.active_repository_listener = next;
+        try onActiveRepositoryChanged(views.activeRepository(), self);
+    }
+
+    fn onActiveRepositoryChanged(active: ?scm.ActiveRepository, self: *Model) !void {
+        const id = if (active) |entry| entry.repository.id else null;
         defer self.updateBranchContext();
         self.repository = null;
         if (id) |provider_id| {
