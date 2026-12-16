@@ -82,3 +82,47 @@ test "snippets: consume current extension users before or after Restored and rel
         try std.testing.expect(!points.on_did_change_catalog.hasListeners());
     }
 }
+
+test "snippets: replacing a catalog during a suspended read discards the old result" {
+    const Service = @import("../../browser/snippetsService.zig").SnippetsService;
+    const Read = struct {
+        points: *registry.ExtensionsRegistry,
+        replacement: *const registry.Registry,
+        calls: usize = 0,
+
+        fn read(context: *anyopaque, allocator: std.mem.Allocator, _: std.Uri) ![]u8 {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.calls += 1;
+            // A native file read can yield to a manifest update before
+            // the worker delivers the bytes for the previous manifest.
+            self.points.setCatalog(self.replacement);
+            return allocator.dupe(u8,
+                \\{"old":{"prefix":"old","body":"stale"}}
+            );
+        }
+    };
+
+    const a = std.testing.allocator;
+    var points = registry.ExtensionsRegistry.init(a);
+    defer points.deinit();
+    try common.registerExtensionPoints(&points);
+    var phases = LifecycleService.init(a);
+    defer phases.deinit();
+    var initial = try registry.scan(a, std.testing.io, &.{});
+    defer initial.deinit();
+    initial.snippets = &.{
+        .{ .root = "first", .language = "zig", .path = "one.json" },
+        .{ .root = "first", .language = "zig", .path = "two.json" },
+    };
+    var empty = try registry.scan(a, std.testing.io, &.{});
+    defer empty.deinit();
+    points.setCatalog(&initial);
+    var probe = Read{ .points = &points, .replacement = &empty };
+    var service = Service.init(a, .{ .context = &probe, .read = Read.read });
+    defer service.deinit();
+    try service.start(&points, phases.interface());
+    try std.testing.expectEqual(0, (try service.getSnippets("zig")).len);
+    try std.testing.expectEqual(1, probe.calls);
+    try std.testing.expectEqual(0, (try service.getSnippets("zig")).len);
+    try std.testing.expectEqual(1, probe.calls);
+}

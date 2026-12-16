@@ -1,6 +1,8 @@
 // Port of src/vs/workbench/contrib/snippets/browser/snippetsService.ts.
 // The embedded extension catalog is available during startup. Extension
-// point updates begin at Restored. User and workspace files remain unported.
+// point updates begin at Restored. A file service read can suspend a window
+// fiber. Detach outstanding reads before freeing their catalog and parsed
+// results. User and workspace files remain unported.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const completion = @import("../../../../editor/common/languages/completion.zig");
@@ -12,6 +14,12 @@ const config = @import("../../../../platform/configuration/common/configurationM
 const snippets_file = @import("snippetsFile.zig");
 
 pub const SnippetsService = struct {
+    const PendingRead = struct {
+        node: std.DoublyLinkedList.Node = .{},
+        cancelled: bool = false,
+    };
+
+    pending: std.DoublyLinkedList = .{},
     loader: Loader,
     api: @import("snippets.zig").ISnippetsService = undefined,
     lifecycle: ?lifecycle_mod.ILifecycleService = null,
@@ -41,6 +49,7 @@ pub const SnippetsService = struct {
         if (self.lifecycle) |service| service.cancelWhen(.Restored, self.whenRestored());
         self.handler.dispose();
         if (self.catalog_listener) |listener| listener.dispose();
+        self.cancelPendingReads();
         self.contributions.deinit();
         self.arena.deinit();
     }
@@ -75,23 +84,40 @@ pub const SnippetsService = struct {
             try files.appendSlice(a, try registry.collectSnippets(a, user.description.location, user.value));
         }
         const next_files = try files.toOwnedSlice(a);
+        self.resetSnippets();
         self.contributions.deinit();
         self.contributions = next;
         self.installed_files = next_files;
-        _ = self.arena.reset(.free_all);
-        self.languages = .empty;
     }
 
     fn onDidChangeCatalog(catalog: *const registry.Registry, self: *SnippetsService) !void {
         if (self.catalog == catalog) return;
+        self.resetSnippets();
+        self.catalog = catalog;
+    }
+
+    fn cancelPendingReads(self: *SnippetsService) void {
+        while (self.pending.popFirst()) |node| {
+            const request: *PendingRead = @fieldParentPtr("node", node);
+            request.cancelled = true;
+        }
+    }
+
+    fn resetSnippets(self: *SnippetsService) void {
+        self.cancelPendingReads();
         _ = self.arena.reset(.free_all);
         self.languages = .empty;
-        self.catalog = catalog;
     }
 
     pub fn getSnippets(self: *SnippetsService, language: []const u8) ![]const completion.CompletionItem {
         if (self.languages.get(language)) |items| return items;
+        var request: PendingRead = .{};
+        self.pending.append(&request.node);
+        defer if (!request.cancelled) self.pending.remove(&request.node);
+
+        const allocator = self.arena.child_allocator;
         const arena = self.arena.allocator();
+        const key = try arena.dupe(u8, language);
         var items: std.ArrayList(completion.CompletionItem) = .empty;
         const catalog_files = if (self.catalog) |catalog| catalog.snippets else &.{};
         for ([_][]const registry.Snippet{ catalog_files, self.installed_files orelse &.{} }, 0..) |files, index| for (files) |file| {
@@ -101,9 +127,17 @@ pub const SnippetsService = struct {
                 const extension = self.catalog.?.extensionForRoot(file.root) orelse continue;
                 if (!extension.is_workspace) continue;
             }
-            if (!std.mem.eql(u8, language, file.language)) continue;
-            const path = try std.fs.path.join(arena, &.{ file.root, file.path });
-            const data = self.loader.readExtensionResource(arena, .{ .scheme = "file", .path = .{ .raw = path } }) catch continue;
+            if (!std.mem.eql(u8, key, file.language)) continue;
+            // Only the path and returned bytes cross the suspension point.
+            // stripJsonc copies the data into the current result arena.
+            const path = try std.fs.path.join(allocator, &.{ file.root, file.path });
+            defer allocator.free(path);
+            const data = self.loader.readExtensionResource(allocator, .{ .scheme = "file", .path = .{ .raw = path } }) catch {
+                if (request.cancelled) return &.{};
+                continue;
+            };
+            defer allocator.free(data);
+            if (request.cancelled) return &.{};
             const sanitized = try config.stripJsonc(arena, data);
             const value = std.json.parseFromSliceLeaky(std.json.Value, arena, sanitized, .{}) catch continue;
             if (value != .object) continue;
@@ -119,7 +153,7 @@ pub const SnippetsService = struct {
             }
         };
         const result = try items.toOwnedSlice(arena);
-        try self.languages.put(arena, try arena.dupe(u8, language), result);
+        try self.languages.put(arena, key, result);
         return result;
     }
 };

@@ -30,15 +30,19 @@ pub const SnippetCompletionProvider = struct {
     fn provide(context: *anyopaque, allocator: Allocator, model: ITextModel, position: Position, trigger: completion.CompletionContext, token: CancellationToken) anyerror!completion.CompletionList {
         const service: *Service = @ptrCast(@alignCast(context));
         if (token.isCancellationRequested()) return .{};
-        const snippets = try service.getSnippets(model.getLanguageId());
-        if (snippets.len == 0) return .{};
+        // Capture the line and trigger before loading files, as in
+        // provideCompletionItems. The model can change while awaiting I/O.
         var line = try model.getLineContent(position.lineNumber);
         defer line.deinit();
+        const trigger_character = if (trigger.trigger_character) |ch| try allocator.dupe(u8, ch) else null;
+        defer if (trigger_character) |ch| allocator.free(ch);
+        const snippets = try service.getSnippets(model.getLanguageId());
+        if (token.isCancellationRequested() or snippets.len == 0) return .{};
         const cursor = position.column - 1;
         const word = wordStartColumn(line.items, position.column) - 1;
         var items: std.ArrayList(completion.CompletionItem) = .empty;
         for (snippets) |snippet| {
-            if (trigger.trigger_character) |ch| {
+            if (trigger_character) |ch| {
                 if (!std.ascii.startsWithIgnoreCase(snippet.label, ch)) continue;
             }
             // Include punctuation belonging to a prefix such as "#region".
