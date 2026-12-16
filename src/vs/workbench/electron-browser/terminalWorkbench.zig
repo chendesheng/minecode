@@ -1417,7 +1417,8 @@ pub const TerminalWorkbench = struct {
             .markers_activity = .{ .instance = &self.markers_controller.activity, .activities = &self.activity_service },
             .markers = .{ .allocator = allocator, .statusbar = &self.statusbar, .theme = &self.theme_controller.theme_palette, .instance = &self.markers_controller.markers_status },
             .media_status = .{ .allocator = allocator, .statusbar = &self.statusbar },
-            .tasks = .{ .allocator = allocator, .service = self.task_host.?.service.?, .statusbar = &self.statusbar, .progress = &self.progress_service },
+            .automatic_tasks = self.task_host.?.service.?,
+            .tasks = .{ .allocator = allocator, .statusbar = &self.statusbar, .progress = &self.progress_service },
             .scm_activity = .{ .scm_owner = &self.scm, .activity_service = &self.activity_service, .statusbar_service = &self.statusbar, .configuration = &self.configuration },
             .scm_resolver = .{ .allocator = allocator, .activities = &self.activity_service },
         });
@@ -1731,7 +1732,10 @@ pub const TerminalWorkbench = struct {
         _ = try self.services.set(@import("../services/filesConfiguration/common/filesConfigurationService.zig").service_id, &self.files_configuration);
         _ = try self.services.set(@import("../services/history/browser/historyService.zig").history_service_id, &self.history);
         _ = try self.services.set(@import("../../platform/workspace/common/workspaceTrust.zig").workspace_trust_request_service_id, &self.trust_request_api);
-        if (self.task_host) |*tasks| tasks.loadRecentTasks();
+        if (self.task_host) |*tasks| {
+            tasks.loadRecentTasks();
+            _ = try self.services.set(@import("../contrib/tasks/common/taskService.zig").task_service_id, &tasks.api);
+        }
         self.panel_part.attachWindow(&self.window_events, &self.ui_window.pointer);
         self.panel_part.attachStorage(self.storage_service.api);
         try self.panel_part.restoreCompositeBarOrder();

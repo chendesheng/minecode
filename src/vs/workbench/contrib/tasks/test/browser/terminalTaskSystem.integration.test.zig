@@ -55,7 +55,12 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
             var recorder: Recorder = .{ .kinds = .empty };
             defer recorder.kinds.deinit(a);
             const service = wb.task_host.?.service.?;
-            const api = service.interface();
+            const api = try wb.instantiation.invokeFunction(struct {
+                fn get(accessor: @import("../../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor) !*contracts.ITaskService {
+                    return accessor.get(contracts.task_service_id);
+                }
+            }.get, .{});
+            try std.testing.expect(api.on_did_state_change == &service.on_did_state_change);
             const listener = try api.on_did_state_change.listen(&recorder, Recorder.changed);
             defer api.on_did_state_change.unlisten(listener);
 

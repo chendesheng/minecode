@@ -67,6 +67,7 @@ pub const Host = struct {
 pub const Controller = struct {
     host: Host,
     service: ?*task_service_mod.AbstractTaskService = null,
+    api: @import("../common/taskService.zig").ITaskService = undefined,
     user_tasks_path: ?[]u8 = null,
     task_terminal_ids: std.StringHashMapUnmanaged(usize) = .empty,
 
@@ -98,6 +99,7 @@ pub const Controller = struct {
         });
         errdefer service.deinit();
         self.service = service;
+        self.api = service.interface();
         _ = self.host.commands.bindings.registerKeybindingRule(.{
             .id = "workbench.action.tasks.build",
             .weight = @backingInt(keybinding_weight.WorkbenchContrib),

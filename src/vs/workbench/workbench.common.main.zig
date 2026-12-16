@@ -58,6 +58,7 @@ pub const WorkbenchRegistration = struct {
     markers: MarkersStatus.Dependencies,
     markers_activity: markers_contribution.ActivityUpdater.Dependencies,
     tasks: TaskStatus.Dependencies,
+    automatic_tasks: *@import("contrib/tasks/browser/abstractTaskService.zig").AbstractTaskService,
     media_status: MediaStatus.Dependencies,
     scm_resolver: ScmResolver.Dependencies,
     scm_activity: SCMContribution.ActivityDependencies,
@@ -78,7 +79,7 @@ pub fn registerWorkbenchContributions(registry: *@import("common/contributions.z
     try bindings.quick_diff.register(registry);
     try registry.registerWorkbenchContribution2(null, SCMContribution.createActiveRepositoryController, bindings.scm_activity, .{ .phase = .after_restored });
     try registry.registerWorkbenchContribution2(null, OutlineCreator.createContribution, bindings.outline, .{ .phase = .eventually });
-    try registry.registerWorkbenchContribution2(null, RunAutomaticTasks.createContribution, bindings.tasks.service, .{ .phase = .eventually });
+    try registry.registerWorkbenchContribution2(null, RunAutomaticTasks.createContribution, bindings.automatic_tasks, .{ .phase = .eventually });
 }
 
 pub fn registerAccessibleViews(registry: *@import("../platform/accessibility/browser/accessibleViewRegistry.zig").AccessibleViewRegistry) !void {

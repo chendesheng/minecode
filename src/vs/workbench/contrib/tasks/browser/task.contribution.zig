@@ -7,19 +7,19 @@ const std = @import("std");
 const statusbar_mod = @import("../../../browser/parts/statusbar/statusbarPart.zig");
 const statusbar = @import("../../../services/statusbar/browser/statusbar.zig");
 const contracts = @import("../common/taskService.zig");
-const tasks_service = @import("abstractTaskService.zig");
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
 
 const ProgressService = @import("../../../services/progress/browser/progressService.zig").ProgressService;
 pub const TaskStatusBar = struct {
-    pub const Dependencies = struct { allocator: std.mem.Allocator, statusbar: *statusbar_mod.StatusbarService, service: *tasks_service.AbstractTaskService, progress: *ProgressService };
-    pub fn createContribution(_: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor, args: *Dependencies) !@import("../../../../base/common/lifecycle.zig").IDisposable {
-        const self = try init(args.allocator, args.statusbar, args.service, args.progress);
+    pub const Dependencies = struct { allocator: std.mem.Allocator, statusbar: *statusbar_mod.StatusbarService, progress: *ProgressService };
+    pub fn createContribution(accessor: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor, args: *Dependencies) !@import("../../../../base/common/lifecycle.zig").IDisposable {
+        const service = try accessor.get(contracts.task_service_id);
+        const self = try init(args.allocator, args.statusbar, service.*, args.progress);
         return .from(TaskStatusBar, self, deinit);
     }
     allocator: std.mem.Allocator,
     statusbar: *statusbar_mod.StatusbarService,
-    service: *tasks_service.AbstractTaskService,
+    service: contracts.ITaskService,
     progress: *ProgressService,
     building: ?*ProgressService.Task = null,
     active_tasks_count: usize = 0,
@@ -28,12 +28,14 @@ pub const TaskStatusBar = struct {
     text_buf: [64]u8 = undefined,
     aria_buf: [64]u8 = undefined,
 
-    pub fn init(allocator: std.mem.Allocator, statusbar_service: *statusbar_mod.StatusbarService, service: *tasks_service.AbstractTaskService, progress: *ProgressService) !*TaskStatusBar {
+    pub fn init(allocator: std.mem.Allocator, statusbar_service: *statusbar_mod.StatusbarService, service: contracts.ITaskService, progress: *ProgressService) !*TaskStatusBar {
         const self = try allocator.create(TaskStatusBar);
         errdefer allocator.destroy(self);
         self.* = .{ .allocator = allocator, .statusbar = statusbar_service, .service = service, .progress = progress };
         self.listener = try service.on_did_state_change.listen(self, onEvent);
-        self.update();
+        errdefer service.on_did_state_change.unlisten(self.listener.?);
+        // The terminal can already be running a task when Restored fires.
+        try self.update();
         return self;
     }
 
@@ -76,8 +78,10 @@ pub const TaskStatusBar = struct {
         }
     }
 
-    fn update(self: *TaskStatusBar) void {
-        const count = self.service.active.count();
+    fn update(self: *TaskStatusBar) !void {
+        const running = try self.service.getActiveTasks(self.allocator);
+        defer self.allocator.free(running);
+        const count = running.len;
         if (count == 0) {
             if (self.accessor) |accessor| accessor.dispose();
             self.accessor = null;
