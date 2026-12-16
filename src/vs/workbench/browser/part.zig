@@ -15,6 +15,8 @@ pub const Part = struct {
     decorations: ?*ui.Node = null,
     next_decoration: ?*ui.Node = null,
     placeholder: dom_text.RetainedOverlayLabel = .{},
+    ui_window: ?*ui.Window = null,
+    before_paint: ?ui.Window.BeforePaintRegistration = null,
     title_area: ?*ui.Node = null,
     create_title_area: ?*const fn (*Part, *ui.Node) anyerror!*ui.Node = null,
     content_area: ?*ui.Node = null,
@@ -143,7 +145,21 @@ pub const Part = struct {
         self.placeholder.hide();
     }
 
+    pub fn attachBeforePaint(self: *Part, win: ?*ui.Window, hook: ?ui.Window.BeforePaintHook) void {
+        if (self.before_paint) |reg| {
+            self.before_paint = null;
+            if (self.ui_window) |prev| prev.removeBeforePaint(reg);
+        }
+        self.ui_window = win;
+        if (win) |target| {
+            if (hook) |value| {
+                self.before_paint = target.addBeforePaint(value) catch null;
+            }
+        }
+    }
+
     pub fn deinit(self: *Part) void {
+        self.attachBeforePaint(null, null);
         self.placeholder.deinit();
         self.registration.dispose();
         self.on_did_visibility_change.deinit();

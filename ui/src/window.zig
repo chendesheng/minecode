@@ -503,7 +503,6 @@ pub const Window = struct {
     /// encoding ANSI. The resulting cells are available through `grid()`.
     pub fn paintFrame(self: *Window) !void {
         self.beginPresentation();
-        try self.runBeforePaint();
         self.backing.frame.begin();
         try self.paintInto(&self.backing.frame.next);
         try self.paintOverlays(&self.backing.frame.next);

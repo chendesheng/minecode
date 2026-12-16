@@ -940,7 +940,9 @@ test "Surface: before-paint hooks run in order before layout and paint" {
     const reg_b = try surface.addBeforePaint(.{ .context = &state, .run = State.second, .order = 20 });
     const reg_a = try surface.addBeforePaint(.{ .context = &state, .run = State.first, .order = 10 });
 
-    try surface.paintFrame();
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try surface.render(&out.writer, .{});
     try std.testing.expectEqualStrings("AB", state.log.items);
     const row1 = try surface.grid().rowText(allocator, 0);
     defer allocator.free(row1);
@@ -949,8 +951,7 @@ test "Surface: before-paint hooks run in order before layout and paint" {
     // Removing the second hook leaves only the first running.
     surface.removeBeforePaint(reg_b);
     state.log.clearRetainingCapacity();
-    var out: std.Io.Writer.Allocating = .init(allocator);
-    defer out.deinit();
+    out.clearRetainingCapacity();
     try surface.render(&out.writer, .{});
     try std.testing.expectEqualStrings("A", state.log.items);
     const row2 = try surface.grid().rowText(allocator, 0);

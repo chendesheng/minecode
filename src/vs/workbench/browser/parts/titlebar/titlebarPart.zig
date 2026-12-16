@@ -16,8 +16,6 @@ pub const TitlebarPart = struct {
     action: ?*ui.Node = null,
     manage: ?*@import("../globalCompositeBar.zig").GlobalActivityActionViewItem = null,
     theme: ?*const ThemeColors = null,
-    ui_window: ?*ui.Window = null,
-    before_paint: ?ui.Window.BeforePaintRegistration = null,
 
     pub fn init(allocator: std.mem.Allocator) TitlebarPart {
         var base = Part.init(allocator, .titlebar, TitlebarPart);
@@ -26,19 +24,11 @@ pub const TitlebarPart = struct {
     }
 
     pub fn attachWindow(self: *TitlebarPart, win: ?*ui.Window) void {
-        if (self.ui_window == win) return;
-        if (self.before_paint) |reg| {
-            self.before_paint = null;
-            if (self.ui_window) |prev| prev.removeBeforePaint(reg);
-        }
-        self.ui_window = win;
-        if (win) |target| {
-            self.before_paint = target.addBeforePaint(.{
-                .context = self,
-                .run = beforePaint,
-                .order = 60,
-            }) catch null;
-        }
+        self.base.attachBeforePaint(win, if (win != null) .{
+            .context = self,
+            .run = beforePaint,
+            .order = 60,
+        } else null);
     }
 
     pub fn setThemeColors(self: *TitlebarPart, palette: ?*const ThemeColors) void {
@@ -51,7 +41,6 @@ pub const TitlebarPart = struct {
     }
 
     pub fn deinit(self: *TitlebarPart) void {
-        self.attachWindow(null);
         self.base.deinit();
     }
 

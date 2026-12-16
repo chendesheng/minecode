@@ -204,6 +204,41 @@ pub const SCMHistoryViewPane = struct {
     hover_content: ?[]u8 = null,
     hover: ViewBody = .{},
     last_rect: ui.Rect = ui.Rect.fromFloats(0, 0, 0, 0),
+    ui_window: ?*ui.Window = null,
+    hover_before_paint: ?ui.Window.BeforePaintRegistration = null,
+    hover_host: ?HoverHost = null,
+
+    pub const HoverHost = struct {
+        context: *anyopaque,
+        container: *const ?*ui.Node,
+        editor_column: *const fn (*anyopaque) ui.Rect,
+        sidebar_position: *const fn (*anyopaque) @import("../../../services/layout/browser/layoutService.zig").Position,
+    };
+
+    pub fn attachHoverWindow(self: *SCMHistoryViewPane, win: ?*ui.Window, host: ?HoverHost) void {
+        if (self.hover_before_paint) |reg| {
+            self.hover_before_paint = null;
+            if (self.ui_window) |prev| prev.removeBeforePaint(reg);
+        }
+        self.ui_window = win;
+        self.hover_host = host;
+        if (win) |target| {
+            if (host != null) {
+                self.hover_before_paint = target.addBeforePaint(.{
+                    .context = self,
+                    .run = beforePaintHover,
+                    .order = 81,
+                }) catch null;
+            }
+        }
+    }
+
+    fn beforePaintHover(context: *anyopaque) anyerror!void {
+        const self: *SCMHistoryViewPane = @ptrCast(@alignCast(context));
+        const host = self.hover_host orelse return;
+        const container = host.container.* orelse return;
+        try self.renderHover(container, host.editor_column(host.context), host.sidebar_position(host.context));
+    }
 
     pub fn init(allocator: Allocator, host: Host, storage: ?*storage_mod.StorageService) !*SCMHistoryViewPane {
         const self = try allocator.create(SCMHistoryViewPane);
@@ -228,6 +263,7 @@ pub const SCMHistoryViewPane = struct {
     }
 
     pub fn deinit(self: *SCMHistoryViewPane) void {
+        self.attachHoverWindow(null, null);
         if (self.refs_reaction) |reaction| reaction.destroy();
         self.refs_reaction = null;
         if (self.takePageJob()) |job| job.cancel();

@@ -24156,3 +24156,29 @@ test "Workbench: host blur hides context menu and cancels active drags via focus
     try wb.host_service.setFocus(false);
     try std.testing.expect(wb.context_menu_service.current == null);
 }
+
+test "Workbench: ui.Window.render presents parts directly without terminalHost.renderFrame" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, io, &tmp, "direct.txt", "alpha\nbeta\n");
+    defer allocator.free(path);
+    const window = try TestWindow.init(allocator, io, &.{path}, 80, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try wb.ui_window.render(&out.writer, .{});
+    const first_text = try frameText(allocator, wb.ui_window.grid());
+    defer allocator.free(first_text);
+    try std.testing.expect(std.mem.indexOf(u8, first_text, "direct.txt") != null);
+    try std.testing.expect(std.mem.indexOf(u8, first_text, "alpha") != null);
+    try std.testing.expect(wb.ui_window.resolveCursor() != null);
+
+    // An idle re-render emits no ANSI delta.
+    out.clearRetainingCapacity();
+    try wb.ui_window.render(&out.writer, .{});
+    try std.testing.expectEqual(@as(usize, 0), out.written().len);
+}

@@ -194,6 +194,15 @@ pub const QuickAccessService = struct {
     on_hide: @import("../../../../base/common/event.zig").Emitter(void),
     ui_window: ?*ui.Window = null,
     cursor_provider: ?ui.Window.CursorRegistration = null,
+    before_paint: ?ui.Window.BeforePaintRegistration = null,
+    render_host: ?RenderHost = null,
+
+    pub const RenderHost = struct {
+        context: *anyopaque,
+        container: *const ?*ui.Node,
+        border_capabilities: *const fn (*anyopaque) ui.cell_border.Capabilities,
+        open_to_bottom: *const fn (*anyopaque) bool,
+    };
 
     pub fn init(
         allocator: Allocator,
@@ -227,6 +236,8 @@ pub const QuickAccessService = struct {
         self.file_session_active = false;
         self.ui_window = null;
         self.cursor_provider = null;
+        self.before_paint = null;
+        self.render_host = null;
         self.on_show = .init(allocator);
         errdefer self.on_show.deinit();
         self.on_hide = .init(allocator);
@@ -295,20 +306,41 @@ pub const QuickAccessService = struct {
         return self;
     }
 
-    pub fn attachWindow(self: *QuickAccessService, window: ?*ui.Window) void {
-        if (self.ui_window == window) return;
+    pub fn attachWindow(self: *QuickAccessService, window: ?*ui.Window, render_host: ?RenderHost) void {
         if (self.cursor_provider) |reg| {
             self.cursor_provider = null;
             if (self.ui_window) |prev| prev.removeCursorProvider(reg);
         }
+        if (self.before_paint) |reg| {
+            self.before_paint = null;
+            if (self.ui_window) |prev| prev.removeBeforePaint(reg);
+        }
         self.ui_window = window;
+        self.render_host = render_host;
         if (window) |win| {
             self.cursor_provider = win.addCursorProvider(.{
                 .context = self,
                 .resolve = resolveCursor,
                 .priority = 120,
             }) catch null;
+            if (render_host != null) {
+                self.before_paint = win.addBeforePaint(.{
+                    .context = self,
+                    .run = beforePaint,
+                    .order = 84,
+                }) catch null;
+            }
         }
+    }
+
+    fn beforePaint(context: *anyopaque) anyerror!void {
+        const self: *QuickAccessService = @ptrCast(@alignCast(context));
+        if (!self.isOpen()) return;
+        const host = self.render_host orelse return;
+        const container = host.container.* orelse return;
+        self.widget.caps = host.border_capabilities(host.context);
+        self.widget.open_to_bottom = host.open_to_bottom(host.context);
+        try self.render(container);
     }
 
     fn resolveCursor(context: *anyopaque) ui.Window.CursorResult {
@@ -321,7 +353,7 @@ pub const QuickAccessService = struct {
     }
 
     pub fn deinit(self: *QuickAccessService) void {
-        self.attachWindow(null);
+        self.attachWindow(null, null);
         self.input.deinit();
         self.controller.deinit();
         self.workspace_symbols.deinit();

@@ -526,6 +526,11 @@ pub const Layout = struct {
 
     // A panel may share the title row with a horizontal separator. Give
     // tabs and action items their own area, leaving the gap draggable.
+    pub fn isSashHighlighted(self: *const Layout, sash: WorkbenchGrid.Sash) bool {
+        if (self.workbench_grid.activeSash() == sash) return true;
+        return self.workbench_grid.sashes.hovered == sash;
+    }
+
     pub fn layoutSashes(self: *Layout, toolbar_width: usize) !void {
         const parent = self.main_container orelse return;
         const g = self.terminal_geometry orelse return;
