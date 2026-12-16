@@ -11,6 +11,11 @@ window queue copies coordinates, buttons and modifiers without retaining
 the original DOM target. EditorDropTarget and PanelPart use capture for
 motion and release outside their bounds. A new press cancels the old
 gesture. A release below the drag threshold can still activate a tab.
+On host blur the queue clears capture and notifies the previous owner,
+including captures in settings and diff controls. This replaces the browser
+pointer cancellation and lost capture sequence when the terminal can no
+longer report a release. Escape asks the current drag source to cancel.
+Ordinary capture leaves Escape available to the focused input.
 Dialog listeners consume modal events during window capture. Unhandled
 DOM keydowns reach the keybinding service after document bubbling. Some
 native controls still use explicit dispatch.

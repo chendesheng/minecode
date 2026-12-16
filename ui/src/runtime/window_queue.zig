@@ -3,6 +3,9 @@
 //! scheduler and listener abstractions; they no longer own the generic
 //! queue or capture state (moved out of
 //! `src/vs/base/common/windowDispatch.zig`).
+//! A terminal can lose button releases on blur. The capture owner's cancel
+//! callback substitutes for pointercancel and lostpointercapture. Only a
+//! drag operation can consume Escape, independent of ordinary capture.
 const std = @import("std");
 const events = @import("../dom/event.zig");
 const WorkerIo = @import("worker_io.zig").WorkerIo;
@@ -168,6 +171,7 @@ pub const PointerCapture = struct {
     context: *anyopaque,
     dispatch: *const fn (*anyopaque, PointerInput) bool,
     cancel: *const fn (*anyopaque) void,
+    cancel_drag: ?*const fn (*anyopaque) bool = null,
 };
 
 pub const Queue = struct {
@@ -237,8 +241,7 @@ pub const Queue = struct {
         const capture = self.pointer_capture orelse return false;
         switch (input.kind) {
             .down => {
-                self.pointer_capture = null;
-                capture.cancel(capture.context);
+                _ = self.cancelPointerCapture();
                 return false;
             },
             .up, .click => self.pointer_capture = null,
@@ -254,12 +257,26 @@ pub const Queue = struct {
 
     pub fn capturePointer(self: *Queue, capture: PointerCapture) void {
         if (self.pointer_capture) |previous| {
-            if (previous.context != capture.context) {
-                self.pointer_capture = null;
-                previous.cancel(previous.context);
-            }
+            if (previous.context != capture.context) _ = self.cancelPointerCapture();
         }
         self.pointer_capture = capture;
+    }
+
+    /// Clear the current target before notifying it. The callback may
+    /// release the old owner, destroy it or establish a new capture.
+    pub fn cancelPointerCapture(self: *Queue) bool {
+        const capture = self.pointer_capture orelse return false;
+        self.pointer_capture = null;
+        capture.cancel(capture.context);
+        return true;
+    }
+
+    /// Browser drag cancellation is distinct from losing pointer capture.
+    /// The drag source knows whether the press crossed its drag threshold.
+    pub fn cancelDrag(self: *Queue) bool {
+        const capture = self.pointer_capture orelse return false;
+        const cancel = capture.cancel_drag orelse return false;
+        return cancel(capture.context);
     }
 
     pub fn releasePointer(self: *Queue, context: *anyopaque) void {
@@ -287,10 +304,7 @@ pub const Queue = struct {
         self.joinHandlers();
         self.cancelScheduled();
         self.setWake(null);
-        if (self.pointer_capture) |capture| {
-            self.pointer_capture = null;
-            capture.cancel(capture.context);
-        }
+        _ = self.cancelPointerCapture();
         self.inputContext().pointer = null;
         if (self.window_events) |*emitter| emitter.deinit();
         self.window_events = null;

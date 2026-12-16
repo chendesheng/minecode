@@ -675,7 +675,7 @@ pub const PanelPart = struct {
     }
 
     fn captureDrag(self: *PanelPart) void {
-        if (self.activation_task.queue) |queue| queue.capturePointer(.{ .context = self, .dispatch = dragPointer, .cancel = lostCapture });
+        if (self.activation_task.queue) |queue| queue.capturePointer(.{ .context = self, .dispatch = dragPointer, .cancel = lostCapture, .cancel_drag = cancelTitleDrag });
     }
 
     fn dragPointer(context: *anyopaque, input: window_mod.PointerInput) bool {
@@ -691,6 +691,13 @@ pub const PanelPart = struct {
             } else if (handled) pointer.* = .default;
         }
         return handled;
+    }
+
+    fn cancelTitleDrag(context: *anyopaque) bool {
+        const self: *PanelPart = @ptrCast(@alignCast(context));
+        if (!self.dragActive()) return false;
+        self.cancelDrag();
+        return true;
     }
 
     fn lostCapture(context: *anyopaque) void {

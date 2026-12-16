@@ -2035,7 +2035,8 @@ test "Workbench: editor drag opens the hovered tab only after its deadline" {
         _ = workbench.window_events.dispatch(deadline);
     }
     try std.testing.expect(workbench.activeTab() == hover.tab);
-    try std.testing.expect(workbench.editor_drop_target.cancelEditorDrag());
+    try std.testing.expect(workbench.window_events.cancelDrag());
+    try std.testing.expect(workbench.window_events.pointer_capture == null);
     try std.testing.expect(workbench.editor_drop_target.drag_hover == null and workbench.editor_drop_target.drag_tab_drop == null);
 }
 
@@ -3679,6 +3680,11 @@ test "Workbench: panel tabs reorder by drag and persist" {
         var down = ui.MouseEvent{ .kind = .down, .button = .left, .x = first.x.snap() + 1, .y = first.y.snap() };
         wb.panel_part.pressTitleTab("workbench.panel.markers", &down);
         var moved = ui.MouseEvent{ .kind = .move, .button = .left, .x = down.x + 3, .y = down.y };
+        try std.testing.expect(dispatchCapturedPointer(wb, &moved));
+        try std.testing.expect(wb.window_events.cancelDrag());
+        try std.testing.expect(!wb.panel_part.dragActive());
+        try std.testing.expect(wb.window_events.pointer_capture == null);
+        wb.panel_part.pressTitleTab("workbench.panel.markers", &down);
         try std.testing.expect(dispatchCapturedPointer(wb, &moved));
         moved.x = last.x.snap() + 1;
         try std.testing.expect(dispatchCapturedPointer(wb, &moved));
@@ -24295,6 +24301,20 @@ test "Workbench: host blur hides context menu and cancels active drags via focus
     // the window listener, without depending on desktop.main InputDelivery.
     try wb.host_service.setFocus(false);
     try std.testing.expect(wb.context_menu_service.current == null);
+
+    // A tab drag must release capture even if no button-up arrives.
+    try wb.host_service.setFocus(true);
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try renderFrame(wb, &out.writer);
+    const pane = wb.activePane().?;
+    try sendDragMouse(wb, 0, pane.hits.items[0].start, pane.rect.y.snap(), false);
+    try sendDragMouse(wb, 32, pane.rect.right().snap() - 1, pane.rect.y.snap() + 4, false);
+    try std.testing.expect(wb.window_events.pointer_capture != null);
+    try wb.host_service.setFocus(false);
+    try std.testing.expect(wb.window_events.pointer_capture == null);
+    try std.testing.expect(wb.editor_drop_target.editor_drag.source == null);
+    try std.testing.expect(!wb.window_events.cancelDrag());
 
     // Regaining focus leaves the menu closed and allows reopening.
     try wb.host_service.setFocus(true);

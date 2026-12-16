@@ -1194,12 +1194,7 @@ const InputDelivery = struct {
             },
             .key => |*event| {
                 if (workbench.isDialogOpen()) return workbench.ui_window.document().dispatchEvent(event);
-                if (event.key == .escape and workbench.editor_drop_target.cancelEditorDrag()) {
-                    self.needs_render.* = true;
-                    return;
-                }
-                if (event.key == .escape and workbench.panel_part.dragActive()) {
-                    workbench.panel_part.cancelDrag();
+                if (event.key == .escape and workbench.window_events.cancelDrag()) {
                     self.needs_render.* = true;
                     return;
                 }

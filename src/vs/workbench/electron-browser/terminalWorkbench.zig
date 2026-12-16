@@ -5245,8 +5245,7 @@ pub const TerminalWorkbench = struct {
             self.context_menu_service.hideContextMenu();
             changed = true;
         }
-        if (self.editor_drop_target.cancelEditorDrag()) changed = true;
-        self.panel_part.cancelDrag();
+        if (self.window_events.cancelPointerCapture()) changed = true;
         self.terminal_controller.tabbed_view.cancelDrag();
         if (self.cancelSashDrag()) changed = true;
         if (changed) self.requestFrame();

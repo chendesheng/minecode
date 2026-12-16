@@ -403,7 +403,8 @@ pub const EditorDropTarget = struct {
         return editor_groups.preferredSideBySideGroupDirection(if (self.configuration.*) |config| config.interface() else null);
     }
 
-    pub fn cancelEditorDrag(self: *EditorDropTarget) bool {
+    fn cancelEditorDrag(context: *anyopaque) bool {
+        const self: *EditorDropTarget = @ptrCast(@alignCast(context));
         if (self.editor_drag.source == null) return false;
         const was_active = self.editor_drag.active;
         self.clearTabDrag();
@@ -411,7 +412,7 @@ pub const EditorDropTarget = struct {
     }
 
     fn captureDrag(self: *EditorDropTarget) void {
-        if (self.drag_task.queue) |queue| queue.capturePointer(.{ .context = self, .dispatch = dragPointer, .cancel = lostCapture });
+        if (self.drag_task.queue) |queue| queue.capturePointer(.{ .context = self, .dispatch = dragPointer, .cancel = lostCapture, .cancel_drag = cancelEditorDrag });
     }
 
     fn dragPointer(context: *anyopaque, input: window.PointerInput) bool {

@@ -149,6 +149,12 @@ test "window queue: input, resize events, timers, worker wake, capture loss and 
     try std.testing.expectEqual(@as(usize, 1), capture.cancels);
     try std.testing.expect(!queue.beginPointerInput(.{ .kind = .up, .x = 0, .y = 0 }));
 
+    queue.capturePointer(.{ .context = &capture, .dispatch = Capture.dispatch, .cancel = Capture.cancel });
+    try std.testing.expect(!queue.cancelDrag());
+    try std.testing.expect(queue.cancelPointerCapture());
+    try std.testing.expect(!queue.cancelPointerCapture());
+    try std.testing.expectEqual(@as(usize, 2), capture.cancels);
+
     var second = Capture{};
     queue.capturePointer(.{ .context = &second, .dispatch = Capture.dispatch, .cancel = Capture.cancel });
     var pending_timer = Timer{};
