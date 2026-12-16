@@ -172,7 +172,7 @@ pub fn Tests(comptime terminal: type, comptime createView: anytype) type {
                     fn click(context: *anyopaque, x: usize, y: usize) !void {
                         const workbench: *terminal.TerminalWorkbench = @ptrCast(@alignCast(context));
                         inline for (.{ .down, .up }) |kind| {
-                            var target = terminal.editorMouseEvent(workbench, .{ .kind = kind, .button = .left, .x = x, .y = y }) orelse return error.ExpectedEditorTarget;
+                            var target = workbench.part.editorMouseEvent(.{ .kind = kind, .button = .left, .x = x, .y = y }) orelse return error.ExpectedEditorTarget;
                             _ = try target.tab.handleDiffMouse(&target.event);
                         }
                     }

@@ -1038,6 +1038,21 @@ pub fn EditorGroupView(comptime View: type) type {
             return if (self.tabs_visible) title_height else 0;
         }
 
+        pub const PaneMouseEvent = struct { tab: View, event: ui.MouseEvent };
+
+        /// The terminal reports cells relative to the window. Editor controls
+        /// receive coordinates relative to the content below the group title.
+        pub fn paneMouseEvent(self: *const Self, event: ui.MouseEvent) ?PaneMouseEvent {
+            const x = self.rect.x.snap();
+            const y = self.rect.y.snap() + self.chromeHeight();
+            if (event.x < x or event.y < y or event.x >= self.rect.right().snap() or event.y >= self.rect.bottom().snap()) return null;
+            const tab = self.activeTab() orelse return null;
+            var local = event;
+            local.x -= x;
+            local.y -= y;
+            return .{ .tab = tab, .event = local };
+        }
+
         pub fn contentDimensions(self: *const Self) struct { width: usize, height: usize } {
             return .{ .width = @max(self.rect.w.snap(), 1), .height = @max(self.rect.h.snap() -| self.chromeHeight(), 1) };
         }

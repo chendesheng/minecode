@@ -1238,16 +1238,16 @@ const InputDelivery = struct {
 
                 // The editor pane resolves text/pointer/resize shapes from
                 // the surface's style tree before the event is routed.
-                var target = terminal_workbench.editorMouseEvent(workbench, event.*) orelse {
+                var target = workbench.part.editorMouseEvent(event.*) orelse {
                     const window = workbench.ui_window;
                     _ = try window.dispatchMouseAt(event);
                     if (event.kind == .move and window.pointer == .default) window.pointer = (try window.pointerAt(event.x, event.y)) orelse .default;
                     return;
                 };
-                terminal_workbench.updateMousePointer(workbench, event.*);
                 entered_editor = true;
                 const current = target.tab;
                 const adjusted = &target.event;
+                if (event.kind == .move) workbench.ui_window.pointer = current.pointerAt(adjusted.x, adjusted.y) catch .default;
                 const focus_gained = event.kind == .down and workbench.focus != .editor;
                 if (event.kind == .down) {
                     workbench.focusEditor();

@@ -1278,8 +1278,12 @@ test "Workbench: editor group focus stays put when wheeling over another pane" {
     const y = left.rect.y.snap() + left.chromeHeight();
     var wheel = ui.MouseEvent{ .kind = .wheel, .x = x, .y = y, .delta_y = 3 };
     try std.testing.expect(!terminal_workbench.handleTabMouse(workbench, &wheel));
-    const target = terminal_workbench.editorMouseEvent(workbench, wheel) orelse return error.TestExpectedWheelTarget;
+    const target = workbench.part.editorMouseEvent(wheel) orelse return error.TestExpectedWheelTarget;
     try std.testing.expectEqual(left_tab, target.tab);
+    try std.testing.expectEqual(@as(usize, 0), target.event.y);
+    try std.testing.expectEqual(left_tab.editor.gutterWidth(), target.event.x);
+    try std.testing.expect(workbench.part.editorMouseEvent(.{ .kind = .move, .x = x, .y = y }) == null);
+    try std.testing.expect(workbench.part.editorMouseEvent(.{ .kind = .wheel, .x = x, .y = workbench.rows - 1 }) == null);
     const hit = (try surface.elementFromPoint(x, y)) orelse return error.TestExpectedWheelTarget;
     surface.document().dispatchMouse(hit, &wheel);
     try renderFrame(workbench, &out.writer);
@@ -1680,8 +1684,8 @@ test "Workbench: tabs and editor content resolve pointer shapes" {
         .x = pane.rect.x.snap() + tab.editor.gutterWidth() + 1,
         .y = title_y + pane.chromeHeight(),
     };
-    terminal_workbench.updateMousePointer(workbench, content);
-    try std.testing.expectEqual(ui.Pointer.text, workbench.pointerShape());
+    const hit = workbench.part.editorMouseEvent(content) orelse return error.MissingEditor;
+    try std.testing.expectEqual(ui.Pointer.text, try hit.tab.pointerAt(hit.event.x, hit.event.y));
 }
 
 test "Workbench: render emits OSC 22 only when the pointer changes" {
@@ -5380,7 +5384,7 @@ test "Workbench: Settings modal routes clicks and Escape over an empty group" {
     try std.testing.expect(caret.col >= view.rect.x.snap() and caret.col < view.rect.right().snap());
     const click = ui.MouseEvent{ .kind = .down, .button = .left, .x = view.rect.x.snap() + 4, .y = view.rect.y.snap() };
     try std.testing.expect(!try terminal_workbench.handleModalEditorMouse(wb, &click));
-    const routed = terminal_workbench.editorMouseEvent(wb, click) orelse return error.MissingEditor;
+    const routed = wb.part.editorMouseEvent(click) orelse return error.MissingEditor;
     try std.testing.expectEqual(wb.activeTab().?, routed.tab);
     try std.testing.expectEqual(4, routed.event.x);
     try std.testing.expectEqual(0, routed.event.y);
@@ -6999,7 +7003,7 @@ test "Workbench: search editor shows query controls and reruns with independent 
     };
     for ([_]bool{ false, true }) |visible| {
         try std.testing.expect(!terminal_workbench.handleTabMouse(workbench, &fold_click));
-        var target = terminal_workbench.editorMouseEvent(workbench, fold_click).?;
+        var target = workbench.part.editorMouseEvent(fold_click).?;
         try std.testing.expect(try target.tab.view.dispatchMouse(&target.event));
         try std.testing.expectEqual(visible, tab.editor.isModelLineVisible(4));
         try renderFrame(workbench, &rendered.writer);
@@ -11222,7 +11226,7 @@ test "Workbench: clicking a pane body focuses its group" {
     try std.testing.expect(!terminal_workbench.handleTabMouse(workbench, &click));
     try std.testing.expect(workbench.activePane().? == first);
     try std.testing.expect(workbench.activeTab() == first.activeTab());
-    var target = terminal_workbench.editorMouseEvent(workbench, click) orelse return error.TestUnexpectedResult;
+    var target = workbench.part.editorMouseEvent(click) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(first.activeTab().?, target.tab);
     try std.testing.expectEqual(@as(usize, 2), target.event.x);
     try std.testing.expectEqual(@as(usize, 1), target.event.y);
@@ -11242,7 +11246,7 @@ test "Workbench: clicking a pane body focuses its group" {
     try std.testing.expect(!terminal_workbench.handleTabMouse(workbench, &click));
     try std.testing.expect(workbench.activePane().? == second);
     try std.testing.expect(workbench.activeTab() == second.activeTab());
-    target = terminal_workbench.editorMouseEvent(workbench, click) orelse return error.TestUnexpectedResult;
+    target = workbench.part.editorMouseEvent(click) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(second.activeTab().?, target.tab);
     try std.testing.expectEqual(@as(usize, 2), target.event.x);
     try std.testing.expectEqual(@as(usize, 1), target.event.y);
@@ -18061,7 +18065,7 @@ test "Workbench: git scm integration opens live Changes group and retains surviv
     const idle = wb.ui_window.grid().bg[icon];
     for ([_]usize{ open_x, open_rect.x.snap() - 1 }) |x| {
         terminal_workbench.beginMousePointer(wb);
-        var target = terminal_workbench.editorMouseEvent(wb, .{ .kind = .move, .x = x, .y = open_y }) orelse return error.TestExpectedEditorMouseTarget;
+        var target = wb.part.editorMouseEvent(.{ .kind = .move, .x = x, .y = open_y }) orelse return error.TestExpectedEditorMouseTarget;
         _ = try target.tab.handleDiffMouse(&target.event);
         try renderFrame(wb, &rendered_frame.writer);
         if (x == open_x) {

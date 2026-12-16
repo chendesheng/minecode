@@ -11,7 +11,6 @@ const shell = @import("./terminalWorkbench.zig");
 pub const TerminalWorkbench = shell.TerminalWorkbench;
 pub const Workbench = TerminalWorkbench;
 const GroupPane = shell.GroupPane;
-const Tab = @import("../browser/parts/editor/editorPane.zig").Tab;
 const layout_service_mod = @import("../services/layout/browser/layoutService.zig");
 const WorkbenchGrid = @import("../browser/layout.zig").WorkbenchGrid;
 const activity_bar_mod = @import("../browser/parts/activitybar/activitybarPart.zig");
@@ -328,30 +327,6 @@ pub fn handleOverlayMouse(self: *Workbench, event: *ui.MouseEvent) !bool {
     return true;
 }
 
-/// Resolves the pointer for the editor pane under a mouse cell. The tab
-/// strip and breadcrumb row are handled by `handleTabMouse` before this is
-/// reached, so only the pane content remains.
-pub fn updateMousePointer(self: *Workbench, event: ui.MouseEvent) void {
-    const pane = self.part.viewAt(event.x, event.y) orelse {
-        self.ui_window.pointer = .default;
-        return;
-    };
-    const pane_x = pane.rect.x.snap();
-    const pane_y = pane.rect.y.snap();
-    if (event.x < pane_x or event.y < pane_y + pane.chromeHeight()) {
-        self.ui_window.pointer = .default;
-        return;
-    }
-    const tab = pane.activeTab() orelse {
-        self.ui_window.pointer = .default;
-        return;
-    };
-    self.ui_window.pointer = tab.pointerAt(
-        event.x - pane_x,
-        event.y - (pane_y + pane.chromeHeight()),
-    ) catch .default;
-}
-
 /// Hosts call this after the kitty graphics probe (and when it changes).
 pub fn setImageProtocol(self: *Workbench, capability: ui.image.Capability) void {
     if (self.images.protocol == capability) return;
@@ -440,26 +415,6 @@ fn dispatchPartMouse(self: *Workbench, root: ?*ui.Node, event: *const ui.MouseEv
     _ = window.dispatchMouseAt(&mouse) catch return false;
     self.ui_window.pointer = (window.pointerAt(mouse.x, mouse.y) catch null) orelse .default;
     return true;
-}
-
-pub fn editorMouseEvent(self: *Workbench, event: ui.MouseEvent) ?struct { tab: *Tab, event: ui.MouseEvent } {
-    if (!self.layout.isVisible(.editor)) return null;
-    const rect = if (self.part.modal.view) |modal| modal.rect else self.geometry().workbenchGridLayout().editor;
-    if (event.x >= self.cols or event.y >= self.rows or !WorkbenchGrid.Rects.inColumn(rect, event.x) or event.y < rect.y.snap() or event.y >= rect.bottom().snap()) return null;
-    self.part.prepareEditorArea() catch return null;
-    const surface = self.ui_window;
-    const target = (surface.elementFromPoint(event.x, event.y) catch null) orelse return null;
-    const pane = self.part.viewForNode(target) orelse return null;
-    if (event.kind != .wheel and pane.group != self.service.activeGroup()) return null;
-    const y = pane.rect.y.snap();
-    const chrome = pane.chromeHeight();
-    if (event.y >= y and event.y < y + chrome) return null;
-    const tab = pane.activeTab() orelse return null;
-
-    var adjusted = event;
-    adjusted.x -|= pane.rect.x.snap();
-    adjusted.y -|= y + chrome;
-    return .{ .tab = tab, .event = adjusted };
 }
 
 /// Native terminal state for the POSIX job-control stop behind

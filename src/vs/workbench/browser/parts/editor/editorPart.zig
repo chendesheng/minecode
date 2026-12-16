@@ -982,6 +982,18 @@ pub fn EditorPart(comptime GroupView: type) type {
             });
         }
 
+        /// Resolve a displayed editor from its mounted group. Layout belongs
+        /// to the part's presentation pass, including for an inactive split.
+        pub fn editorMouseEvent(self: *Self, event: ui.MouseEvent) ?GroupView.PaneMouseEvent {
+            if (!self.visible) return null;
+            const surface = self.base.ui_window orelse return null;
+            const node = (surface.elementFromPoint(event.x, event.y) catch null) orelse return null;
+            const group = self.viewForNode(node) orelse return null;
+            if (self.modal.view) |modal| if (group != modal) return null;
+            if (event.kind != .wheel and group.group != self.service.activeGroup()) return null;
+            return group.paneMouseEvent(event);
+        }
+
         pub fn viewForNode(self: *Self, target: *ui.Node) ?*GroupView {
             const group_class = @import("../../workbenchCss.zig").editor_group.Class.editor_group_container;
             var current: ?*ui.Node = target;
