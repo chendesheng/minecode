@@ -3591,6 +3591,63 @@ test "Workbench: Problems follows active editor events and excludes a same-path 
     try std.testing.expectEqualStrings("file", view.markerRows()[0].marker.message);
 }
 
+test "Workbench: Problems quick fixes cancel on marker removal and disposal" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, io, &tmp, "quickfix.txt", "one\ntwo\nthree");
+    defer allocator.free(path);
+    const window = try TestWindow.init(allocator, io, &.{path}, 100, 16);
+    const wb = window.workbench;
+    defer window.deinit();
+    try wb.enableLanguageFeatures();
+    const service = &wb.marker_service;
+    const tab = wb.activeTab() orelse return error.TestExpectedTab;
+    var resource = markers_mod.Resource.fromUri(allocator, tab.editor.model.uri()) catch return error.TestUnexpectedResult;
+    defer resource.deinit(allocator);
+    try service.changeOne("test", resource, &.{
+        .{ .severity = markers_mod.MarkerSeverity.Error, .message = "boom", .source = "test", .code = "TEST_CODE", .start_line_number = 2, .start_column = 1, .end_line_number = 2, .end_column = 4 },
+        .{ .severity = markers_mod.MarkerSeverity.Error, .message = "next", .start_line_number = 3, .start_column = 1, .end_line_number = 3, .end_column = 4 },
+    }, null);
+
+    const Disposable = @import("../vs/base/common/lifecycle.zig").IDisposable;
+    const Provider = struct {
+        calls: usize = 0,
+        cancellations: usize = 0,
+        token: CancellationToken = .None,
+
+        fn provide(_: *anyopaque, _: Allocator, _: ITextModel, _: Range, _: languages.CodeActionContext, _: CancellationToken) !languages.CodeActionList {
+            return error.UnexpectedSynchronousRequest;
+        }
+
+        fn request(context: *anyopaque, _: Allocator, _: ITextModel, _: Range, options: languages.CodeActionContext, token: CancellationToken, _: languages.CodeActionCallback) !?Disposable {
+            if (options.diagnostics == null) return null;
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.calls += 1;
+            self.token = token;
+            return Disposable.from(@This(), self, cancel);
+        }
+
+        fn cancel(self: *@This()) void {
+            if (self.token.isCancellationRequested()) self.cancellations += 1;
+        }
+    };
+    var provider: Provider = .{};
+    const registration = try wb.language_features.?.code_action_provider.register(.{ .language = "*" }, .{ .context = &provider, .provide_code_actions = Provider.provide, .request_code_actions = Provider.request, .provided_kinds = &.{"quickfix"} });
+    defer registration.dispose();
+    try wb.showProblems();
+    try std.testing.expectEqual(1, provider.calls);
+    try service.changeOne("test", resource, &.{
+        .{ .severity = markers_mod.MarkerSeverity.Error, .message = "replacement", .start_line_number = 3, .start_column = 1, .end_line_number = 3, .end_column = 4 },
+    }, null);
+    try std.testing.expectEqual(1, provider.cancellations);
+    try std.testing.expectEqual(2, provider.calls);
+    wb.markers_controller.quickfix.deinit();
+    try std.testing.expectEqual(2, provider.cancellations);
+    try std.testing.expect(wb.markers_controller.quickfix.pending_request == null);
+}
+
 test "Workbench: Problems quick fixes discover, list and apply" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

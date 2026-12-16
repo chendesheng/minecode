@@ -4,6 +4,7 @@
 // action set, labels and picker items and exposes narrow service inputs.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const CancellationTokenSource = @import("../../../../base/common/cancellation.zig").CancellationTokenSource;
 const MarkersView = @import("markersView.zig").MarkersView;
 const markers_mod = @import("../../../../platform/markers/common/markers.zig");
 const code_action_mod = @import("../../../../editor/contrib/codeAction/browser/codeAction.zig");
@@ -29,12 +30,40 @@ pub const Services = struct {
 };
 
 pub const Request = struct {
-    controller: *Controller,
+    controller: ?*Controller,
+    source: CancellationTokenSource,
     marker: *const markers_mod.Marker,
     in_call: bool = true,
     completed: bool = false,
-    failed: bool = false,
     result: ?*code_action_mod.ManagedCodeActionSet = null,
+
+    // Cancellation can complete synchronously, including from a provider
+    // changing the selection during getCodeActions. Keep the source alive
+    // until both the outer call and the completion callback have returned.
+    fn cancel(self: *Request) void {
+        self.controller = null;
+        const starting = self.in_call;
+        self.in_call = true;
+        self.source.cancel();
+        self.in_call = starting;
+        if (!starting and self.completed) self.finish();
+    }
+
+    fn finish(self: *Request) void {
+        const allocator = self.source.getAllocator();
+        self.source.deinit();
+        defer allocator.destroy(self);
+        if (self.controller) |owner| {
+            owner.pending_request = null;
+            if (self.result) |set| {
+                if (owner.view != null and owner.view.?.selectedMarker() == self.marker and owner.current_marker == self.marker) {
+                    owner.setActions(self.marker, set) catch set.dispose();
+                    return;
+                }
+            }
+        }
+        if (self.result) |set| set.dispose();
+    }
 };
 
 pub const Controller = struct {
@@ -62,9 +91,13 @@ pub const Controller = struct {
         }
         if (self.labels.len > 0) self.allocator.free(@constCast(self.labels));
         self.labels = &.{};
-        if (self.action_set) |set| set.dispose();
+        const actions = self.action_set;
+        const pending = self.pending_request;
+        self.pending_request = null;
         self.action_set = null;
         self.current_marker = null;
+        if (pending) |request| request.cancel();
+        if (actions) |set| set.dispose();
     }
 
     fn applyViewState(self: *Controller, marker: *const markers_mod.Marker) void {
@@ -84,17 +117,6 @@ pub const Controller = struct {
         self.action_set = set;
         self.current_marker = marker;
         self.applyViewState(marker);
-    }
-
-    pub fn finish(self: *Controller, request: *Request) void {
-        if (self.pending_request == request) self.pending_request = null;
-        const set = request.result;
-        if (set != null and self.view != null and self.view.?.selectedMarker() == request.marker and self.current_marker == request.marker) {
-            self.setActions(request.marker, set.?) catch set.?.dispose();
-        } else if (set) |value| {
-            value.dispose();
-        }
-        self.allocator.destroy(request);
     }
 
     /// Requests Quick Fix code actions for the selected marker when it
@@ -130,8 +152,16 @@ pub const Controller = struct {
                 .diagnostics = diagnostics,
             },
         };
-        const request = self.allocator.create(Request) catch return;
-        request.* = .{ .controller = self, .marker = marker };
+        var source = CancellationTokenSource.init(self.allocator) catch return;
+        const token = source.token() catch {
+            source.deinit();
+            return;
+        };
+        const request = self.allocator.create(Request) catch {
+            source.deinit();
+            return;
+        };
+        request.* = .{ .controller = self, .marker = marker, .source = source };
         self.pending_request = request;
         _ = code_action_mod.getCodeActions(
             self.allocator,
@@ -139,15 +169,14 @@ pub const Controller = struct {
             model,
             MarkersView.markerRange(marker),
             trigger,
-            .None,
+            token,
             .{ .context = request, .complete = onRequestReady },
         ) catch {
-            self.pending_request = null;
-            self.allocator.destroy(request);
+            request.finish();
             return;
         };
         request.in_call = false;
-        if (request.completed) self.finish(request);
+        if (request.completed) request.finish();
     }
 
     fn findTextModel(self: *Controller, marker: *const markers_mod.Marker) ?*TextModel {
@@ -239,12 +268,8 @@ fn problemsDiagnostics(arena: Allocator, marker: *const markers_mod.Marker) !std
 fn onRequestReady(context: *anyopaque, result: anyerror!*code_action_mod.ManagedCodeActionSet) void {
     const request: *Request = @ptrCast(@alignCast(context));
     request.completed = true;
-    if (result) |set| {
-        request.result = set;
-    } else |_| {
-        request.failed = true;
-    }
-    if (!request.in_call) request.controller.finish(request);
+    request.result = result catch null;
+    if (!request.in_call) request.finish();
 }
 
 fn onApplied(_: *anyopaque, result: anyerror!bulk_edit_mod.IBulkEditResult) void {

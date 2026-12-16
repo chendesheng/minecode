@@ -139,7 +139,7 @@ pub const Controller = struct {
         };
         self.quickfix.view = &self.view.?;
         errdefer {
-            self.quickfix.view = null;
+            self.quickfix.deinit();
             self.view.?.deinit();
             self.view = null;
         }
