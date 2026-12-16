@@ -389,6 +389,7 @@ pub const PaneCompositePart = struct {
                     _ = try self.openPaneComposite(next, false);
                 } else {
                     self.visible = false;
+                    self.updateEmptyMessage();
                 }
             }
             try self.on_did_change.fire({});
@@ -479,10 +480,7 @@ pub const PaneCompositePart = struct {
     /// part first, then hides the active composite (which empties the title
     /// label, like `layoutEmptyMessage`).
     pub fn hideActivePaneComposite(self: *PaneCompositePart) !void {
-        if (self.visible) {
-            self.visible = false;
-            try self.on_did_change.fire({});
-        }
+        try self.setVisible(false);
         _ = try self.hideActiveComposite();
         self.title_label = .{};
     }

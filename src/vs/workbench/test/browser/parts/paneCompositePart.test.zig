@@ -174,3 +174,31 @@ test "paneCompositePart: removing the active composite opens the next visible on
     try std.testing.expect(part.getActivePaneComposite() == null);
     try std.testing.expect(!part.isVisible());
 }
+
+test "paneCompositePart: deregistering the last composite hides its retained message" {
+    const allocator = std.testing.allocator;
+    var window = try ui.Window.init(allocator, .{ .cols = 30, .rows = 4 });
+    defer window.deinit();
+    const doc = window.document();
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+    const PanelPart = @import("../../../browser/parts/panel/panelPart.zig").PanelPart;
+    var panel = PanelPart.init(allocator);
+    defer panel.deinit();
+    try panel.base.create(root);
+    panel.base.layout(30, 4, 0, 0);
+    const part = &panel.pane;
+    try part.addPaneComposite(.{ .id = "empty", .name = "Empty" });
+    _ = try part.openPaneComposite("empty", false);
+    const placement = CompositeLayout{ .content = ui.Rect.fromFloats(0, 1, 30, 3), .focused = false, .palette = null };
+    part.layoutEmptyMessage(&panel.base, placement, null);
+    const message = panel.base.placeholder.node orelse return error.MissingEmptyMessage;
+    try std.testing.expect(message.style().display == null);
+    try part.removePaneComposite("empty");
+    try std.testing.expect(!part.isVisible());
+    try std.testing.expect(message.style().display == .none);
+    try part.addPaneComposite(.{ .id = "replacement", .name = "Replacement" });
+    _ = try part.openPaneComposite("replacement", false);
+    try std.testing.expectEqual(message, panel.base.placeholder.node.?);
+    try std.testing.expect(message.style().display == null);
+}
