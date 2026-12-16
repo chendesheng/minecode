@@ -444,10 +444,12 @@ and model cleanup. Alt-1/2 override tab selection only in that scope. Save
 uses the file action. Quick Access installs document listeners once per
 controller. A query click reaches the input box during the original mouse
 dispatch. The desktop still checks picker visibility and resolves priority
-shortcuts. Breadcrumb popup key/mouse routing
-(including chord precedence, global-key fallback, focus restoration and frame
-updates) now lives in `BreadcrumbsControlCollection.handlePopupKey`/`Mouse`
-with a narrow window host. Dialog capture consumes modal keyboard and mouse
+shortcuts. BreadcrumbsControl registers focus, navigation, selection,
+reveal and Escape using the active group’s visibility and focus keys. The
+picker focuses its mounted node, lets chord continuations bubble and
+releases focus on dismissal. The desktop still checks picker visibility
+and targets pointer input. Picker-specific navigation bindings remain open.
+Dialog capture consumes modal keyboard and mouse
 events. KeybindingService listens on the window and respects canceled keys.
 EditorDropTarget and PanelPart capture the pointer at press and handle
 motion and release outside the source. Single and multi-file comparisons
@@ -493,12 +495,15 @@ from `src/tui/app.zig` into `src/vs/code/electron-main/app.zig`. The executable
 installs the `std.log` hook from `src/vs/platform/log/common/processLog.zig`.
 It calls the `src/vs/code/electron-main/main.zig` entry with the launcher
 supplied by `src/vs/workbench/electron-browser/desktop.main.zig`; no
-production code reaches `src/tui/` any more. `runWindow` owns terminal startup, extension launch
+production code reaches `src/tui/` any more. `runWindow` owns terminal startup, launch options
 and session orchestration. `TerminalHostLoop.run` handles readiness, input
 batches and presentation. It joins handlers before returning to a single
 desktop finish path. NativeWindow observes completed shutdown and releases
-its editor wait subscription. The extension transport and remaining launch
-setup still need their own lifecycle boundaries.
+its editor wait subscription. WindowExtensionHost now starts and cancels the local
+process through ExtensionHostRuntime or the catalog fallback. The desktop
+still owns discovery, modal runtime setup, consumer cleanup and final
+host disposal. The restart tests use the same asynchronous start path as
+the application.
 
 Migrate test constructors and build references before deleting their targets.
 Remove `workbench.zig` after its last runtime, render and input consumer.
@@ -858,6 +863,24 @@ report medians and ranges. All sixteen processes exited successfully.
 
 These samples include terminal negotiation and do not establish a latency
 improvement. Frame allocation measurements above cover the earlier menu revision.
+
+### Local verification after breadcrumb and host startup changes
+
+At `e35c637da`, macOS arm64, Zig 0.17.1 Debug, 2026-12-16. Same pin,
+build commands and offline suite as the Git and editor lifecycle run.
+
+| Check | Observed result |
+| --- | --- |
+| Full local suite | 218/218 build steps, 2,412 passed and 98 skipped excluding cached results. Includes 43 extension-host passes and two skips. |
+| Workbench and TUI at `b2daf4483` | 125/125 steps, 5,108 passed and 103 skipped. The palette snapshot covers empty and editing states. |
+| Default build and script validation | 392/392 build steps and 174 scripts validated |
+| Fresh installed offline suite | 82 passed, zero failed, including Git diff and show |
+| Separate installed PTYs | Empty and redirected input, early chunks, split UTF-8, cancellation and EOF passed. Both merge choices saved the expected result, with all sources untouched. |
+
+The extension restart tests start the host asynchronously, wait for command
+registration, then exercise veto and restart. Additional tests check that
+an empty inventory attaches only once and that shutdown cancels a pending
+catalog start before the dispatcher delivers its completion.
 
 Linux, Windows/ConPTY and the remaining routing, preparation and activation
 work are open.
