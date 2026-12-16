@@ -1181,6 +1181,34 @@ The following runs used macOS arm64 and Zig 0.17.1 at `6fe7fa111`.
 The full run is local. Online cases, Linux and Windows remain unverified
 for this revision.
 
+### Matched Debug measurements at `6fe7fa111`
+
+The startup fixture and seed were identical for six interleaved runs of
+each revision. As above, the benchmark explicitly refreshes the active
+view. A separate installed PTY run used the ordinary input loop, eight
+fresh profiles per revision and 64 arrow presses per profile. Library
+and extension trees matched. All 16 sessions exited cleanly.
+
+| Measurement | `77bfe5bd2` | `6fe7fa111` |
+| --- | ---: | ---: |
+| First frame median µs (range) | 118,636 (115,496–215,618) | 112,818.5 (110,844–119,596) |
+| Allocations through first frame | 28,767 | 30,241 |
+| Requested bytes through first frame | 25,429,916 | 23,306,567 |
+| Allocations in first frame alone | 2,275 | 1,460 |
+| Live bytes after disposal | 0 | 0 |
+| First source text, median ms (range) | 429.94 (417.42–583.59) | 418.68 (388.97–527.93) |
+| Arrow response median, ms (512 events each) | 14.74 | 14.37 |
+| Arrow response p95, ms | 22.42 | 22.32 |
+| Slowest arrow, ms | 30.19 | 48.12 |
+| Settled CPU, s | 0.00 | 0.00 |
+| Settled output | 0 bytes | 0 bytes |
+
+The startup allocation increase is concentrated in workbench construction
+and opening (23,708 to 25,997 calls). The reduction during the first frame
+offsets 815 of those calls. Requested bytes fell. Response distributions
+overlap and the new run had the slowest single event. These samples cannot
+establish a speedup or attribute the outlier to a particular change.
+
 **Done** means all seven baseline production files are retired, the pager and
 Git patch parser remain separately testable, and the executable uses
 the same startup and event paths as integration tests. The final review must
