@@ -8,6 +8,9 @@ const builtin = @import("builtin");
 const ServiceCollection = @import("../platform/instantiation/common/serviceCollection.zig").ServiceCollection;
 const CommandRegistry = @import("browser/commands.zig").CommandRegistry;
 const InstantiationService = @import("../platform/instantiation/common/instantiationService.zig").InstantiationService;
+const BuiltinExtensionHost = @import("api/browser/builtinExtensionHost.zig").BuiltinExtensionHost;
+const VimRuntime = @import("../../extensions/vim/src/vimRuntime.zig").VimRuntime;
+const HelixRuntime = @import("../../extensions/helix/src/helixRuntime.zig").HelixRuntime;
 const common = @import("workbench.common.main.zig");
 const desktop_contribution = @import("electron-browser/desktop.contribution.zig");
 const FocusHintsController = @import("contrib/hints/browser/focusHintsController.zig").Controller;
@@ -27,6 +30,41 @@ pub fn registerDesktopActions(commands: *CommandRegistry, instantiation: *Instan
     try commands.registerAction(instantiation, hints.focusHintsAction());
     if (builtin.os.tag != .windows) try commands.registerAction(instantiation, desktop_contribution.suspend_action);
 }
+
+/// Minecode compiles both modal extensions into the desktop. Register
+/// their commands even when disabled. Activate after editor restoration
+/// so the chosen extension can bind its initial selection and cursor.
+pub const ModalExtensions = struct {
+    vim: *VimRuntime,
+    helix: *HelixRuntime,
+
+    pub fn activate(host: *BuiltinExtensionHost) !ModalExtensions {
+        const vim = try VimRuntime.init(host.allocator, host);
+        errdefer vim.deinit();
+        const helix = try HelixRuntime.init(host.allocator, host);
+        errdefer helix.deinit();
+        vim.setOnEnable(.{ .context = helix, .on_enable = HelixRuntime.disableOnVimEnable });
+        helix.setOnEnable(.{ .context = vim, .on_enable = VimRuntime.disableOnHelixEnable });
+
+        const workspace = host.context.workspace;
+        const vim_enabled = workspace.getBool("vim.enabled", false);
+        if (workspace.getBool("helix.enabled", false)) {
+            if (vim_enabled) vim.setEnabledPersistent(false) catch {};
+            try helix.enable();
+            if (vim_enabled) {
+                if (host.context.editors.activeTextEditor()) |editor| editor.setMessage("Only one modal mode can be active; Helix takes precedence");
+            }
+        } else if (vim_enabled) {
+            try vim.enable();
+        }
+        return .{ .vim = vim, .helix = helix };
+    }
+
+    pub fn deinit(self: ModalExtensions) void {
+        self.helix.deinit();
+        self.vim.deinit();
+    }
+};
 
 /// Desktop workbench tab and global keybinding rules.
 pub const global_keybinding_rules = desktop_keybindings.global_keybinding_rules;

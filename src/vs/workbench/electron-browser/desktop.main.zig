@@ -79,7 +79,7 @@ pub fn createWorkbenchWithFactory(
 /// reload and injected editor factories all enter through this sequence.
 pub const DesktopMain = struct {
     pub fn open(comptime Window: type, comptime factory: @import("../browser/parts/editor/editorPane.zig").EditorViewFactory, allocator: Allocator, io: Io, surface: *ui.Window, paths: []const []const u8, previous: ?Window.PreviousState, options: IWorkbenchOptions) !*Window {
-        var services = try @import("../workbench.desktop.main.zig").createServices(allocator);
+        var services = try desktop_main.createServices(allocator);
         defer services.deinit();
         const workbench = try Window.init(allocator, io, factory, surface, &services, options, previous);
         errdefer workbench.deinit();
@@ -348,8 +348,7 @@ const extensions_registry = @import("../services/extensions/common/extensionsReg
 const ExtensionStateStorage = @import("../services/storage/browser/extensionStateStorage.zig").ExtensionStateStorage;
 const ExtensionEnablementService = @import("../services/extensionManagement/browser/extensionEnablementService.zig").ExtensionEnablementService;
 const ExtensionsWorkbenchService = @import("../contrib/extensions/browser/extensionsWorkbenchService.zig").ExtensionsWorkbenchService;
-const VimRuntime = @import("../../../extensions/vim/src/vimRuntime.zig").VimRuntime;
-const HelixRuntime = @import("../../../extensions/helix/src/helixRuntime.zig").HelixRuntime;
+const desktop_main = @import("../workbench.desktop.main.zig");
 const FileEditorSerializer = @import("../contrib/files/browser/editors/fileEditorInputTerminal.zig").FileEditorSerializer;
 const ImagePreviewEditorInput = @import("../contrib/mediaPreview/browser/imagePreviewEditorInput.zig").ImagePreviewEditorInput;
 const ImagePreviewEditorInputSerializer = @import("../contrib/mediaPreview/browser/imagePreviewEditorInput.zig").ImagePreviewEditorInputSerializer;
@@ -900,34 +899,8 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
         session_boot.file_serializer.?.clearResolvedDocuments();
     }
 
-    // Native Vim and Helix are compiled-in modal built-ins. Their runtimes
-    // register Enable/Disable even while the startup settings are false.
-    // Only one modal built-in may consume keys at a time; enabling either one
-    // disables and persists the other off.
-    const vim_runtime = try VimRuntime.init(allocator, workbench.builtin_host);
-    defer vim_runtime.deinit();
-    const helix_runtime = try HelixRuntime.init(allocator, workbench.builtin_host);
-    defer helix_runtime.deinit();
-    vim_runtime.setOnEnable(.{ .context = helix_runtime, .on_enable = HelixRuntime.disableOnVimEnable });
-    helix_runtime.setOnEnable(.{ .context = vim_runtime, .on_enable = VimRuntime.disableOnHelixEnable });
-
-    const vim_enabled = if (workbench.configuration) |configuration|
-        configuration.getBool("vim.enabled", false)
-    else
-        false;
-    const helix_enabled = if (workbench.configuration) |configuration|
-        configuration.getBool("helix.enabled", false)
-    else
-        false;
-    if (helix_enabled) {
-        if (vim_enabled) vim_runtime.setEnabledPersistent(false) catch {};
-        try helix_runtime.enable();
-        if (vim_enabled) {
-            if (workbench.activeTab()) |tab| tab.editor.setMessage("Only one modal mode can be active; Helix takes precedence", .{});
-        }
-    } else if (vim_enabled) {
-        try vim_runtime.enable();
-    }
+    const modal_extensions = try desktop_main.ModalExtensions.activate(workbench.builtin_host);
+    defer modal_extensions.deinit();
     infoLog(log_service, "startup: settings-modal={d}ms", .{
         std.Io.Timestamp.now(io, .awake).toMilliseconds() - startup_start_ms,
     });

@@ -31,6 +31,7 @@ const FileEditorSerializer = @import("../vs/workbench/contrib/files/browser/edit
 const EditorFactoryRegistry = @import("../vs/workbench/common/editor/editorFactory.zig").EditorFactoryRegistry;
 const BackupService = @import("../vs/workbench/services/workingCopy/common/workingCopyBackupService.zig").WorkingCopyBackupService;
 const WillShutdownEvent = @import("../vs/workbench/services/lifecycle/common/lifecycle.zig").WillShutdownEvent;
+const ModalExtensions = @import("../vs/workbench/workbench.desktop.main.zig").ModalExtensions;
 const VimRuntime = @import("../extensions/vim/src/vimRuntime.zig").VimRuntime;
 const HelixRuntime = @import("../extensions/helix/src/helixRuntime.zig").HelixRuntime;
 const terminal_markdown_preview = @import("../extensions/markdown-language-features/src/preview/previewTerminal.zig");
@@ -468,6 +469,31 @@ test "app: Helix pattern prompts mount an editable status input and release focu
     }
 }
 
+test "app: modal activation gives Helix precedence and releases the window keys" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "settings.json", .data =
+        \\{"vim.enabled": true, "helix.enabled": true}
+    });
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = buffer[0..try tmp.dir.realPathFile(io, "settings.json", &buffer)];
+    const window = try TestWindow.init(allocator, io, &.{}, 80, 24);
+    defer window.deinit();
+    const workbench = window.workbench;
+    try workbench.setUserSettingsPaths(&.{path});
+    const host = workbench.builtin_host;
+    {
+        const modal = try ModalExtensions.activate(host);
+        defer modal.deinit();
+        try std.testing.expect(modal.helix.isEnabled());
+        try std.testing.expect(!modal.vim.isEnabled());
+        try std.testing.expect(host.hasKeyHandlers());
+    }
+    try std.testing.expect(!host.hasKeyHandlers());
+}
+
 test "app: Helix and Vim modal runtimes disable each other" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
@@ -487,12 +513,11 @@ test "app: Helix and Vim modal runtimes disable each other" {
     defer workbench_window.deinit();
     try workbench.setUserSettingsPaths(&.{settings_path});
 
-    const vim = try VimRuntime.init(allocator, workbench.builtin_host);
-    defer vim.deinit();
-    const helix = try HelixRuntime.init(allocator, workbench.builtin_host);
-    defer helix.deinit();
-    vim.setOnEnable(.{ .context = helix, .on_enable = HelixRuntime.disableOnVimEnable });
-    helix.setOnEnable(.{ .context = vim, .on_enable = VimRuntime.disableOnHelixEnable });
+    const modal = try ModalExtensions.activate(workbench.builtin_host);
+    defer modal.deinit();
+    const vim = modal.vim;
+    const helix = modal.helix;
+    try std.testing.expect(!vim.isEnabled() and !helix.isEnabled());
 
     const Persistence = struct {
         fn wait(wb: *Workbench) !void {
