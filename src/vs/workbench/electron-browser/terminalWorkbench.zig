@@ -2430,6 +2430,16 @@ pub const TerminalWorkbench = struct {
         }
     }
 
+    /// Marks the retained host labels hidden when a frame does not repaint
+    /// their owner. Renderers that are active update the same node in place.
+    pub fn hideHostLabels(self: *TerminalWorkbench) void {
+        for ([_]*?*ui.Node{ &self.list_search_label, &self.markers_filter_label, &self.sidebar_placeholder, &self.panel_placeholder }) |slot| {
+            if (slot.*) |node| {
+                if (node.parent != null and node.style().display == null) node.setStyleField(.display, .none) catch {};
+            }
+        }
+    }
+
     pub fn removeHostLabels(self: *TerminalWorkbench) void {
         for ([_]*?*ui.Node{ &self.list_search_label, &self.markers_filter_label, &self.sidebar_placeholder, &self.panel_placeholder }) |slot| {
             if (slot.*) |node| {

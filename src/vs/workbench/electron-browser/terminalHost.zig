@@ -209,7 +209,7 @@ pub fn renderFrame(workbench: *Workbench, writer: *std.Io.Writer) !void {
     var style = main.style();
     style.background = if (workbench.theme_controller.theme_palette) |palette| palette.background else null;
     if (!std.meta.eql(style, main.style())) try main.setStyle(style);
-    workbench.removeHostLabels();
+    workbench.hideHostLabels();
     // The activity bar is a part of its own: it stays visible when the
     // side bar is hidden (default location) and moves into the side bar
     // title area for the top/bottom locations.
@@ -358,7 +358,7 @@ fn renderListSearch(self: *Workbench, sidebar_rect: ui.Rect) !void {
         .{ .x = 1, .text = "/", .color = foreground },
         .{ .x = 2, .text = query, .color = foreground },
     };
-    self.list_search_label = try createHostLabel(self, .sidebar, x, y, width, 1, background, &segments);
+    _ = try updateHostLabel(self, &self.list_search_label, .sidebar, x, y, width, 1, background, &segments);
 }
 
 fn textCellWidth(text: []const u8) usize {
@@ -407,14 +407,17 @@ fn renderTreeFind(self: *Workbench, sidebar_rect: ui.Rect) !void {
         .{ .x = 7, .text = query, .color = foreground },
         .{ .x = status_x, .text = status, .color = .{ .r = 150, .g = 150, .b = 150 } },
     };
-    self.list_search_label = try createHostLabel(self, .sidebar, x, y, width, 1, background, &segments);
+    _ = try updateHostLabel(self, &self.list_search_label, .sidebar, x, y, width, 1, background, &segments);
 }
 
 const HostTextSegment = struct { x: usize, text: []const u8, color: ui.Color };
 
-/// Mount the visible native label in the part that owns its rectangle.
-fn createHostLabel(
+/// Mount or update the visible native label in the part that owns its
+/// rectangle. The label root is retained across frames; only its child
+/// segments and geometry are refreshed.
+fn updateHostLabel(
     self: *Workbench,
+    slot: *?*ui.Node,
     part: layout_service_mod.Parts,
     x: usize,
     y: usize,
@@ -426,8 +429,24 @@ fn createHostLabel(
     const parent = self.layout.getContainer(part) orelse return null;
     const bounds = (try self.layout.getPart(part)).bounds orelse return null;
     const doc = parent.ownerDocument();
-    const root = try doc.createElement(.div);
-    errdefer root.remove();
+    var root: *ui.Node = undefined;
+    var created = false;
+    if (slot.*) |existing| {
+        if (existing.parent == parent) {
+            root = existing;
+            root.clearChildren();
+        } else {
+            existing.remove();
+            existing.release();
+            slot.* = null;
+            root = try doc.createElement(.div);
+            created = true;
+        }
+    } else {
+        root = try doc.createElement(.div);
+        created = true;
+    }
+    errdefer if (created) root.remove();
     try root.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = @floatFromInt(x -| bounds.x.snap()) },
@@ -436,7 +455,7 @@ fn createHostLabel(
         .height = .{ .cells = @floatFromInt(height) },
         .background = background,
     });
-    _ = try parent.appendChild(root);
+    if (created) _ = try parent.appendChild(root);
     for (segments) |segment| {
         if (segment.x >= width) continue;
         const node = try doc.createElement(.div);
@@ -453,7 +472,10 @@ fn createHostLabel(
         if (segment.text.len > 0) _ = try node.appendChild(try doc.createText(segment.text));
         _ = try root.appendChild(node);
     }
-    return root.retain();
+    if (created) {
+        slot.* = root.retain();
+    }
+    return slot.*;
 }
 
 fn renderSidebarContents(self: *Workbench) !void {
@@ -636,8 +658,9 @@ fn renderMarkersFilter(self: *Workbench, content: ui.Rect) !void {
         .{ .x = 9, .text = query, .color = foreground },
         .{ .x = suffix_x, .text = "Esc clears", .color = .{ .r = 150, .g = 150, .b = 150 } },
     };
-    self.markers_filter_label = try createHostLabel(
+    _ = try updateHostLabel(
         self,
+        &self.markers_filter_label,
         .panel,
         content.x.snap(),
         content.y.snap(),
@@ -724,8 +747,8 @@ fn renderPlaceholder(self: *Workbench, part: layout_service_mod.Parts, rect: ui.
     else
         "Nothing to show here";
     const segments = [_]HostTextSegment{.{ .x = 1, .text = title, .color = foreground }};
-    const node = try createHostLabel(self, part, x, y, width, height, background, &segments);
-    if (part == .sidebar) self.sidebar_placeholder = node else self.panel_placeholder = node;
+    const slot = if (part == .sidebar) &self.sidebar_placeholder else &self.panel_placeholder;
+    _ = try updateHostLabel(self, slot, part, x, y, width, height, background, &segments);
 }
 
 /// Badges for the side bar composite bar (activity bar top/bottom), built

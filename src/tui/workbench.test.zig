@@ -21644,6 +21644,10 @@ test "Workbench: list-search and empty-view host overlays render through DOM" {
     defer allocator.free(text);
     try std.testing.expect(std.mem.indexOf(u8, text, "/abc") != null);
     try std.testing.expect(wb.list_search_label.?.parent == wb.layout.getContainer(.sidebar));
+    const search_label = wb.list_search_label.?;
+    out.clearRetainingCapacity();
+    try renderFrame(wb, &out.writer);
+    try std.testing.expect(wb.list_search_label.? == search_label);
 
     // An unknown active view exercises the host's empty-view fallback.
     wb.list_search_controller.list_search.active = false;
@@ -21654,6 +21658,12 @@ test "Workbench: list-search and empty-view host overlays render through DOM" {
     defer allocator.free(placeholder);
     try std.testing.expect(std.mem.indexOf(u8, placeholder, "Nothing to show here") != null);
     try std.testing.expect(wb.sidebar_placeholder.?.parent == wb.layout.getContainer(.sidebar));
+    try std.testing.expect(wb.list_search_label.? == search_label);
+    try std.testing.expect(wb.list_search_label.?.style().display == .none);
+    const placeholder_node = wb.sidebar_placeholder.?;
+    out.clearRetainingCapacity();
+    try renderFrame(wb, &out.writer);
+    try std.testing.expect(wb.sidebar_placeholder.? == placeholder_node);
 }
 
 test "Missing commands: core editing, comment and folding dispatch through the registry" {
