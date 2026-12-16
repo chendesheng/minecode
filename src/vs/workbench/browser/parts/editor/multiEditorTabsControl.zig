@@ -293,6 +293,26 @@ pub const MultiEditorTabsControl = struct {
     hovered_title: bool = false,
     hovered_toolbar: ?[]const u8 = null,
 
+    pub fn renderGroup(self: *MultiEditorTabsControl, pane: *GroupView, doc: *ui.Document, services: anytype, active_group: bool, cell_borders: bool) !void {
+        if (pane.isEmpty()) {
+            clearDom(pane.tabStrip());
+            return;
+        }
+        try redraw(pane.tabStrip(), doc, .{
+            .input = self,
+            .configuration = services.configuration.*,
+            .workspace = services.workspace,
+            .theme_service = services.theme_service.*,
+            .palette = services.palette.*,
+            .group_active = active_group,
+            .hovered_tab = if (self.hovered_pane == pane) self.hovered_tab else null,
+            .title_hovered = self.hovered_pane == pane and self.hovered_title,
+            .toolbar_hovered = if (self.hovered_pane == pane) self.hovered_toolbar else null,
+            .drop_index = if (services.drop_target.drag_tab_drop) |drop| (if (drop.pane == pane) drop.index else null) else null,
+            .cell_borders = cell_borders,
+        });
+    }
+
     pub fn clearHover(self: *MultiEditorTabsControl) void {
         self.hovered_pane = null;
         self.hovered_tab = null;

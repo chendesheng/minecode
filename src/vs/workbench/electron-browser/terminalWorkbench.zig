@@ -936,7 +936,20 @@ pub const TerminalWorkbench = struct {
         self.markers_controller.range_highlights = try RangeHighlightDecorations.create(allocator, @import("../browser/codeeditor.zig").Host.forEditorPart(self.part));
         self.part.attachWindow(&self.window_events);
         self.part.attachUiWindow(surface, editorCursorHost(self));
-        self.part.base.attachBeforePaint(surface, .{ .context = self, .run = renderEditorBeforePaint, .order = 40 });
+        try self.part.attachPresentation(surface, .{
+            .layout_service = self.layout,
+            .group = .{
+                .breadcrumbs = &self.breadcrumbs,
+                .tabs = &self.tabs_input,
+                .tabs_options = .{
+                    .drop_target = &self.editor_drop_target,
+                    .configuration = &self.configuration,
+                    .workspace = self.workspace.getWorkspace(),
+                    .theme_service = &self.theme_controller.theme_service,
+                    .palette = &self.theme_controller.theme_palette,
+                },
+            },
+        });
         self.before_paint_sync = surface.addBeforePaint(.{ .context = self, .run = renderWindowSyncBeforePaint, .order = 10 }) catch null;
         errdefer if (self.before_paint_sync) |reg| {
             self.before_paint_sync = null;
@@ -6362,73 +6375,6 @@ fn renderSidebarBeforePaint(context: *anyopaque) anyerror!void {
         palette,
         if (self.activeSidebarViewContainer()) |container| container.drop_activity else null,
     );
-}
-
-fn renderEditorPane(self: *TerminalWorkbench, pane: *GroupPane) !void {
-    const x = pane.rect.x.snap();
-    const y = pane.rect.y.snap();
-    const width = pane.rect.w.snap();
-    const height = pane.rect.h.snap();
-    if (width == 0 or height == 0) return;
-    const tab_bar = @import("../browser/parts/editor/multiEditorTabsControl.zig");
-    if (pane.isEmpty()) {
-        tab_bar.clearDom(pane.tabStrip());
-        return;
-    }
-    const active_group = pane.group == self.service.activeGroup();
-    const hover = &self.tabs_input;
-    try tab_bar.redraw(pane.tabStrip(), self.ui_window.document(), .{
-        .input = &self.tabs_input,
-        .configuration = self.configuration,
-        .workspace = self.workspace.getWorkspace(),
-        .theme_service = self.theme_controller.theme_service,
-        .palette = self.theme_controller.theme_palette,
-        .group_active = active_group,
-        .hovered_tab = if (hover.hovered_pane == pane) hover.hovered_tab else null,
-        .title_hovered = hover.hovered_pane == pane and hover.hovered_title,
-        .toolbar_hovered = if (hover.hovered_pane == pane) hover.hovered_toolbar else null,
-        .drop_index = if (self.editor_drop_target.drag_tab_drop) |drop| (if (drop.pane == pane) drop.index else null) else null,
-        .cell_borders = self.part.cell_borders,
-    });
-    const chrome = pane.chromeHeight();
-    if (chrome > height) return;
-    if (chrome > pane.titleHeight()) {
-        try self.breadcrumbs.drawDom(self.ui_window.document(), pane, ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(y + pane.titleHeight()), @floatFromInt(width), 1), active_group);
-    }
-    if (pane.activeTab()) |active| {
-        try active.paint(x, y + chrome, width, height -| chrome);
-    }
-}
-
-fn renderEditorBeforePaint(context: *anyopaque) anyerror!void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    if (self.layout.isVisible(.editor)) {
-        if (self.part.maximized_group) |expanded| {
-            try renderEditorPane(self, expanded);
-        } else {
-            for (self.part.group_views.items) |pane| {
-                if (pane == self.part.modal.view) continue;
-                try renderEditorPane(self, pane);
-            }
-        }
-    }
-    const geom = self.geometry();
-    const rects = geom.workbenchGridLayout();
-    const sidebar_highlighted = self.layout.isSashHighlighted(.sidebar);
-    try self.part.renderDecorations(
-        self.layout.isVisible(.editor),
-        self.layout.isMainEditorCenteredEffective(),
-        self.theme_controller.theme_palette,
-        sashHoverColor(self),
-        if (sidebar_highlighted and !geom.sidebarShown())
-            ui.Rect.fromFloats(@floatFromInt(rects.sidebarSashCell()), rects.sidebar.floatY(), 1, rects.sidebar.floatH())
-        else
-            null,
-    );
-    if (self.part.modal.view) |view| {
-        try self.part.modal.render(self.ui_window, self.theme_controller.theme_palette);
-        try renderEditorPane(self, view);
-    }
 }
 
 fn renderPanelBeforePaint(context: *anyopaque) anyerror!void {

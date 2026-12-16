@@ -92,6 +92,45 @@ pub fn EditorPart(comptime GroupView: type) type {
             viewport_cols: *const fn (*anyopaque) usize,
         };
 
+        pub fn attachPresentation(self: *Self, win: *ui.Window, services: anytype) !void {
+            try self.base.bindPresentation(win, self, services, 40, beforePaint);
+        }
+
+        fn beforePaint(self: *Self, services: anytype) !void {
+            const win = self.base.ui_window orelse return;
+            const manager = services.layout_service;
+            const geometry = manager.terminal_geometry orelse return;
+            const palette = services.group.tabs_options.palette.*;
+            const active = self.service.activeGroup();
+            if (self.visible) {
+                if (self.maximized_group) |expanded| {
+                    try expanded.render(win.document(), &services.group, expanded.group == active, self.cell_borders);
+                } else {
+                    for (self.group_views.items) |pane| {
+                        if (pane == self.modal.view) continue;
+                        try pane.render(win.document(), &services.group, pane.group == active, self.cell_borders);
+                    }
+                }
+            }
+
+            const collapsed_sash = if (manager.isSashHighlighted(.sidebar) and !geometry.sidebarShown()) blk: {
+                const rects = geometry.workbenchGridLayout();
+                break :blk ui.Rect.fromFloats(@floatFromInt(rects.sidebarSashCell()), rects.sidebar.floatY(), 1, rects.sidebar.floatH());
+            } else null;
+            const sash_css = @import("../../../../base/browser/ui/sash/sash_css.zig");
+            try self.renderDecorations(
+                self.visible,
+                manager.isMainEditorCenteredEffective(),
+                palette,
+                sash_css.hoverStyle(if (palette) |colors| colors.sashHoverBorder() else null).background.?,
+                collapsed_sash,
+            );
+            if (self.modal.view) |view| {
+                try self.modal.render(win, palette);
+                try view.render(win.document(), &services.group, view.group == active, self.cell_borders);
+            }
+        }
+
         pub fn attachUiWindow(self: *Self, window: ?*ui.Window, cursor_host: ?CursorHost) void {
             if (self.cursor_provider) |reg| {
                 self.cursor_provider = null;

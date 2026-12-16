@@ -364,8 +364,10 @@ connects language clients, feature consumers and native launch options.
 - [x] ActivityBarPart and StatusbarPart register their own presentation hooks.
   Layout supplies bounds. Activity and workspace events update bar state,
   and each part releases its listeners and hook on disposal.
-- [ ] Move `renderSidebarContents`, `renderPanel`,
-  `renderEditorGroups` and overlay preparation into the existing part,
+- [x] EditorPart presents visible groups and the modal editor in paint order.
+  EditorGroupView lays out the title, breadcrumbs and active pane. The tab
+  control redraws its retained strip with the current hover and drag target.
+- [ ] Move `renderSidebarContents`, `renderPanel` and overlay preparation into the existing part,
   pane, editor and controller lifecycles. Retain their nodes across frames.
 - [x] Host text labels for list search, tree find, Problems filters and empty
   view placeholders now retain their DOM roots and segment child nodes across

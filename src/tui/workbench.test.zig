@@ -1804,7 +1804,9 @@ test "Workbench: focused DOM tabs navigate, retain focus across redraw and open 
     var right = ui.KeyEvent{ .key = .right };
     try std.testing.expect(workbench.dispatchFocusedDomKey(&right));
     try std.testing.expectEqual(pane.tabAtIndex(allocator, 1), pane.activeTab());
+    try workbench.resize(95, 12);
     try renderFrame(workbench, &out.writer);
+    try std.testing.expectEqual(root, pane.tab_dom_root.?);
     try std.testing.expectEqualStrings("1", doc.focusedElement().?.getAttribute("data-tab").?);
     var edge = ui.KeyEvent{ .key = .right };
     try std.testing.expect(!workbench.dispatchFocusedDomKey(&edge));

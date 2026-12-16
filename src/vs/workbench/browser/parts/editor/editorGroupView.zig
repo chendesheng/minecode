@@ -98,6 +98,26 @@ pub fn EditorGroupView(comptime View: type) type {
         on_did_change_active_editor_pane: Emitter(?View),
         model_listener: ?usize = null,
 
+        /// Project the title and editor areas from EditorGroupView.layout
+        /// into the retained document, including groups in the modal part.
+        pub fn render(pane: *Self, doc: *ui.Document, services: anytype, active_group: bool, cell_borders: bool) !void {
+            const x = pane.rect.x.snap();
+            const y = pane.rect.y.snap();
+            const width = pane.rect.w.snap();
+            const height = pane.rect.h.snap();
+            if (width == 0 or height == 0) return;
+            try services.tabs.renderGroup(pane, doc, &services.tabs_options, active_group, cell_borders);
+            if (pane.isEmpty()) return;
+            const chrome = pane.chromeHeight();
+            if (chrome > height) return;
+            if (chrome > pane.titleHeight()) {
+                try services.breadcrumbs.drawDom(doc, pane, ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(y + pane.titleHeight()), @floatFromInt(width), 1), active_group);
+            }
+            if (pane.activeTab()) |active| {
+                try active.paint(x, y + chrome, width, height -| chrome);
+            }
+        }
+
         pub fn tabStrip(self: *Self) group_contract.TabStrip(View) {
             return .{
                 .context = self,

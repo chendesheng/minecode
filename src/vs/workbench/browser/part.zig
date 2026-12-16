@@ -16,6 +16,7 @@ pub const Part = struct {
     next_decoration: ?*ui.Node = null,
     placeholder: dom_text.RetainedOverlayLabel = .{},
     ui_window: ?*ui.Window = null,
+    presentation: IDisposable = .none,
     before_paint: ?ui.Window.BeforePaintRegistration = null,
     title_area: ?*ui.Node = null,
     create_title_area: ?*const fn (*Part, *ui.Node) anyerror!*ui.Node = null,
@@ -145,11 +146,40 @@ pub const Part = struct {
         self.placeholder.hide();
     }
 
+    /// Window hooks erase the callback context. Keep the concrete service
+    /// references supplied at composition typed until the part is disposed.
+    pub fn bindPresentation(self: *Part, win: *ui.Window, owner: anytype, services: anytype, comptime order: usize, comptime render: anytype) !void {
+        const Binding = struct {
+            part: @TypeOf(owner),
+            dependencies: @TypeOf(services),
+
+            fn run(context: *anyopaque) !void {
+                const binding: *@This() = @ptrCast(@alignCast(context));
+                try render(binding.part, &binding.dependencies);
+            }
+
+            fn release(context: *anyopaque) void {
+                const binding: *@This() = @ptrCast(@alignCast(context));
+                binding.part.allocator.destroy(binding);
+            }
+        };
+        const binding = try owner.allocator.create(Binding);
+        errdefer owner.allocator.destroy(binding);
+        binding.* = .{ .part = owner, .dependencies = services };
+        const registration = try win.addBeforePaint(.{ .context = binding, .run = Binding.run, .order = order });
+        self.attachBeforePaint(null, null);
+        self.ui_window = win;
+        self.before_paint = registration;
+        self.presentation = .{ .context = binding, .disposeFn = Binding.release };
+    }
+
     pub fn attachBeforePaint(self: *Part, win: ?*ui.Window, hook: ?ui.Window.BeforePaintHook) void {
         if (self.before_paint) |reg| {
             self.before_paint = null;
             if (self.ui_window) |prev| prev.removeBeforePaint(reg);
         }
+        self.presentation.dispose();
+        self.presentation = .none;
         self.ui_window = win;
         if (win) |target| {
             if (hook) |value| {
