@@ -104,6 +104,10 @@ For tasks that run when a folder opens, Minecode checks the user setting
 Automatic Tasks** to change this choice. The **Running Tasks** status item
 lists active tasks when selected.
 
+Open **Problems** with `Ctrl-Shift-M` and press `Ctrl-F` to filter diagnostics.
+Use the arrow keys to edit the query or recall its history. A count badge
+shows how many diagnostics match when the panel has room.
+
 Hover over an unknown key in your user or workspace settings to see the
 diagnostic. These hints leave the status bar warning count unchanged.
 

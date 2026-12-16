@@ -633,6 +633,7 @@ lists every registered command. All of these can be rebound in
 | Switch editor group | `Ctrl-Alt-Left` / `Ctrl-Alt-Right` |
 | Toggle terminal | `Alt-Shift-T` |
 | Problems | `Ctrl-Shift-M` |
+| Filter Problems | `Ctrl-F` in Problems. Left and Right move the caret. Up and Down recall previous queries. |
 | Zen mode | `Ctrl-K Z` |
 | Markdown preview to the side / toggle | `Ctrl-K V` / `Ctrl-Shift-V` |
 | Show or Focus Hover | Command Palette, `Space k` in Helix or `gh` in Vim |
@@ -646,6 +647,11 @@ lists every registered command. All of these can be rebound in
 | Add cursor below / select next occurrence | `Ctrl-Alt-Down` / `Ctrl-D` |
 | Move / copy line | `Alt-Up`/`Alt-Down` / `Shift-Alt-Up`/`Shift-Alt-Down` |
 | Toggle line / block comment | `Ctrl-/` / `Alt-/` |
+
+The Problems filter updates the text as you type. After 300 ms without
+another edit, the tree or table shows the matches. When filtering hides
+diagnostics, a wide panel shows the matching count. Enter returns to the
+list with the query intact. Escape clears the query and returns to the list.
 
 `Ctrl-Z` stops the process for shell job control: the workbench restores the
 terminal modes, the invoking shell's prompt returns, and `fg` resumes the

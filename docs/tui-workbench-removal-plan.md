@@ -125,7 +125,7 @@ owners as work proceeds. A row stays open until its old callers are gone.
 | Old entry point | Pinned owner or adaptation | Trigger and disposal | Evidence to close |
 | --- | --- | --- | --- |
 | `InputDelivery.route` | Window event dispatch and `KeybindingService._registerKeyListeners` | Focused target, bubble to window, dispose listeners with window | One command per key, modal focus and cancellation |
-| `renderMarkersFilter` | `MarkersView` and filter widget | Filter and layout events, dispose with view | Retained input, caret, history and focus |
+| `renderMarkersFilter` | `MarkersView` and `FilterWidget` | Composite layout, input and 300 ms deadline. View disposal cancels pending input. | Closed for the old renderer. Tests cover focus, caret, history, count, resize, marker changes and disposal. |
 | `terminalActionServices` | Terminal actions and injected services | Resolve on invocation, detach on shutdown | Panel and editor terminal commands |
 | `Page.consume` | Minecode pager integration | Stream completion, cancel on close | Late comparison cannot steal focus |
 
@@ -452,8 +452,9 @@ configuration and some feature consumers.
   placeholder nodes over repeated presentation.
 - [x] Drive Problems filter placement from composite layout, theme and
   reveal. Edits update the mounted field and caret before projection.
-  The terminal still applies filtering immediately. The upstream
-  `FilterWidget` delays the filter change and has an inline badge.
+  `FilterWidget` owns history, focus and its 300 ms deadline. A
+  single set of applied options drives both projections. The inline
+  count badge hides on small panels and when all diagnostics match.
 - [x] Move Search Editor form layout out of pane paint. Query details
   emit a height change. The pane updates the editor inset and lays out
   the form on mount, resize, theme and height changes. Input, selection
@@ -464,7 +465,7 @@ configuration and some feature consumers.
   The form no longer hashes its state on presentation. Search result
   rows and status text still have a separate paint hook.
 - [ ] Finish checking label changes against their upstream events and
-  port the remaining filter widget timing and controls.
+  port the inline filter toolbar and its keyboard navigation.
 - [x] Move sidebar and panel placeholder updates out of paint.
   `PaneCompositePart.layoutComposite` receives placement and colors
   on layout and theme changes. The active body updates visibility when
@@ -553,8 +554,8 @@ Vim and Helix status entries capture editing before the next paint and
 dismiss on outside presses. Inline suggestion actions use the keybinding
 service and editor context. Pending provider cancellation belongs to the
 controller. PanelPart targets the active
-composite and its focused descendants. MarkersView consumes filter input
-only in its own subtree. The status bar uses the window keybinding listener
+composite and its focused descendants. The Problems InputBox consumes
+editing keys and FilterWidget handles history at that target. The status bar uses the window keybinding listener
 and keeps focus on the container after clearing an entry. Image preview
 input goes through the registered editor pane. Its fallback opens the
 specific pane input in a text editor. The capture owner handles Escape and
@@ -1852,6 +1853,29 @@ Live memory after paint increased by 244,426 bytes. Median CPU time
 during the first four seconds went from 0.285 to 0.255 seconds. Both
 builds emitted zero bytes and used 0–0.01 CPU seconds during settled
 four-second intervals. This comparison predates the Problems changes.
+
+### Problems ownership checkpoint on 2026-12-17
+
+At `896b26566` the Debug development run of `check check-tests
+check-workbench test-tui test-workbench -Dfast-dev -j4 -Dtest-workers=4`
+passed all 138 steps with 5,167 passing tests and 104 skips. The mounted
+test checks text, cursor placement and history, shrinks the terminal to
+48 columns and widens it to 110. It verifies a retained focused input,
+badge visibility, live file exclusions and table row identity across
+presentation. Owner tests cover rescheduling and cancellation, refreshing
+markers and switching projections before expiry, notifying listeners
+before changing the mode key, and changing context before row observers.
+The active-file test distinguishes two schemes at the same path and
+switches files before paint.
+
+`MarkersView` subscribes to `IEditorService.onDidActiveEditorChange`.
+The common `EditorResourceAccessor` resolves the primary side of diff
+and side-by-side inputs for Files and Problems. Resolved inputs use
+marker comparison keys. Native relative file arguments retain the path
+fallback. The terminal keeps the one-row filter, Escape hint and Enter
+to return to the list. Inline filter toolbar navigation, related
+information, full browser accessibility and remaining host callbacks
+are outside this checkpoint.
 
 **Done** means all seven baseline production files are retired, the pager and
 Git patch parser remain separately testable, and the executable uses

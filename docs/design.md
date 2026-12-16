@@ -1569,10 +1569,16 @@ query form. Height and Replace changes place newly visible fields before
 focus moves. Edits, focus, option and Replace All state update existing
 controls. Result rows still use their separate presentation path.
 
-The Problems filter uses a focused, single-row terminal label inside the
-retained composite. Layout, reveal and theme events place the control.
-The document clips its caret to the field. Changes apply immediately.
-The browser filter's delayed projection and count badge are still open.
+The Problems panel mounts a one-row `FilterWidget` on demand. Its retained
+`ui.InputBox` owns editing, mouse selection, focus and caret placement.
+Layout, reveal and theme changes place it. The window deadline queue
+delivers the last input after 300 ms. A marker refresh or a switch between
+tree and table uses the previous applied options until that event.
+`MarkersView` supplies the filtered count. The badge is hidden below
+50 columns, when it would crowd the input or when all diagnostics match.
+The terminal keeps Enter to return to the list and Escape to clear and
+return. The inline filter toolbar and browser accessibility announcements
+remain open.
 
 The window hit-tests native mouse input. Each mounted editor container
 adapts coordinates for embedded surfaces such as Multi Diff. Events

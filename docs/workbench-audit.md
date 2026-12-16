@@ -205,9 +205,19 @@ an unavailable view differs from the browser's drag target prompt.
 
 The same layout and reveal path supplies bounds to retained controls.
 The Problems filter follows `FilterViewPane.layoutBody` and
-`MarkersView.reInitialize` for positioning and input. Its one-row
-terminal label still filters synchronously and lacks the browser badge.
-Its DOM node owns the caret. Switching composites releases filter focus.
+`MarkersView.reInitialize` for positioning. `viewFilter.zig` mounts
+the InputBox and listens for focus and blur. Its delayed input handler
+adds the value to history and fires the filter event after 300 ms.
+`MarkersView` applies options on that event, on filter changes and on
+relevant `files.exclude` changes. The active-file projection listens to
+the editor service. File actions and Problems use the primary original
+URI from `EditorResourceAccessor`. Paint does not rebuild the table.
+`MarkersFilters` owns the five toggle keys. `MarkersViewModel` publishes
+mode changes before updating the mode key, so the old projection can save
+selection before the new one mounts. The panel binds the initial tree
+default before the first reveal. The terminal substitutes an Escape hint
+for the inline toolbar and uses a 50-column small breakpoint.
+
 The editor query uses the `SearchWidget.onDidHeightChange` and
 `SearchEditor.reLayout` sequence for details. Its input and option changes
 update mounted controls. The sidebar follows `SearchView.layoutBody`,
