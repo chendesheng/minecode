@@ -1419,7 +1419,7 @@ pub const TerminalWorkbench = struct {
             .markers_activity = .{ .instance = &self.markers_controller.activity, .activities = &self.activity_service },
             .markers = .{ .allocator = allocator, .statusbar = &self.statusbar, .theme = &self.theme_controller.theme_palette, .instance = &self.markers_controller.markers_status },
             .media_status = .{ .allocator = allocator, .statusbar = &self.statusbar },
-            .automatic_tasks = self.task_host.?.service.?,
+            .automatic_tasks = .{ .allocator = allocator, .window = &self.window_events, .commands = &self.commands, .output = &self.output_service },
             .tasks = .{ .allocator = allocator, .statusbar = &self.statusbar, .progress = &self.progress_service },
             .scm_activity = .{ .scm_owner = &self.scm, .activity_service = &self.activity_service, .statusbar_service = &self.statusbar, .configuration = &self.configuration },
             .scm_resolver = .{ .allocator = allocator, .activities = &self.activity_service },

@@ -611,6 +611,23 @@ test "Run Build Task prompts when multiple defaults exist" {
     try std.testing.expectEqual(@as(usize, 2), picker.items.items.len);
 }
 
+const AutomaticTaskSettings = struct {
+    const config = @import("../../../../../platform/configuration/common/configuration.zig");
+    value: std.json.Value = .{ .string = "on" },
+
+    fn interface(self: *@This()) config.IConfigurationService {
+        return .{ .context = self, .get_value = get, .inspect_fn = inspectSetting };
+    }
+    fn get(ctx: *anyopaque, key: []const u8) ?*const std.json.Value {
+        const self: *@This() = @ptrCast(@alignCast(ctx));
+        return if (std.mem.eql(u8, key, "task.allowAutomaticTasks")) &self.value else null;
+    }
+    fn inspectSetting(ctx: *anyopaque, key: []const u8, _: config.Overrides) config.ConfigurationValue {
+        const value = get(ctx, key);
+        return .{ .value = value, .user = value };
+    }
+};
+
 test "Automatic tasks run folderOpen tasks when enabled" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
@@ -634,10 +651,6 @@ test "Automatic tasks run folderOpen tasks when enabled" {
         runs: usize = 0,
         fn show(_: *anyopaque, _: *QuickPick) !void {}
         fn hide(_: *anyopaque) void {}
-        fn resolve(_: *anyopaque, a: std.mem.Allocator, key: []const u8) !?[]const u8 {
-            if (std.mem.eql(u8, key, "task.allowAutomaticTasks")) return try a.dupe(u8, "on");
-            return null;
-        }
         fn run(context: *anyopaque, _: std.mem.Allocator, _: std.json.Value) !?*@import("../../../terminal/browser/terminalInstance.zig").TerminalInstance {
             const self: *@This() = @ptrCast(@alignCast(context));
             self.runs += 1;
@@ -655,7 +668,6 @@ test "Automatic tasks run folderOpen tasks when enabled" {
         .workspace = .{ .context = workspace, .io = io },
         .window = null,
         .run_terminal = Host.run,
-        .resolve_config = Host.resolve,
     });
     defer service.deinit();
     const Trust = struct {
@@ -668,11 +680,15 @@ test "Automatic tasks run folderOpen tasks when enabled" {
     var trust: Trust = .{};
     var changed = @import("../../../../../base/common/event.zig").Emitter(bool).init(allocator);
     defer changed.deinit();
-    const automatic = try @import("../../browser/runAutomaticTasks.zig").RunAutomaticTasks.init(&service, .{
+    var settings: AutomaticTaskSettings = .{};
+    const automatic = try @import("../../browser/runAutomaticTasks.zig").RunAutomaticTasks.init(.{
+        .allocator = allocator,
+        .commands = &commands,
+    }, service.interface(), .{
         .context = &trust,
         .is_workspace_trusted = Trust.isTrusted,
         .on_did_change_trust = &changed,
-    });
+    }, settings.interface());
     defer automatic.deinit();
     try automatic.tryRunTasks();
     try std.testing.expectEqual(0, host.runs);
@@ -809,19 +825,14 @@ test "Allow Automatic Tasks writes the setting and starts folder-open tasks" {
     const workspace = try WorkspaceContext.initWithFolders(allocator, "test", &.{root});
     defer workspace.deinit();
     const Host = struct {
-        enabled: bool = false,
+        settings: AutomaticTaskSettings = .{ .value = .{ .string = "off" } },
         runs: usize = 0,
         fn show(_: *anyopaque, _: *QuickPick) !void {}
         fn hide(_: *anyopaque) void {}
-        fn resolve(context: *anyopaque, a: std.mem.Allocator, key: []const u8) !?[]const u8 {
-            if (!std.mem.eql(u8, key, "task.allowAutomaticTasks")) return null;
-            const self: *@This() = @ptrCast(@alignCast(context));
-            return try a.dupe(u8, if (self.enabled) "on" else "off");
-        }
         fn setConfig(context: *anyopaque, key: []const u8, value: []const u8) !void {
             if (!std.mem.eql(u8, key, "task.allowAutomaticTasks")) return;
             const self: *@This() = @ptrCast(@alignCast(context));
-            self.enabled = std.mem.eql(u8, value, "on");
+            self.settings.value = .{ .string = value };
         }
         fn run(context: *anyopaque, _: std.mem.Allocator, _: std.json.Value) !?*@import("../../../terminal/browser/terminalInstance.zig").TerminalInstance {
             const self: *@This() = @ptrCast(@alignCast(context));
@@ -840,16 +851,19 @@ test "Allow Automatic Tasks writes the setting and starts folder-open tasks" {
         .workspace = .{ .context = workspace, .io = io },
         .window = null,
         .run_terminal = Host.run,
-        .resolve_config = Host.resolve,
         .set_configuration = Host.setConfig,
     });
     defer service.deinit();
     var management = @import("../../../../services/workspaces/common/workspaceTrust.zig").WorkspaceTrustManagementService{ .io = io, .workspace = workspace };
-    const automatic = try @import("../../browser/runAutomaticTasks.zig").RunAutomaticTasks.init(&service, management.interface());
+    const automatic = try @import("../../browser/runAutomaticTasks.zig").RunAutomaticTasks.init(.{
+        .allocator = allocator,
+        .commands = &commands,
+    }, service.interface(), management.interface(), host.settings.interface());
     defer automatic.deinit();
     try automatic.tryRunTasks();
+    try std.testing.expectEqual(0, host.runs);
     try commands.execute("workbench.action.tasks.allowAutomaticTasks");
-    try std.testing.expect(host.enabled);
+    try std.testing.expectEqualStrings("on", host.settings.value.string);
     try std.testing.expectEqual(@as(usize, 1), host.runs);
 }
 

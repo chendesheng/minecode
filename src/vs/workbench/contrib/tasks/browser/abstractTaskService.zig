@@ -751,7 +751,26 @@ pub const AbstractTaskService = struct {
     }
 
     pub fn interface(self: *@This()) contracts.ITaskService {
-        return .{ .context = self, .register_supported_executions = registerSupportedExecutions, .register_task_provider = registerTaskProvider, .create_task_id = createTaskId, .on_did_state_change = &self.on_did_state_change, .fetch_tasks = fetchTasks, .get_active_tasks = getActiveTasks, .get_task = getTask, .run_task = runTask, .terminate = terminateTask, .extension_callback_task_complete = extensionCallbackTaskComplete };
+        return .{
+            .context = self,
+            .register_supported_executions = registerSupportedExecutions,
+            .register_task_provider = registerTaskProvider,
+            .create_task_id = createTaskId,
+            .on_did_state_change = &self.on_did_state_change,
+            .on_did_change_task_config = &self.on_did_change_task_config,
+            .get_workspace_tasks = workspaceTasks,
+            .fetch_tasks = fetchTasks,
+            .get_active_tasks = getActiveTasks,
+            .get_task = getTask,
+            .run_task = runTask,
+            .terminate = terminateTask,
+            .extension_callback_task_complete = extensionCallbackTaskComplete,
+        };
+    }
+
+    fn workspaceTasks(context: *anyopaque, arena: Allocator) ![]const Value {
+        const self: *@This() = @ptrCast(@alignCast(context));
+        return self.getWorkspaceTasks(arena);
     }
 
     fn registerCommands(self: *@This()) !void {

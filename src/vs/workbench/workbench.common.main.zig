@@ -58,7 +58,7 @@ pub const WorkbenchRegistration = struct {
     markers: MarkersStatus.Dependencies,
     markers_activity: markers_contribution.ActivityUpdater.Dependencies,
     tasks: TaskStatus.Dependencies,
-    automatic_tasks: *@import("contrib/tasks/browser/abstractTaskService.zig").AbstractTaskService,
+    automatic_tasks: RunAutomaticTasks.Dependencies,
     media_status: MediaStatus.Dependencies,
     scm_resolver: ScmResolver.Dependencies,
     scm_activity: SCMContribution.ActivityDependencies,

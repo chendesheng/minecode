@@ -80,6 +80,8 @@ pub const ExecutionContext = struct {
 pub const ITaskService = struct {
     context: *anyopaque,
     on_did_state_change: *@import("../../../../base/common/event.zig").Emitter(TaskEvent),
+    on_did_change_task_config: *@import("../../../../base/common/event.zig").Emitter(void),
+    get_workspace_tasks: *const fn (*anyopaque, std.mem.Allocator) anyerror![]const std.json.Value,
     fetch_tasks: *const fn (*anyopaque, std.mem.Allocator, std.json.Value) anyerror![]const std.json.Value,
     get_active_tasks: *const fn (*anyopaque, std.mem.Allocator) anyerror![]const std.json.Value,
     get_task: *const fn (*anyopaque, std.mem.Allocator, std.json.Value) anyerror!std.json.Value,
@@ -89,6 +91,11 @@ pub const ITaskService = struct {
     register_supported_executions: *const fn (*anyopaque, ?bool, ?bool, ?bool) void,
     register_task_provider: *const fn (*anyopaque, ITaskProvider, []const u8) anyerror!IDisposable,
     extension_callback_task_complete: ?*const fn (*anyopaque, []const u8, ?i32) anyerror!void = null,
+
+    /// Workspace task DTOs, including their nested values, live in arena.
+    pub fn getWorkspaceTasks(self: @This(), arena: std.mem.Allocator) ![]const std.json.Value {
+        return self.get_workspace_tasks(self.context, arena);
+    }
 
     pub fn fetchTasks(self: @This(), arena: std.mem.Allocator, filter: std.json.Value) ![]const std.json.Value {
         return self.fetch_tasks(self.context, arena, filter);
