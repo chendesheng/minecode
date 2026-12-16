@@ -5,11 +5,11 @@
 // runtime constructor reflection. Declared descriptor `dependencies` are the
 // explicit replacement for decorator metadata: they are created first unless
 // the dependency is registered as a delayed descriptor, matching the upstream
-// proxy boundary. Zig service values have no runtime property lookup, so the
-// JavaScript proxy's early event subscriptions and idle activation remain
-// unported; a delayed descriptor is simply constructed on first lookup.
+// proxy boundary. The window idle queue replaces GlobalIdleValue. A direct
+// accessor.get requests the concrete instance and cancels pending idle work.
 const std = @import("std");
 const api = @import("instantiation.zig");
+const dispatch = @import("../../../base/common/windowDispatch.zig");
 const collection = @import("serviceCollection.zig");
 const descriptors = @import("descriptors.zig");
 const ServicesAccessor = api.ServicesAccessor;
@@ -20,6 +20,7 @@ pub const Options = struct {
     /// warning. Zig always returns `error.UnknownService` because it has no
     /// `undefined` pointer to hand out and no console warning channel.
     strict: bool = false,
+    idle_queue: ?*dispatch.Queue = null,
 };
 
 pub const InstantiationService = struct {
@@ -29,10 +30,59 @@ pub const InstantiationService = struct {
     children: std.ArrayList(*InstantiationService) = .empty,
     owned: std.ArrayList(Owned) = .empty,
     creating: std.StringHashMapUnmanaged(void) = .empty,
+    idle_queue: ?*dispatch.Queue = null,
+    delayed: std.StringHashMapUnmanaged(*Delayed) = .empty,
     current: ?*const Scope = null,
     serial: usize = 0,
     strict: bool = false,
     disposed: bool = false,
+
+    // The queue borrows an intrusive task. Keep its address stable when
+    // the descriptor map grows or a consumer scope goes away.
+    const Delayed = struct {
+        owner: *InstantiationService,
+        id: []const u8,
+        task: dispatch.Task,
+        failure: ?anyerror = null,
+
+        fn run(context: *anyopaque, _: i64, _: bool) bool {
+            const self: *Delayed = @ptrCast(@alignCast(context));
+            _ = self.activate() catch return false;
+            return false;
+        }
+
+        fn activate(self: *Delayed) anyerror!*anyopaque {
+            if (self.owner.disposed) return error.ServiceDisposed;
+            if (self.failure) |err| return err;
+            self.task.cancel();
+            const entry = self.owner.services.entries.get(self.id) orelse return error.UnknownService;
+            switch (entry.value) {
+                .instance => |instance| return instance,
+                .descriptor => |descriptor| {
+                    // Like AbstractIdleValue, remember a deferred factory
+                    // error and surface it when the consumer asks for it.
+                    return self.owner.instantiate(self.id, descriptor) catch |err| {
+                        self.failure = err;
+                        return err;
+                    };
+                },
+            }
+        }
+    };
+
+    fn delay(self: *InstantiationService, id: []const u8) !*Delayed {
+        if (self.delayed.get(id)) |pending| return pending;
+        const pending = try self.allocator.create(Delayed);
+        errdefer self.allocator.destroy(pending);
+        pending.* = .{
+            .owner = self,
+            .id = id,
+            .task = .{ .queue = self.idle_queue, .idle = true, .context = pending, .run = Delayed.run },
+        };
+        try self.delayed.put(self.allocator, id, pending);
+        pending.task.schedule(std.math.maxInt(i64));
+        return pending;
+    }
 
     const Owned = struct {
         instance: *anyopaque,
@@ -47,7 +97,7 @@ pub const InstantiationService = struct {
     }
 
     pub fn initWithOptions(self: *InstantiationService, allocator: std.mem.Allocator, services: *collection.ServiceCollection, options: Options) !void {
-        self.* = .{ .allocator = allocator, .services = services, .strict = options.strict };
+        self.* = .{ .allocator = allocator, .services = services, .strict = options.strict, .idle_queue = options.idle_queue };
         _ = try services.set(instantiation_service_id, self);
     }
 
@@ -58,7 +108,7 @@ pub const InstantiationService = struct {
         try self.children.ensureUnusedCapacity(self.allocator, 1);
         const child = try self.allocator.create(InstantiationService);
         errdefer self.allocator.destroy(child);
-        try child.initWithOptions(self.allocator, services, .{ .strict = self.strict });
+        try child.initWithOptions(self.allocator, services, .{ .strict = self.strict, .idle_queue = self.idle_queue });
         child.parent = self;
         self.children.appendAssumeCapacity(child);
         return child;
@@ -71,6 +121,8 @@ pub const InstantiationService = struct {
     pub fn deinit(self: *InstantiationService) void {
         if (self.disposed) return;
         self.disposed = true;
+        var pending = self.delayed.valueIterator();
+        while (pending.next()) |entry| entry.*.task.cancel();
         while (self.children.pop()) |child| {
             child.deinit();
             self.allocator.destroy(child);
@@ -79,6 +131,9 @@ pub const InstantiationService = struct {
         while (self.owned.pop()) |entry| entry.dispose(self.allocator, entry.instance, entry.context);
         self.owned.deinit(self.allocator);
         self.creating.deinit(self.allocator);
+        pending = self.delayed.valueIterator();
+        while (pending.next()) |entry| self.allocator.destroy(entry.*);
+        self.delayed.deinit(self.allocator);
     }
 
     fn InvokeResult(comptime func: anytype) type {
@@ -136,7 +191,10 @@ pub const InstantiationService = struct {
         if (!std.mem.eql(u8, found.entry.value_type, value_type)) return error.ServiceTypeMismatch;
         switch (found.entry.value) {
             .instance => |instance| return instance,
-            .descriptor => |descriptor| return found.service.instantiate(id, descriptor),
+            .descriptor => |descriptor| {
+                if (found.service.delayed.get(id)) |pending| return pending.activate();
+                return found.service.instantiate(id, descriptor);
+            },
         }
     }
 
@@ -159,9 +217,8 @@ pub const InstantiationService = struct {
         return instance;
     }
 
-    /// Creates declared eager dependencies in declaration order. Delayed
-    /// descriptors are left for the consumer's first accessor.get, matching
-    /// the upstream delayed-service proxy boundary.
+    /// Eager dependencies are ready before the consumer. Injection of a
+    /// delayed dependency schedules it in the descriptor owner's scope.
     fn ensureDependencies(self: *InstantiationService, descriptor: descriptors.Descriptor) !void {
         for (descriptor.dependencies) |dependency| {
             const found = self.findEntry(dependency.id) orelse {
@@ -175,7 +232,10 @@ pub const InstantiationService = struct {
             switch (found.entry.value) {
                 .instance => {},
                 .descriptor => |dependency_descriptor| {
-                    if (dependency_descriptor.supports_delayed_instantiation) continue;
+                    if (dependency_descriptor.supports_delayed_instantiation) {
+                        _ = try found.service.delay(dependency.id);
+                        continue;
+                    }
                     _ = try self.getOrCreate(dependency.id, dependency.value_type);
                 },
             }

@@ -108,6 +108,7 @@ pub const DesktopMain = struct {
         window.previous_state = null;
         window.layout.terminal_geometry = window.geometry();
         try window.registerNativeListeners();
+        window.core.idle_queue = &window.window_events;
         const instantiation = try window.core.startup(&window.services);
         window.native_window = try instantiation.createInstance(native_window.NativeWindow, native_window.NativeWindow.descriptor);
         window.syncTerminalSize();

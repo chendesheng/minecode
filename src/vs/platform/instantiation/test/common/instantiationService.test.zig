@@ -163,6 +163,83 @@ test "a delayed dependency is created only when the consumer looks it up" {
     try std.testing.expectEqual(@as(usize, 1), counter.created);
 }
 
+test "delayed dependencies activate once on window idle in their owning scope" {
+    const allocator = std.testing.allocator;
+    var queue = @import("../../../../base/common/windowDispatch.zig").Queue{ .io = std.testing.io };
+    var collection = ServiceCollection.init(allocator);
+    defer collection.deinit();
+    var overrides = ServiceCollection.init(allocator);
+    defer overrides.deinit();
+    var counter: Counter = .{};
+    var shadow: Counter = .{};
+    var service: InstantiationService = undefined;
+    try service.initWithOptions(allocator, &collection, .{ .idle_queue = &queue });
+    defer service.deinit();
+    const child = try service.createChild(&overrides);
+    _ = try collection.set(counter_id, &counter);
+    _ = try overrides.set(counter_id, &shadow);
+    _ = try collection.setDescriptor(example_id, .{
+        .create = Example.create,
+        .dispose = Example.dispose,
+        .supports_delayed_instantiation = true,
+    });
+    try std.testing.expect(queue.idle.first == null);
+    for (0..2) |_| {
+        const consumer = try child.createInstance(ConsumerService, .{
+            .create = createConsumer,
+            .dispose = disposeConsumer,
+            .dependencies = &.{descriptors.dependency(example_id)},
+        });
+        disposeConsumer(allocator, consumer);
+    }
+    try std.testing.expectEqual(0, counter.created);
+    try std.testing.expect(queue.idle.first != null);
+    child.deinit();
+    _ = try queue.dispatchChecked(0);
+    try std.testing.expectEqual(1, counter.created);
+    try std.testing.expectEqual(0, shadow.created);
+    try std.testing.expect(queue.idle.first == null);
+    _ = try service.invokeFunction(Example.get, .{});
+    try std.testing.expectEqual(1, counter.created);
+    service.deinit();
+    try std.testing.expectEqual(1, counter.disposed);
+}
+
+test "first use or disposal cancels pending idle construction" {
+    const allocator = std.testing.allocator;
+    for ([_]bool{ true, false }) |use| {
+        var queue = @import("../../../../base/common/windowDispatch.zig").Queue{ .io = std.testing.io };
+        var collection = ServiceCollection.init(allocator);
+        defer collection.deinit();
+        var counter: Counter = .{};
+        var service: InstantiationService = undefined;
+        try service.initWithOptions(allocator, &collection, .{ .idle_queue = &queue });
+        defer service.deinit();
+        _ = try collection.set(counter_id, &counter);
+        _ = try collection.setDescriptor(example_id, .{
+            .create = Example.create,
+            .dispose = Example.dispose,
+            .supports_delayed_instantiation = true,
+        });
+        const consumer = try service.createInstance(ConsumerService, .{
+            .create = createConsumer,
+            .dispose = disposeConsumer,
+            .dependencies = &.{descriptors.dependency(example_id)},
+        });
+        defer disposeConsumer(allocator, consumer);
+        try std.testing.expect(queue.idle.first != null);
+        if (use) {
+            _ = try service.invokeFunction(Example.get, .{});
+            try std.testing.expect(queue.idle.first == null);
+        }
+        service.deinit();
+        try std.testing.expect(queue.scheduled.first == null);
+        try std.testing.expect(queue.idle.first == null);
+        try std.testing.expectEqual(@as(usize, @intFromBool(use)), counter.created);
+        try std.testing.expectEqual(counter.created, counter.disposed);
+    }
+}
+
 const CycleA = struct {};
 const CycleB = struct {};
 const cycle_a_id = instantiation.ServiceIdentifier(CycleA, "cycleA");

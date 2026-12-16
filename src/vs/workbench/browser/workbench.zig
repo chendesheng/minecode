@@ -63,6 +63,7 @@ pub const Workbench = struct {
     editor_factory_registry: @import("../common/editor/editorFactory.zig").EditorFactoryRegistry,
     startup_window: ?struct { parent: *ui.Node, options: IWorkbenchOptions, has_previous_state: bool },
     instantiation: InstantiationService = undefined,
+    idle_queue: ?*ui.WindowQueue = null,
     instantiation_ready: bool = false,
     disposed: bool = false,
     factories: ?*EditorFactoryRegistry = null,
@@ -119,7 +120,7 @@ pub const Workbench = struct {
     fn initServices(self: *Workbench, services: *ServiceCollection) !void {
         self.layout_api = self.layout.interface();
         _ = try services.set(layout_service.layout_service_id, &self.layout_api);
-        try self.instantiation.initWithOptions(self.allocator, services, .{ .strict = true });
+        try self.instantiation.initWithOptions(self.allocator, services, .{ .strict = true, .idle_queue = self.idle_queue });
         self.instantiation_ready = true;
         self.lifecycle_api = try self.instantiation.invokeFunction(setServicesReady, .{});
     }
