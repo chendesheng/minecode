@@ -2592,12 +2592,19 @@ pub const SearchWindow = struct {
     const composite = @import("../../../browser/parts/paneCompositePart.zig");
 
     pub fn compositeBody(self: *SearchWindow) composite.CompositeBody {
-        return .{ .context = self, .has_view = hasView, .layout_controls = layoutControls, .layout = layoutBody, .focus = focusBody, .unmount = blurBody };
+        return .{
+            .context = self,
+            .single_view = .{ .id = SearchView.ID, .context = self, .get = getView },
+            .layout_controls = layoutControls,
+            .layout = layoutBody,
+            .focus = focusBody,
+            .unmount = blurBody,
+        };
     }
 
-    fn hasView(context: *anyopaque) bool {
+    fn getView(context: *anyopaque) ?*anyopaque {
         const self: *SearchWindow = @ptrCast(@alignCast(context));
-        return self.view != null;
+        return self.view;
     }
 
     fn layoutControls(context: *anyopaque, parent: *ui.Node, bounds: ui.Rect, options: composite.CompositeLayout) void {
@@ -2767,8 +2774,11 @@ pub const SearchWindow = struct {
     }
 
     pub fn destroy(self: *SearchWindow) void {
-        if (self.view) |view| view.deinit();
-        self.view = null;
+        if (self.view) |view| {
+            self.view = null;
+            self.title_pane.onBodyChanged("search");
+            view.deinit();
+        }
         if (self.service) |service| self.allocator.destroy(service);
         self.service = null;
     }

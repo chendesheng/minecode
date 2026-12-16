@@ -191,6 +191,7 @@ pub fn registerViewContainers(registry: *@import("common/views.zig").ViewContain
 pub fn registerViews(registry: *@import("common/views.zig").ViewsRegistry) !void {
     try @import("contrib/files/browser/explorerViewlet.zig").registerViews(registry);
     try @import("contrib/outline/browser/outline.contribution.zig").registerViews(registry);
+    try @import("contrib/search/browser/search.contribution.zig").registerViews(registry);
     try @import("contrib/scm/browser/scm.contribution.zig").registerViews(registry);
     try @import("contrib/markers/browser/markers.contribution.zig").registerViews(registry);
     try @import("contrib/output/browser/output.contribution.zig").registerViews(registry);

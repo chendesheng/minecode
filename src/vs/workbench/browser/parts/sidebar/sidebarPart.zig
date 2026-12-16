@@ -404,11 +404,13 @@ pub const SidebarPart = struct {
     }
 
     fn setActiveContainerVisible(self: *SidebarPart, visible: bool) void {
+        self.pane.setBodyVisible(visible);
         const id = self.pane.active_id orelse return;
         if (self.getViewPaneContainer(id)) |container| container.setVisible(visible);
     }
 
     fn focusActiveContainer(self: *SidebarPart, focused: bool) void {
+        self.pane.setBodyFocused(focused);
         const id = self.pane.active_id orelse return;
         if (self.getViewPaneContainer(id)) |container| container.setFocused(focused);
         if (focused) self.pane.focusBody();

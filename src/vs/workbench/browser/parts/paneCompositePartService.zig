@@ -31,8 +31,17 @@ pub const PaneCompositePartService = struct {
         defer part.allocator.free(containers);
         views.sortByOrder(containers);
         for (containers) |container| {
-            // Lazy sidebar containers are mounted when their first view becomes available.
-            if (container.lazy_mount or (part.location == .sidebar and container.hide_if_empty)) continue;
+            if (container.lazy_mount) continue;
+            if (part.location == .sidebar and container.hide_if_empty) {
+                // Contributed containers own their model when mounted. A
+                // merged built-in body uses the descriptor service's model.
+                const registry = descriptors.views_registry orelse continue;
+                for (registry.entries.items) |entry| {
+                    if (std.mem.eql(u8, entry.container_id, container.id)) break;
+                } else continue;
+                const model = try descriptors.getOrRegisterViewContainerModel(container);
+                if (!model.hasActiveViewDescriptors()) continue;
+            }
             try part.addPaneComposite(.{
                 .id = container.id,
                 .name = container.title,

@@ -461,6 +461,9 @@ pub const PaneCompositePart = struct {
     pub fn onBodyChanged(self: *PaneCompositePart, id: []const u8) void {
         const active = self.active_id orelse return;
         if (!std.mem.eql(u8, active, id)) return;
+        if (self.activeBody()) |body| {
+            if (body.single_view != null) self.setBodyVisible(self.visible and body.hasView());
+        }
         self.updateComposite();
         if (self.placement) |placement| {
             if (placement.part.ui_window) |window| window.requestPresentation();

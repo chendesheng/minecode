@@ -144,7 +144,6 @@ const ViewDescriptorService = view_descriptor_service_mod.ViewDescriptorService;
 const range_highlight_mod = @import("../browser/codeeditor.zig");
 
 const search_view_mod = @import("../contrib/search/browser/searchViewTerminal.zig");
-const SearchView = search_view_mod.SearchView;
 const glob = @import("../../base/common/glob.zig");
 const search_types = @import("../services/search/common/search.zig");
 const group_mod = @import("../common/editor/editorGroupModel.zig");
@@ -1532,7 +1531,6 @@ pub const TerminalWorkbench = struct {
         self.window_views.panel = &self.panel_part;
         try self.window_views.attach(self.pane_composite_api, self.layout_api, self.core.context_keys);
         for ([_]ViewRegistration{
-            ViewRegistration.pointerSlot(SearchView, &self.search_window.view, .{ .container = "search" }),
             ViewRegistration.pointerSlot(Sidebar, &self.sidebar, .{ .descriptor = "explorer" }),
             ViewRegistration.pointerSlot(OutlinePane, &self.outline_pane.view, .{ .descriptor = "outline" }),
             ViewRegistration.pointerSlot(scm_view_mod.SCMViewPane, &self.scm.changes, .{ .descriptor = "changes" }),
@@ -2291,6 +2289,7 @@ pub const TerminalWorkbench = struct {
         }
         if (self.configuration) |configuration| configuration.cancelUpdates();
         self.text_model_resolver.cancelPendingSaves();
+        self.sidebar_part.pane.disposeComposites();
         self.panel_part.pane.disposeComposites();
         self.bulk_edit_service.cancelFileJobs();
         self.editor_opening.unbindWorkingCopyFileService();

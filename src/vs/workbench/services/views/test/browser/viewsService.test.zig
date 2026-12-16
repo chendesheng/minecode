@@ -100,9 +100,19 @@ pub fn Tests(comptime Window: type, comptime factory: @import("../../../../brows
             const search = (try service.openView(SearchView, true)).?;
             try std.testing.expectEqual(search, service.getActiveViewWithId(SearchView).?);
             try std.testing.expect(service.isViewVisible(SearchView.ID));
+            const descriptor = window.workbench.views_registry.getView(SearchView.ID).?;
+            try std.testing.expect(!descriptor.can_toggle_visibility and descriptor.can_move);
+            try std.testing.expectEqualStrings(SearchView.ID, keys.getContextKeyValue("focusedView").string);
+            try std.testing.expect(keys.getContextKeyValue("view." ++ SearchView.ID ++ ".visible").boolean);
             try std.testing.expect(service.getActiveViewWithId(OutlinePane) == null);
             try std.testing.expectEqual(view, service.getViewWithId(OutlinePane).?);
+            try window.workbench.setWorkspaceFolders(&.{});
+            try std.testing.expect(service.getViewWithId(SearchView) == null);
+            try std.testing.expect(!keys.getContextKeyValue("view." ++ SearchView.ID ++ ".visible").boolean);
+            _ = (try service.openView(SearchView, true)).?;
+            try std.testing.expect(keys.getContextKeyValue("view." ++ SearchView.ID ++ ".visible").boolean);
             try service.closeView(SearchView.ID);
+            try std.testing.expect(!keys.getContextKeyValue("view." ++ SearchView.ID ++ ".visible").boolean);
             try std.testing.expect(!window.workbench.layout.isVisible(.sidebar));
             try std.testing.expect(!service.isViewVisible(SearchView.ID));
         }

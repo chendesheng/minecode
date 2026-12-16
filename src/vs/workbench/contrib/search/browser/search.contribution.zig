@@ -43,7 +43,17 @@ pub fn registerViewContainer(registry: *@import("../../../common/views.zig").Vie
         .title = "Search",
         .icon = terminal_icon.codicon(codicons.Codicon.search, "F"),
         .order = 1,
-    }, .sidebar, .{});
+        .hide_if_empty = true,
+    }, .sidebar, .{ .do_not_register_open_command = true });
+}
+
+pub fn registerViews(registry: *@import("../../../common/views.zig").ViewsRegistry) !void {
+    try registry.registerViews(&.{.{
+        .id = @import("../../../services/search/common/search.zig").VIEW_ID,
+        .name = "Search",
+        .can_toggle_visibility = false,
+        .can_move = true,
+    }}, "search");
 }
 
 /// Settings schema for the search settings the terminal search service reads.
