@@ -27,6 +27,13 @@ pub fn createServices(allocator: std.mem.Allocator) !ServiceCollection {
     return services;
 }
 
+/// The embedded Markdown extension contributes its manifest settings
+/// even before the first Markdown document activates its client.
+pub fn registerConfigurations(registry: *@import("../platform/configuration/common/configurationRegistry.zig").ConfigurationRegistry) !void {
+    try common.registerConfigurations(registry);
+    try @import("../../extensions/markdown-language-features/src/extension.shared.zig").registerConfiguration(registry);
+}
+
 /// Registers the desktop-only actions after the shared workbench actions.
 /// POSIX job control has no Windows console equivalent and must keep Ctrl+Z
 /// for the editor's undo.

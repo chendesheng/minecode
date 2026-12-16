@@ -114,6 +114,17 @@ pub fn registerExtensionFeatures(registry: *@import("services/extensionManagemen
     try registry.registerExtensionFeature(@import("services/extensions/common/extensionsProposedApi.zig").proposals_feature);
 }
 
+// Native defaults still supplied as JSON fragments. Keep their application
+// order alongside the typed workbench configuration contributions.
+pub const configuration_defaults: []const []const u8 = &.{
+    @import("contrib/search/common/searchConfiguration.zig").defaults_json,
+    @import("contrib/terminal/browser/terminalWindowController.zig").defaults_json,
+    @import("services/themes/common/themeConfiguration.zig").defaults_json,
+    @import("browser/workbenchConfiguration.zig").defaults_json,
+    @import("browser/workbench.zenMode.contribution.zig").defaults_json,
+    @import("contrib/accessibility/browser/accessibilityConfiguration.zig").defaults_json,
+};
+
 pub fn registerConfigurations(registry: *@import("../platform/configuration/common/configurationRegistry.zig").ConfigurationRegistry) !void {
     try registry.registerConfiguration("multiDiffEditor", &@import("contrib/multiDiffEditor/common/multiDiffEditor.zig").properties);
     try editor_all.registerConfigurations(registry);

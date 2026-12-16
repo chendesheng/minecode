@@ -94,7 +94,6 @@ const EditorStatus = editor_status_mod.EditorStatus;
 const workspace_context = @import("../services/workspaces/common/workspaceContextService.zig");
 const WorkspaceContextService = workspace_context.WorkspaceContextService;
 const configuration_mod = @import("../services/configuration/browser/configurationService.zig");
-const workbench_configuration = @import("../browser/workbenchConfiguration.zig");
 const zen_mode_contribution = @import("../browser/workbench.zenMode.contribution.zig");
 
 const ConfigurationService = configuration_mod.ConfigurationService;
@@ -108,7 +107,6 @@ const context_key_mod = @import("../../platform/contextkey/common/contextkey.zig
 const user_keybindings_mod = @import("../services/keybinding/browser/userKeybindings.zig");
 const theme_service_mod = @import("../services/themes/browser/workbenchThemeService.zig");
 const theme_controller_mod = @import("../services/themes/browser/workbenchThemeController.zig");
-const theme_configuration_mod = @import("../services/themes/common/themeConfiguration.zig");
 const themes_contribution = @import("../contrib/themes/browser/themes.contribution.zig");
 const textmate_background_mod = @import("../services/textMate/browser/backgroundTokenization/threadedBackgroundTokenizerFactory.zig");
 const textmate_feature_mod = @import("../services/textMate/browser/textMateTokenizationFeature.zig");
@@ -156,7 +154,6 @@ const search_view_mod = @import("../contrib/search/browser/searchViewTerminal.zi
 const SearchView = search_view_mod.SearchView;
 const glob = @import("../../base/common/glob.zig");
 const search_types = @import("../services/search/common/search.zig");
-const search_configuration = @import("../contrib/search/common/searchConfiguration.zig");
 const group_mod = @import("../common/editor/editorGroupModel.zig");
 const editor_service_mod = @import("../services/editor/browser/editorService.zig");
 const editor_pane_registry = @import("../browser/parts/editor/editorPaneRegistry.zig");
@@ -2696,20 +2693,8 @@ pub const TerminalWorkbench = struct {
             .{
                 .registry = self.configuration_registry,
                 .user_settings_paths = self.user_settings_paths,
-                .register_configuration = struct {
-                    fn register(registry: *@import("../../platform/configuration/common/configurationRegistry.zig").ConfigurationRegistry) !void {
-                        try @import("../workbench.common.main.zig").registerConfigurations(registry);
-                        try markdown_extension.registerConfiguration(registry);
-                    }
-                }.register,
-                .defaults_json = &.{
-                    search_configuration.defaults_json,
-                    terminal_window_controller.defaults_json,
-                    theme_configuration_mod.defaults_json,
-                    workbench_configuration.defaults_json,
-                    zen_mode_contribution.defaults_json,
-                    @import("../contrib/accessibility/browser/accessibilityConfiguration.zig").defaults_json,
-                },
+                .register_configuration = workbench_desktop_main.registerConfigurations,
+                .defaults_json = @import("../workbench.common.main.zig").configuration_defaults,
                 .extra_register_context = if (self.extension_points.catalog) |catalog| catalog else null,
                 .extra_register = if (self.extension_points.catalog != null) registerDeclarativeDefaults else null,
             },
