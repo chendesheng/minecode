@@ -266,6 +266,7 @@ pub const StatusbarPart = struct {
 
     pub fn attachWindow(self: *StatusbarPart, window: ?*ui.Window) void {
         if (self.ui_window == window) return;
+        self.clearHover();
         if (self.cursor_provider) |reg| {
             self.cursor_provider = null;
             if (self.ui_window) |prev| prev.removeCursorProvider(reg);
@@ -390,7 +391,7 @@ pub const StatusbarPart = struct {
             break;
         }
         _ = self.model.remove(handle);
-        if (self.hovered == handle) self.hovered = null;
+        if (self.hovered == handle) self.clearHover();
     }
 
     pub fn isEntryVisible(self: *const StatusbarPart, id: []const u8) bool {
@@ -527,19 +528,29 @@ pub const StatusbarPart = struct {
     //#region Hover / hit testing
 
     pub fn setHovered(self: *StatusbarPart, handle: ?EntryHandle) void {
-        if (handle) |value| {
-            if (self.model.findByHandle(value) == null) {
-                self.hovered = null;
-                return;
-            }
-            self.hovered = value;
-        } else {
-            self.hovered = null;
+        const value = handle orelse return self.clearHover();
+        if (self.model.findByHandle(value) == null) return self.clearHover();
+        if (self.hovered == null) {
+            if (self.ui_window) |window| window.document().addEventListener(self.hoverListener()) catch return;
         }
+        self.hovered = value;
+    }
+
+    // The terminal shares one pointer highlight with its managed tooltip.
+    // Observe keyboard use only while a status entry is hovered.
+    fn hoverListener(self: *StatusbarPart) ui.Listener {
+        return .{ .context = self, .capture = true, .key_down = onHoverKey };
+    }
+
+    fn onHoverKey(context: ?*anyopaque, _: *ui.KeyEvent) void {
+        const self: *StatusbarPart = @ptrCast(@alignCast(context.?));
+        self.clearHover();
     }
 
     pub fn clearHover(self: *StatusbarPart) void {
+        if (self.hovered == null) return;
         self.hovered = null;
+        if (self.ui_window) |window| _ = window.document().removeEventListener(self.hoverListener());
     }
 
     fn handleForNode(self: *const StatusbarPart, node: ?*ui.Node) ?EntryHandle {
@@ -643,7 +654,7 @@ pub const StatusbarPart = struct {
         self.removeTooltip();
         self.nodes.clearRetainingCapacity();
         if (self.hovered) |handle| {
-            if (self.model.findByHandle(handle) == null) self.hovered = null;
+            if (self.model.findByHandle(handle) == null) self.clearHover();
         }
 
         const override = self.activeStyleOverride();

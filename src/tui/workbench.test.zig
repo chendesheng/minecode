@@ -7623,6 +7623,10 @@ test "Workbench: clicking a status entry focuses it and runs its command" {
     _ = try workbench.ui_window.dispatchMouseAt(&move);
     try std.testing.expectEqual(accessor.handle, workbench.statusbar.main_part.hovered.?);
     try renderFrame(workbench, &out.writer);
+    _ = dispatchWindowKey(workbench, &.{ .key = .left });
+    try std.testing.expect(workbench.statusbar.main_part.hovered == null);
+    _ = try workbench.ui_window.dispatchMouseAt(&move);
+    try std.testing.expectEqual(accessor.handle, workbench.statusbar.main_part.hovered.?);
     move.y -|= 1;
     _ = try workbench.ui_window.dispatchMouseAt(&move);
     try std.testing.expect(workbench.statusbar.main_part.hovered == null);

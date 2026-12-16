@@ -1046,7 +1046,6 @@ pub const InputDelivery = struct {
             .key => |*event| {
                 if (workbench.ui_window.hasModalOverlay()) return workbench.ui_window.document().dispatchEvent(event);
                 _ = try workbench.ensureGlobalService();
-                workbench.statusbar.main_part.clearHover();
                 if (workbench.dispatchFocusedDomKey(event)) return;
                 if (workbench.handleTabFocus(event)) return;
                 // A focused DOM control has already received this event,
