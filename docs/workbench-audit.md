@@ -227,6 +227,14 @@ can detach before or after construction. A concrete lookup cancels
 pending work and constructs immediately. Disposal cancels idle tasks
 and disconnects listeners before owned services are destroyed.
 
+The nine navigation commands and Reopen Closed Editor now resolve the
+history interface at invocation as in `editorActions.ts`. Global recents
+are separate. `BaseOpenRecentAction` reads and removes entries through
+`IWorkspacesService`. `ClearRecentFilesAction` captures both services
+before the confirmation dialog and releases its callback state on close
+or teardown. The two clear calls run in pinned order. Terminal storage
+still uses a single list of local paths.
+
 The desktop task service also has a delayed descriptor. The terminal
 controller keeps its palette entries available before first use. Each
 handler resolves the window instance. The extension adapter resolves it

@@ -51,8 +51,16 @@ Disk and clipboard snapshots use distinct URI schemes. The working side
 shares its text model with the open editor. File, folder and workspace
 dialogs use Quick Input. The Explorer supplies the parent directory for
 creation, and the bulk edit service records the operation for undo.
-Recently opened files, folders and workspace configurations use application
-storage. The confirmation also clears the current window's navigation history.
+`NativeWorkspacesService` supplies the recently opened files, folders
+and workspace configurations from application storage. The terminal uses
+the service directly in place of the Electron IPC proxy. It is available
+during initial folder registration. List changes are published after
+persistence. Local paths and a single 500-entry list remain adaptations.
+Separate file and workspace limits, the Git filename exclusions and full
+URI identity rules remain portable gaps. There is no Dock or Jump List
+integration. After confirmation, Clear Recently Opened clears the global
+list and then the current workspace's recent files. The editor navigation
+stacks are separate.
 
 Editor-tab palette and context-menu operations share editor group actions.
 Close All Editor Groups uses the shared dirty-editor confirmation and then
@@ -61,6 +69,8 @@ Line-operation actions produce atomic model edit batches, retaining upstream
 selection mapping and translating character and EOL boundaries to native
 UTF-8. The breadcrumb and tree toggles update configuration; the editor
 area toggle uses the same maximization service as the panel title action.
+The navigation and reopen actions resolve `IHistoryService` on invocation.
+The Reopen Closed Editor action registers the upstream Ctrl+Shift+T binding.
 History commands operate on the HistoryService's scoped filtered stacks and
 update navigation context keys as their entries and current indices change.
 The indentation-size and find-match pickers are editor-owned, and detach their

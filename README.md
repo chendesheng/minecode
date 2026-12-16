@@ -51,6 +51,9 @@ With [`minecode --merge`](docs/usage.md#command-line), use the **Merge Editor**
 commands in the Command Palette to navigate conflicts and toggle either
 input while the result tab is active.
 
+Use **Reopen Closed Editor** (`Ctrl-Shift-T`) to restore a closed tab.
+If your terminal reserves that shortcut, use the Command Palette.
+
 Use `Ctrl-Space` for completions. The selected suggestion can show its
 signature inline. Press `Ctrl-Space` again or click the chevron on the
 focused row to open documentation.

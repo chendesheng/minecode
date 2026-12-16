@@ -284,7 +284,11 @@ WorkbenchContextKeysHandler through a typed descriptor. Panel and editor title
 menus follow title mounting and pane activation. The task service resolves
 context keys on construction. History and the menu service still depend on
 the context factory.
-The concrete window still constructs many services before startup.
+Editor navigation and reopen commands resolve `IHistoryService` at
+invocation. Open Recent uses `IWorkspacesService`. Clear Recently Opened
+resolves both services before requesting confirmation. The native adapter
+uses local application storage. The concrete window still constructs many
+services before startup.
 
 **Exit check** — Tests verify startup order, contribution phases, restore
 barriers, shutdown during restore, storage joins and partial startup failure.

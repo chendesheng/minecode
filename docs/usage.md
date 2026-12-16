@@ -296,7 +296,10 @@ Explorer directory, create an untitled text editor, or open a file, folder or
 `.code-workspace` file. The path picker accepts typed paths and directory
 navigation. On macOS, **Open...** accepts either a file or a folder.
 **Open Recent...** lists folders, workspaces and files. **Clear Recently
-Opened...** asks for confirmation before clearing the history.
+Opened...** asks for confirmation before clearing both application-wide
+recents and the current workspace's recent files. **Reopen Closed Editor**
+restores the last closed editor at its former tab position. After closing
+a group of editors together, the same command restores the batch.
 
 With a file active, compare its current text with the saved file, the clipboard,
 or a file selected from Go to File. **Compare New Untitled Text Files** opens
@@ -604,6 +607,7 @@ lists every registered command. All of these can be rebound in
 | Action | Keys |
 | --- | --- |
 | Quit / save | `Alt-Q` / `Ctrl-S` |
+| Reopen Closed Editor | `Ctrl-Shift-T` when the terminal forwards it |
 | Suspend to the shell (POSIX) | `Ctrl-Z` |
 | Quick open (type `>` for commands) | `Ctrl-P` |
 | Command palette | `F1`, `Alt-P` |
