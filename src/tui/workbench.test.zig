@@ -15789,6 +15789,7 @@ test "Workbench listens to window focus and dialog visibility through services" 
     try std.testing.expect(!main.hasClass(class));
     const handle = try wb.dialog_api.confirm(.{ .message = "Confirm" }, .{ .context = &listener, .complete = Listener.confirmed });
     try std.testing.expect(main.hasClass(class));
+    try std.testing.expect(wb.ui_window.hasModalOverlay());
     _ = try wb.ensureGlobalService();
     var shortcut = ui.KeyEvent{ .key = .{ .char = 'p' }, .mods = .{ .ctrl = true } };
     wb.ui_window.document().dispatchEvent(&shortcut);
@@ -15796,6 +15797,7 @@ test "Workbench listens to window focus and dialog visibility through services" 
     try std.testing.expect(!wb.isQuickAccessOpen());
     try std.testing.expect(wb.isDialogOpen());
     handle.cancel();
+    try std.testing.expect(!wb.ui_window.hasModalOverlay());
     try std.testing.expect(!main.hasClass(class));
 }
 
@@ -24893,6 +24895,7 @@ test "Workbench: host blur hides context menu and cancels active drags via focus
     const doc = wb.ui_window.document();
     try wb.commands.execute("editor.action.showContextMenu");
     try std.testing.expectEqual(before + 1, focus.listenerCount());
+    try std.testing.expect(wb.ui_window.hasModalOverlay());
     var escape = ui.KeyEvent{ .key = .escape };
     doc.dispatchEvent(&escape);
     try std.testing.expect(escape.default_prevented and escape.propagation_stopped);
@@ -24907,6 +24910,7 @@ test "Workbench: host blur hides context menu and cancels active drags via focus
     try wb.host_service.setFocus(false);
     try std.testing.expect(wb.context_menu_service.current == null);
     try std.testing.expectEqual(before, focus.listenerCount());
+    try std.testing.expect(!wb.ui_window.hasModalOverlay());
 
     // A tab drag must release capture even if no button-up arrives.
     try wb.host_service.setFocus(true);

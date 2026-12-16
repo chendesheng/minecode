@@ -55,7 +55,8 @@ pub const DialogHandlerContribution = struct {
         self.detachWindow();
         self.window = window;
         self.pointer = pointer;
-        if (self.current != null) self.mountOverlay();
+        errdefer self.detachWindow();
+        if (self.current != null) try self.mountOverlay();
     }
 
     fn detachWindow(self: *DialogHandlerContribution) void {
@@ -82,14 +83,15 @@ pub const DialogHandlerContribution = struct {
         _ = self.handleMouse(event);
     }
 
-    fn mountOverlay(self: *DialogHandlerContribution) void {
+    fn mountOverlay(self: *DialogHandlerContribution) !void {
         const window = self.window orelse return;
         if (self.overlay == null) {
-            self.overlay = window.addOverlay(.{
+            self.overlay = try window.addOverlay(.{
                 .context = self,
                 .paint = paintOverlay,
                 .z_index = overlay_z_index,
-            }) catch null;
+                .modal = true,
+            });
         }
         if (self.cursor_provider == null) {
             self.cursor_provider = window.addCursorProvider(.{
@@ -130,9 +132,11 @@ pub const DialogHandlerContribution = struct {
         self.current = null;
         self.current_id = null;
         if (first) |item| {
-            self.current = try self.handler.show(self.allocator, item.args);
+            const dialog = try self.handler.show(self.allocator, item.args);
+            errdefer dialog.deinit();
+            try self.mountOverlay();
+            self.current = dialog;
             self.current_id = item.id;
-            self.mountOverlay();
         }
     }
 

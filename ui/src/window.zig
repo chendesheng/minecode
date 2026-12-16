@@ -100,6 +100,9 @@ pub const Window = struct {
         context: *anyopaque,
         paint: *const fn (context: *anyopaque, target: OverlayTarget) anyerror!void,
         z_index: i32 = 0,
+        /// Cell-painted modal widgets take input through window capture.
+        /// Drag feedback and other decoration layers remain transparent.
+        modal: bool = false,
     };
 
     pub const OverlayRegistration = struct {
@@ -420,6 +423,14 @@ pub const Window = struct {
                 return;
             }
         }
+    }
+
+    /// Terminal counterpart of Document.activeModalDialog. The painter
+    /// owns the top layer, including menus rendered outside the DOM.
+    pub fn hasModalOverlay(self: *const Window) bool {
+        var layers = std.mem.reverseIterator(self.overlays.items);
+        while (layers.next()) |entry| if (entry.layer.modal) return true;
+        return false;
     }
 
     fn paintOverlays(self: *Window, target: *cell.CellGrid) !void {

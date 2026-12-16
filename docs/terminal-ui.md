@@ -14,6 +14,13 @@ Closing a view cancels even a pending callback for the current frame. The
 window resumes at the next surviving listener if the current one removes
 itself. This keeps a focus change during layout from calling a closed view.
 
+Dialogs and native context menus paint into the window’s top layer.
+The modal flag belongs to the overlay registration and expires on removal.
+Like WebKit’s [active modal lookup](https://github.com/WebKit/WebKit/blob/main/Source/WebCore/dom/Document.cpp),
+the window checks the stack from the top. In this cell-based adaptation
+the existing window capture listeners receive key and pointer events
+before the underlying pane. A drag image does not block input.
+
 The terminal reports mouse samples rather than browser drag events. The
 window queue copies coordinates, buttons and modifiers without retaining
 the original DOM target. EditorDropTarget and PanelPart use capture for

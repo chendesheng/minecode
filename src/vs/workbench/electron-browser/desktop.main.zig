@@ -1108,12 +1108,11 @@ const InputDelivery = struct {
                 try workbench.host_service.setFocus(focused);
             },
             .key => |*event| {
-                if (workbench.isDialogOpen()) return workbench.ui_window.document().dispatchEvent(event);
+                if (workbench.ui_window.hasModalOverlay()) return workbench.ui_window.document().dispatchEvent(event);
                 if (event.key == .escape and workbench.window_events.cancelDrag()) {
                     self.needs_render.* = true;
                     return;
                 }
-                if (workbench.context_menu_service.current != null) return workbench.ui_window.document().dispatchEvent(event);
                 // A mounted extension input owns editing and submission, even
                 // for keys also bound by the workbench or the editor.
                 const modal_host = self.helix_runtime.host orelse self.vim_runtime.host;
@@ -1201,7 +1200,7 @@ const InputDelivery = struct {
                     },
                     else => {},
                 };
-                if (workbench.isDialogOpen() or workbench.context_menu_service.current != null) {
+                if (workbench.ui_window.hasModalOverlay()) {
                     const doc = workbench.ui_window.document();
                     return doc.dispatchMouse(doc.root.?, event);
                 }

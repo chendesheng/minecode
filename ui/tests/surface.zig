@@ -179,8 +179,9 @@ test "Surface: registered overlay layers paint in z-index order and unregister c
     var low = Layer{ .ch = 'L' };
     var tied = Layer{ .ch = 'T' };
 
-    const reg_high = try surface.addOverlay(.{ .context = &high, .paint = Layer.paint, .z_index = 200 });
-    const reg_low = try surface.addOverlay(.{ .context = &low, .paint = Layer.paint, .z_index = 100 });
+    try std.testing.expect(!surface.hasModalOverlay());
+    const reg_high = try surface.addOverlay(.{ .context = &high, .paint = Layer.paint, .z_index = 200, .modal = true });
+    const reg_low = try surface.addOverlay(.{ .context = &low, .paint = Layer.paint, .z_index = 100, .modal = true });
     const reg_tied = try surface.addOverlay(.{ .context = &tied, .paint = Layer.paint, .z_index = 100 });
 
     try surface.paintFrame();
@@ -188,15 +189,18 @@ test "Surface: registered overlay layers paint in z-index order and unregister c
     defer allocator.free(first);
     try std.testing.expectEqualStrings("Hase", first);
 
+    try std.testing.expect(surface.hasModalOverlay());
     surface.removeOverlay(reg_high);
+    try std.testing.expect(surface.hasModalOverlay());
     try surface.paintFrame();
     const second = try surface.grid().rowText(allocator, 0);
     defer allocator.free(second);
     // Equal z_index preserves FIFO registration order, so `tied` paints over `low`.
     try std.testing.expectEqualStrings("Tase", second);
 
-    surface.removeOverlay(reg_tied);
     surface.removeOverlay(reg_low);
+    try std.testing.expect(!surface.hasModalOverlay());
+    surface.removeOverlay(reg_tied);
     try surface.paintFrame();
     const third = try surface.grid().rowText(allocator, 0);
     defer allocator.free(third);

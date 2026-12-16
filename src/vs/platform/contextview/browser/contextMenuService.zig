@@ -103,6 +103,7 @@ pub const ContextMenuService = struct {
                 .context = self,
                 .paint = paintOverlay,
                 .z_index = overlay_z_index,
+                .modal = true,
             });
         }
         if (self.cursor_provider == null) {
