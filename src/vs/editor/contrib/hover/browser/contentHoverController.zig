@@ -165,6 +165,7 @@ pub const ContentHoverController = struct {
     view_listeners: ?ViewBinding.Listeners = null,
     did_change_listener: ?usize = null,
     editor: ?*Editor = null,
+    mouse_leave_listener: ?usize = null,
     will_change_listener: ?usize = null,
     content_listener: ?usize = null,
     scroll_handler: @import("../../../common/viewEventHandler.zig").ViewEventHandler = .{},
@@ -192,6 +193,10 @@ pub const ContentHoverController = struct {
         return self;
     }
 
+    fn onMouseLeave(event: @import("../../../browser/view/viewUserInputEvents.zig").IEditorMouseEvent, self: *ContentHoverController) !void {
+        self.onEditorMouseLeave(EditorMouseEvent.fromLeave(event));
+    }
+
     pub fn create(editor: *Editor) !*ContentHoverController {
         const self = try allocate(editor.allocator, editor.clockIo());
         errdefer self.deinit();
@@ -203,6 +208,7 @@ pub const ContentHoverController = struct {
         };
         self.will_change_listener = try editor.on_will_change_model.listen(self, onWillChangeModel);
         self.did_change_listener = try editor.on_did_change_model.listen(self, onModelAttached);
+        self.mouse_leave_listener = try editor.on_mouse_leave.listen(self, onMouseLeave);
         self.view_listeners = try (try ViewBinding.ensure(editor)).listen(self, onView);
         return self;
     }
@@ -346,6 +352,7 @@ pub const ContentHoverController = struct {
     }
 
     pub fn deinit(self: *ContentHoverController) void {
+        if (self.mouse_leave_listener) |id| self.editor.?.on_mouse_leave.unlisten(id);
         if (self.color_participant) |*p| p.deinit();
         if (self.view_listeners) |listeners| listeners.dispose(self.editor.?);
         if (self.did_change_listener) |id| self.editor.?.on_did_change_model.unlisten(id);

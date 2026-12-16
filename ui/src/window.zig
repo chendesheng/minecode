@@ -620,6 +620,14 @@ pub const Window = struct {
         return self.box_tree.elementFromPointCached(x, y);
     }
 
+    /// A mounted view can refine the hit before dispatching a motion
+    /// event. Preserve the old hover target until the DOM sees that event.
+    pub fn motionTargetAt(self: *Window, col: usize, row: usize) !?*dom.Node {
+        const hit = if (col < self.doc.cols and row < self.doc.rows) try self.elementFromPoint(col, row) else null;
+        self.hover_cell = if (hit != null) .{ col, row } else null;
+        return hit;
+    }
+
     /// Routes a viewport mouse event through the hit element's DOM listeners.
     /// Returns whether hover changed, so a host can repaint after idle motion.
     pub fn dispatchMouseAt(self: *Window, event: *dom.MouseEvent) !bool {
@@ -633,9 +641,8 @@ pub const Window = struct {
             if (event.kind == .up) self.doc.pointer_capture = null;
             return changed;
         };
-        const hit_node = if (event.x < self.doc.cols and event.y < self.doc.rows) try self.elementFromPoint(event.x, event.y) else null;
+        const hit_node = if (moving) try self.motionTargetAt(event.x, event.y) else try self.elementFromPoint(event.x, event.y);
         const changed = moving and self.doc.hoverTarget() != hit_node;
-        if (moving) self.hover_cell = if (hit_node != null) .{ event.x, event.y } else null;
         const target = hit_node orelse {
             if (moving) @import("dom/event.zig").updateMouseTarget(&self.doc, null, event);
             self.setPressedControl(null);

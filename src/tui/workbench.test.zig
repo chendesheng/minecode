@@ -5713,7 +5713,8 @@ test "Workbench: Settings paints section headings and hovers the entire setting 
     try paintSettingsPane(wb, pane, 80, 32);
     try std.testing.expectEqual(focused, grid.bg[padding_cell]);
     try std.testing.expectEqual(hovered, grid.bg[next_cell]);
-    terminal_workbench.beginMousePointer(wb);
+    var outside = ui.MouseEvent{ .kind = .move, .x = wb.cols, .y = title_y };
+    _ = try wb.ui_window.dispatchMouseAt(&outside);
     try paintSettingsPane(wb, pane, 80, 32);
     try std.testing.expectEqual(normal, grid.bg[next_cell]);
 }
@@ -19636,7 +19637,9 @@ test "Diff editor glyph hover follows real pane mouse targets, settings and boun
     try wb.setUserConfigurationValue("editor.hover.enabled", .{ .string = "on" });
     _ = try tab.handleDiffMouse(&mouse);
     try expectGlyphHoverVisible(wb, modified_widget);
-    wb.leaveEditorHover();
+    // Leave the editor through the real document event path.
+    var outside = ui.MouseEvent{ .kind = .move, .x = 1, .y = wb.rows - 1 };
+    _ = try wb.ui_window.dispatchMouseAt(&outside);
     try std.testing.expect(!original_widget.visible and !modified_widget.visible);
 
     // The glyph hover uses the same selectable Markdown rows as content

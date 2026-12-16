@@ -34,6 +34,7 @@ pub const GlyphHoverController = struct {
     mouse_move: ?MouseEvent = null,
     mouse_down: bool = false,
     should_keep_open_on_editor_mouse_move_or_leave: bool = false,
+    mouse_leave_listener: ?usize = null,
     will_change: usize,
     did_change: usize,
     content_listener: ?usize = null,
@@ -68,6 +69,10 @@ pub const GlyphHoverController = struct {
         self.setTheme(theme_mod.hoverTheme(colors), if (colors) |theme| theme_mod.optionalColor(theme, "textCodeBlock.background") else null);
     }
 
+    fn onMouseLeave(event: @import("../../../browser/view/viewUserInputEvents.zig").IEditorMouseEvent, self: *GlyphHoverController) !void {
+        self.onEditorMouseLeave(MouseEvent.fromLeave(event));
+    }
+
     pub fn create(editor: *Editor) !*GlyphHoverController {
         const allocator = editor.allocator;
         const self = try allocator.create(GlyphHoverController);
@@ -78,6 +83,8 @@ pub const GlyphHoverController = struct {
         self.did_change = try editor.on_did_change_model.listen(self, onDidChangeModel);
         errdefer editor.on_did_change_model.unlisten(self.did_change);
         errdefer self.unbindHost();
+        self.mouse_leave_listener = try editor.on_mouse_leave.listen(self, onMouseLeave);
+        errdefer editor.on_mouse_leave.unlisten(self.mouse_leave_listener.?);
         self.view_listeners = try (try ViewBinding.ensure(editor)).listen(self, onView);
         return self;
     }
@@ -85,6 +92,7 @@ pub const GlyphHoverController = struct {
     pub const dispose = deinit;
 
     pub fn deinit(self: *GlyphHoverController) void {
+        if (self.mouse_leave_listener) |id| self.editor.on_mouse_leave.unlisten(id);
         if (self.view_listeners) |listeners| listeners.dispose(self.editor);
         self.unbindHost();
         self.editor.on_will_change_model.unlisten(self.will_change);

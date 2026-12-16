@@ -25,6 +25,7 @@ const Position = @import("../../../common/core/position.zig").Position;
 const Range = @import("../../../common/core/range.zig").Range;
 const Selection = @import("../../../common/core/selection.zig").Selection;
 const editorBrowser = @import("../../editorBrowser.zig");
+const view_input = @import("../../view/viewUserInputEvents.zig");
 const CursorColumns = @import("../../../common/core/cursorColumns.zig").CursorColumns;
 const TextModel = @import("../../../common/model/textModel.zig").TextModel;
 const TextModelCreationOptions = @import("../../../common/model.zig").TextModelCreationOptions;
@@ -332,6 +333,7 @@ pub const Editor = struct {
     on_did_change_find_widget_visible: Emitter(bool),
     on_did_change_reference_search_visible: Emitter(bool),
     on_did_change_snippet_state: Emitter(SnippetState),
+    on_mouse_leave: Emitter(view_input.IEditorMouseEvent),
     on_did_mouse_event: Emitter(editorBrowser.EditorMouseEvent),
     on_did_key_down: Emitter(*input.KeyEvent),
     on_did_change_quick_diff_context: Emitter(void),
@@ -733,6 +735,7 @@ pub const Editor = struct {
             .on_did_change_find_widget_visible = .init(allocator),
             .on_did_change_reference_search_visible = .init(allocator),
             .on_did_change_snippet_state = .init(allocator),
+            .on_mouse_leave = .init(allocator),
             .on_did_mouse_event = .init(allocator),
             .on_did_key_down = .init(allocator),
             .on_did_change_quick_diff_context = .init(allocator),
@@ -1880,6 +1883,7 @@ pub const Editor = struct {
         self.on_did_change_find_widget_visible.deinit();
         self.on_did_change_reference_search_visible.deinit();
         self.on_did_change_snippet_state.deinit();
+        self.on_mouse_leave.deinit();
         self.on_did_mouse_event.deinit();
         self.on_did_key_down.deinit();
         self.on_did_change_quick_diff_context.deinit();
@@ -2406,6 +2410,16 @@ pub const Editor = struct {
     pub fn attachContributionWindow(self: *Editor, window: *@import("../../../../base/common/windowDispatch.zig").Queue) void {
         self.contributions.attachWindow(window);
         self.contributions.onAfterModelAttached();
+    }
+
+    pub fn bindViewUserInputEvents(self: *Editor, events: *view_input.ViewUserInputEvents) void {
+        events.onMouseLeave = .{ .context = self, .call = onMouseLeave };
+    }
+
+    fn onMouseLeave(context: *anyopaque, event: view_input.IEditorMouseEvent) void {
+        const self: *Editor = @ptrCast(@alignCast(context));
+        self.onBeforeInteractionEvent();
+        self.on_mouse_leave.fire(event) catch {};
     }
 
     pub fn onBeforeInteractionEvent(self: *Editor) void {

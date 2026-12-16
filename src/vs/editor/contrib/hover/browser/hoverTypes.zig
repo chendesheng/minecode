@@ -25,6 +25,11 @@ pub const HoverStartSource = enum(u8) {
 /// The portable part of upstream `IEditorMouseEvent` the hover controller
 /// consumes. The terminal adapter fills the target from `View.mouseTargetAt`.
 pub const EditorMouseEvent = struct {
+    pub fn fromLeave(partial: @import("../../../browser/view/viewUserInputEvents.zig").IEditorMouseEvent) EditorMouseEvent {
+        const event: *const ui.MouseEvent = @ptrCast(@alignCast(partial.event.?));
+        return .{ .target = .{ .type = .outside_editor }, .x = event.x, .y = event.y, .mods = event.mods, .button = event.button };
+    }
+
     target: editorBrowser.MouseTarget,
     x: usize,
     y: usize,

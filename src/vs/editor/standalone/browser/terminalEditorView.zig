@@ -1029,8 +1029,7 @@ pub const View = struct {
         const hit = if (event.kind == .move) hit: {
             const mount_x = if (self.mount) |mount| mount.x else 0;
             const mount_y = if (self.mount) |mount| mount.y else 0;
-            _ = try surface.updateHoverAt(event.x + mount_x, event.y + mount_y);
-            const node = surface.document().hoverTarget() orelse break :hit null;
+            const node = try surface.motionTargetAt(event.x + mount_x, event.y + mount_y) orelse break :hit null;
             if (self.ownsNode(node) and !self.nodeWithin(node, self.chrome_root)) {
                 if (self.zoneAt(event.x + mount_x, event.y + mount_y)) |zone_node| break :hit zone_node;
             }
@@ -1868,13 +1867,28 @@ pub const View = struct {
         try root.setAttribute("aria-multiline", "true");
         try root.setAttribute("aria-label", self.aria_label orelse "Editor content");
         root.setFocusable(true);
-        try root.addEventListener(.{ .context = self, .wheel = onWheel, .focus = onEditorFocus, .blur = onEditorBlur });
+        try root.addEventListener(.{ .context = self, .wheel = onWheel, .mouse_leave = onMouseLeave, .focus = onEditorFocus, .blur = onEditorBlur });
         if (self.mount) |mount| {
             _ = try mount.parent.appendChild(root);
             _ = root.retain();
         } else doc.setRoot(root);
         self.root_node = root;
         return root;
+    }
+
+    fn onMouseLeave(context: ?*anyopaque, event: *ui.MouseEvent) void {
+        const self: *View = @ptrCast(@alignCast(context.?));
+        // MouseHandler._onMouseLeave emits a partial event without a text
+        // target. Convert the window cell to the mounted editor's space.
+        var local = event.*;
+        if (self.mount) |mount| {
+            local.x -|= mount.x;
+            local.y -|= mount.y;
+        }
+        var commands = @import("../../browser/coreCommands.zig").NavigationCommands{ .editor = self.editor, .reveal_type = .none };
+        var controller = @import("../../browser/view/viewController.zig").ViewController.init(self.terminal_view_host.context.configuration, self.terminal_view_host.viewModelInterface(), self.editor.model, commands.interface());
+        self.editor.bindViewUserInputEvents(&controller.user_input_events);
+        controller.emitMouseLeave(.{ .event = &local });
     }
 
     fn onEditorFocus(context: ?*anyopaque, _: *ui.FocusEvent) void {

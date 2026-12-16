@@ -4988,12 +4988,6 @@ pub const TerminalWorkbench = struct {
         self.setFocus(.editor);
     }
 
-    pub fn leaveEditorHover(self: *TerminalWorkbench) void {
-        if (self.activeTab()) |tab| {
-            tab.hideEditorHovers();
-        }
-    }
-
     pub fn clearSidebarViewHover(self: *TerminalWorkbench) void {
         if (self.activeSidebarViewContainer()) |container| container.clearHover();
         if (self.search_window.view) |view| view.clearHover();

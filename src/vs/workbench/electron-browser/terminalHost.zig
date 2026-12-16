@@ -365,7 +365,6 @@ pub fn beginMousePointer(self: *Workbench) void {
     self.ui_window.pointer = .default;
     self.layout.workbench_grid.sashes.hovered = null;
     self.part.sashes.hovered = null;
-    _ = self.ui_window.clearHover();
 }
 
 /// Match renderFrame's viewport overlays. A select popup is a sibling of
@@ -444,7 +443,10 @@ pub fn dispatchPriorityKeybinding(self: *Workbench, event: *const ui.KeyEvent) !
         !std.mem.eql(u8, command, "workbench.action.showCommands")) return false;
     self.statusbar.main_part.clearHover();
     const handled = service.dispatch(event.*);
-    if (handled and self.quick_access.isOpen()) beginMousePointer(self);
+    if (handled and self.quick_access.isOpen()) {
+        beginMousePointer(self);
+        _ = self.ui_window.clearHover();
+    }
     return handled;
 }
 
@@ -472,7 +474,6 @@ pub fn handleStatusbarMouse(self: *Workbench, event: *const ui.MouseEvent) bool 
         if (event.kind == .move) part.clearHover();
         return false;
     }
-    self.leaveEditorHover();
     return true;
 }
 

@@ -123,6 +123,11 @@ pub const ViewController = struct {
     view_model: IViewModel,
     model: *TextModel,
     commands: INavigationCommands,
+    user_input_events: @import("viewUserInputEvents.zig").ViewUserInputEvents,
+
+    pub fn emitMouseLeave(self: *ViewController, event: @import("viewUserInputEvents.zig").IEditorMouseEvent) void {
+        self.user_input_events.emitMouseLeave(event);
+    }
 
     pub fn init(
         configuration: *const IEditorConfiguration,
@@ -135,6 +140,7 @@ pub const ViewController = struct {
             .view_model = view_model,
             .model = model,
             .commands = commands,
+            .user_input_events = .init(view_model.coordinates_converter),
         };
     }
 
