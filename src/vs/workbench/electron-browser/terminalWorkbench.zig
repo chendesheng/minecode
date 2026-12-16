@@ -525,7 +525,6 @@ pub const TerminalWorkbench = struct {
     list_focus_subscription: ?@import("../../base/common/event.zig").SignalSubscription = null,
     list_selection_subscription: ?@import("../../base/common/event.zig").SignalSubscription = null,
     list_scroll_subscription: ?@import("../../base/common/event.zig").SignalSubscription = null,
-    activity_bar_subscription: ?@import("../../base/common/event.zig").SignalSubscription = null,
     is_pasting: bool = false,
     suppress_global_command: bool = false,
     git_model: git_model_mod.Model,
@@ -631,7 +630,6 @@ pub const TerminalWorkbench = struct {
         self.list_focus_subscription = null;
         self.list_selection_subscription = null;
         self.list_scroll_subscription = null;
-        self.activity_bar_subscription = null;
         self.suppress_global_command = false;
         self.git_model = git_model_mod.Model.init(allocator);
         self.scm = SCMContribution.init(allocator);
@@ -1525,6 +1523,8 @@ pub const TerminalWorkbench = struct {
     }
 
     fn registerNativeListeners(self: *TerminalWorkbench) !void {
+        try self.activity_bar_part.attachWindow(self.ui_window, &self.activity_service);
+        try self.statusbar.main_part.bindWorkspace(self.workspace);
         if (self.task_host) |*tasks| {
             if (self.context_keys) |keys| tasks.bindContextKeys(keys.interface());
         }
@@ -1559,7 +1559,6 @@ pub const TerminalWorkbench = struct {
         self.focus_subscriptions[3] = try self.quick_input_api.on_hide.listenSignal(self, updatePartFocus);
         self.focus_subscriptions[4] = try self.activity_bar_part.on_did_change.listenSignal(self, onActivityBarChanged);
         self.focus_subscriptions[5] = try self.host_api.on_did_change_focus.listenDisposable(self, onWindowFocusChanged);
-        self.activity_bar_subscription = try self.activity_service.on_did_change_activity.listenSignal(self, updateActivityBar);
         _ = try self.layout.on_did_change.listen(self, onGridChanged);
         self.menu_service.useContextService(self.context_keys.?);
         try self.part.attachTitleMenus(.{ .menus = &self.menu_service, .parent_context = self.core.context_keys.getContext(), .context = self, .request_frame = requestWorkbenchFrame });
@@ -1851,7 +1850,6 @@ pub const TerminalWorkbench = struct {
         self.titlebar_part.attachWindow(self.ui_window);
         errdefer self.titlebar_part.deinit();
         self.activity_bar_part = ActivityBarPart.init(self.allocator);
-        self.activity_bar_part.base.attachBeforePaint(self.ui_window, .{ .context = self, .run = renderActivityBarBeforePaint, .order = 20 });
         errdefer self.activity_bar_part.deinit();
         self.sidebar_part = SidebarPart.init(self.allocator, self.async_io);
         self.sidebar_part.base.attachBeforePaint(self.ui_window, .{ .context = self, .run = renderSidebarBeforePaint, .order = 30 });
@@ -1905,7 +1903,6 @@ pub const TerminalWorkbench = struct {
         self.layout.notification_service = self.notification_api;
         self.statusbar = try StatusbarService.init(self.allocator);
         self.statusbar.main_part.attachWindow(self.ui_window);
-        self.statusbar.main_part.base.attachBeforePaint(self.ui_window, .{ .context = self, .run = renderStatusbarBeforePaint, .order = 70 });
         errdefer self.statusbar.deinit();
         self.progress_service = .{ .allocator = self.allocator, .notifications = self.notification_api, .statusbar = &self.statusbar, .window = &self.window_events, .changed = .{ .context = self, .run = progressChanged } };
         errdefer self.progress_service.deinit();
@@ -1976,7 +1973,6 @@ pub const TerminalWorkbench = struct {
         self.explorer.deinit();
         self.multi_diff_sources.deinit();
         self.scm.deinit();
-        self.activity_service.deinit();
         self.core.disposeNotifications();
         self.host_service.deinit();
         if (self.task_host) |*tasks| {
@@ -2002,6 +1998,7 @@ pub const TerminalWorkbench = struct {
         self.views_registry.deinit();
         self.view_containers_registry.deinit();
         self.activity_bar_part.deinit();
+        self.activity_service.deinit();
         self.titlebar_part.deinit();
         self.core.dispose();
     }
@@ -2452,8 +2449,6 @@ pub const TerminalWorkbench = struct {
         self.sidebar_part.setFocused(false);
         for (self.focus_subscriptions) |subscription| if (subscription) |value| value.dispose();
         self.terminal_controller.disposeListeners();
-        if (self.activity_bar_subscription) |subscription| subscription.dispose();
-        self.activity_bar_subscription = null;
         self.core.cancelRestoreTimer();
         // Title menus subscribe to the shared registry and scoped contexts.
         // Detach them before those services are disposed, not with the later
@@ -4952,6 +4947,7 @@ pub const TerminalWorkbench = struct {
         self.dialog_handler.setThemeColors(palette);
         self.accessible_view.setThemeColors(palette);
         self.titlebar_part.setThemeColors(palette);
+        self.activity_bar_part.setThemeColors(palette);
         self.statusbar.main_part.setThemeColors(palette);
         if (self.core.notification_controller) |controller| controller.setThemeColors(palette);
         const icon_presenter = if (palette) |colors| colors.icons else null;
@@ -5261,6 +5257,8 @@ pub const TerminalWorkbench = struct {
         }
         self.focus = focus;
         self.sidebar_part.setFocused(focus == .sidebar);
+        self.activity_bar_part.setSidebarFocused(focus == .sidebar);
+        self.statusbar.main_part.setPartFocused(focus == .statusbar);
         self.updatePartFocus() catch {};
     }
 
@@ -5300,13 +5298,7 @@ pub const TerminalWorkbench = struct {
         self.requestFrame();
     }
 
-    fn updateActivityBar(self: *TerminalWorkbench) !void {
-        self.activity_bar_part.markDirty();
-        self.requestFrame();
-    }
-
     fn updatePartFocus(self: *TerminalWorkbench) !void {
-        self.activity_bar_part.markDirty();
         const blocked = self.isDialogOpen() or self.quick_access.isOpen() or self.accessible_view.visible();
         self.part.setEditorFocus(!blocked and self.focus == .editor);
         self.panel_part.setFocused(!blocked and self.focus == .panel);
@@ -6304,22 +6296,6 @@ fn renderWindowSyncBeforePaint(context: *anyopaque) anyerror!void {
     _ = try self.synchronizeSurface();
 }
 
-fn renderActivityBarBeforePaint(context: *anyopaque) anyerror!void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    const rect = self.geometry().workbenchGridLayout().activity_bar;
-    if (rect.floatW() > 0) {
-        try activity_bar_mod.renderDom(
-            &self.activity_bar_part,
-            &self.activity_service,
-            self.ui_window.document(),
-            rect,
-            self.activeActivity(),
-            self.focus == .sidebar,
-            self.theme_controller.theme_palette,
-        );
-    }
-}
-
 fn renderSidebarBeforePaint(context: *anyopaque) anyerror!void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     const geom = self.geometry();
@@ -6547,16 +6523,6 @@ fn renderPanelBeforePaint(context: *anyopaque) anyerror!void {
         sashHoverColor(self),
         palette,
     );
-}
-
-fn renderStatusbarBeforePaint(context: *anyopaque) anyerror!void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    if (self.geometry().statusBarVisible()) {
-        try self.statusbar.main_part.render(self.geometry().statusBarRect(), .{
-            .no_folder = self.workspace.getWorkbenchState() == .EMPTY,
-            .part_focused = self.focus == .statusbar,
-        });
-    }
 }
 
 fn sidebarTitleRect(context: *anyopaque) ui.Rect {

@@ -153,6 +153,8 @@ pub const StatusbarPart = struct {
         previous_focus: ?*ui.Node,
     } = null,
     ui_window: ?*ui.Window = null,
+    render_options: RenderOptions = .{},
+    workspace_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     cursor_provider: ?ui.Window.CursorRegistration = null,
 
     pub fn setVisible(self: *StatusbarPart, visible: bool) !void {
@@ -231,6 +233,30 @@ pub const StatusbarPart = struct {
         };
     }
 
+    const WorkbenchState = @import("../../../../platform/workspace/common/workspace.zig").WorkbenchState;
+    const WorkspaceContextService = @import("../../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService;
+
+    pub fn bindWorkspace(self: *StatusbarPart, workspace: *WorkspaceContextService) !void {
+        const listener = try workspace.on_did_change_workbench_state.listenDisposable(self, onWorkbenchStateChanged);
+        if (self.workspace_listener) |old| old.dispose();
+        self.workspace_listener = listener;
+        self.render_options.no_folder = workspace.getWorkbenchState() == .EMPTY;
+    }
+
+    fn onWorkbenchStateChanged(state: WorkbenchState, self: *StatusbarPart) !void {
+        self.render_options.no_folder = state == .EMPTY;
+        if (self.ui_window) |window| window.requestPresentation();
+    }
+
+    pub fn setPartFocused(self: *StatusbarPart, focused: bool) void {
+        self.render_options.part_focused = focused;
+    }
+
+    fn beforePaint(context: *anyopaque) !void {
+        const self: *StatusbarPart = @ptrCast(@alignCast(context));
+        try self.render(self.base.bounds orelse return, self.render_options);
+    }
+
     pub fn attachWindow(self: *StatusbarPart, window: ?*ui.Window) void {
         if (self.ui_window == window) return;
         if (self.cursor_provider) |reg| {
@@ -238,6 +264,7 @@ pub const StatusbarPart = struct {
             if (self.ui_window) |prev| prev.removeCursorProvider(reg);
         }
         self.ui_window = window;
+        self.base.attachBeforePaint(window, .{ .context = self, .run = beforePaint, .order = 70 });
         if (window) |win| {
             self.cursor_provider = win.addCursorProvider(.{
                 .context = self,
@@ -253,6 +280,7 @@ pub const StatusbarPart = struct {
     }
 
     pub fn deinit(self: *StatusbarPart) void {
+        if (self.workspace_listener) |listener| listener.dispose();
         self.attachWindow(null);
         if (self.input) |input| self.setInput(input.handle, null);
         self.removeTooltip();
@@ -1101,4 +1129,36 @@ test "StatusbarPart: command entries request the pointer shape" {
     try std.testing.expect(rect.w.snap() > 0);
     try std.testing.expectEqual(ui.Pointer.pointer, (try window.pointerAt(rect.x.snap(), 0)).?);
     try std.testing.expectEqual(ui.Pointer.default, (try window.pointerAt(19, 0)) orelse .default);
+}
+
+test "StatusbarPart: window rendering follows layout and workspace state events" {
+    const allocator = std.testing.allocator;
+    const workspace = try StatusbarPart.WorkspaceContextService.initEmpty(allocator, "test");
+    defer workspace.deinit();
+    var window = try ui.Window.init(allocator, .{ .cols = 20, .rows = 2 });
+    defer window.deinit();
+    var output: std.Io.Writer.Allocating = .init(allocator);
+    defer output.deinit();
+    const doc = window.document();
+    doc.setRoot(try doc.createElement(.div));
+    {
+        var part = try StatusbarPart.init(allocator);
+        defer part.deinit();
+        part.attachWindow(&window);
+        try part.bindWorkspace(workspace);
+        try part.base.create(doc.root.?);
+        part.base.layout(20, 1, 1, 0);
+        try window.render(&output.writer, .{});
+        const root = part.element.?;
+        try std.testing.expectEqual(status_no_folder, root.style().background.?);
+        try std.testing.expectEqual(@as(usize, 1), part.rect.y.snap());
+        try workspace.addFolder("project");
+        part.setPartFocused(true);
+        try window.render(&output.writer, .{});
+        try std.testing.expectEqual(root, part.element.?);
+        try std.testing.expectEqual(status_standard, root.style().background.?);
+        try std.testing.expect(root.style().underline.?);
+    }
+    try workspace.setConfiguration("project.code-workspace");
+    try window.render(&output.writer, .{});
 }

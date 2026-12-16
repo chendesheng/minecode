@@ -42,6 +42,10 @@ pub const ActivityBarPart = struct {
     on_did_change: Emitter(void),
     panes: ?PaneService = null,
     manage: ?GlobalActivityActionViewItem = null,
+    activity_service: ?*const ActivityService = null,
+    activity_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
+    theme: ?*const theme_colors_mod.ThemeColors = null,
+    sidebar_focused: bool = false,
     dom_root: ?*ui.Node = null,
     dom_doc: ?*ui.Document = null,
     dom_dirty: bool = true,
@@ -67,7 +71,40 @@ pub const ActivityBarPart = struct {
         };
     }
 
+    pub fn attachWindow(self: *ActivityBarPart, window: *ui.Window, service: *ActivityService) !void {
+        const listener = try service.on_did_change_activity.listenSignal(self, onActivityChanged);
+        if (self.activity_listener) |old| old.dispose();
+        self.activity_listener = listener;
+        self.activity_service = service;
+        self.base.attachBeforePaint(window, .{ .context = self, .run = beforePaint, .order = 20 });
+        self.markDirty();
+    }
+
+    fn onActivityChanged(self: *ActivityBarPart) !void {
+        self.markDirty();
+        if (self.base.ui_window) |window| window.requestPresentation();
+    }
+
+    pub fn setThemeColors(self: *ActivityBarPart, palette: ?*const theme_colors_mod.ThemeColors) void {
+        self.theme = palette;
+        self.markDirty();
+    }
+
+    pub fn setSidebarFocused(self: *ActivityBarPart, focused: bool) void {
+        self.sidebar_focused = focused;
+    }
+
+    // Layout has already assigned the rail its cell bounds. The retained
+    // composite bar updates in the window's presentation phase.
+    fn beforePaint(context: *anyopaque) !void {
+        const self: *ActivityBarPart = @ptrCast(@alignCast(context));
+        const parent = self.base.parent orelse return;
+        const bounds = self.base.bounds orelse return;
+        try renderDom(self, self.activity_service, parent.ownerDocument(), bounds, self.activeIndex() orelse 0, self.sidebar_focused, self.theme);
+    }
+
     pub fn deinit(self: *ActivityBarPart) void {
+        if (self.activity_listener) |listener| listener.dispose();
         if (self.dom_root) |root| {
             if (self.dom_doc != null) root.remove();
         }
@@ -416,7 +453,9 @@ pub fn renderDom(
     if (!part.visible or width == 0 or height == 0) {
         if (part.dom_root) |root| {
             if (part.dom_doc == doc and part.dom_visible) {
-                try root.setStyle(.{ .display = .none });
+                var style = root.style();
+                style.display = .none;
+                try root.setStyle(style);
                 part.dom_visible = false;
             }
         }
@@ -484,7 +523,9 @@ pub fn renderDom(
         part.dom_overflow = overflow;
         part.dom_visible = true;
     } else if (!part.dom_visible) {
-        try root.setStyle(.{ .display = .block });
+        var style = root.style();
+        style.display = .block;
+        try root.setStyle(style);
         part.dom_visible = true;
     }
 }
@@ -728,27 +769,39 @@ test "activityBar: draws the active entry from the model" {
     });
     doc.setRoot(root);
 
+    var service = ActivityService.init(allocator);
+    defer service.deinit();
+    var output: std.Io.Writer.Allocating = .init(allocator);
+    defer output.deinit();
     var part = ActivityBarPart.init(allocator);
     defer part.deinit();
     for (default_activities) |activity| try part.addActivity(activity);
     try part.setVisible(true);
-    part.base.parent = root;
+    try part.base.create(root);
+    part.base.layout(3, 4, 0, 0);
+    try part.attachWindow(&surface, &service);
+    try std.testing.expect(try part.setActive("search"));
+    part.setSidebarFocused(true);
 
-    try renderDom(&part, null, doc, ui.Rect.fromFloats(0, 0, 3, 4), 1, true, null);
-    try surface.paintFrame();
+    try surface.render(&output.writer, .{});
     try std.testing.expectEqual(@as(u32, 'F'), surface.grid().cluster[surface.grid().index(1, 2)]);
     try std.testing.expectEqual(@as(u32, '▎'), surface.grid().cluster[surface.grid().index(0, 2)]);
 
-    var service = ActivityService.init(allocator);
-    defer service.deinit();
+    const retained = part.dom_root.?;
     try service.showViewContainerActivity("search", .{
         .id = "search.results",
         .badge = .{ .description = "572" },
     });
-    part.markDirty();
-    try renderDom(&part, &service, doc, ui.Rect.fromFloats(0, 0, 3, 4), 1, true, null);
-    try surface.paintFrame();
+    try surface.render(&output.writer, .{});
+    try std.testing.expectEqual(retained, part.dom_root.?);
     try std.testing.expectEqual(@as(u32, '•'), surface.grid().cluster[surface.grid().index(2, 2)]);
+
+    const style = retained.style();
+    part.base.layout(0, 4, 0, 0);
+    try surface.render(&output.writer, .{});
+    part.base.layout(3, 4, 0, 0);
+    try surface.render(&output.writer, .{});
+    try std.testing.expectEqualDeep(style, part.dom_root.?.style());
 }
 
 test "activityBar: the manage gear uses the activity foreground on hover" {

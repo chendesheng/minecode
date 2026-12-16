@@ -361,7 +361,10 @@ connects language clients, feature consumers and native launch options.
 
 ### Phase 5 — Remove centralized frame preparation
 
-- [ ] Move `renderActivityBar`, `renderSidebarContents`, `renderPanel`,
+- [x] ActivityBarPart and StatusbarPart register their own presentation hooks.
+  Layout supplies bounds. Activity and workspace events update bar state,
+  and each part releases its listeners and hook on disposal.
+- [ ] Move `renderSidebarContents`, `renderPanel`,
   `renderEditorGroups` and overlay preparation into the existing part,
   pane, editor and controller lifecycles. Retain their nodes across frames.
 - [x] Host text labels for list search, tree find, Problems filters and empty
