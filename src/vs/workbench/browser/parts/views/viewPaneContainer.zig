@@ -417,6 +417,7 @@ pub const ViewPaneContainer = struct {
         if (self.visible == visible) return;
         self.visible = visible;
         if (!visible) {
+            self.setFocused(false);
             self.cancelHeaderDrag();
             self.cancelSashDrag();
             if (self.element) |element| element.remove();
@@ -518,7 +519,7 @@ pub const ViewPaneContainer = struct {
     }
 
     fn updateFocusedBody(self: *ViewPaneContainer) void {
-        const next = if (self.focused and !self.fixed_header_focused and self.focused_header == null and self.active_id != null and self.model.isVisible(self.active_id.?) and !self.model.isCollapsed(self.active_id.?)) self.active_id else null;
+        const next = if (self.focused and !self.fixed_header_focused and self.focused_header == null and self.active_id != null and self.model.isVisible(self.active_id.?) and (self.isMergedView() or !self.model.isCollapsed(self.active_id.?))) self.active_id else null;
         if (next == null and self.focused_body == null) return;
         if (next) |id| if (idEquals(self.focused_body, id)) return;
         if (self.focused_body) |id| if (self.paneIndex(id)) |index| {

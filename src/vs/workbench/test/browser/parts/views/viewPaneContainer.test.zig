@@ -654,7 +654,12 @@ test "ViewPaneContainer: body visibility follows collapse, descriptor and compos
     try testing.expectEqual(changes, second.changes);
     container.setVisible(true);
     try testing.expect(second.visible and second.body);
+    // updateViewHeaders expands the merged pane despite its stored collapse.
+    try testing.expect(model.isCollapsed("second"));
+    container.setFocused(true);
+    try testing.expectEqualSlices(bool, &.{ true, false, true }, observer.focus.items);
     sidebar.unregisterViewPaneContainer(container);
+    try testing.expectEqualSlices(bool, &.{ true, false, true, false }, observer.focus.items);
     try testing.expectEqual(second.changes, observer.count);
     try testing.expect(observer.consistent);
     const count = observer.count;
