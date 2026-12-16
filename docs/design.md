@@ -666,7 +666,11 @@ tree's `src/vs/workbench/api/common/extensionHostMain.ts` with esbuild, so a
 full VS Code `out/` build is not required.
 The local transport follows VS Code's IPC endpoint contract: Unix domain sockets
 on macOS/Linux and native named pipes on Windows. The Node launcher and WorkerIo
-RPC dispatch are shared. Windows CI includes a pinned Node-host startup and
+RPC dispatch are shared. The extension startup worker waits for Ready on
+the frame queue's condition with an absolute deadline. Cancellation wakes
+that wait before joining the worker. After handoff the reader posts the
+window task on complete frames and EOF.
+Windows CI includes a pinned Node-host startup and
 extension activation/RPC interop test. The integrated terminal's Windows
 ConPTY worker runs inside the pty host process; readiness and exit cross the
 host IPC endpoint and are consumed by the terminal loop. Its native runtime

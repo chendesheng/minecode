@@ -1705,8 +1705,11 @@ extension from the editor's files or from the host process.
   `VSCODE_EXTHOST_IPC_HOOK`, redirect its stdio, and accept the connection with
   a timeout. The editor owns the child process and the accepted connection.
 - **Read.** The reader thread reads frames, validates the length cap, copies
-  the payload into the frame queue, and posts the window readiness task.
-  Partial reads and multiple frames per read are both normal.
+  the payload into the frame queue and wakes the waiting consumer. The
+  startup worker waits for Ready with a 60-second deadline. Canceling
+  startup wakes the worker before joining it. The window task takes
+  over for Initialized and live RPC, including messages already in the
+  queue. Partial reads and multiple frames per read are both normal.
 - **Write.** The main thread queues frames; the writer handles partial writes
   and backpressure. Request IDs are assigned on send; a reply that arrives
   after cancellation is dropped or resolved as canceled.

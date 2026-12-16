@@ -190,19 +190,21 @@ events now carry their document, whose `owner_window` identifies the owning
 window through `Window.windowOf`. Window teardown cancels every queued task
 before releasing the queue, and nested window-event deliveries are queued to
 preserve listener order. Key, mouse, UI and focus events traverse
-document-level and window-level listeners in capture/bubble order. Remaining contracts in the table (listeners on the
-Document/Window event path itself and disposable native readiness
-registrations) are still open; the ui HostLoop now has disposable descriptor
-registrations (`registerFd`/`unregisterFd`, safe against removal during
-dispatch, covered by `ui/tests/terminal_host.zig`) for PTY and extension
-transports to adopt. POSIX terminal instances now register their output and
+document-level and window-level listeners in capture/bubble order.
+The UI HostLoop has disposable descriptor registrations
+(`registerFd`/`unregisterFd`, safe against removal during dispatch,
+covered by `ui/tests/terminal_host.zig`). POSIX terminal instances now register their output and
 exit descriptors from `TerminalService.attachReadiness` (refreshed on group and
 editor instance changes, with input-triggered write-interest updates), and the
 terminal host loop no longer scans instances per wait. The POSIX pty-host pipe
 is also registered from TerminalService; Windows keeps its short deadline
 poll of that named-pipe transport (the handle is not pollable there) without
-scanning terminal instances. The extension transport still needs to adopt
-the same registrations.
+scanning terminal instances. The extension transport uses a reader thread for
+local sockets and named pipes. Before attachment the worker waits for
+complete frames, EOF or cancellation under the queue mutex. The reader
+then posts the window task, including for frames received during handoff.
+Disconnect removes that task and wakes waiters. The transport still uses
+its own reader and writer instead of native HostLoop registrations.
 
 ### Phase 2 — Complete service instantiation
 
@@ -1622,6 +1624,23 @@ lower and arrow median, p95 and maximum were higher in this sample.
 Installed launch ranges overlapped. Early four-second CPU medians were
 0.315 and 0.325 seconds. Settled four-second intervals used 0–0.01 CPU
 seconds and emitted zero bytes. These results cover macOS only.
+
+### Extension startup verification on 2026-12-17
+
+At `f54eaf71f` on macOS arm64 with Zig 0.17.1, the same release
+command as the query layout checkpoint completed 218/218 steps.
+Zig reported 5,191 passes and 106 skips with cached steps. The extension
+host suite ran 43 tests and skipped two. This includes the Ready wait,
+silent-peer deadline, cancellation, and pinned Node startup. An initial
+run caught a double unlock after a complete frame. Both reader paths now
+release their own queue lock.
+
+A fresh Debug install passed 86/86 offline scenarios including transport
+and Git pager. Independent PTYs verified byte-exact redirected input,
+early display, later chunks, a split UTF-8 sequence, EOF and cancellation
+during a pending read. Both merge choices saved the expected result and
+left the input files unchanged. The performance comparison above predates
+the handshake change.
 
 **Done** means all seven baseline production files are retired, the pager and
 Git patch parser remain separately testable, and the executable uses
