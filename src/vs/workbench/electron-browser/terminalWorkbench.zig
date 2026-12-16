@@ -4914,17 +4914,13 @@ pub const TerminalWorkbench = struct {
         const focused = doc.focusedElement();
         if (focused == null and !status_focused and !bar_focused) return false;
         const in_overlay = if (focused) |target| self.layout.isOverlayTarget(target) else false;
-        if (!in_overlay and focused != null and self.layout.main_container != null and self.layout.main_container.?.contains(focused)) {
-            const activity = self.activity_bar_part.dom_root;
-            const horizontal = self.sidebar_part.bar_element;
-            const in_activity_bar = (activity != null and activity.?.contains(focused)) or
-                (horizontal != null and horizontal.?.contains(focused));
-            const in_status_bar = status_focused and
-                status.element != null and status.element.?.contains(focused);
-            const in_tabs = if (self.activePane()) |pane| pane.tab_dom_root != null and pane.tab_dom_root.?.contains(focused) else false;
-            const panel_title = self.panel_part.base.title_area;
-            const in_panel_title = self.panel_part.visible and panel_title != null and panel_title.?.contains(focused);
-            if (!bar_focused and !in_activity_bar and !in_status_bar and !in_tabs and !in_panel_title and self.titlebar_part.action != focused) return false;
+        if (!in_overlay and !bar_focused and !status_focused) {
+            // Only mounted bodies with a native input adapter defer dispatch.
+            // The rest of the document follows focus, including nested fields.
+            const target = focused orelse return false;
+            if (self.panel_part.pane.activeContainer()) |body| if (body.contains(target)) return false;
+            if (self.sidebar_part.pane.activeContainer()) |body| if (body.contains(target)) return false;
+            if (self.activeTab()) |tab| if (tab.hasNativeKeyFocus(target)) return false;
         }
         doc.dispatchEvent(event);
         if (event.default_prevented or event.propagation_stopped or in_overlay) return true;

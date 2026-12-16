@@ -1,0 +1,29 @@
+file first.txt "StartingFileText\n"
+file target.txt "Before\none: FirstOnlyToken\nAnotherLine\ntwo: SecondOnlyToken\nAfter\n"
+launch first.txt --cols 110 --rows 28
+expect screen(.editor) "StartingFileText"
+type Ctrl+P ">Open New Search Editor"
+expect screen(.picker) "Open New Search Editor"
+type Enter
+expect-not screen(.picker) "Open New Search Editor"
+type "FirstOnlyToken" Enter
+expect-all
+    expect screen(.editor) "target.txt"
+    expect screen(.editor) "one: FirstOnlyToken"
+end
+type Escape Shift+Tab Ctrl+A "SecondOnlyToken" Enter
+expect-all
+    expect screen(.editor) "target.txt"
+    expect screen(.editor) "two: SecondOnlyToken"
+    expect-not screen(.editor) "FirstOnlyToken"
+end
+
+# Open the matched source from the result editor with a single Enter.
+type Escape
+click .editor, on-row="two:", text="SecondOnlyToken"
+type Enter
+expect-all
+    expect screen(.editor) "Before"
+    expect screen(.editor) "After"
+    expect screen(.status) "Ln 4,"
+end

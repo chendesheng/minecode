@@ -222,6 +222,12 @@ pub const SearchWidget = struct {
             self.setBoxFocus(self.input(field), self.focused and self.focus_control == null and self.focus_field == field);
         }
         self.setBoxFocus(&self.context_lines, self.focused and self.focus_control == .context_lines);
+        // Icon controls in the query form share a single keyboard target.
+        if (self.editor_mode) if (self.element) |form| {
+            if (self.focused and self.focus_control != null and self.focus_control != .context_lines) {
+                _ = form.focus();
+            } else form.blur();
+        };
     }
 
     fn setBoxFocus(self: *SearchWidget, box: *ui.InputBox, wanted: bool) void {
@@ -311,6 +317,10 @@ pub const SearchWidget = struct {
             _ = try doc.registerSheet(search_editor_css.sheet);
             const node = try doc.createElement(.div);
             try node.addClass(css.Class.search_view);
+            if (self.editor_mode) {
+                node.setFocusable(true);
+                try node.setTabIndex(-1);
+            }
             self.element = node.retain();
             break :create node;
         };

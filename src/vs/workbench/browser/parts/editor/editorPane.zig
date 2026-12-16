@@ -84,7 +84,6 @@ pub const TextEditorHeader = struct {
     dispose: *const fn (*anyopaque) void,
     set_theme: ?*const fn (*anyopaque, ?*const theme_colors_mod.ThemeColors) void = null,
     paint: ?*const fn (*anyopaque, *ui.Node, usize, usize, usize, usize) anyerror!void = null,
-    handle_key: ?*const fn (*anyopaque, *ui.KeyEvent) bool = null,
     element: ?*const fn (*anyopaque) ?*ui.Node = null,
     trigger_action: ?*const fn (*anyopaque) void = null,
 };
@@ -287,7 +286,6 @@ pub const Tab = struct {
     registered_pane: ?RegisteredPane = null,
     terminal_control: ?TerminalControl = null,
     text_editor_header: ?TextEditorHeader = null,
-    header_tab_focused: bool = false,
     image_runtime: ?*ui.image.Runtime = null,
     /// Io handed over by the workbench for async preview/image loads.
     async_io: ?Io = null,
@@ -813,11 +811,13 @@ pub const Tab = struct {
         }
     }
 
-    pub fn handleHeaderKey(self: *Tab, event: *ui.KeyEvent) bool {
-        if (!self.header_tab_focused) return false;
-        const header = self.text_editor_header orelse return false;
-        const handle_key = header.handle_key orelse return false;
-        return handle_key(header.context, event);
+    /// Mounted query controls use ordinary DOM dispatch. The editor body
+    /// still runs through its native input adapter before DOM defaults.
+    pub fn hasNativeKeyFocus(self: *const Tab, target: *ui.Node) bool {
+        const element = self.element orelse return false;
+        if (!element.contains(target)) return false;
+        if (self.headerElement()) |header| if (header.contains(target)) return false;
+        return true;
     }
 
     /// A pane that accepts window coordinates can receive pointer events
@@ -985,7 +985,6 @@ pub const Tab = struct {
         } else if (self.diff) |diff| {
             diff.widget.setEditorFocused(focused);
         } else if (self.text_editor_header) |header| {
-            self.header_tab_focused = focused;
             const in_header = header.set_focused(header.context, focused);
             _ = self.view.setFocused(focused and !in_header);
         } else _ = self.view.setFocused(focused);

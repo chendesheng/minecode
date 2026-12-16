@@ -1126,7 +1126,6 @@ const InputDelivery = struct {
                 if (try workbench.terminal_controller.handleKey(event)) return;
                 if (workbench.panel_part.dispatchKey(event)) return;
                 if (workbench.sidebar_part.dispatchKey(event)) return;
-                if (workbench.activeTab()) |tab| if (tab.handleHeaderKey(event)) return;
 
                 if (self.helix_runtime.host orelse self.vim_runtime.host) |host| {
                     const editor_focused = workbench.focus == .editor;

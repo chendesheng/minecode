@@ -7050,12 +7050,12 @@ test "Workbench: search editor shows query controls and reruns with independent 
     var enter = ui.KeyEvent{ .key = .enter };
     workbench.setFocus(.sidebar);
     try std.testing.expect(!query.form.focused);
-    try std.testing.expect(!tab.handleHeaderKey(&enter));
+    try std.testing.expect(!query.form.element.?.contains(workbench.ui_window.document().focusedElement()));
     workbench.focusEditor();
     // The active query accepts input before another frame is presented.
     try std.testing.expect(query.form.focused);
     try std.testing.expect(query.form.search.currentNode().? == workbench.ui_window.document().focusedElement());
-    try std.testing.expect(tab.handleHeaderKey(&enter));
+    try std.testing.expect(workbench.dispatchFocusedDomKey(&enter));
     try waitForSearch(workbench);
     try std.testing.expect(workbench.activeTab() == tab);
     try std.testing.expectEqualStrings("Search: beta", input.base.getName());
@@ -7103,7 +7103,7 @@ test "Workbench: search editor shows query controls and reruns with independent 
 
     query.form.focusField(.includes);
     try query.form.setValue(.includes, "*.zig");
-    try std.testing.expect(tab.handleHeaderKey(&enter));
+    try std.testing.expect(workbench.dispatchFocusedDomKey(&enter));
     try waitForSearch(workbench);
     try renderFrame(workbench, &rendered.writer);
     tab.view.invalidate();
@@ -7113,12 +7113,19 @@ test "Workbench: search editor shows query controls and reruns with independent 
     defer allocator.free(no_results_row);
     try std.testing.expect(std.mem.indexOf(u8, no_results_row, "No Results") != null);
     try query.form.setValue(.includes, "");
-    try std.testing.expect(tab.handleHeaderKey(&enter));
+    try std.testing.expect(workbench.dispatchFocusedDomKey(&enter));
     try waitForSearch(workbench);
 
     query.setQueryFocused(false);
     try tab.editor.setCursorPosition(.{ .lineNumber = 4, .column = 6 });
-    try std.testing.expect(tab.handleHeaderKey(&enter));
+    var previous = ui.KeyEvent{ .key = .backtab };
+    try std.testing.expect(tab.view.dispatchKey(&previous));
+    try std.testing.expect(query.form.focused);
+    var escape = ui.KeyEvent{ .key = .escape };
+    try std.testing.expect(workbench.dispatchFocusedDomKey(&escape));
+    try std.testing.expect(!query.form.focused);
+    enter = .{ .key = .enter };
+    try std.testing.expect(tab.view.dispatchKey(&enter));
     try std.testing.expect(workbench.activeTab() != tab);
     try std.testing.expectEqual(@as(usize, 4), workbench.activeTab().?.editor.modelCursorPosition().lineNumber);
 
@@ -7127,7 +7134,7 @@ test "Workbench: search editor shows query controls and reruns with independent 
     query.setQueryFocused(true);
     query.form.focusField(.search);
     try query.form.setValue(.search, "");
-    try std.testing.expect(tab.handleHeaderKey(&enter));
+    try std.testing.expect(workbench.dispatchFocusedDomKey(&enter));
     try waitForSearch(workbench);
     try std.testing.expect(sidebar.controller.refresh_at == null);
     try std.testing.expectEqualStrings("alpha", sidebar.widget.value(.search));

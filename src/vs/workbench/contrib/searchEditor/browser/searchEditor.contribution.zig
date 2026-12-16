@@ -52,7 +52,6 @@ fn createPane(context: *anyopaque, base: *EditorInput, _: pane_registry.PanePlac
             .dispose = Header.dispose,
             .set_theme = Header.setTheme,
             .paint = Header.paint,
-            .handle_key = Header.handleKey,
             .element = Header.element,
             .trigger_action = Header.triggerAction,
         },
@@ -85,9 +84,6 @@ const Header = struct {
         if (parent.ownerDocument().defaultView()) |window| query.form.cell_borders = window.cellBorders();
         const origin = parent.boundingRect();
         try query.renderForm(parent, x -| origin.x.snap(), y -| origin.y.snap(), width, height);
-    }
-    fn handleKey(ctx: *anyopaque, event: *ui.KeyEvent) bool {
-        return input(ctx).search_editor.dispatchKey(event);
     }
     fn element(ctx: *anyopaque) ?*ui.Node {
         return input(ctx).search_editor.form.element;

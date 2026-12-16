@@ -41,6 +41,7 @@ pub const SearchEditor = struct {
     results: ?struct {
         editor: *Editor,
         mouse_listener: usize,
+        key_listener: usize,
         context: *anyopaque,
         open: *const fn (*anyopaque, []const u8, ?Range) anyerror!void,
     } = null,
@@ -83,10 +84,7 @@ pub const SearchEditor = struct {
     }
 
     pub fn deinit(self: *SearchEditor) void {
-        if (self.results) |results| results.editor.on_did_mouse_event.unlisten(results.mouse_listener);
-        if (self.form.element) |form| if (form.parent) |parent| {
-            _ = parent.removeEventListener(.{ .context = self, .key_down = onResultKey });
-        };
+        self.unregisterEditorListeners();
         serialization.freeLocations(self.allocator, self.files);
         self.on_did_change_query_focus.deinit();
         self.model.deinit();
@@ -128,18 +126,28 @@ pub const SearchEditor = struct {
     pub fn renderForm(self: *SearchEditor, parent: *ui.Node, left: usize, top: usize, width: usize, height: usize) !void {
         const create = self.form.element == null;
         try self.form.render(parent, left, top, width, height);
-        if (create) try parent.addEventListener(.{ .context = self, .key_down = onResultKey });
         if (create) try self.form.element.?.addEventListener(.{ .context = self, .capture = true, .key_down = onKeyDown, .mouse_down = onMouse, .mouse_move = onMouse, .mouse_up = onMouse });
     }
 
     pub fn registerEditorListeners(self: *SearchEditor, editor: *Editor, context: *anyopaque, open: *const fn (*anyopaque, []const u8, ?Range) anyerror!void) !void {
-        if (self.results) |results| results.editor.on_did_mouse_event.unlisten(results.mouse_listener);
+        const mouse_listener = try editor.on_did_mouse_event.listen(self, onResultMouse);
+        errdefer editor.on_did_mouse_event.unlisten(mouse_listener);
+        const key_listener = try editor.on_did_key_down.listen(self, onResultKey);
+        self.unregisterEditorListeners();
         self.results = .{
             .editor = editor,
-            .mouse_listener = try editor.on_did_mouse_event.listen(self, onResultMouse),
+            .mouse_listener = mouse_listener,
+            .key_listener = key_listener,
             .context = context,
             .open = open,
         };
+    }
+
+    fn unregisterEditorListeners(self: *SearchEditor) void {
+        const results = self.results orelse return;
+        self.results = null;
+        results.editor.on_did_key_down.unlisten(results.key_listener);
+        results.editor.on_did_mouse_event.unlisten(results.mouse_listener);
     }
 
     fn onResultMouse(e: @import("../../../../editor/browser/editorBrowser.zig").EditorMouseEvent, self: *SearchEditor) !void {
@@ -154,9 +162,16 @@ pub const SearchEditor = struct {
         if (self.openTarget(position)) e.event.preventDefault();
     }
 
-    fn onResultKey(ctx: ?*anyopaque, event: *ui.KeyEvent) void {
-        const self: *SearchEditor = @ptrCast(@alignCast(ctx.?));
-        if (self.query_focused or event.default_prevented or event.key != .enter or event.mods.alt or event.mods.ctrl) return;
+    fn onResultKey(event: *ui.KeyEvent, self: *SearchEditor) !void {
+        if (self.query_focused or event.default_prevented) return;
+        if (event.key == .tab or event.key == .backtab) {
+            if (self.handleKey(event)) {
+                event.preventDefault();
+                event.stopPropagation();
+            }
+            return;
+        }
+        if (event.key != .enter or event.mods.alt or event.mods.ctrl) return;
         const results = self.results orelse return;
         if (self.openTarget(results.editor.modelCursorPosition())) {
             event.preventDefault();
@@ -192,16 +207,6 @@ pub const SearchEditor = struct {
             event.preventDefault();
             event.stopPropagation();
         }
-    }
-
-    pub fn dispatchKey(self: *SearchEditor, event: *const ui.KeyEvent) bool {
-        const form = self.form.element orelse return false;
-        if (!self.query_focused and event.key != .tab and event.key != .backtab) {
-            if (event.key != .enter) return false;
-            var key = event.*;
-            return !(form.parent orelse return false).dispatchEvent(&key);
-        }
-        return @import("../../../../base/browser/ui/viewBody.zig").ViewBody.dispatchKeyTo(form, event);
     }
 
     pub fn handleKey(self: *SearchEditor, event: *ui.KeyEvent) bool {
