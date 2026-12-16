@@ -165,7 +165,6 @@ pub const Host = struct {
     group_menus: ?struct { service: *MenuService, keys: keys.IContextKeyService } = null,
     editor_service: ?@import("../../../services/editor/common/editorService.zig").IEditorService = null,
     resource_action: ?*const fn (context: *anyopaque, action: ResourceAction, resource: *ISCMResource) anyerror!void = null,
-    refresh: *const fn (context: *anyopaque) void,
     focus_editor: *const fn (context: *anyopaque) void,
     context_menu: ?@import("../../../../platform/contextview/browser/contextMenuService.zig").IContextMenuService = null,
     views_service: ?@import("../../../services/views/common/viewsService.zig").IViewsService = null,
@@ -1414,7 +1413,8 @@ pub const SCMViewPane = struct {
             .char => |ch| {
                 if (ch == ' ') return self.toggleSelected();
                 if (ch == 'r' or ch == 'R') {
-                    self.host.refresh(self.host.context);
+                    // Terminal shortcut for the current provider's refresh action.
+                    if (self.activeRepository()) |repo| repo.provider.refresh();
                     return true;
                 }
                 return false;
@@ -2836,7 +2836,6 @@ const GroupSpec = struct {
 const TestHost = struct {
     opened: usize = 0,
     last_action: ?ResourceAction = null,
-    refreshed: usize = 0,
     focused: usize = 0,
     committed: usize = 0,
     statuses: usize = 0,
@@ -2856,11 +2855,6 @@ const TestHost = struct {
     fn runAction(context: *anyopaque, action: ResourceAction, _: *ISCMResource) anyerror!void {
         const self: *TestHost = @ptrCast(@alignCast(context));
         self.last_action = action;
-    }
-
-    fn refresh(context: *anyopaque) void {
-        const self: *TestHost = @ptrCast(@alignCast(context));
-        self.refreshed += 1;
     }
 
     fn focusEditor(context: *anyopaque) void {
@@ -2958,6 +2952,7 @@ const TestProvider = struct {
     group_slice: [4]*scm.ISCMResourceGroup = undefined,
     group_count: usize = 0,
     host: ?*TestHost = null,
+    refreshed: usize = 0,
     input: ?ISCMInput = null,
 
     groups_changed: Emitter(void) = undefined,
@@ -2965,6 +2960,7 @@ const TestProvider = struct {
 
     fn init(self: *TestProvider, allocator: Allocator, specs: []const GroupSpec) !void {
         self.allocator = allocator;
+        self.refreshed = 0;
         self.group_count = specs.len;
         self.groups_changed = Emitter(void).init(allocator);
         self.resources_changed = Emitter(void).init(allocator);
@@ -2981,6 +2977,7 @@ const TestProvider = struct {
             .root_path = test_root,
             .detail = "main",
             .groups_fn = groupsThunk,
+            .refresh_fn = refresh,
             .on_did_change_resource_groups = &self.groups_changed,
             .on_did_change_resources = &self.resources_changed,
         };
@@ -2991,6 +2988,11 @@ const TestProvider = struct {
             try self.groups[index].init(allocator, self, spec);
             self.group_slice[index] = &self.groups[index].base;
         }
+    }
+
+    fn refresh(context: *anyopaque) void {
+        const self: *TestProvider = @ptrCast(@alignCast(context));
+        self.refreshed += 1;
     }
 
     fn deinit(self: *TestProvider) void {
@@ -3044,7 +3046,6 @@ const Fixture = struct {
         self.view = SCMViewPane.init(allocator, &self.interface, .{
             .context = &self.host,
             .open_change = TestHost.openChange,
-            .refresh = TestHost.refresh,
             .focus_editor = TestHost.focusEditor,
             .status = TestHost.status,
         });
@@ -3135,7 +3136,6 @@ test "scmView: welcome text without providers" {
     var view = SCMViewPane.init(allocator, &interface, .{
         .context = &host,
         .open_change = TestHost.openChange,
-        .refresh = TestHost.refresh,
         .focus_editor = TestHost.focusEditor,
         .status = TestHost.status,
     });
@@ -3692,10 +3692,17 @@ test "scmView: selection survives refresh and the title keeps its primary action
     try testing.expectEqualStrings(REFRESH_ACTION_ID, actions[1].id);
     try testing.expectEqualStrings(CHANGES_MENU_ACTION_ID, actions[2].id);
 
-    // 'r' asks the host to refresh.
     var char_event = ui.KeyEvent{ .key = .{ .char = 'r' } };
     try testing.expect(try view.handleKey(&char_event));
-    try testing.expectEqual(@as(usize, 1), fixture.host.refreshed);
+    try testing.expectEqual(@as(usize, 1), fixture.provider.refreshed);
+    char_event = .{ .key = .{ .char = 'R' } };
+    try testing.expect(try view.handleKey(&char_event));
+    try testing.expectEqual(@as(usize, 2), fixture.provider.refreshed);
+
+    fixture.provider.base.refresh_fn = null;
+    char_event = .{ .key = .{ .char = 'r' } };
+    try testing.expect(try view.handleKey(&char_event));
+    try testing.expectEqual(@as(usize, 2), fixture.provider.refreshed);
 }
 
 test "scmView: long and wide labels are clipped with an ellipsis" {
@@ -3841,7 +3848,7 @@ test "scmView: commit message input and commit button" {
     input.setValue("", false);
     view.refresh();
     // Accept does not force an unrelated refresh before completion.
-    try testing.expectEqual(@as(usize, 0), fixture.host.refreshed);
+    try testing.expectEqual(@as(usize, 0), fixture.provider.refreshed);
     try testing.expect(try clickAt(view, rect, 6, 3));
     try testing.expect(!view.input_focused);
 

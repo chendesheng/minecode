@@ -129,6 +129,12 @@ pub const ISCMProvider = struct {
     on_did_change_resources: *Emitter(void),
     dispose_fn: ?*const fn (context: *anyopaque) void = null,
 
+    /// Terminal provider capability for manual refresh. Extension-host
+    /// providers without a native callback retain their contributed actions.
+    pub fn refresh(self: *const ISCMProvider) void {
+        if (self.refresh_fn) |run| run(self.context);
+    }
+
     pub fn groups(self: ISCMProvider) []const *ISCMResourceGroup {
         return self.groups_fn(self.context);
     }

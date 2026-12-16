@@ -437,8 +437,7 @@ pub const SCMContribution = struct {
     pub fn refreshActiveRepository(self: *SCMContribution) void {
         const views = self.view_service_api orelse return;
         const entry = views.activeRepository() orelse return;
-        const provider = entry.repository.provider;
-        if (provider.refresh_fn) |refresh| refresh(provider.context);
+        entry.repository.provider.refresh();
     }
 
     pub fn onDidRunOperation(context: *anyopaque) void {

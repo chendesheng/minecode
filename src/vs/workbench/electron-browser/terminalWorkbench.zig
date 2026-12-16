@@ -3705,7 +3705,6 @@ pub const TerminalWorkbench = struct {
                 .context = self,
                 .open_change = scmViewOpen,
                 .resource_action = scmViewResourceAction,
-                .refresh = scmRefresh,
                 .focus_editor = scmFocusEditor,
                 .status = scmViewStatus,
             },
