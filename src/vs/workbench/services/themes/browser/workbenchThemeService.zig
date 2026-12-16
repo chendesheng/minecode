@@ -497,7 +497,7 @@ pub const ThemeService = struct {
     }
 
     pub fn interface(self: *ThemeService) theme_service.IThemeService {
-        return .{ .context = self, .get_color_theme = getColorThemeContext };
+        return .{ .context = self, .get_color_theme = getColorThemeContext, .on_did_color_theme_change = &self.onDidColorThemeChange };
     }
 
     fn getColorThemeContext(context: *anyopaque) IColorTheme {

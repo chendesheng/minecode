@@ -476,7 +476,6 @@ pub const TerminalWorkbench = struct {
     editor_features: ?*EditorFeatures,
     sticky_definition: sticky_definition_mod.Cache = .{},
     definitions_peek: definitions_peek_controller.Controller(Tab),
-    document_semantic_tokens: ?*@import("../../editor/contrib/semanticTokens/browser/documentSemanticTokens.zig").DocumentSemanticTokensFeature = null,
     marker_service: MarkerService,
     marker_decorations: ?*MarkerDecorationsService = null,
     snippets: SnippetsService,
@@ -694,7 +693,6 @@ pub const TerminalWorkbench = struct {
         self.link_opener = .{ .context = self, .open_url = openLinkUrlCallback };
         self.paste_drop_controller = .{ .editor_context = self, .active_editor = paletteEditorErased };
         self.language_features = null;
-        self.document_semantic_tokens = null;
         // Files configuration and tasks need diagnostics before Ready.
         // Editors borrow the same store until their decorations are disposed.
         self.marker_service = .init(allocator);
@@ -2452,7 +2450,7 @@ pub const TerminalWorkbench = struct {
         self.window_keybindings.deinit();
         self.user_keybindings.destroy();
         self.icon_registry.deinit();
-        if (self.document_semantic_tokens) |feature| feature.shutdown();
+        if (self.editor_features) |features| features.shutdown();
         self.theme_controller.deinit();
         if (self.markdown) |*extension| extension.deactivate();
         self.quick_access.deinit();
@@ -2506,14 +2504,12 @@ pub const TerminalWorkbench = struct {
         self.preferences.deinit();
         if (self.configuration_registry) |registry| registry.deinit();
         if (self.editor_features) |features| features.disposeTokens();
-        self.document_semantic_tokens = null;
         self.tab_focus.deinit();
         self.text_model_resolver.deinit();
         if (self.language_catalog) |catalog| catalog.deinit();
         self.language_catalog = null;
         self.language_catalog_api = null;
         self.word_highlight_session.deinit();
-        if (self.editor_features) |features| features.detachEditors();
         self.code_editors.deinit();
         // Disposing diff editors and their controllers can cancel pending JSON/Markdown requests.
         self.json_runtime.deinit();
@@ -3436,10 +3432,9 @@ pub const TerminalWorkbench = struct {
             .window = &self.window_events,
             .resources = self.textResourceConfiguration(),
             .configuration = self.configuration_api,
-            .theme = if (self.theme_controller.theme_service) |service| service.getActiveTheme().interface() else null,
+            .themes = (try self.ensureThemeService()).interface(),
         });
         self.editor_features = providers;
-        self.document_semantic_tokens = providers.tokens;
         self.language_features = features;
         self.marker_decorations = providers.decorations;
         self.outline_service.notifyOutlineChanged();
@@ -5431,11 +5426,6 @@ fn themeEnsureConfiguration(context: *anyopaque) void {
     self.ensureConfiguration() catch {};
 }
 
-fn themeUpdateSemantic(context: *anyopaque, service: *theme_service_mod.ThemeService) void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    if (self.document_semantic_tokens) |feature| feature.setTheme(service.getActiveTheme().interface());
-}
-
 fn themeSyncIconPresentation(context: *anyopaque) void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     self.syncIconPresentation();
@@ -5478,7 +5468,6 @@ fn themeLifecycleHost(workbench: *TerminalWorkbench) theme_controller_mod.Host {
         .prepare_theme_service = themePrepareService,
         .attach_theme_service = themeAttachService,
         .ensure_configuration = themeEnsureConfiguration,
-        .update_semantic_theme = themeUpdateSemantic,
         .sync_icon_presentation = themeSyncIconPresentation,
         .decorate_palette = themeDecoratePalette,
         .apply_theme_to_parts = themeApplyToParts,

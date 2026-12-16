@@ -391,11 +391,11 @@ pub const EditorFeatures = struct {
         models: @import("common/services/modelService.zig").IModelService,
         window: *@import("../base/common/windowDispatch.zig").Queue,
         resources: ?@import("common/services/textResourceConfiguration.zig").ITextResourceConfigurationService,
-        theme: ?@import("../platform/theme/common/themeService.zig").IColorTheme,
+        themes: @import("../platform/theme/common/themeService.zig").IThemeService,
     };
 
     pub fn registerServices(self: *EditorFeatures, services: *@import("../platform/instantiation/common/serviceCollection.zig").ServiceCollection, deps: Services) !void {
-        self.tokens = try semantic.DocumentSemanticTokensFeature.create(self.allocator, deps.models, &self.features.document_semantic_tokens_provider, deps.window, deps.resources, deps.configuration.on_did_change_configuration, deps.theme);
+        self.tokens = try semantic.DocumentSemanticTokensFeature.create(self.allocator, deps.models, &self.features.document_semantic_tokens_provider, deps.window, deps.resources, deps.configuration.on_did_change_configuration, deps.themes);
         if (deps.editors.on_code_editor_add) |added| self.code_added = try added.listenDisposable(self, onCodeEditorAdd);
         if (deps.editors.on_diff_editor_add) |added| self.diff_added = try added.listenDisposable(self, onDiffEditorAdd);
         // Publish the three borrowed instances together. A failed allocation
@@ -446,6 +446,13 @@ pub const EditorFeatures = struct {
         self.code_added = null;
         if (self.diff_added) |listener| listener.dispose();
         self.diff_added = null;
+    }
+
+    // Editor contributions can outlive configuration and theme services
+    // during teardown. Stop their requests while the models are still live.
+    pub fn shutdown(self: *EditorFeatures) void {
+        self.detachEditors();
+        if (self.tokens) |tokens| tokens.shutdown();
     }
 
     pub fn disposeTokens(self: *EditorFeatures) void {

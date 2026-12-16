@@ -201,11 +201,12 @@ pub const ViewportSemanticTokensContribution = struct {
         const model = self.model orelse return;
         if (model.hasCompleteSemanticTokens()) return;
         const svc = self.services orelse return;
-        if (!config.isSemanticColoringEnabled(model, svc.document.styling_service.theme, svc.document.configuration)) {
+        const theme = svc.document.styling_service.currentTheme();
+        if (!config.isSemanticColoringEnabled(model, theme, svc.document.configuration)) {
             if (model.hasSomeSemanticTokens()) try model.setSemanticTokens(null, false);
             return;
         }
-        if (svc.document.styling_service.theme == null or !svc.registry.has(model)) return;
+        if (theme == null or !svc.registry.has(model)) return;
         const visible = self.editor.visibleModelRange();
         const first = @min(model.getLineCount(), @max(1, visible.startLineNumber));
         const last = @max(first, @min(model.getLineCount(), visible.endLineNumber));

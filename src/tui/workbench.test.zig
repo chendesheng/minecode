@@ -24481,7 +24481,7 @@ test "Workbench: viewport semantic tokens defer configuration reads on scroll" {
     try wb.enableLanguageFeatures();
     const editor = wb.activeTab().?.editor;
     const viewport = editor.getContribution(@import("../vs/editor/contrib/semanticTokens/browser/viewportSemanticTokens.zig").ViewportSemanticTokensContribution).?;
-    const feature = wb.document_semantic_tokens.?;
+    const feature = viewport.services.?.document;
     const previous = feature.configuration.?;
     try std.testing.expect(viewport.model == editor.model);
     const config = @import("../vs/platform/configuration/common/configuration.zig");

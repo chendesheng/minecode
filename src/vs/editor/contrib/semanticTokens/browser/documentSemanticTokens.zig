@@ -34,15 +34,17 @@ pub const DocumentSemanticTokensFeature = struct {
     remove_listener: ?usize = null,
     registry_listener: ?usize = null,
     configuration_listener: ?usize = null,
+    theme_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
 
-    pub fn create(a: std.mem.Allocator, models: model_service.IModelService, registry: *Registry, window: *dispatch.Queue, cfg: ?resource_config.ITextResourceConfigurationService, cfg_events: ?*@import("../../../../base/common/event.zig").Emitter(configuration.Change), current_theme: ?theme_service.IColorTheme) !*DocumentSemanticTokensFeature {
+    pub fn create(a: std.mem.Allocator, models: model_service.IModelService, registry: *Registry, window: *dispatch.Queue, cfg: ?resource_config.ITextResourceConfigurationService, cfg_events: ?*@import("../../../../base/common/event.zig").Emitter(configuration.Change), themes: theme_service.IThemeService) !*DocumentSemanticTokensFeature {
         const self = try a.create(DocumentSemanticTokensFeature);
-        self.* = .{ .allocator = a, .models = models, .registry = registry, .window = window, .configuration = cfg, .configuration_events = cfg_events, .styling_service = .{ .theme = current_theme }, .on_changed = .init(a), .watchers = .init(a) };
+        self.* = .{ .allocator = a, .models = models, .registry = registry, .window = window, .configuration = cfg, .configuration_events = cfg_events, .styling_service = .{ .themes = themes }, .on_changed = .init(a), .watchers = .init(a) };
         errdefer self.dispose();
         self.add_listener = try models.on_model_added.listen(self, onAdded);
         self.remove_listener = try models.on_model_removed.listen(self, onRemoved);
         self.registry_listener = try registry.on_did_change.listen(self, onRegistry);
         if (cfg_events) |events| self.configuration_listener = try events.listen(self, onConfiguration);
+        self.theme_listener = try themes.on_did_color_theme_change.listenSignal(self, onThemeChanged);
         const existing = try models.getModels(a);
         defer a.free(existing);
         for (existing) |resolved| try self.add(resolved.textEditorModel);
@@ -52,22 +54,28 @@ pub const DocumentSemanticTokensFeature = struct {
         if (self.add_listener) |id| self.models.on_model_added.unlisten(id);
         if (self.remove_listener) |id| self.models.on_model_removed.unlisten(id);
         if (self.registry_listener) |id| self.registry.on_did_change.unlisten(id);
-        if (self.configuration_listener) |id| self.configuration_events.?.unlisten(id);
+        self.detachServices();
         var it = self.watchers.valueIterator();
         while (it.next()) |watcher| watcher.*.dispose();
         self.watchers.deinit();
         self.on_changed.deinit();
         self.allocator.destroy(self);
     }
-    pub fn shutdown(self: *DocumentSemanticTokensFeature) void {
+    fn detachServices(self: *DocumentSemanticTokensFeature) void {
+        if (self.theme_listener) |listener| listener.dispose();
+        self.theme_listener = null;
+        self.styling_service.themes = null;
         if (self.configuration_listener) |id| self.configuration_events.?.unlisten(id);
         self.configuration_listener = null;
         self.configuration_events = null;
         self.configuration = null;
-        self.setTheme(null);
     }
-    pub fn setTheme(self: *DocumentSemanticTokensFeature, current_theme: ?theme_service.IColorTheme) void {
-        self.styling_service.theme = current_theme;
+
+    pub fn shutdown(self: *DocumentSemanticTokensFeature) void {
+        self.detachServices();
+        self.resetAll();
+    }
+    fn onThemeChanged(self: *DocumentSemanticTokensFeature) !void {
         self.resetAll();
     }
     fn resetAll(self: *DocumentSemanticTokensFeature) void {
@@ -146,7 +154,8 @@ pub const ModelSemanticColoring = struct {
         self.previous_id = null;
     }
     fn enabled(self: *ModelSemanticColoring) bool {
-        return self.owner.styling_service.theme != null and config.isSemanticColoringEnabled(self.model, self.owner.styling_service.theme, self.owner.configuration);
+        const theme = self.owner.styling_service.currentTheme() orelse return false;
+        return config.isSemanticColoringEnabled(self.model, theme, self.owner.configuration);
     }
     fn rebind(self: *ModelSemanticColoring) !void {
         self.timer.schedule(null);

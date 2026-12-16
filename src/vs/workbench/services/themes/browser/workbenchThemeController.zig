@@ -48,7 +48,6 @@ pub const Host = struct {
     prepare_theme_service: *const fn (*anyopaque, *ThemeService) anyerror!void,
     attach_theme_service: *const fn (*anyopaque, *ThemeService) anyerror!void,
     ensure_configuration: *const fn (*anyopaque) void,
-    update_semantic_theme: *const fn (*anyopaque, *ThemeService) void,
     sync_icon_presentation: *const fn (*anyopaque) void,
     decorate_palette: *const fn (*anyopaque, *ThemeColors) void,
     apply_theme_to_parts: *const fn (*anyopaque, ?*const ThemeColors) void,
@@ -125,7 +124,6 @@ pub const Controller = struct {
     fn onColorThemeChanged(_: void, self: *Controller) !void {
         const service = self.theme_service orelse return;
         self.refreshSyntaxTheme(true);
-        self.host.update_semantic_theme(self.host.context, service);
         self.host.sync_icon_presentation(self.host.context);
         const palette = try self.host.allocator.create(ThemeColors);
         palette.* = ThemeColors.init(service.getActiveTheme());

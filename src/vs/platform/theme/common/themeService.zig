@@ -111,6 +111,9 @@ pub const IColorTheme = struct {
 pub const IThemeService = struct {
     context: *anyopaque,
     get_color_theme: *const fn (context: *anyopaque) IColorTheme,
+    // The terminal signal carries no borrowed theme. Read the current
+    // theme at delivery so a nested theme change cannot leave a stale value.
+    on_did_color_theme_change: *@import("../../../base/common/event.zig").Emitter(void),
 
     pub fn colorTheme(self: IThemeService) IColorTheme {
         return self.get_color_theme(self.context);

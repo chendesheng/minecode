@@ -7,12 +7,18 @@ const languages = @import("../languages.zig");
 const styling = @import("semanticTokensProviderStyling.zig");
 const contract = @import("semanticTokensStyling.zig");
 pub const SemanticTokensStylingService = struct {
-    theme: ?theme_service.IColorTheme = null,
+    themes: ?theme_service.IThemeService = null,
+
+    pub fn currentTheme(self: *const SemanticTokensStylingService) ?theme_service.IColorTheme {
+        const themes = self.themes orelse return null;
+        return themes.colorTheme();
+    }
+
     pub fn interface(self: *SemanticTokensStylingService) contract.ISemanticTokensStylingService {
         return .{ .context = self, .get_styling = getStyling };
     }
     fn getStyling(context: *anyopaque, a: std.mem.Allocator, legend: languages.SemanticTokensLegend, language: []const u8) ?styling.SemanticTokensProviderStyling {
         const self: *SemanticTokensStylingService = @ptrCast(@alignCast(context));
-        return .init(a, legend, self.theme orelse return null, language);
+        return .init(a, legend, self.currentTheme() orelse return null, language);
     }
 };
