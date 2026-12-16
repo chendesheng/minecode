@@ -163,8 +163,8 @@ Rules:
   | `splitview.css` | `0x0060` | split-view-view, hidden view |
   | `editorgroupview.css` | `0x0070` | editor-group-container, title, editor-instance, empty editor container, grid-view-container, editor group watermark and shortcut rows |
   | `editor.css` (viewport) | `0x0080` | monaco-editor, overflow-guard |
-  | `searchview.css` | `0x0090` | search-view, search-widgets-container, search-widget, search/replace containers, query details, file types and the DOM result rows (folder/file/line matches, replace preview, find-in-file match) |
-  | `searchEditor.css` | `0x00a0` | search-editor, context line input and toggle |
+  | `searchview.css` | `0x0090`–`0x00a3` | search-view, search-widgets-container, search-widget, search/replace containers, query details, file types and the DOM result rows (folder/file/line matches, replace preview, find-in-file match) |
+  | `searchEditor.css` | `0x00a8`–`0x00aa` | search-editor, context line input and toggle |
   | `scm.css` | `0x00b0` | commit input and split action button, Graph labels and badges |
   | Workbench `style.css` | `0x00c0` | main container, platform and modal-dialog visibility classes |
   | Workbench `part.css` | `0x00d0` | part containers, main window part names and position classes |
