@@ -10733,10 +10733,13 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(try pane.handle_key(pane.context, &expand));
             try Wait.children(ext, tree, 3);
             try std.testing.expectEqualStrings("Child", tree.tree.renderedItem(1).?.data.label);
-            try pane.mount.?(pane.context, window.ui_window.document().root.?);
-            try pane.render_body(pane.context, ui.Rect.fromFloats(0, 0, 28, 8), true);
-            try window.ui_window.paintFrame();
-            const row = try window.ui_window.grid().rowText(a, 2);
+            var frame: std.Io.Writer.Allocating = .init(a);
+            defer frame.deinit();
+            try window.ui_window.render(&frame.writer, .{});
+            const container = wb.activeSidebarViewContainer() orelse return error.MissingContainer;
+            const body = container.bodyRect("fixture.tree") orelse return error.MissingTreeBody;
+            // The first two rows are the message and the expanded parent.
+            const row = try window.ui_window.grid().rowText(a, body.y.snap() + 2);
             defer a.free(row);
             try std.testing.expect(std.mem.indexOf(u8, row, "Child") != null);
             var down = ui.KeyEvent{ .key = .down };
@@ -10822,10 +10825,11 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }
             try std.testing.expectEqualStrings("Panel row", tree.tree.renderedItem(0).?.data.label);
             const container = wb.panel_part.getViewPaneContainer(container_id) orelse return error.MissingContainer;
-            try container.create(window.ui_window.document().root.?);
-            try container.render(ui.Rect.fromFloats(0, 0, 32, 8), true, null);
-            try window.ui_window.paintFrame();
-            const row = try window.ui_window.grid().rowText(a, 0);
+            var frame: std.Io.Writer.Allocating = .init(a);
+            defer frame.deinit();
+            try window.ui_window.render(&frame.writer, .{});
+            const body = container.bodyRect("fixture.panel") orelse return error.MissingTreeBody;
+            const row = try window.ui_window.grid().rowText(a, body.y.snap());
             defer a.free(row);
             try std.testing.expect(std.mem.indexOf(u8, row, "Panel row") != null);
             try std.testing.expect(try wb.openPanelContainer(@import("../../contrib/markers/common/markers.zig").Markers.MARKERS_CONTAINER_ID));
