@@ -1422,6 +1422,43 @@ early display, later chunks, split UTF-8, EOF, cancellation during a
 pending read and both merge choices with saved output and intact sources.
 The timings above still refer to the earlier performance checkpoint.
 
+### Desktop and delayed service checkpoint (2026-12-17)
+
+On macOS arm64 with Zig 0.17.1, `2bc947533` passed the commands below.
+These runs predate the composite bar changes. Counts include overlapping
+suites and omit cached test executions.
+
+| Command or scenario | Result |
+| --- | --- |
+| `zig build check check-tests check-workbench ui-test test-e2e-runner test test-extension-host -Dtest-workers=4 -j4 --summary all` | 218/218 steps, 8,814 passes, 126 skips and 178 scripts validated |
+| `zig build -j2 --summary all` | 392/392 steps |
+| `zig build test-e2e-local -Dtest-workers=4 --prefix "$prefix" -- --suite offline` | 86/86 installed cases, including Git pager and merge |
+| Independent PTYs against that installation | Empty and byte-exact passthrough, progressive stream display, split UTF-8, cancellation during read, EOF, both merge choices and source preservation passed |
+
+Six interleaved Debug startup profiles per revision used the same baseline
+`app.zig` fixture, working directory, extension assets and seed `0x42`.
+Eight interleaved fresh profiles per installed build used a 120×28 PTY
+and 64 paced arrow keys each.
+
+| Metric | `77bfe5bd2` | `2bc947533` |
+| --- | ---: | ---: |
+| Median time through first frame | 111.97 ms | 92.56 ms |
+| Median first frame alone | 29.41 ms | 28.26 ms |
+| First frame allocation calls | 2,275 | 1,460 |
+| First frame bytes requested | 3,112,319 | 2,898,108 |
+| Live bytes after first frame | 15,221,337 | 15,453,683 |
+| Live bytes after disposal | 0 | 0 |
+| Installed launch to filename, median | 434.85 ms | 410.95 ms |
+| Arrow to cursor show, median of 512 samples | 16.13 ms | 16.09 ms |
+| Arrow to cursor show, p95 | 19.68 ms | 19.64 ms |
+| Arrow to cursor show, maximum | 30.54 ms | 27.58 ms |
+
+First-frame live memory rose by 232,346 bytes despite lower allocation
+volume. Median CPU in the first four seconds was 0.30 seconds on both
+builds. Settled four-second samples used 0–0.01 CPU seconds and produced
+no output. The small input latency differences are within run-to-run
+variation. Linux, Windows and the network suites remain unverified here.
+
 **Done** means all seven baseline production files are retired, the pager and
 Git patch parser remain separately testable, and the executable uses
 the same startup and event paths as integration tests. The final review must
