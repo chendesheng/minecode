@@ -375,7 +375,11 @@ test "Workbench: watermark tips respond to resized panes, settings, and keybindi
     defer out.deinit();
     try renderFrame(workbench, &out.writer);
 
+    const watermark = &workbench.activePane().?.watermark.?;
+    const old_rows = watermark.shortcuts.?;
     try workbench.setKeybindingsPaths(&.{path});
+    // The service event replaces the rows before the next layout or paint.
+    try std.testing.expect(watermark.shortcuts != null and watermark.shortcuts != old_rows);
     try workbench.resize(90, 12);
     try renderFrame(workbench, &out.writer);
     const short = try frameText(allocator, workbench.ui_window.grid());
@@ -389,6 +393,7 @@ test "Workbench: watermark tips respond to resized panes, settings, and keybindi
     try workbench.setUserConfigurationValue(editor_group_watermark.settings_key, .{ .bool = false });
     try workbench.resize(90, 32);
     try renderFrame(workbench, &out.writer);
+    try std.testing.expect(watermark.subscription == null);
     const inactive = try frameText(allocator, workbench.ui_window.grid());
     defer allocator.free(inactive);
     try std.testing.expect(std.mem.indexOf(u8, inactive, "▗▄██▙▄▖") != null);

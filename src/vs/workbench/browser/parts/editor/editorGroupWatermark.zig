@@ -8,6 +8,9 @@ const ui = @import("ui");
 const ThemeColors = @import("../../themeColors.zig").ThemeColors;
 const Class = @import("media/editorgroupview_css.zig").Class;
 
+pub const WatermarkShortcuts = *@import("../../../services/keybinding/browser/keybindingService.zig").WindowKeybindings;
+const Subscription = @import("../../../../base/common/event.zig").SignalSubscription;
+
 pub const settings_key = "workbench.tips.enabled";
 
 pub const entries = [_]Entry{
@@ -92,6 +95,8 @@ pub const EditorGroupWatermark = struct {
     letterpress_width: usize,
     shortcuts_width: usize = 0,
     shortcuts_height: usize = 0,
+    bindings: ?WatermarkShortcuts = null,
+    subscription: ?Subscription = null,
 
     pub fn init(group: *ui.Node) !EditorGroupWatermark {
         const doc = group.ownerDocument();
@@ -107,12 +112,30 @@ pub const EditorGroupWatermark = struct {
         return .{ .root = root, .content = content, .mark = mark, .letterpress_width = width };
     }
 
-    pub fn renderShortcuts(
-        self: *EditorGroupWatermark,
-        labels: [entries.len]?[]const u8,
-        context: *anyopaque,
-        comptime execute: fn (*anyopaque, []const u8) void,
-    ) !void {
+    pub fn showShortcuts(self: *EditorGroupWatermark, bindings: WatermarkShortcuts) !void {
+        if (self.bindings == bindings) return;
+        self.hideShortcuts();
+        self.bindings = bindings;
+        errdefer self.hideShortcuts();
+        try self.update();
+        self.subscription = try bindings.on_did_update_keybindings.listenSignal(self, update);
+    }
+
+    pub fn hideShortcuts(self: *EditorGroupWatermark) void {
+        if (self.subscription) |subscription| subscription.dispose();
+        self.subscription = null;
+        self.bindings = null;
+        self.invalidateShortcuts();
+    }
+
+    fn execute(context: *anyopaque, id: []const u8) void {
+        const bindings: WatermarkShortcuts = @ptrCast(@alignCast(context));
+        bindings.commands.execute(id) catch |err| std.log.warn("Editor shortcut {s} failed: {s}", .{ id, @errorName(err) });
+    }
+
+    fn update(self: *EditorGroupWatermark) !void {
+        const bindings = self.bindings orelse return;
+        const service = try bindings.get();
         const doc = self.root.ownerDocument();
         const shortcuts = try appendElement(self.content, .shortcuts);
         errdefer shortcuts.remove();
@@ -120,14 +143,16 @@ pub const EditorGroupWatermark = struct {
         try shortcuts.setAttribute("aria-label", "Editor Shortcuts");
         var width: usize = 0;
         var count: usize = 0;
-        for (entries, labels) |entry, label| {
-            const keybinding = label orelse continue;
+        for (entries) |entry| {
+            if (bindings.commands.get(entry.id) == null) continue;
+            const binding = (try service.service.lookupKeybinding(service.allocator, entry.id, false)) orelse continue;
+            const keybinding = binding.getLabel() orelse continue;
             const row = try appendElement(shortcuts, .watermark_entry);
             row.setFocusable(true);
             try row.setAttribute("role", "button");
             try row.setAttribute("data-command", entry.id);
             try row.addEventListener(.{
-                .context = context,
+                .context = bindings,
                 .key_down = Handlers(execute).onKey,
                 .mouse_down = Handlers(execute).onMouseDown,
                 .focus = onFocus,
@@ -142,13 +167,13 @@ pub const EditorGroupWatermark = struct {
             width = @max(width, row_width);
             count += 1;
         }
-        if (self.shortcuts) |old| old.remove();
+        self.invalidateShortcuts();
         self.shortcuts = shortcuts;
         self.shortcuts_width = std.mem.alignForward(usize, @max(width, 36), 2);
         self.shortcuts_height = (count * 2) -| 1;
     }
 
-    pub fn invalidateShortcuts(self: *EditorGroupWatermark) void {
+    fn invalidateShortcuts(self: *EditorGroupWatermark) void {
         const shortcuts = self.shortcuts orelse return;
         self.blur();
         shortcuts.remove();
@@ -215,7 +240,7 @@ pub const EditorGroupWatermark = struct {
     }
 };
 
-fn Handlers(comptime execute: fn (*anyopaque, []const u8) void) type {
+fn Handlers(comptime run: fn (*anyopaque, []const u8) void) type {
     return struct {
         fn onMouseDown(context: ?*anyopaque, event: *ui.MouseEvent) void {
             if (event.button != .left) return;
@@ -223,7 +248,7 @@ fn Handlers(comptime execute: fn (*anyopaque, []const u8) void) type {
             event.stopPropagation();
             event.preventDefault();
             _ = row.focus();
-            execute(context.?, row.getAttribute("data-command").?);
+            run(context.?, row.getAttribute("data-command").?);
         }
 
         fn onKey(context: ?*anyopaque, event: *ui.KeyEvent) void {
@@ -239,10 +264,10 @@ fn Handlers(comptime execute: fn (*anyopaque, []const u8) void) type {
                         if (node.isFocusable() and node.focus()) break;
                     } else row.blur();
                 },
-                .enter => execute(context.?, row.getAttribute("data-command").?),
+                .enter => run(context.?, row.getAttribute("data-command").?),
                 .char => |ch| {
                     if (ch != ' ') return;
-                    execute(context.?, row.getAttribute("data-command").?);
+                    run(context.?, row.getAttribute("data-command").?);
                 },
                 else => return,
             }

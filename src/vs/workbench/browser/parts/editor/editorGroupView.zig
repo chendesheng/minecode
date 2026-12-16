@@ -45,10 +45,7 @@ const sash = @import("../../../../base/browser/ui/sash/sash.zig");
 const EditorInput = editor_input.EditorInput;
 const EditorsOrder = editor_mod.EditorsOrder;
 
-pub const WatermarkShortcuts = struct {
-    context: *anyopaque,
-    render: *const fn (*anyopaque, *EditorGroupWatermark) anyerror!void,
-};
+pub const WatermarkShortcuts = @import("editorGroupWatermark.zig").WatermarkShortcuts;
 
 pub const TabHit = @import("editor.zig").TabHit;
 
@@ -212,6 +209,7 @@ pub fn EditorGroupView(comptime View: type) type {
         /// disposing the group's editors, then frees the registries.
         pub fn deinit(self: *Self) void {
             self.disposeModelListeners();
+            if (self.watermark) |*watermark| watermark.hideShortcuts();
             self.title_control.deinit();
             self.toolbar_hits.deinit();
             if (self.dom) |dom| {
@@ -371,7 +369,7 @@ pub fn EditorGroupView(comptime View: type) type {
                 self.watermark = try EditorGroupWatermark.init(self.dom.?.group);
             }
             if (self.watermark) |*watermark| {
-                if (self.isEmpty() and show_tips and watermark.shortcuts == null) try shortcuts.render(shortcuts.context, watermark);
+                if (self.isEmpty() and show_tips) try watermark.showShortcuts(shortcuts) else watermark.hideShortcuts();
                 watermark.layout(width, group_height, self.isEmpty(), show_tips, colors);
             }
             if (active) |tab| {

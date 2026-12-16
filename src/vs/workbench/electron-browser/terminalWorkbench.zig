@@ -2397,8 +2397,6 @@ pub const TerminalWorkbench = struct {
         if (self.sidebar) |sidebar| sidebar.deinit();
         self.sidebar = null;
         self.deinitShellModels();
-        self.window_keybindings.deinit();
-        self.user_keybindings.destroy();
         self.icon_registry.deinit();
         if (self.editor_features) |features| features.shutdown();
         self.theme_controller.deinit();
@@ -2426,6 +2424,8 @@ pub const TerminalWorkbench = struct {
         self.json_runtime.unregisterProviders();
         // The part owns the group views; disposing it disposes the tab views.
         self.part.deinit();
+        self.window_keybindings.deinit();
+        self.user_keybindings.destroy();
         self.clipboard_service.deinit();
         // Per-editor menus unsubscribe from the menu registry and context
         // keys when their owning editor contributions are disposed.
@@ -4276,9 +4276,6 @@ pub const TerminalWorkbench = struct {
 
     fn onDidUpdateKeybindings(_: void, self: *TerminalWorkbench) !void {
         const removals = self.user_keybindings.removals();
-        for (self.part.group_views.items) |pane| {
-            if (pane.watermark) |*watermark| watermark.invalidateShortcuts();
-        }
         if (self.search_window.view) |view| view.reloadKeybindings(removals);
         self.requestFrame();
     }
@@ -4470,26 +4467,8 @@ pub const TerminalWorkbench = struct {
         if (self.breadcrumbs.activeControl()) |control| control.clearHover();
     }
 
-    fn renderWatermarkShortcuts(context: *anyopaque, watermark: *editor_group_watermark.EditorGroupWatermark) !void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        const service = try self.ensureGlobalService();
-        var labels: [editor_group_watermark.entries.len]?[]const u8 = @splat(null);
-        for (editor_group_watermark.entries, &labels) |entry, *label| {
-            if (self.commands.get(entry.id) == null) continue;
-            if (try service.service.lookupKeybinding(self.allocator, entry.id, false)) |binding| {
-                label.* = binding.getLabel();
-            }
-        }
-        try watermark.renderShortcuts(labels, self, executeWatermarkShortcut);
-    }
-
-    fn executeWatermarkShortcut(context: *anyopaque, id: []const u8) void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        self.commands.execute(id) catch |err| std.log.warn("Editor shortcut {s} failed: {s}", .{ id, @errorName(err) });
-    }
-
     pub fn watermarkShortcuts(self: *TerminalWorkbench) editor_group_view.WatermarkShortcuts {
-        return .{ .context = self, .render = renderWatermarkShortcuts };
+        return &self.window_keybindings;
     }
 
     pub fn focusHintArea(self: *TerminalWorkbench, area: hint_overlay.Area) void {
