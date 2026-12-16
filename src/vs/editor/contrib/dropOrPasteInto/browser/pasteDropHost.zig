@@ -750,10 +750,47 @@ pub const CommandController = struct {
     paste_fallback: ?platform_commands.Command = null,
     editors: ?code_editors.ICodeEditorService = null,
 
-    pub fn deinit(self: *CommandController, allocator: Allocator) void {
+    pub const Options = struct {
+        allocator: Allocator,
+        io: Io,
+        language: features.ILanguageFeaturesService,
+        context: *anyopaque,
+        notify: *const fn (*anyopaque, []const u8) void,
+        show_status: *const fn (*anyopaque, []const u8) void,
+        hide_status: *const fn (*anyopaque) void,
+    };
+
+    /// Bind restored controls first. Keep the host private until every
+    /// existing control has its paste and drop contributions.
+    pub fn activate(accessor: ServicesAccessor, self: *CommandController, options: Options) !void {
+        const editors = try accessor.get(code_editors.code_editor_service_id);
+        const host = try PasteDropHost.init(options.allocator, .{
+            .io = options.io,
+            .clipboard = (try accessor.get(clipboard_mod.clipboard_service_id)).*,
+            .language_features = options.language,
+            .bulk_edit = (try accessor.get(bulk_edit.bulk_edit_service_id)).*,
+            .configuration = (try accessor.get(configuration.configuration_service_id)).*,
+            .quick_input = (try accessor.get(quick_input_mod.quick_input_service_id)).*,
+            .notify_context = options.context,
+            .notify = options.notify,
+            .status_context = options.context,
+            .show_status = options.show_status,
+            .hide_status = options.hide_status,
+        });
+        errdefer {
+            host.deinit();
+            options.allocator.destroy(host);
+        }
+        try host.bindEditors(editors.*);
+        self.editors = editors.*;
+        self.host = host;
+    }
+
+    pub fn deinit(self: *CommandController) void {
         if (self.host) |paste_drop| {
             paste_drop.deinit();
-            allocator.destroy(paste_drop);
+            paste_drop.allocator.destroy(paste_drop);
+            self.editors = null;
             self.host = null;
         }
     }

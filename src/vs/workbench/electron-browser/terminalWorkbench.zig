@@ -750,7 +750,7 @@ pub const TerminalWorkbench = struct {
         self.part.file_editor_factory = try factories.getFileEditorFactory();
         self.code_editors = .init(allocator, self.part);
         self.code_editor_api = self.code_editors.interface();
-        self.paste_drop_controller = .{ .editors = self.code_editor_api };
+        self.paste_drop_controller = .{};
         self.word_highlight_session = .init(allocator);
         self.word_highlight_session.editors = self.code_editor_api;
         errdefer {
@@ -2408,7 +2408,6 @@ pub const TerminalWorkbench = struct {
         self.symbol_quick_access.deinit();
         self.action_widget_service.deinit();
         self.context_menu_service.deinit();
-        self.clipboard_service.deinit();
         if (self.references_view_registered) self.references_view.deinit();
         if (self.tunnel_view) |*view| view.deinit();
         self.builtin_host.deinit();
@@ -2455,6 +2454,8 @@ pub const TerminalWorkbench = struct {
         self.json_runtime.unregisterProviders();
         // The part owns the group views; disposing it disposes the tab views.
         self.part.deinit();
+        self.paste_drop_controller.deinit();
+        self.clipboard_service.deinit();
         // Per-editor menus unsubscribe from the menu registry and context
         // keys when their owning editor contributions are disposed.
         self.menu_service.deinit();
@@ -2471,7 +2472,6 @@ pub const TerminalWorkbench = struct {
         self.services.deinit();
         self.workspaces_service.deinit();
         self.storage_service.deinit();
-        self.paste_drop_controller.deinit(self.allocator);
         // The cached Settings editor input/model reference the configuration
         // registry; release them with the window, after the panes.
         self.configuration_binding.deinit();
@@ -3364,24 +3364,16 @@ pub const TerminalWorkbench = struct {
         const providers = try EditorFeatures.create(self.allocator, self.configuration_api, marker_service);
         errdefer providers.deinit();
         const features = &providers.features;
-        const paste_drop = try paste_drop_host_mod.PasteDropHost.init(self.allocator, .{
+        try self.instantiation.invokeFunction(paste_drop_host_mod.CommandController.activate, .{ &self.paste_drop_controller, paste_drop_host_mod.CommandController.Options{
+            .allocator = self.allocator,
             .io = self.io,
-            .clipboard = self.clipboard_api,
-            .language_features = features.interface(),
-            .bulk_edit = self.bulk_edit_api,
-            .configuration = self.configuration_api,
-            .notify_context = self,
+            .language = providers.api,
+            .context = self,
             .notify = notifyPasteDropError,
-            .status_context = self,
             .show_status = showPasteDropSelector,
             .hide_status = hidePasteDropSelector,
-            .quick_input = self.quick_input_api,
-        });
-        errdefer {
-            paste_drop.deinit();
-            self.allocator.destroy(paste_drop);
-        }
-        try paste_drop.bindEditors(self.code_editor_api);
+        } });
+        errdefer self.paste_drop_controller.deinit();
         try self.snippets.setSnippetSuggestSupport(features.interface());
         errdefer self.snippets.clearSnippetSuggestSupport();
         try providers.registerWordSuggestions();
@@ -3414,7 +3406,6 @@ pub const TerminalWorkbench = struct {
         self.editor_features = providers;
         self.language_features = features;
         outlines.notifyOutlineChanged();
-        self.paste_drop_controller.host = paste_drop;
     }
 
     fn inlayHintMenu(
