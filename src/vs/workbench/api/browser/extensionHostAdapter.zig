@@ -6275,7 +6275,9 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             {
                 var scratch = std.heap.ArenaAllocator.init(allocator);
                 defer scratch.deinit();
-                const provider = workbench.snippets.provider.interface();
+                const service = try workbench.instantiation.invokeFunction(@import("../../contrib/snippets/browser/snippets.zig").getSnippetsService, .{});
+                const support: @import("../../contrib/snippets/browser/snippetCompletionProvider.zig").SnippetCompletionProvider = .{ .service = service };
+                const provider = support.interface();
                 const snippets = try provider.provide_completion_items(provider.context, scratch.allocator(), model.interface(), .{ .lineNumber = 1, .column = 1 }, .{}, @import("../../../base/common/cancellation.zig").CancellationToken.None);
                 try std.testing.expectEqualStrings("fixture-prefix", snippets.items[0].label);
             }

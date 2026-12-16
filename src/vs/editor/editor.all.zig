@@ -363,6 +363,7 @@ pub const EditorFeatures = struct {
     marker_navigation: navigation.MarkerNavigationService,
     marker_api: navigation.IMarkerNavigationService,
     words: Words,
+    snippet_registration: @import("../base/common/lifecycle.zig").IDisposable = .none,
     word_registration: @import("../base/common/lifecycle.zig").IDisposable = .none,
     highlights: *Highlights,
     colors: *Colors,
@@ -371,7 +372,7 @@ pub const EditorFeatures = struct {
     code_added: ?Subscription = null,
     diff_added: ?Subscription = null,
 
-    pub fn create(accessor: Accessor, allocator: Allocator, io: Io) !*EditorFeatures {
+    pub fn create(accessor: Accessor, allocator: Allocator, io: Io, snippets: @import("common/languages/completion.zig").CompletionItemProvider) !*EditorFeatures {
         const markers = try accessor.get(marker_service.marker_service_id);
         const config = (try accessor.get(configuration.configuration_service_id)).*;
         const self = try allocator.create(EditorFeatures);
@@ -398,13 +399,13 @@ pub const EditorFeatures = struct {
         self.decorations = try Decorations.init(allocator, markers);
         errdefer self.decorations.deinit();
         self.paste_drop = try PasteDropHost.create(accessor, allocator, io, self.api);
-        return self;
-    }
-
-    /// Register after the snippet provider so equal-scoring completions
-    /// retain their existing precedence.
-    pub fn registerWordSuggestions(self: *EditorFeatures) !void {
+        errdefer self.detachEditors();
+        // Adapt suggest.ts setSnippetSuggestSupport to the window registry.
+        // Keep the registration before words for equal-scoring completions.
+        self.snippet_registration = try self.features.completion_provider.register(.{ .language = "*" }, snippets);
+        errdefer self.snippet_registration.dispose();
         self.word_registration = try self.features.completion_provider.register(.{ .language = "*" }, self.words.interface());
+        return self;
     }
 
     pub fn registerServices(accessor: Accessor, self: *EditorFeatures) !void {
@@ -479,6 +480,10 @@ pub const EditorFeatures = struct {
     // during teardown. Stop their requests while the models are still live.
     pub fn shutdown(self: *EditorFeatures) void {
         self.detachEditors();
+        // The snippet provider borrows a workbench singleton. Unregister
+        // while both the service and the language registry are live.
+        self.snippet_registration.dispose();
+        self.snippet_registration = .none;
         if (self.tokens) |tokens| tokens.shutdown();
     }
 
@@ -491,6 +496,7 @@ pub const EditorFeatures = struct {
         self.detachEditors();
         self.disposeTokens();
         self.word_registration.dispose();
+        self.snippet_registration.dispose();
         self.highlights.dispose();
         self.colors.dispose();
         self.decorations.deinit();

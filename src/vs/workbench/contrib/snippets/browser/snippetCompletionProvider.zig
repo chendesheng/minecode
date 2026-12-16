@@ -10,9 +10,11 @@ const CancellationToken = @import("../../../../base/common/cancellation.zig").Ca
 const wordStartColumn = @import("../../../../editor/contrib/suggest/browser/suggestModel.zig").wordStartColumn;
 
 pub const SnippetCompletionProvider = struct {
-    service: @import("snippets.zig").ISnippetsService,
-    pub fn interface(self: *SnippetCompletionProvider) completion.CompletionItemProvider {
-        return .{ .context = self, .is_snippet_provider = true, .provide_completion_items = provide, .resolve_completion_item = resolve };
+    const Service = @import("snippets.zig").ISnippetsService;
+    service: *Service,
+
+    pub fn interface(self: SnippetCompletionProvider) completion.CompletionItemProvider {
+        return .{ .context = self.service, .is_snippet_provider = true, .provide_completion_items = provide, .resolve_completion_item = resolve };
     }
 
     fn resolve(_: *anyopaque, allocator: Allocator, _: ITextModel, item: completion.CompletionItem) !completion.CompletionItem {
@@ -26,9 +28,9 @@ pub const SnippetCompletionProvider = struct {
     }
 
     fn provide(context: *anyopaque, allocator: Allocator, model: ITextModel, position: Position, trigger: completion.CompletionContext, token: CancellationToken) anyerror!completion.CompletionList {
-        const self: *SnippetCompletionProvider = @ptrCast(@alignCast(context));
+        const service: *Service = @ptrCast(@alignCast(context));
         if (token.isCancellationRequested()) return .{};
-        const snippets = try self.service.getSnippets(model.getLanguageId());
+        const snippets = try service.getSnippets(model.getLanguageId());
         if (snippets.len == 0) return .{};
         var line = try model.getLineContent(position.lineNumber);
         defer line.deinit();

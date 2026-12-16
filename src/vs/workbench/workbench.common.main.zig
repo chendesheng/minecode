@@ -6,7 +6,20 @@ const ServiceCollection = @import("../platform/instantiation/common/serviceColle
 const SingletonRegistry = @import("../platform/instantiation/common/extensions.zig").SingletonRegistry;
 const MenuRegistry = @import("../platform/actions/common/actions.zig").MenuRegistry;
 
+const snippet_contribution = @import("contrib/snippets/browser/snippets.service.contribution.zig");
 pub const EditorFeatures = editor_all.EditorFeatures;
+
+pub fn registerExtensionPoints(points: *@import("services/extensions/common/extensionsRegistry.zig").ExtensionsRegistry) !void {
+    try snippet_contribution.registerExtensionPoint(points);
+}
+
+pub fn createEditorFeatures(accessor: @import("../platform/instantiation/common/instantiation.zig").ServicesAccessor, allocator: std.mem.Allocator, io: std.Io) !*EditorFeatures {
+    const provider: @import("contrib/snippets/browser/snippetCompletionProvider.zig").SnippetCompletionProvider = .{
+        .service = try @import("contrib/snippets/browser/snippets.zig").getSnippetsService(accessor),
+    };
+    return EditorFeatures.create(accessor, allocator, io, provider.interface());
+}
+
 pub const registerFileEditorFactory = @import("contrib/files/browser/files.contribution.zig").registerFileEditorFactory;
 
 /// Editor contribution composition used by the terminal window while its
@@ -26,6 +39,7 @@ pub fn createServices(allocator: std.mem.Allocator) !ServiceCollection {
     try editor_all.registerSingletonServices(&singletons);
     try @import("services/outline/browser/outlineService.zig").registerSingleton(&singletons);
     try @import("contrib/git/browser/git.contributions.zig").registerSingleton(&singletons);
+    try snippet_contribution.registerSingleton(&singletons);
     try singletons.apply(&services);
     return services;
 }

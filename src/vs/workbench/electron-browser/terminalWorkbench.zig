@@ -178,7 +178,6 @@ const std_uri = @import("../../base/common/stdUri.zig");
 const definitions_peek_controller = @import("../../editor/contrib/gotoSymbol/browser/peek/definitionsPeekController.zig");
 const MarkerService = @import("../../platform/markers/common/markerService.zig").MarkerService;
 const markers_mod = @import("../../platform/markers/common/markers.zig");
-const SnippetsService = @import("../contrib/snippets/browser/snippetsService.zig").SnippetsService;
 const EditorFeatures = @import("../workbench.common.main.zig").EditorFeatures;
 const Position = @import("../../editor/common/core/position.zig").Position;
 const terminal_service_mod = @import("../contrib/terminal/browser/terminalService.zig");
@@ -453,7 +452,6 @@ pub const TerminalWorkbench = struct {
     sticky_definition: sticky_definition_mod.Cache = .{},
     definitions_peek: definitions_peek_controller.Controller(Tab),
     marker_service: MarkerService,
-    snippets: SnippetsService,
     focus: Focus = .editor,
     input_failure: ?*?anyerror,
     focus_hints: ?focus_hints_controller.Controller = null,
@@ -719,9 +717,7 @@ pub const TerminalWorkbench = struct {
         self.lifecycle = .init(allocator);
         errdefer self.lifecycle.deinit();
         errdefer self.contributions.deinit();
-        self.snippets = SnippetsService.init(allocator, io);
-        errdefer self.snippets.deinit();
-        try self.snippets.registerExtensionPoint(&self.extension_points, self.lifecycle.interface());
+        try @import("../workbench.common.main.zig").registerExtensionPoints(&self.extension_points);
         self.contributions.attachWindow(&self.window_events);
         try self.contributions.register(.eventually, &self.configuration_migrations, @TypeOf(self.configuration_migrations).start);
         self.user_settings_paths = try dupeOwnedPaths(allocator, options.initial_user_settings_paths);
@@ -2416,8 +2412,6 @@ pub const TerminalWorkbench = struct {
         if (self.settings_watcher) |watcher| watcher.deinit();
         self.trust_requests.deinit();
         self.contributions.deinit();
-        self.snippets.deinit();
-        self.lifecycle.deinit();
         self.configuration_migrations.deinit();
         if (self.text_model_resolver.undo_store) |store| store.configuration_service = null;
         self.json_runtime.unregisterProviders();
@@ -2438,6 +2432,8 @@ pub const TerminalWorkbench = struct {
         // Editor contributions borrow root singletons. CodeLensCache, in
         // turn, removes its storage subscription when that root is released.
         self.core.deinit();
+        // Delayed services cancel their Restored continuations on disposal.
+        self.lifecycle.deinit();
         self.services.deinit();
         self.workspaces_service.deinit();
         self.storage_service.deinit();
@@ -3329,12 +3325,9 @@ pub const TerminalWorkbench = struct {
 
     // Keep provider publication last so activation can roll back on error.
     fn createLanguageServices(self: *TerminalWorkbench) !void {
-        const providers = try self.instantiation.invokeFunction(EditorFeatures.create, .{ self.allocator, self.io });
+        const providers = try self.instantiation.invokeFunction(@import("../workbench.common.main.zig").createEditorFeatures, .{ self.allocator, self.io });
         errdefer providers.deinit();
         const features = &providers.features;
-        try self.snippets.setSnippetSuggestSupport(features.interface());
-        errdefer self.snippets.clearSnippetSuggestSupport();
-        try providers.registerWordSuggestions();
         const outlines = try self.instantiation.invokeFunction(outline.getOutlineService, .{});
         try self.json_runtime.registerProviders(features, providers.markers, &self.text_model_resolver);
         errdefer self.json_runtime.unregisterProviders();

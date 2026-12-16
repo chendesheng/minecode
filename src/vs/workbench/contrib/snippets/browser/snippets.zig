@@ -6,6 +6,10 @@ const instantiation = @import("../../../../platform/instantiation/common/instant
 
 pub const snippets_service_id = instantiation.ServiceIdentifier(ISnippetsService, "snippetService");
 
+pub fn getSnippetsService(accessor: instantiation.ServicesAccessor) !*ISnippetsService {
+    return accessor.get(snippets_service_id);
+}
+
 pub const ISnippetsService = struct {
     context: *anyopaque,
     get_snippets: *const fn (*anyopaque, []const u8) anyerror![]const CompletionItem,

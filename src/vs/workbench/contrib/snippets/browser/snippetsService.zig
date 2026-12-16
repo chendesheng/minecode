@@ -6,18 +6,16 @@ const Allocator = std.mem.Allocator;
 const completion = @import("../../../../editor/common/languages/completion.zig");
 
 const lifecycle_mod = @import("../../../services/lifecycle/common/lifecycle.zig");
-const Disposable = @import("../../../../base/common/lifecycle.zig").IDisposable;
+const Loader = @import("../../../../platform/extensionResourceLoader/common/extensionResourceLoader.zig").IExtensionResourceLoaderService;
 const registry = @import("../../../services/extensions/common/extensionsRegistry.zig");
 const config = @import("../../../../platform/configuration/common/configurationModels.zig");
 const snippets_file = @import("snippetsFile.zig");
-const SnippetCompletionProvider = @import("snippetCompletionProvider.zig").SnippetCompletionProvider;
 
 pub const SnippetsService = struct {
-    io: std.Io,
+    loader: Loader,
+    api: @import("snippets.zig").ISnippetsService = undefined,
     lifecycle: ?lifecycle_mod.ILifecycleService = null,
     point: ?*registry.ExtensionPoint = null,
-    registration: ?Disposable = null,
-    provider: SnippetCompletionProvider = undefined,
     arena: std.heap.ArenaAllocator,
     contributions: std.heap.ArenaAllocator,
     installed_files: ?[]const registry.Snippet = null,
@@ -26,8 +24,8 @@ pub const SnippetsService = struct {
     catalog_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     languages: std.StringHashMapUnmanaged([]const completion.CompletionItem) = .empty,
 
-    pub fn init(allocator: Allocator, io: std.Io) SnippetsService {
-        return .{ .io = io, .arena = .init(allocator), .contributions = .init(allocator) };
+    pub fn init(allocator: Allocator, loader: Loader) SnippetsService {
+        return .{ .loader = loader, .arena = .init(allocator), .contributions = .init(allocator) };
     }
 
     pub fn interface(self: *SnippetsService) @import("snippets.zig").ISnippetsService {
@@ -41,16 +39,14 @@ pub const SnippetsService = struct {
 
     pub fn deinit(self: *SnippetsService) void {
         if (self.lifecycle) |service| service.cancelWhen(.Restored, self.whenRestored());
-        self.clearSnippetSuggestSupport();
         self.handler.dispose();
         if (self.catalog_listener) |listener| listener.dispose();
         self.contributions.deinit();
         self.arena.deinit();
     }
 
-    pub fn registerExtensionPoint(self: *SnippetsService, points: *registry.ExtensionsRegistry, lifecycle: lifecycle_mod.ILifecycleService) !void {
-        self.provider = .{ .service = self.interface() };
-        self.point = try points.registerExtensionPoint("snippets");
+    pub fn start(self: *SnippetsService, points: *registry.ExtensionsRegistry, lifecycle: lifecycle_mod.ILifecycleService) !void {
+        self.point = points.getExtensionPoint("snippets") orelse return error.MissingSnippetExtensionPoint;
         self.catalog = points.catalog;
         self.catalog_listener = try points.on_did_change_catalog.listenDisposable(self, onDidChangeCatalog);
         self.lifecycle = lifecycle;
@@ -64,18 +60,6 @@ pub const SnippetsService = struct {
     fn initExtensionSnippets(ctx: *anyopaque) !void {
         const self: *SnippetsService = @ptrCast(@alignCast(ctx));
         self.handler = try self.point.?.setHandler(.{ .context = self, .handle = acceptUsers });
-    }
-
-    // The native suggest pipeline exposes snippet support through its existing
-    // language-feature registry. Only the service owns this registration.
-    pub fn setSnippetSuggestSupport(self: *SnippetsService, features: @import("../../../../editor/common/services/languageFeatures.zig").ILanguageFeaturesService) !void {
-        if (self.registration != null) return;
-        self.registration = try features.completion_provider.register(.{ .language = "*" }, self.provider.interface());
-    }
-
-    pub fn clearSnippetSuggestSupport(self: *SnippetsService) void {
-        if (self.registration) |registration| registration.dispose();
-        self.registration = null;
     }
 
     fn acceptUsers(context: *anyopaque, users: []const registry.ExtensionPointUser, _: registry.ExtensionPointUserDelta) !void {
@@ -119,7 +103,7 @@ pub const SnippetsService = struct {
             }
             if (!std.mem.eql(u8, language, file.language)) continue;
             const path = try std.fs.path.join(arena, &.{ file.root, file.path });
-            const data = std.Io.Dir.cwd().readFileAlloc(self.io, path, arena, .unlimited) catch continue;
+            const data = self.loader.readExtensionResource(arena, .{ .scheme = "file", .path = .{ .raw = path } }) catch continue;
             const sanitized = try config.stripJsonc(arena, data);
             const value = std.json.parseFromSliceLeaky(std.json.Value, arena, sanitized, .{}) catch continue;
             if (value != .object) continue;
@@ -145,7 +129,15 @@ test "snippet completion: scoped upstream array prefixes and multiline bodies" {
     std.Io.Dir.cwd().access(io, root, .{}) catch return error.SkipZigTest;
     var catalog = try registry.scan(std.testing.allocator, std.testing.io, &.{root});
     defer catalog.deinit();
-    var provider = SnippetsService.init(std.testing.allocator, io);
+    const allocator = std.testing.allocator;
+    var files = @import("../../../../platform/files/common/fileService.zig").ProviderFileService.init(allocator);
+    defer files.deinit();
+    var disk = @import("../../../../platform/files/node/diskFileSystemProvider.zig").DiskFileSystemProvider.init(allocator, io);
+    defer disk.deinit();
+    const registration = try files.interface().registerProvider("file", disk.interface());
+    defer registration.dispose();
+    var loader: @import("../../../../platform/extensionResourceLoader/common/extensionResourceLoaderService.zig").ExtensionResourceLoaderService = .{ .file_service = files.interface() };
+    var provider = SnippetsService.init(allocator, loader.interface());
     defer provider.deinit();
     try SnippetsService.onDidChangeCatalog(&catalog, &provider);
     const service = provider.interface();
