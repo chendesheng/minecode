@@ -188,11 +188,15 @@ pub fn registerViewContainers(registry: *@import("common/views.zig").ViewContain
     try @import("contrib/testing/browser/testing.contribution.zig").registerViewContainer(registry);
 }
 
-pub fn registerViews(registry: *@import("common/views.zig").ViewsRegistry) !void {
-    try @import("contrib/files/browser/explorerViewlet.zig").registerViews(registry);
-    try @import("contrib/outline/browser/outline.contribution.zig").registerViews(registry);
+pub fn registerViews(registry: *@import("common/views.zig").ViewsRegistry, owners: struct {
+    explorer: *@import("contrib/files/browser/explorerViewlet.zig").ExplorerViewPaneContainer,
+    outline: *@import("contrib/outline/browser/outlinePane.zig").OutlineView,
+    scm: *SCMContribution,
+}) !void {
+    try @import("contrib/files/browser/explorerViewlet.zig").registerViews(registry, owners.explorer);
+    try @import("contrib/outline/browser/outline.contribution.zig").registerViews(registry, owners.outline);
     try @import("contrib/search/browser/search.contribution.zig").registerViews(registry);
-    try @import("contrib/scm/browser/scm.contribution.zig").registerViews(registry);
+    try @import("contrib/scm/browser/scm.contribution.zig").registerViews(registry, owners.scm);
     try @import("contrib/markers/browser/markers.contribution.zig").registerViews(registry);
     try @import("contrib/output/browser/output.contribution.zig").registerViews(registry);
     try @import("contrib/debug/browser/debug.contribution.zig").registerViews(registry);

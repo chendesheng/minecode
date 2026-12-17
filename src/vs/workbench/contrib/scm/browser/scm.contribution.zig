@@ -165,7 +165,6 @@ pub const SCMContribution = struct {
     pub const Options = struct {
         sidebar: *SidebarPart,
         descriptors: *ViewDescriptorService,
-        panes: []const pane_container.Pane,
         lists: *@import("../../../../platform/list/browser/listService.zig").ListService,
         surface: *ui.Window,
         copy_support: *ui.text_selection.CopySupport,
@@ -177,7 +176,7 @@ pub const SCMContribution = struct {
     };
 
     /// Changes is available before provider discovery. Graph follows the history provider.
-    fn attachContainer(self: *SCMContribution, sidebar: *SidebarPart, descriptors: *ViewDescriptorService, panes: []const pane_container.Pane, has_history: bool) !void {
+    fn attachContainer(self: *SCMContribution, sidebar: *SidebarPart, descriptors: *ViewDescriptorService, has_history: bool) !void {
         if (self.container != null) return error.ContainerAlreadyExists;
         const registration = descriptors.getViewContainerById("scm") orelse return error.UnknownViewContainer;
         const model = try self.allocator.create(ViewContainerModel);
@@ -190,7 +189,7 @@ pub const SCMContribution = struct {
             descriptors.setViewAvailable("changes", false);
             descriptors.setViewAvailable("graph", false);
         }
-        const container = try sidebar.createViewPaneContainer(descriptors, model, panes);
+        const container = try sidebar.createViewPaneContainer(descriptors, model, null);
         self.sidebar = sidebar;
         self.view_descriptors = descriptors;
         self.container = container;
@@ -250,7 +249,7 @@ pub const SCMContribution = struct {
         history.file_icons = options.file_icons;
         try history.registerList(options.lists);
         history.attachHoverWindow(options.surface);
-        try self.attachContainer(options.sidebar, options.descriptors, options.panes, history.provider != null);
+        try self.attachContainer(options.sidebar, options.descriptors, history.provider != null);
     }
 
     pub fn setThemeColors(self: *SCMContribution, palette: ?*const ThemeColors) void {
@@ -618,12 +617,13 @@ pub fn registerViewContainer(registry: *@import("../../../common/views.zig").Vie
     }, .sidebar, .{});
 }
 
-pub fn registerViews(registry: *@import("../../../common/views.zig").ViewsRegistry) !void {
+pub fn registerViews(registry: *@import("../../../common/views.zig").ViewsRegistry, owner: *SCMContribution) !void {
+    const Factory = @import("../../../common/views.zig").ViewFactory;
     // Repository-list view remains unported; native provider availability
     // replaces the upstream SCM context-key when expressions.
     try registry.registerViews(&.{
-        .{ .id = "changes", .view_id = scm_view.SCMViewPane.ID, .name = "Changes", .order = 1, .weight = 40, .available = false },
-        .{ .id = "graph", .view_id = scm_history.SCMHistoryViewPane.ID, .name = "Graph", .order = 2, .weight = 40, .available = false },
+        .{ .id = "changes", .ctor_descriptor = Factory.bind(owner, SCMContribution.changesPane), .view_id = scm_view.SCMViewPane.ID, .name = "Changes", .order = 1, .weight = 40, .available = false },
+        .{ .id = "graph", .ctor_descriptor = Factory.bind(owner, SCMContribution.historyPane), .view_id = scm_history.SCMHistoryViewPane.ID, .name = "Graph", .order = 2, .weight = 40, .available = false },
     }, "scm");
 }
 

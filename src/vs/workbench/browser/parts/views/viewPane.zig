@@ -42,15 +42,7 @@ pub fn viewAction(comptime View: type, comptime lookup: ViewLookup, comptime com
     };
 }
 
-pub const ShowActions = enum {
-    default,
-    always,
-    when_expanded,
-
-    pub fn visible(self: ShowActions, expanded: bool, hovered: bool, focused: bool, always_show: bool) bool {
-        return self == .always or (expanded and (self == .when_expanded or hovered or focused or always_show));
-    }
-};
+pub const ShowActions = views.ShowActions;
 
 pub const Hit = union(enum) {
     toggle,

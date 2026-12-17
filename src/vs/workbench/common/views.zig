@@ -76,10 +76,111 @@ pub const ContainerRegistration = struct {
     location: ViewContainerLocation,
 };
 
+const ui = @import("ui");
+const Menu = @import("../../platform/contextview/browser/contextMenuHandler.zig").Menu;
+const MenuService = @import("../../platform/actions/common/menuService.zig").MenuService;
+const IContext = @import("../../platform/contextkey/common/contextkey.zig").IContext;
+
+pub const ShowActions = enum {
+    default,
+    always,
+    when_expanded,
+
+    pub fn visible(self: ShowActions, expanded: bool, hovered: bool, focused: bool, always_show: bool) bool {
+        return self == .always or (expanded and (self == .when_expanded or hovered or focused or always_show));
+    }
+};
+
+/// Terminal projection of IView. Mounted containers use the same owner
+/// for input, rendering and visibility, even when a view changes location.
+pub const IView = struct {
+    id: []const u8,
+    title: []const u8,
+    context: *anyopaque,
+    /// A contributed pane normally is the view. A lazy owner supplies
+    /// the same resolver used by its input listeners.
+    get_view: ?*const fn (*anyopaque) ?*anyopaque = null,
+    create_view: ?*const fn (*anyopaque) anyerror!void = null,
+    mount: ?*const fn (*anyopaque, *ui.Node) anyerror!void = null,
+    render_body: *const fn (context: *anyopaque, rect: ui.Rect, focused: bool) anyerror!void,
+    set_icon_presenter: ?*const fn (*anyopaque, ?@import("../../platform/theme/common/iconPresentation.zig").IIconPresenter) void = null,
+    handle_key: *const fn (context: *anyopaque, event: *ui.KeyEvent) anyerror!bool,
+    set_focused: ?*const fn (*anyopaque, bool) void = null,
+    set_visible: ?*const fn (*anyopaque, bool) void = null,
+    set_body_visible: ?*const fn (*anyopaque, bool) void = null,
+    append_secondary_actions: ?*const fn (*anyopaque, *Menu, *MenuService, IContext) anyerror!void = null,
+    handle_mouse: *const fn (context: *anyopaque, event: *const ui.MouseEvent, rect: ui.Rect) anyerror!bool,
+    pointer_at: ?*const fn (*anyopaque, *const ui.MouseEvent, ui.Rect) ui.Pointer = null,
+    clear_hover: ?*const fn (*anyopaque) void = null,
+    title_actions: *const fn (context: *anyopaque) []const TitleAction,
+    overflow_action_id: ?[]const u8 = null,
+    show_actions: ShowActions = .default,
+    run_title_action: ?*const fn (context: *anyopaque, id: []const u8) void = null,
+    /// Upstream `Pane.onDidChangeExpansionState`. The view descriptor model
+    /// owns the collapsed flag, so the container reports effective expansion
+    /// (including the single-view merge) at the transition instead of on a
+    /// separate Pane object.
+    on_did_change_expansion_state: ?*const fn (*anyopaque, bool) void = null,
+    /// Upstream `Pane.onDidChange`: `null` is the `undefined` payload fired by
+    /// the minimum/maximum/header-visible setters. Expansion reports the pane's
+    /// last expanded size, matching `setExpanded`'s payload.
+    on_did_change: ?*const fn (*anyopaque, ?usize) void = null,
+    /// Upstream `IPaneOptions.minimumBodySize` / `maximumBodySize`. The
+    /// terminal defaults match the existing one-row minimum and unbounded
+    /// maximum; callers can override per pane.
+    minimum_body_size: usize = 1,
+    maximum_body_size: usize = std.math.maxInt(usize),
+    /// Upstream `Pane.headerVisible`. A hidden header gives its row to the
+    /// pane body, just like `Pane.headerSize` returning 0.
+    header_visible: bool = true,
+
+    /// A view may be created after its registration. Resolve it at the event
+    /// boundary so replacing it never leaves a stale listener.
+    pub fn Input(comptime T: type, comptime resolve: fn (*anyopaque) ?*T) type {
+        return struct {
+            pub fn getView(ctx: *anyopaque) ?*anyopaque {
+                return resolve(ctx) orelse return null;
+            }
+
+            pub fn key(ctx: *anyopaque, event: *ui.KeyEvent) anyerror!bool {
+                const view = resolve(ctx) orelse return false;
+                return view.handleBodyKey(event);
+            }
+            pub fn mouse(ctx: *anyopaque, event: *const ui.MouseEvent, rect: ui.Rect) anyerror!bool {
+                const view = resolve(ctx) orelse return false;
+                return view.onBodyMouse(event, rect);
+            }
+            pub fn pointer(ctx: *anyopaque, event: *const ui.MouseEvent, rect: ui.Rect) ui.Pointer {
+                const view = resolve(ctx) orelse return .default;
+                return view.bodyPointer(event, rect);
+            }
+            pub fn clear(ctx: *anyopaque) void {
+                if (resolve(ctx)) |view| view.clearHover();
+            }
+        };
+    }
+};
+
+/// SyncDescriptor<IView> with the window-scoped owner supplied explicitly.
+/// Only the adapter is created here. Its widget can stay lazy until revealed.
+pub const ViewFactory = struct {
+    context: *anyopaque,
+    create: *const fn (*anyopaque) IView,
+
+    pub fn bind(owner: anytype, comptime make: fn (@TypeOf(owner)) IView) ViewFactory {
+        return .{ .context = owner, .create = struct {
+            fn instantiate(context: *anyopaque) IView {
+                return make(@ptrCast(@alignCast(context)));
+            }
+        }.instantiate };
+    }
+};
+
 /// Terminal subset of IViewDescriptor. The actual view factory is supplied
 /// by its contribution; cell weights and native aliases preserve existing
 /// terminal settings/state. Native providers can also set availability directly.
 pub const ViewDescriptor = struct {
+    ctor_descriptor: ?ViewFactory = null,
     id: []const u8,
     /// Public ID when the stored terminal layout uses a legacy alias.
     view_id: ?[]const u8 = null,

@@ -2,6 +2,8 @@
 // The terminal uses the native outline ID and explicit pane factory.
 const views = @import("../../../common/views.zig");
 
-pub fn registerViews(registry: *views.ViewsRegistry) !void {
-    try registry.registerViews(&.{.{ .id = "outline", .name = "Outline", .order = 2, .weight = 30, .collapsed = true }}, "explorer");
+const OutlineView = @import("outlinePane.zig").OutlineView;
+
+pub fn registerViews(registry: *views.ViewsRegistry, owner: *OutlineView) !void {
+    try registry.registerViews(&.{.{ .id = "outline", .ctor_descriptor = views.ViewFactory.bind(owner, OutlineView.pane), .name = "Outline", .order = 2, .weight = 30, .collapsed = true }}, "explorer");
 }

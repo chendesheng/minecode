@@ -758,7 +758,7 @@ pub const TerminalWorkbench = struct {
             },
         };
         self.scm.title_action_host = .{ .context = self, .run = runPaneTitleAction };
-        try self.explorer.create(.{ self.outline_pane.pane(), self.scm.changesPane(), self.scm.historyPane() });
+        try self.explorer.create();
         self.configured_languages = .{ .allocator = allocator, .part = self.part, .configuration = &self.configuration_binding };
         try self.configured_languages.attach();
         errdefer self.configured_languages.deinit();
@@ -1761,7 +1761,11 @@ pub const TerminalWorkbench = struct {
         try self.activity_bar_part.setVisible(true);
 
         try @import("../workbench.common.main.zig").registerViewContainers(&self.view_containers_registry, &self.icon_registry);
-        try @import("../workbench.common.main.zig").registerViews(&self.views_registry);
+        try @import("../workbench.common.main.zig").registerViews(&self.views_registry, .{
+            .explorer = &self.explorer,
+            .outline = &self.outline_pane,
+            .scm = &self.scm,
+        });
         try @import("../browser/parts/paneCompositePartService.zig").PaneCompositePartService.populateParts(&self.sidebar_part, &self.panel_part, &self.view_descriptor_service);
         try self.extensions_controller.register();
         self.testing_contribution = try @import("../contrib/testing/browser/testing.contribution.zig").TestingContribution.create(self.allocator, &self.testing_service, &self.window_views, &self.window_events, .{ .context = self, .changed = requestWorkbenchFrame, .open_test = openTestingLocation });
@@ -3030,7 +3034,6 @@ pub const TerminalWorkbench = struct {
         try self.instantiation.invokeFunction(SCMContribution.attachViews, .{ &self.scm, SCMContribution.Options{
             .sidebar = &self.sidebar_part,
             .descriptors = &self.view_descriptor_service,
-            .panes = &self.explorer.panes,
             .lists = &self.lists,
             .surface = self.ui_window,
             .copy_support = &self.copy_support,

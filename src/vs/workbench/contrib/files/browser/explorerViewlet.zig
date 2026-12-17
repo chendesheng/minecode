@@ -15,10 +15,10 @@ pub fn registerViewContainer(registry: *views.ViewContainersRegistry) !void {
     }, .sidebar, .{ .is_default = true });
 }
 
-pub fn registerViews(registry: *views.ViewsRegistry) !void {
+pub fn registerViews(registry: *views.ViewsRegistry, owner: *ExplorerViewPaneContainer) !void {
     // The terminal retains its existing single folders pane in both empty
     // and folder workspaces; Open Editors/EmptyView remain unported.
-    try registry.registerViews(&.{.{ .id = "explorer", .name = "Explorer", .order = 0, .weight = 70, .can_toggle_visibility = false }}, "explorer");
+    try registry.registerViews(&.{.{ .id = "explorer", .ctor_descriptor = views.ViewFactory.bind(owner, ExplorerViewPaneContainer.pane), .name = "Explorer", .order = 0, .weight = 70, .can_toggle_visibility = false }}, "explorer");
 }
 
 const Action2 = @import("../../../../platform/actions/common/actions.zig").Action2;
@@ -46,8 +46,6 @@ const Pane = containers.Pane;
 const Model = @import("../../../services/views/common/viewContainerModel.zig").ViewContainerModel;
 const Descriptors = @import("../../../services/views/browser/viewDescriptorService.zig").ViewDescriptorService;
 
-/// Shared pane descriptors allow Outline and SCM views to move between
-/// containers. Their contributions retain ownership when the location changes.
 pub const ExplorerViewPaneContainer = struct {
     view: ?*Sidebar = null,
     services: ViewServices,
@@ -57,19 +55,17 @@ pub const ExplorerViewPaneContainer = struct {
     sidebar: *part.SidebarPart,
     descriptors: *Descriptors,
     model: Model = undefined,
-    panes: [4]Pane = undefined,
     container: ?*containers.ViewPaneContainer = null,
 
-    pub fn create(self: *@This(), others: [3]Pane) !void {
+    pub fn create(self: *@This()) !void {
         self.model = Model.init(self.sidebar.allocator, .{ .id = "explorer", .title = "Explorer", .icon = "E" });
         errdefer self.model.deinit();
-        self.panes = .{ self.pane(), others[0], others[1], others[2] };
         self.folders_listener = try self.services.workspace.on_did_change_workspace_folders.listenSignal(self, onFoldersChanged);
         errdefer {
             self.folders_listener.?.dispose();
             self.folders_listener = null;
         }
-        self.container = try self.sidebar.createViewPaneContainer(self.descriptors, &self.model, &self.panes);
+        self.container = try self.sidebar.createViewPaneContainer(self.descriptors, &self.model, null);
     }
 
     // A workspace replacement invalidates the local directory jobs and

@@ -252,7 +252,7 @@ pub const SidebarPart = struct {
         self: *SidebarPart,
         descriptors: *@import("../../../services/views/browser/viewDescriptorService.zig").ViewDescriptorService,
         model: *@import("../../../services/views/common/viewContainerModel.zig").ViewContainerModel,
-        panes: []const @import("../views/viewPaneContainer.zig").Pane,
+        panes: ?[]const @import("../views/viewPaneContainer.zig").Pane,
     ) !*ViewPaneContainer {
         try descriptors.registerViewContainerModel(model);
         errdefer descriptors.unregisterViewContainerModel(model);
