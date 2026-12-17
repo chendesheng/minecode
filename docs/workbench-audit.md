@@ -11,6 +11,19 @@ desktop adapters, importers, tests and ownership gaps.
 
 ## Startup and input ownership on 2026-12-17
 
+ExtensionsViewPaneContainer in the pinned `extensionsViewlet.ts` receives
+its workbench dependencies at construction. The terminal controller now
+holds stable service references while the window finishes startup. The
+factory reads them on first open. The editor service supplies the active
+pane for applying the theme. Desktop callbacks for service lookup, editor
+selection and status reporting have been removed.
+
+The terminal-only hint uses an entry accessor from StatusbarService,
+following `statusbarPart.ts`. The extension host, Git commands and merge
+result borrow that service. Upstream's authentication and Git workflows
+use richer dialogs and notification paths. The existing one-line terminal
+feedback remains an adaptation.
+
 Search uses the descriptor and merged view from `search.contribution.ts`.
 The terminal retains its activity alias and separate SearchWindow body.
 A Search Editor query can create the workspace service without that

@@ -3006,6 +3006,10 @@ implementation and records remaining differences.
   other values open the indentation, encoding, EOL and language pickers
   through the ported quick-input service
   (`src/vs/platform/quickinput/browser/quickInputService.zig`).
+  The terminal-only `workbench.hint` entry starts empty on the right.
+  StatusbarService keeps its last complete message when formatting would
+  exceed 256 bytes. This persistent entry is independent of the timed
+  status messages displayed by NotificationsStatus.
   Arrow keys, Home/End, Enter/Space and Escape navigate while focused,
   `Ctrl-Alt-S` toggles editor/status focus, and the `Focus Status Bar` command
   is in the palette.

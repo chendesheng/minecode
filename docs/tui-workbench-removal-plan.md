@@ -458,6 +458,13 @@ filesystem provider and starts and stops active-repository tracking. The
 desktop supplies native launch options and still connects editor providers,
 configuration and some feature consumers.
 
+**Status and Extensions** — At `0da12cc61`, the terminal hint and its
+text have moved into StatusbarService. The Extensions controller consumes
+service references directly. Git discard confirmation retains the status
+service for its callback. The combined fast-dev checks, workbench and TUI
+suites passed 138/138 steps with 5,187 tests passed and 104 skipped.
+The installed and performance results below cover earlier revisions.
+
 ### Phase 5 — Remove centralized frame preparation
 
 - [x] ActivityBarPart and StatusbarPart register their own presentation hooks.
