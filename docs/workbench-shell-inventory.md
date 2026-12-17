@@ -112,7 +112,7 @@ runtime and the Extensions view respectively. Detaching the view releases
 its attachment at lines 385–392 of the services file. No invocation was
 found for the `close_path` binding at line 296.
 
-The window assigns 253 named slots. The 511 binding-to-call entries
+The window assigns 253 named slots. The 510 binding-to-call entries
 count shared dispatch sites once for each binding that uses them. For
 example, the four sidebar panes reach the same section mount and render
 callbacks. The fixed header has separate calls. The collector's
@@ -127,6 +127,23 @@ Outline pane's `active_resource` and `is_symbol_visible` slots. The
 Graph pane does use its own status callback. The index distinguishes
 the extension editor callback declared in the services file from its
 binding at `workbenchWindow.zig:5227`.
+
+The complete index has 388 binding rows. The other 83 cover subscriptions,
+callback arguments, inline functions, test and benchmark aliases and
+terminal integration. For subscriptions, `via` records publishers and
+`invocations` records the final typed call in the emitter. The raw
+listener dispatch is at `event.zig:94,110`. Configuration subscribes to
+`change_emitter`, which publishes workspace and user changes at
+`configurationService.zig:292,504`. The Quick Fix picker defers cleanup
+until the accept handler returns and also cleans up on dismissal.
+
+Eight rows have no in-tree call recorded. Four are the unused slots
+described above. The other four enter Zig's standard library through
+`std.Options.logFn` or `std.Io.concurrent` (two pager reads and comparison
+preparation). The dispatcher calls a handler directly without a scheduler
+or through WorkerIo with one. Paths starting with `../ui/` are relative to
+`src/` too. These rows describe dispatch possibilities, including tests.
+They do not prove execution, disposal order or coverage of every branch.
 
 ## Direct importers
 

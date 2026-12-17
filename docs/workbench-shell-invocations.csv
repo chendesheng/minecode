@@ -233,7 +233,7 @@ workbenchWindow.zig,7214,problemsFilesExcludeRoots,tui/workbenchWindow.zig,3347,
 workbenchWindow.zig,7229,problemsHasSibling,tui/workbenchWindow.zig,3348,has_sibling,vs/workbench/contrib/markers/browser/markersView.zig:221,vs/workbench/contrib/markers/browser/markersFilterOptions.zig:333
 workbenchWindow.zig,7165,problemsShowQuickFixes,tui/workbenchWindow.zig,3349,show_quick_fixes,vs/workbench/contrib/markers/browser/markersView.zig:1000,vs/workbench/contrib/markers/browser/markersView.zig:1001
 workbenchWindow.zig,7170,problemsQuickFixReady,tui/workbenchWindow.zig,3481,complete,,vs/editor/contrib/codeAction/browser/codeAction.zig:273 302 481
-workbenchWindow.zig,7185,problemsQuickFixPickCleanup,tui/workbenchWindow.zig,3510,cleanup,,vs/workbench/contrib/quickaccess/browser/quickAccess.zig:1001 1087 1194
+workbenchWindow.zig,7185,problemsQuickFixPickCleanup,tui/workbenchWindow.zig,3510,cleanup,vs/platform/quickinput/browser/quickInputService.zig:284,vs/platform/quickinput/browser/quickInputService.zig:390 411
 workbenchWindow.zig,7181,problemsQuickFixApplied,tui/workbenchWindow.zig,3526,complete,,vs/workbench/contrib/bulkEdit/browser/bulkEditService.zig:87 408 519
 workbenchWindow.zig,4071,onNativeTerminalExit,tui/workbenchWindow.zig,3775,callback,vs/workbench/contrib/terminal/browser/terminalService.zig:379,vs/workbench/contrib/terminal/browser/terminalInstance.zig:407 500
 workbenchWindow.zig,3989,runTaskInTerminalHost,tui/workbenchWindow.zig,3805,run_terminal,,vs/workbench/contrib/tasks/browser/abstractTaskService.zig:1355
@@ -304,3 +304,86 @@ workbenchWindow.zig,7006,requestWorkbenchFrame,tui/workbenchWindow.zig,6812,requ
 workbenchWindow.zig,6814,changed,tui/workbenchWindow.zig,6818,title_actions_changed,,vs/workbench/contrib/outline/browser/outlinePane.zig:606 616 623 629 635
 workbenchWindow.zig,7011,outlineFocusEditor,tui/workbenchWindow.zig,6819,focus_editor,,vs/workbench/contrib/outline/browser/outlinePane.zig:949 993 1131
 workbenchWindow.zig,7017,outlineSymbolVisible,tui/workbenchWindow.zig,6820,is_symbol_visible,,
+app.zig,67,logStd,main.zig,22,std.Options.logFn,,
+app.zig,1041,renderFirstFrame,tui/app.test.zig,45,alias,,tui/app.test.zig:118
+app.zig,1391,handleQuickInputOrInlineCompletionKey,tui/app.test.zig,46,alias,,tui/app.test.zig:163 167 172 174 180 181 182 197 199 206
+app.zig,1425,dispatchExtensionKey,tui/app.test.zig,47,alias,,tui/app.test.zig:248 258 897 991
+app.zig,67,logStd,tui/app.test.zig,48,alias,,tui/app.test.zig:274
+app.zig,1499,disableHelixForVim,tui/app.test.zig,49,alias,tui/app.test.zig:449,extensions/vim/src/vimRuntime.zig:52
+app.zig,1504,disableVimForHelix,tui/app.test.zig,50,alias,tui/app.test.zig:450,extensions/helix/src/helixRuntime.zig:52
+app.zig,1499,disableHelixForVim,tui/app.test.zig,449,on_enable,,extensions/vim/src/vimRuntime.zig:52
+app.zig,1504,disableVimForHelix,tui/app.test.zig,450,on_enable,,extensions/helix/src/helixRuntime.zig:52
+app.zig,1499,disableHelixForVim,tui/app.zig,785,on_enable,,extensions/vim/src/vimRuntime.zig:52
+app.zig,1504,disableVimForHelix,tui/app.zig,786,on_enable,,extensions/helix/src/helixRuntime.zig:52
+app.zig,117,reportText,tui/app.zig,811,report_err,,vs/workbench/electron-browser/desktop.main.zig:78
+app.zig,852,onRuntimeStatus,tui/app.zig,917,on_start,vs/workbench/electron-browser/extensionHostRuntime.zig:84,vs/workbench/electron-browser/extensionHostRuntime.zig:119 126
+app.zig,862,onFallbackComplete,tui/app.zig,930,callback,,vs/workbench/api/browser/extensionHostAdapter.zig:469 507 544 547
+app.zig,952,now,tui/app.zig,956,now,,vs/base/common/async.zig:80 93 98
+app.zig,339,suspendToBackground,tui/app.zig,997,run,vs/workbench/services/host/browser/host.zig:37,vs/base/common/async.zig:28
+app.zig,1060,restore,tui/app.zig,1014,dispatchEvent,vs/base/common/windowDispatch.zig:80,vs/base/common/windowDispatch.zig:81 | ../ui/src/runtime/worker_io.zig:826
+workbench.zig,214,resize,tui/app.zig,1015,dispatchEvent,vs/base/common/windowDispatch.zig:80,vs/base/common/windowDispatch.zig:81 | ../ui/src/runtime/worker_io.zig:826
+app.zig,1078,handle,tui/app.zig,1075,dispatchEvent,vs/base/common/windowDispatch.zig:80,vs/base/common/windowDispatch.zig:81 | ../ui/src/runtime/worker_io.zig:826
+app.zig,1106,dispatchHintClick,tui/app.zig,1103,dispatch,,tui/workbenchWindow.zig:6391 6401
+workbench.zig,267,renderFrame,tui/benchmark.zig,19,alias,,tui/benchmark.zig:161 169 178 187 562 581 627 640 791 836 850 860 1462
+pager.zig,166,complete,tui/pager.zig,155,run,,vs/base/common/windowDispatch.zig:216
+pager.zig,264,closeStream,tui/pager.zig,156,run,,vs/base/common/windowDispatch.zig:216
+pager.zig,161,readNext,tui/pager.zig,158,std.Io.concurrent,,
+pager.zig,161,readNext,tui/pager.zig,196,std.Io.concurrent,,
+pager.zig,207,prepareComparison,tui/pager.zig,204,std.Io.concurrent,,
+pager.zig,255,onActive,tui/pager.zig,242,on_did_active_editor_change,vs/workbench/browser/parts/editor/editorGroupView.zig:927 | vs/workbench/services/editor/common/editorGroupsService.zig:276,vs/base/common/event.zig:178
+workbench.zig,267,renderFrame,tui/workbench.test.zig,15,alias,,tui/workbench.test.zig:288 326 330 354 358 369 425 535 751 839 862 878 902 1037 1110 1160 1174 1185 1250 1268 1326 1421 1642 1688 1693 1697 1702 1749 1791 1807 1837 1860 1907 1959 1971 1979 1989 2013 2099 2164 2281 2429 2619 2638 2704 2719 2726 2734 2762 2771 2781 2789 2805 2959 2999 3007 3057 3066 3073 3087 3096 3103 3132 3382 3399 3515 3528 3551 3584 3590 3641 3676 3715 3752 4012 4066 4075 4108 4548 5267 5296 5327 5331 5409 5413 5441 5489 5494 5497 5502 6243 6248 6329 6469 6481 6489 6583 6587 6639 6659 6802 6851 6859 6914 6935 6973 6986 6992 6994 7070 7107 7121 7147 7162 7171 7179 7231 7263 7280 7347 7368 7394 7436 7801 7853 7893 7936 7976 8030 8238 8333 8356 8373 8385 8401 8439 8608 8661 8742 8766 8786 8801 8826 8922 9307 9340 9502 9521 9612 9627 9669 9675 9696 9703 9789 9823 9874 9884 9977 10005 10030 10051 10122 10200 10245 10299 10301 10344 10356 10366 10412 10456 10490 10525 10562 10601 10641 10653 10787 10806 10813 10922 11024 11095 11131 11213 11227 11238 11253 11284 11333 11370 11426 11450 11475 11509 11607 11655 11681 11692 11704 11738 11749 11756 11762 12086 12242 12318 12357 12370 12595 12602 12638 12673 12698 12702 12711 12741 12772 12780 12852 12972 13085 13132 13167 13229 13242 13256 13320 13335 13605 13648 13815 13834 13841 13849 13856 13896 13965 14006 14022 14031 14048 14118 14370 14457 14462 14962 14971 15613 15615 16062 16111 16143 16173 16184 16708 16729 16766 16780 16801 16806 16817 16832 17064 17073 17080 17151 17153 17176 17240 17258 17275 17419 17589 17591 17601 17624 17724 17753 18796 18815 19165 19175 19201 19256 19277 19383 19394 19418 19485 19493 19504 19598 19611 19664 19816 19868 19890 19916 19923 19949 20198 20241 20279 20299 20311 20435 20450 20468 20475 20585 20593 20602 20609 20650 20662 20745 20777 20812 20847 20864 20964 20985 21053 21072 21168 21241 21265 21620 21641 21651 23001 23013 23019 23046 23095 23126 23147 23523 23543 23558 23563 23590 23597 23645 23648 23661 23698 23700 23713 23751 23759 23780 23825 23858 23881
+workbench.zig,293,cursorCell,tui/workbench.test.zig,16,alias,,tui/workbench.test.zig:754 4112 5309 5332 7289 7985 8746 14121 23765 23888 23894
+workbench.zig,69,requestFrame,tui/workbench.zig,66,request,,tui/workbenchWindow.zig:6832
+workbench.zig,186,terminalOutput,tui/workbench.zig,144,dispatchEvent,vs/base/common/windowDispatch.zig:80,vs/base/common/windowDispatch.zig:81 | ../ui/src/runtime/worker_io.zig:826
+workbench.zig,198,terminalExit,tui/workbench.zig,145,dispatchEvent,vs/base/common/windowDispatch.zig:80,vs/base/common/windowDispatch.zig:81 | ../ui/src/runtime/worker_io.zig:826
+workbench.zig,245,paste,tui/workbench.zig,235,dispatchEvent,vs/base/common/windowDispatch.zig:80,vs/base/common/windowDispatch.zig:81 | ../ui/src/runtime/worker_io.zig:826
+workbench.zig,376,resolveCursor,tui/workbench.zig,285,resolve,,../ui/src/window.zig:348
+workbench.zig,1157,resize,tui/workbench.zig,1161,sync_size,,vs/workbench/contrib/terminal/browser/terminalTabbedView.zig:384 401 499
+workbench.zig,1162,send,tui/workbench.zig,1167,report_mouse,,vs/workbench/contrib/terminal/browser/terminalTabbedView.zig:529
+workbenchWindow.zig,6031,onUserKeybindingsChanged,tui/workbenchWindow.zig,811,on_did_change,vs/workbench/services/keybinding/browser/userKeybindings.zig:305,vs/base/common/event.zig:178
+workbenchWindow.zig,2463,reportMenuError,tui/workbenchWindow.zig,822,report,,vs/platform/contextview/browser/contextMenuService.zig:95 106 108
+workbenchWindow.zig,3172,onWorkspaceFileChanges,tui/workbenchWindow.zig,1541,on_did_files_change,vs/platform/files/common/fileService.zig:1068,vs/base/common/event.zig:178
+workbenchWindow.zig,6582,onDialogStateChanged,tui/workbenchWindow.zig,1632,on_will_show_dialog,vs/workbench/common/dialogs.zig:66,vs/base/common/event.zig:206
+workbenchWindow.zig,6582,onDialogStateChanged,tui/workbenchWindow.zig,1633,on_did_show_dialog,vs/workbench/common/dialogs.zig:91,vs/base/common/event.zig:206
+workbenchWindow.zig,5570,onEditorPartFocus,tui/workbenchWindow.zig,1634,on_did_focus,vs/workbench/browser/parts/editor/editorPart.zig:1145 1193,vs/base/common/event.zig:178
+workbenchWindow.zig,5565,onEditorGroupsChanged,tui/workbenchWindow.zig,1635,on_did_add_group,vs/workbench/browser/parts/editor/editorPart.zig:325 559,vs/base/common/event.zig:206
+workbenchWindow.zig,5565,onEditorGroupsChanged,tui/workbenchWindow.zig,1636,on_did_move_group,vs/workbench/browser/parts/editor/editorPart.zig:992,vs/base/common/event.zig:206
+workbenchWindow.zig,5565,onEditorGroupsChanged,tui/workbenchWindow.zig,1637,on_did_change_group_maximized,vs/workbench/browser/parts/editor/editorPart.zig:585,vs/base/common/event.zig:206
+workbenchWindow.zig,6613,updatePartFocus,tui/workbenchWindow.zig,1657,on_did_active_editor_change,vs/workbench/browser/parts/editor/editorGroupView.zig:927 | vs/workbench/services/editor/common/editorGroupsService.zig:276,vs/base/common/event.zig:206
+workbenchWindow.zig,6613,updatePartFocus,tui/workbenchWindow.zig,1658,on_did_visible_editors_change,vs/workbench/browser/parts/editor/editorGroupView.zig:929 | vs/workbench/browser/parts/editor/editorPane.zig:459 662 697 | vs/workbench/browser/parts/editor/editorPart.zig:622,vs/base/common/event.zig:206
+workbenchWindow.zig,6613,updatePartFocus,tui/workbenchWindow.zig,1659,on_show,vs/workbench/contrib/quickaccess/browser/quickAccess.zig:547,vs/base/common/event.zig:206
+workbenchWindow.zig,6613,updatePartFocus,tui/workbenchWindow.zig,1660,on_hide,vs/workbench/contrib/quickaccess/browser/quickAccess.zig:555,vs/base/common/event.zig:206
+workbenchWindow.zig,6601,onActivityBarChanged,tui/workbenchWindow.zig,1661,on_did_change,vs/workbench/browser/parts/activitybar/activitybarPart.zig:197 204 213 224 235 284,vs/base/common/event.zig:206
+workbenchWindow.zig,6608,updateActivityBar,tui/workbenchWindow.zig,1662,on_did_change_activity,vs/workbench/services/activity/browser/activityService.zig:56 67 72 98 115,vs/base/common/event.zig:206
+workbenchWindow.zig,2809,onGridChanged,tui/workbenchWindow.zig,1663,on_did_change,vs/workbench/browser/layout.zig:795 889 908 929 980 991 1139 1204 1231 1277,vs/base/common/event.zig:178
+workbenchWindow.zig,1676,run,tui/workbenchWindow.zig,1679,on_did_change,vs/workbench/browser/parts/panel/panelPart.zig:327 401 418 436 451 493 513 580 638 701 726 741 751 778,vs/base/common/event.zig:206
+workbenchWindow.zig,3039,onTabFocusChanged,tui/workbenchWindow.zig,1689,on_did_change_tab_focus,vs/editor/browser/config/tabFocus.zig:25,vs/base/common/event.zig:178
+workbenchWindow.zig,4888,onActiveScmRepositoryChanged,tui/workbenchWindow.zig,1792,on_did_change_active_repository,vs/workbench/contrib/scm/browser/scmViewService.zig:253,vs/base/common/event.zig:178
+workbenchWindow.zig,6613,updatePartFocus,tui/workbenchWindow.zig,1917,on_did_change_focus,vs/platform/list/browser/listService.zig:673,vs/base/common/event.zig:206
+workbenchWindow.zig,6593,onListSelectionChanged,tui/workbenchWindow.zig,1918,on_did_change_selection,vs/platform/list/browser/listService.zig:449 678,vs/base/common/event.zig:206
+workbenchWindow.zig,6597,onListScrollChanged,tui/workbenchWindow.zig,1919,on_did_change_scroll,vs/platform/list/browser/listService.zig:453 683,vs/base/common/event.zig:206
+workbenchWindow.zig,6321,onViewContainerChanged,tui/workbenchWindow.zig,1975,on_did_change_container,vs/workbench/services/views/browser/viewDescriptorService.zig:160,vs/base/common/event.zig:178
+workbenchWindow.zig,7034,hasActiveEditor,tui/workbenchWindow.zig,2292,is_editor_available,vs/workbench/browser/commands.zig:69,vs/workbench/browser/commands.zig:168
+workbenchWindow.zig,7468,runCopyAction,tui/workbenchWindow.zig,2419,overrideCommand,tui/workbenchWindow.zig:2367,vs/platform/commands/common/commands.zig:38
+workbenchWindow.zig,7477,runCutAction,tui/workbenchWindow.zig,2420,overrideCommand,tui/workbenchWindow.zig:2367,vs/platform/commands/common/commands.zig:38
+workbenchWindow.zig,7486,runPasteAction,tui/workbenchWindow.zig,2421,overrideCommand,tui/workbenchWindow.zig:2367,vs/platform/commands/common/commands.zig:38
+workbenchWindow.zig,4823,registerDeclarativeDefaults,tui/workbenchWindow.zig,3000,extra_register,,vs/workbench/services/configuration/browser/configurationService.zig:113
+workbenchWindow.zig,3044,onWorkbenchConfigurationChange,tui/workbenchWindow.zig,3027,change_emitter,vs/workbench/services/configuration/browser/configurationService.zig:292 504,vs/base/common/event.zig:178
+workbenchWindow.zig,7191,problemsQuickFixPickAccept,tui/workbenchWindow.zig,3512,handler,vs/platform/quickinput/browser/quickInputService.zig:281,vs/platform/quickinput/browser/quickInputService.zig:393
+workbenchWindow.zig,6613,updatePartFocus,tui/workbenchWindow.zig,4081,on_did_change_active_instance,vs/workbench/contrib/terminal/browser/terminalGroup.zig:73 257,vs/base/common/event.zig:206
+workbenchWindow.zig,4808,onMarkersChanged,tui/workbenchWindow.zig,4427,on_marker_changed,vs/platform/markers/common/markerService.zig:235,vs/base/common/event.zig:178
+workbenchWindow.zig,4563,run,tui/workbenchWindow.zig,4602,handler,vs/platform/contextview/browser/contextMenuHandler.zig:226,vs/platform/contextview/browser/contextMenuHandler.zig:84
+workbenchWindow.zig,4640,get,tui/workbenchWindow.zig,4643,invokeFunction,,vs/platform/instantiation/common/instantiationService.zig:69
+workbenchWindow.zig,4766,definitionsPeekOwnerDisposed,tui/workbenchWindow.zig,4755,on_will_dispose,vs/workbench/browser/parts/editor/editorPane.zig:1197,vs/base/common/event.zig:178
+workbenchWindow.zig,4770,definitionsPeekModelChanging,tui/workbenchWindow.zig,4759,on_will_change_model,vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig:1148,vs/base/common/event.zig:178
+workbenchWindow.zig,6129,onColorThemeChanged,tui/workbenchWindow.zig,6064,onDidColorThemeChange,vs/workbench/services/themes/browser/workbenchThemeService.zig:373 572 593 851 1084 1171,vs/base/common/event.zig:178
+workbenchWindow.zig,6092,onFileIconThemeChanged,tui/workbenchWindow.zig,6065,onDidFileIconThemeChange,vs/workbench/services/themes/browser/workbenchThemeService.zig:314 448,vs/base/common/event.zig:206
+workbenchWindow.zig,6099,onProductIconThemeChanged,tui/workbenchWindow.zig,6066,onDidProductIconThemeChange,vs/workbench/services/themes/browser/workbenchThemeService.zig:287,vs/base/common/event.zig:206
+workbenchWindow.zig,6026,isKnownKeybindingCommand,tui/workbenchWindow.zig,6206,known,,vs/workbench/services/keybinding/browser/userKeybindings.zig:276
+workbenchWindow.zig,6371,executeWatermarkShortcut,tui/workbenchWindow.zig,6368,execute,,vs/workbench/browser/parts/editor/editorGroupWatermark.zig:243 253 256
+workbenchWindow.zig,6481,restoreHintFocus,tui/workbenchWindow.zig,6422,on_close,../ui/src/widgets/hint_overlay.zig:292,../ui/src/widgets/hint_overlay.zig:286
+workbenchWindow.zig,6481,restoreHintFocus,tui/workbenchWindow.zig,6453,on_close,../ui/src/widgets/hint_overlay.zig:292,../ui/src/widgets/hint_overlay.zig:286
+workbenchWindow.zig,7609,get,tui/workbenchWindow.zig,7613,resolve,,vs/workbench/browser/parts/views/viewPaneContainer.zig:69 73 77 81
+workbenchWindow.zig,7616,get,tui/workbenchWindow.zig,7620,resolve,,vs/workbench/browser/parts/views/viewPaneContainer.zig:69 73 77 81
+workbenchWindow.zig,7623,get,tui/workbenchWindow.zig,7627,resolve,,vs/workbench/browser/parts/views/viewPaneContainer.zig:69 73 77 81
+workbenchWindow.zig,7630,get,tui/workbenchWindow.zig,7634,resolve,,vs/workbench/browser/parts/views/viewPaneContainer.zig:69 73 77 81

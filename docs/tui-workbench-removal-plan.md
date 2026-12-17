@@ -104,10 +104,10 @@ Keep existing child processes for the PTY host and extension host.
   follows the test roots, imported aliases, callback assignments and
   arguments. One of 1,098 generic candidates refers to the UI window.
   The 33 rows without references had no identified direct caller.
-- [ ] Trace downstream invocations through stored callbacks and vtables.
+- [x] Trace downstream invocations through stored callbacks and vtables.
   The [invocation index](workbench-shell-inventory.md#downstream-callback-sites)
-  covers the original service and window slot bindings. The event
-  subscriptions, callback arguments and aliases need separate tracing.
+  accounts for all 388 binding references, including four standard
+  library entry points and four slots with no identified caller.
 - [ ] For each row, read the upstream registration, implementation, callers,
   CSS and tests. Record the first differing method and its effect. Classify
   each responsibility as a browser API, upstream application behavior,
