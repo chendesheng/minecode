@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `455f83f55`.
+This snapshot covers the 2026-12-17 working tree based on `22d2d4534`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -611,6 +611,20 @@ git show 455f83f55:src/tui/workbench.test.zig | awk '/^test "/ {print ++n, NR, $
 | Window · Window lifecycle, bootstrap and native event order | 27 | 5, 13, 66, 97, 110–114, 138, 184–192, 195–196, 202, 205, 237–238, 240, 245 |
 | Window · Window input, modal editing, capture and clipboard | 36 | 16–17, 27–29, 40–41, 48, 57–60, 64, 78, 83–84, 88–90, 100–102, 104, 109, 121, 125, 140, 142, 171–173, 212, 266–268, 306 |
 | Window · Presentation, integrated providers and installed services | 26 | 7, 15, 74, 119–120, 126, 141, 143–146, 166–167, 170, 242, 247–251, 253, 256–257, 279, 307–308 |
+
+At `22d2d4534` the following 56 cases have moved from this snapshot.
+The window file has 255 cases left, including 166 owner candidates.
+The counts refer to the table above. New tests at their destination
+are outside the snapshot.
+
+| Suite | Original ordinals |
+| --- | --- |
+| `editorGroupsService.test.zig` | 11–12, 14, 18–26, 30–33, 35, 52, 107–108, 115, 134, 203–204, 206–207, 224, 270, 273 |
+| `editorGroupWatermark.test.zig` | 1, 4 |
+| `breadcrumbsControl.test.zig` | 103, 105–106, 116, 132, 139 |
+| `editorTypePicker.test.zig` | 290–291 |
+| `statusbarPart.test.zig` | 81–82, 85–86, 164, 226 |
+| `explorerView.test.zig` | 36, 46–47, 49–51, 127–131 |
 
 ## Migration ledger
 

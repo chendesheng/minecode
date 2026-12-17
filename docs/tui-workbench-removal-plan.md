@@ -1148,7 +1148,8 @@ Make each checker change in the same change as the corresponding migration.
   more cases plus a new fallback button test. The
   [mounted test classification](workbench-shell-inventory.md#mounted-test-classification)
   at `455f83f55` identifies 222 candidates for owner review and 89 likely
-  integration tests by name. These counts are a starting point for review.
+  integration tests by name. The next batch moved 56 candidates to six
+  suites, leaving 166 candidates to review at `22d2d4534`.
 - [x] The benchmark default and help use `src/vs/workbench/browser/workbench.zig`.
 - [x] Run the before/after comparison with the same fixed baseline input.
 - [x] Update [design](design.md), [terminal UI](terminal-ui.md), the
@@ -3028,3 +3029,11 @@ After the image tests moved, `zig build test-tui -Dtest-filter=image
 steps with 46 passes and one skip. The new fallback button case releases
 outside the button, confirms the image survives, then clicks inside to
 reopen the same input as text.
+
+### Editor groups, title controls, status bar and Explorer tests
+
+Across `90e65bcef` through `e4d9fb94a`, all 56 moved cases retained their
+names and assertion counts. `zig build check-tests check-workbench -j2
+--summary all` passed all 124 steps on macOS arm64 at `e4d9fb94a` with
+zero production exceptions. This checked compilation and discovery,
+before unused import cleanup at `22d2d4534`.
