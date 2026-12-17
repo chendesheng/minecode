@@ -16175,6 +16175,21 @@ test "workbench restores scoped layout and honors zenMode.restore on reopening" 
     try std.testing.expectEqual(12, wb.panel_part.getSize());
 }
 
+test "Layout reserves the restored panel before the terminal mounts" {
+    const window = try TestWindow.init(std.testing.allocator, std.testing.io, &.{}, 140, 40);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.layout.restoreParts(.{
+        .@"workbench.panel.hidden" = false,
+        .@"workbench.panelpart.activepanelid" = "terminal",
+    }, &wb.part.when_restored);
+    try std.testing.expectEqualStrings("terminal", wb.geometry().activePanelId());
+    const panel = wb.geometry().panelFrameRect();
+    try std.testing.expect(panel.floatH() > 0);
+    try std.testing.expectEqual(panel.floatH(), wb.panel_part.base.bounds.?.floatH());
+    try std.testing.expectEqual(panel.floatY(), wb.panel_part.base.bounds.?.floatY());
+}
+
 test "Layout initializes the sidebar from the client width once" {
     for ([_]usize{ 32, 60, 71, 72, 120, 140, 180 }, [_]usize{ 10, 15, 17, 18, 30, 35, 37 }) |cols, expected| {
         const window = try TestWindow.init(std.testing.allocator, std.testing.io, &.{}, cols, 24);

@@ -1524,11 +1524,10 @@ pub const TerminalGeometry = struct {
         return self.workbenchRows() - ui.cell.snap(self.titlebarRect().floatH());
     }
 
-    /// The panel is visible with an active container. `hideIfEmpty`
-    /// containers hide their title (not the panel) while they are empty; the
-    /// panel itself stays open until the workbench closes it.
+    /// Layout.setPanelHidden reserves the panel's grid space before opening
+    /// its composite. Restoration can mount the terminal after this layout.
     pub fn panelShown(self: *const TerminalGeometry) bool {
-        return self.panel_part.isVisible() and self.panel_part.pane.active_id != null;
+        return self.panel_part.isVisible();
     }
 
     pub fn activePanelId(self: *const TerminalGeometry) []const u8 {
