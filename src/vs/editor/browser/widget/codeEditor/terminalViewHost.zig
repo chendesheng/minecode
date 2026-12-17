@@ -341,18 +341,18 @@ pub const TerminalViewHost = struct {
         self.view_cursors.init(allocator, &self.context);
         try self.view.addViewPart(&self.view_cursors.base);
 
-        // The ported `View` coordinates the render pass. Register the overlays
-        // as content overlays exactly like upstream `ContentViewOverlays`.
-        try self.view.addContentOverlay(&self.line_numbers.base);
-        try self.view.addContentOverlay(&self.word_wrap_indicator.base);
-        try self.view.addContentOverlay(&self.indent_guides.base);
-        try self.view.addContentOverlay(&self.line_decorations.base);
-        try self.view.addContentOverlay(&self.decorations_overlay.base);
-        try self.view.addContentOverlay(&self.selections_overlay.base);
+        // Keep the overlay groups and child order from View's constructor.
+        // Whitespace is part of the terminal line runs.
         try self.view.addContentOverlay(&self.current_line.base);
-        try self.view.addContentOverlay(&self.current_line_margin.base);
+        try self.view.addContentOverlay(&self.selections_overlay.base);
+        try self.view.addContentOverlay(&self.indent_guides.base);
+        try self.view.addContentOverlay(&self.decorations_overlay.base);
+        try self.view.addContentOverlay(&self.word_wrap_indicator.base);
+        try self.view.addMarginOverlay(&self.current_line_margin.base);
+        try self.view.addMarginOverlay(&self.margin_decorations.base);
+        try self.view.addMarginOverlay(&self.line_decorations.base);
+        try self.view.addMarginOverlay(&self.line_numbers.base);
         try self.view.addViewPart(&self.glyph_margin.base);
-        try self.view.addContentOverlay(&self.margin_decorations.base);
         try self.view.addViewPart(&self.block_decorations.base);
 
         self.view_model_handler = ViewEventHandler.init(self, .{
@@ -1930,8 +1930,11 @@ pub fn EditorTests(comptime editor_factory: type) type {
             // Both decoration overlays are registered and expose the prepared data.
             var found_line_decorations = false;
             var found_whole_line = false;
-            for (host.view.content_overlays.items) |overlay| {
+            for (host.view.margin_overlays.items) |overlay| {
                 if (overlay == &host.line_decorations.base) found_line_decorations = true;
+            }
+            for (host.view.content_overlays.items) |overlay| {
+                try std.testing.expect(overlay != &host.line_decorations.base);
                 if (overlay == &host.decorations_overlay.base) found_whole_line = true;
             }
             try std.testing.expect(found_line_decorations);

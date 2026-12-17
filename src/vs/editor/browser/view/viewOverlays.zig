@@ -1,8 +1,9 @@
 // Port of `src/vs/editor/browser/view/viewOverlays.ts`.
 //
 // Terminal adaptation: overlay lines render text into a StringBuilder instead of
-// positioned `<div>` elements. `ContentViewOverlays`/`MarginViewOverlays`
-// depend on `layoutInfo` (computed editor options) and are not ported yet.
+// positioned `<div>` elements. The terminal content and margin hosts share
+// the child lifecycle below and project prepared data onto retained rows.
+// Browser overlay containers and their CSS layout are not used.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const rendering_context = @import("./renderingContext.zig");
@@ -99,7 +100,11 @@ pub const ViewOverlays = struct {
     }
 
     pub fn shouldRender(self: *ViewOverlays) bool {
-        for (self.dynamic_overlays.items) |overlay| {
+        return shouldRenderChildren(self.dynamic_overlays.items);
+    }
+
+    pub fn shouldRenderChildren(children: []const *DynamicViewOverlay) bool {
+        for (children) |overlay| {
             if (overlay.handler.shouldRender()) return true;
         }
         return false;
@@ -146,7 +151,11 @@ pub const ViewOverlays = struct {
     }
 
     pub fn prepareRender(self: *ViewOverlays, context: *const RenderingContext) void {
-        for (self.dynamic_overlays.items) |overlay| {
+        prepareChildren(self.dynamic_overlays.items, context);
+    }
+
+    pub fn prepareChildren(children: []const *DynamicViewOverlay, context: *const RenderingContext) void {
+        for (children) |overlay| {
             if (!overlay.handler.shouldRender()) continue;
             overlay.prepareRender(context);
             overlay.handler.onDidRender();
