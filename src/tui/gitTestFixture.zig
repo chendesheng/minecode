@@ -23,7 +23,6 @@ pub fn init(wb: *TerminalWorkbench) !void {
 }
 
 pub fn initAsync(wb: *TerminalWorkbench) !void {
-    if (wb.scm.changes == null) try wb.scm.mount();
     try wb.git_extension.register(wb.instantiation, null);
 }
 
@@ -81,14 +80,11 @@ fn openGitRepository(self: *TerminalWorkbench, root: []const u8) !void {
 fn registerOpenedGitRepository(self: *TerminalWorkbench, provider: *repository_mod.Repository) !void {
     const scm_api = try self.scm.ensureService();
     if (scm_api.getRepository(provider.id) != null) return;
-    const first = self.scm.changes == null;
     errdefer {
-        if (first) self.scm.unmountViews();
         self.git_extension.provider.detachSingleRepository(provider);
         self.git_extension.model.closeRepository(provider);
     }
     try self.git_extension.provider.attachRepository(provider, &self.window_events, self.host_api);
-    if (first) try self.scm.mount();
     try provider.registerSourceControl(scm_api.*, self.scm.quick_diff_api.?.*);
     provider.watch(self.file_service_api) catch {};
     self.requestFrame();

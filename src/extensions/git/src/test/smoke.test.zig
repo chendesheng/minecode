@@ -724,6 +724,7 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             try workbench.setUserSettingsPaths(&.{settings});
             try workbench.initSidebar(root);
             pumpSidebarForTests(workbench);
+            try workbench.scm.mount();
             try git_fixture.init(workbench);
 
             const scm_repository = workbench.scm.service_api.?.repositories()[0];
@@ -839,6 +840,7 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             try workbench.setUserSettingsPaths(&.{settings});
             try workbench.initSidebar(root);
             pumpSidebarForTests(workbench);
+            try workbench.scm.mount();
             try git_fixture.init(workbench);
             const keys = workbench.context_keys.interface();
 
@@ -964,6 +966,7 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             try workbench.setUserSettingsPaths(&.{settings});
             try workbench.initSidebar(root);
             pumpSidebarForTests(workbench);
+            try workbench.scm.mount();
             try git_fixture.init(workbench);
             const provider = workbench.git_extension.model.repository.?;
             const resource = provider.groups[2].resources.items[0];
@@ -1348,6 +1351,7 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             try workbench.initSidebar(root);
             pumpSidebarForTests(workbench);
             try restoreContributions(workbench);
+            try workbench.scm.mount();
             try git_fixture.init(workbench);
 
             try std.testing.expect(workbench.git_extension.model.repository != null);
@@ -2140,6 +2144,7 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             try wb.setUserSettingsPaths(&.{settings_path});
             try wb.initSidebar(root);
             pumpSidebarForTests(wb);
+            try wb.scm.mount();
             try git_fixture.init(wb);
             try wb.language_extensions.enable();
             try wb.setUserConfigurationValue("diffEditor.codeLens", .{ .bool = true });
@@ -2274,6 +2279,7 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             try wb.setUserSettingsPaths(&.{settings_path});
             try wb.initSidebar(root);
             pumpSidebarForTests(wb);
+            try wb.scm.mount();
             try git_fixture.init(wb);
             const changes = wb.scm.changes orelse return error.TestExpectedChangesView;
             changes.config.always_show_actions = true;
@@ -2969,13 +2975,16 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             try git_fixture.init(wb);
             const provider = wb.git_extension.model.repository orelse return error.TestExpectedRepository;
             const repository = wb.scm.service_api.?.getRepository(provider.id) orelse return error.TestExpectedRepository;
+            try std.testing.expect(wb.scm.changes == null);
+            try std.testing.expect(wb.scm.history == null);
+            try wb.commands.execute("workbench.view.scm");
             repository.input.setValue("draft", true);
             const quick = wb.scm.quick_diff_api.?;
             for (0..2) |_| {
                 wb.scm.unmountViews();
                 try std.testing.expectEqual(repository, wb.scm.service_api.?.getRepository(provider.id).?);
                 try std.testing.expectEqual(2, quick.providers().len);
-                try wb.scm.mount();
+                try wb.commands.execute("workbench.view.scm");
                 try std.testing.expectEqualStrings("draft", provider.input.?.value());
                 try std.testing.expectEqual(repository, wb.scm.view_service_api.?.activeRepository().?.repository);
                 try std.testing.expectEqual(2, quick.providers().len);
@@ -3138,6 +3147,7 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
                 try wb.setUserSettingsPaths(&.{settings});
                 try wb.setUserConfigurationValue("scm.countBadge", .{ .string = "all" });
                 try restoreContributions(wb);
+                try wb.scm.mount();
                 if (!empty_window) {
                     try wb.setWorkspaceFolders(&roots);
                     try git_fixture.init(wb);
@@ -3669,6 +3679,9 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
                 if (workbench.git_extension.model.repository == null) std.Io.sleep(workbench.async_io, .fromMilliseconds(5), .awake) catch {};
             }
             try std.testing.expect(workbench.git_extension.model.repository != null);
+            try std.testing.expectEqual(1, workbench.scm.service_api.?.repositoryCount());
+            try std.testing.expect(workbench.scm.changes == null);
+            try workbench.commands.execute("workbench.view.scm");
             try std.testing.expect(workbench.scm.changes != null);
         }
     };

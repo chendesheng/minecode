@@ -3550,7 +3550,6 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try workbench.registerThemeSources(catalog.themes);
             try workbench.setWorkspaceFolders(&.{workspace});
             workbench.applyThemeSettings();
-            try workbench.scm.mount();
             try workbench.openPath(file);
             try workbench.language_extensions.enable();
             for (other_extensions) |extension| {
