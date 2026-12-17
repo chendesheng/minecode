@@ -11,7 +11,7 @@ adapters, their direct importers and the tests covering each extraction.
 | Desktop startup | DesktopMain.open, typed Workbench.startup, editor restoration and NativeWindow creation. IWorkbenchHost and workbenchHost.zig have been removed. | Split remaining service construction, feature callbacks and launch setup |
 | Feature owners | Editor and model subscriptions, Explorer and Outline construction, composite mounting, Git activation, merge actions | Native resolver, configuration and theme bindings and other Phase 4 rows |
 | Rendering | Part-owned presentation hooks, registered overlays and cursor providers. The terminal frame entry delegates to ui.Window. | Finish event-driven updates to retained elements and editor hit testing |
-| Input | Dialog, menu and Quick Input capture, window keybindings, tab drag cancellation, pane input and terminal reports | Remove remaining pane coordinate adapters |
+| Input | Dialog, menu and Quick Input capture, window keybindings, per-group tab selection, group transfers, pane input and terminal reports | Remove remaining pane coordinate adapters |
 | Launch and pager | CLI, reload loop, TerminalHostLoop.run, native wait-file lifetime, separate streaming and Git patch owners | Cross-platform verification and repeat performance checks |
 
 The source inventory uses Minecode `77bfe5bd2` and the pinned
@@ -2585,3 +2585,11 @@ At `7bbf7f43a` on macOS arm64 with Zig 0.17.1,
 passed 130/130 steps and 78 tests. The [tab selection audit](workbench-audit.md#tab-selection-and-modal-commands)
 covers the fix and force-close behavior. This batch did not rerun the
 installed application.
+
+### Editor transfer and service checkpoint on 2026-12-17
+
+At `938edf9fc` on macOS arm64 and Zig 0.17.1,
+`zig build check check-tests check-workbench -Dfast-dev -j3 --summary all`
+passed 127/127 steps. The first pass identified an obsolete required
+disposal callback. EditorOpening now uses the existing group transfer
+binding for that path. See the [transfer and close audit](workbench-audit.md#editor-transfers-and-close-requests).

@@ -99,6 +99,32 @@ wrap within one group. The modal extensions' force-close is a product
 command that skips dirty confirmation. It cancels sash and tab drags
 and keeps the ordinary group removal and focus path.
 
+### Editor transfers and close requests
+
+In the pin, `DropOverlay.handleDrop` moves or copies through the source
+and target groups and focuses the target. The desktop used to forward
+each of these calls, collapse the source and destroy a new group on
+failure. EditorDropTarget now calls the groups and EditorPart directly.
+Terminal moves share the controller that handles the tab menu. The UI
+window supplies the pointer, document and frame request. Native tab and
+breadcrumb controls clear hover when drag capture begins.
+
+`EditorService.closeEditor` looks up the specified group and forwards
+the editor and options. EditorOpening now performs that lookup for
+both the service API and deleted-file handling. Missing groups or
+tabs return without changing selection. The captured tab still closes
+through the group's confirmation and disposal paths. The Zig test uses
+an unrelated live input for the second close because a closed file
+input may already have been freed.
+
+In `textFileEditorModel.ts` the model registers its working copy during
+construction. Minecode shares documents between panes and resolver
+entries. Each holds a reference to the document's registration. The
+editor service acquires and releases the pane references. Multi Diff
+applies changes in reference counts after publishing new resources.
+The resolver separately retains its own reference. Startup, final pane
+disposal and configuration still involve desktop bindings.
+
 ### Editor input label events
 
 The pinned `common/editor/editorGroupModel.ts` forwards an input label
@@ -802,7 +828,7 @@ Show All Commands resolves the quick input service through its Action2 handler.
 * Layout owns terminal grid geometry, part constraints, sidebar/panel sizing and the application of centered/maximized editor layout. The geometry adapter receives only the registered part instances and terminal dimensions. Sash nodes own pointer feedback and capture. EditorPart owns mounting and laying out visible editor panes on its surface.
 * HistoryService owns active-editor subscriptions, pane selection/edit event recording, navigation restore suppression, back/forward and recently-closed editor batches. It opens resources through an explicit editor-service host adapter. The regression changes the active editor and edits it before drawing a frame, then verifies the inactive editor is detached.
 * BreadcrumbsControlFactory now owns a persistent control for each editor group. The collection listens to group lifetimes, mounted active editor changes and breadcrumb configuration; it unbinds models before workspace/configuration replacement. The collection owns file and outline picker selection, tree lifetime, scratch allocation, theme updates, workspace roots and the active group’s breadcrumb context keys. The bar and picker take DOM focus. The window keybinding service resolves the registered bar commands and picker chord continuations. ContextView binds the picker’s pointer and focus listeners until hide. Moving to another control dismisses the picker without taking its focus. Painting only reads the existing controls. The regression verifies same-control identity and new model resource before rendering, as well as inactive-group persistence.
-* EditorDropTarget owns the drag session, selection anchor, preview overlay, transfer validation, drag image and hover/animation deadlines. Its owner receives EditorPart and the terminal frame/pointer adapters; the root provides only the remaining tab/group disposal, transfer and focus hooks. The existing drag/copy/merge and timed-hover integration tests exercise the same behavior.
+* EditorDropTarget owns the drag session, preview overlay, transfer validation, drag image and hover deadlines. The mounted tab control owns range selection. Drops use the existing group transfer bindings and the terminal controller's panel actions.
 * Dialogs capture window events and the keybinding service observes bubbling keydowns. Editor and panel tab drags use the UI queue's pointer capture. The editor container handles sequential focus after keydown. Composite panes still use local pointer coordinates.
 * All 19 terminal command IDs now register through TerminalActions Action2 and explicit terminal service/view dependencies. Their existing palette order, label, category and native availability semantics are retained. TerminalContextKeys binds terminal counts, editor location, panel visibility and split state directly to instance/group and editor/view events. The palette snapshot now includes Action2 context expressions, including 22 previously unrecorded conditions. All 272 IDs, order, labels, categories and visibility were compared unchanged. The terminal split and move regressions check availability changes before rendering.
 * TerminalEditorService opens terminal inputs in the chosen editor group. TerminalService owns side-by-side placement, error-safe instance transfers between panel and editor, and selected-tab split/join/kill operations. TerminalActions resolves native menu IDs and rename-picker lifetimes; the shell supplies cell layout, focus and panel visibility.

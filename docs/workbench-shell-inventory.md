@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `bcf0686a3`.
+This snapshot covers the 2026-12-17 working tree based on `938edf9fc`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -14,7 +14,7 @@ Paths are relative to `src/vs/workbench/`.
 | `electron-browser/desktop.main.zig` | 1061 | DesktopMain.open, launch setup, restore and reload, launch options, input delivery | Finish separating launch-only service setup from the renderer |
 | `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
 | `electron-browser/terminalHost.zig` | 243 | Readiness, decoding, resize, presentation and image reports | Keep terminal report normalization at the boundary |
-| `electron-browser/terminalWorkbench.zig` | 3357 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
+| `electron-browser/terminalWorkbench.zig` | 3210 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
 
 The production import graph has no `src/tui/` exceptions. The earlier
 `terminalServices.zig` adapter and `browser/workbenchHost.zig` have been
@@ -202,7 +202,7 @@ that a window owns the corresponding feature.
 | Lines | Responsibility | Original callback or method and current binding |
 | --- | --- | --- |
 | 635, 1545, 1564–1600 | Application | `init` and `startup` supplied six feature-aware hooks to Workbench. DesktopMain opens the window and supplies registries. Workbench starts services, contributions, serializers, context handling, listeners, parts, layout and restoration through typed dependencies. |
-| 730, 1020–1026, 1109, 1139 | Application | Focused terminal lookup, rename and panel transfers used the whole window. The terminal controller uses active editor and panel services. Panel layout supplies inner bounds. |
+| 730, 1020–1026, 1109, 1139 | Application | Focused terminal lookup, rename and panel transfers used the whole window. The terminal controller supplies a single set of tab operations for the context menu and drops. Its panel geometry excludes the outer glyph border. |
 | 963–972, 1445–1463 | Application | Markdown and link handlers lazily reached through the host for clients, workspace and editor lookup. The language adapter, editor service and opener service now handle resolution and side placement. |
 | 983, 1014, 1074, 1102, 1115, 1420, 1676 | Browser | Layout, overlay document, hover reset and frame callbacks used the shell. The UI window supplies presentation, pointer boundaries and retained nodes. Layout still converts terminal geometry. |
 | 999, 1362, 2155 | Application | The window initialized a custom status hint and forwarded messages into it. StatusbarService now owns the entry. |
@@ -210,7 +210,7 @@ that a window owns the corresponding feature.
 | 1084, 1414, 1778 | Application | Global context and focus updates previously ran through window callbacks. Groups, parts and scoped services now deliver the corresponding changes. |
 | 1189–1240 | Application | Git requested files, working text, revisions, refresh, input and resource selection directly from the host. The extension model and command contribution resolve resources. File events and SCM subscriptions deliver changes. |
 | 1271–1321, 1402–1408, 1427 | Application | Editor, comparison and merge setup used window configuration callbacks. Pane setup and merge focus still have concrete bindings. The active result scopes merge commands and listeners. |
-| 1338–1351 | Application | Working copy changes and close requests entered through tab callbacks. WorkingCopyService and editor services track them. Concrete tab registration and close bindings remain. |
+| 1338–1351 | Application | Working copy changes and close requests entered through tab callbacks. EditorOpening now resolves the requested group, forwards preserve-focus to group close and holds working copy references through WorkingCopyService. Final disposal remains a concrete group binding. |
 | 1475–1509 | Application | Window callbacks supplied peek lifecycle, model lookup and reveal. ReferencesController, navigation actions and Outline services now follow editor and model events. |
 | 1608–1616 | Application | Notification callbacks directly requested frames, focus and link opening. The notifications factory supplies the registered list controller with editor and opener services. |
 | 1625, 1645–1651, 1684 | Native | Native listener and service registration also installed history callbacks. Desktop bindings precede startup and history uses the editor service and group navigation. |
@@ -235,7 +235,7 @@ that a window owns the corresponding feature.
 | 2933–2986, 3044 | Application | Settings, defaults and keybindings use the configuration and keybinding services. Initial settings precede Ready. Window callbacks still bridge user settings to native watchers and editor options. |
 | 3039, 3270–3316 | Browser | The old window selected a part on Tab. Focus now follows the mounted node, the UI default action and focus events. Commands can still explicitly focus a part. |
 | 3096, 3172–3179 | Native | Watcher batches enter through the disk provider and file service. The window reports watcher diagnostics. History and language services observe files independently. |
-| 3142–3165 | Application | Shared working documents and registration use working copy and model services. The composition root still supplies acquire, release and registration adapters. |
+| 3142–3165 | Application | Shared working documents and registration use working copy and model services. EditorOpening and resolver entries hold independent references to the same registration. Multi Diff retains unchanged file identities across resource updates. |
 | 3331–3383, 3753 | Application | Problems previously assembled diagnostics, located models and changed range highlights through the shell. The panel mounts MarkersView, which follows markers, active editor and selection. |
 | 3397–3519 | Application | The window kept outstanding requests, actions and picker labels. MarkerViewModel now waits for the model, cancels requests and releases results. QuickFixAction signals the picker. |
 | 3536–3608 | Application | Problems mode and filter persistence moved from window getters and setters to the view and its memento. Applied filters update context after projection. |
@@ -268,7 +268,7 @@ that a window owns the corresponding feature.
 | 5308 | Application | StatusbarService supplies hints to callers formerly using the shell. |
 | 5336–5369, 5473–5502 | Application | The old window dispatched provider actions and notified extensions of keys. Symbol navigation uses editor services. BuiltinExtensionHost subscribes to the focused text editor. |
 | 5403–5440 | Application | URL and side editor routing used a window callback. LinkDetector and the Markdown adapter supply target and column preferences through the opener. Native launching remains a boundary. |
-| 5509–5565, 5581–5609, 5618–5642 | Application | GroupActions and editor commands now select, move and close editors through groups. MultiEditorTabsControl selects the mounted group and calls GroupActions. Desktop helpers still expose activation by index, pane focus and some close operations. |
+| 5509–5565, 5581–5609, 5618–5642 | Application | GroupActions and editor commands now select, move and close editors through groups. MultiEditorTabsControl selects the mounted group and calls GroupActions. The window index helper is gone. Desktop helpers still expose pane focus and some close operations. |
 | 5570, 5614 | Application | Group focus events update the active editor. The desktop still supplies a concrete pane destruction callback. |
 
 #### Group operations, presentation and input
@@ -277,7 +277,7 @@ that a window owns the corresponding feature.
 | --- | --- | --- |
 | 5646, 6316–6321, 6627 | Application | Explorer reveal and active container lookup use sidebar and workspace services. Desktop helpers still expose container and folder lookup. |
 | 5653–5670, 5849, 6282–6286 | Application | Split, copy, move and expand use GroupActions and EditorPart. Group geometry is available before the active group event. |
-| 5674–5731, 5836–5844, 6272, 6290–6300 | Application | Transfer and tab disposal used window callbacks for drag cleanup, layout, copied pane setup and focus. EditorPart owns removal and transfer. Concrete copy, terminal transfer and drag invalidation adapters remain. |
+| 5674–5731, 5836–5844, 6272, 6290–6300 | Application | Transfer and tab disposal used window callbacks for drag cleanup, layout, copied pane setup and focus. EditorPart owns removal and transfer. EditorDropTarget uses the same group transfer bindings as actions. Concrete copy setup, tab disposal and drag invalidation adapters remain. |
 | 5737, 5768–5823 | Application | GroupView coordinates dirty confirmation. The window still supplies dialog preparation, liveness checks, focus, error reporting and final tab disposal. |
 | 5743–5754 | Product | Modal extension force-close bypasses dirty confirmation. GroupActions cancels drags and closes within the captured group through the same final removal callback. |
 | 5828 | Application | Reopening closed editors resolves the history service in the registered action. |
@@ -285,8 +285,8 @@ that a window owns the corresponding feature.
 | 6005–6009, 6056–6195, 7110 | Application | The shell used to refresh all open views on a theme change. WorkbenchThemeController and the icon presenter deliver theme changes to consumers. The window installs document colors and theme sources. |
 | 6014–6048, 6203–6221 | Application | KeybindingService and editor scopes resolve removals, overrides and command context. The concrete window still wires keybinding updates and global access. |
 | 6242–6248, 6894 | Native | Reload, shutdown and suspend requests cross the desktop lifetime boundary. |
-| 6254, 6305–6311, 6353 | Browser | Sash cancellation and hover clearing follow capture and leave events. The desktop still cancels pointer interactions and exposes a tab hover reset. |
-| 6328–6334, 6926 | Application | Title controls and ViewPaneContainer resolve scoped actions. The desktop supplies an error reporter. |
+| 6254, 6305–6311, 6353 | Browser | Sash cancellation and hover clearing follow capture and leave events. The desktop still cancels pointer interactions. EditorDropTarget clears tab and breadcrumb hover at drag start. |
+| 6328–6334, 6926 | Application | Title controls and ViewPaneContainer resolve scoped actions. MultiEditorTabsControl reports action failures through the status service. |
 | 6358–6376 | Application | The editor watermark subscribes to visible shortcut changes. Its controls receive events through the mounted group. |
 | 6382–6503, 6534–6539 | Product | Minecode focus and word hints used to enumerate targets and apply actions in the window. FocusHintsController owns selection, scrolling, cancellation and return focus. |
 | 6514, 6550 | Browser | The window used to dispatch to a second focused document. Mounted controls now receive keyboard events from the UI window. The desktop retains part focus requests. |
@@ -616,6 +616,7 @@ entry and the generic workbench test fixture.
 | Composite opening | PaneCompositePartService delegates to SidebarPart and PanelPart. Layout reveals a hidden part before opening. A synchronous nested restore returns to the original caller. Menu and drag actions reveal moved views. ViewDescriptorService saves moves. | Hidden sidebar and panel, opening a different composite, preserveFocus, restoration |
 | Late language activation | Delayed language and marker decoration singletons serve Problems and Outline. Model events update decorations. DocumentSymbolsOutline observes the provider registry even before activation. | Early diagnostics, deferred quick fixes, Markdown outline created before activation, transient model removal |
 | Search model lifetime | SearchResult borrows the window launch directory and binds existing and newly registered models synchronously through IModelService. FileMatch observes edits and model disposal. SearchWindow still collects open paths and manages highlights through groups. | Inactive model, relative paths and late registration |
+| Editor disposal | EditorOpening resolves explicit closes and file deletion by group and input. Tab cleanup uses the same disposal function as group transfers. | `editorService.test.zig` closeEditor, Git smoke live resource changes, restored tabs |
 | File opening | EditorOpening uses findGroup once for side requests, including asynchronous reads with preserveFocus. It tracks pending reads by target group. A replacement cancels the read for that group. Closed groups drop their completions. | Overlapping requests in adjacent groups and Markdown navigation |
 | Color theme | WorkbenchThemeController publishes the cell palette synchronously. Parts, editor panes and mounted views own subscriptions. Window listeners bind document styles, copy feedback, menu colors and controls. | Change colors with two open tabs, dispose one and update the survivor |
 | Icon presentation | WorkbenchThemeController observes product icons and terminal font mode. Problems, language status, notifications and Testing subscribe to the presenter. SCM history subscribes to file icons while mounted. SCMContribution requests presentation after applying settings. | Status bar glyph changes, Changes and Graph configuration |
