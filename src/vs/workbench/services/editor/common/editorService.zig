@@ -247,7 +247,6 @@ pub const NavigationPane = struct {
     unsubscribe: *const fn (*anyopaque, SelectionListener, ContentListener) void,
     restore: *const fn (*anyopaque, ?editor.EditorOptions, usize) void,
     report_error: *const fn (*anyopaque, anyerror) void,
-    focus: *const fn (*anyopaque) void,
 
     pub const ContentListener = @import("../../../../editor/common/services/editorDocument.zig").ChangeListener;
     pub const SelectionListener = struct {

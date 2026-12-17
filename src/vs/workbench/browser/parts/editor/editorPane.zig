@@ -1158,7 +1158,6 @@ pub const Tab = struct {
             .unsubscribe = unsubscribeNavigation,
             .restore = restoreNavigation,
             .report_error = navigationError,
-            .focus = focusNavigation,
         };
     }
 
@@ -1195,10 +1194,6 @@ pub const Tab = struct {
 
     fn navigationError(context: *anyopaque, err: anyerror) void {
         fromNavigation(context).editor.setMessage("navigation restore failed: {s}", .{@errorName(err)});
-    }
-
-    fn focusNavigation(context: *anyopaque) void {
-        fromNavigation(context).focusEditor();
     }
 
     fn onSelectionEvent(context: *anyopaque, event: *const view_events.ViewCursorStateChangedEvent) bool {

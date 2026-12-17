@@ -159,6 +159,7 @@ pub const ClosedEditor = struct {
 
 const navigation = @import("../../editor/common/editorService.zig");
 const NavigationPane = navigation.NavigationPane;
+const layout_service = @import("../../layout/browser/layoutService.zig");
 const EditorInput = @import("../../../common/editor/editorInput.zig").EditorInput;
 const text_files = @import("../../textfile/common/textFileService.zig");
 
@@ -172,12 +173,9 @@ const contracts = @import("../common/history.zig");
 /// either fresh or serialized groups cross their restoration barrier.
 pub const Registration = struct {
     service: *HistoryService,
-    context: *anyopaque,
     navigation: navigation.IEditorNavigationHost,
     cwd: []const u8,
     io: std.Io,
-    open_path: *const fn (*anyopaque, []const u8) anyerror!void,
-    focus_editor: *const fn (*anyopaque) void,
     api: contracts.IHistoryService = undefined,
 
     const id = instantiation.ServiceIdentifier(Registration, "historyRegistration");
@@ -189,6 +187,8 @@ pub const Registration = struct {
             .dispose = release,
             .dependencies = &.{
                 dependency(id),
+                dependency(navigation.editor_service_id),
+                dependency(layout_service.layout_service_id),
                 dependency(keys.context_key_service_id),
                 dependency(files.file_service_id),
                 dependency(recent.workspaces_service_id),
@@ -204,12 +204,11 @@ pub const Registration = struct {
         const storage = try accessor.get(storage_mod.storage_service_id);
         const workspaces = try accessor.get(recent.workspaces_service_id);
         try service.registerListeners(.{
-            .context = self.context,
+            .editors = try accessor.get(navigation.editor_service_id),
+            .layout = try accessor.get(layout_service.layout_service_id),
             .navigation = self.navigation,
             .cwd = self.cwd,
             .io = self.io,
-            .open_path = self.open_path,
-            .focus_editor = self.focus_editor,
             .context_keys = (try accessor.get(keys.context_key_service_id)).*,
             .file_service = (try accessor.get(files.file_service_id)).*,
         });
@@ -267,13 +266,12 @@ pub const HistoryService = struct {
     in_closed_batch: bool = false,
 
     pub const EditorHost = struct {
-        context: *anyopaque,
+        editors: *const navigation.IEditorService,
+        layout: *const layout_service.IWorkbenchLayoutService,
         navigation: navigation.IEditorNavigationHost,
         file_service: files.IFileService,
         cwd: []const u8,
         io: std.Io,
-        open_path: *const fn (*anyopaque, []const u8) anyerror!void,
-        focus_editor: *const fn (*anyopaque) void,
         context_keys: ?keys.IContextKeyService = null,
     };
 
@@ -503,7 +501,7 @@ pub const HistoryService = struct {
         const target = host.navigation.activate_group(host.navigation.context, entry.group_id);
         const active = self.activeTab();
         if (active == null or !text_files.samePath(self.allocator, host.io, active.?.path, entry.path)) {
-            host.open_path(host.context, entry.path) catch |err| {
+            host.editors.openEditor(entry.path, .{}) catch |err| {
                 if (self.activeTab()) |tab| tab.report_error(tab.context, err);
                 return;
             };
@@ -511,8 +509,7 @@ pub const HistoryService = struct {
 
         const tab = self.activeTab() orelse return;
         tab.restore(tab.context, if (entry.selection) |selection| selection.restore(.{}) else null, entry.top_view_line);
-        host.focus_editor(host.context);
-        tab.focus(tab.context);
+        host.layout.focusPart(.editor);
     }
 
     pub fn beginClosedBatch(self: *HistoryService) void {
@@ -534,7 +531,7 @@ pub const HistoryService = struct {
             if (last.batch_id != batch_id) break;
             const closed = self.closed_editors.pop().?;
             defer self.allocator.free(closed.path);
-            self.editor_host.?.open_path(self.editor_host.?.context, closed.path) catch continue;
+            self.editor_host.?.editors.openEditor(closed.path, .{}) catch continue;
             const host = self.editor_host.?.navigation;
             host.restore_closed(host.context, closed.index, closed.pinned);
             reopened = true;

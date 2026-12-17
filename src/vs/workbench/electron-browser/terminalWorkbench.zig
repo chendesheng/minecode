@@ -1255,21 +1255,8 @@ pub const TerminalWorkbench = struct {
         self.history_registration = .{
             .service = &self.history,
             .cwd = self.environment_api.cwd,
-            .context = self,
             .navigation = self.part.navigationHost(),
             .io = self.io,
-            .open_path = struct {
-                fn run(context: *anyopaque, path: []const u8) !void {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    try host.openPath(path);
-                }
-            }.run,
-            .focus_editor = struct {
-                fn run(context: *anyopaque) void {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    host.focusEditor();
-                }
-            }.run,
         };
         try self.history_registration.register(&self.services);
         _ = try self.services.set(@import("../../platform/workspace/common/workspaceTrust.zig").workspace_trust_management_service_id, &self.trust_management_api);
