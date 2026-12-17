@@ -466,6 +466,51 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
     return struct {
         const dispatchDomPointer = TestWindow.dispatchDomPointer;
 
+        test "Shift-click keeps the selection anchor in each group" {
+            const a = std.testing.allocator;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const first = try seedFile(a, std.testing.io, &tmp, "a.txt", "a");
+            defer a.free(first);
+            const middle = try seedFile(a, std.testing.io, &tmp, "b.txt", "b");
+            defer a.free(middle);
+            const last = try seedFile(a, std.testing.io, &tmp, "c.txt", "c");
+            defer a.free(last);
+            const window = try TestWindow.init(a, std.testing.io, &.{ first, middle, last }, 160, 24);
+            defer window.deinit();
+            const wb = window.workbench;
+            const left = wb.activePane().?;
+            try wb.group_actions.activateIndex(1);
+            try wb.commands.execute("workbench.action.splitEditorRight");
+            const right = wb.activePane().?;
+            const click = struct {
+                fn run(w: *Workbench, pane: anytype, index: usize, shift: bool) !void {
+                    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+                    defer out.deinit();
+                    try w.ui_window.render(&out.writer, .{});
+                    try std.testing.expect(pane.hits.items.len > index);
+                    var event = ui.MouseEvent{
+                        .kind = .down,
+                        .x = pane.hits.items[index].start + 1,
+                        .y = pane.rect.y.snap(),
+                        .button = .left,
+                        .mods = .{ .shift = shift },
+                    };
+                    try TestWindow.dispatchWindowPointer(w, event);
+                    event.kind = .up;
+                    try TestWindow.dispatchWindowPointer(w, event);
+                    try std.testing.expectEqual(pane, w.activePane().?);
+                }
+            }.run;
+            try click(wb, left, 2, true);
+            try std.testing.expectEqual(2, left.group.model.selection.items.len);
+            try click(wb, right, 0, false);
+            try click(wb, left, 0, true);
+            try std.testing.expectEqual(2, left.group.model.selection.items.len);
+            try std.testing.expect(left.group.model.isSelected(.{ .editor = left.tabs.items[1].input }));
+            try std.testing.expect(!left.group.model.isSelected(.{ .editor = left.tabs.items[2].input }));
+        }
+
         test "Workbench: duplicate tab labels show their directories" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
