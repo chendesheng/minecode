@@ -390,7 +390,7 @@ pub const SidebarPart = struct {
         );
     }
 
-    pub fn compositeLayout(self: *const SidebarPart, geom: anytype, palette: ?*const theme_colors_mod.ThemeColors) pane.CompositeLayout {
+    fn compositeLayout(self: *const SidebarPart, geom: anytype, palette: ?*const theme_colors_mod.ThemeColors) pane.CompositeLayout {
         return .{
             .content = contentRect(self, geom.sidebarRect()),
             .focused = self.focused,
@@ -403,7 +403,9 @@ pub const SidebarPart = struct {
     /// Upstream the side bar owns its activity bar instance; the terminal
     /// workbench owns the rail and hands it over for the id fallbacks.
     pub fn attachActivityBar(self: *SidebarPart, bar: *activity_bar_mod.ActivityBarPart) void {
+        if (self.activity_bar == bar) return;
         self.activity_bar = bar;
+        if (self.layout_service_api) |service| service.layout();
     }
 
     fn setActiveContainerVisible(self: *SidebarPart, visible: bool) void {
@@ -574,6 +576,11 @@ pub const SidebarPart = struct {
             try self.base.fireChange();
         }
         self.setActiveContainerVisible(true);
+        // A composite can replace its neighbour without a grid resize.
+        // Mount its terminal rows before forwarding focus to the body.
+        if (self.pane.placement) |placement| {
+            _ = try self.pane.layoutActiveComposite(placement.options);
+        }
         if (self.focused) {
             self.pane.setFocusTarget(true);
             self.focusActiveContainer(true);

@@ -2384,7 +2384,6 @@ pub const TerminalWorkbench = struct {
     pub fn prepareSidebarFromWorkspace(self: *TerminalWorkbench) !void {
         try self.ensureConfiguration();
         self.sidebar_part.attachActivityBar(&self.activity_bar_part);
-        self.layout.layout();
     }
 
     pub fn showActivity(self: *TerminalWorkbench, index: usize) !void {
@@ -2397,9 +2396,6 @@ pub const TerminalWorkbench = struct {
         _ = try self.activity_bar_part.setActive(id);
         _ = try self.sidebar_part.openPaneCompositeWithFocus(id, focus);
         try self.setSidebarVisible(true);
-        self.layout.layout();
-        // CompositePart.showComposite lays out the active body before focus.
-        _ = try self.sidebar_part.pane.layoutActiveComposite(self.sidebar_part.compositeLayout(self.geometry(), self.theme_controller.theme_palette));
         if (focus) {
             self.setFocus(.sidebar);
             self.statusbar.main_part.clearFocus();
@@ -2412,7 +2408,6 @@ pub const TerminalWorkbench = struct {
         try self.setSidebarVisible(visible);
         self.setFocus(if (visible) .sidebar else .editor);
         self.statusbar.main_part.clearFocus();
-        self.layout.layout();
     }
 
     pub fn focusSidebar(self: *TerminalWorkbench) void {
@@ -2487,7 +2482,6 @@ pub const TerminalWorkbench = struct {
             self.statusbar.main_part.clearFocus();
             if (self.breadcrumbs.activeControl()) |control| control.setFocused(false);
         }
-        self.layout.layout();
         return true;
     }
 

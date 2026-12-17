@@ -594,6 +594,9 @@ pub const PanelPart = struct {
         if (!self.visible) {
             self.visible = true;
             try self.base.setVisible(true);
+        } else {
+            // The active title menu determines the new toolbar bounds.
+            layoutContents(&self.base);
         }
         self.pane.setBodyVisible(true);
         if (self.activeViewPaneContainer()) |container| {
