@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `d213ae927`.
+This snapshot covers the 2026-12-17 working tree based on `2b1705785`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -50,6 +50,48 @@ declaration, including uses as values and callback registrations.
 `same_file_lines` contains 4,367 such lines. `other_files` contains
 6,607, grouped by path relative to `src/`. All indexed source files were
 checked against the Git objects, including the uninstrumented benchmark.
+
+### Pager declaration review
+
+The ranges below refer to declaration lines at `77bfe5bd2`, including
+fields used by the named methods. They cover the 42 declarations in
+`pager.zig` and 24 in `pagerDiff.zig`. No CSS or browser widget is
+registered for either protocol. The editors they open use the ordinary
+diff, Multi Diff and text editor views.
+
+The pinned CLI (`src/vs/code/node/cli.ts:274`) handles redirected stdin
+with a dash argument. `platform/environment/node/stdin.ts` checks the TTY,
+chooses a temporary path and queues decoded appends for another process.
+Minecode selects an interactive session with `--pager`. Its native binding
+is [stdin.zig](../src/vs/platform/environment/node/stdin.zig). The rest
+of [Page](../src/vs/workbench/contrib/files/browser/pager.zig) implements
+Minecode product behavior.
+
+| pager.zig | First difference and effect | Coverage |
+| --- | --- | --- |
+| 18–51 | `Input.openFor` reads before acquiring the controlling keyboard. `stdin.read` maps EOF to zero. Empty or redirected streams bypass the workbench. `deinit` releases the keyboard and buffer. | `stdin.test.zig`, installed redirected and empty input |
+| 55–74 | `Text.decode` accepts incremental UTF-8 and removes ANSI controls, carrying CR across reads. Only the displayed copy is normalized. | Split UTF-8, CRLF and escape test in `pager.zig` |
+| 90–109, 111–149 | `Page.open` creates a read-only generated resource and a wait invocation from the first chunk. `deinit` releases snapshots, input, scratch storage and text after stop. | Focused modal editor and streamed comparison tests in `app.test.zig` |
+| 153–205 | `start` issues one read. `readNext` posts to the window. `complete` passes failures to the host. `consume` appends before issuing another read and checks the active editor after parsing. | Installed stream before EOF, late editor switch regression in `app.test.zig` |
+| 207–253 | `prepareComparison` submits completed text to Git. `snapshot` keeps both sides alive. `openComparison` selects a single diff or transient Multi Diff. | `git-pager.e2e` checks both sides and file headers |
+| 255–286 | `onActive` retargets the wait only for the requested input. `closeStream` keeps the commit message available. `stop` detaches both tasks and cancels outstanding work. | Git caller exit and rename metadata, separate PTY quit with an open writer |
+
+The pin registers `git.viewCommit` in `extensions/git/package.json`.
+`commands.ts:5121` resolves the commit, first parent or empty tree,
+then calls `diffBetweenWithStats` and passes URI pairs to
+`_workbench.openMultiDiffEditor`. It has no stdin patch parser or
+corresponding parser tests. All the following are Minecode product
+behavior in [patch.zig](../src/extensions/git/src/patch.zig). The four
+parser tests there run independently of editor and terminal services.
+
+| pagerDiff.zig | First difference and effect | Coverage |
+| --- | --- | --- |
+| 11–71 | `Range.parse` and `hunk` reconstruct both sides from counts, context and missing-newline markers. | Zero-context and missing-final-newline cases |
+| 75–106 | `fileName` decodes quoted Git labels for virtual resources. The paths never select a file to read. | Quoted labels and additions/deletions |
+| 108–142 | `localBlob` reads a named local object with lazy fetching disabled. `apply` rejects a mismatched base. | Zero-context application and installed Git comparisons |
+| 144–208 | `parseFile` pairs paths and hunks. With no base, shared hunk headers separate partial snapshots. | Partial snapshots, additions, deletions, binary and incomplete input |
+| 211–248 | `isCandidate` and `commitId` restrict recognition to Git patches and commit headers. `commitLabel` validates the medium format and uses the default seven-character prefix without reading Git configuration. | Decorated commit header and mixed output |
+| 250–279 | `parse` skips `pureRename` sections only for a commit. The original editor retains that metadata. Unsupported output stays text. | Pure rename test and installed Git show |
 
 ### Receiver and callback review
 

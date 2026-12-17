@@ -112,6 +112,8 @@ Keep existing child processes for the PTY host and extension host.
   CSS and tests. Record the first differing method and its effect. Classify
   each responsibility as a browser API, upstream application behavior,
   native service binding or Minecode-only product behavior.
+  The [pager review](workbench-shell-inventory.md#pager-declaration-review)
+  covers all 66 declarations across the two retired pager files.
 - [x] Capture the command palette, menus, keybindings, startup and disposal
   order, representative terminal frames, focus and drag behavior. Record the
   build flags, terminal size, fixture contents and platform for performance
@@ -918,7 +920,10 @@ in `src/vs/platform/environment/node/stdin.zig` with focused tests. The
 streaming pager session moved from `src/tui/pager.zig` to
 `src/vs/workbench/contrib/files/browser/pager.zig`, where the files
 contribution binds the text model, editor and window-queue services; the
-decoded chunk, split-UTF-8 and pending-read cancellation tests moved with it.
+split-UTF-8, escape sequence and patch highlighting tests moved with it.
+The platform reader now supplies both the initial block and later reads.
+The late comparison case in `app.test.zig` switches to an untitled editor
+before the window delivers EOF.
 The pager module is retired from `src/tui/`. Installed macOS PTY checks
 covered early output, split UTF-8, EOF and pending-read cancellation.
 
@@ -1008,7 +1013,10 @@ Make each checker change in the same change as the corresponding migration.
   Six mounted label, overflow and context menu cases live in
   `test/browser/parts/editor/multiEditorTabsControl.test.zig`. Its
   standalone cases stay in the workbench root. The TUI root instantiates
-  the mounted cases. Other keyboard and terminal cases remain in TUI.
+  the mounted cases. The same root runs 21 Settings editor cases in
+  `settingsEditor2.test.zig` and three Settings JSON renderer lifecycle
+  cases in `preferencesContribution.test.zig`. Keyboard and terminal
+  integration cases remain in TUI.
 - [x] The benchmark default and help use `src/vs/workbench/browser/workbench.zig`.
 - [x] Run the before/after comparison with the same fixed baseline input.
 - [x] Update [design](design.md), [terminal UI](terminal-ui.md), the
