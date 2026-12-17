@@ -795,7 +795,6 @@ pub fn EditorPart(comptime GroupView: type) type {
             move: GroupView.MoveEditorHost,
             invalidate_pane: *const fn (*anyopaque, *GroupView) void,
             clear_drag: *const fn (*anyopaque) void,
-            layout: *const fn (*anyopaque) void,
             focus_editor: *const fn (*anyopaque) void,
         };
 
@@ -822,7 +821,6 @@ pub fn EditorPart(comptime GroupView: type) type {
             self.service.activateGroup(target.group);
             target.syncActivePane();
             if (source.tabs.items.len == 0) self.collapseGroup(source, host);
-            host.layout(host.copy.context);
             try focusGroupView(target);
         }
 
@@ -890,7 +888,6 @@ pub fn EditorPart(comptime GroupView: type) type {
         pub fn copyGroup(self: *Self, source: *GroupView, direction: GroupDirection, host: TransferHost) !*GroupView {
             self.setMaximizedGroup(null);
             self.cancelSashDrag();
-            host.layout(host.copy.context);
             for (source.tabs.items) |tab| {
                 if (tab.diff != null) return error.SplitUnsupported;
             }
@@ -945,7 +942,6 @@ pub fn EditorPart(comptime GroupView: type) type {
                 self.collapseGroup(pane, host);
             }
             target.syncActivePane();
-            host.layout(host.copy.context);
             if (if (self.activeView()) |view| view.activeTab() else null) |tab| try tab.ensureControllers();
         }
 
@@ -969,7 +965,6 @@ pub fn EditorPart(comptime GroupView: type) type {
             const copied = try new_pane.copyEditor(tab, .{ .pinned = true, .active = true }, host.copy);
             keep_view = true;
 
-            host.layout(host.copy.context);
             if (if (self.activeView()) |view| view.activeTab() else null) |active| {
                 try active.ensureControllers();
                 try active.refresh();

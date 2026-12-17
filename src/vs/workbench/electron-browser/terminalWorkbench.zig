@@ -2770,7 +2770,6 @@ pub const TerminalWorkbench = struct {
     pub const GroupDirection = enum { left, right, up, down };
 
     fn findAdjacentPane(self: *TerminalWorkbench, direction: editor_groups.GroupDirection, wrap: bool) !?*GroupPane {
-        self.layout.layout();
         return self.part.findGroup(.{ .direction = direction }, self.activePane() orelse return null, wrap);
     }
 
@@ -2782,7 +2781,6 @@ pub const TerminalWorkbench = struct {
     fn onEditorPartFocus(_: void, self: *TerminalWorkbench) !void {
         const pane = self.activePane() orelse return;
         pane.syncActivePane();
-        self.layout.layout();
         if (pane.activeTab()) |tab| try tab.ensureControllers();
         self.focusEditor();
     }
@@ -2808,7 +2806,6 @@ pub const TerminalWorkbench = struct {
     /// Port of the `workbench.action.focus*Group` family. `wrap` matches
     /// upstream's focus actions, which wrap at the grid edge.
     pub fn focusGroupLocation(self: *TerminalWorkbench, location: GroupLocation) !void {
-        self.layout.layout();
         const source = self.activePane() orelse return;
         if (try self.part.findGroup(.{ .location = location }, source, true)) |view| try self.focusPane(view);
     }
@@ -2892,12 +2889,6 @@ pub const TerminalWorkbench = struct {
                 fn run(context: *anyopaque) void {
                     const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
                     host.editor_drop_target.clearTabDrag();
-                }
-            }.run,
-            .layout = struct {
-                fn run(context: *anyopaque) void {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    host.layout.layout();
                 }
             }.run,
             .focus_editor = focusWindowEditor,

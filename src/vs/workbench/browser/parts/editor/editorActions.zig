@@ -327,7 +327,6 @@ pub const AbstractCloseAllAction = struct {
                 }
                 self.part.collapseGroup(pane, host);
             }
-            host.layout(host.copy.context);
         }
         self.host.focus_editor(self.host.context, null);
     }
@@ -421,7 +420,6 @@ pub const GroupActions = struct {
                     .up => .UP,
                     else => .DOWN,
                 };
-                self.transfer.layout(self.transfer.copy.context);
                 if (try self.part.findGroup(.{ .direction = direction }, source, false)) |pane| return pane;
                 if (!create) return null;
                 return try self.newEmptyGroup(direction);
@@ -483,7 +481,6 @@ pub const GroupActions = struct {
     /// Port of `workbench.action.joinTwoGroups`: merge the active group into
     /// the nearest neighbour, searching right, down, left then up.
     pub fn joinTwoGroups(self: *GroupActions) !void {
-        self.transfer.layout(self.transfer.copy.context);
         const source = self.part.activeView() orelse return;
         const directions = [_]groups.GroupDirection{ .RIGHT, .DOWN, .LEFT, .UP };
         for (directions) |direction| {
@@ -504,7 +501,6 @@ pub const GroupActions = struct {
     /// Port of `moveActiveEditor`/`copyActiveEditor` with `by: 'group'`, used
     /// by the moveEditorTo*Group and splitEditorTo*Group commands.
     pub fn moveOrSplitActiveEditor(self: *GroupActions, target: GroupTarget, copy: bool) !void {
-        self.transfer.layout(self.transfer.copy.context);
         const source = self.part.activeView() orelse return;
         const tab = source.activeTab() orelse return;
         const destination = try self.resolveGroupTarget(source, target, true) orelse return;

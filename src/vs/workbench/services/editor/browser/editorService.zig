@@ -589,7 +589,6 @@ pub const EditorService = struct {
                     const opening = service.opening orelse return error.EditorOpeningUnavailable;
                     if (target == .auxiliary_window) return error.AuxiliaryWindowUnavailable;
                     if (target == .side) {
-                        opening.group_actions.transfer.layout(opening.group_actions.transfer.copy.context);
                         const source = opening.part.activeView() orelse return error.GroupPaneMissing;
                         const direction = opening.group_actions.preferredSideBySideDirection();
                         const destination = try opening.part.findGroup(.{ .direction = direction }, source, false) orelse try opening.group_actions.newEmptyGroup(direction);
@@ -1659,7 +1658,6 @@ pub const EditorOpening = struct {
     pub fn requestOpenEditor(self: *EditorOpening, path: []const u8, options: OpenOptions, target: EditorTarget) !void {
         if (target == .auxiliary_window) return error.AuxiliaryWindowUnavailable;
         if (target == .side) {
-            self.group_actions.transfer.layout(self.group_actions.transfer.copy.context);
             const source = self.part.activeView() orelse return;
             const direction = self.group_actions.preferredSideBySideDirection();
             const destination = if (try self.part.findGroup(.{ .direction = direction }, source, false)) |existing| existing else if (options.preserve_focus)
@@ -1800,7 +1798,6 @@ pub const EditorOpening = struct {
                 try self.requestOpenEditor(try resource_uri.fsPath(request.resource, a), options, .side);
                 return;
             }
-            self.group_actions.transfer.layout(self.group_actions.transfer.copy.context);
             const source = self.part.activeView() orelse return;
             const direction = self.group_actions.preferredSideBySideDirection();
             const destination = try self.part.findGroup(.{ .direction = direction }, source, false) orelse try self.group_actions.newEmptyGroup(direction);

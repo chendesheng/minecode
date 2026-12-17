@@ -157,7 +157,6 @@ pub fn moveActiveEditor(groups: *GroupActions, to_arg: []const u8, by_arg: []con
     if (selected.len == 0) return;
     if (by_arg.len == 0 or std.mem.eql(u8, by_arg, "tab")) {
         try moveTabs(source, selected, to, value);
-        groups.transfer.layout(groups.transfer.copy.context);
     } else if (std.mem.eql(u8, by_arg, "group")) {
         try moveEditorsToGroup(groups, source, selected, to, value);
     }
