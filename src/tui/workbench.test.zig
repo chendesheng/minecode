@@ -776,6 +776,8 @@ test "Workbench: opens two files, switches tabs and closes them" {
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "a.txt") != null);
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "b.txt") != null);
     try std.testing.expectEqual(@as(usize, 2), cursorCell(workbench).?.row);
+    const doc = workbench.ui_window.document();
+    try std.testing.expectEqual(doc.focusedElement().?, doc.text_cursor.?.owner);
 
     try workbench.activateIndex(0);
     try std.testing.expectEqualStrings("a.txt", workbench.activeTab().?.input.getName());
@@ -19425,6 +19427,7 @@ test "Workbench: git scm integration opens live Changes group and retains surviv
     wb.focusEditor();
     try renderFrame(wb, &rendered_frame.writer);
     const start_cell = terminal_workbench.cursorCell(wb) orelse return error.TestExpectedMultiDiffCursor;
+    try std.testing.expectEqual(wb.ui_window.document().focusedElement().?, wb.ui_window.document().text_cursor.?.owner);
     try std.testing.expectEqual(@as(u32, 'a'), wb.ui_window.grid().cluster[wb.ui_window.grid().index(start_cell.col, start_cell.row)]);
     try std.testing.expectEqual(@as(u32, '1'), wb.ui_window.grid().cluster[wb.ui_window.grid().index(start_cell.col - 2, start_cell.row)]);
     const added_sign = wb.ui_window.grid().index(start_cell.col - 1, start_cell.row);

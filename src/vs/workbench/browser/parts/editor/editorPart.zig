@@ -5,8 +5,8 @@
 // controls. This port keeps the group registry, the oriented split tree from
 // `src/vs/base/browser/ui/grid/grid.zig`, branch demotion when a group
 // collapses, and the sash hit-test/resize math. The terminal part receives
-// editor focus transitions and clips the active group's fallback caret
-// to the registered part bounds. DOM controls supply their own caret.
+// editor focus transitions. Each focused control supplies its own caret,
+// projected and clipped by the UI box tree.
 //
 // `GroupView` is a comptime parameter with this contract:
 //
@@ -92,7 +92,6 @@ pub fn EditorPart(comptime GroupView: type) type {
         window: ?*@import("../../../../base/common/windowDispatch.zig").Queue = null,
         editor_focused: bool = true,
         focus_key: ?@import("../../../../platform/contextkey/common/contextkey.zig").IContextKey = null,
-        cursor_provider: ?ui.Window.CursorRegistration = null,
         tab_navigation: ?struct {
             layout: layout_service.IWorkbenchLayoutService,
             editors: @import("../../../../editor/browser/services/codeEditorService.zig").ICodeEditorService,
@@ -107,15 +106,7 @@ pub fn EditorPart(comptime GroupView: type) type {
         }
 
         pub fn attachPresentation(self: *Self, win: *ui.Window, services: anytype) !void {
-            self.detachCursor();
             try self.base.bindPresentation(win, self, services, 40, beforePaint);
-            if (@hasDecl(GroupView, "activeTab")) {
-                self.cursor_provider = try win.addCursorProvider(.{
-                    .context = self,
-                    .resolve = resolveCursor,
-                    .priority = -100,
-                });
-            }
             self.watermark_shortcuts = services.shortcuts;
             self.title_host = .{ .menus = services.menu_service, .context_keys = services.context_keys, .window = win };
             self.modal.registry = services.commands;
@@ -160,40 +151,6 @@ pub fn EditorPart(comptime GroupView: type) type {
                 try self.modal.render(win, palette);
                 try view.render(win.document(), &services.group, view.group == active, self.cell_borders);
             }
-        }
-
-        fn detachCursor(self: *Self) void {
-            const registration = self.cursor_provider orelse return;
-            self.cursor_provider = null;
-            if (self.base.ui_window) |win| win.removeCursorProvider(registration);
-        }
-
-        fn resolveCursor(context: *anyopaque) ui.Window.CursorResult {
-            if (comptime !@hasDecl(GroupView, "activeTab")) return .pass;
-            const self: *Self = @ptrCast(@alignCast(context));
-            if (!self.editor_focused or !self.visible) return .pass;
-            const pane = self.activeView() orelse return .suppress;
-            const active = pane.activeTab() orelse return .suppress;
-            const cell = active.cursorCell() orelse return .suppress;
-            const row = pane.rect.y.snap() + pane.chromeHeight() + cell.row;
-            const col = pane.rect.x.snap() + cell.col;
-            if (self.modal.view == pane) {
-                if (row >= pane.rect.bottom().snap() or col >= pane.rect.right().snap()) return .suppress;
-            } else {
-                const rect = self.base.bounds orelse return .suppress;
-                const win = self.base.ui_window orelse return .suppress;
-                if (row < rect.y.snap() or row >= rect.bottom().snap() or col >= win.document().cols) return .suppress;
-            }
-            // Read the style from the same pane that owns the caret. Multi-diff
-            // tabs keep an unmounted placeholder view.
-            const view = if (active.activeDiffWidget()) |diff| diff.focusedView() else active.view;
-            const style = view.cursorStyle() orelse return .suppress;
-            return .{ .caret = .{
-                .row = row,
-                .col = col,
-                .shape = style.shape,
-                .blinking = style.blinking,
-            } };
         }
 
         /// Creates the part and the group view for the service's first group.
@@ -317,7 +274,6 @@ pub fn EditorPart(comptime GroupView: type) type {
         }
 
         pub fn deinit(self: *Self) void {
-            self.detachCursor();
             self.sashes.deinit(self.allocator);
             self.when_restored.deinit(self.allocator);
             if (self.part_configuration_listener) |listener| listener.dispose();
