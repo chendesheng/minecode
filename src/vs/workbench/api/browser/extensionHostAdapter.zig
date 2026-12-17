@@ -6698,6 +6698,12 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
                 time_compat.sleepMillis(std.testing.io, 10);
             }
+            // MouseHandler classifies cells against the last rendered view.
+            // Present the asynchronously injected label before hit testing.
+            var hint_frame: std.Io.Writer.Allocating = .init(std.testing.allocator);
+            defer hint_frame.deinit();
+            try workbench.ui_window.render(&hint_frame.writer, .{});
+            const hint_bounds = workbench.activeTab().?.element.?.boundingRect();
             var mouse: @import("ui").MouseEvent = .{ .kind = .move };
             var hint_cell: ?struct { x: usize, y: usize } = null;
             outer: for (0..selection_editor.screen_height) |y| {
@@ -6712,10 +6718,9 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 }
             }
             const cell = hint_cell orelse return error.InlayMouseTargetUnavailable;
-            mouse.x = cell.x;
-            mouse.y = cell.y;
-            const input_dispatch = @import("../../../editor/contrib/editorInputActions.zig");
-            _ = try input_dispatch.handleMouseEvent(hint_view, hint_hover, null, selection_editor, &mouse);
+            mouse.x = hint_bounds.x.snap() + cell.x;
+            mouse.y = hint_bounds.y.snap() + cell.y;
+            try TestWindow.dispatchWindowPointer(workbench, mouse);
             const hint_hover_deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
             var tooltip_found = false;
             while (!tooltip_found and time_compat.milliTimestamp(std.testing.io) < hint_hover_deadline) {
@@ -6733,10 +6738,10 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             // resolves that anchor to line 1. Start away from both positions.
             try std.testing.expectEqual(2, inlay_hint.label[0].location.?.range.startLineNumber);
             try selection_editor.setCursorPosition(Position.init(3, 1));
-            var click: @import("ui").MouseEvent = .{ .kind = .down, .button = .left, .x = cell.x, .y = cell.y, .mods = .{ .ctrl = true } };
-            _ = try input_dispatch.handleMouseEvent(hint_view, hint_hover, null, selection_editor, &click);
-            click = .{ .kind = .up, .button = .left, .x = cell.x, .y = cell.y, .mods = .{ .ctrl = true } };
-            _ = try input_dispatch.handleMouseEvent(hint_view, hint_hover, null, selection_editor, &click);
+            try workbench.ui_window.render(&hint_frame.writer, .{});
+            for ([_]@import("ui").MouseKind{ .down, .up }) |kind| {
+                try TestWindow.dispatchWindowPointer(workbench, .{ .kind = kind, .button = .left, .x = mouse.x, .y = mouse.y, .mods = .{ .ctrl = true } });
+            }
             const link_deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
             while (selection_editor.modelCursorPosition().lineNumber != 1 and time_compat.milliTimestamp(std.testing.io) < link_deadline) {
                 _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
