@@ -1596,8 +1596,16 @@ pub const EditorOpening = struct {
         const group = self.part.service.getGroup(group_id) orelse return;
         const destination = self.part.viewForGroup(group) orelse return;
         for (replacements) |item| {
-            if (!item.options.force_text) return error.ReplacementNotSupported;
             const old = destination.tabForInput(item.editor) orelse continue;
+            if (item.options.override_editor_id) |id| {
+                // A text-backed custom editor shares the original input. Keep
+                // its working copy, selection, preview and sticky state intact.
+                if (!self.samePath(item.resource, item.editor.resource orelse continue)) return error.ReplacementNotSupported;
+                const apply = self.host.apply_editor_override orelse return error.ReplacementNotSupported;
+                try apply(self.host.context, destination, old, id);
+                continue;
+            }
+            if (!item.options.force_text) return error.ReplacementNotSupported;
             const index = group.model.indexOf(.{ .input = item.editor }) orelse continue;
             const sticky = group.model.isSticky(.{ .editor = item.editor });
             self.part.service.activateGroup(group);

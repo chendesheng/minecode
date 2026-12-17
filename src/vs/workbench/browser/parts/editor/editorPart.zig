@@ -507,7 +507,13 @@ pub fn EditorPart(comptime GroupView: type) type {
         }
 
         pub fn interface(self: *Self) editor_groups.IEditorGroupsService {
-            return .{ .context = self, .active_group = activeGroup, .get_groups_in_grid_order = getGroupsInGridOrder, .find_group = findGroupView, .arrange_groups = arrangeGroupsContext, .add_group = addGroupContext, .activate_group = activateGroupContext, .move_group = moveGroupContext };
+            return .{ .context = self, .active_group = activeGroup, .get_group = getGroupContext, .get_groups_in_grid_order = getGroupsInGridOrder, .find_group = findGroupView, .arrange_groups = arrangeGroupsContext, .add_group = addGroupContext, .activate_group = activateGroupContext, .move_group = moveGroupContext };
+        }
+
+        fn getGroupContext(context: *anyopaque, id: editor_mod.GroupIdentifier) ?editor_groups.IEditorGroup {
+            const self: *Self = @ptrCast(@alignCast(context));
+            const group = self.service.getGroup(id) orelse return null;
+            return (self.viewForGroup(group) orelse return null).interface();
         }
 
         fn getGroupsInGridOrder(context: *anyopaque, allocator: Allocator) ![]editor_groups.IEditorGroup {

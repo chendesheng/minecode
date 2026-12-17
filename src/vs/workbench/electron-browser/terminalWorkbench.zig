@@ -2059,16 +2059,6 @@ pub const TerminalWorkbench = struct {
         _ = try self.services.set(@TypeOf(self.symbol_navigation).service_id, &self.symbol_navigation);
         try main.registerEditorNavigationActions(&self.commands, self.instantiation, &self.symbol_navigation, &self.symbol_quick_access, &self.link_opener);
         try self.commands.platform.register(.{
-            .id = @import("../browser/parts/editor/editorCommands.zig").REOPEN_ACTIVE_EDITOR_WITH_COMMAND_ID,
-            .context = self,
-            .run = struct {
-                fn run(_: *anyopaque) !void {
-                    return error.InvalidArguments;
-                }
-            }.run,
-            .run_with_argument = executeReopenActiveEditorWith,
-        });
-        try self.commands.platform.register(.{
             .id = "vscodeMarkdownLanguageservice.rename",
             .context = self,
             .run = struct {
@@ -3923,21 +3913,6 @@ pub const TerminalWorkbench = struct {
             }
         }
         return null;
-    }
-
-    fn executeReopenActiveEditorWith(context: *anyopaque, argument: @import("../../platform/commands/common/commands.zig").CommandArgument) !void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        const editor_commands = @import("../browser/parts/editor/editorCommands.zig");
-        const args = argument.as(editor_commands.ReopenActiveEditorWithArgs) orelse return error.InvalidArguments;
-        const target_pane = (if (args.group_id) |gid|
-            if (self.service.getGroup(gid)) |group| self.part.viewForGroup(group) else null
-        else
-            self.activePane()) orelse return;
-        const target_tab = (if (args.editor_index) |index|
-            if (target_pane.group.model.getEditorByIndex(index)) |input| target_pane.tabForInput(input) else target_pane.activeTab()
-        else
-            target_pane.activeTab()) orelse return;
-        try self.applyEditorOverride(target_pane, target_tab, args.editor_id);
     }
 
     fn applyEditorOverride(self: *TerminalWorkbench, pane: *GroupPane, tab: *Tab, editor_id: []const u8) !void {

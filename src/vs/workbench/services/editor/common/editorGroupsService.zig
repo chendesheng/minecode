@@ -90,6 +90,7 @@ pub const GroupsArrangement = enum { EVEN, MAXIMIZE };
 pub const IEditorGroupsService = struct {
     context: *anyopaque,
     active_group: *const fn (*anyopaque) ?IEditorGroup,
+    get_group: *const fn (*anyopaque, GroupIdentifier) ?IEditorGroup,
     get_groups_in_grid_order: *const fn (*anyopaque, Allocator) anyerror![]IEditorGroup,
     arrange_groups: *const fn (*anyopaque, GroupsArrangement) void,
     find_group: *const fn (*anyopaque, IFindGroupScope, GroupIdentifier, bool) anyerror!?IEditorGroup,
@@ -103,6 +104,10 @@ pub const IEditorGroupsService = struct {
 
     pub fn getGroupsInGridOrder(self: IEditorGroupsService, allocator: Allocator) ![]IEditorGroup {
         return self.get_groups_in_grid_order(self.context, allocator);
+    }
+
+    pub fn getGroup(self: IEditorGroupsService, id: GroupIdentifier) ?IEditorGroup {
+        return self.get_group(self.context, id);
     }
 
     pub fn activeGroup(self: IEditorGroupsService) ?IEditorGroup {

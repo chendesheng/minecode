@@ -105,6 +105,46 @@ pub const ReopenActiveEditorWithArgs = struct {
     editor_index: ?usize = null,
 };
 
+/// Port of reopenEditorWith for an explicit override from the editor-type
+/// picker. The current text-backed override keeps the working copy and pane.
+/// Interactive resolver prompts and non-text custom documents remain open.
+pub fn registerReopenEditorWith(registry: *commands.CommandRegistry, instantiation: *InstantiationService) !void {
+    try registry.register(.{
+        .id = REOPEN_ACTIVE_EDITOR_WITH_COMMAND_ID,
+        .context = instantiation,
+        .run = struct {
+            fn run(_: *anyopaque) !void {
+                return error.InvalidArguments;
+            }
+        }.run,
+        .run_with_argument = struct {
+            fn run(context: *anyopaque, argument: commands.CommandArgument) !void {
+                const service: *InstantiationService = @ptrCast(@alignCast(context));
+                const args = argument.as(ReopenActiveEditorWithArgs) orelse return error.InvalidArguments;
+                try service.invokeFunction(reopenEditorWith, .{ service.allocator, args.* });
+            }
+        }.run,
+    });
+}
+
+fn reopenEditorWith(accessor: ServicesAccessor, allocator: std.mem.Allocator, args: ReopenActiveEditorWithArgs) !void {
+    const groups = try accessor.get(@import("../../../services/editor/common/editorGroupsService.zig").editor_groups_service_id);
+    const editors = try accessor.get(editor_service.editor_service_id);
+    const group = (if (args.group_id) |id| groups.getGroup(id) else groups.activeGroup()) orelse return;
+    const target = group.getEditorByIndex(args.editor_index orelse group.activeEditorIndex() orelse return) orelse return;
+    // editorCommandsContext.getMultiSelectContext expands a selected tab
+    // to the selection. An unselected context target acts on itself.
+    const selected = try group.selectedEditors(allocator);
+    defer allocator.free(selected);
+    const inputs: []const *EditorInput = if (std.mem.indexOfScalar(*EditorInput, selected, target) != null) selected else &.{target};
+    const replacements = try allocator.alloc(editor_service.EditorReplacement, inputs.len);
+    defer allocator.free(replacements);
+    for (inputs, replacements) |input, *item| {
+        item.* = .{ .editor = input, .resource = input.resource orelse return, .options = .{ .override_editor_id = args.editor_id } };
+    }
+    try editors.replaceEditors(replacements, group.id);
+}
+
 const MoveTo = enum { first, last, left, right, up, down, center, position, previous, next };
 
 /// moveCopySelectedEditors: upstream argument defaults and selected-editor

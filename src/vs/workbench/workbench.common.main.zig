@@ -298,6 +298,7 @@ pub fn registerActions(commands: *CommandRegistry, instantiation: *Instantiation
     for (panel_actions.positioning_actions) |action| try commands.registerAction(instantiation, action);
     const editor_commands = @import("browser/parts/editor/editorCommands.zig");
     try editor_commands.registerApiEditorCommands(&commands.platform, instantiation);
+    try editor_commands.registerReopenEditorWith(&commands.platform, instantiation);
     for (editor_commands.modalEditorCommands(contributions.groups)) |action| try commands.registerAction(instantiation, action);
     for (contributions.groups.closeEditorsActions()) |action| try commands.registerAction(instantiation, action);
     for (contributions.groups.tabActions()) |action| try commands.registerAction(instantiation, action);
