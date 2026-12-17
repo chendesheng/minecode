@@ -3987,13 +3987,36 @@ test "desktop releases storage if construction fails before adopting services" {
 
 test "disposing a constructed workbench before startup leaves the window empty" {
     const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const settings = try seedFile(allocator, io, &tmp, "settings.json",
+        \\{"workbench.iconMode":"plain","git.enabled":false,"terminal.integrated.allowChords":false,"terminal.integrated.commandsToSkipShell":["-workbench.action.quickOpen","teardown.only"],"breadcrumbs.enabled":false}
+    );
+    defer allocator.free(settings);
     var surface: ui.Window = undefined;
     try @import("../vs/workbench/electron-browser/terminalHost.zig").initUiWindow(&surface, allocator, 48, 16);
     defer surface.deinit();
-    var desktop = try DesktopMain.init(allocator, std.testing.io, &surface);
+    var desktop = try DesktopMain.init(allocator, io, &surface);
     defer desktop.deinit();
-    const wb = try desktop.createWorkbench(createEditorHandle, null, .{});
+    const wb = try desktop.createWorkbench(createEditorHandle, null, .{ .initial_user_settings_paths = &.{settings} });
     try std.testing.expectEqual(.Starting, wb.lifecycle.phase);
+    const configuration = wb.configuration.?;
+    try std.testing.expect(wb.theme_controller.configuration == configuration);
+    const themes = try wb.theme_controller.ensureThemeService();
+    try std.testing.expect(themes.configuration == configuration);
+    try std.testing.expectEqual(.plain, wb.theme_controller.icon_presentation.font_mode);
+    try std.testing.expect(wb.workspace_extensions.git.model.configuration_service == configuration);
+    try std.testing.expect(wb.workspace_extensions.git.model.configuration_listener != null);
+    try std.testing.expect(wb.terminal_controller.configuration.configuration_service == configuration);
+    try std.testing.expect(wb.terminal_controller.configuration.listener != null);
+    try std.testing.expect(!wb.terminal_controller.configuration.allow_chords);
+    try std.testing.expect(wb.terminal_controller.skipsShell("teardown.only"));
+    try std.testing.expect(wb.breadcrumbs.configuration == configuration);
+    try std.testing.expect(wb.breadcrumbs.configuration_listener != null);
+    try std.testing.expect(!wb.breadcrumbs.settings.enabled);
+    try std.testing.expect(wb.configuration_migrations.configuration == configuration);
+    try std.testing.expect(!wb.configuration_migrations.started);
     const storage = @import("../vs/platform/storage/common/storage.zig");
     const registered = wb.services.get(storage.storage_service_id).?;
     try std.testing.expectEqual(@as(*anyopaque, &wb.storage_service.api), registered.value.instance);
@@ -4155,6 +4178,93 @@ test "workbench starts contribution and editor factory registries before context
     try std.testing.expect(wb.core.notification_controller != null);
     try std.testing.expect(wb.part.when_restored.is_open);
     try std.testing.expectEqual(@as(usize, 1), wb.core.restore_state_ready.pending.items.len);
+}
+
+test "workbench delivers initial profile settings to feature owners before startup and refreshes once" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const settings = try seedFile(allocator, io, &tmp, "settings.json",
+        \\{"workbench.iconMode":"plain","git.enabled":false,"terminal.integrated.allowChords":false,"terminal.integrated.commandsToSkipShell":["-workbench.action.quickOpen","initial.only"],"breadcrumbs.enabled":false,"diffEditor.experimental.collapseUnchangedRegions":true}
+    );
+    defer allocator.free(settings);
+
+    var surface: ui.Window = undefined;
+    try @import("../vs/workbench/electron-browser/terminalHost.zig").initUiWindow(&surface, allocator, 48, 16);
+    defer surface.deinit();
+    var desktop = try DesktopMain.init(allocator, io, &surface);
+    defer desktop.deinit();
+    const wb = try desktop.createWorkbench(createEditorHandle, null, .{ .initial_user_settings_paths = &.{settings} });
+    defer wb.deinit();
+    try std.testing.expectEqual(.Starting, wb.lifecycle.phase);
+    const configuration = wb.configuration.?;
+
+    // Feature owners hold the live settings service before startup.
+    try std.testing.expect(wb.theme_controller.configuration == configuration);
+    try std.testing.expect(wb.theme_controller.theme_service == null);
+    try std.testing.expect(wb.workspace_extensions.git.model.configuration_service == configuration);
+    try std.testing.expect(wb.workspace_extensions.git.model.configuration_listener != null);
+    try std.testing.expectEqual(false, configuration.getBool("git.enabled", true));
+    try std.testing.expect(wb.terminal_controller.configuration.configuration_service == configuration);
+    try std.testing.expect(wb.terminal_controller.configuration.listener != null);
+    try std.testing.expect(!wb.terminal_controller.configuration.allow_chords);
+    try std.testing.expect(!wb.terminal_controller.skipsShell("workbench.action.quickOpen"));
+    try std.testing.expect(wb.terminal_controller.skipsShell("initial.only"));
+    try std.testing.expect(wb.breadcrumbs.configuration == configuration);
+    try std.testing.expect(wb.breadcrumbs.configuration_listener != null);
+    try std.testing.expect(!wb.breadcrumbs.settings.enabled);
+    try std.testing.expect(wb.configuration_migrations.configuration == configuration);
+    try std.testing.expect(!wb.configuration_migrations.started);
+    try std.testing.expect(configuration.getValue("diffEditor.experimental.collapseUnchangedRegions", .{}) != null);
+
+    // Theme creation attaches the same service once for the service and controller.
+    const before_theme = configuration.change_emitter.listenerCount();
+    const themes = try wb.theme_controller.ensureThemeService();
+    try std.testing.expect(themes.configuration == configuration);
+    try std.testing.expect(themes.configuration_listener != null);
+    try std.testing.expect(wb.theme_controller.configuration_listener != null);
+    try std.testing.expectEqual(.plain, wb.theme_controller.icon_presentation.font_mode);
+    try std.testing.expectEqual(before_theme + 2, configuration.change_emitter.listenerCount());
+    try std.testing.expectEqual(themes, try wb.theme_controller.ensureThemeService());
+    try std.testing.expectEqual(before_theme + 2, configuration.change_emitter.listenerCount());
+
+    const git_listener = wb.workspace_extensions.git.model.configuration_listener;
+    const terminal_listener = wb.terminal_controller.configuration.listener;
+    const breadcrumbs_listener = wb.breadcrumbs.configuration_listener;
+    const theme_service_listener = themes.configuration_listener;
+    const theme_controller_listener = wb.theme_controller.configuration_listener.?.listener_id;
+
+    _ = try DesktopMain.startup(wb);
+    try std.testing.expectEqual(git_listener, wb.workspace_extensions.git.model.configuration_listener);
+    try std.testing.expectEqual(terminal_listener, wb.terminal_controller.configuration.listener);
+    try std.testing.expectEqual(breadcrumbs_listener, wb.breadcrumbs.configuration_listener);
+    try std.testing.expectEqual(theme_service_listener, themes.configuration_listener);
+    try std.testing.expectEqual(theme_controller_listener, wb.theme_controller.configuration_listener.?.listener_id);
+
+    // The first settings edit refreshes icon consumers exactly once.
+    const Counter = struct {
+        count: usize = 0,
+        fn changed(self: *@This()) !void {
+            self.count += 1;
+        }
+    };
+    var icons: Counter = .{};
+    const icon_listener = try wb.theme_controller.on_did_change_icons.listenSignal(&icons, Counter.changed);
+    defer icon_listener.dispose();
+    const listeners_before_edit = configuration.change_emitter.listenerCount();
+    try wb.setUserConfigurationValue("workbench.iconMode", .{ .string = "nerd" });
+    try std.testing.expectEqual(@as(usize, 1), icons.count);
+    try std.testing.expectEqual(.nerd, wb.theme_controller.icon_presentation.font_mode);
+    try std.testing.expectEqual(listeners_before_edit, configuration.change_emitter.listenerCount());
+    try std.testing.expectEqual(theme_controller_listener, wb.theme_controller.configuration_listener.?.listener_id);
+    try std.testing.expectEqual(theme_service_listener, themes.configuration_listener);
+
+    // Migrations stay at their registered Eventually phase.
+    try eventuallyContributions(wb);
+    try std.testing.expect(wb.configuration_migrations.started);
+    try std.testing.expect(configuration.getValue("diffEditor.experimental.collapseUnchangedRegions", .{}) == null);
+    try std.testing.expectEqual(true, configuration.getValue("diffEditor.hideUnchangedRegions.enabled", .{}).?.bool);
 }
 
 test "workbench startup creates the live editor part and applies extraClasses before the first frame" {

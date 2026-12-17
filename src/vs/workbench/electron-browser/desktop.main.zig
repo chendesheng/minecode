@@ -153,7 +153,6 @@ pub const DesktopMain = struct {
         _ = try window.services.set(@import("../browser/commands.zig").commands_id, &window.commands);
         try window.registerActions();
         try @import("../workbench.common.main.zig").registerMenus(&window.commands.menus);
-        try window.bindConfiguration(configuration);
         configuration.watchSettings(window.file_service_api, window.async_io) catch {};
         try window.part.bindPartOptions(configuration);
         try window.activity_bar_part.bindConfiguration(configuration);

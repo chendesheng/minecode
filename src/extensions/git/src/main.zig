@@ -16,6 +16,7 @@ const scm_common = @import("../../../vs/workbench/contrib/scm/common/scm.zig");
 const quick_diff = @import("../../../vs/workbench/contrib/scm/common/quickDiff.zig");
 const Model = @import("model.zig").Model;
 const Request = @import("model.zig").RepositoryOpenRequest;
+const ConfigurationService = @import("../../../vs/workbench/services/configuration/browser/configurationService.zig").ConfigurationService;
 const repository = @import("repository.zig");
 const Repository = repository.Repository;
 const FileSystem = @import("fileSystemProvider.zig").GitFileSystemProvider;
@@ -72,6 +73,7 @@ pub const GitExtension = struct {
     enabled: bool = false,
 
     pub const Options = struct {
+        configuration: *ConfigurationService,
         window: *@import("../../../vs/base/common/windowDispatch.zig").Queue,
         trust: trust.WorkspaceTrustManagementService,
         open_documents: FileSystem.OpenDocuments,
@@ -80,7 +82,7 @@ pub const GitExtension = struct {
 
     /// Command registrations and the Git API borrow the model before the
     /// extension is enabled. Keep these objects stable when git.enabled flips.
-    pub fn init(self: *GitExtension, allocator: std.mem.Allocator, services: Options) void {
+    pub fn init(self: *GitExtension, allocator: std.mem.Allocator, services: Options) !void {
         self.* = .{
             .model = Model.init(allocator),
             .commands = CommandContribution.init(allocator, &self.model, services.commands),
@@ -89,6 +91,8 @@ pub const GitExtension = struct {
             .trust = services.trust,
             .open_documents = services.open_documents,
         };
+        errdefer self.deinit();
+        try self.model.setConfiguration(services.configuration);
     }
 
     pub fn deinit(self: *GitExtension) void {

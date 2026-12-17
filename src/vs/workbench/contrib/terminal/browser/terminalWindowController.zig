@@ -89,7 +89,7 @@ pub const Controller = struct {
     output_subscription: ?SignalSubscription = null,
     readiness: ?Readiness = null,
 
-    pub fn initInPlace(self: *Controller, host: Host, pty_host_enabled: bool) void {
+    pub fn initInPlace(self: *Controller, host: Host, pty_host_enabled: bool) !void {
         self.* = .{
             .host = host,
             .pty_host_enabled = pty_host_enabled,
@@ -104,6 +104,9 @@ pub const Controller = struct {
                 },
             },
         };
+        errdefer self.suggest.service.deinit();
+        const configuration = host.configuration.* orelse return error.ConfigurationNotInitialized;
+        try self.setConfiguration(configuration);
     }
 
     pub fn initServices(self: *Controller, close_context: CloseEditorContext) void {

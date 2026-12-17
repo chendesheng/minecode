@@ -804,9 +804,10 @@ pub const BreadcrumbsControlCollection = struct {
         list_service: ?*list_service.ListService = null,
     };
 
-    pub fn init(self: *BreadcrumbsControlCollection, allocator: Allocator, io: std.Io, part: *EditorPart, workspace: *WorkspaceContextService, outline_service: OutlineServiceRef, host: CollectionHost) !void {
-        self.* = .{ .allocator = allocator, .part = part, .workspace = workspace, .outline_service = outline_service, .settings = Settings.load(null), .service = breadcrumbs.BreadcrumbsService.init(allocator), .host = host, .io = io, .picker_arena = std.heap.ArenaAllocator.init(allocator) };
+    pub fn init(self: *BreadcrumbsControlCollection, allocator: Allocator, io: std.Io, part: *EditorPart, workspace: *WorkspaceContextService, configuration: *ConfigurationService, outline_service: OutlineServiceRef, host: CollectionHost) !void {
+        self.* = .{ .allocator = allocator, .part = part, .workspace = workspace, .configuration = configuration, .outline_service = outline_service, .settings = Settings.load(configuration), .service = breadcrumbs.BreadcrumbsService.init(allocator), .host = host, .io = io, .picker_arena = std.heap.ArenaAllocator.init(allocator) };
         errdefer self.deinit();
+        self.configuration_listener = try configuration.listenConfigurationChange(self, onConfigurationChanged);
         self.add_listener = try part.on_did_add_group.listen(self, onAddGroup);
         self.remove_listener = try part.on_did_remove_group.listen(self, onRemoveGroup);
         if (host.editor_resolver) |resolver| {
@@ -878,17 +879,6 @@ pub const BreadcrumbsControlCollection = struct {
         self.closePicker();
         var it = self.factories.valueIterator();
         while (it.next()) |entry| entry.*.disposeControl();
-    }
-
-    pub fn attachServices(self: *BreadcrumbsControlCollection, workspace: *WorkspaceContextService, configuration: ?*ConfigurationService) !void {
-        self.detachServices();
-        self.workspace = workspace;
-        self.configuration = configuration;
-        self.settings = Settings.load(configuration);
-        self.suspended = false;
-        if (configuration) |config| self.configuration_listener = try config.listenConfigurationChange(self, onConfigurationChanged);
-        var it = self.factories.valueIterator();
-        while (it.next()) |entry| try entry.*.sync();
     }
 
     fn onEditorRegistrationsChanged(_: void, self: *BreadcrumbsControlCollection) !void {

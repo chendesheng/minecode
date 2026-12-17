@@ -16,6 +16,7 @@ const theme_colors_mod = @import("../../../browser/themeColors.zig");
 const ThemeColors = theme_colors_mod.ThemeColors;
 const extensions_registry = @import("../../extensions/common/extensionsRegistry.zig");
 const host_color_scheme_mod = @import("../common/hostColorSchemeService.zig");
+const ConfigurationService = @import("../../configuration/browser/configurationService.zig").ConfigurationService;
 
 /// Terminal host color scheme. The terminal has no portable OS color-scheme
 /// API, so the default is dark; `COLORFGBG`-style detection is left to the
@@ -47,7 +48,7 @@ pub const Controller = struct {
     async_io: Io,
     window_events: *dispatch.Queue,
     window: *@import("ui").Window,
-    configuration: *const config.IConfigurationService,
+    configuration: *ConfigurationService,
     extension_points: *extensions_registry.ExtensionsRegistry,
     language_catalog: *const ?*@import("../../language/common/languageCatalog.zig").WorkbenchLanguageCatalog,
     update_dynamic_css_rules: *const fn (*@import("ui").Document, ?theme.IColorTheme) anyerror!void,
@@ -95,15 +96,14 @@ pub const Controller = struct {
         try self.register_colors(service.colors);
         try service.registerExtensionPoints(self.extension_points);
         service.setFileIconThemeRegistry(self.extension_points.catalog);
+        try service.setConfiguration(self.configuration);
         service.attachWindow(.{ .io = self.async_io, .window = self.window_events, .scheme = self.scheme_host.interface() });
         _ = try service.onDidColorThemeChange.listen(self, onColorThemeChanged);
         _ = try service.onDidFileIconThemeChange.listenSignal(self, onFileIconThemeChanged);
         _ = try service.onDidProductIconThemeChange.listenSignal(self, onProductIconThemeChanged);
         self.theme_service = service;
         errdefer self.theme_service = null;
-        if (self.configuration.on_did_change_configuration) |changes| {
-            self.configuration_listener = try changes.listenDisposable(self, onConfigurationChanged);
-        }
+        self.configuration_listener = try self.configuration.change_emitter.listenDisposable(self, onConfigurationChanged);
         errdefer if (self.configuration_listener) |listener| {
             listener.dispose();
             self.configuration_listener = null;
@@ -144,7 +144,7 @@ pub const Controller = struct {
 
     fn syncIconPresentation(self: *Controller) void {
         const service = self.theme_service orelse return;
-        const mode = self.configuration.getString(theme_service_mod.ThemeSettings.ICON_MODE) orelse "nerd";
+        const mode = self.configuration.interface().getString(theme_service_mod.ThemeSettings.ICON_MODE) orelse "nerd";
         self.icon_presentation.product_theme = service.getProductIconTheme();
         self.icon_presentation.font_mode = if (std.mem.eql(u8, mode, "plain")) .plain else .nerd;
     }

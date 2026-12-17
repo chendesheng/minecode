@@ -664,6 +664,117 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             try std.testing.expectEqual(8, wb.configuration_api.getValue("editor.tabSize").?.integer);
         }
 
+        test "configuration: restored windows deliver initial profile values and follow profile and folder switches" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            try tmp.dir.createDirPath(io, "project/.minecode");
+            try writeFile(&tmp, io, "project/.minecode/settings.json",
+                \\{"workbench.iconMode":"plain","git.enabled":false,"terminal.integrated.allowChords":false,"terminal.integrated.commandsToSkipShell":["-workbench.action.quickOpen","folder.only"],"breadcrumbs.enabled":false}
+            );
+            const first = try fixture.seedFile(allocator, io, &tmp, "one.json",
+                \\{"workbench.iconMode":"plain","git.enabled":false,"terminal.integrated.allowChords":false,"terminal.integrated.commandsToSkipShell":["-workbench.action.quickOpen","profile.one"],"breadcrumbs.enabled":false}
+            );
+            defer allocator.free(first);
+            const second = try fixture.seedFile(allocator, io, &tmp, "two.json",
+                \\{"workbench.iconMode":"nerd","git.enabled":true,"terminal.integrated.allowChords":true,"terminal.integrated.commandsToSkipShell":["-workbench.action.quickOpen","profile.two"],"breadcrumbs.enabled":true}
+            );
+            defer allocator.free(second);
+            var root_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            const root_dir = try absoluteRoot(&tmp, io, &root_buffer);
+            const root = try std.fmt.allocPrint(allocator, "{s}/project", .{root_dir});
+            defer allocator.free(root);
+
+            var registry = @import("../../../../common/editor/editorFactory.zig").EditorFactoryRegistry.init(allocator);
+            defer registry.deinit();
+            var groups = [_]@import("../../../../common/editor/editorGroupModel.zig").SerializedEditorGroupModel{.{ .id = 7 }};
+            const previous = Desktop.TerminalWorkbench.PreviousState{ .registry = &registry, .data = .{
+                .groups = &groups,
+                .active_group = 0,
+            } };
+            const window = try TestWindow.initWithOptions(allocator, io, &.{}, 60, 12, .{
+                .initial_user_settings_paths = &.{first},
+            }, previous);
+            defer window.deinit();
+            const wb = window.workbench;
+            try std.testing.expectEqual(@as(usize, 1), wb.groupCount());
+            try std.testing.expectEqual(@as(usize, 0), wb.tabCount());
+
+            const config_service = wb.configuration.?;
+            const themes = wb.theme_controller.theme_service.?;
+            try std.testing.expect(themes.configuration == config_service);
+            try std.testing.expect(themes.configuration_listener != null);
+            try std.testing.expectEqual(.plain, wb.theme_controller.icon_presentation.font_mode);
+            try std.testing.expect(wb.workspace_extensions.git.model.configuration_service == config_service);
+            try std.testing.expect(wb.workspace_extensions.git.model.configuration_listener != null);
+            try std.testing.expect(!wb.workspace_extensions.git.model.configuration_service.?.getBool("git.enabled", true));
+            try std.testing.expect(wb.terminal_controller.configuration.configuration_service == config_service);
+            try std.testing.expect(wb.terminal_controller.configuration.listener != null);
+            try std.testing.expect(!wb.terminal_controller.configuration.allow_chords);
+            try std.testing.expect(wb.terminal_controller.skipsShell("profile.one"));
+            try std.testing.expect(!wb.terminal_controller.skipsShell("profile.two"));
+            try std.testing.expect(!wb.terminal_controller.skipsShell("workbench.action.quickOpen"));
+            try std.testing.expect(wb.breadcrumbs.configuration == config_service);
+            try std.testing.expect(wb.breadcrumbs.configuration_listener != null);
+            try std.testing.expect(!wb.breadcrumbs.settings.enabled);
+
+            const git_listener = wb.workspace_extensions.git.model.configuration_listener;
+            const terminal_listener = wb.terminal_controller.configuration.listener;
+            const breadcrumbs_listener = wb.breadcrumbs.configuration_listener;
+            const theme_service_listener = themes.configuration_listener;
+            const theme_controller_listener = wb.theme_controller.configuration_listener.?.listener_id;
+            const listeners = config_service.change_emitter.listenerCount();
+
+            const Counter = struct {
+                count: usize = 0,
+                fn changed(self: *@This()) !void {
+                    self.count += 1;
+                }
+            };
+            var icons: Counter = .{};
+            const icon_listener = try wb.theme_controller.on_did_change_icons.listenSignal(&icons, Counter.changed);
+            defer icon_listener.dispose();
+
+            try wb.setUserSettingsPaths(&.{second});
+            try std.testing.expectEqual(@as(usize, 1), icons.count);
+            try std.testing.expectEqual(.nerd, wb.theme_controller.icon_presentation.font_mode);
+            try std.testing.expect(wb.workspace_extensions.git.model.configuration_service.?.getBool("git.enabled", true));
+            try std.testing.expect(wb.terminal_controller.configuration.allow_chords);
+            try std.testing.expect(wb.terminal_controller.skipsShell("profile.two"));
+            try std.testing.expect(!wb.terminal_controller.skipsShell("profile.one"));
+            try std.testing.expect(wb.breadcrumbs.settings.enabled);
+            try std.testing.expectEqual(listeners, config_service.change_emitter.listenerCount());
+            try std.testing.expectEqual(git_listener, wb.workspace_extensions.git.model.configuration_listener);
+            try std.testing.expectEqual(terminal_listener, wb.terminal_controller.configuration.listener);
+            try std.testing.expectEqual(breadcrumbs_listener, wb.breadcrumbs.configuration_listener);
+            try std.testing.expectEqual(theme_service_listener, themes.configuration_listener);
+            try std.testing.expectEqual(theme_controller_listener, wb.theme_controller.configuration_listener.?.listener_id);
+
+            try wb.setWorkspaceFolders(&.{root});
+            try std.testing.expectEqual(@as(usize, 2), icons.count);
+            try std.testing.expectEqual(.plain, wb.theme_controller.icon_presentation.font_mode);
+            try std.testing.expect(!wb.workspace_extensions.git.model.configuration_service.?.getBool("git.enabled", true));
+            try std.testing.expect(!wb.terminal_controller.configuration.allow_chords);
+            try std.testing.expect(wb.terminal_controller.skipsShell("folder.only"));
+            try std.testing.expect(!wb.terminal_controller.skipsShell("profile.two"));
+            try std.testing.expect(!wb.breadcrumbs.settings.enabled);
+            try std.testing.expect(wb.workspace_extensions.git.model.configuration_service == config_service);
+            try std.testing.expectEqual(listeners, config_service.change_emitter.listenerCount());
+
+            try wb.setWorkspaceFolders(&.{});
+            try std.testing.expectEqual(@as(usize, 3), icons.count);
+            try std.testing.expectEqual(.nerd, wb.theme_controller.icon_presentation.font_mode);
+            try std.testing.expect(wb.workspace_extensions.git.model.configuration_service.?.getBool("git.enabled", true));
+            try std.testing.expect(wb.terminal_controller.configuration.allow_chords);
+            try std.testing.expect(wb.terminal_controller.skipsShell("profile.two"));
+            try std.testing.expect(!wb.terminal_controller.skipsShell("folder.only"));
+            try std.testing.expect(wb.breadcrumbs.settings.enabled);
+            try std.testing.expectEqual(listeners, config_service.change_emitter.listenerCount());
+            try std.testing.expectEqual(theme_controller_listener, wb.theme_controller.configuration_listener.?.listener_id);
+            try std.testing.expectEqual(theme_service_listener, themes.configuration_listener);
+        }
+
         test "Workbench: declarative markdown configuration applies to open tabs" {
             const allocator = std.testing.allocator;
             var registry = extensions_registry.scan(allocator, std.testing.io, &.{"vscode/extensions/markdown-basics"}) catch return error.SkipZigTest;

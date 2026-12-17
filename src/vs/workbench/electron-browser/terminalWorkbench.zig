@@ -395,6 +395,7 @@ pub const TerminalWorkbench = struct {
     /// DesktopMain has allocated the window and constructed the portable
     /// workbench in place. Its layout and service pointers are already stable.
     pub fn initInPlace(self: *TerminalWorkbench, allocator: Allocator, io: Io, view_factory: @import("../browser/parts/editor/editorPane.zig").EditorViewFactory, surface: *ui.Window, services: *ServiceCollection, storage: *storage_mod.StorageService, options: IWorkbenchOptions, state: ?PreviousState) !void {
+        const configuration = self.configuration orelse return error.ConfigurationNotInitialized;
         self.themes_actions = .{};
         self.environment_api = .{ .cwd = try @import("../services/textfile/common/textFileService.zig").absolutePath(allocator, io, ".") };
         errdefer allocator.free(self.environment_api.cwd);
@@ -465,11 +466,11 @@ pub const TerminalWorkbench = struct {
             .on_did_change_colors = .init(allocator),
             .on_did_change_icons = .init(allocator),
             .icon_presentation = .{ .registry = &self.icon_registry },
-            .configuration = &self.configuration_api,
+            .configuration = configuration,
         };
         self.textmate_background = null;
         self.rows = surface.document().rows;
-        self.terminal_controller.initInPlace(terminalWindowHost(self), options.pty_host);
+        try self.terminal_controller.initInPlace(terminalWindowHost(self), options.pty_host);
         errdefer self.terminal_controller.suggest.service.deinit();
         self.native_listeners = .{};
         self.scm = SCMContribution.init(allocator);
@@ -637,6 +638,7 @@ pub const TerminalWorkbench = struct {
         try @import("../workbench.common.main.zig").registerExtensionPoints(&self.extension_points);
         self.contributions.attachWindow(&self.window_events);
         try self.contributions.register(.eventually, &self.configuration_migrations, @TypeOf(self.configuration_migrations).start);
+        try self.configuration_migrations.bind(configuration);
         self.user_settings_paths = try dupeOwnedPaths(allocator, options.initial_user_settings_paths);
         errdefer freeOwnedPaths(allocator, self.user_settings_paths);
 
@@ -776,7 +778,7 @@ pub const TerminalWorkbench = struct {
         self.context_view_service = .{ .layout_service = self.layout.interface().base };
         self.context_view_api = self.context_view_service.interface();
         errdefer self.context_view_service.deinit();
-        try self.breadcrumbs.init(allocator, self.io, self.part, self.workspace, outlines, .{
+        try self.breadcrumbs.init(allocator, self.io, self.part, self.workspace, configuration, outlines, .{
             .context = self,
             .editors = &self.editor_api,
             .commands = &self.commands.platform,
@@ -836,7 +838,8 @@ pub const TerminalWorkbench = struct {
         try self.initTaskService();
         try self.text_model_resolver.bindWorkingCopyService(&self.working_copy_service);
         self.workspace_extensions = .{};
-        self.workspace_extensions.git.init(allocator, .{
+        try self.workspace_extensions.git.init(allocator, .{
+            .configuration = configuration,
             .window = &self.window_events,
             .trust = self.trust_requests.management,
             .open_documents = .forResolver(&self.text_model_resolver),
@@ -1982,15 +1985,6 @@ pub const TerminalWorkbench = struct {
     /// watcher; the keymap itself is rebuilt by the keybinding phase.
     pub fn setKeybindingsPaths(self: *TerminalWorkbench, paths: []const []const u8) !void {
         try self.user_keybindings.setPaths(paths, self.file_service_api);
-    }
-
-    pub fn bindConfiguration(self: *TerminalWorkbench, configuration: *ConfigurationService) !void {
-        const themes = try self.theme_controller.ensureThemeService();
-        try themes.setConfiguration(configuration);
-        try self.workspace_extensions.git.model.setConfiguration(configuration);
-        try self.terminal_controller.setConfiguration(configuration);
-        try self.breadcrumbs.attachServices(self.workspace, configuration);
-        try self.configuration_migrations.bind(configuration);
     }
 
     pub fn workingCopyService(self: *TerminalWorkbench) *WorkingCopyService {
