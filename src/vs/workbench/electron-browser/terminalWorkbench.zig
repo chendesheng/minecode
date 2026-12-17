@@ -2468,7 +2468,7 @@ pub const TerminalWorkbench = struct {
     pub fn enableLanguageFeatures(self: *TerminalWorkbench) !void {
         try self.ensureConfiguration();
         try self.instantiation.invokeFunction(workbench_desktop_main.LanguageExtensions.activate, .{
-            &self.language_extensions, self.io, self.worker_io, &self.text_model_resolver, &self.quick_access.workspace_symbols, &self.markers_controller.quickfix,
+            &self.language_extensions, self.io, self.worker_io, &self.text_model_resolver, &self.quick_access.workspace_symbols,
         });
     }
 

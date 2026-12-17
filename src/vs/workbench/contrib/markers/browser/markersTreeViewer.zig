@@ -30,7 +30,6 @@ pub const MarkerViewModel = struct {
     pub fn showLightBulb(self: *MarkerViewModel) void {
         if (self.model_listener != null or self.pending_request != null or self.action_set != null) return;
         const controller = self.controller orelse return;
-        if (controller.services.language_features_api == null) return;
         const models = controller.services.model_service;
         if (models.getModel(self.marker.resource.toUri())) |model| {
             controller.getCodeActions(self, model.textEditorModel);

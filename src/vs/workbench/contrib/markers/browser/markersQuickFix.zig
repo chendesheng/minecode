@@ -18,7 +18,7 @@ const bulk_edit_mod = @import("../../../../editor/browser/services/bulkEditServi
 const TextModel = @import("../../../../editor/common/model/textModel.zig").TextModel;
 
 pub const Services = struct {
-    language_features_api: ?language_features_mod.ILanguageFeaturesService = null,
+    language_features_api: language_features_mod.ILanguageFeaturesService,
     model_service: model_service_mod.IModelService,
     bulk_edit: bulk_edit_mod.IBulkEditService,
     provider_command: languages.CommandHost,
@@ -71,12 +71,8 @@ pub const Controller = struct {
     view: ?*MarkersView = null,
     services: Services = undefined,
     pub fn attach(self: *Controller, accessor: ServicesAccessor, view: *MarkersView) !void {
-        const features = accessor.get(language_features_mod.language_features_service_id) catch |err| switch (err) {
-            error.UnknownService => null,
-            else => return err,
-        };
         self.services = .{
-            .language_features_api = if (features) |api| api.* else null,
+            .language_features_api = (try accessor.get(language_features_mod.language_features_service_id)).*,
             .model_service = (try accessor.get(model_service_mod.model_service_id)).*,
             .bulk_edit = (try accessor.get(bulk_edit_mod.bulk_edit_service_id)).*,
             .provider_command = (try accessor.get(languages.provider_command_host_id)).*,
@@ -85,11 +81,6 @@ pub const Controller = struct {
         self.view = view;
         view.view_model.quick_fixes = self;
         _ = try view.on_did_change.listen(self, onSelectionChanged);
-    }
-
-    pub fn bindLanguageFeatures(self: *Controller, api: language_features_mod.ILanguageFeaturesService) void {
-        if (self.view == null) return;
-        self.services.language_features_api = api;
         self.requestSelection();
     }
 
@@ -120,7 +111,7 @@ pub const Controller = struct {
     }
 
     pub fn getCodeActions(self: *Controller, row: *MarkerViewModel, model: *TextModel) void {
-        const api = self.services.language_features_api orelse return;
+        const api = self.services.language_features_api;
         const marker = row.marker;
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();

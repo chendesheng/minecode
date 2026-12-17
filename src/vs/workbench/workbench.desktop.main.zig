@@ -64,7 +64,7 @@ pub const LanguageExtensions = struct {
         try JsonLanguageRuntime.startClient(accessor, &self.json.?, worker_io, resolver, binding);
     }
 
-    pub fn activate(accessor: Accessor, self: *LanguageExtensions, io: std.Io, worker_io: std.Io, resolver: *Resolver, symbols: *Symbols, quickfix: *@import("contrib/markers/browser/markersQuickFix.zig").Controller) !void {
+    pub fn activate(accessor: Accessor, self: *LanguageExtensions, io: std.Io, worker_io: std.Io, resolver: *Resolver, symbols: *Symbols) !void {
         if (self.editor_features != null) return;
         const outlines = try @import("services/outline/browser/outline.zig").getOutlineService(accessor);
         const instantiation = try accessor.get(@import("../platform/instantiation/common/instantiationService.zig").instantiation_service_id);
@@ -90,7 +90,6 @@ pub const LanguageExtensions = struct {
         try common.EditorFeatures.registerServices(accessor, providers);
         self.editor_features = providers;
         self.features = providers.features;
-        quickfix.bindLanguageFeatures(providers.api);
         outlines.notifyOutlineChanged();
     }
 
