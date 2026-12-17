@@ -19,7 +19,6 @@ const ui = @import("ui");
 const Editor = @import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const editor_view = @import("../../../../editor/browser/widget/codeEditor/terminalEditorView.zig");
 const View = editor_view.IEditorView;
-const Cell = editor_view.Cell;
 pub const EditorViewFactory = editor_view.EditorViewFactory;
 const ModelDecorationSink = @import("../../../../editor/browser/widget/codeEditor/terminalModelDecorations.zig").ModelDecorationSink;
 const editor_input_dispatch = @import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminalInput.zig");
@@ -46,7 +45,6 @@ pub const MultiDiffControl = struct {
         count: *const fn (*anyopaque) usize,
         entry: *const fn (*anyopaque, usize) Entry,
         detach: *const fn (*anyopaque) void,
-        cursor: *const fn (*anyopaque) ?Cell,
         paint: *const fn (*anyopaque, usize, usize, usize, usize) anyerror!void,
         layout: *const fn (*anyopaque, usize, usize) void,
         set_theme_colors: *const fn (*anyopaque, ?*const theme_colors_mod.ThemeColors) void,
@@ -861,19 +859,6 @@ pub const Tab = struct {
         if (self.diff) |diff| return diff.widget.pointerAt(x, y);
         if (self.markdown_preview) |preview| return (try preview.pointer_at(preview.context, x, y)) orelse .default;
         return self.view.pointerAt(x, y);
-    }
-
-    pub fn cursorCell(self: *Tab) ?Cell {
-        if (self.terminal_control != null or self.hasCustomControl() or self.markdown_preview != null) return null;
-        if (self.multi_diff) |multi| {
-            const cell = multi.vtable.cursor(multi.context) orelse return null;
-            return .{ .row = cell.row, .col = cell.col };
-        }
-        if (self.diff) |diff| {
-            const cell = diff.cursorCell() orelse return null;
-            return .{ .row = cell.row, .col = cell.col };
-        }
-        return self.view.cursorCell();
     }
 
     pub fn focusEditor(self: *Tab) void {

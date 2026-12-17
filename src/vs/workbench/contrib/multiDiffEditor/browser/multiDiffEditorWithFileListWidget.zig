@@ -218,11 +218,6 @@ pub const MultiDiffEditorWithFileListWidget = struct {
     pub fn isFileListFocused(self: *const Self) bool {
         return self.pane_focused and self.isFileListVisible() and self.focused_target == .files;
     }
-    pub fn cursorCell(self: *Self) ?struct { row: usize, col: usize } {
-        if (self.isFileListFocused()) return null;
-        const cell = self.widget.cursorCell() orelse return null;
-        return .{ .row = cell.row, .col = cell.col + self.diffX() };
-    }
     pub fn pointerAt(self: *Self, x: usize, y: usize) !ui.Pointer {
         if (self.isFileListVisible()) {
             if (x == self.sashX() or self.drag != null) return .ew_resize;

@@ -307,15 +307,6 @@ pub const MultiDiffEditor = struct {
     pub fn pointerAt(self: *Self, x: usize, y: usize) !ui.Pointer {
         return if (self.composite) |value| value.pointerAt(x, y) else self.widget.pointerAt(x, y);
     }
-    pub fn cursorCell(self: *Self) ?struct { row: usize, col: usize } {
-        if (self.composite) |value| {
-            const cell = value.cursorCell() orelse return null;
-            return .{ .row = cell.row, .col = cell.col };
-        }
-        const cell = self.widget.cursorCell() orelse return null;
-        return .{ .row = cell.row, .col = cell.col };
-    }
-
     pub fn viewStateResource(self: *const Self, allocator: std.mem.Allocator) ![]u8 {
         return allocator.dupe(u8, self.input.source_uri);
     }
@@ -366,7 +357,6 @@ const control_vtable: pane_mod.MultiDiffControl.VTable = .{
     .count = count,
     .entry = entryAt,
     .detach = detach,
-    .cursor = cursor,
     .paint = paintControl,
     .layout = layoutControl,
     .set_theme_colors = setThemeColorsControl,
@@ -394,10 +384,6 @@ fn detach(context: *anyopaque) void {
     pane.input.detachSource();
     pane.detachServices();
     pane.widget.setViewModel(null, .{}) catch {};
-}
-fn cursor(context: *anyopaque) ?editor_view.Cell {
-    const cell = get(context).cursorCell() orelse return null;
-    return .{ .row = cell.row, .col = cell.col };
 }
 fn paintControl(context: *anyopaque, x: usize, y: usize, width: usize, height: usize) anyerror!void {
     return get(context).paint(x, y, width, height);

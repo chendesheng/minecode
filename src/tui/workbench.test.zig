@@ -6170,7 +6170,7 @@ test "Workbench: Settings editor opens, renders and persists a setting" {
     try renderFrame(workbench, &out.writer);
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "Settings") != null);
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "Commonly Used") != null);
-    try std.testing.expect(tab.cursorCell() == null);
+    try std.testing.expectEqual(pane.search_box.currentNode().?, workbench.ui_window.document().text_cursor.?.owner);
     try std.testing.expect(tab.codeEditorControl() == null);
     try std.testing.expect(tab.interface().getControl() == null);
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "Ln 1, Col 1") == null);
@@ -15106,8 +15106,10 @@ test "Workbench: git scm integration, shared working files and read-only revisio
         try std.testing.expectEqual(embedded.widget.modified_editor.interface(), workbench.code_editor_api.getFocusedCodeEditor().?);
         try std.testing.expectEqual(embedded.widget.modified_editor.interface(), workbench.code_editor_api.getFocusedDiffEditor().?.getModifiedControl().?.editor);
         try renderFrame(workbench, &peek_frame.writer);
-        const caret = tab.cursorCell() orelse return error.TestExpectedEmbeddedCursor;
-        try std.testing.expect(caret.row > @as(usize, @intFromFloat(@max(0, peek.peek.zone.top))));
+        const caret = cursorCell(workbench) orelse return error.TestExpectedEmbeddedCursor;
+        const inner = embedded.widget.modified_view.surfaceContext();
+        try std.testing.expect(caret.row >= inner.y);
+        try std.testing.expect(caret.row > tab.view.surfaceContext().y + @as(usize, @intFromFloat(@max(0, peek.peek.zone.top))));
         var escape: ui.KeyEvent = .{ .key = .escape };
         try std.testing.expect(tab.view.dispatchKey(&escape));
         try std.testing.expect(controller.widget == null);

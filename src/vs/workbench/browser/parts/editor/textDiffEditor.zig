@@ -429,11 +429,6 @@ pub const DiffView = struct {
         self.widget.layout(width, height);
     }
 
-    pub fn cursorCell(self: *Self) ?struct { row: usize, col: usize } {
-        const cell = self.widget.cursorCell() orelse return null;
-        return .{ .row = cell.row, .col = cell.col };
-    }
-
     pub fn focus(self: *Self) void {
         self.widget.setFocus(.modified);
     }
