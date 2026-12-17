@@ -713,7 +713,7 @@ pub const TerminalWorkbench = struct {
             },
         };
         try self.explorer.create();
-        self.configured_languages = .{ .allocator = allocator, .part = self.part, .configuration = &self.configuration_binding };
+        self.configured_languages = .{ .allocator = allocator, .models = self.model_service_api, .configuration = &self.configuration_binding };
         try self.configured_languages.attach();
         errdefer self.configured_languages.deinit();
         self.files_configuration = .{ .allocator = self.allocator, .marker_service = &self.marker_service, .configuration = &self.configuration_api, .workspace = self.workspace, .on_did_change_readonly = .init(self.allocator) };
@@ -890,7 +890,6 @@ pub const TerminalWorkbench = struct {
                 .editors = self.code_editor_api,
                 .instantiation = self.instantiation,
                 .keybindings = self.window_keybindings.interface(),
-                .configured_languages = &self.configured_languages,
                 .language_catalog = &self.language_catalog_api,
             },
             .language_features = &self.language_extensions.features,

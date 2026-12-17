@@ -227,10 +227,6 @@ test "workbench language service: configured associations from files.association
     try testing.expectEqualStrings("foo", language_service.guessLanguageIdByFilepathOrFirstLine("x.foo", null).?);
 }
 
-const Editor = @import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
-const Tab = @import("../../../browser/parts/editor/editorPane.zig").Tab;
-const GroupPane = @import("../../../browser/parts/editor/editorGroupView.zig").EditorGroupView(*Tab);
-const EditorPart = @import("../../../browser/parts/editor/editorPart.zig").EditorPart(GroupPane);
 const ConfigurationServiceBinding = @import("../../configuration/browser/configurationService.zig").ConfigurationServiceBinding;
 const SignalSubscription = @import("../../../../base/common/event.zig").SignalSubscription;
 const ILanguageAssociation = @import("../../../../editor/common/services/languagesAssociations.zig").ILanguageAssociation;
@@ -286,20 +282,26 @@ pub const LanguageActivation = struct {
     }
 };
 
-/// The terminal currently keeps a language service per shared editor document,
-/// not one process-global registry. Broadcast the upstream updateMime event
-/// to those document services, and apply the same associations at creation.
+/// WorkbenchLanguageService.updateMime targets the shared language registry.
+/// Native documents each own a registry, so apply the mapping on model
+/// publication and broadcast configuration changes to those same documents.
 pub const ConfiguredLanguageAssociations = struct {
+    const Resolved = @import("../../../../editor/common/services/resolverService.zig").IResolvedTextEditorModel;
     allocator: Allocator,
-    part: *EditorPart,
+    models: @import("../../../../editor/common/services/modelService.zig").IModelService,
     configuration: *ConfigurationServiceBinding,
     listener: ?SignalSubscription = null,
+    added: ?SignalSubscription = null,
 
     pub fn attach(self: *ConfiguredLanguageAssociations) !void {
         self.listener = try self.configuration.on_did_change_configuration.listenDisposable(self, onConfigurationChanged);
+        errdefer self.deinit();
+        self.added = try self.models.observeModels(self.allocator, self, onModelAdded);
     }
 
     pub fn deinit(self: *ConfiguredLanguageAssociations) void {
+        if (self.added) |listener| listener.dispose();
+        self.added = null;
         if (self.listener) |listener| listener.dispose();
         self.listener = null;
     }
@@ -308,35 +310,34 @@ pub const ConfiguredLanguageAssociations = struct {
         if (self.configuration.service == null) return;
         if (!configuration.affectsConfiguration(change, FILES_ASSOCIATIONS_CONFIG) and
             !(change.source == .DEFAULT and change.keys.len == 0)) return;
-        for (self.part.group_views.items) |pane| {
-            for (pane.tabs.items) |tab| self.applyToEditor(tab.editor);
-        }
+        const models = try self.models.getModels(self.allocator);
+        defer self.allocator.free(models);
+        try self.updateMime(models, false);
     }
 
-    pub fn applyToEditor(self: *ConfiguredLanguageAssociations, editor: *Editor) void {
-        const service = self.configuration.service orelse {
-            editor.applyFileAssociations(&.{}) catch {};
-            return;
-        };
-        const value = service.getValue(FILES_ASSOCIATIONS_CONFIG, .{}) orelse {
-            editor.applyFileAssociations(&.{}) catch {};
-            return;
-        };
-        if (value.* != .object) {
-            editor.applyFileAssociations(&.{}) catch {};
-            return;
+    fn onModelAdded(model: Resolved, self: *ConfiguredLanguageAssociations) !void {
+        try self.updateMime(&.{model}, true);
+    }
+
+    fn updateMime(self: *ConfiguredLanguageAssociations, models: []const Resolved, initial: bool) !void {
+        const service = self.configuration.service orelse return;
+        var associations: std.ArrayList(ILanguageAssociation) = .empty;
+        defer associations.deinit(self.allocator);
+        if (service.getValue(FILES_ASSOCIATIONS_CONFIG, .{})) |value| {
+            if (value.* == .object) {
+                var it = value.object.iterator();
+                while (it.next()) |entry| {
+                    if (entry.value_ptr.* != .string) continue;
+                    try associations.append(self.allocator, .{ .id = entry.value_ptr.string, .mime = "", .filepattern = entry.key_ptr.* });
+                }
+            }
         }
-        var associations = std.array_list.Managed(ILanguageAssociation).init(self.allocator);
-        defer associations.deinit();
-        var it = value.object.iterator();
-        while (it.next()) |entry| {
-            const id = switch (entry.value_ptr.*) {
-                .string => |text| text,
-                else => continue,
-            };
-            associations.append(.{ .id = id, .mime = "", .filepattern = entry.key_ptr.* }) catch return;
-        }
-        editor.applyFileAssociations(associations.items) catch {};
+        // A new document already has its detected or explicitly supplied
+        // language. Clearing a previous mapping still requires redetection.
+        if (initial and associations.items.len == 0) return;
+        for (models) |model| if (model.document) |document| {
+            try document.applyFileAssociations(associations.items);
+        };
     }
 };
 
