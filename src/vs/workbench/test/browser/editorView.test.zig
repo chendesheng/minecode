@@ -4944,6 +4944,10 @@ test "View: inline edit shows its target range, jumps there and accepts the full
 
 test "View: embedded editor releases its mounted document before view-zone clipping and reset" {
     const a = std.testing.allocator;
+    var surface = try ui.Window.init(a, .{ .cols = 60, .rows = 5 });
+    defer surface.deinit();
+    const doc = surface.document();
+    doc.setRoot(try doc.createElement(.div));
     const parent_editor = try editor_all.createFromText(a, std.testing.io, "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\neleven\ntwelve", "parent.txt", 60, 5);
     defer {
         parent_editor.deinit();
@@ -5000,9 +5004,18 @@ test "View: embedded editor releases its mounted document before view-zone clipp
     _ = parent_editor.setScrollTop(0);
     try parent.paint();
     try std.testing.expect(child.isMounted());
+    const retained = child.root_node.?;
     parent.setThemeColors(null);
     try parent.paint();
     try std.testing.expect(child.isMounted());
+    try std.testing.expectEqual(retained, child.root_node.?);
+    try std.testing.expectEqual(@as(usize, 1), state.removed);
+
+    try parent.mountInto(doc.root.?, 0, 0, 0);
+    try std.testing.expect(!child.isMounted());
+    try parent.paint();
+    try std.testing.expect(child.isMounted());
+    try std.testing.expectEqual(doc, child.root_node.?.ownerDocument());
     try std.testing.expectEqual(@as(usize, 2), state.removed);
     _ = try parent.viewZones().changeViewZones(&state, State.remove);
     try std.testing.expect(!child.isMounted());
