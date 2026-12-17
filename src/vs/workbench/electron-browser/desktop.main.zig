@@ -145,7 +145,7 @@ pub const DesktopMain = struct {
         window.previous_state = null;
         try window.registerNativeListeners();
         const instantiation = try window.core.startup(&window.services);
-        try instantiation.invokeFunction(@import("../../../extensions/git/src/commands.zig").CommandContribution.bindServices, .{&window.git_extension.commands});
+        try instantiation.invokeFunction(@import("../../../extensions/git/src/commands.zig").CommandContribution.bindServices, .{&window.workspace_extensions.git.commands});
         window.native_window = try instantiation.createInstance(native_window.NativeWindow, native_window.NativeWindow.descriptor);
         try instantiation.invokeFunction(desktop_main.LanguageExtensions.start, .{
             &window.language_extensions,
@@ -813,7 +813,7 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     }
 
     if (!args.pager) {
-        try workbench.git_extension.register(workbench.instantiation, .{
+        try workbench.workspace_extensions.activate(workbench.instantiation, workbench.builtin_host, .{
             .environ = init.minimal.environ,
             .map = init.environ_map,
         });

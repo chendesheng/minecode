@@ -386,7 +386,7 @@ pub const TerminalWorkbench = struct {
     trust_requests: @import("../services/workspaces/common/workspaceTrust.zig").WorkspaceTrustRequestService,
     trust_management_api: @import("../../platform/workspace/common/workspaceTrust.zig").IWorkspaceTrustManagementService,
     trust_request_api: @import("../../platform/workspace/common/workspaceTrust.zig").IWorkspaceTrustRequestService,
-    git_extension: @import("../../../extensions/git/src/main.zig").GitExtension = undefined,
+    workspace_extensions: workbench_desktop_main.WorkspaceExtensions,
     github_publish: @import("../../../extensions/github/src/commands.zig").PublishCommand,
     scm: SCMContribution,
     quick_diff: @import("../contrib/scm/browser/quickDiff.contribution.zig").Registration,
@@ -865,8 +865,8 @@ pub const TerminalWorkbench = struct {
         errdefer self.text_model_resolver.bindWorkingCopyService(null) catch {};
         try self.initTaskService();
         try self.text_model_resolver.bindWorkingCopyService(&self.working_copy_service);
-        self.git_extension.init(allocator, .{
-            .builtin_host = self.builtin_host,
+        self.workspace_extensions = .{};
+        self.workspace_extensions.git.init(allocator, .{
             .window = &self.window_events,
             .trust = self.trust_requests.management,
             .open_documents = .forResolver(&self.text_model_resolver),
@@ -878,7 +878,7 @@ pub const TerminalWorkbench = struct {
                 .file_changes = self.disk_resource_provider.externalChanges(),
             },
         });
-        errdefer self.git_extension.deinit();
+        errdefer self.workspace_extensions.git.deinit();
         self.editor_opening = .{
             .copy_support = &self.copy_support,
             .configuration = &self.configuration_api,
@@ -1226,7 +1226,7 @@ pub const TerminalWorkbench = struct {
         _ = try self.services.set(@import("../contrib/multiDiffEditor/browser/multiDiffSourceResolverService.zig").multi_diff_source_resolver_service_id, &self.multi_diff_sources_api);
         self.diff_commands = .{
             .editor_service = &self.editors,
-            .snapshot_provider = .{ .context = &self.git_extension.commands, .refresh = @import("../../../extensions/git/src/commands.zig").CommandContribution.refreshSnapshot },
+            .snapshot_provider = .{ .context = &self.workspace_extensions.git.commands, .refresh = @import("../../../extensions/git/src/commands.zig").CommandContribution.refreshSnapshot },
         };
         self.diff_commands_api = self.diff_commands.interface();
         _ = try self.services.set(@import("../browser/parts/editor/diffEditorCommandsService.zig").diff_editor_commands_service_id, &self.diff_commands_api);
@@ -1313,7 +1313,7 @@ pub const TerminalWorkbench = struct {
         self.github_publish = .{
             .allocator = self.allocator,
             .io = self.io,
-            .repository = &self.git_extension.model.repository,
+            .repository = &self.workspace_extensions.git.model.repository,
             .workspace = &self.workspace,
             .terminal = &self.terminal_controller.action_services,
         };
@@ -1600,7 +1600,7 @@ pub const TerminalWorkbench = struct {
             .testing_service = &self.testing_service,
             .debug_service = &self.debug_service,
             .scm_service = self.scm.service_api.?.*,
-            .git_model = &self.git_extension.model,
+            .git_model = &self.workspace_extensions.git.model,
             .scm_view_service = self.scm.view_service_api.?.*,
             .language_status = self.language_status_api,
             .text_files = &self.text_file_service,
@@ -1669,9 +1669,9 @@ pub const TerminalWorkbench = struct {
             .search_editor = &self.search_window.factory,
             .github_publish = self.github_publish.descriptor(),
             .simple_browser = &self.simple_browser.actions(),
-            .git_repository = &self.git_extension.commands.repositoryActions(),
-            .git_remote = &self.git_extension.commands.remoteActions(),
-            .git_resources = &self.git_extension.commands.resourceActions(),
+            .git_repository = &self.workspace_extensions.git.commands.repositoryActions(),
+            .git_remote = &self.workspace_extensions.git.commands.remoteActions(),
+            .git_resources = &self.workspace_extensions.git.commands.resourceActions(),
             .markdown = &self.markdown_previews.actionDescriptors(),
             .themes = &theme_actions,
         });
@@ -1838,7 +1838,7 @@ pub const TerminalWorkbench = struct {
         // View bindings borrow repository objects, including those created
         // outside built-in extension activation.
         self.scm.unmountViews();
-        self.git_extension.deinit();
+        self.workspace_extensions.git.deinit();
         self.search_window.destroy();
         self.deinitShellModels();
         self.icon_registry.deinit();
@@ -2066,7 +2066,7 @@ pub const TerminalWorkbench = struct {
         try self.configuration_binding.bind(configuration);
         const themes = try self.ensureThemeService();
         try themes.setConfiguration(configuration);
-        try self.git_extension.model.setConfiguration(configuration);
+        try self.workspace_extensions.git.model.setConfiguration(configuration);
         try self.markdown_previews.attachConfiguration(configuration);
         if (self.search_window.view) |view| try view.attachConfiguration(configuration);
         if (self.core.notification_controller) |controller| try controller.attachConfiguration(configuration);
@@ -2249,7 +2249,7 @@ pub const TerminalWorkbench = struct {
     /// (including unsaved edits) when the file is open, otherwise the file on
     /// disk. `empty` produces the untracked/deleted side.
     pub fn openDiff(self: *TerminalWorkbench, path: []const u8, left_ref: DiffRef, right_ref: DiffRef) !void {
-        try self.git_extension.commands.openDiff(path, left_ref, right_ref);
+        try self.workspace_extensions.git.commands.openDiff(path, left_ref, right_ref);
     }
 
     const ShowTabs = layout_service_mod.EditorTabsMode;

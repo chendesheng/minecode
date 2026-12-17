@@ -14,7 +14,7 @@ pub fn init(wb: *TerminalWorkbench) !void {
     const views = wb.scm.view_service orelse return;
     const time = @import("../vs/base/common/timeCompat.zig");
     const deadline = time.milliTimestamp(wb.io) + 5000;
-    while (wb.git_extension.model.workspace_scans.items.len != 0 or wb.git_extension.model.pending_repository_openings.items.len != 0 or views.visibility_task.at != null) {
+    while (wb.workspace_extensions.git.model.workspace_scans.items.len != 0 or wb.workspace_extensions.git.model.pending_repository_openings.items.len != 0 or views.visibility_task.at != null) {
         const now = time.milliTimestamp(wb.io);
         if (now >= deadline) return error.TestExpectedRepositoryRegistration;
         _ = try wb.window_events.dispatchChecked(now);
@@ -23,13 +23,13 @@ pub fn init(wb: *TerminalWorkbench) !void {
 }
 
 pub fn initAsync(wb: *TerminalWorkbench) !void {
-    try wb.git_extension.register(wb.instantiation, null);
+    try wb.workspace_extensions.activate(wb.instantiation, wb.builtin_host, null);
 }
 
 pub fn enableUriDiscovery(wb: *TerminalWorkbench) !void {
-    try wb.git_extension.model.watchActiveRepository(wb.scm.view_service_api.?);
-    try wb.git_extension.provider.register(wb.file_service_api, wb.git_extension.open_documents);
-    wb.git_extension.provider.setRepositoryDiscovery(.{ .context = wb, .open = discoverGitResourceRepository, .capture = captureGitResourceRepository, .publish = publishGitResourceRepository });
+    try wb.workspace_extensions.git.model.watchActiveRepository(wb.scm.view_service_api.?);
+    try wb.workspace_extensions.git.provider.register(wb.file_service_api, wb.workspace_extensions.git.open_documents);
+    wb.workspace_extensions.git.provider.setRepositoryDiscovery(.{ .context = wb, .open = discoverGitResourceRepository, .capture = captureGitResourceRepository, .publish = publishGitResourceRepository });
 }
 
 fn discoverGitResourceRepository(context: *anyopaque, path: []const u8) !void {
@@ -44,17 +44,17 @@ fn discoverGitResourceRepository(context: *anyopaque, path: []const u8) !void {
 fn captureGitResourceRepository(context: *anyopaque, path: []const u8) !?*@import("../extensions/git/src/model.zig").RepositoryOpenRequest {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     if (self.workspaceFolderPath() != null) return null;
-    return self.git_extension.model.captureRepositoryOpen(path, gitOpenOptions(self));
+    return self.workspace_extensions.git.model.captureRepositoryOpen(path, gitOpenOptions(self));
 }
 
 fn publishGitResourceRepository(context: *anyopaque, request: *@import("../extensions/git/src/model.zig").RepositoryOpenRequest) !void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    if (try self.git_extension.model.publishRepositoryOpen(request, gitOpenOptions(self))) |provider| try registerOpenedGitRepository(self, provider);
+    if (try self.workspace_extensions.git.model.publishRepositoryOpen(request, gitOpenOptions(self))) |provider| try registerOpenedGitRepository(self, provider);
 }
 
 fn scanGitRepository(context: *anyopaque, root: []const u8) !void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    try self.git_extension.model.requestRepositoryOpen(root, gitOpenOptions(self), .{ .context = self, .publish = publishGitResourceRepository });
+    try self.workspace_extensions.git.model.requestRepositoryOpen(root, gitOpenOptions(self), .{ .context = self, .publish = publishGitResourceRepository });
 }
 
 fn gitOpenOptions(self: *TerminalWorkbench) @import("../extensions/git/src/model.zig").Model.OpenOptions {
@@ -73,7 +73,7 @@ fn gitOpenOptions(self: *TerminalWorkbench) @import("../extensions/git/src/model
 }
 
 fn openGitRepository(self: *TerminalWorkbench, root: []const u8) !void {
-    const provider = (try self.git_extension.model.openRepository(root, gitOpenOptions(self))) orelse return;
+    const provider = (try self.workspace_extensions.git.model.openRepository(root, gitOpenOptions(self))) orelse return;
     try registerOpenedGitRepository(self, provider);
 }
 
@@ -81,10 +81,10 @@ fn registerOpenedGitRepository(self: *TerminalWorkbench, provider: *repository_m
     const scm_api = try self.scm.ensureService();
     if (scm_api.getRepository(provider.id) != null) return;
     errdefer {
-        self.git_extension.provider.detachSingleRepository(provider);
-        self.git_extension.model.closeRepository(provider);
+        self.workspace_extensions.git.provider.detachSingleRepository(provider);
+        self.workspace_extensions.git.model.closeRepository(provider);
     }
-    try self.git_extension.provider.attachRepository(provider, &self.window_events, self.host_api);
+    try self.workspace_extensions.git.provider.attachRepository(provider, &self.window_events, self.host_api);
     try provider.registerSourceControl(scm_api.*, self.scm.quick_diff_api.?.*);
     provider.watch(self.file_service_api) catch {};
     self.requestFrame();
@@ -98,7 +98,7 @@ fn gitDisabled(context: ?*anyopaque, reason: []const u8) void {
 
 fn providerOpenResource(context: *anyopaque, _: *repository_mod.Repository, resource: *repository_mod.GitScmResource) anyerror!void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    return self.git_extension.commands.openResource(resource);
+    return self.workspace_extensions.git.commands.openResource(resource);
 }
 
 pub fn runGitTest(allocator: std.mem.Allocator, root: []const u8, args: []const []const u8) !bool {
@@ -145,7 +145,7 @@ pub fn pumpHistoryForTests(workbench: *TerminalWorkbench) !void {
 pub fn pumpGitOperations(workbench: *TerminalWorkbench) !void {
     const deadline = time_compat.milliTimestamp(std.testing.io) + 10000;
     while (true) {
-        const repository = workbench.git_extension.model.repository orelse break;
+        const repository = workbench.workspace_extensions.git.model.repository orelse break;
         _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
         if (!repository.hasPendingOperations()) break;
         if (time_compat.milliTimestamp(std.testing.io) >= deadline) return error.TestExpectedOperationCompletion;

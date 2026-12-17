@@ -152,6 +152,37 @@ pub const LanguageExtensions = struct {
     }
 };
 
+/// Compiled workspace extensions with "*" activation. The desktop
+/// supplies the order declared by the extension manifests. Git depends
+/// on git-base. The host owns activation and reverse-order disposal.
+pub const WorkspaceExtensions = struct {
+    const git_main = @import("../../extensions/git/src/main.zig");
+    const GitBaseExtension = @import("../../extensions/git-base/src/extension.zig").GitBaseExtension;
+    const Accessor = @import("../platform/instantiation/common/instantiation.zig").ServicesAccessor;
+
+    git: git_main.GitExtension = undefined,
+    git_base: ?GitBaseExtension = null,
+
+    pub fn activate(self: *WorkspaceExtensions, instantiation: *InstantiationService, host: *BuiltinExtensionHost, environment: ?git_main.Environment) !void {
+        try instantiation.invokeFunction(register, .{ self, host, environment });
+        host.activate();
+    }
+
+    fn register(accessor: Accessor, self: *WorkspaceExtensions, host: *BuiltinExtensionHost, environment: ?git_main.Environment) !void {
+        try git_main.bindServices(accessor, &self.git, environment);
+        // Minimal windows can omit editor language services.
+        const languages = accessor.get(@import("../editor/common/services/languageFeatures.zig").language_features_service_id) catch |err| switch (err) {
+            error.UnknownService => null,
+            else => return err,
+        };
+        if (languages) |features| {
+            self.git_base = .{ .features = features };
+            try host.registerBuiltin(self.git_base.?.interface());
+        }
+        try host.registerBuiltin(self.git.interface());
+    }
+};
+
 /// Minecode compiles both modal extensions into the desktop. Register
 /// their commands even when disabled. Activate after editor restoration
 /// so the chosen extension can bind its initial selection and cursor.

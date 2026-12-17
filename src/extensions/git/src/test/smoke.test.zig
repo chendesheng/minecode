@@ -64,7 +64,7 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             try git_fixture.init(wb);
 
             try wb.commands.execute("git.stage");
-            const repository = wb.git_extension.model.repository.?;
+            const repository = wb.workspace_extensions.git.model.repository.?;
             try std.testing.expectEqual(0, repository.groups[1].resources.items.len);
             const uri = std.Uri{ .scheme = "file", .path = .{ .raw = path } };
             try std.testing.expect(try wb.commands.platform.executeWithArgument("git.openChange", CommandArgument.from(std.Uri, &uri)));
@@ -184,7 +184,7 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             picker.accept();
             try pumpGitOperations(workbench);
 
-            const provider = workbench.git_extension.model.repository.?;
+            const provider = workbench.workspace_extensions.git.model.repository.?;
             try std.testing.expectEqualStrings("feature", provider.repository.stateRef().head.?.ref.name.?);
             const refreshed = workbench.statusbar.main_part.model.findEntry("status.scm.0") orelse return error.TestExpectedStatusEntry;
             try std.testing.expect(std.mem.indexOf(u8, refreshed.item.text(), "feature") != null);
@@ -378,7 +378,7 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             try git_fixture.init(workbench);
             try workbench.setUserConfigurationValue("git.confirmSync", .{ .bool = false });
 
-            const provider = workbench.git_extension.model.repository orelse return error.TestExpectedRepository;
+            const provider = workbench.workspace_extensions.git.model.repository orelse return error.TestExpectedRepository;
             try std.testing.expectEqual(@as(usize, 1), provider.repository.stateRef().head.?.behind.?);
             const sync_entry = workbench.statusbar.main_part.model.findEntry("status.scm.1") orelse return error.TestExpectedStatusEntry;
             try std.testing.expect(std.mem.indexOf(u8, sync_entry.item.text(), "1\u{2193}") != null);
@@ -456,7 +456,7 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             try git_fixture.init(workbench);
             try workbench.setUserConfigurationValue("git.confirmSync", .{ .bool = false });
 
-            const provider = workbench.git_extension.model.repository orelse return error.TestExpectedRepository;
+            const provider = workbench.workspace_extensions.git.model.repository orelse return error.TestExpectedRepository;
             try std.testing.expectEqual(@as(usize, 0), provider.repository.stateRef().head.?.ahead.?);
 
             // A commit created by the git CLI while the workbench is open must be
@@ -582,7 +582,7 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             try git_fixture.init(workbench);
             try workbench.setUserConfigurationValue("git.confirmSync", .{ .bool = false });
 
-            const provider = workbench.git_extension.model.repository orelse return error.TestExpectedRepository;
+            const provider = workbench.workspace_extensions.git.model.repository orelse return error.TestExpectedRepository;
             try tmp.dir.writeFile(io, .{ .sub_path = "local/a.txt", .data = "one\ntwo\n" });
             if (!try runGitTest(allocator, local_root, &.{ "add", "a.txt" })) return error.SkipZigTest;
             if (!try runGitTest(allocator, local_root, &.{ "-c", "commit.gpgsign=false", "commit", "-m", "external" })) return error.SkipZigTest;
@@ -844,7 +844,7 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             try git_fixture.init(workbench);
             const keys = workbench.context_keys.interface();
 
-            const provider = workbench.git_extension.model.repository orelse return error.TestExpectedRepository;
+            const provider = workbench.workspace_extensions.git.model.repository orelse return error.TestExpectedRepository;
             const scm_repository = workbench.scm.service_api.?.repositories()[0];
             scm_repository.input.setValue("slow commit", false);
             try std.testing.expect(workbench.scm.changes.?.commitInput());
@@ -968,7 +968,7 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             pumpSidebarForTests(workbench);
             try workbench.scm.mount();
             try git_fixture.init(workbench);
-            const provider = workbench.git_extension.model.repository.?;
+            const provider = workbench.workspace_extensions.git.model.repository.?;
             const resource = provider.groups[2].resources.items[0];
             try workbench.scm.changes.?.openResource(&resource.iface);
             try pumpDiffForTests(workbench);
@@ -1106,7 +1106,7 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             try workbench.openDiff(path, .head, .index);
             try pumpDiffForTests(workbench);
             const widget = workbench.activeTab().?.diff.?.widget;
-            const cli = workbench.git_extension.model.repository.?.git.?;
+            const cli = workbench.workspace_extensions.git.model.repository.?.git.?;
             for ([_]struct { selection: Range, expected: []const u8 }{
                 .{ .selection = Range.init(1, 2, 1, 2), .expected = initial_index },
                 .{ .selection = Range.init(3, 2, 4, 3), .expected = "anchor\nONE\ntwo\nthree\n" },
@@ -1145,7 +1145,7 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             try workbench.initSidebar(root);
             pumpSidebarForTests(workbench);
             try git_fixture.init(workbench);
-            const provider = workbench.git_extension.model.repository orelse return error.TestExpectedRepository;
+            const provider = workbench.workspace_extensions.git.model.repository orelse return error.TestExpectedRepository;
             const argument = @import("../../../../vs/platform/commands/common/commands.zig").CommandArgument;
             const resource = @import("../../../../vs/workbench/contrib/scm/common/scm.zig").ISCMResource;
             try std.testing.expectEqual(@as(usize, 1), provider.groups[2].resources.items.len);
@@ -1234,7 +1234,7 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             pumpSidebarForTests(workbench);
             try restoreContributions(workbench);
             try git_fixture.init(workbench);
-            const provider = workbench.git_extension.model.repository.?;
+            const provider = workbench.workspace_extensions.git.model.repository.?;
             const entry = workbench.quick_diff.instance.?.entries.items[0];
             const primary = provider.quickDiffProviders()[0].id;
             const controller = entry.peek_controller.?;
@@ -1354,7 +1354,7 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             try workbench.scm.mount();
             try git_fixture.init(workbench);
 
-            try std.testing.expect(workbench.git_extension.model.repository != null);
+            try std.testing.expect(workbench.workspace_extensions.git.model.repository != null);
             try std.testing.expect(workbench.scm.changes != null);
             try std.testing.expect(workbench.quick_diff.instance != null);
             const quick_diff = &workbench.quick_diff.instance.?;
@@ -1476,7 +1476,7 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
                 try workbench.setUserConfigurationValue("scm.diffDecorationsIgnoreTrimWhitespace", .{ .string = "true" });
             }
             const initial_tabs = workbench.tabCount();
-            const provider = workbench.git_extension.model.repository.?;
+            const provider = workbench.workspace_extensions.git.model.repository.?;
             try std.testing.expect(provider.count() >= 3);
             try std.testing.expect(workbench.scm.changes.?.resourceCount() >= 3);
 
@@ -2722,13 +2722,13 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             try std.testing.expect(try runGitTest(a, root, &.{ "add", "tracked.txt" }));
             try std.testing.expect(try runGitTest(a, root, &.{ "-c", "commit.gpgsign=false", "commit", "-m", "second" }));
             wb.scm.refreshActiveRepository();
-            const deadline = wb.git_extension.provider.change_deadline.at orelse return error.MissingProviderDeadline;
+            const deadline = wb.workspace_extensions.git.provider.change_deadline.at orelse return error.MissingProviderDeadline;
             try expectLine(original.model, 1, "revision");
             for (0..1000) |_| {
-                if (wb.git_extension.provider.change_deadline.at == null) break;
+                if (wb.workspace_extensions.git.provider.change_deadline.at == null) break;
                 _ = wb.window_events.dispatch(deadline);
             }
-            try std.testing.expect(wb.git_extension.provider.waiting_for_focus);
+            try std.testing.expect(wb.workspace_extensions.git.provider.waiting_for_focus);
             try expectLine(original.model, 1, "revision");
             try wb.host_service.setFocus(true);
             for (0..6000) |_| {
@@ -2857,7 +2857,7 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             // Resource discovery derives the submodule URI from actual porcelain
             // status. The SCM open action resolves that virtual patch as a regular
             // read-only resource, even when no multi-diff input has acquired it.
-            const provider = wb.git_extension.model.repository orelse return error.TestExpectedRepository;
+            const provider = wb.workspace_extensions.git.model.repository orelse return error.TestExpectedRepository;
             const module = for (provider.groups[1].resources.items) |resource| {
                 if (std.mem.eql(u8, resource.relative_path, "module")) break resource;
             } else return error.TestExpectedSubmodule;
@@ -2934,7 +2934,7 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             try wb.initSidebar(root);
             pumpSidebarForTests(wb);
             try git_fixture.init(wb);
-            const provider = wb.git_extension.model.repository orelse return error.TestExpectedRepository;
+            const provider = wb.workspace_extensions.git.model.repository orelse return error.TestExpectedRepository;
             try std.testing.expectEqual(@as(usize, 2), provider.groups[0].resources.items.len);
             var arena = std.heap.ArenaAllocator.init(a);
             defer arena.deinit();
@@ -2973,7 +2973,7 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             const wb = window.workbench;
             try wb.setWorkspaceFolders(&.{root});
             try git_fixture.init(wb);
-            const provider = wb.git_extension.model.repository orelse return error.TestExpectedRepository;
+            const provider = wb.workspace_extensions.git.model.repository orelse return error.TestExpectedRepository;
             const repository = wb.scm.service_api.?.getRepository(provider.id) orelse return error.TestExpectedRepository;
             try std.testing.expect(wb.scm.changes == null);
             try std.testing.expect(wb.scm.history == null);
@@ -3015,16 +3015,16 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
             try std.testing.expect(wb.scm.changes != null);
             try std.testing.expectEqual(0, wb.scm.service_api.?.repositoryCount());
-            try std.testing.expectEqual(0, wb.git_extension.model.repositories().len);
-            try std.testing.expect(wb.git_extension.model.git == null);
+            try std.testing.expectEqual(0, wb.workspace_extensions.git.model.repositories().len);
+            try std.testing.expect(wb.workspace_extensions.git.model.git == null);
             const keys = &wb.context_keys;
             const palette = @import("../../../../vs/platform/actions/common/actions.zig").menu_ids.CommandPalette;
             for ([_][]const u8{ "git.checkout", "git.commit", "git.refresh", "git.sync", "git.viewChanges" }) |id| {
                 const item = wb.commands.menus.getMenuItemPtr(palette, id).?;
                 try std.testing.expect(!keys.contextMatchesRules(item.when));
             }
-            try std.testing.expect(wb.git_extension.model.workspace_binding == null);
-            try std.testing.expectEqual(0, wb.git_extension.model.pending_repository_openings.items.len);
+            try std.testing.expect(wb.workspace_extensions.git.model.workspace_binding == null);
+            try std.testing.expectEqual(0, wb.workspace_extensions.git.model.pending_repository_openings.items.len);
             try std.testing.expect(!wb.file_service_api.hasProvider(revision));
         }
 
@@ -3154,13 +3154,13 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
                     // Workspace scans can finish in either order. Start with the same
                     // visible order and focus as sequential Git URI discovery below.
                     const service = wb.scm.service_api.?;
-                    const first_repo = service.getRepository(wb.git_extension.model.repositoryForRoot(roots[0]).?.id).?;
-                    const second_repo = service.getRepository(wb.git_extension.model.repositoryForRoot(roots[1]).?.id).?;
+                    const first_repo = service.getRepository(wb.workspace_extensions.git.model.repositoryForRoot(roots[0]).?.id).?;
+                    const second_repo = service.getRepository(wb.workspace_extensions.git.model.repositoryForRoot(roots[1]).?.id).?;
                     try wb.scm.view_service.?.setVisibleRepositories(&.{ first_repo.*, second_repo.* });
                     wb.scm.view_service_api.?.focus(first_repo);
                 } else {
                     try git_fixture.enableUriDiscovery(wb);
-                    try std.testing.expectEqual(@as(usize, 0), wb.git_extension.model.repositories().len);
+                    try std.testing.expectEqual(@as(usize, 0), wb.workspace_extensions.git.model.repositories().len);
                     const Probe = struct {
                         calls: usize = 0,
                         fn complete(context: *anyopaque, result: @import("../../../../vs/editor/common/services/resolverService.zig").ModelReferenceResult) void {
@@ -3174,17 +3174,17 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
                     };
                     var probe: Probe = .{};
                     const canceled = try wb.text_model_api.createModelReference(uris[0], .{ .context = &probe, .complete = Probe.complete });
-                    try std.testing.expectEqual(@as(usize, 0), wb.git_extension.model.repositories().len);
-                    try std.testing.expectEqual(@as(usize, 1), wb.git_extension.provider.pending_discoveries.items.len);
+                    try std.testing.expectEqual(@as(usize, 0), wb.workspace_extensions.git.model.repositories().len);
+                    try std.testing.expectEqual(@as(usize, 1), wb.workspace_extensions.git.provider.pending_discoveries.items.len);
                     canceled.cancel();
                     for (0..5000) |_| {
                         _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
-                        if (wb.git_extension.provider.pending_discoveries.items.len == 0) break;
+                        if (wb.workspace_extensions.git.provider.pending_discoveries.items.len == 0) break;
                         std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
                     }
                     try std.testing.expectEqual(@as(usize, 0), probe.calls);
-                    try std.testing.expectEqual(@as(usize, 0), wb.git_extension.provider.pending_discoveries.items.len);
-                    try std.testing.expectEqual(@as(usize, 0), wb.git_extension.model.repositories().len);
+                    try std.testing.expectEqual(@as(usize, 0), wb.workspace_extensions.git.provider.pending_discoveries.items.len);
+                    try std.testing.expectEqual(@as(usize, 0), wb.workspace_extensions.git.model.repositories().len);
                 }
                 // Both the stat and read paths use the model's get-or-open lifecycle.
                 const first_stat = try wb.file_service_api.stat(uris[0]);
@@ -3193,8 +3193,8 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
                 if (empty_window) {
                     // Capture does not discover or publish a repository on the UI
                     // thread. The worker completion registers the SCM sources.
-                    try std.testing.expectEqual(@as(usize, 1), wb.git_extension.model.repositories().len);
-                    try std.testing.expectEqual(@as(usize, 1), wb.git_extension.provider.pending_discoveries.items.len);
+                    try std.testing.expectEqual(@as(usize, 1), wb.workspace_extensions.git.model.repositories().len);
+                    try std.testing.expectEqual(@as(usize, 1), wb.workspace_extensions.git.provider.pending_discoveries.items.len);
                 }
                 for (0..5000) |_| {
                     _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
@@ -3203,11 +3203,11 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
                 }
                 const tab = wb.activeTab() orelse return error.TestExpectedRevision;
                 try expectLine(tab.editor.model, 1, "second base");
-                try std.testing.expectEqual(@as(usize, 2), wb.git_extension.model.repositories().len);
+                try std.testing.expectEqual(@as(usize, 2), wb.workspace_extensions.git.model.repositories().len);
                 try std.testing.expectEqual(@as(usize, 2), wb.scm.service_api.?.repositoryCount());
-                const second_provider = wb.git_extension.model.getRepository(paths[1]) orelse return error.TestExpectedRepository;
+                const second_provider = wb.workspace_extensions.git.model.getRepository(paths[1]) orelse return error.TestExpectedRepository;
                 try std.testing.expectEqualStrings(roots[1], second_provider.root);
-                try std.testing.expectEqual(second_provider, wb.git_extension.model.repositoryForRoot(roots[1]).?);
+                try std.testing.expectEqual(second_provider, wb.workspace_extensions.git.model.repositoryForRoot(roots[1]).?);
                 const second_uri: std.Uri = .{ .scheme = "file", .path = .{ .raw = paths[1] } };
                 const quick = try wb.scm.quick_diff_api.?.getQuickDiffs(a, second_uri, "plaintext", true);
                 defer {
@@ -3237,7 +3237,7 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
 
                 // The active repository follows the latest real file editor or SCM
                 // focus event. Virtual diff inputs do not discard the last selection.
-                const first_provider = wb.git_extension.model.repositoryForRoot(roots[0]).?;
+                const first_provider = wb.workspace_extensions.git.model.repositoryForRoot(roots[0]).?;
                 const scm_view_service = wb.scm.view_service_api.?;
                 const first_scm = wb.scm.service_api.?.getRepository(first_provider.id).?;
                 const second_scm = wb.scm.service_api.?.getRepository(second_provider.id).?;
@@ -3275,7 +3275,7 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
                 scm_view_service.focus(first_scm);
                 try wb.editor_api.openEditor(paths[1], .{});
                 try std.testing.expect(scm_view_service.activeRepository().?.repository == second_scm);
-                try std.testing.expectEqual(second_provider, wb.git_extension.model.repository.?);
+                try std.testing.expectEqual(second_provider, wb.workspace_extensions.git.model.repository.?);
                 try std.testing.expectEqual(second_provider.interface().historyProvider(), wb.scm.history.?.provider);
                 try wb.setUserConfigurationValue("scm.countBadge", .{ .string = "focused" });
                 try std.testing.expectEqual(second_provider.count(), wb.scm.activity.?.count);
@@ -3326,14 +3326,14 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
                 try std.testing.expect(scm_view_service.activeRepository().?.repository == second_scm);
 
                 scm_view_service.focus(first_scm);
-                try std.testing.expectEqual(first_provider, wb.git_extension.model.repository.?);
+                try std.testing.expectEqual(first_provider, wb.workspace_extensions.git.model.repository.?);
                 try std.testing.expectEqual(first_provider.interface().historyProvider(), wb.scm.history.?.provider);
                 scm_view_service.pinActiveRepository(first_scm);
                 scm_view_service.focus(second_scm);
                 try std.testing.expect(scm_view_service.activeRepository().?.pinned);
-                try std.testing.expectEqual(first_provider, wb.git_extension.model.repository.?);
+                try std.testing.expectEqual(first_provider, wb.workspace_extensions.git.model.repository.?);
                 scm_view_service.pinActiveRepository(null);
-                try std.testing.expectEqual(second_provider, wb.git_extension.model.repository.?);
+                try std.testing.expectEqual(second_provider, wb.workspace_extensions.git.model.repository.?);
                 try std.testing.expectEqual(second_provider.interface().historyProvider(), wb.scm.history.?.provider);
                 try std.testing.expect(!scm_view_service.activeRepository().?.pinned);
 
@@ -3344,10 +3344,10 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
                     const container = wb.scm.container.?;
                     try wb.setWorkspaceFolders(&.{roots[1]});
                     try std.testing.expect(wb.workspace == context);
-                    try std.testing.expectEqual(@as(usize, 1), wb.git_extension.model.repositories().len);
-                    try std.testing.expect(wb.git_extension.model.repositoryForRoot(roots[0]) == null);
-                    try std.testing.expect(wb.git_extension.model.git.?.repositoryForRoot(roots[0]) == null);
-                    try std.testing.expectEqual(second_provider, wb.git_extension.model.repository.?);
+                    try std.testing.expectEqual(@as(usize, 1), wb.workspace_extensions.git.model.repositories().len);
+                    try std.testing.expect(wb.workspace_extensions.git.model.repositoryForRoot(roots[0]) == null);
+                    try std.testing.expect(wb.workspace_extensions.git.model.git.?.repositoryForRoot(roots[0]) == null);
+                    try std.testing.expectEqual(second_provider, wb.workspace_extensions.git.model.repository.?);
                     try std.testing.expectEqual(@as(usize, 1), wb.scm.service_api.?.repositoryCount());
                     const removed_quick = try wb.scm.quick_diff_api.?.getQuickDiffs(a, .{ .scheme = "file", .path = .{ .raw = paths[0] } }, "plaintext", true);
                     defer {
@@ -3362,29 +3362,29 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
                     try wb.commands.execute("workbench.action.closeActiveEditor");
                     try std.testing.expect(multi_diff_editor_mod.fromTab(wb.activeTab().?) != null);
                     try wb.setWorkspaceFolders(&.{});
-                    try std.testing.expectEqual(second_provider, wb.git_extension.model.repositoryForRoot(roots[1]).?);
+                    try std.testing.expectEqual(second_provider, wb.workspace_extensions.git.model.repositoryForRoot(roots[1]).?);
 
                     // Cancel an added workspace-folder capture before a reply may
                     // publish, then reopen that root normally on a later event.
                     try wb.setWorkspaceFolders(&.{roots[0]});
-                    try std.testing.expectEqual(@as(usize, 1), wb.git_extension.model.pending_repository_openings.items.len);
+                    try std.testing.expectEqual(@as(usize, 1), wb.workspace_extensions.git.model.pending_repository_openings.items.len);
                     try wb.setWorkspaceFolders(&.{});
-                    try std.testing.expectEqual(@as(usize, 0), wb.git_extension.model.pending_repository_openings.items.len);
+                    try std.testing.expectEqual(@as(usize, 0), wb.workspace_extensions.git.model.pending_repository_openings.items.len);
                     // Canceling joins the discovery future and removes its posted
                     // completion; no detached reply remains to drain.
                     _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
-                    try std.testing.expect(wb.git_extension.model.repositoryForRoot(roots[0]) == null);
+                    try std.testing.expect(wb.workspace_extensions.git.model.repositoryForRoot(roots[0]) == null);
 
                     try wb.setWorkspaceFolders(&.{roots[0]});
-                    try std.testing.expectEqual(@as(usize, 1), wb.git_extension.model.repositories().len);
-                    try std.testing.expectEqual(@as(usize, 1), wb.git_extension.model.pending_repository_openings.items.len);
+                    try std.testing.expectEqual(@as(usize, 1), wb.workspace_extensions.git.model.repositories().len);
+                    try std.testing.expectEqual(@as(usize, 1), wb.workspace_extensions.git.model.pending_repository_openings.items.len);
                     for (0..5000) |_| {
                         _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
-                        if (wb.git_extension.model.pending_repository_openings.items.len == 0) break;
+                        if (wb.workspace_extensions.git.model.pending_repository_openings.items.len == 0) break;
                         std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
                     }
-                    try std.testing.expectEqual(@as(usize, 2), wb.git_extension.model.repositories().len);
-                    const reopened_first = wb.git_extension.model.repositoryForRoot(roots[0]).?;
+                    try std.testing.expectEqual(@as(usize, 2), wb.workspace_extensions.git.model.repositories().len);
+                    const reopened_first = wb.workspace_extensions.git.model.repositoryForRoot(roots[0]).?;
                     try std.testing.expectEqual(@as(usize, 1), reopened_first.count());
                     try std.testing.expect(wb.scm.changes.? == changes_view and wb.scm.history.? == graph_view and wb.scm.container.? == container);
 
@@ -3393,11 +3393,11 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
                     try wb.setWorkspaceFolders(&roots);
                     try wb.commands.execute("workbench.action.closeAllEditors");
                     try wb.setWorkspaceFolders(&.{roots[0]});
-                    try std.testing.expect(wb.git_extension.model.repositoryForRoot(roots[1]) == null);
-                    try std.testing.expectEqual(reopened_first, wb.git_extension.model.repository.?);
+                    try std.testing.expect(wb.workspace_extensions.git.model.repositoryForRoot(roots[1]) == null);
+                    try std.testing.expectEqual(reopened_first, wb.workspace_extensions.git.model.repository.?);
                     try std.testing.expectEqual(reopened_first.interface().historyProvider(), graph_view.provider);
                     try wb.setWorkspaceFolders(&.{});
-                    try std.testing.expectEqual(@as(usize, 0), wb.git_extension.model.repositories().len);
+                    try std.testing.expectEqual(@as(usize, 0), wb.workspace_extensions.git.model.repositories().len);
                     try std.testing.expectEqual(@as(usize, 0), wb.scm.service_api.?.repositoryCount());
                     try std.testing.expect(scm_view_service.activeRepository() == null);
                     try std.testing.expect(graph_view.provider == null);
@@ -3418,9 +3418,9 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             const wb = window.workbench;
             try wb.language_extensions.enable();
             try git_fixture.init(wb);
-            const extension = &wb.git_extension;
-            try std.testing.expect(extension.base != null);
-            try std.testing.expectEqual(&wb.language_extensions.features.?.folding_range_provider, extension.base.?.features.folding_range_provider);
+            const extension = &wb.workspace_extensions.git;
+            try std.testing.expect(wb.workspace_extensions.git_base != null);
+            try std.testing.expectEqual(&wb.language_extensions.features.?.folding_range_provider, wb.workspace_extensions.git_base.?.features.folding_range_provider);
             const model = &extension.model;
             const changed = wb.scm.view_service_api.?.on_did_change_active_repository;
             const initial = changed.listenerCount();
@@ -3481,12 +3481,12 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
                 try wb.setUserConfigurationValue("git.autoRepositoryDetection", .{ .bool = false });
                 try wb.setUserConfigurationValue("git.detectSubmodules", .{ .bool = detect });
                 try git_fixture.init(wb);
-                try std.testing.expectEqual(@as(usize, 1), wb.git_extension.model.repositories().len);
-                const parent = wb.git_extension.model.repository.?;
+                try std.testing.expectEqual(@as(usize, 1), wb.workspace_extensions.git.model.repositories().len);
+                const parent = wb.workspace_extensions.git.model.repository.?;
                 try std.testing.expectEqual(@as(usize, 1), parent.repository.stateRef().submodules.len);
                 try std.testing.expectEqual(@as(usize, 0), parent.count());
                 try std.testing.expect(parent.containsSubmodule(child_path));
-                try std.testing.expect(wb.git_extension.model.getRepository(child_path) == null);
+                try std.testing.expect(wb.workspace_extensions.git.model.getRepository(child_path) == null);
                 const child_uri: std.Uri = .{ .scheme = "file", .path = .{ .raw = child_path } };
                 const before = try wb.scm.quick_diff_api.?.getQuickDiffs(a, child_uri, "plaintext", true);
                 defer {
@@ -3495,20 +3495,20 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
                 }
                 try std.testing.expectEqual(@as(usize, 0), before.len);
                 if (detect) {
-                    _ = wb.git_extension.model.repository_scan_task.at orelse return error.TestExpectedSubmoduleScan;
+                    _ = wb.workspace_extensions.git.model.repository_scan_task.at orelse return error.TestExpectedSubmoduleScan;
                     for (0..1000) |_| {
-                        const deadline = wb.git_extension.model.repository_scan_task.at orelse break;
+                        const deadline = wb.workspace_extensions.git.model.repository_scan_task.at orelse break;
                         _ = wb.window_events.dispatch(deadline);
                     }
-                    try std.testing.expectEqual(@as(usize, 1), wb.git_extension.model.repositories().len);
-                    try std.testing.expectEqual(@as(usize, 1), wb.git_extension.model.pending_repository_openings.items.len);
+                    try std.testing.expectEqual(@as(usize, 1), wb.workspace_extensions.git.model.repositories().len);
+                    try std.testing.expectEqual(@as(usize, 1), wb.workspace_extensions.git.model.pending_repository_openings.items.len);
                     for (0..5000) |_| {
                         _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
-                        if (wb.git_extension.model.pending_repository_openings.items.len == 0) break;
+                        if (wb.workspace_extensions.git.model.pending_repository_openings.items.len == 0) break;
                         std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
                     }
-                    try std.testing.expectEqual(@as(usize, 2), wb.git_extension.model.repositories().len);
-                    const child = wb.git_extension.model.getRepository(child_path) orelse return error.TestExpectedSubmoduleRepository;
+                    try std.testing.expectEqual(@as(usize, 2), wb.workspace_extensions.git.model.repositories().len);
+                    const child = wb.workspace_extensions.git.model.getRepository(child_path) orelse return error.TestExpectedSubmoduleRepository;
                     try std.testing.expectEqualStrings(child_root, child.root);
                     const quick = try wb.scm.quick_diff_api.?.getQuickDiffs(a, child_uri, "plaintext", true);
                     defer {
@@ -3525,7 +3525,7 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
                         std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
                     }
                     try expectLine(wb.activeTab().?.editor.model, 1, "child base");
-                } else try std.testing.expect(wb.git_extension.model.repository_scan_task.at == null);
+                } else try std.testing.expect(wb.workspace_extensions.git.model.repository_scan_task.at == null);
             }
         }
 
@@ -3568,8 +3568,8 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
                 try wb.setUserConfigurationValue("git.detectWorktrees", .{ .bool = case.detect });
                 try wb.setUserConfigurationValue("git.detectWorktreesLimit", .{ .integer = case.limit });
                 try git_fixture.init(wb);
-                try std.testing.expectEqual(@as(usize, 1), wb.git_extension.model.repositories().len);
-                const parent = wb.git_extension.model.repository.?;
+                try std.testing.expectEqual(@as(usize, 1), wb.workspace_extensions.git.model.repositories().len);
+                const parent = wb.workspace_extensions.git.model.repository.?;
                 const state = parent.repository.stateRef();
                 try std.testing.expect(!state.is_worktree);
                 try std.testing.expectEqual(@as(usize, 2), state.worktrees.len);
@@ -3579,31 +3579,31 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
                 try std.testing.expectEqualStrings(child_root, state.worktrees[1].path);
                 try std.testing.expectEqualStrings("refs/heads/linked-branch", state.worktrees[1].ref);
                 if (case.detect) {
-                    _ = wb.git_extension.model.repository_scan_task.at orelse return error.TestExpectedWorktreeScan;
+                    _ = wb.workspace_extensions.git.model.repository_scan_task.at orelse return error.TestExpectedWorktreeScan;
                     for (0..1000) |_| {
-                        const deadline = wb.git_extension.model.repository_scan_task.at orelse break;
+                        const deadline = wb.workspace_extensions.git.model.repository_scan_task.at orelse break;
                         _ = wb.window_events.dispatch(deadline);
                     }
-                    try std.testing.expect(wb.git_extension.model.repository_scan_task.at == null);
-                    try std.testing.expectEqual(@as(usize, 1), wb.git_extension.model.repositories().len);
-                    try std.testing.expectEqual(case.count - 1, wb.git_extension.model.pending_repository_openings.items.len);
+                    try std.testing.expect(wb.workspace_extensions.git.model.repository_scan_task.at == null);
+                    try std.testing.expectEqual(@as(usize, 1), wb.workspace_extensions.git.model.repositories().len);
+                    try std.testing.expectEqual(case.count - 1, wb.workspace_extensions.git.model.pending_repository_openings.items.len);
                     for (0..5000) |_| {
                         _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
                         // Linked worktrees are siblings of the trusted workspace.
-                        if (wb.git_extension.prompts.count() != 0) {
-                            try std.testing.expectEqual(@as(usize, 1), wb.git_extension.prompts.count());
+                        if (wb.workspace_extensions.git.prompts.count() != 0) {
+                            try std.testing.expectEqual(@as(usize, 1), wb.workspace_extensions.git.prompts.count());
                             wb.dialog_service.model.close(0);
                         }
-                        if (wb.git_extension.model.pending_repository_openings.items.len == 0) break;
+                        if (wb.workspace_extensions.git.model.pending_repository_openings.items.len == 0) break;
                         std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
                     }
-                } else try std.testing.expect(wb.git_extension.model.repository_scan_task.at == null);
-                try std.testing.expectEqual(case.count, wb.git_extension.model.repositories().len);
+                } else try std.testing.expect(wb.workspace_extensions.git.model.repository_scan_task.at == null);
+                try std.testing.expectEqual(case.count, wb.workspace_extensions.git.model.repositories().len);
                 if (case.count == 2) {
-                    const child = wb.git_extension.model.getRepository(child_path) orelse return error.TestExpectedWorktreeRepository;
+                    const child = wb.workspace_extensions.git.model.getRepository(child_path) orelse return error.TestExpectedWorktreeRepository;
                     try std.testing.expectEqualStrings(child_root, child.root);
                     try std.testing.expect(child.repository.stateRef().is_worktree);
-                    try std.testing.expect(wb.git_extension.model.repository_scan_task.at == null);
+                    try std.testing.expect(wb.workspace_extensions.git.model.repository_scan_task.at == null);
                     const child_uri: std.Uri = .{ .scheme = "file", .path = .{ .raw = child_path } };
                     const quick = try wb.scm.quick_diff_api.?.getQuickDiffs(a, child_uri, "plaintext", true);
                     defer {
@@ -3630,24 +3630,24 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
                     }
                     try std.testing.expect(found_detached);
                     for (0..1000) |_| {
-                        const refresh_deadline = wb.git_extension.model.repository_scan_task.at orelse break;
+                        const refresh_deadline = wb.workspace_extensions.git.model.repository_scan_task.at orelse break;
                         _ = wb.window_events.dispatch(refresh_deadline);
                     }
-                    try std.testing.expectEqual(@as(usize, 2), wb.git_extension.model.repositories().len);
-                    try std.testing.expectEqual(@as(usize, 1), wb.git_extension.model.pending_repository_openings.items.len);
+                    try std.testing.expectEqual(@as(usize, 2), wb.workspace_extensions.git.model.repositories().len);
+                    try std.testing.expectEqual(@as(usize, 1), wb.workspace_extensions.git.model.pending_repository_openings.items.len);
                     for (0..5000) |_| {
                         _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
                         // Linked worktrees are siblings of the trusted workspace.
-                        if (wb.git_extension.prompts.count() != 0) {
-                            try std.testing.expectEqual(@as(usize, 1), wb.git_extension.prompts.count());
+                        if (wb.workspace_extensions.git.prompts.count() != 0) {
+                            try std.testing.expectEqual(@as(usize, 1), wb.workspace_extensions.git.prompts.count());
                             wb.dialog_service.model.close(0);
                         }
-                        if (wb.git_extension.model.pending_repository_openings.items.len == 0) break;
+                        if (wb.workspace_extensions.git.model.pending_repository_openings.items.len == 0) break;
                         std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
                     }
-                    try std.testing.expectEqual(@as(usize, 3), wb.git_extension.model.repositories().len);
-                    try std.testing.expect(wb.git_extension.model.repositoryForRoot(root).? == parent);
-                    try std.testing.expect(wb.git_extension.model.repositoryForRoot(child_root).? == child);
+                    try std.testing.expectEqual(@as(usize, 3), wb.workspace_extensions.git.model.repositories().len);
+                    try std.testing.expect(wb.workspace_extensions.git.model.repositoryForRoot(root).? == parent);
+                    try std.testing.expect(wb.workspace_extensions.git.model.repositoryForRoot(child_root).? == child);
                 }
             }
         }
@@ -3674,11 +3674,11 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
 
             try git_fixture.initAsync(workbench);
             const deadline = time_compat.milliTimestamp(io) + 10_000;
-            while (workbench.git_extension.model.repository == null and time_compat.milliTimestamp(io) < deadline) {
+            while (workbench.workspace_extensions.git.model.repository == null and time_compat.milliTimestamp(io) < deadline) {
                 _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
-                if (workbench.git_extension.model.repository == null) std.Io.sleep(workbench.async_io, .fromMilliseconds(5), .awake) catch {};
+                if (workbench.workspace_extensions.git.model.repository == null) std.Io.sleep(workbench.async_io, .fromMilliseconds(5), .awake) catch {};
             }
-            try std.testing.expect(workbench.git_extension.model.repository != null);
+            try std.testing.expect(workbench.workspace_extensions.git.model.repository != null);
             try std.testing.expectEqual(1, workbench.scm.service_api.?.repositoryCount());
             try std.testing.expect(workbench.scm.changes == null);
             try workbench.commands.execute("workbench.view.scm");
