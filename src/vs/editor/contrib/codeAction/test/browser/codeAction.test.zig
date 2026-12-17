@@ -245,3 +245,109 @@ test "executeCodeActionProvider: resolves only valid requested items and retains
     try std.testing.expect(result.valid_actions[1].action.edit == null);
     try std.testing.expectEqual(@as(usize, 1), provider.resolved);
 }
+
+const Allocator = std.mem.Allocator;
+const CancellationToken = @import("../../../../../base/common/cancellation.zig").CancellationToken;
+
+pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, comptime window_fixture: type) type {
+    const TestWindow = window_fixture.TestWindow(Desktop.TerminalWorkbench, createView);
+    const seedFile = window_fixture.seedFile;
+    return struct {
+        test "Diff editor commands: Quick Fix queries the focused real model and executes the selected action" {
+            const io = std.testing.io;
+
+            const Controller = @import("../../browser/codeActionController.zig").CodeActionController;
+            const MountedProvider = struct {
+                last_invoked: ?ITextModel = null,
+                runs: usize = 0,
+                const kinds: []const []const u8 = &.{ "quickfix", "refactor" };
+                fn provide(context: *anyopaque, arena: Allocator, model: ITextModel, _: Range, action_context: languages.CodeActionContext, _: CancellationToken) !languages.CodeActionList {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    if (action_context.trigger_kind == 1) self.last_invoked = model;
+                    const ranges = try arena.dupe(Range, &.{Range.init(1, 1, 1, 3)});
+                    return .{ .actions = try arena.dupe(languages.CodeAction, &.{ .{ .title = "Fix selection", .kind = "quickfix", .is_preferred = true, .ranges = ranges, .command = .{ .id = "test.runCodeAction", .title = "Fix selection" } }, .{ .title = "Refactor selection", .kind = "refactor", .command = .{ .id = "test.runCodeAction", .title = "Refactor selection" } } }) };
+                }
+                fn run(context: *anyopaque) !void {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    self.runs += 1;
+                }
+            };
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try seedFile(a, io, &tmp, "actions.txt", "old");
+            defer a.free(path);
+            const window = try TestWindow.init(a, io, &.{}, 100, 12);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.language_extensions.enable();
+            try wb.editors.openSnapshotDiff(wb.view_factory, io, null, path, "old", "new", "Original", "Modified");
+            const tab = wb.activeTab().?;
+            const widget = tab.diff.?.widget;
+            var options = widget.currentOptions();
+            options.original_editable = true;
+            options.read_only = false;
+            _ = try widget.updateOptions(options);
+            var provider: MountedProvider = .{};
+            try wb.commands.registerCommand(.{ .id = "test.runCodeAction", .context = &provider, .run = MountedProvider.run }, .{ .id = "test.runCodeAction", .title = "Run quick fix" }, .{ .show_in_palette = false });
+            defer wb.commands.unregister("test.runCodeAction");
+            const registration = try wb.language_extensions.features.?.code_action_provider.register(.{ .language = "*" }, .{ .context = &provider, .provide_code_actions = MountedProvider.provide, .provided_kinds = MountedProvider.kinds });
+            defer registration.dispose();
+            try std.testing.expect(widget.modified_editor.has_code_action_provider);
+            try std.testing.expect(widget.original_editor.has_code_action_provider);
+            for (0..24) |_| _ = wb.window_events.dispatch(std.math.maxInt(i64));
+            try std.testing.expect(widget.original_editor.getInstantiatedContribution(Controller) != null);
+            try std.testing.expect(widget.modified_editor.getInstantiatedContribution(Controller) != null);
+            try wb.commands.execute("editor.action.quickFix");
+            for (0..12) |_| _ = wb.window_events.dispatch(std.math.maxInt(i64));
+            try std.testing.expect(provider.last_invoked.?.eql(widget.modified_editor.model.interface()));
+            const menu = wb.context_menu_service.current orelse return error.MissingCodeActionMenu;
+            try std.testing.expectEqualStrings("Quick Fix", menu.items.items[0].label);
+            try std.testing.expectEqualStrings("Fix selection", menu.items.items[1].label);
+            try std.testing.expect(wb.context_menu_service.handleKey(&.{ .key = .home }));
+            const controller = widget.modified_editor.getInstantiatedContribution(Controller).?;
+            try std.testing.expect(wb.context_keys.interface().getContextKeyValue("codeActionMenuVisible").boolean);
+            try std.testing.expectEqual(@as(usize, 1), controller.highlight_ids.len);
+            try std.testing.expectEqual(Range.init(1, 1, 1, 3), widget.modified_editor.model.getDecorationRange(controller.highlight_ids[0]).?);
+            try wb.commands.execute("selectNextCodeAction");
+            try std.testing.expectEqual(@as(usize, 0), controller.highlight_ids.len);
+            try wb.commands.execute("selectPrevCodeAction");
+            try std.testing.expectEqual(@as(usize, 1), controller.highlight_ids.len);
+            try wb.commands.execute("acceptSelectedCodeAction");
+            try std.testing.expectEqual(@as(usize, 1), provider.runs);
+            try std.testing.expectEqual(@as(usize, 0), controller.highlight_ids.len);
+            try std.testing.expect(!wb.context_keys.interface().getContextKeyValue("codeActionMenuVisible").boolean);
+            widget.setFocus(.original);
+            try wb.commands.execute("editor.action.quickFix");
+            for (0..12) |_| _ = wb.window_events.dispatch(std.math.maxInt(i64));
+            try std.testing.expect(provider.last_invoked.?.eql(widget.original_editor.model.interface()));
+            try std.testing.expect(wb.context_menu_service.handleKey(&.{ .key = .escape }));
+            try std.testing.expectEqual(@as(usize, 1), provider.runs);
+            // An unavailable scoped action uses the shared model-anchored message,
+            // not the terminal status line. The registered Escape action clears it.
+            const original_controller = widget.original_editor.getInstantiatedContribution(Controller).?;
+            original_controller.manualTriggerAtCurrentPosition("No organize imports action available", .OrganizeImports, .{ .include = @import("../../common/types.zig").CodeActionKind.SourceOrganizeImports, .include_source_actions = true }, .IfSingle);
+            for (0..12) |_| _ = wb.window_events.dispatch(std.math.maxInt(i64));
+            const MessageController = @import("../../../message/browser/messageController.zig").MessageController;
+            const message = widget.original_editor.getInstantiatedContribution(MessageController) orelse return error.MissingEditorMessage;
+            try std.testing.expect(message.isVisible());
+            const LightBulb = @import("../../browser/lightBulbWidget.zig").LightBulbWidget;
+            const bulb = widget.original_editor.getInstantiatedContribution(LightBulb) orelse return error.MissingLightBulb;
+            try std.testing.expectEqual(1, bulb.on_click.listenerCount());
+            try std.testing.expect(bulb != widget.modified_editor.getInstantiatedContribution(LightBulb).?);
+            const mouse_listeners = widget.original_editor.on_did_mouse_event.listenerCount();
+            try std.testing.expectEqualStrings("No organize imports action available", message.message.?);
+            try std.testing.expect(wb.context_keys.interface().getContextKeyValue("messageVisible").boolean);
+            try wb.commands.execute("leaveEditorMessage");
+            try std.testing.expect(!message.isVisible());
+            try std.testing.expectEqual(mouse_listeners - 1, widget.original_editor.on_did_mouse_event.listenerCount());
+            try message.showMessage("Another message", widget.original_editor.modelCursorPosition());
+            try std.testing.expectEqual(mouse_listeners, widget.original_editor.on_did_mouse_event.listenerCount());
+            original_controller.unbind();
+            try std.testing.expect(message.isVisible());
+            try std.testing.expectEqual(0, bulb.on_click.listenerCount());
+            try std.testing.expectEqual(bulb, widget.original_editor.getContribution(LightBulb).?);
+            try wb.commands.execute("leaveEditorMessage");
+            try std.testing.expect(!wb.context_keys.interface().getContextKeyValue("messageVisible").boolean);
+        }
+    };
+}
