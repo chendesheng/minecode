@@ -1149,7 +1149,9 @@ Make each checker change in the same change as the corresponding migration.
   [mounted test classification](workbench-shell-inventory.md#mounted-test-classification)
   at `455f83f55` identifies 222 candidates for owner review and 89 likely
   integration tests by name. The next batch moved 56 candidates to six
-  suites, leaving 166 candidates to review at `22d2d4534`.
+  suites. Through `667735ddc`, a further 78 have moved, including
+  one watcher case initially classified as window integration.
+  Of the original 311, 177 remain and 89 still need owner review.
 - [x] The benchmark default and help use `src/vs/workbench/browser/workbench.zig`.
 - [x] Run the before/after comparison with the same fixed baseline input.
 - [x] Update [design](design.md), [terminal UI](terminal-ui.md), the
@@ -3037,3 +3039,11 @@ names and assertion counts. `zig build check-tests check-workbench -j2
 --summary all` passed all 124 steps on macOS arm64 at `e4d9fb94a` with
 zero production exceptions. This checked compilation and discovery,
 before unused import cleanup at `22d2d4534`.
+
+### Layout, services, parts and extension tests
+
+At `667735ddc` on macOS arm64, `zig build check-tests check-workbench
+-j2 --summary all` passed 124/124 steps with zero production exceptions
+after resolving a shadowed name and an unused layout binding. This
+covers compilation and discovery of the 78 additional moves. It does
+not rerun the installed application.

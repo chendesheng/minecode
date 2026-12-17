@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `22d2d4534`.
+This snapshot covers the 2026-12-17 working tree based on `667735ddc`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -625,6 +625,36 @@ are outside the snapshot.
 | `editorTypePicker.test.zig` | 290–291 |
 | `statusbarPart.test.zig` | 81–82, 85–86, 164, 226 |
 | `explorerView.test.zig` | 36, 46–47, 49–51, 127–131 |
+
+Through `667735ddc`, another 78 cases moved. Case 97 followed the
+file tracker fixture with cases 94–96. The 177 remaining cases comprise
+89 owner candidates and 88 initial window cases.
+
+| Suite | Original ordinals |
+| --- | --- |
+| `layout.test.zig` | 3, 38–39, 137, 147–148, 161–163, 174, 181–183, 193, 199, 208, 225, 227, 272, 278 |
+| `historyService.test.zig` | 198, 209, 246, 274 |
+| `quickAccess.test.zig` | 53–54, 197, 301 |
+| `fileCommands.test.zig` | 98, 277, 297–298 |
+| `preferencesService.test.zig` | 73, 75–76 |
+| `workbenchThemeService.test.zig` | 65, 67–72 |
+| `bulkEditPreview.test.zig` | 215–216, 221, 252 |
+| `bulkFileEdits.test.zig` | 217–220, 222 |
+| `editorPane.test.zig` | 304 |
+| `editorCommandsContext.test.zig` | 223 |
+| `workingCopyService.test.zig` | 99 |
+| `contextViewService.test.zig` | 2 |
+| `activitybarPart.test.zig` | 37, 77 |
+| `paneCompositePart.test.zig` | 42–44 |
+| `titlebarPart.test.zig` | 149–150 |
+| `sidebarPart.test.zig` | 175 |
+| `textFileEditorTracker.test.zig` | 94–97, 165 |
+| `terminalActions.test.zig` | 123–124 |
+| `terminalEditor.test.zig` | 169, 311 |
+| `terminalSuggestAddon.test.zig` | 303 |
+| `abstractTaskService.test.zig` | 292–294 |
+| `extensionEditor.test.zig` | 236 |
+| `workspaceTrust.test.zig` | 302 |
 
 ## Migration ledger
 
