@@ -839,10 +839,14 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             try workbench.openPath(path);
 
             try std.testing.expectEqualStrings("zig", workbench.activeTab().?.editor.languageId());
-            // Removing the key reclassifies the already-open editor immediately,
-            // before a key press, frame or filesystem watcher notification.
+            // A resolved document has no group or tab yet. It must see the
+            // same initial mapping and the same synchronous change.
+            var reference = try workbench.text_model_api.createModelFromText(try std.Uri.parse("test:/other.custom"), "other.custom", "body", null, true);
+            defer reference.dispose();
+            try std.testing.expectEqualStrings("zig", reference.object.getLanguageId());
             try workbench.setUserConfigurationValue("files.associations", null);
             try std.testing.expectEqualStrings("plaintext", workbench.activeTab().?.editor.languageId());
+            try std.testing.expectEqualStrings("plaintext", reference.object.getLanguageId());
         }
     };
 }
