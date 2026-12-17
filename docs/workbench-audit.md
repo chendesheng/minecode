@@ -71,7 +71,11 @@ In the pin, `SearchResult.onModelAdded` subscribes to the model service
 and `FileMatch.createMatches` looks up the live model. The terminal tree
 uses those paths even when no editor has focus. A relative result keeps
 its original path. Search resolves it lexically against the working
-directory captured on attachment, so no file I/O suspends a result batch.
+directory captured at window creation. Resolving the directory on
+attachment suspended the Search open between mounting and focus. With
+immediate typing after Alt+F the editor received the query. The installed
+file-icon scenario exercises that ordering. Neither mounting nor result
+delivery needs an extra filesystem lookup for relative identity.
 A relative symlink and its resolved target can still differ. The open-buffer snapshot
 and highlight adapters still walk groups.
 
@@ -93,6 +97,13 @@ window applied colors to all tabs, freed the old palette and then
 invalidated every ordinary editor again. Each pane now subscribes for
 its own lifetime. The terminal view already schedules the flush when
 it changes colors. A move within the window retains the subscription.
+Changing a palette previously rebuilt the editor document. In the
+pin, `View.onThemeChanged` updates the view context and editor class,
+and `ViewLines.onThemeChanged` checks line options. The cell adapter
+restyles the existing root and invalidates the resolved runs on a
+palette event even when the color scheme stays the same. Layout changes
+also keep the document. Moving a standalone editor to a new window
+releases nodes from the old document, including embedded zone editors.
 The palette event is synchronous so callbacks replace borrowed colors
 before the controller frees the previous allocation. Native document
 styles and menu colors are still terminal adaptations.

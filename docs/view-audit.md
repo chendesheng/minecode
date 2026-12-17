@@ -13,8 +13,8 @@ fix (or the documented terminal exception), and the tests that cover it.
 
 | Interaction | Owner and evidence | Remaining work |
 | --- | --- | --- |
-| Mounted editor | `terminalEditorView.zig:1872` captures widget presses and `terminalEditorView.zig:1886` handles bubbling on the view root. `src/tui/workbench.test.zig:912`, `:1365`, `:12148` and `:25752` cover repeat presentation, wheel focus, split caret placement and hover selection. | `editorPart.zig:1076` and `editorGroupView.zig:1244` still resolve local events for composite panes. |
-| Editor keydown | `terminalEditorView.zig:1919` relays the original event through ViewController. `src/tui/workbench.test.zig:8400` checks cancellation of keydown and Tab. | `editorPane.zig:826` applies the uncanceled input. `editorPart.zig:1052` handles sequential focus. The terminal has no separate browser text input event. |
+| Mounted editor | `terminalEditorView.zig:1858` captures widget presses and `terminalEditorView.zig:1872` handles bubbling on the view root. `src/tui/workbench.test.zig:912`, `:1365`, `:12148` and `:25752` cover repeat presentation, wheel focus, split caret placement and hover selection. | `editorPart.zig:1076` and `editorGroupView.zig:1244` still resolve local events for composite panes. |
+| Editor keydown | `terminalEditorView.zig:1905` relays the original event through ViewController. `src/tui/workbench.test.zig:8400` checks cancellation of keydown and Tab. | `editorPane.zig:826` applies the uncanceled input. `editorPart.zig:1052` handles sequential focus. The terminal has no separate browser text input event. |
 | Group order and focus | `editorGroupView.zig:378` observes container focus. `src/tui/workbench.test.zig:1862` verifies group index changes. | Group selection still uses the active workbench part. |
 | Pointer capture | `ui/src/runtime/window_queue.zig:242` delivers reports from DesktopMain and focus hints. `ui/tests/window_queue.zig` checks delivery through capture. | Single terminal pointer. The window cancels capture on blur and geometry changes. |
 | Focus hints | `src/tui/workbench.test.zig:25975` verifies removing and reassigning F4. `:26058` covers wheel and resize dismissal, cursor restoration and listener reuse. `hints.test.zig` checks both Multi Diff sides. | Synthetic clicks still require terminal coordinate conversion. |
@@ -61,7 +61,7 @@ evidence, tests and remaining gaps live in the sections below.
 | Scope | Status |
 |-------|--------|
 | Phase 0 foundations | C1, C2 (normal editors; synchronized diff panes opt out), C4, C6, C8, C9, C10, C11, C12 fixed. C3/C7 documented T. C5 placement upstream-shaped. |
-| R1–R10 | All fixed or documented T: R1–R7/R9/R10, R2 at the terminal paint boundary, and R8 closed by the terminal definitions/references peek and symbol-navigation menu substitutions. |
+| R1–R10 | R1, R3–R7 and R9–R10 fixed or documented T. R2 still has a part scheduling gap, and R8 closed by the terminal definitions/references peek and symbol-navigation menu substitutions. |
 | V1–V12 | V1, V2, V3, V4 (secondary), V5, V6, V8, V9, V10, V11, V12 fixed. V7 open (documented non-gap). |
 | T1–T7 | T1–T6 fixed. T7 documented host compositing (T). |
 | W1–W11 | W1–W5, W7–W10 fixed (terminal peek/list T for W4/W5). W2 fixed except the details-pane row cap (accepted panel-size limit). W6/W11 remaining issues are test-breadth debt, explicitly accepted. |
@@ -213,15 +213,17 @@ their remaining gaps are tracked below and in `docs/terminal-ui.md`.
   for hover and mouse-down suppression, so the old `elementFromPoint`
   whitespace/zone-row failure no longer applies.
 
-**R2 — The ViewPart lifecycle is T at the terminal paint boundary.**
+**R2 — Part scheduling remains partial at the terminal paint boundary.**
 View zones, the overview ruler, glyph margin, block decorations and eight
 content overlays register as view parts/handlers; `TerminalMargin`,
 `TerminalScrollbar`, `ViewContentWidgets` and `ViewOverlayWidgets` are plain
-host structs painted by `View.renderDocumentParts`. The terminal frame diff and
-retained part containers replace `shouldRender`/`onDidRender` for those
-surfaces, so the rendered output is unchanged; content overlays also remain
-flattened rather than owned by `ContentViewOverlays`/`MarginViewOverlays` (C7,
-also T). The four render stages and `ViewCursors` registration are upstream-shaped.
+host structs painted by `View.renderDocumentParts`. The line and part
+stages share `View.flushAccumulatedAndRenderNow`. Retained roots survive
+theme, option and viewport changes. The terminal resolves span colors
+directly and repaints the runs on `ViewThemeChanged`. Keeping these
+containers and diffing terminal cells does not supply per-part
+`shouldRender` and `onDidRender` for the four plain hosts. That lifecycle
+is a portable gap. The flattened DOM wrappers are discussed in C7.
 
 **R3 — The shared line renderer gaps are fixed; bidi reorder remains T.**
 - `fauxIndentLength` is now consumed: the synthetic prefix is emitted as a

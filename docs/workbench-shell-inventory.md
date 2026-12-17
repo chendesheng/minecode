@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `450996b4f`.
+This snapshot covers the 2026-12-17 working tree based on `9f528cded`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -14,7 +14,7 @@ Paths are relative to `src/vs/workbench/`.
 | `electron-browser/desktop.main.zig` | 1060 | DesktopMain.open, launch setup, restore and reload, launch options, input delivery | Finish separating launch-only service setup from the renderer |
 | `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
 | `electron-browser/terminalHost.zig` | 243 | Readiness, decoding, resize, presentation and image reports | Keep terminal report normalization at the boundary |
-| `electron-browser/terminalWorkbench.zig` | 3401 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
+| `electron-browser/terminalWorkbench.zig` | 3402 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
 
 The production import graph has no `src/tui/` exceptions. The earlier
 `terminalServices.zig` adapter and `browser/workbenchHost.zig` have been
@@ -312,7 +312,7 @@ entry and the generic workbench test fixture.
 | Pane input | Registered panes and Markdown listen on their mounted bodies. Text and diff panes apply uncanceled keydown as a native default. EditorPart owns Tab traversal at the editor boundary. The receiving editor inserts each decoded paste as one edit. The editor selection listener sends the delta directly to the extension host. The preview delegate owns clipboard and link actions. Search Editor lays out the query form on mount, resize, height and theme changes. Its focused inputs update before paint. | Preview links, selection copy, side-by-side navigation and inactive query rejection |
 | Composite opening | PaneCompositePartService delegates to SidebarPart and PanelPart. Layout reveals a hidden part before opening. A synchronous nested restore returns to the original caller. Menu and drag actions reveal moved views. ViewDescriptorService saves moves. | Hidden sidebar and panel, opening a different composite, preserveFocus, restoration |
 | Late language activation | Delayed language and marker decoration singletons serve Problems and Outline. Model events update decorations. DocumentSymbolsOutline observes the provider registry even before activation. | Early diagnostics, deferred quick fixes, Markdown outline created before activation, transient model removal |
-| Search model lifetime | SearchResult subscribes to IModelService and binds existing and newly registered models. FileMatch observes edits and model disposal. SearchWindow still collects open paths and manages highlights through groups. | Inactive model, relative paths and late registration |
+| Search model lifetime | SearchResult borrows the window launch directory and binds existing and newly registered models synchronously through IModelService. FileMatch observes edits and model disposal. SearchWindow still collects open paths and manages highlights through groups. | Inactive model, relative paths and late registration |
 | File opening | EditorOpening uses findGroup once for side requests, including asynchronous reads with preserveFocus. It tracks pending reads by target group. A replacement cancels the read for that group. Closed groups drop their completions. | Overlapping requests in adjacent groups and Markdown navigation |
 | Color theme | WorkbenchThemeController publishes the cell palette synchronously. Parts, editor panes and mounted views own subscriptions. Window listeners bind document styles, copy feedback, menu colors and controls. | Change colors with two open tabs, dispose one and update the survivor |
 | Icon presentation | WorkbenchThemeController observes product icons and terminal font mode. Problems, language status, notifications and Testing subscribe to the presenter. SCM history subscribes to file icons while mounted. SCMContribution requests presentation after applying settings. | Status bar glyph changes, Changes and Graph configuration |

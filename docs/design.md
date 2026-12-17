@@ -4476,10 +4476,13 @@ a palette item.
 - The terminal `View` orchestrator (`editor/browser/view.zig`) now owns the view
   lines and the registered view parts/overlays: it fans configuration, cursor,
   decoration, flushed, line, scroll, token, zone, theme and focus events across
-  them, drives the `prepareRender` → `viewLines.renderText` → part-render
-  pipeline, and tracks focus. DOM/edit-context/animation-frame plumbing is
-  adapted at the terminal boundary. The standalone editor view updates
-  retained DOM nodes from the parts' structured data.
+  them and tracks focus. The coordinated pass runs `prepareRenderText`,
+  `renderTextLines`, `prepareRender` and `renderParts` in order.
+  The standalone editor keeps the same containers on theme and option
+  changes. The browser would recascade CSS. Minecode reuses the line
+  elements and repaints runs with resolved colors. Margin, scrollbar and
+  widget hosts still have a separate document pass. See R2 in the
+  [view audit](view-audit.md).
 
 ### File system
 

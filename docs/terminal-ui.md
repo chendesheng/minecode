@@ -2552,7 +2552,10 @@ The terminal view currently has no minimap surface that can display it.
   borders/placeholders, tab strip, breadcrumbs, activity bar, status bar,
   side bar title/header/footer rows, Explorer, Search, Source Control,
   terminal panel, quick picker, Markdown preview and the editor
-  background/highlights/guides. Terminal ANSI output,
+  background/highlights/guides. Editor theme events restyle the existing
+  editor root. A same-scheme color customization repaints the visible
+  runs because cell styles contain resolved colors. Editor line, widget,
+  scrollbar and gutter containers stay mounted. Terminal ANSI output,
   overview-ruler marker accents and a few legacy badge literals keep their
   fallback colors. The Color Theme, File Icon Theme and Product Icon Theme
   pickers select installed themes from the quick-input overlay: items are

@@ -391,10 +391,10 @@ presentation and palette publication. Document styling and clipboard
 feedback remain native bindings. Editor panes subscribe when mounted and
 unsubscribe before disposal. The Problems view, its persisted filter/view-mode state
 and quick-fix controller now live in the markers-owned
-`markersWindowController.Controller`; the controller also owns the editor
+`markersWindowController.Controller`. It also owns the editor
 range-highlight decoration and the marker-change listener lifetime.
-The Problems status entry owns its icon subscription. The window passes its live view host when the
-panel first reveals the view.
+The Problems status entry owns its icon subscription. The window passes
+its live view host when the panel first reveals the view.
 
 The editor entry point owns provider registration and disposal.
 The root instantiation service owns the delayed language feature and
@@ -676,7 +676,8 @@ on allocations and input latency at the next release checkpoint.
   Tab and Shift+Tab move between the query and More Filters.
 - [x] Bind the terminal glyph presenter to product icons and configuration
   replacement. SCM configuration changes request presentation from the
-  contribution. The window still updates individual status presenters.
+  contribution. The status entries own their subscriptions. The window
+  registers the document, layout and control listeners at startup.
 - [ ] Finish checking label changes against their upstream events.
 - [x] Move sidebar and panel placeholder updates out of paint.
   `PaneCompositePart.layoutComposite` receives placement and colors
@@ -721,6 +722,11 @@ on allocations and input latency at the next release checkpoint.
   host and the view tests. With no dirty parts the scheduled request
   ends before the viewport hint. Content widgets prepare all placements
   before updating any node or calling `afterRender`.
+- [x] Retain the line element and chrome across color customizations.
+  ViewThemeChanged reaches ViewLines even for changes within the same
+  scheme. ViewConfigurationChanged updates options in place. Changing
+  the fallback status row keeps the content and overlay containers.
+  Replacing the document still detaches embedded editors first.
 - [ ] Preserve the editor's `View`, `ViewPart`, `shouldRender`,
   `prepareRender`, `render` and scheduled flush sequence. Resize the existing
   window in place and keep inactive panes and tab state alive.
@@ -2404,3 +2410,29 @@ survives activation. The macOS fast-dev TUI batch at `887a1efa6`
 passed 2,427 tests with 96 skips. This includes the factory assertion
 and asynchronous side-group test. The fast-dev compile and architecture
 checks passed all 127 steps at `a92f85049`.
+
+### Theme and retained editor checkpoint on 2026-12-17
+
+On macOS arm64, Zig 0.17.1, `450996b4f` passed all 218 steps of
+`zig build check check-tests check-workbench ui-test test-e2e-runner test test-extension-host -Dtest-workers=4 -j2 --summary all`.
+Zig reported 7,514 passes and 116 skips for executed tests, including
+43 passes and two skips in the extension host. Other steps used the
+build cache. The runner validated 178 scripts.
+
+After the retained editor changes, `60963f42c` ran
+`zig build test-view test-editor install -Dtest-workers=4 -j2 --summary all`.
+There were 3,208 passes, ten skips and one failure. The embedded zone
+test triggered a document reset by changing the theme. `d6666a215`
+checks that a theme change keeps the child and that mounting the parent
+in a new window releases and reattaches it.
+
+The fresh Debug install at `d6666a215` passed 84 of 86 offline cases,
+including the real Git pager. A separate PTY check passed streamed input,
+split UTF-8, cancellation while reading, EOF, empty input, byte-exact
+redirection, both merge choices and unchanged sources. File icons and
+sticky scroll failed again with one worker. Both passed on the earlier
+`364d342e4` install. Search received focus after the query had reached
+the editor. `9f528cded` removes the suspending directory lookup during
+Search creation. The plain folding glyph failure was on the second
+launch. The two scenarios passed together on a diagnostic fast-dev
+build. The clean Debug run is recorded separately.
