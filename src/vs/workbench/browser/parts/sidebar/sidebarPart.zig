@@ -49,6 +49,10 @@ const DropDestination = @import("../views/viewPaneContainer.zig").DropDestinatio
 const Part = @import("../../part.zig").Part;
 
 pub const SidebarPart = struct {
+    // Size the default in logical cells, independent of the terminal's
+    // backing pixel ratio. Compact sash minimums are separate constraints.
+    pub const default_width = 300 / ui.image.fallback_cell_size.width_px;
+
     io: std.Io,
     base: Part,
     allocator: Allocator,
@@ -58,8 +62,7 @@ pub const SidebarPart = struct {
     visible: bool = false,
     focused: bool = false,
     always_show_header_actions: bool = false,
-    /// Terminal cells. The layout model keeps the same value.
-    width: usize = layout_service.widthInCells(300),
+    width: usize = default_width,
     position: Position = .left,
     /// Upstream `minimumWidth` is 170 px; the terminal minimum is 10 cells.
     minimum_width: usize = layout_service.widthInCells(170),
@@ -485,7 +488,7 @@ pub const SidebarPart = struct {
     /// width with a 300 px floor. Both dimensions are terminal columns here.
     pub fn preferredWidth(self: *const SidebarPart, optimal_width: usize) ?usize {
         if (self.pane.active_id == null) return null;
-        return @max(layout_service.widthInCells(300), optimal_width);
+        return @max(default_width, optimal_width);
     }
 
     pub fn bindConfiguration(self: *SidebarPart, binding: *@import("../../../services/configuration/browser/configurationService.zig").ConfigurationServiceBinding) !void {

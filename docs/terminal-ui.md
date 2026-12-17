@@ -3336,8 +3336,12 @@ rules, not changes to the ported view pipeline.
 ### Workbench layout storage
 
 Layout starts the sidebar at a quarter of the initial client width,
-rounded down to whole columns. The 300 px cap maps to 18 columns and the
-170 px minimum to 10. The grid can display less when the editor needs
+rounded down to whole columns. The 300 px cap and preferred width use
+the nominal eight-pixel terminal cell (37 columns). The physical image
+cell size can include display scaling. It does not change the initial
+layout. The compact minimum remains 10 columns. Applying the minimum's
+scale to the default had limited even wide windows to 18 columns,
+clipping file labels beside SCM actions. The grid can display less when the editor needs
 the space. A saved width takes precedence on startup. Resizing the
 window does not reset the sash to a quarter of the new width.
 

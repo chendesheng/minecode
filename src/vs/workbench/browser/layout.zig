@@ -3,7 +3,7 @@
 // The workbench grid lays out the parts and delegates sash resizing to
 // SplitView. The terminal shell supplies the client dimensions. The grid
 // uses whole columns for the initial quarter width and converts the
-// 300 px cap with the same scale as the sidebar minimum. Restored profile
+// 300 px cap using the logical terminal cell width. Restored profile
 // sizes take precedence.
 // The browser DOM grid, CSS pixel offsets, floating panels and auxiliary
 // windows have no single-terminal equivalent; portable part state remains.
@@ -306,7 +306,7 @@ pub const Layout = struct {
             if (self.size(.sidebar) == 0) {
                 // LayoutStateModel.load reads the initial client area once.
                 // A resize must preserve the user's subsequent sash position.
-                const width = @min(layout_service.widthInCells(300), geometry.cols / 4);
+                const width = @min(SidebarPart.default_width, geometry.cols / 4);
                 self.states[@backingInt(Parts.sidebar)].size = try self.applyPrimarySize(.sidebar, width);
             }
         }

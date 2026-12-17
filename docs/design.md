@@ -2389,7 +2389,7 @@ remains separate from the service's optional delegate.
 - The primary side bar is a ported pane-composite part
   (`src/vs/workbench/browser/parts/sidebar/sidebarPart.zig`), the same way as
   the panel. Layout uses a quarter of the initial client width capped at
-  300 px (18 columns) and applies the saved size when present. SidebarPart
+  300 logical px (37 columns) and applies a saved size when present. SidebarPart
   enforces its minimum of 170 px (10 columns). The part owns the
   active viewlet, its title row and its
   toolbar actions; the row is built with the `ui` DOM (`Document` painted
