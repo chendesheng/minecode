@@ -545,6 +545,30 @@ pub const Tab = struct {
         if (self.multi_diff) |multi| multi.widget.impl.syncScrollAfterInput() catch {};
     }
 
+    /// Terminal adaptation for the nested diff and search surfaces. The
+    /// mounted box already accounts for title, breadcrumbs and group insets.
+    pub fn dispatchEmbeddedMouse(self: *Tab, event: *ui.MouseEvent, bounds: ui.Rect) void {
+        if (event.x < bounds.x.snap() or event.y < bounds.y.snap() or
+            event.x >= bounds.right().snap() or event.y >= bounds.bottom().snap()) return;
+        var local = event.*;
+        local.x -= bounds.x.snap();
+        local.y -= bounds.y.snap();
+        local.target = null;
+        local.document = null;
+        local.current_target = null;
+        local.phase = .target;
+        local.is_trusted = false;
+        if (event.kind == .move) if (event.document) |doc| if (doc.defaultView()) |win| {
+            win.pointer = self.pointerAt(local.x, local.y) catch .default;
+        };
+        event.stopPropagation();
+        event.preventDefault();
+        _ = self.dispatchPaneMouse(&local) catch |err| {
+            std.log.warn("Editor mouse input failed: {s}", .{@errorName(err)});
+            return;
+        };
+    }
+
     pub fn dispatchPaneMouse(self: *Tab, event: *ui.MouseEvent) !bool {
         if (self.isDiff() or self.isMultiDiff()) {
             _ = self.handleDiffMouse(event) catch false;

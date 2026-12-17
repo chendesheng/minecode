@@ -1103,19 +1103,8 @@ pub fn EditorPart(comptime GroupView: type) type {
         fn mountGroup(self: *Self, group: *GroupView, parent: *ui.Node) !void {
             try group.createContainer(parent);
             if (@hasDecl(GroupView, "attachTitleMenu")) if (self.title_host) |host| try group.attachTitleMenu(host);
-            if (comptime @hasDecl(GroupView, "paneMouseEvent")) {
-                const container = group.dom.?.editor_container;
-                try container.setKeyDefaultAction(.{ .context = self, .run = onPaneTab });
-                try container.addEventListener(.{
-                    .capture = true,
-                    .context = self,
-                    .mouse_down = onPaneMouse,
-                    .mouse_move = onPaneMouse,
-                    .mouse_up = onPaneMouse,
-                    .click = onPaneMouse,
-                    .dblclick = onPaneMouse,
-                    .wheel = onPaneMouse,
-                });
+            if (comptime @hasField(GroupView, "dom")) {
+                try group.dom.?.editor_container.setKeyDefaultAction(.{ .context = self, .run = onPaneTab });
             }
         }
 
@@ -1141,41 +1130,6 @@ pub fn EditorPart(comptime GroupView: type) type {
                 if (active.activeTab()) |next| next.focusTabEdge(direction);
             };
             return true;
-        }
-
-        /// A composite editor owns its inner surface. Convert the window
-        /// sample at the mounted editor container, after document capture
-        /// and before an embedded control can handle the same sample.
-        fn onPaneMouse(context: ?*anyopaque, event: *ui.MouseEvent) void {
-            const self: *Self = @ptrCast(@alignCast(context.?));
-            // An embedded surface may itself target a control in this
-            // document. Let forwarded events reach that control directly.
-            if (!event.is_trusted or !self.visible or event.default_prevented) return;
-            const node = event.target orelse return;
-            const group = self.viewForNode(node) orelse return;
-            if (self.modal.view) |modal| if (group != modal) return;
-            const tab = group.activeTab() orelse return;
-            if (tab.pointerElement(event.kind)) |element| if (element.contains(node)) return;
-            var hit = group.paneMouseEvent(event.*) orelse return;
-            const active = group.group == self.service.activeGroup();
-            if (!active and event.kind != .down and event.kind != .wheel) return;
-            const focus_gained = event.kind == .down and !self.editor_focused;
-            if (event.kind == .down and (!active or focus_gained)) group.focus();
-            if (event.kind == .move) if (self.base.ui_window) |win| {
-                win.pointer = hit.tab.pointerAt(hit.event.x, hit.event.y) catch .default;
-            };
-
-            event.stopPropagation();
-            event.preventDefault();
-            hit.event.target = null;
-            hit.event.document = null;
-            hit.event.current_target = null;
-            hit.event.phase = .target;
-            hit.event.is_trusted = false;
-            _ = hit.tab.dispatchPaneMouse(&hit.event) catch |err| {
-                std.log.warn("Editor mouse input failed: {s}", .{@errorName(err)});
-                return;
-            };
         }
 
         pub fn viewForNode(self: *Self, target: *ui.Node) ?*GroupView {

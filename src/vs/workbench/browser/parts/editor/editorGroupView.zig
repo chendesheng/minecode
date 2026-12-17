@@ -387,7 +387,37 @@ pub fn EditorGroupView(comptime View: type) type {
             if (comptime @hasDecl(@typeInfo(View).pointer.child, "hideEditorHovers")) {
                 try self.dom.?.editor_container.addEventListener(.{ .context = self, .mouse_leave = onPaneLeave });
             }
+            if (comptime @hasDecl(@typeInfo(View).pointer.child, "dispatchEmbeddedMouse")) {
+                try self.dom.?.editor_container.addEventListener(.{
+                    .capture = true,
+                    .context = self,
+                    .mouse_down = onPaneMouse,
+                    .mouse_move = onPaneMouse,
+                    .mouse_up = onPaneMouse,
+                    .click = onPaneMouse,
+                    .dblclick = onPaneMouse,
+                    .wheel = onPaneMouse,
+                });
+            }
             try self.updateContainer();
+        }
+
+        // Only embedded surfaces still need a local event. DOM controls
+        // receive the original event, including redispatch from a surface.
+        fn onPaneMouse(context: ?*anyopaque, event: *ui.MouseEvent) void {
+            const self: *Self = @ptrCast(@alignCast(context.?));
+            if (!event.is_trusted or event.default_prevented or !self.visible) return;
+            const groups = self.group.service;
+            if (groups.modal_group) |modal| if (self.group != modal) return;
+            const tab = self.activeTab() orelse return;
+            if (tab.pointerElement(event.kind)) |element| if (element.contains(event.target)) return;
+            const active = groups.activeGroup() == self.group;
+            if (!active and event.kind != .down and event.kind != .wheel) return;
+            const container = event.current_target orelse return;
+            const doc = container.ownerDocument();
+            const bounds = container.boundingRect();
+            if (event.kind == .down and (!active or !container.contains(doc.focusedElement()))) self.focus();
+            tab.dispatchEmbeddedMouse(event, bounds);
         }
 
         fn onPaneLeave(context: ?*anyopaque, _: *ui.MouseEvent) void {
@@ -1273,21 +1303,6 @@ pub fn EditorGroupView(comptime View: type) type {
         /// Rows owned by the title control above the editor content.
         pub fn titleHeight(self: *const Self) usize {
             return if (self.tabs_visible) title_height else 0;
-        }
-
-        pub const PaneMouseEvent = struct { tab: View, event: ui.MouseEvent };
-
-        /// The terminal reports cells relative to the window. Editor controls
-        /// receive coordinates relative to the content below the group title.
-        pub fn paneMouseEvent(self: *const Self, event: ui.MouseEvent) ?PaneMouseEvent {
-            const x = self.rect.x.snap();
-            const y = self.rect.y.snap() + self.chromeHeight();
-            if (event.x < x or event.y < y or event.x >= self.rect.right().snap() or event.y >= self.rect.bottom().snap()) return null;
-            const tab = self.activeTab() orelse return null;
-            var local = event;
-            local.x -= x;
-            local.y -= y;
-            return .{ .tab = tab, .event = local };
         }
 
         pub fn contentDimensions(self: *const Self) struct { width: usize, height: usize } {
