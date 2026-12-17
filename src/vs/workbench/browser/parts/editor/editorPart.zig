@@ -101,6 +101,11 @@ pub fn EditorPart(comptime GroupView: type) type {
         pane_registry: ?*@import("editorPaneRegistry.zig").Registry = null,
         title_host: ?@import("editorTitleControl.zig").Host = null,
 
+        pub fn bindContextKeys(self: *Self, keys: @import("../../../../platform/contextkey/common/contextkey.zig").IContextKeyService) !void {
+            self.focus_key = try keys.createKey("editorFocus", .{ .boolean = false });
+            self.modal.modal_key = try keys.createKey("editorPartModal", .{ .boolean = false });
+        }
+
         pub fn attachPresentation(self: *Self, win: *ui.Window, services: anytype) !void {
             self.detachCursor();
             try self.base.bindPresentation(win, self, services, 40, beforePaint);
@@ -114,8 +119,6 @@ pub fn EditorPart(comptime GroupView: type) type {
             self.watermark_shortcuts = services.shortcuts;
             self.title_host = .{ .menus = services.menu_service, .context_keys = services.context_keys, .window = win };
             self.modal.registry = services.commands;
-            self.focus_key = try services.context_keys.createKey("editorFocus", .{ .boolean = false });
-            self.modal.modal_key = try services.context_keys.createKey("editorPartModal", .{ .boolean = false });
             self.tab_navigation = .{
                 .layout = services.layout_service.interface(),
                 .editors = services.code_editor_service,

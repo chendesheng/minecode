@@ -1323,6 +1323,7 @@ pub const TerminalWorkbench = struct {
         self.activity_bar_part.panes = self.pane_composite_api;
         self.activity_bar_part.manage = self.manage_action;
         self.activity_bar_part.manage.?.in_activity_bar = true;
+        try self.part.bindContextKeys(self.core.context_keys);
         try self.panel_part.pane.bindContextKeys(self.core.context_keys, "activePanel", "panelFocus");
         try self.sidebar_part.pane.bindContextKeys(self.core.context_keys, "activeViewlet", "sideBarFocus");
         try self.statusbar.main_part.bindContextKeys(self.core.context_keys);
