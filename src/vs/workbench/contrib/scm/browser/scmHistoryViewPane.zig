@@ -113,7 +113,7 @@ pub const Host = struct {
     context: *anyopaque,
     editors: @import("../../../services/editor/common/editorService.zig").IEditorService,
     focus_editor: *const fn (context: *anyopaque) void,
-    status: ?*const fn (*anyopaque, []const u8) void = null,
+    statusbar: ?@import("../../../services/statusbar/browser/statusbar.zig").IStatusbarService = null,
     window: ?*dispatch.Queue = null,
 };
 
@@ -376,7 +376,7 @@ pub const SCMHistoryViewPane = struct {
 
         fn fail(self: *HistoryItemRefPicker, err: anyerror) void {
             self.view.last_error = err;
-            if (self.view.host.status) |status| status(self.view.host.context, @errorName(err));
+            if (self.view.host.statusbar) |statusbar| statusbar.showHint(@errorName(err));
             self.input.hideSession(self);
         }
 
@@ -452,7 +452,7 @@ pub const SCMHistoryViewPane = struct {
             } else {
                 self.view.setFilterRefs(ids) catch |err| {
                     self.view.last_error = err;
-                    if (self.view.host.status) |status| status(self.view.host.context, @errorName(err));
+                    if (self.view.host.statusbar) |statusbar| statusbar.showHint(@errorName(err));
                 };
             }
         }
@@ -1472,7 +1472,7 @@ pub const SCMHistoryViewPane = struct {
                 _ = try registry.executeWithArgument(VIEW_CHANGES_ID, .from(ViewChanges, &argument));
             } else self.showHistoryChanges(item, self.ensureChanges(vm)) catch |err| {
                 var buffer: [256]u8 = undefined;
-                if (self.host.status) |status| status(self.host.context, std.fmt.bufPrint(&buffer, "Open Changes failed: {s}", .{@errorName(err)}) catch "Open Changes failed");
+                if (self.host.statusbar) |statusbar| statusbar.showHint(std.fmt.bufPrint(&buffer, "Open Changes failed: {s}", .{@errorName(err)}) catch "Open Changes failed");
             };
             return true;
         }
@@ -1509,7 +1509,7 @@ pub const SCMHistoryViewPane = struct {
 
     fn showHistoryChanges(self: *SCMHistoryViewPane, item: *const history.ISCMHistoryItem, changes: []const history.ISCMHistoryItemChange) !void {
         if (changes.len == 0) {
-            if (self.host.status) |status| status(self.host.context, "No file changes in this history item");
+            if (self.host.statusbar) |statusbar| statusbar.showHint("No file changes in this history item");
             return;
         }
         if (changes.len == 1) return openHistoryItemChange(self.allocator, self.host.editors, item, &changes[0]);

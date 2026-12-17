@@ -169,8 +169,6 @@ pub const Host = struct {
     focus_editor: *const fn (context: *anyopaque) void,
     context_menu: ?@import("../../../../platform/contextview/browser/contextMenuService.zig").IContextMenuService = null,
     views_service: ?@import("../../../services/views/common/viewsService.zig").IViewsService = null,
-    /// Shows a one-line status hint, used for an empty commit message.
-    status: *const fn (context: *anyopaque, message: []const u8) void,
 };
 
 const RowKind = enum { repository, group, folder, resource, welcome };
@@ -2858,13 +2856,10 @@ const TestHost = struct {
     action_path: ?[]const u8 = null,
     focused: usize = 0,
     committed: usize = 0,
-    statuses: usize = 0,
     commit_should_fail: bool = false,
     last_opened: ?[]const u8 = null,
     commit_buf: [128]u8 = undefined,
     last_commit: ?[]const u8 = null,
-    status_buf: [128]u8 = undefined,
-    last_status: ?[]const u8 = null,
 
     fn openChange(context: *anyopaque, preserve_focus: bool) anyerror!void {
         try testing.expect(!preserve_focus);
@@ -2891,14 +2886,6 @@ const TestHost = struct {
         self.last_commit = self.commit_buf[0..length];
         if (self.commit_should_fail) return error.CommitFailed;
         self.committed += 1;
-    }
-
-    fn status(context: *anyopaque, message: []const u8) void {
-        const self: *TestHost = @ptrCast(@alignCast(context));
-        const length = @min(message.len, self.status_buf.len);
-        @memcpy(self.status_buf[0..length], message[0..length]);
-        self.last_status = self.status_buf[0..length];
-        self.statuses += 1;
     }
 };
 
@@ -3078,7 +3065,6 @@ const Fixture = struct {
             .context = &self.host,
             .group_menus = services,
             .focus_editor = TestHost.focusEditor,
-            .status = TestHost.status,
         });
         try self.view.attachRepositories();
         try self.view.mountInput(self.window.document().root.?);
@@ -3213,7 +3199,6 @@ test "scmView: welcome text without providers" {
     var view = SCMViewPane.init(allocator, &interface, .{
         .context = &host,
         .focus_editor = TestHost.focusEditor,
-        .status = TestHost.status,
     });
     defer view.deinit();
     try view.mountInput(parent);

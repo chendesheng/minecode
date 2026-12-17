@@ -3276,7 +3276,6 @@ pub const TerminalWorkbench = struct {
             .changes_host = .{
                 .context = self,
                 .focus_editor = scmFocusEditor,
-                .status = scmViewStatus,
             },
             .quick_input = self.quick_access.inputService(),
         } });

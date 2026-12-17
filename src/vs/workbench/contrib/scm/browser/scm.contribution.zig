@@ -235,7 +235,7 @@ pub const SCMContribution = struct {
             .context = changes_host.context,
             .editors = changes_host.editor_service.?,
             .focus_editor = changes_host.focus_editor,
-            .status = changes_host.status,
+            .statusbar = (try accessor.get(@import("../../../services/statusbar/browser/statusbar.zig").statusbar_service_id)).*,
             .window = options.window,
         }, self.storage);
         self.history = history;
