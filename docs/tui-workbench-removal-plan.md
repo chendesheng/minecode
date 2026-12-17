@@ -10,8 +10,9 @@ The [later input checks](#registered-pane-input-at-5ed258d34) cover changes
 to the mounted panes. See the [native host](#native-host-and-resolver-checks-on-2026-12-17),
 [PTY transport](#pty-transport-checks-on-2026-12-17),
 [editor navigation](#editor-navigation-checks-on-2026-12-17),
-[extension runtime](#untitled-and-extension-runtime-checks-on-2026-12-17)
-and [Markdown settings](#markdown-preview-checks-on-2026-12-17) checks
+[extension runtime](#untitled-and-extension-runtime-checks-on-2026-12-17),
+[Markdown settings](#markdown-preview-checks-on-2026-12-17)
+and [picker focus](#quick-input-blur-checks-on-2026-12-17) checks
 for later desktop changes.
 
 **How to read the checklist** — 54 of 56 boxes are checked. The
@@ -3185,3 +3186,12 @@ See [preview configuration](workbench-shell-inventory.md#markdown-preview-config
 for the source-specific lookup and event lifetime. This covered
 resource overrides with a test service and live updates in a mounted
 preview. It did not exercise a multi-root workspace in the installed app.
+
+### Quick Input blur checks on 2026-12-17
+
+At `6f6fc16a0`, `zig build check check-tests check-workbench test-tui
+-Dtest-filter=quick -Dtest-workers=4 -Dfast-dev -j2 --summary all`
+passed 133/133 steps with 70 tests passed, one skipped and zero
+production exceptions on macOS arm64. The
+[editor blur case](workbench-shell-inventory.md#quick-input-and-editor-blur)
+uses document events to check cancellation and focus restoration.

@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `7f41f545e`.
+This snapshot covers the 2026-12-17 working tree based on `6f6fc16a0`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -14,7 +14,7 @@ Paths are relative to `src/vs/workbench/`.
 | `electron-browser/desktop.main.zig` | 892 | DesktopMain.open, launch setup, restore and reload, initial editor requests | Finish separating launch-only service setup from the renderer |
 | `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
 | `electron-browser/terminalHost.zig` | 257 | Readiness, decoded input, suspend, resize, presentation and image reports | Keep terminal report normalization at the boundary |
-| `electron-browser/terminalWorkbench.zig` | 2563 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
+| `electron-browser/terminalWorkbench.zig` | 2554 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
 
 The production import graph has no `src/tui/` exceptions. The earlier
 `terminalServices.zig` adapter and `browser/workbenchHost.zig` have been
@@ -672,6 +672,25 @@ on restart. Reconnecting a running terminal across reload is still open.
 | --- | --- | --- |
 | `wait` (95), `hostPollingRequired` (114), `waitPosix` (121) | The window rebuilt the descriptor list and inspected terminal state to shorten Windows waits. A connected named pipe can signal before a frame is available. | `PtyHostService.attachReadiness` arms the socket or a cancellable queue task when connected. The Windows task peeks before reading and waits 16 ms on idle. The in-process POSIX fallback updates registrations on instance changes. The IPC test detaches, reattaches and delivers child output and exit via the native loop. |
 | `pumpPtyHost` (151) | The shell scanned all instances after a read. A frame for another ID consumed inside `waitResponse` could stay buffered until an unrelated wakeup. | `PtyHostService.dispatch` queues only the matching process from both read paths. `TerminalInstance` drains data before exit and detaches the task on reuse or disposal. `ptyHostService.test.zig` interleaves a second spawn with data and exit. `terminalInstance.test.zig` checks the replacement process and its exit code. |
+
+## Quick Input and editor blur
+
+The old `workbenchWindow.zig:7149` callback canceled suggestions in
+both diff editors before the picker took focus. The pin’s
+`QuickInputController.show` focuses its UI. `CodeEditorWidget` observes
+focus changes and `SuggestController` cancels on widget blur. These
+are application behaviors and require no change to picker CSS.
+
+The terminal text view reports `ViewFocusChanged` to `SuggestModel`.
+That listener already cancels the current session and pending triggers.
+`QuickAccessService.showWidget` now relies on this event. An overlay
+can cover the pointer without movement, so `EditorPart.setEditorFocus`
+dismisses active editor hovers while a modal surface blocks the part.
+The error callback at baseline 7127 now receives the editor part.
+`quickAccess.test.zig` opens suggestions, dispatches Ctrl+P and Escape
+through the document and checks text focus before and after dismissal.
+The terminal still shares a focus event for this path where the pin
+has separate widget and text focus events.
 
 ## Editor navigation and picker focus
 
