@@ -67,6 +67,26 @@ A single merged pane follows the effective expansion in
 `ViewPaneContainer.updateViewHeaders` even when its stored state was
 collapsed. Removal clears its focus before listeners detach.
 
+In the pin, `SearchResult.onModelAdded` subscribes to the model service
+and `FileMatch.createMatches` looks up the live model. The terminal tree
+uses those paths even when no editor has focus. A relative result keeps
+its original path. Search resolves it lexically against the working
+directory captured on attachment, so no file I/O suspends a result batch.
+A relative symlink and its resolved target can still differ. The open-buffer snapshot
+and highlight adapters still walk groups.
+
+`Layout.isVisible` reads the stored panel state before the terminal
+composite opens. The terminal layout now reserves the restored panel's
+height at that point. Waiting for an active composite could leave a
+running shell accepting input with no rows on the second launch.
+
+The theme controller now owns the glyph presenter and observes
+`workbench.iconMode` on the stable configuration binding, including a
+full workspace settings replacement. Product icon changes use the theme
+service event. SCMContribution requests presentation after applying
+configuration to its views. The desktop's duplicate settings listener
+has been removed.
+
 The old panel check conflated the Problems view and its filtered tree.
 `MarkersTree.toggleVisibility` updates the tree key when markers or
 filters change. `MarkersTable.toggleVisibility` only changes its own

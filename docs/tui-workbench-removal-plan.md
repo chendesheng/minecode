@@ -664,6 +664,9 @@ on allocations and input latency at the next release checkpoint.
 - [x] Mount the inline filter toolbar and its keyboard navigation.
   The Problems view scopes the menu and updates the checked state.
   Tab and Shift+Tab move between the query and More Filters.
+- [x] Bind the terminal glyph presenter to product icons and configuration
+  replacement. SCM configuration changes request presentation from the
+  contribution. The window still updates individual status presenters.
 - [ ] Finish checking label changes against their upstream events.
 - [x] Move sidebar and panel placeholder updates out of paint.
   `PaneCompositePart.layoutComposite` receives placement and colors
@@ -2338,3 +2341,36 @@ At `a6b894560` the combined `check check-tests check-workbench` run
 passed 127 of 127 steps with `-Dfast-dev -j4`. This covers compilation
 and architecture for the subsequent command changes. Runtime and
 installed application results above apply to the earlier revisions.
+
+### Installed window and model binding checkpoint on 2026-12-17
+
+The macOS Debug release checks started at `ad3d19272` with four test
+workers and two build jobs. Two compile steps failed on the tab focus
+subscription. The tree changed during this run, so its 10,735 passes and
+139 skips are diagnostic only. At `780a82a4a` the same command completed
+216 of 218 steps with two extension host failures. The reference picker
+now selects the target range and the inlay test exercises a direct jump.
+At `4f3c79159` the extension host and install steps passed with 43 tests
+and two skips.
+
+Fresh-prefix installed runs used `zig build test-e2e-local -Dtest-workers=4`
+with the offline suite or the named subset. Each row is a separate run.
+
+| Revision | Scope | Result |
+| --- | --- | --- |
+| `4f3c79159` | Offline | 53 of 86 passed. The initial sidebar clipped many file and action labels. |
+| `04c5de80b` | Offline | 83 of 86 passed including Git pager. Markdown, SCM discovery and the second terminal launch failed. |
+| `ef617a10d` | Markdown, SCM discovery, terminal | Markdown and SCM discovery passed. The restored panel still had no visible shell. |
+| `364d342e4` | Terminal, SCM discovery, Search, cross-file Search | All four passed. Discovery had also passed on retry before the debounce change. |
+
+The fast-dev TUI run at `ef617a10d` passed 2,423 tests with 96 skips.
+The combined workbench, TUI and architecture run at `364d342e4`
+passed 5,214 tests with 104 skips and one failure. A focused Debug run
+confirmed a relative Search result failed to bind the inactive model.
+`c5d9e65b5` uses the editor's absolute identity while preserving the
+original spelling. A trace then showed the second file arriving after
+completion. Per-result realpath calls suspended progress delivery.
+`a0651bacb` resolves relative names lexically during delivery and
+`9a3aa4dec` preserves the sentinel on the owned directory allocation.
+The earlier complete offline, streaming pager and
+timing results remain scoped to their recorded revisions.

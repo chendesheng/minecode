@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `ad3d19272`.
+This snapshot covers the 2026-12-17 working tree based on `9a3aa4dec`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -14,7 +14,7 @@ Paths are relative to `src/vs/workbench/`.
 | `electron-browser/desktop.main.zig` | 1052 | DesktopMain.open, launch setup, restore and reload, launch options, input delivery | Finish separating launch-only service setup from the renderer |
 | `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
 | `electron-browser/terminalHost.zig` | 243 | Readiness, decoding, resize, presentation and image reports | Keep terminal report normalization at the boundary |
-| `electron-browser/terminalWorkbench.zig` | 3541 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
+| `electron-browser/terminalWorkbench.zig` | 3506 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
 
 The production import graph has no `src/tui/` exceptions. The earlier
 `terminalServices.zig` adapter and `browser/workbenchHost.zig` have been
@@ -310,6 +310,9 @@ entry and the generic workbench test fixture.
 | Extension input | BuiltinExtensionHost shares a window registry with its children. EditorPane selects the focused text control. The view relays keydown through ViewController. BuiltinExtensionHost listens on the active editor and detaches with its mouse subscription. | Registration removal during delivery, Vim, Helix, canceled keydown and Tab |
 | Focus hints | A desktop action binds F4. Closing the overlay restores focus and applies the chosen action. The controller applies word selection and closes on the window resize event. | Remapping, wheel dismissal, word selection and both Multi Diff fold glyphs |
 | Pane input | Registered panes and Markdown listen on their mounted bodies. Text and diff panes apply uncanceled keydown as a native default. EditorPart owns Tab traversal at the editor boundary. The receiving editor inserts each decoded paste as one edit. The editor selection listener sends the delta directly to the extension host. The preview delegate owns clipboard and link actions. Search Editor lays out the query form on mount, resize, height and theme changes. Its focused inputs update before paint. | Preview links, selection copy, side-by-side navigation and inactive query rejection |
+| Search model lifetime | SearchResult subscribes to IModelService and binds existing and newly registered models. FileMatch observes edits and model disposal. SearchWindow still collects open paths and manages highlights through groups. |
+| File opening | EditorOpening tracks pending reads by target group. A replacement cancels the read for that group. Closed groups drop their completions. |
+| Icon presentation | WorkbenchThemeController observes product icons and terminal font mode. The window still refreshes icon-bearing status entries. SCMContribution requests presentation after applying settings. |
 | Terminal reports | TerminalEditor binds its instance element. TerminalTabbedView receives panel input. TerminalInstance resolves shortcuts before encoding keys, ordered paste and local mouse reports. TerminalConfigurationService detaches its settings listener before replacement. | Repaint, scroll without focus, resize, move between hosts and detached node |
 | Native wait and input loop | NativeWindow observes shutdown and owns WaitWindow. TerminalHostLoop drives readiness and joins handlers before returning. | Dirty close, external editor, streamed pager and installed PTY cases |
 
