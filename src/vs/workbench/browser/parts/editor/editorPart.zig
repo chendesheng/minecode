@@ -381,6 +381,15 @@ pub fn EditorPart(comptime GroupView: type) type {
             return if (!self.cell_borders and width >= 24 and height >= 14) width + 2 else width;
         }
 
+        /// Quick Input can cover a stationary pointer without a mouseleave.
+        /// Editor blur alone is insufficient since Accessible View borrows
+        /// the focused hover and listens for subsequent content changes.
+        pub fn onQuickInputShow(self: *Self) !void {
+            const group = self.activeView() orelse return;
+            const tab = group.activeTab() orelse return;
+            tab.hideEditorHovers();
+        }
+
         /// Terminal adapter for EditorPart's DOM focus tracker. Invoke only
         /// for part focus, active-editor, or overlay focus events.
         pub fn setEditorFocus(self: *Self, owns_focus: bool, blocked: bool) void {
@@ -396,12 +405,8 @@ pub fn EditorPart(comptime GroupView: type) type {
                     if (pane.watermark) |*watermark| watermark.blur();
                 }
                 for (pane.tabs.items) |tab| {
-                    const Pane = @typeInfo(@TypeOf(tab)).pointer.child;
-                    const selected = active == pane and pane.activeTab() == tab;
-                    // A modal surface may cover a stationary pointer without
-                    // a mouseleave. Suggestions already observe editor blur.
-                    if (blocked and selected and @hasDecl(Pane, "hideEditorHovers")) tab.hideEditorHovers();
-                    if (@hasDecl(Pane, "setEditorFocused")) tab.setEditorFocused(focused and selected) else _ = tab.view.setFocused(focused and selected);
+                    const active_tab = group_focused and pane.activeTab() == tab;
+                    if (@hasDecl(@typeInfo(@TypeOf(tab)).pointer.child, "setEditorFocused")) tab.setEditorFocused(active_tab) else _ = tab.view.setFocused(active_tab);
                 }
             }
             if (self.focus_key) |key| key.set(.{ .boolean = owns_focus });

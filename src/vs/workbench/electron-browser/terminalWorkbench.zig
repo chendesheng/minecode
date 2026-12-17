@@ -1024,6 +1024,7 @@ pub const TerminalWorkbench = struct {
         editor_focus: ?Subscription = null,
         active_editor: ?Subscription = null,
         visible_editors: ?Subscription = null,
+        quick_input_hover: ?Subscription = null,
         quick_input_show: ?Subscription = null,
         quick_input_hide: ?Subscription = null,
         search_colors: ?Subscription = null,
@@ -1093,6 +1094,7 @@ pub const TerminalWorkbench = struct {
         try self.markdown_previews.registerListeners();
         listeners.active_editor = try self.service.on_did_active_editor_change.listenSignal(self, updatePartFocus);
         listeners.visible_editors = try self.service.on_did_visible_editors_change.listenSignal(self, updatePartFocus);
+        listeners.quick_input_hover = try self.quick_input_api.on_show.listenSignal(self.part, @TypeOf(self.part.*).onQuickInputShow);
         listeners.quick_input_show = try self.quick_input_api.on_show.listenSignal(self, updatePartFocus);
         listeners.quick_input_hide = try self.quick_input_api.on_hide.listenSignal(self, updatePartFocus);
         listeners.window_focus = try self.host_api.on_did_change_focus.listenDisposable(self, onWindowFocusChanged);
