@@ -11,11 +11,13 @@ const IStatusbarService = @import("../../../../services/statusbar/browser/status
 const IEditorService = @import("../../../../services/editor/common/editorService.zig").IEditorService;
 const keys = @import("../../../../../platform/contextkey/common/contextkey.zig");
 const Subscription = @import("../../../../../base/common/event.zig").SignalSubscription;
-const Session = @import("../mergeEditorSession.zig").MergeEditorSession;
+const MergeEditorInput = @import("../mergeEditorInput.zig").MergeEditorInput;
+const EditorOpening = @import("../../../../services/editor/browser/editorService.zig").EditorOpening;
+const text_files = @import("../../../../services/textfile/common/textFileService.zig");
 
 pub const MergeEditor = struct {
     tab: ?*Tab = null,
-    session: *Session = undefined,
+    input: MergeEditorInput = undefined,
     editors: IEditorService = undefined,
     is_merge: keys.IContextKey = undefined,
     active_changed: Subscription = undefined,
@@ -23,19 +25,29 @@ pub const MergeEditor = struct {
     statusbar: IStatusbarService = undefined,
     active: bool = false,
 
-    /// Takes ownership of the session on success. A tab close clears the
-    /// model listeners before the borrowed result document goes away.
-    pub fn mount(self: *MergeEditor, tab: *Tab, session: *Session, editors: IEditorService, context: keys.IContextKeyService, statusbar: IStatusbarService) !void {
-        if (self.tab != null or tab.merge_editor != null or tab.editor.document != session.result_document) return error.InvalidMergeResult;
+    /// Resolve against the active result document. A failed input must not
+    /// install a merge scope or leave model listeners on the ordinary tab.
+    pub fn setInput(self: *MergeEditor, resources: MergeEditorInput.Resources, opening: *EditorOpening, editors: IEditorService, context: keys.IContextKeyService) !void {
+        if (self.tab != null) return error.InvalidMergeResult;
+        try opening.openPathWithOptions(resources.result, .{ .force_text = true });
+        const group = opening.part.activeView() orelse return error.InvalidMergeResult;
+        const tab = group.activeTab() orelse return error.InvalidMergeResult;
+        const file = tab.file_input orelse return error.InvalidMergeResult;
+        if (tab.merge_editor != null or file.document != tab.editor.document or
+            !text_files.samePath(opening.allocator, opening.io, file.document.path, resources.result))
+            return error.InvalidMergeResult;
+
+        self.input = .{ .resources = resources };
+        errdefer self.input.deinit();
+        _ = try self.input.resolve(opening.allocator, opening.io, file.document, if (opening.configuration) |config| config.* else null);
         self.is_merge = try context.createKey("isMergeEditor", .{ .boolean = false });
         errdefer self.is_merge.dispose();
         self.active_changed = try editors.on_did_active_editor_change.listenDisposable(self, onActiveEditor);
         errdefer self.active_changed.dispose();
         self.disposing = try tab.interface().on_will_dispose.?.listenDisposable(self, onDispose);
         self.tab = tab;
-        self.session = session;
         self.editors = editors;
-        self.statusbar = statusbar;
+        self.statusbar = opening.statusbar.*;
         tab.merge_editor = self.interface();
         self.updateActive();
     }
@@ -57,13 +69,13 @@ pub const MergeEditor = struct {
 
     fn updateStatus(self: *MergeEditor) void {
         var buffer: [128]u8 = undefined;
-        self.statusbar.showHint(if (self.active) self.session.stateText(&buffer) else "");
+        self.statusbar.showHint(if (self.active) self.input.input_model.?.stateText(&buffer) else "");
     }
 
     fn run(context: *anyopaque, action: editor.IMergeEditor.Action) !void {
         const self: *MergeEditor = @ptrCast(@alignCast(context));
         if (!self.active) return;
-        const session = self.session;
+        const session = self.input.input_model.?;
         switch (action) {
             .next => _ = session.nextConflict(),
             .previous => _ = session.previousConflict(),
@@ -89,6 +101,6 @@ pub const MergeEditor = struct {
             self.active = false;
             self.updateStatus();
         }
-        self.session.deinit();
+        self.input.deinit();
     }
 };

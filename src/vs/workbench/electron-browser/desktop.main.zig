@@ -342,7 +342,6 @@ const ImagePreviewEditorInputSerializer = @import("../contrib/mediaPreview/brows
 const factory_registry = @import("../common/editor/editorFactory.zig");
 const native_window = @import("./window.zig");
 const MergeEditor = @import("../contrib/mergeEditor/browser/view/mergeEditor.zig").MergeEditor;
-const MergeEditorSession = @import("../contrib/mergeEditor/browser/mergeEditorSession.zig").MergeEditorSession;
 
 const process_log = @import("../../platform/log/common/processLog.zig");
 const report = process_log.report;
@@ -612,22 +611,12 @@ fn openInitialEditors(
     } else if (!restored) {
         if (request.merge) |merge_request| {
             try merge_request.ensureResultFile(io);
-            try workbench.openPath(merge_request.result);
-            if (workbench.findOpenInput(merge_request.result)) |file_input| {
-                const tab = workbench.activeTab() orelse return error.InvalidMergeResult;
-                const merge = try MergeEditorSession.create(
-                    allocator,
-                    io,
-                    merge_request.base,
-                    merge_request.input1,
-                    merge_request.input2,
-                    merge_request.result,
-                    file_input.document,
-                    workbench.configuration_api,
-                );
-                errdefer merge.deinit();
-                try merge_editor.mount(tab, merge, workbench.editor_api, workbench.core.context_keys, workbench.statusbar_api);
-            }
+            try merge_editor.setInput(.{
+                .base = merge_request.base,
+                .input1 = merge_request.input1,
+                .input2 = merge_request.input2,
+                .result = merge_request.result,
+            }, &workbench.editor_opening, workbench.editor_api, workbench.core.context_keys);
         } else if (request.diff) |diff_request| {
             try workbench.openFileDiff(diff_request.original, diff_request.modified);
         } else {

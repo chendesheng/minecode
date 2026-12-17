@@ -11961,7 +11961,6 @@ test "Workbench: merge commands follow the active result pane and release it on 
     const window = try TestWindow.init(allocator, io, &.{result}, 80, 20);
     defer window.deinit();
     const wb = window.workbench;
-    const session_mod = @import("../vs/workbench/contrib/mergeEditor/browser/mergeEditorSession.zig");
     var merge = @import("../vs/workbench/contrib/mergeEditor/browser/view/mergeEditor.zig").MergeEditor{};
     defer merge.deinit();
     const tab = wb.activeTab().?;
@@ -11969,11 +11968,15 @@ test "Workbench: merge commands follow the active result pane and release it on 
     const resolver = try wb.ensureGlobalService();
     const events = wb.editor_api.on_did_active_editor_change;
     const before = events.listenerCount();
-    {
-        const session = try session_mod.MergeEditorSession.create(allocator, io, base, left, right, result, tab.editor.document, wb.configuration_api);
-        errdefer session.deinit();
-        try merge.mount(tab, session, wb.editor_api, keys.interface(), wb.statusbar_api);
-    }
+    try merge.setInput(.{
+        .base = base,
+        .input1 = left,
+        .input2 = right,
+        .result = result,
+    }, &wb.editor_opening, wb.editor_api, keys.interface());
+    const session = merge.input.input_model.?;
+    try std.testing.expectEqual(tab.editor.document, session.result_document);
+    try std.testing.expectEqual(session, try merge.input.resolve(allocator, io, tab.editor.document, wb.configuration_api));
     try std.testing.expectEqualStrings("Merge: conflict 1/1, 1 unhandled", wb.statusbar.model().findEntry("workbench.hint").?.item.text());
     try std.testing.expectEqual(before + 1, events.listenerCount());
     const doc = wb.ui_window.document();
@@ -11986,12 +11989,12 @@ test "Workbench: merge commands follow the active result pane and release it on 
     try std.testing.expectEqualStrings("", wb.statusbar.model().findEntry("workbench.hint").?.item.text());
     try std.testing.expect(!std.mem.eql(u8, "merge.toggleActiveConflictInput1", resolver.softDispatch(toggle).commandId orelse ""));
     try wb.commands.execute("merge.toggleActiveConflictInput1");
-    try std.testing.expectEqual(1, merge.session.unhandledConflictCount());
+    try std.testing.expectEqual(1, session.unhandledConflictCount());
     try wb.openPath(result);
     var event = toggle;
     doc.dispatchEvent(&event);
     try std.testing.expect(event.default_prevented);
-    try std.testing.expectEqual(0, merge.session.unhandledConflictCount());
+    try std.testing.expectEqual(0, session.unhandledConflictCount());
     try std.testing.expectEqualStrings("Merge: conflict 1/1, 0 unhandled", wb.statusbar.model().findEntry("workbench.hint").?.item.text());
     var save = ui.KeyEvent{ .key = .{ .char = 's' }, .mods = .{ .ctrl = true } };
     doc.dispatchEvent(&save);
@@ -12006,6 +12009,7 @@ test "Workbench: merge commands follow the active result pane and release it on 
     try std.testing.expectEqualStrings("a\nX\nc\n", saved);
     try wb.commands.execute("workbench.action.closeActiveEditor");
     try std.testing.expect(merge.tab == null);
+    try std.testing.expect(merge.input.input_model == null);
     try std.testing.expectEqual(before, events.listenerCount());
     try std.testing.expect(!std.mem.eql(u8, "merge.goToNextUnhandledConflict", resolver.softDispatch(.{ .key = .f8 }).commandId orelse ""));
 }
