@@ -119,7 +119,6 @@ test "ExtensionEditor: contribution tables preserve upstream columns and grouped
 
 test "ExtensionEditor: markdown body is DOM with rules and pointer hits" {
     const allocator = std.testing.allocator;
-    const ui = @import("ui");
     const editor = @import("../../browser/extensionEditor.zig");
     const markdown = @import("../../../../../editor/common/markdown/markdownTerminalRenderer.zig");
     var content = try markdown.parseDocument(allocator, std.testing.io, "# Heading\n\n---\n\nBody text", .{});
@@ -185,7 +184,6 @@ test "ExtensionEditor: markdown body is DOM with rules and pointer hits" {
 test "ExtensionEditor: mounted pane renders, scrolls, switches tabs and detaches through the owning window" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const ui = @import("ui");
     const service_mod = @import("../../browser/extensionsWorkbenchService.zig");
     const enablement_mod = @import("../../../../services/extensionManagement/browser/extensionEnablementService.zig");
     const extensions_input = @import("../../common/extensionsInput.zig");
@@ -279,4 +277,251 @@ test "ExtensionEditor: mounted pane renders, scrolls, switches tabs and detaches
         defer allocator.free(text);
         try std.testing.expectEqual(@as(usize, 0), std.mem.trim(u8, text, " ").len);
     }
+}
+
+const Io = std.Io;
+const ui = @import("ui");
+const extensions_enablement = @import("../../../../services/extensionManagement/browser/extensionEnablementService.zig");
+const extensions_service_mod = @import("../../browser/extensionsWorkbenchService.zig");
+const time_compat = @import("../../../../../base/common/timeCompat.zig");
+const window_fixture = @import("../../../../test/browser/workbenchTestServices.zig");
+
+pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, comptime native: type) type {
+    const TestWindow = window_fixture.TestWindow(Desktop.TerminalWorkbench, createView);
+    const renderFrame = Desktop.renderFrame;
+    const dispatchWindowKey = TestWindow.dispatchWindowKey;
+    const pumpOpenForTests = TestWindow.pumpOpenForTests;
+    const pumpSidebarForTests = native.pumpSidebarForTests;
+    const dispatchWindowPointer = TestWindow.dispatchWindowPointer;
+    const chooseContextMenuItem = TestWindow.chooseContextMenuItem;
+    return struct {
+        test "Workbench: extensions panel lists, filters, opens and disables; markdown selection" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+
+            // One installed system extension (with NLS display strings) and one user
+            // extension.
+            try tmp.dir.createDirPath(io, "system/pub.system-ext-1.0.0");
+            try tmp.dir.writeFile(io, .{ .sub_path = "system/pub.system-ext-1.0.0/package.json", .data =
+                \\{"name":"system-ext","publisher":"pub","version":"1.0.0","engines":{"vscode":"*"},"displayName":"%displayName%","description":"%description%","contributes":{"commands":[{"command":"pub.run","title":"Run"}]}}
+            });
+            try tmp.dir.writeFile(io, .{ .sub_path = "system/pub.system-ext-1.0.0/package.nls.json", .data =
+                \\{"displayName":"System Ext","description":"Built-in extension."}
+            });
+            try tmp.dir.createDirPath(io, "user/pub.user-ext-1.0.0");
+            try tmp.dir.writeFile(io, .{ .sub_path = "user/pub.user-ext-1.0.0/package.json", .data =
+                \\{"name":"user-ext","publisher":"pub","version":"2.0.0","engines":{"vscode":"*"},"displayName":"User Ext","description":"User extension.","extensionDependencies":["pub.system-ext"]}
+            });
+            try tmp.dir.writeFile(io, .{ .sub_path = "user/pub.user-ext-1.0.0/README.md", .data = "# User extension guide\n\nHello from README." });
+            try tmp.dir.writeFile(io, .{ .sub_path = "user/pub.user-ext-1.0.0/CHANGELOG.md", .data = "# Changes\n\nVersion two." });
+            var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            const path_length = try tmp.dir.realPath(io, &path_buffer);
+            const root = try allocator.dupe(u8, path_buffer[0..path_length]);
+            defer allocator.free(root);
+            const system_dir = try std.fs.path.join(allocator, &.{ root, "system" });
+            defer allocator.free(system_dir);
+            const user_dir = try std.fs.path.join(allocator, &.{ root, "user" });
+            defer allocator.free(user_dir);
+
+            var enablement = try extensions_enablement.ExtensionEnablementService.init(allocator, null);
+            defer enablement.deinit();
+            var service = try extensions_service_mod.ExtensionsWorkbenchService.init(allocator, io, .{
+                .system_location = system_dir,
+                .user_location = user_dir,
+                .enablement = enablement,
+            });
+            defer service.deinit();
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{}, 70, 20);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+            workbench.setExtensionsService(service);
+            try service.attachUpdateChecks(workbench.configuration_api, workbench.lifecycle_api, workbench.core.storage_api);
+            try workbench.initSidebar(root);
+            pumpSidebarForTests(workbench);
+
+            try std.testing.expect(try workbench.showActivityById("extensions"));
+            const ExtensionsListView = @import("../../browser/extensionsViews.zig").ExtensionsListView;
+            const view = workbench.views_api.getActiveViewWithId(ExtensionsListView) orelse return error.ExpectedExtensionsView;
+            var extension_list_registered = false;
+            for (workbench.lists.lists.items) |entry| {
+                if (entry.widget.focus == &view.paged_list.?.focus) {
+                    extension_list_registered = true;
+                    break;
+                }
+            }
+            try std.testing.expect(extension_list_registered);
+            try std.testing.expect(view.paged_list != null);
+            try std.testing.expect(view.list == view.paged_list.?.paged.widget());
+            try std.testing.expectEqual(@as(usize, 1), view.rows.len);
+            try std.testing.expectEqual(view.rows.len, view.paged_list.?.paged.length());
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try renderFrame(workbench, &out.writer);
+            try std.testing.expect(std.mem.indexOf(u8, out.written(), "EXTENSIONS") != null);
+            try std.testing.expect(std.mem.indexOf(u8, out.written(), "System Ext") == null);
+            try std.testing.expect(std.mem.indexOf(u8, out.written(), "User Ext") != null);
+
+            // Built-ins live in separate upstream view descriptors, rather than the default installed pane.
+            try view.input_box.setValue("@builtin");
+            try std.testing.expect(workbench.extensions_controller.view.?.model.isVisible("workbench.views.extensions.builtinFeatureExtensions"));
+            try std.testing.expect(workbench.extensions_controller.view.?.model.isVisible("workbench.views.extensions.builtinThemeExtensions"));
+            try std.testing.expectEqual(@as(usize, 1), view.rows.len);
+            try std.testing.expectEqualStrings("pub.system-ext", view.rows[0].identifier);
+            view.clearSearch();
+            try view.input_box.setValue("@contribute:commands");
+            try std.testing.expect(workbench.extensions_controller.view.?.model.isVisible("workbench.views.extensions.searchInstalled"));
+            try std.testing.expectEqual(@as(usize, 1), view.rows.len);
+            try std.testing.expectEqualStrings("pub.system-ext", view.rows[0].identifier);
+            try view.input_box.setValue("@contribute:unknown");
+            try std.testing.expectEqual(@as(usize, 0), view.rows.len);
+            view.clearSearch();
+            // Typing filters the list; local fixture searches need no network.
+            const typed = "user";
+            for (typed) |ch| {
+                var event = ui.KeyEvent{ .key = .{ .char = ch } };
+                _ = dispatchWindowKey(workbench, &event);
+            }
+            try std.testing.expectEqual(@as(usize, 1), view.rows.len);
+            try std.testing.expectEqualStrings("pub.user-ext", view.rows[0].identifier);
+
+            // The first Escape clears the search; a second Escape leaves the side bar.
+            var escape = ui.KeyEvent{ .key = .escape };
+            _ = dispatchWindowKey(workbench, &escape);
+            try std.testing.expectEqual(@as(usize, 0), view.queryText().len);
+            try std.testing.expectEqual(@as(usize, 1), view.rows.len);
+            _ = dispatchWindowKey(workbench, &escape);
+            try std.testing.expectEqual(.editor, workbench.focus);
+
+            // The F1 clear-search action resolves the view through the views service.
+            _ = try workbench.showActivityById("extensions");
+            for (typed) |ch| {
+                var event = ui.KeyEvent{ .key = .{ .char = ch } };
+                _ = dispatchWindowKey(workbench, &event);
+            }
+            _ = try workbench.commands.execute("workbench.extensions.action.clearExtensionsSearchResults");
+            try std.testing.expectEqual(@as(usize, 0), view.queryText().len);
+
+            // Disabling updates the service/model and the rendered row.
+            try std.testing.expect(try service.setEnablement("pub.user-ext", .DisabledGlobally));
+            try std.testing.expectEqual(@as(usize, 1), service.enabledDescriptions().len);
+            _ = try workbench.showActivityById("extensions");
+            try std.testing.expect(!view.rows[0].isEnabled());
+            try std.testing.expectEqualStrings("pub.user-ext", view.rows[0].identifier);
+            out.clearRetainingCapacity();
+            try renderFrame(workbench, &out.writer);
+            try std.testing.expect(std.mem.indexOf(u8, out.written(), "User Ext") != null);
+
+            // Refresh and open the selected extension's detail editor. The user extension
+            // sorts first, so one Down from the search box followed by Enter opens it.
+            _ = try workbench.commands.execute("workbench.extensions.action.refreshExtension");
+            try std.testing.expectEqual(@as(usize, 1), view.rows.len);
+            var down = ui.KeyEvent{ .key = .down };
+            try std.testing.expect(dispatchWindowKey(workbench, &down));
+            try std.testing.expect(view.list_body.element.?.contains(workbench.ui_window.document().focusedElement()));
+            var enter = ui.KeyEvent{ .key = .enter };
+            try std.testing.expect(dispatchWindowKey(workbench, &enter));
+            pumpOpenForTests(workbench);
+            const active = workbench.activeTab() orelse return error.TestUnexpectedResult;
+            try std.testing.expectEqualStrings("Extension: User Ext", active.input.getName());
+            try std.testing.expectEqualStrings("extensions-editor-label-icon", active.input.getIcon().?.theme_icon.id);
+            try std.testing.expect(workbench.icon_registry.getIcon(active.input.getIcon().?.theme_icon.id) != null);
+            try std.testing.expectEqualStrings("pub.user-ext", @import("../../browser/extensionEditor.zig").fromTab(active).?.input.identifier);
+            const detail = @import("../../browser/extensionEditor.zig").fromTab(active) orelse return error.TestUnexpectedResult;
+            try std.testing.expectEqual(@as(*anyopaque, @ptrCast(detail)), active.interface().getControl().?);
+            try std.testing.expectEqualStrings("# User extension guide\n\nHello from README.", detail.readme);
+            // Select a substring of the rendered README instead of its Markdown
+            // source. The existing clipboard service receives only that substring.
+            try renderFrame(workbench, &out.writer);
+            const layout = &detail.layout.?;
+            for (layout.rows, 0..) |row, index| {
+                const value = try layout.rowText(allocator, index);
+                defer allocator.free(value);
+                if (std.mem.indexOf(u8, value, "Hello from README.")) |column| {
+                    const start_x = 1 + row.indent + column + 6;
+                    const y = 7 + index - detail.scroll;
+                    const origin = detail.body.?.boundingRect();
+                    try dispatchWindowPointer(workbench, .{ .kind = .down, .button = .left, .x = origin.x.snap() + start_x, .y = origin.y.snap() + y });
+                    try dispatchWindowPointer(workbench, .{ .kind = .up, .button = .left, .x = origin.x.snap() + start_x + 4, .y = origin.y.snap() + y });
+                    try std.testing.expectEqual(detail.body, workbench.ui_window.document().focusedElement());
+                    try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .{ .char = 'c' }, .mods = .{ .ctrl = true } }));
+                    try std.testing.expectEqualStrings("from", workbench.clipboard_service.text.?);
+                    break;
+                }
+            } else return error.ExpectedReadmeSelectionRow;
+
+            try std.testing.expectEqual(@as(usize, 4), detail.tab_count);
+            try detail.selectTab(.changelog);
+            try std.testing.expectEqualStrings("# Changes\n\nVersion two.", detail.changelog.?);
+            try @import("../../browser/extensionEditor.zig").openExtension(&workbench.editor_opening, service, "PUB.USER-EXT");
+            try std.testing.expect(workbench.activeTab().? == active);
+            try service.refresh();
+            try std.testing.expectEqualStrings("User Ext", detail.extension.?.display_name);
+            try std.testing.expect(try service.setEnablement("pub.user-ext", .EnabledGlobally));
+            try std.testing.expect(service.isAutoUpdateEnabledFor(service.findLocal("pub.user-ext").?.*));
+            out.clearRetainingCapacity();
+            try renderFrame(workbench, &out.writer);
+            // The action bar's management dropdown uses the same actions as the list.
+            detail.focus_area = .body;
+            try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .tab }));
+            try std.testing.expect(detail.focus_area == .actions);
+            // The focused action uses the focus background; cell text must not be
+            // underlined (an underline there reads as link decoration).
+            try renderFrame(workbench, &out.writer);
+            const action_grid = workbench.ui_window.grid();
+            var action_row: ?usize = null;
+            for (0..action_grid.rows) |row| {
+                const text = try action_grid.rowText(allocator, row);
+                defer allocator.free(text);
+                if (std.mem.indexOf(u8, text, "Uninstall") != null) action_row = row;
+            }
+            const focused_action_row = action_row orelse return error.ExpectedExtensionActionRow;
+            for (0..action_grid.cols) |column| {
+                try std.testing.expectEqual(@as(u16, 0), action_grid.attrs[action_grid.index(column, focused_action_row)] & ui.cell.Attr.underline);
+            }
+            try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .right }));
+            try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .right }));
+            try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .enter }));
+            const menu = workbench.context_menu_service.current orelse return error.ExpectedExtensionManagementMenu;
+            var checked = false;
+            for (menu.popup.?.items) |item| {
+                if (std.mem.eql(u8, item.label, "Auto Update")) checked = item.checked;
+            }
+            try std.testing.expect(checked);
+            try chooseContextMenuItem(workbench, "Auto Update");
+            try std.testing.expect(!service.isAutoUpdateEnabledFor(service.findLocal("pub.user-ext").?.*));
+            try std.testing.expectEqualStrings("[\"pub.user-ext\"]", workbench.core.storage_api.get("extensions.donotAutoUpdate", .application, null).?);
+            try detail.selectTab(.dependencies);
+            out.clearRetainingCapacity();
+            try renderFrame(workbench, &out.writer);
+            const link = detail.layout.?.links[0];
+            try std.testing.expectEqualStrings("minecode-extension-id:pub.system-ext", link.href);
+            const link_origin = detail.body.?.boundingRect();
+            const link_x = link_origin.x.snap() + 1 + link.start;
+            const link_y = link_origin.y.snap() + 7 + link.row;
+            try dispatchWindowPointer(workbench, .{ .kind = .down, .button = .left, .x = link_x, .y = link_y });
+            // Link activation is a click (release), not a press; the latter may
+            // still become a text-selection drag.
+            try std.testing.expect(workbench.activeTab().? == active);
+            try dispatchWindowPointer(workbench, .{ .kind = .up, .button = .left, .x = link_x, .y = link_y });
+            // Opening a preview is deferred past the originating mouse handler.
+            try std.testing.expect(workbench.activeTab().? == active);
+            const deadline = time_compat.milliTimestamp(io) + 2_000;
+            while (!std.mem.eql(u8, @import("../../browser/extensionEditor.zig").fromTab(workbench.activeTab().?).?.input.identifier, "pub.system-ext") and time_compat.milliTimestamp(io) < deadline) {
+                _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+            }
+            try std.testing.expectEqualStrings("pub.system-ext", @import("../../browser/extensionEditor.zig").fromTab(workbench.activeTab().?).?.input.identifier);
+            // Exact-ID search includes installed results before querying Marketplace.
+            service.gallery_url = try allocator.dupe(u8, "http://127.0.0.1:1");
+            try view.input_box.setValue("@id:pub.user-ext");
+            try std.testing.expectEqual(@as(usize, 1), view.rows.len);
+            try std.testing.expectEqualStrings("pub.user-ext", view.rows[0].identifier);
+            try view.input_box.setValue("@sort:updateDate");
+            try std.testing.expect(workbench.extensions_controller.view.?.model.isVisible("workbench.views.extensions.installed"));
+            try std.testing.expectEqual(@as(usize, 1), view.rows.len);
+            try std.testing.expectEqualStrings("pub.user-ext", view.rows[0].identifier);
+        }
+    };
 }
