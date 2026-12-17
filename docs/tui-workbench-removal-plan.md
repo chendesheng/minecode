@@ -1099,7 +1099,7 @@ Make each checker change in the same change as the corresponding migration.
   editor-view factory. Disposal, injected-service and startup-order tests
   enter `DesktopMain.createWorkbench` and stop before `startup` where needed.
   The missing-parent regression covers the storage handoff on failure.
-- [ ] Move owner-specific cases into their matching upstream test paths and
+- [x] Move owner-specific cases into their matching upstream test paths and
   register them in the owning layer roots. Preserve terminal integration
   scenarios and all existing behavior assertions.
   The mounted merge command, retry and disposal case runs through
@@ -1151,7 +1151,8 @@ Make each checker change in the same change as the corresponding migration.
   integration tests by name. The next batch moved 56 candidates to six
   suites. Through `667735ddc`, a further 78 have moved, including
   one watcher case initially classified as window integration.
-  Of the original 311, 177 remain and 89 still need owner review.
+  The last 70 moves bring the total to 204 at `12be5829d`.
+  The inventory records why the other 107 cases stay in the window suite.
 - [x] The benchmark default and help use `src/vs/workbench/browser/workbench.zig`.
 - [x] Run the before/after comparison with the same fixed baseline input.
 - [x] Update [design](design.md), [terminal UI](terminal-ui.md), the
@@ -3047,3 +3048,17 @@ At `667735ddc` on macOS arm64, `zig build check-tests check-workbench
 after resolving a shadowed name and an unused layout binding. This
 covers compilation and discovery of the 78 additional moves. It does
 not rerun the installed application.
+
+### Mounted suite verification on 2026-12-17
+
+At `12be5829d`, all 311 titles from `455f83f55` were accounted for
+in their recorded destinations. The multisets of test names and
+`testing.expect*` / `t.expect*` calls across changed Zig files matched.
+This comparison checks for dropped cases and assertions. The TUI root
+also discovers top-level tests from suites it now imports.
+
+On macOS arm64, `zig build check check-tests check-workbench test-tui -Dtest-workers=4 -Dfast-dev -j2 --summary all`
+passed 133/133 steps with zero production import exceptions. The
+unfiltered TUI run passed 2,728 tests and skipped 96. This batch
+includes compilation of the other layer roots. Installed application
+and performance results remain tied to their earlier production revisions.

@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `667735ddc`.
+This snapshot covers the 2026-12-17 working tree based on `12be5829d`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -655,6 +655,61 @@ file tracker fixture with cases 94–96. The 177 remaining cases comprise
 | `abstractTaskService.test.zig` | 292–294 |
 | `extensionEditor.test.zig` | 236 |
 | `workspaceTrust.test.zig` | 302 |
+
+By `12be5829d`, the following 70 additional cases had moved. All 204
+moves retain the original title. The TUI test root instantiates the
+mounted suites. Editor suites take the window fixture as a parameter,
+keeping their imports independent of the workbench and terminal.
+
+| Suite | Original ordinals |
+| --- | --- |
+| `configurationService.test.zig` | 8–9, 80, 91 |
+| `multiEditorTabsControl.test.zig` | 135, 168, 259 |
+| `diffEditorInput.test.zig` | 228 |
+| `codeeditor.test.zig` | 194, 201, 254, 258, 260 |
+| `textEditorPane.test.zig` | 10 |
+| `extHostApiCommands.test.zig` | 34 |
+| `stickyScroll.test.zig` | 6 |
+| `findController.test.zig` | 79, 136, 269, 276 |
+| `linesOperations.test.zig` | 261, 271 |
+| `multicursor.test.zig` | 262 |
+| `wordPartOperations.test.zig` | 263 |
+| `cursorUndo.test.zig` | 264 |
+| `indentation.test.zig` | 275 |
+| `viewportSemanticTokens.test.zig` | 296 |
+| `wordHighlighter.test.zig` | 235 |
+| `referencesModel.test.zig` | 117–118, 255, 280 |
+| `contentHover.test.zig` | 133, 229, 234, 299, 300 |
+| `markerHoverParticipant.test.zig` | 230–231, 233 |
+| `codeAction.test.zig` | 214 |
+| `openDocumentLink.test.zig` | 281, 287 |
+| `markdownEditorDiagnostics.test.zig` | 282–284 |
+| `markdownEditorRename.test.zig` | 288–289 |
+| `markdownEditorLanguageFeatures.test.zig` | 285–286 |
+| `github.test.zig` | 309 |
+| `smoke.test.zig` | 295, 310 |
+| `diffEditorCommandsService.test.zig` | 213, 232 |
+| `documentSymbolsOutline.test.zig` | 176–177 |
+| `editorService.test.zig` | 122 |
+| `statusbarPart.test.zig` | 87 |
+| `explorerView.test.zig` | 45, 55–56, 61–63, 305 |
+| `layout.test.zig` | 178, 200 |
+| `modelInjectedText.test.zig` | 243–244 |
+
+The 107 cases remaining in `src/tui/workbench.test.zig` include 88
+initial window cases (all except 97) and the 19 cases below. Each tests
+an interaction across owners. The pin has no matching single-owner test
+for the complete interaction. In particular, `treeview.test.ts` tests
+the extension tree data provider and `listWidget.test.ts` exercises
+the base widget. Neither owns workbench list commands or their settings.
+
+| Ordinals | Window interaction under test |
+| --- | --- |
+| 92–93 | Restoration creates the workspace watcher, then workspace and settings changes reach the native disk provider. |
+| 151–160 | Workbench commands, focus and context keys target the registered lists. Settings propagate to live Explorer and Search trees. |
+| 179–180 | Simple Browser command and API share the window opener. Ports use Quick Input and the workspace tunnel provider with a fake terminal. |
+| 210–211, 239, 241 | Markdown and JSON clients respond to window configuration, workspace changes, shared models and activation without visible editors. |
+| 265 | Clipboard commands and caret edits share the mounted editor's undo stack, selection and UTF-8 ranges. |
 
 ## Migration ledger
 
