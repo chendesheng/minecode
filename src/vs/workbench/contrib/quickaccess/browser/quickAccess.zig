@@ -191,7 +191,6 @@ pub const QuickAccessService = struct {
     on_show: @import("../../../../base/common/event.zig").Emitter(void),
     on_hide: @import("../../../../base/common/event.zig").Emitter(void),
     ui_window: ?*ui.Window = null,
-    cursor_provider: ?ui.Window.CursorRegistration = null,
     before_paint: ?ui.Window.BeforePaintRegistration = null,
     render_host: ?RenderHost = null,
 
@@ -233,7 +232,6 @@ pub const QuickAccessService = struct {
         self.host = host;
         self.file_session_active = false;
         self.ui_window = null;
-        self.cursor_provider = null;
         self.before_paint = null;
         self.render_host = null;
         self.on_show = .init(allocator);
@@ -358,10 +356,6 @@ pub const QuickAccessService = struct {
 
     fn detachWindow(self: *QuickAccessService) void {
         if (self.ui_window) |window| _ = window.document().removeEventListener(self.listeners());
-        if (self.cursor_provider) |reg| {
-            self.cursor_provider = null;
-            if (self.ui_window) |prev| prev.removeCursorProvider(reg);
-        }
         if (self.before_paint) |reg| {
             self.before_paint = null;
             if (self.ui_window) |prev| prev.removeBeforePaint(reg);
@@ -376,11 +370,6 @@ pub const QuickAccessService = struct {
         self.ui_window = win;
         self.render_host = render_host;
         errdefer self.detachWindow();
-        self.cursor_provider = try win.addCursorProvider(.{
-            .context = self,
-            .resolve = resolveCursor,
-            .priority = 120,
-        });
         if (render_host != null) {
             self.before_paint = try win.addBeforePaint(.{
                 .context = self,
@@ -398,15 +387,6 @@ pub const QuickAccessService = struct {
         self.widget.caps = host.border_capabilities(host.context);
         self.widget.open_to_bottom = host.open_to_bottom(host.context);
         try self.render(container);
-    }
-
-    fn resolveCursor(context: *anyopaque) ui.Window.CursorResult {
-        const self: *QuickAccessService = @ptrCast(@alignCast(context));
-        if (!self.isOpen()) return .pass;
-        if (self.ui_window) |win| {
-            if (win.textCursor()) |caret| return .{ .caret = caret };
-        }
-        return .suppress;
     }
 
     pub fn deinit(self: *QuickAccessService) void {
