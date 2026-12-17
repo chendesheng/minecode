@@ -761,15 +761,7 @@ pub const TerminalWorkbench = struct {
             .menus = &self.menu_service,
             .context_menu = &self.context_menu_service,
             .context_keys = &self.core.context_keys,
-            .host = .{
-                .context = self,
-                .request_frame = struct {
-                    fn run(context: *anyopaque) void {
-                        const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        host.requestFrame();
-                    }
-                }.run,
-            },
+            .window = self.ui_window,
             .terminal = self.terminal_controller.editorTabActions(),
         };
         self.part.attachWindow(&self.window_events);
@@ -1221,7 +1213,7 @@ pub const TerminalWorkbench = struct {
             .drop = self.editor_drop_target.tabDrag(),
             .layout = self.layout_api,
             .io = self.async_io,
-            .report_error = reportTitleActionError,
+            .statusbar = self.statusbar_api,
         };
         self.panel_part.panes = self.pane_composite_api;
         self.activity_bar_part.panes = self.pane_composite_api;
@@ -2773,11 +2765,6 @@ pub const TerminalWorkbench = struct {
     pub fn activeSidebarViewContainer(self: *const TerminalWorkbench) ?*view_pane_container_mod.ViewPaneContainer {
         const id = self.activity_bar_part.active_id orelse return null;
         return self.sidebar_part.getViewPaneContainer(id);
-    }
-
-    fn reportTitleActionError(context: *anyopaque, err: anyerror) void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        self.statusbar.setStatusHint("Editor title action failed: {s}", .{@errorName(err)});
     }
 
     pub fn clearTabHover(self: *TerminalWorkbench) void {

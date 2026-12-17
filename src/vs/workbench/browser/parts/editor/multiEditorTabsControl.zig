@@ -278,7 +278,7 @@ pub const MultiEditorTabsControl = struct {
     drop: TabDrag,
     layout: @import("../../../services/layout/browser/layoutService.zig").IWorkbenchLayoutService,
     io: std.Io,
-    report_error: *const fn (*anyopaque, anyerror) void,
+    statusbar: @import("../../../services/statusbar/browser/statusbar.zig").IStatusbarService,
     hovered_pane: ?*GroupView = null,
     hovered_tab: ?*Tab = null,
     hovered_toolbar: ?[]const u8 = null,
@@ -356,7 +356,6 @@ pub const MultiEditorTabsControl = struct {
         self.menus.groups.part.service.activateGroup(pane.group);
         if (event.button == .left and !event.mods.shift and !event.mods.ctrl and self.doubleClick(pane, event)) return;
 
-        const host = self.menus.host;
         const menu = self.menus.context_menu.interface();
         switch (target) {
             .dropdown => |slot| {
@@ -364,15 +363,15 @@ pub const MultiEditorTabsControl = struct {
                 const tab = pane.activeTab() orelse return;
                 const dropdown = tab.title_dropdown orelse return;
                 if (!std.mem.eql(u8, dropdown.action_id, pane.toolbar_hits.items[slot].id)) return;
-                dropdown.show(dropdown.context, pane.group.id, menu, .mouse(event)) catch |err| self.report_error(host.context, err);
+                dropdown.show(dropdown.context, pane.group.id, menu, .mouse(event)) catch |err| self.reportTitleActionError(err);
             },
             .toolbar => |slot| {
                 if (event.button != .left or slot >= pane.toolbar_hits.items.len) return;
                 const action = pane.toolbar_hits.items[slot];
                 if (!action.enabled) return;
-                pane.title_control.runAction(action, menu, .mouse(event), event.mods.alt or event.mods.shift) catch |err| self.report_error(host.context, err);
+                pane.title_control.runAction(action, menu, .mouse(event), event.mods.alt or event.mods.shift) catch |err| self.reportTitleActionError(err);
                 if (self.menus.context_menu.current == null) self.layout.focusPart(.editor);
-                host.request_frame(host.context);
+                self.menus.window.requestPresentation();
             },
             .overflow => if (event.button == .left) {
                 _ = self.menus.showOverflowMenu(pane, .mouse(event)) catch false;
@@ -406,6 +405,12 @@ pub const MultiEditorTabsControl = struct {
                 self.arm(pane, null, event);
             },
         }
+    }
+
+    fn reportTitleActionError(self: *MultiEditorTabsControl, err: anyerror) void {
+        var buffer: [256]u8 = undefined;
+        const message = std.fmt.bufPrint(&buffer, "Editor title action failed: {s}", .{@errorName(err)}) catch return;
+        self.statusbar.showHint(message);
     }
 
     fn selectTab(self: *MultiEditorTabsControl, pane: *GroupView, tab: *Tab, index: usize, mods: ui.Modifiers) !void {
@@ -476,7 +481,7 @@ pub const MultiEditorTabsControl = struct {
         } else {
             _ = pane.group.model.pin(previous.tab.input) catch {};
         }
-        self.menus.host.request_frame(self.menus.host.context);
+        self.menus.window.requestPresentation();
         return true;
     }
 

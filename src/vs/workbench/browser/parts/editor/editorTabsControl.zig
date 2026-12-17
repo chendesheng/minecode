@@ -71,9 +71,7 @@ pub const TerminalTabActions = struct {
     rename: *const fn (*anyopaque, *Tab) anyerror!void,
 };
 
-/// EditorTabsControl.onTabContextMenu uses a scoped context for the picked
-/// editor, not the active editor. The native host supplies only the anchor,
-/// frame invalidation and terminal-pane commands that require native I/O.
+/// EditorTabsControl.onTabContextMenu scopes commands to the picked editor.
 pub const EditorTabsControl = struct {
     allocator: std.mem.Allocator,
     groups: *GroupActions,
@@ -81,10 +79,7 @@ pub const EditorTabsControl = struct {
     context_menu: *context_menus.ContextMenuService,
     context_keys: *const contextkey.IContextKeyService,
     terminal: TerminalTabActions,
-    host: struct {
-        context: *anyopaque,
-        request_frame: *const fn (*anyopaque) void,
-    },
+    window: *ui.Window,
 
     const Context = struct {
         owner: *EditorTabsControl,
@@ -128,7 +123,7 @@ pub const EditorTabsControl = struct {
 
         fn run(self: *Context, id: []const u8) !void {
             const owner = self.owner;
-            defer owner.host.request_frame(owner.host.context);
+            defer owner.window.requestPresentation();
             const pane = self.groupView() orelse return;
             if (std.mem.startsWith(u8, id, "overflow:")) {
                 const index = std.fmt.parseInt(usize, id[9..], 10) catch return;
