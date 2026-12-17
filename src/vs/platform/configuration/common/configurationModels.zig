@@ -472,30 +472,55 @@ pub const ConfigurationChange = struct {
             try compareConfigurationContents(self.allocator, &self.keys, before, after, if (from) |model| &model.contents else &empty, if (to) |model| &model.contents else &empty);
         }
 
-        var identifiers: std.ArrayList([]const u8) = .empty;
-        for ([_]?*const ConfigurationModel{ from, to }) |maybe_model| {
-            const model = maybe_model orelse continue;
-            for (model.overrides) |override_value| {
-                for (override_value.identifiers) |identifier| try appendUnique(self.allocator, &identifiers, identifier);
-            }
-        }
-        for (identifiers.items) |identifier| {
-            var old = try overrideContents(self.allocator, from, identifier);
+        const previous = try self.getAllOverrideIdentifiers(from);
+        const current = try self.getAllOverrideIdentifiers(to);
+        if (to) |model| for (current) |id| {
+            if (!containsIdentifier(previous, id)) try self.copyOverrideKeys(model, id);
+        };
+        if (from) |model| for (previous) |id| {
+            if (!containsIdentifier(current, id)) try self.copyOverrideKeys(model, id);
+        };
+        const old_model = from orelse return;
+        const new_model = to orelse return;
+        for (previous) |id| {
+            if (!containsIdentifier(current, id)) continue;
+            var old = try overrideContents(self.allocator, old_model, id);
             defer old.deinit();
-            var new = try overrideContents(self.allocator, to, identifier);
+            var new = try overrideContents(self.allocator, new_model, id);
             defer new.deinit();
             var keys: std.ArrayList([]const u8) = .empty;
             try compareConfigurationContents(self.allocator, &keys, old.getKeys(), new.getKeys(), &old.contents, &new.contents);
-            if (keys.items.len == 0) continue;
-            for (self.overrides.items) |*entry| {
-                if (!std.mem.eql(u8, identifier, entry.identifier)) continue;
-                for (entry.keys) |key| try appendUnique(self.allocator, &keys, key);
-                entry.keys = keys.items;
-                break;
-            } else {
-                try self.overrides.append(.{ .identifier = identifier, .keys = keys.items });
-            }
+            if (keys.items.len != 0) try self.mergeOverride(id, &keys);
         }
+    }
+
+    fn getAllOverrideIdentifiers(self: *ConfigurationChange, model: ?*const ConfigurationModel) ![]const []const u8 {
+        const source = model orelse return &.{};
+        var identifiers: std.ArrayList([]const u8) = .empty;
+        for (source.overrides) |value| {
+            for (value.identifiers) |id| try appendUnique(self.allocator, &identifiers, id);
+        }
+        return identifiers.items;
+    }
+
+    // Added and removed identifiers need only the keys in declaration
+    // order. Their values never participate in a comparison.
+    fn copyOverrideKeys(self: *ConfigurationChange, model: *const ConfigurationModel, id: []const u8) !void {
+        const borrowed = try model.getKeysForOverrideIdentifier(self.allocator, id);
+        var keys: std.ArrayList([]const u8) = .empty;
+        try keys.ensureTotalCapacityPrecise(self.allocator, borrowed.len);
+        for (borrowed) |key| keys.appendAssumeCapacity(try self.allocator.dupe(u8, key));
+        try self.mergeOverride(id, &keys);
+    }
+
+    fn mergeOverride(self: *ConfigurationChange, identifier: []const u8, keys: *std.ArrayList([]const u8)) !void {
+        for (self.overrides.items) |*entry| {
+            if (!std.mem.eql(u8, identifier, entry.identifier)) continue;
+            for (entry.keys) |key| try appendUnique(self.allocator, keys, key);
+            entry.keys = keys.items;
+            return;
+        }
+        try self.overrides.append(.{ .identifier = identifier, .keys = keys.items });
     }
 
     pub fn event(self: *const ConfigurationChange, source: configuration.ConfigurationTarget) configuration.Change {
@@ -519,10 +544,9 @@ fn compareConfigurationContents(allocator: Allocator, keys: *std.ArrayList([]con
     }
 }
 
-fn overrideContents(allocator: Allocator, model: ?*const ConfigurationModel, identifier: []const u8) !ConfigurationModel {
+fn overrideContents(allocator: Allocator, source: *const ConfigurationModel, identifier: []const u8) !ConfigurationModel {
     var result = try ConfigurationModel.initEmpty(allocator);
     errdefer result.deinit();
-    const source = model orelse return result;
     const arena = result.arena.allocator();
     // getContentsForOverrideIdentifer: matching combined identifiers first,
     // then the individual identifier.
