@@ -1128,8 +1128,13 @@ Make each checker change in the same change as the corresponding migration.
   `TestWindow.initWithOptions` and the modal group fixture renders
   through its UI window. The same TUI root runs 21 Settings editor cases in
   `settingsEditor2.test.zig` and three Settings JSON renderer lifecycle
-  cases in `preferencesContribution.test.zig`. Keyboard and terminal
-  integration cases remain in TUI.
+  cases in `preferencesContribution.test.zig`. The Markdown extension
+  owns 12 mounted preview cases in `src/test/preview.test.zig`. Eight
+  mounted cases follow `diffEditorCommandsService.test.zig`. The five
+  restored Multi Diff scenarios follow the SCM resolver, input, file list
+  and layout debug suites. All 25 still use the TUI root and desktop test
+  window. The remaining 316 cases in `src/tui/workbench.test.zig` include
+  integration scenarios and owner-specific tests still to classify.
 - [x] The benchmark default and help use `src/vs/workbench/browser/workbench.zig`.
 - [x] Run the before/after comparison with the same fixed baseline input.
 - [x] Update [design](design.md), [terminal UI](terminal-ui.md), the
@@ -2967,3 +2972,12 @@ retained 206,101 extra bytes. Workbench creation and opening account
 for 282,912 more, the baseline SCM stage for 23,715 fewer and the frame
 for 53,096 fewer. Linux, Windows ConPTY and the online suite remain
 unverified in this batch.
+
+### Mounted test move at `a288e763d`
+
+After the release follow-up, the first compilation found name collisions
+in the Multi Diff fixtures. The mounted cases now share the existing
+imports. On macOS arm64, `zig build check-tests check-workbench -j2
+--summary all` passed all 124 steps with zero production exceptions.
+This checked compilation and reachability. Runtime results above predate
+the moves.
