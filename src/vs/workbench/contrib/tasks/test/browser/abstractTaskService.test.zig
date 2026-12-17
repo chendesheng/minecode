@@ -966,3 +966,104 @@ test "task.autoDetect off hides contributed task types" {
         try std.testing.expect(!std.mem.eql(u8, item.item.id, "fake-provider"));
     }
 }
+
+const Allocator = std.mem.Allocator;
+const seedFile = window_fixture.seedFile;
+const window_fixture = @import("../../../../test/browser/workbenchTestServices.zig");
+
+pub fn MountedTests(comptime Desktop: type, comptime createView: anytype) type {
+    const TestWindow = window_fixture.TestWindow(Desktop.TerminalWorkbench, createView);
+    const waitForContributions = TestWindow.waitForContributions;
+    const restoreContributions = TestWindow.restoreContributions;
+    return struct {
+        test "Workbench: build progress joins matching tasks and handles termination before inactive" {
+            const window = try TestWindow.init(std.testing.allocator, std.testing.io, &.{}, 80, 24);
+            defer window.deinit();
+            const wb = window.workbench;
+            try restoreContributions(wb);
+            const changes = &wb.task_host.?.service.?.on_did_state_change;
+            const progress = &wb.progress_service;
+            const before = progress.tasks.items.len;
+            var event = @import("../../common/taskService.zig").TaskEvent{ .id = "one", .task = .null, .terminal_id = 1, .kind = .active, .group = .build };
+            try changes.fire(event);
+            try std.testing.expectEqual(before, progress.tasks.items.len);
+            event.has_problem_matchers = true;
+            try changes.fire(event);
+            event.id = "two";
+            try changes.fire(event);
+            try std.testing.expectEqual(before + 1, progress.tasks.items.len);
+            const task = progress.tasks.items[before];
+            try std.testing.expectEqualStrings("Building...", task.text);
+            try std.testing.expectEqualStrings("workbench.action.tasks.showTasks", task.command.?);
+            event.kind = .inactive;
+            try changes.fire(event);
+            try std.testing.expectEqual(before + 1, progress.tasks.items.len);
+            event.id = "one";
+            event.kind = .terminated;
+            try changes.fire(event);
+            event.kind = .inactive;
+            try changes.fire(event);
+            try std.testing.expectEqual(before, progress.tasks.items.len);
+        }
+
+        test "Workbench: task status at Restored and one automatic task at Eventually" {
+            try checkAutomaticTaskPermission("on", 1, false);
+        }
+
+        test "Workbench: a folder cannot authorize its automatic tasks or override a user opt-out" {
+            try checkAutomaticTaskPermission(null, 0, true);
+            try checkAutomaticTaskPermission("off", 0, false);
+        }
+
+        fn checkAutomaticTaskPermission(setting: ?[]const u8, expected_runs: usize, expect_prompt: bool) !void {
+            const a = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+            defer a.free(root);
+            try tmp.dir.createDirPath(io, ".minecode");
+            try tmp.dir.writeFile(io, .{
+                .sub_path = ".minecode/tasks.json",
+                .data =
+                \\{"version":"2.0.0","tasks":[{"label":"auto","type":"shell","command":"echo auto","runOptions":{"runOn":"folderOpen"}}]}
+                ,
+            });
+            try tmp.dir.writeFile(io, .{ .sub_path = ".minecode/settings.json", .data = "{\"task.allowAutomaticTasks\":\"on\"}" });
+            const contents = if (setting) |value| try std.fmt.allocPrint(a, "{{\"task.allowAutomaticTasks\":\"{s}\"}}", .{value}) else try a.dupe(u8, "{}");
+            defer a.free(contents);
+            const settings = try seedFile(a, io, &tmp, "settings.json", contents);
+            defer a.free(settings);
+            const window = try TestWindow.initWithOptions(a, io, &.{}, 100, 24, .{ .initial_workspace_folders = &.{root} }, null);
+            defer window.deinit();
+            const wb = window.workbench;
+            const service = try wb.task_host.?.getService();
+            const previous = service.on_did_state_change.listenerCount();
+            try wb.setUserSettingsPaths(&.{settings});
+            const Probe = struct {
+                runs: usize = 0,
+                fn run(context: *anyopaque, _: std.mem.Allocator, _: std.json.Value) !?*@import("../../../terminal/browser/terminalInstance.zig").TerminalInstance {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    self.runs += 1;
+                    return null;
+                }
+            };
+            var probe: Probe = .{};
+            const real_host = service.host;
+            defer service.host = real_host;
+            service.host = .{ .context = &probe, .workspace = real_host.workspace, .run_terminal = Probe.run };
+            try restoreContributions(wb);
+            try std.testing.expectEqual(previous + 1, service.on_did_state_change.listenerCount());
+            try std.testing.expectEqual(@as(usize, 0), probe.runs);
+            try wb.lifecycle.setPhase(.Eventually);
+            try waitForContributions(wb);
+            try std.testing.expectEqual(expected_runs, probe.runs);
+            try std.testing.expectEqual(expect_prompt, wb.dialog_service.model.dialogs.items.len != 0);
+            if (expect_prompt) wb.dialog_service.model.close(null);
+            try service.on_did_change_task_config.fire({});
+            try std.testing.expectEqual(expected_runs, probe.runs);
+            wb.lifecycle.shutdown(.quit);
+            try std.testing.expectEqual(previous, service.on_did_state_change.listenerCount());
+        }
+    };
+}
