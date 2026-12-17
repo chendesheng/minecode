@@ -459,8 +459,18 @@ pub const ConfigurationChange = struct {
     pub fn compare(self: *ConfigurationChange, from: ?*const ConfigurationModel, to: ?*const ConfigurationModel) !void {
         const before = if (from) |model| model.getKeys() else &.{};
         const after = if (to) |model| model.getKeys() else &.{};
-        const empty: Value = .{ .object = .empty };
-        try compareConfigurationContents(self.allocator, &self.keys, before, after, if (from) |model| &model.contents else &empty, if (to) |model| &model.contents else &empty);
+        // compareConfigurationContents uses the complete key list when
+        // adding or deleting a model. Copy the normalized keys into the
+        // event arena before the source model can be disposed. A combined
+        // event must still merge duplicate keys from successive scopes.
+        if (self.keys.items.len == 0 and (from == null or to == null)) {
+            const keys = if (from == null) after else before;
+            try self.keys.ensureTotalCapacityPrecise(self.allocator, keys.len);
+            for (keys) |key| self.keys.appendAssumeCapacity(try self.allocator.dupe(u8, key));
+        } else {
+            const empty: Value = .{ .object = .empty };
+            try compareConfigurationContents(self.allocator, &self.keys, before, after, if (from) |model| &model.contents else &empty, if (to) |model| &model.contents else &empty);
+        }
 
         var identifiers: std.ArrayList([]const u8) = .empty;
         for ([_]?*const ConfigurationModel{ from, to }) |maybe_model| {

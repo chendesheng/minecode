@@ -508,8 +508,17 @@ test "configuration: compare and delete workspace folder configuration" {
     var added = configuration_models.ConfigurationChange.init(arena.allocator());
     var removed = configuration_models.ConfigurationChange.init(arena.allocator());
     {
-        var model = try configuration_models.ConfigurationModel.fromJson(allocator,
-            \\{"editor.lineNumbers":"off","editor.fontSize":12,"[typescript]":{"editor.wordWrap":"off"}}
+        // Use the explicit raw keys supplied by the upstream configuration
+        // fixture. The terminal JSONC reader stores override blocks separately.
+        var model = try modelWithOverride(
+            allocator,
+            \\{"editor":{"lineNumbers":"off","fontSize":12},"[typescript]":{"editor.wordWrap":"off"}}
+        ,
+            &.{ "editor.lineNumbers", "editor.fontSize", "[typescript]" },
+            "typescript",
+            \\{"editor":{"wordWrap":"off"}}
+        ,
+            &.{"editor.wordWrap"},
         );
         defer model.deinit();
         try added.compare(null, &model);
