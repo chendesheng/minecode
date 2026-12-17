@@ -145,6 +145,56 @@ or through WorkerIo with one. Paths starting with `../ui/` are relative to
 `src/` too. These rows describe dispatch possibilities, including tests.
 They do not prove execution, disposal order or coverage of every branch.
 
+## Command and interaction captures
+
+The [command changes](workbench-command-changes.csv) compare `77bfe5bd2`
+with `780a82a4a` on macOS arm64, Zig 0.17.1. Two temporary source
+exports ran the same TUI probe in Debug with `-Dfast-dev -j2`. Each
+created an empty 110×24 TestWindow. The probe called
+`commands.menus.getMenuItems` for every registered menu ID before
+opening `workbench.action.openDefaultKeybindingsFile` and reading the
+editor model. Conditions use `Expr.serialize`. Registration order
+within each menu and file order for shortcuts are zero-based. The CSV
+omits identical rows, comparing them with multiplicity and ignoring
+index shifts. Changed rows appear once per revision. Submenus have
+no command precondition, alternate or hidden flag in this capture.
+
+| Surface | Baseline | Candidate | Observed change |
+| --- | ---: | ---: | --- |
+| Menu IDs | 31 | 38 | Seven new menus |
+| Menu rows including CommandPalette | 728 | 775 | 47 additions and 12 replacements |
+| Default keybindings | 343 | 382 | 39 additions and four changed conditions |
+| Registered command fixture | 800 | 823 | 23 additions and three replacements |
+
+All original menu and item ID pairs and command and key pairs remain.
+Unchanged rows retain their relative order. The Markdown shortcuts now
+exclude notebook focus and the toggle also guards terminal focus. The
+Problems shortcuts use the registered view visibility key. These are
+registration snapshots. They do not establish visibility, precedence or
+handler behavior in every possible context.
+
+The [palette fixture](../src/tui/fixtures/workbench-palette.jsonl)
+also captures commands outside the palette. The 80×24 test takes
+picks before and after opening `palette.txt` containing `palette`.
+The registration metadata for both breadcrumb focus actions and
+`rerunSearchEditorSearch` changed. The [frame fixtures](../src/tui/test/golden/)
+for the empty window, workspace and dirty close dialog are byte-identical
+to the baseline. The latter two now request a 28-column sidebar explicitly.
+At 80 columns the new default is narrower. The cases in
+`src/tui/workbench.test.zig` define the exact file contents, settings
+and input sequences.
+
+The startup probe in the same suite observes Ready, user settings and
+native listeners before contributions, editor serializers before context
+keys and mounted parts, and native window construction after startup.
+The shutdown cases cover outstanding restore callbacks and Quick Diff
+disposal while its editor is still alive. The application test checks
+session persistence between willShutdown and didShutdown. Tab body
+focus, strip insertion, cross-group moves, sash release and cancellation
+are asserted by the cases indexed in the [view audit](view-audit.md).
+These assertions cover specific transitions. They do not trace every
+object's lifetime.
+
 ## Direct importers
 
 These are explicit Zig imports. Paths here are relative to `src/`, with

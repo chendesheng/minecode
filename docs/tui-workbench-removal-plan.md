@@ -112,11 +112,14 @@ Keep existing child processes for the PTY host and extension host.
   CSS and tests. Record the first differing method and its effect. Classify
   each responsibility as a browser API, upstream application behavior,
   native service binding or Minecode-only product behavior.
-- [ ] Capture the command palette, menus, keybindings, startup and disposal
+- [x] Capture the command palette, menus, keybindings, startup and disposal
   order, representative terminal frames, focus and drag behavior. Record the
   build flags, terminal size, fixture contents and platform for performance
   comparisons. Keep the benchmark input identical across both revisions by
   supplying a fixed copy of the baseline file outside production sources.
+  The [captures](workbench-shell-inventory.md#command-and-interaction-captures)
+  include the menu and shortcut differences, frame fixtures and lifecycle
+  assertions. See the dated verification entries for timing and memory.
 - [ ] Add regressions before changing each path. When the pin and the old
   behavior differ, document the difference and test the upstream contract
   unless it is an explicit Minecode product choice.
