@@ -9,7 +9,8 @@
 //! The portable behavior is ported from
 //! `vscode/extensions/markdown-language-features/src/preview/preview.ts`,
 //! `preview-src/index.ts` and `preview-src/scroll-sync.ts`. The webview/DOM
-//! layer mounts the visible rows under the preview tab; the
+//! layer delegates pointer input on the mounted body. Virtual rows use
+//! cells relative to that body for selection, scrolling and links. The
 //! renderer and scroll model live under
 //! `src/vs/editor/common/markdown` and
 //! `src/extensions/markdown-language-features`. Displayable images are published as
@@ -225,9 +226,6 @@ pub const MarkdownPreview = struct {
             fn paint(ctx: *anyopaque, x: usize, y: usize, w: usize, h: usize) !void {
                 try get(ctx).paint(x, y, w, h);
             }
-            fn pointer(ctx: *anyopaque, x: usize, y: usize) !?ui.Pointer {
-                return get(ctx).pointerAt(x, y);
-            }
             fn resize(ctx: *anyopaque, w: usize, h: usize) !void {
                 try get(ctx).resize(w, h);
             }
@@ -252,9 +250,21 @@ pub const MarkdownPreview = struct {
             // Like preview.ts onDidReceiveMessage, resolve the current
             // resource when the gesture completes. Opening it may close
             // this panel or replace its preview synchronously.
-            fn mouse(ctx: *anyopaque, tab: *Tab, event: *ui.MouseEvent) void {
-                const manager: *Manager = @ptrCast(@alignCast(ctx));
-                const click = fromTab(tab).?.handleMouse(event) orelse return;
+            fn onMouse(ctx: ?*anyopaque, event: *ui.MouseEvent) void {
+                if (event.default_prevented) return;
+                const tab: *Tab = @ptrCast(@alignCast(ctx.?));
+                const surface = tab.markdown_preview orelse return;
+                const body = surface.body.element orelse return;
+                if (event.current_target != body) return;
+                const origin = body.boundingRect();
+                var local = event.*;
+                local.x -|= origin.x.snap();
+                local.y -|= origin.y.snap();
+                event.preventDefault();
+                event.stopPropagation();
+                if (event.kind == .move) tab.hideEditorHovers();
+                const manager: *Manager = @ptrCast(@alignCast(surface.delegate));
+                const click = get(surface.context).handleMouse(&local) orelse return;
                 manager.handlePreviewClick(tab, click) catch |err| manager.reportLinkError(err);
             }
             fn setIo(ctx: *anyopaque, io: Io) void {
@@ -269,14 +279,20 @@ pub const MarkdownPreview = struct {
             .delegate = delegate,
             .custom_editor_view_type = if (owner.file_input != null) Manager.custom_editor_view_type else null,
             .body = &self.body,
-            .listener = .{ .context = owner, .key_down = Surface.onKeyDown },
-            .mouse = Surface.mouse,
+            .listener = .{
+                .context = owner,
+                .key_down = Surface.onKeyDown,
+                .mouse_down = Surface.onMouse,
+                .mouse_move = Surface.onMouse,
+                .mouse_up = Surface.onMouse,
+                .click = Surface.onMouse,
+                .wheel = Surface.onMouse,
+            },
             .theme = Surface.theme,
             .cancel_images = Surface.cancel,
             .context = self,
             .destroy = Surface.destroy,
             .paint = Surface.paint,
-            .pointer_at = Surface.pointer,
             .resize = Surface.resize,
             .set_async_io = Surface.setIo,
             .resource_changed = Surface.changed,

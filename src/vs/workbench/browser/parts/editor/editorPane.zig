@@ -164,13 +164,11 @@ pub const PreviewSurface = struct {
     delegate: *anyopaque,
     body: *@import("../../../../base/browser/ui/viewBody.zig").ViewBody,
     listener: ui.Listener,
-    mouse: *const fn (*anyopaque, *Tab, *ui.MouseEvent) void,
     theme: *const fn (*anyopaque, ?*const theme_colors_mod.ThemeColors) void,
     cancel_images: *const fn (*anyopaque) void,
     context: *anyopaque,
     destroy: *const fn (*anyopaque) void,
     paint: *const fn (*anyopaque, usize, usize, usize, usize) anyerror!void,
-    pointer_at: *const fn (*anyopaque, usize, usize) anyerror!?ui.Pointer,
     resize: *const fn (*anyopaque, usize, usize) anyerror!void,
     set_async_io: *const fn (*anyopaque, Io) void,
     resource_changed: *const fn (*anyopaque, []const u8) void,
@@ -558,12 +556,10 @@ pub const Tab = struct {
         if (self.registered_pane) |pane| {
             const mouse = pane.mouse orelse return false;
             _ = try mouse(pane.context, event, focus_gained);
-        } else if (self.markdown_preview) |preview| {
-            if (event.kind == .move) self.hideEditorHovers();
-            preview.mouse(preview.delegate, self, event);
         } else if (self.isDiff() or self.isMultiDiff()) {
             _ = self.handleDiffMouse(event) catch false;
         } else {
+            if (self.codeEditorControl() == null) return false;
             try self.ensureControllers();
             if (self.controllers == null) return false;
             _ = editor_input_dispatch.handleViewMouse(self.editor, self.view, event) catch |err| {
@@ -843,6 +839,7 @@ pub const Tab = struct {
     /// A pane that accepts window coordinates can receive pointer events
     /// directly from the box tree without the editor cell conversion.
     pub fn pointerElement(self: *const Tab, kind: ui.MouseKind) ?*ui.Node {
+        if (self.markdown_preview) |preview| return preview.body.element;
         if (self.registered_pane) |pane| if (pane.mouse == null) return self.element;
         if (self.terminal_control != null or self.view.dom_mouse) return self.element;
         // The results editor still owns scrolling over the query form.
@@ -855,15 +852,13 @@ pub const Tab = struct {
         return get_element(header.context);
     }
 
-    /// The pointer shape under a pane-relative cell. The tab resolves the
-    /// Markdown preview, the image pane and the diff
-    /// widget; every surface answers from its own style tree.
+    /// Pointer shape for panes that still receive pane-relative cells.
+    /// Mounted DOM controls use the window's hit-tested box directly.
     pub fn pointerAt(self: *Tab, x: usize, y: usize) !ui.Pointer {
         if (self.registered_pane) |pane| return pane.pointer(pane.context, x, y);
         if (self.terminal_control != null) return .text;
         if (self.multi_diff) |multi| return multi.vtable.pointer_at(multi.context, x, y);
         if (self.diff) |diff| return diff.widget.pointerAt(x, y);
-        if (self.markdown_preview) |preview| return (try preview.pointer_at(preview.context, x, y)) orelse .default;
         return self.view.pointerAt(x, y);
     }
 

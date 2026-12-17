@@ -1145,8 +1145,9 @@ pub fn EditorPart(comptime GroupView: type) type {
             const node = event.target orelse return;
             const group = self.viewForNode(node) orelse return;
             if (self.modal.view) |modal| if (group != modal) return;
+            const tab = group.activeTab() orelse return;
+            if (tab.pointerElement(event.kind)) |element| if (element.contains(node)) return;
             var hit = group.paneMouseEvent(event.*) orelse return;
-            if (hit.tab.pointerElement(event.kind)) |element| if (element.contains(node)) return;
             const active = group.group == self.service.activeGroup();
             if (!active and event.kind != .down and event.kind != .wheel) return;
             const focus_gained = event.kind == .down and !self.editor_focused;
