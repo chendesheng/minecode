@@ -145,6 +145,58 @@ composition boundary in `TerminalWorkbench`. Those are identified below.
 | 338–385 | Application | The old adapter attached workspace, status, theme and frame callbacks while constructing the Extensions view. Mounted view ownership now follows the registered container and service lifetimes. | Shared view lookup, view lifetime |
 | 394 | Application | The adapter used to open the extension editor and theme the active tab unconditionally. Extension editor opening goes through the editor service and presentation follows the mounted pane. | Shared view lookup, pane input |
 
+### Window declaration review
+
+The following tables identify the rows of `workbenchWindow.zig` by
+declaration start line in the [baseline](workbench-shell-baseline.csv).
+The [callback review](#receiver-and-callback-review) covers indirect calls.
+The [ledger](#migration-ledger) lists mounted behavior and tests.
+A service field indicates storage. Its presence alone does not establish
+that a window owns the corresponding feature.
+
+#### Fields and service storage
+
+| Lines | Responsibility | First divergence and current binding |
+| --- | --- | --- |
+| 260–271, 501–505, 516–517 | Native | The browser exposes its color scheme. The terminal theme controller adapts scheme changes and initializes the picker service. Window bindings still supply the palette. |
+| 301–302, 461–462, 522–525 | Application | The old window stored core startup state alongside features. DesktopMain initializes services and Workbench starts contributions, parts and restoration. |
+| 303–307, 582 | Application | ListService and tree controllers now drive the retained title control. The old window kept the query label beside both services. |
+| 308–310, 333, 411–412, 455 | Native | Concrete host, storage, secrets, opener and environment bindings replace the desktop process boundary. The desktop supplies window-scoped instances. |
+| 311–312, 315, 318–319, 322 | Application | Code editors register through CodeEditorService. Editors and groups expose services. Cross-editor highlights and diff commands use editor registrations. |
+| 313–314, 390–392, 401–405, 426 | Application | Views and containers now follow the registries. The old window cached active lists directly. Extensions builds its lists at composite creation. Activity subscriptions belong to container actions. |
+| 316–317, 366–372, 376–377, 418, 424–425 | Application | EditorPart owns groups and placement. The composition root still supplies concrete factories and editor opening services. Multi Diff resources come from registered sources. |
+| 320–321, 529–532 | Application | Preferences and preview editors use editor registrations and the resolver. Native bindings still assemble the factories. |
+| 323–325, 329–332 | Native | Zig allocators, the terminal view constructor and worker I/O replace ambient browser and worker facilities. The window owns the worker lifetime. |
+| 334–338, 351–358, 362–363 | Application | File, text model, working copy and bulk edit operations use registered services. The local disk provider and native opener remain injected bindings. |
+| 339–350 | Application | Output, Debug Console and testing use registered views. The old window retained panel instances and task terminal IDs. Task lifetime now follows the task controller. |
+| 359–361, 467–471, 488–490, 499–500 | Application | Actions and keybindings use scoped services and menus. Editor targeting follows the active control. The old host selected handlers directly. |
+| 373–374, 378, 393, 422–423, 539–541 | Browser | Window size, event delivery, pointer state and presentation scheduling now use the UI window and its queue. Size changes still enter through native resize. |
+| 380, 395–400, 554–557 | Application | Workbench creates the registered parts. Layout supplies placement and the parts own drag listeners, tab input, menus and presentation. |
+| 381, 384–386, 521, 527–528 | Application | Explorer and Outline now follow registered view creation and disposal. Breadcrumbs bind per group. The old host kept pane models and references between mounts. |
+| 394 | Application | Search requests can outlive the sidebar body. The workspace search service supplies both the mounted view and Search Editor. |
+| 406–409, 427–431 | Application | Status entries use StatusbarService. The old window maintained a fixed hint buffer and accessor. Editor and language status follow service events. |
+| 410, 414–415, 624–626 | Application | Notifications are created during Workbench startup. Dialog capture precedes the keybinding listener. The window still supplies concrete service instances. |
+| 413, 464–466 | Application | History and view state use window storage. Navigation and reopening resolve history through the service collection. |
+| 416 | Native | The terminal image service supplies protocol and cell measurements and propagates changes to stores. |
+| 417, 533–534, 537–538, 572, 575–581 | Application | Editor services and contributions own preview inputs, references, navigation, command targets and peek lifetime. Native link launching remains a service binding. |
+| 433–441, 443–444, 583, 587–590 | Application | The original window retained the Problems view, request, picker rows, memento and filter label. Marker services outlive the view. The mounted view controls quick fixes and filter layout. |
+| 442, 584–585 | Application | The panel creates Refactor Preview on demand. Placeholder visibility follows body availability and placement. |
+| 445–454, 463 | Application | WorkbenchContextKeysHandler follows workspace changes. Settings apply before Ready. The desktop still supplies configuration, paths and language defaults. |
+| 456–458 | Native | File watcher readiness enters the window queue. The settings binding consumes changes without inspecting state at paint. |
+| 472–478 | Application | Working copies and backups feed shutdown and editor services. The window retains concrete workspace service storage. |
+| 480–485, 546–548, 605 | Application | The clipboard contribution owns actions and service metadata. Native transport and terminal paste boundaries remain platform bindings. |
+| 494–498, 597, 599–604 | Application | Workbench, editor groups, parts and lists now set scoped contexts from focus and selection events. The old window kept subscriptions and updated unrelated keys together. |
+| 509–512, 515 | Browser | Terminal icon presentation maps registered icons to glyphs. Theme and token changes request presentation. The browser would apply icon fonts and style sheets. |
+| 518–520, 543–545, 549–553 | Application | Quick Input, accessible views, context menus and action widgets use mounted controls and scoped listeners. The window still supplies concrete services. |
+| 535–536 | Application | Tunnels use a registered view. The built-in extension host follows the active editor through its own subscriptions. |
+| 559–561 | Application | Contribution registration uses the common entry point and extension points. Window storage holds the enabled declarations and registry bindings. |
+| 564–571, 573–574, 586, 591–596 | Application | Language registrations now follow editor contributions and language owners. Semantic tokens subscribe to theme events. The desktop still assembles language adapters. |
+| 598 | Product | Minecode focus hints use the mounted target and window command context. |
+| 606–607, 610–612 | Application | Terminal service, suggestions, input and tabbed presentation follow terminal controllers and mounted instances. Focus determines the command target. |
+| 608–609 | Native | The native PTY host supplies process readiness to the terminal service. |
+| 629–630 | Application | The old PreviousState paired serialized groups with a factory registry. DesktopMain supplies the restoration payload and an initialized registry before opening the groups. |
+| 613–622 | Application | Git activation, model, revision provider, publish commands, SCM and Quick Diff used to share window storage. SCM mounts independently of activation and Git owns its provider and commands. Workspace trust mediates activation. |
+
 ### Pager declaration review
 
 The ranges below refer to declaration lines at `77bfe5bd2`, including
