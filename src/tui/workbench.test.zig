@@ -3512,10 +3512,11 @@ test "Workbench: Problems table mode renders rows and follows filter and tree sw
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const path = try seedFile(allocator, io, &tmp, "diag-table.txt", "one\ntwo\nthree");
+    // The absolute path matches both queries. The workspace-relative
+    // label and tree basename match neither, so only messages should match.
+    const path = try seedFile(allocator, io, &tmp, "boom-sec-root/diag-table.txt", "one\ntwo\nthree");
     defer allocator.free(path);
-    const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
-    defer allocator.free(root);
+    const root = std.fs.path.dirname(path).?;
 
     const workbench_window = try TestWindow.init(allocator, io, &.{path}, 110, 18);
     const workbench = workbench_window.workbench;
@@ -3715,7 +3716,7 @@ test "Workbench: Problems table mode renders rows and follows filter and tree sw
     defer sibling_rule.deinit();
     try workbench.setUserConfigurationValue("files.exclude", sibling_rule.value);
     try std.testing.expectEqual(3, view.table.?.length());
-    const sibling = try seedFile(allocator, io, &tmp, "diag-table.ts", "");
+    const sibling = try seedFile(allocator, io, &tmp, "boom-sec-root/diag-table.ts", "");
     defer allocator.free(sibling);
     try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_TOGGLE_EXCLUDED_FILES_ACTION_ID);
     try workbench.commands.execute(markers_common.Markers.MARKERS_VIEW_TOGGLE_EXCLUDED_FILES_ACTION_ID);
