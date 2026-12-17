@@ -13,7 +13,7 @@ fix (or the documented terminal exception), and the tests that cover it.
 
 | Interaction | Owner and evidence | Remaining work |
 | --- | --- | --- |
-| Mounted editor | `terminalEditorView.zig:1848` captures widget presses and `terminalEditorView.zig:1862` handles bubbling on the view root. `src/tui/workbench.test.zig:829`, `:1282`, `:8419` and `:18100` cover repeat presentation, wheel focus, split caret placement and hover selection. | `editorPart.zig:1147` and `editorGroupView.zig:1272` still resolve local events for composite panes. |
+| Mounted editor | `terminalEditorView.zig:1848` captures widget presses and `terminalEditorView.zig:1862` handles bubbling on the view root. `src/tui/workbench.test.zig:829`, `:1282`, `:8419` and `:18100` cover repeat presentation, wheel focus, split caret placement and hover selection. | `editorPart.zig:1147` and `editorGroupView.zig:1296` still resolve local events for composite panes. |
 | Editor keydown | `terminalEditorView.zig:1895` relays the original event through ViewController. `src/tui/workbench.test.zig:4996` checks cancellation of keydown and Tab. | `editorPane.zig:826` applies the uncanceled input. `editorPart.zig:1123` handles sequential focus. The terminal has no separate browser text input event. |
 | Group order and focus | `editorGroupView.zig:400` observes container focus. `src/tui/workbench.test.zig:1779` verifies group index changes. | Group selection still uses the active workbench part. |
 | Pointer capture | `ui/src/runtime/window_queue.zig:242` delivers reports from DesktopMain and focus hints. `ui/tests/window_queue.zig` checks delivery through capture. | Single terminal pointer. The window cancels capture on blur and geometry changes. |

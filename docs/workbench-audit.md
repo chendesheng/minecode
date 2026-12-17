@@ -122,8 +122,18 @@ construction. Minecode shares documents between panes and resolver
 entries. Each holds a reference to the document's registration. The
 editor service acquires and releases the pane references. Multi Diff
 applies changes in reference counts after publishing new resources.
-The resolver separately retains its own reference. Startup, final pane
-disposal and configuration still involve desktop bindings.
+The resolver separately retains its own reference. On discard, the
+tab control dismisses menus and clears hover, EditorOpening releases
+the working copies and the group destroys the pane. History observes
+the pane's disposal event while selection and content listeners are
+still valid. Startup and configuration still involve desktop bindings.
+
+The original copy failure path could release a shared document before
+the new pane had acquired a reference. The registration now owns its
+rollback inside `finishCopiedEditor`. The mounted group test injects
+allocation failure after creating the view, before adding it to the
+group. It checks the destination's model and tabs and the reference
+count for the source document.
 
 The pin's `EditorGroupView.doMoveOrCopyEditorAcrossGroups` fires
 `onWillMoveEditor` on the source before opening the destination. A
@@ -853,7 +863,7 @@ Show All Commands resolves the quick input service through its Action2 handler.
 * All 19 terminal command IDs now register through TerminalActions Action2 and explicit terminal service/view dependencies. Their existing palette order, label, category and native availability semantics are retained. TerminalContextKeys binds terminal counts, editor location, panel visibility and split state directly to instance/group and editor/view events. The palette snapshot now includes Action2 context expressions, including 22 previously unrecorded conditions. All 272 IDs, order, labels, categories and visibility were compared unchanged. The terminal split and move regressions check availability changes before rendering.
 * TerminalEditorService opens terminal inputs in the chosen editor group. TerminalService owns side-by-side placement, error-safe instance transfers between panel and editor, and selected-tab split/join/kill operations. TerminalActions resolves native menu IDs and rename-picker lifetimes; the shell supplies cell layout, focus and panel visibility.
 * EditorGroupView owns dirty-close detection, duplicate-group checks, reveal and save/revert veto decisions through EditorInput and the file dialog service. The window-close action uses the same file confirmation, reveals the first dirty editor per group, and saves/reverts before disposing the groups. The async custom-close callback, autosave confirmation buckets and progress service remain unported.
-* EditorGroupView owns persistent editor copying and opening the destination before closing the source for cross-group moves. The terminal controller creates independent terminal sessions. The desktop still supplies external registration cleanup and focus.
+* EditorGroupView owns persistent editor copying and opening the destination before closing the source for cross-group moves. The terminal controller creates independent terminal sessions. The tab control and editor service detach registrations, and the desktop supplies native focus.
 * EditorPart owns the group grid layout, maximized geometry and group chrome settings. Each EditorGroupView updates breadcrumb visibility with its active pane.
 * Creating and moving groups now use Action2 through IEditorGroupsService, with the upstream directional fallback and focus-preserving behavior when creating an empty group from a sidebar. Focus Status Bar resolves IWorkbenchLayoutService.focusPart.
 * Centered layout, group cycling and resetting group sizes use Action2 and their layout/editor-group services.
@@ -1034,7 +1044,7 @@ restoration.
 
 * The Markdown preview manager lives at the pinned extension previewManager owner path. It registers the existing commands and owns dynamic preview reveal/reuse, source navigation, refresh, configuration updates and the active editor subscription. The native editor pane remains the preview store/render boundary. Locked previews and webview restoration remain unported.
 
-* EditorPart owns copying, merging, splitting and disposing groups using the existing EditorGroupView transfer contracts. EditorActions owns 29 split, duplicate, close/join and move/copy-to-group Action2 registrations with the original palette metadata. Only view disposal, terminal focus, PTY creation and drag cancellation remain window callbacks. The native transfer contract is still a subset of the full IEditorGroupsService.
+* EditorPart owns copying, merging, splitting and disposing groups using the existing EditorGroupView transfer contracts. EditorActions owns 29 split, duplicate, close/join and move/copy-to-group Action2 registrations with the original palette metadata. The group releases discarded panes. The terminal controller and drop target supply terminal creation and drag cancellation. Native focus still enters the desktop. The native transfer contract is still a subset of the full IEditorGroupsService.
 
 * SymbolNavigationAction owns provider results, cancellation, reference picks and Action2 registrations in goToCommands. An inlay hint can anchor provider work to another model without moving the source cursor. Each code editor lazily creates its own ReferencesController. Preview text still comes from the current model. Full reference trees and alternative-command handling remain open. GotoSymbolQuickAccessProvider owns its outline subscription and result labels. It follows IEditorService changes, reads the modified control in a diff, excludes composite editors and resolves the outline model service on demand. Extension requests use registered hover, outline and navigation commands.
 

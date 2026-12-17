@@ -2689,3 +2689,14 @@ passed 133/133 steps and 81/81 tests. The batch includes the group
 event ordering and independent terminal session cases. The full local
 suite, installed application and timing evidence above predate these
 production changes.
+
+### Pane disposal follow-up at `e46108866`
+
+The desktop discard callback has been removed. The tab control clears
+hover and menu references, the opening service releases working copies
+and HistoryService detaches selection and content listeners on disposal.
+The editor group owns the final pane release. A new copy failure case
+checks that a failed mount leaves the source registration intact.
+On macOS arm64 with Zig 0.17.1, the same group-filtered command as at
+`aefc90d15` passed 133/133 steps and 82/82 tests. The installed and
+performance measurements still refer to `938edf9fc`.
