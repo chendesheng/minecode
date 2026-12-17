@@ -26,6 +26,10 @@ const ui = @import("ui");
 
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
 const layout_service = @import("../../../services/layout/browser/layoutService.zig");
+const editor_options = @import("editor.zig");
+const ConfigurationBinding = @import("../../../services/configuration/browser/configurationService.zig").ConfigurationServiceBinding;
+const configuration = @import("../../../../platform/configuration/common/configuration.zig");
+const Disposable = @import("../../../../base/common/lifecycle.zig").IDisposable;
 const ConfigurationService = @import("../../../services/configuration/browser/configurationService.zig").ConfigurationService;
 const Part = @import("../../part.zig").Part;
 const editor_panes = @import("editorPanes.zig");
@@ -63,7 +67,11 @@ pub fn EditorPart(comptime GroupView: type) type {
         on_did_move_group: Emitter(*GroupView),
         on_did_close_editor: Emitter(@import("../../../services/editor/common/editorService.zig").IEditorCloseEvent),
         visible: bool = true,
-        part_options: struct { show_tabs: layout_service.EditorTabsMode = .multiple, breadcrumbs_enabled: bool = false } = .{},
+        part_options: editor_options.EditorPartOptions = .{},
+        on_did_change_editor_part_options: Emitter(editor_options.EditorPartOptionsChange),
+        part_configuration: ?*ConfigurationBinding = null,
+        part_configuration_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
+        enforced_part_options: std.ArrayList(*EnforcedPartOptions) = .empty,
         allocator: Allocator,
         service: *editor_groups.EditorGroupsService,
         group_views: std.ArrayList(*GroupView),
@@ -195,6 +203,7 @@ pub fn EditorPart(comptime GroupView: type) type {
             errdefer allocator.destroy(self);
 
             self.* = .{
+                .on_did_change_editor_part_options = .init(allocator),
                 .on_did_change_group_maximized = .init(allocator),
                 .on_did_focus = .init(allocator),
                 .on_did_add_group = .init(allocator),
@@ -209,6 +218,7 @@ pub fn EditorPart(comptime GroupView: type) type {
             };
             self.base.create_content_area = createContentArea;
             errdefer self.base.deinit();
+            errdefer self.on_did_change_editor_part_options.deinit();
             errdefer self.group_views.deinit(self.allocator);
 
             errdefer for (self.group_views.items) |view| {
@@ -304,6 +314,9 @@ pub fn EditorPart(comptime GroupView: type) type {
             self.detachCursor();
             self.sashes.deinit(self.allocator);
             self.when_restored.deinit(self.allocator);
+            if (self.part_configuration_listener) |listener| listener.dispose();
+            for (self.enforced_part_options.items) |entry| self.allocator.destroy(entry);
+            self.enforced_part_options.deinit(self.allocator);
             self.on_did_change_group_maximized.deinit();
             self.on_did_focus.deinit();
             self.on_did_add_group.deinit();
@@ -315,16 +328,64 @@ pub fn EditorPart(comptime GroupView: type) type {
                 view.deinit();
                 self.allocator.destroy(view);
             }
+            self.on_did_change_editor_part_options.deinit();
             self.modal.detach();
             self.group_views.deinit(self.allocator);
             grid.deinitRoot(*GroupView, self.allocator, self.root);
             self.allocator.destroy(self);
         }
 
-        pub fn handleChangedPartOptions(self: *Self, config: ?*ConfigurationService, enforced: ?layout_service.EditorTabsMode) void {
+        pub fn bindPartOptions(self: *Self, binding: *ConfigurationBinding) !void {
+            const sub = try binding.on_did_change_configuration.listenDisposable(self, onConfigurationUpdated);
+            if (self.part_configuration_listener) |listener| listener.dispose();
+            self.part_configuration_listener = sub;
+            self.part_configuration = binding;
+            self.handleChangedPartOptions();
+        }
+
+        fn onConfigurationUpdated(change: configuration.Change, self: *Self) !void {
+            // The cell title also reserves a breadcrumb row and the empty
+            // group owns a watermark. A binding replacement resets all keys.
+            if (change.keys.len == 0 or editor_options.impactsEditorPartOptions(change) or
+                configuration.affectsConfiguration(change, "breadcrumbs.enabled") or
+                configuration.affectsConfiguration(change, @import("editorGroupWatermark.zig").settings_key))
+                self.handleChangedPartOptions();
+        }
+
+        const EnforcedPartOptions = struct {
+            part: *Self,
+            show_tabs: layout_service.EditorTabsMode,
+
+            fn dispose(entry: *@This()) void {
+                const part = entry.part;
+                for (part.enforced_part_options.items, 0..) |item, index| {
+                    if (item != entry) continue;
+                    _ = part.enforced_part_options.orderedRemove(index);
+                    part.allocator.destroy(entry);
+                    part.handleChangedPartOptions();
+                    return;
+                }
+            }
+        };
+
+        /// showTabs is the only enforced option on the terminal today.
+        pub fn enforcePartOptions(self: *Self, mode: layout_service.EditorTabsMode) !Disposable {
+            const entry = try self.allocator.create(EnforcedPartOptions);
+            errdefer self.allocator.destroy(entry);
+            entry.* = .{ .part = self, .show_tabs = mode };
+            try self.enforced_part_options.append(self.allocator, entry);
+            self.handleChangedPartOptions();
+            return Disposable.from(EnforcedPartOptions, entry, EnforcedPartOptions.dispose);
+        }
+
+        pub fn handleChangedPartOptions(self: *Self) void {
+            const old = self.part_options;
+            const config = if (self.part_configuration) |binding| binding.service else null;
+            const enforced = self.enforced_part_options.getLastOrNull();
             self.watermark_enabled = if (config) |service| service.getBool(@import("editorGroupWatermark.zig").settings_key, true) else true;
-            self.part_options.show_tabs = getTabsMode(config, enforced);
+            self.part_options.show_tabs = getTabsMode(config, if (enforced) |entry| entry.show_tabs else null);
             self.part_options.breadcrumbs_enabled = @import("breadcrumbs.zig").Settings.load(config).enabled;
+            self.on_did_change_editor_part_options.fire(.{ .old = old, .new = self.part_options }) catch {};
         }
 
         fn getTabsMode(config: ?*ConfigurationService, enforced: ?layout_service.EditorTabsMode) layout_service.EditorTabsMode {

@@ -189,3 +189,26 @@ test "whenEditorClosed waits for single, multiple, custom and side-by-side resou
         }
     }
 }
+
+test "EditorPart: tab mode follows enforced options and disposal order" {
+    const allocator = std.testing.allocator;
+    const Tab = @import("../../../../browser/parts/editor/editorPane.zig").Tab;
+    const Group = @import("../../../../browser/parts/editor/editorGroupView.zig").EditorGroupView(*Tab);
+    const Part = @import("../../../../browser/parts/editor/editorPart.zig").EditorPart(Group);
+    const service = try @import("../../../../services/editor/common/editorGroupsService.zig").EditorGroupsService.init(allocator, .{});
+    defer service.deinit();
+    const part = try Part.init(allocator, service);
+    defer part.deinit();
+    const configured = try part.enforcePartOptions(.single);
+    for ([_]@import("../../../../services/layout/browser/layoutService.zig").EditorTabsMode{ .multiple, .none, .single }) |mode| {
+        const override = try part.enforcePartOptions(mode);
+        try std.testing.expectEqual(mode, part.part_options.show_tabs);
+        override.dispose();
+        try std.testing.expectEqual(.single, part.part_options.show_tabs);
+    }
+    const replacement = try part.enforcePartOptions(.none);
+    configured.dispose();
+    try std.testing.expectEqual(.none, part.part_options.show_tabs);
+    replacement.dispose();
+    try std.testing.expectEqual(.multiple, part.part_options.show_tabs);
+}

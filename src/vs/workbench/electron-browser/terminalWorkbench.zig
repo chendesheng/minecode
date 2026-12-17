@@ -2818,8 +2818,6 @@ pub const TerminalWorkbench = struct {
     }
 
     pub fn layoutAll(self: *TerminalWorkbench) void {
-        const override = if (self.layout.isZenModeActive()) self.zenModeConfiguration().show_tabs else null;
-        self.part.handleChangedPartOptions(self.configuration, override);
         self.layout.layoutTerminal(self.geometry());
     }
 
@@ -4440,6 +4438,7 @@ fn themeRefreshOpenViews(context: *anyopaque) void {
 
 fn themeOnFileIconThemeChanged(context: *anyopaque) anyerror!void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    self.part.handleChangedPartOptions();
     self.quick_access.onFileIconThemeChanged();
     if (self.scm.history) |view| view.onFileIconThemeChanged();
     try self.breadcrumbs.onFileIconThemeChanged();

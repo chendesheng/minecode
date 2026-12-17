@@ -255,6 +255,7 @@ pub const Layout = struct {
     notification_service: ?@import("../../platform/notification/common/notification.zig").INotificationService = null,
     configured_statusbar_visible: bool = true,
     zen_hide_line_numbers: bool = false,
+    zen_tabs: IDisposable = .none,
     zen_mode_active: bool = false,
     zen_mode_exit_info: ZenModeExitInfo = .{},
     /// Port of `LayoutStateKeys.MAIN_EDITOR_CENTERED`. The requested state is
@@ -312,6 +313,8 @@ pub const Layout = struct {
     }
 
     pub fn dispose(self: *Layout) void {
+        self.zen_tabs.dispose();
+        self.zen_tabs = .none;
         self.workbench_grid.sashes.deinit(self.allocator);
         if (self.editor_listeners) |listeners| listeners.dispose(self);
         self.editor_listeners = null;
@@ -1225,11 +1228,17 @@ pub const Layout = struct {
             if (config.hide_activity_bar) try self.setPartHidden(true, .activitybar);
             if (config.hide_status_bar) try self.setPartHidden(true, .statusbar);
             if (config.hide_line_numbers) self.setZenLineNumbers(host, true);
+            if (self.terminal_geometry) |geometry| {
+                if (geometry.part.part_options.show_tabs != config.show_tabs)
+                    self.zen_tabs = try geometry.part.enforcePartOptions(config.show_tabs);
+            }
             if (config.silent_notifications and self.zen_mode_exit_info.handleNotificationsDoNotDisturbMode) {
                 if (self.notification_service) |service| try service.setFilter(.{ .global = .ERROR });
             }
             if (config.center_layout) try self.centerMainEditorLayout(true, true);
         } else {
+            self.zen_tabs.dispose();
+            self.zen_tabs = .none;
             const info = self.zen_mode_exit_info;
             if (info.wasVisible.panel) try self.setPartHidden(false, .panel);
             if (info.wasVisible.sideBar) try self.setPartHidden(false, .sidebar);
@@ -1267,7 +1276,13 @@ pub const Layout = struct {
         if (affects(change, settings.center_layout))
             try self.centerMainEditorLayout(config.center_layout, true);
         if (affects(change, settings.hide_line_numbers)) self.setZenLineNumbers(host, config.hide_line_numbers);
-        // Tabs are enforced by the editor part when the grid lays out.
+        if (affects(change, settings.show_tabs)) {
+            if (self.terminal_geometry) |geometry| {
+                const override = try geometry.part.enforcePartOptions(config.show_tabs);
+                self.zen_tabs.dispose();
+                self.zen_tabs = override;
+            }
+        }
         try self.on_did_change.fire({});
     }
 

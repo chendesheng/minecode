@@ -108,7 +108,7 @@ pub const DesktopMain = struct {
         // Contributions can read settings as soon as the workbench reaches
         // Ready, before the first request for the context key service.
         if (window.user_settings_paths.len > 0) try window.ensureConfiguration();
-        window.part.handleChangedPartOptions(window.configuration, null);
+        try window.part.bindPartOptions(&window.configuration_binding);
     }
 
     pub fn startup(window: *Workbench) !*@import("../../platform/instantiation/common/instantiationService.zig").InstantiationService {

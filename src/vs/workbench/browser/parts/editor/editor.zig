@@ -4,10 +4,24 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ui = @import("ui");
 const editor = @import("../../../common/editor.zig");
+const configuration = @import("../../../../platform/configuration/common/configuration.zig");
 const Selection = @import("../../../../editor/common/core/selection.zig").Selection;
 
 /// Upstream's `TEXT_EDITOR_SELECTION_THRESHOLD`.
 const selection_threshold = 10;
+
+pub const EditorPartOptions = struct {
+    show_tabs: @import("../../../services/layout/browser/layoutService.zig").EditorTabsMode = .multiple,
+    breadcrumbs_enabled: bool = false,
+};
+
+pub const EditorPartOptionsChange = struct { old: EditorPartOptions, new: EditorPartOptions };
+
+pub fn impactsEditorPartOptions(change: configuration.Change) bool {
+    return configuration.affectsConfiguration(change, "workbench.editor") or
+        configuration.affectsConfiguration(change, "workbench.iconTheme") or
+        configuration.affectsConfiguration(change, "window.density");
+}
 
 pub const TextEditorPaneSelection = struct {
     allocator: std.mem.Allocator,
