@@ -4916,10 +4916,25 @@ test "Workbench: status bar renders Nerd Font codicons and updates on iconMode c
     try std.testing.expect(std.mem.indexOf(u8, nerd_row, "\u{ea77}") != null);
     try std.testing.expect(std.mem.indexOf(u8, nerd_row, "\u{ea87} 0 \u{ea6c} 0") != null);
 
+    // An open popup and the status bar must observe the same icon event.
+    try workbench.commands.execute("editor.action.showContextMenu");
+    const menu = workbench.context_menu_service.current orelse return error.MissingMenu;
+    const popup = menu.popup orelse return error.MissingPopup;
+    const focused = workbench.ui_window.document().activeElement();
+    try std.testing.expectEqualStrings("\u{eab2}", popup.options.theme.check_text);
+    try std.testing.expectEqualStrings("\u{eab6}", popup.options.theme.submenu_text);
+
     // Switching iconMode to plain invalidates the cached status bar and
     // repaints the plain fallback glyphs.
     try workbench.setUserConfigurationValue("workbench.iconMode", .{ .string = "plain" });
     try std.testing.expectEqual(.plain, workbench.theme_controller.icon_presentation.font_mode);
+    try std.testing.expectEqual(menu, workbench.context_menu_service.current.?);
+    try std.testing.expectEqual(popup, menu.popup.?);
+    try std.testing.expectEqual(focused, workbench.ui_window.document().activeElement());
+    try std.testing.expectEqualStrings("✓", popup.options.theme.check_text);
+    try std.testing.expectEqualStrings("●", popup.options.theme.radio_text);
+    try std.testing.expectEqualStrings("›", popup.options.theme.submenu_text);
+    workbench.context_menu_service.hideContextMenu();
     try renderFrame(workbench, &out.writer);
 
     const plain_row = try workbench.ui_window.grid().rowText(allocator, workbench.statusbar.main_part.rect.y.snap());
