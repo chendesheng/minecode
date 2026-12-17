@@ -1,14 +1,6 @@
-// Port of the portable constants and view state from
-// `src/vs/workbench/contrib/outline/browser/outline.ts` and
-// `outlineViewState.ts`.
-//
-// The terminal has no context-key service or persisted workspace storage for
-// the outline view. The context-key identifiers are kept as the command ids the
-// title actions toggle, and `OutlineViewState` owns the same three settings
-// (follow cursor, filter on type, sort order) with upstream defaults.
-
+// Port of src/vs/workbench/contrib/outline/browser/outline.ts.
 const std = @import("std");
-const Emitter = @import("../../../../base/common/event.zig").Emitter;
+pub const OutlineViewState = @import("outlineViewState.zig").OutlineViewState;
 
 pub const OutlineSortOrder = enum(u2) {
     ByPosition = 0,
@@ -37,40 +29,6 @@ pub const OutlineConfigKeys = struct {
 pub const OutlineConfigCollapseItemsValues = struct {
     pub const collapsed = "alwaysCollapse";
     pub const expanded = "alwaysExpand";
-};
-
-/// Upstream `IOutlineViewState`, including its change event.
-pub const OutlineViewState = struct {
-    follow_cursor: bool = false,
-    filter_on_type: bool = true,
-    sort_by: OutlineSortOrder = .ByPosition,
-    on_did_change: Emitter(void),
-
-    pub fn init(allocator: std.mem.Allocator) OutlineViewState {
-        return .{ .on_did_change = Emitter(void).init(allocator) };
-    }
-
-    pub fn deinit(self: *OutlineViewState) void {
-        self.on_did_change.deinit();
-    }
-
-    pub fn setFollowCursor(self: *OutlineViewState, value: bool) !void {
-        if (self.follow_cursor == value) return;
-        self.follow_cursor = value;
-        try self.on_did_change.fire({});
-    }
-
-    pub fn setFilterOnType(self: *OutlineViewState, value: bool) !void {
-        if (self.filter_on_type == value) return;
-        self.filter_on_type = value;
-        try self.on_did_change.fire({});
-    }
-
-    pub fn setSortBy(self: *OutlineViewState, value: OutlineSortOrder) !void {
-        if (self.sort_by == value) return;
-        self.sort_by = value;
-        try self.on_did_change.fire({});
-    }
 };
 
 /// Upstream `SymbolKind` filter keys used by `DocumentSymbolFilter`.
@@ -150,7 +108,7 @@ test "OutlineViewState: upstream defaults and change events" {
 
     const Counter = struct {
         var count: usize = 0;
-        fn changed(_: void, ctx: *usize) anyerror!void {
+        fn changed(_: OutlineViewState.Change, ctx: *usize) anyerror!void {
             ctx.* += 1;
         }
     };

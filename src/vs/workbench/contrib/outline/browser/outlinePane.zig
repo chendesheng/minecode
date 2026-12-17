@@ -17,8 +17,8 @@
 // a renderer only because its contract requires one; this pane never invokes
 // the cell paint path.
 //
-// Terminal adaptations (documented in README/docs/terminal-ui.md): there is no
-// workspace view-state storage, so tree state is not persisted; the find
+// The workspace stores Outline preferences. Per-document tree expansion
+// and selection are still transient. In the terminal the find
 // widget's separate input row is replaced by typed filter text in the pane; and
 // `Loading document symbols...` is not shown because outline creation is
 // synchronous. Filtering and sorting are applied by the ported tree's data
@@ -56,6 +56,7 @@ const markerSeverity = @import("../../../../platform/markers/common/markers.zig"
 
 pub const Services = struct {
     window: ?*ui.Window = null,
+    storage: ?*const @import("../../../../platform/storage/common/storage.zig").IStorageService = null,
     menus: ?*@import("../../../browser/parts/sidebar/sidebarPart.zig").SidebarViewMenus = null,
     layout: ?*const @import("../../../services/layout/browser/layoutService.zig").IWorkbenchLayoutService = null,
 };
@@ -133,6 +134,9 @@ pub const OutlinePane = struct {
             .filter_text = .empty,
         };
         errdefer self.list_focus.deinit();
+        errdefer self.view_state.deinit();
+        if (services.storage) |storage| try self.view_state.restore(allocator, storage.*);
+        _ = try self.view_state.on_did_change.listen(self, onViewStateChanged);
         self.root = .{ .element = @ptrCast(self), .label = "" };
         self.tree = try OutlineTree.init(allocator, "OutlinePane", .{
             .context = @ptrCast(self),
@@ -635,28 +639,30 @@ pub const OutlinePane = struct {
         return true;
     }
 
-    pub fn setFollowCursor(self: *OutlinePane, value: bool) !void {
-        try self.view_state.setFollowCursor(value);
-        if (value) _ = self.revealActiveElement();
-        if (self.services.menus) |menus| menus.sidebar.updateTitleArea();
-        self.requestPresentation();
-    }
-
-    pub fn setFilterOnType(self: *OutlinePane, value: bool) !void {
-        try self.view_state.setFilterOnType(value);
-        if (!value) {
-            self.filter_text.clearRetainingCapacity();
-            try self.rebuildInput();
+    fn onViewStateChanged(change: OutlineViewState.Change, self: *OutlinePane) !void {
+        if (self.services.storage) |storage| self.view_state.persist(storage.*) catch {};
+        switch (change) {
+            .follow_cursor => _ = self.revealActiveElement(),
+            .filter_on_type => if (!self.view_state.filter_on_type) {
+                self.filter_text.clearRetainingCapacity();
+                try self.rebuildInput();
+            },
+            .sort_by => try self.rebuildInput(),
         }
         if (self.services.menus) |menus| menus.sidebar.updateTitleArea();
         self.requestPresentation();
     }
 
+    pub fn setFollowCursor(self: *OutlinePane, value: bool) !void {
+        try self.view_state.setFollowCursor(value);
+    }
+
+    pub fn setFilterOnType(self: *OutlinePane, value: bool) !void {
+        try self.view_state.setFilterOnType(value);
+    }
+
     pub fn setSortBy(self: *OutlinePane, order: OutlineSortOrder) !void {
         try self.view_state.setSortBy(order);
-        try self.rebuildInput();
-        if (self.services.menus) |menus| menus.sidebar.updateTitleArea();
-        self.requestPresentation();
     }
 
     pub fn collapseAll(self: *OutlinePane) void {

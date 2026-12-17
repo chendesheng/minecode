@@ -14537,6 +14537,7 @@ test "Workbench: outline side panel shows provider symbols" {
     try std.testing.expectEqual(.ByName, view.view_state.sort_by);
     try workbench.commands.execute("outline.sortByKind");
     try std.testing.expectEqual(.ByKind, view.view_state.sort_by);
+    try std.testing.expectEqualStrings("{\"followCursor\":false,\"sortBy\":2,\"filterOnType\":true}", workbench.storage_service.api.get("outline/state", .workspace, null).?);
     try workbench.commands.execute("outline.sortByPosition");
     try std.testing.expectEqual(.ByPosition, view.view_state.sort_by);
 

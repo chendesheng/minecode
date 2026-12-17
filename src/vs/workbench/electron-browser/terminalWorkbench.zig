@@ -724,6 +724,7 @@ pub const TerminalWorkbench = struct {
             .cell_borders = &self.part.cell_borders,
             .services = .{
                 .menus = &self.sidebar_menus,
+                .storage = &self.storage_service.api,
                 .window = self.ui_window,
                 .layout = &self.layout_api,
             },
