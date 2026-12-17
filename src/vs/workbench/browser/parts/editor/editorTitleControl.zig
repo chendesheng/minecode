@@ -62,11 +62,20 @@ pub const ToolbarHit = struct {
 
 pub const overflow_id = "editorTitle.overflow";
 
+/// MultiEditorTabsControl.tabLabels belongs to one group. The terminal
+/// title control owns the strings across presentations. EditorInput names
+/// and descriptions can be released before the next label notification.
+pub const TabLabels = struct {
+    pub const Label = struct { name: []const u8, description: []const u8 = "" };
+    arena: std.heap.ArenaAllocator,
+    items: []const Label,
+};
+
 pub const EditorTitleControl = struct {
     allocator: std.mem.Allocator,
     host: ?Host = null,
-    label_format: @import("editor.zig").LabelFormat = .default,
-    tab_labels: ?@import("multiEditorTabsControl.zig").TabLabels = null,
+    label_format: @import("../../../common/editor.zig").LabelFormat = .default,
+    tab_labels: ?TabLabels = null,
 
     menu: ?*menus.Menu = null,
     text: ?struct { model: *TextModel, listener: usize, custom_id: ?[]const u8 } = null,

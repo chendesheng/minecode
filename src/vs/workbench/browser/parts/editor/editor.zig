@@ -20,7 +20,7 @@ pub fn fillActiveEditorSelection(allocator: Allocator, group: anytype, expected:
     return selection.restore(options);
 }
 
-pub const LabelFormat = enum { default, short, medium, long };
+pub const LabelFormat = editor.LabelFormat;
 
 pub const EditorPartOptions = struct {
     label_format: LabelFormat = .default,

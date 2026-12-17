@@ -58,6 +58,8 @@ pub const EditorInputCapabilities = struct {
     pub const ProvidesTitle: u32 = 1 << 14;
 };
 
+pub const LabelFormat = enum { default, short, medium, long };
+
 pub const Verbosity = enum {
     SHORT,
     MEDIUM,

@@ -1341,14 +1341,7 @@ pub fn redraw(pane: TabStrip, doc: *ui.Document, options: RedrawOptions) !void {
     if (restore_focus) MultiEditorTabsControl.focusTab(root, active_index);
 }
 
-/// MultiEditorTabsControl.tabLabels belongs to one group. The terminal
-/// title control owns the strings across presentations. EditorInput names
-/// and descriptions can be released before the next label notification.
-pub const TabLabels = struct {
-    const Label = struct { name: []const u8, description: []const u8 = "" };
-    arena: std.heap.ArenaAllocator,
-    items: []const Label,
-};
+const TabLabels = title_control.TabLabels;
 
 fn computeTabLabels(scratch: std.mem.Allocator, pane: TabStrip, ordered: []const *Tab, options: RedrawOptions) !TabLabels {
     const format = pane.title_control.label_format;
