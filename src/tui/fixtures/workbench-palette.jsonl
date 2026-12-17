@@ -303,7 +303,7 @@
 ["workbench.action.moveSideBarLeft","Move Primary Side Bar Left","","",false,false,false,false,false]
 ["workbench.action.moveSideBarRight","Move Primary Side Bar Right","","",false,false,false,false,false]
 ["workbench.action.hideEditorTabs","Hide Editor Tabs","View","Hide Tab Bar",true,false,true,true,true]
-["workbench.action.showMultipleEditorTabs","Show Multiple Editor Tabs","View","Show Tab Bar with multiple tabs",true,false,true,true,false]
+["workbench.action.showMultipleEditorTabs","Show Multiple Editor Tabs","View","Show Tab Bar with multiple tabs",true,false,true,false,false]
 ["workbench.action.showEditorTab","Show Single Editor Tab","View","Show Tab Bar with one Tab",true,false,true,true,true]
 ["workbench.action.zenHideEditorTabs","Hide Editor Tabs in Zen Mode","View","Hide Tab Bar in Zen Mode",true,false,true,false,false]
 ["workbench.action.zenShowMultipleEditorTabs","Show Multiple Editor Tabs in Zen Mode","View","Show Tab Bar in Zen Mode",true,false,true,false,false]

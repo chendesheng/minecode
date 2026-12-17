@@ -8374,6 +8374,9 @@ test "command palette preserves registration order, metadata and editor precondi
     const workbench_window = try TestWindow.init(allocator, io, &.{}, 80, 24);
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
+    // ShowMultipleEditorTabsAction is disabled in the default mode,
+    // including before the first editor opens.
+    try std.testing.expectEqualStrings("multiple", workbench.context_keys.getValue("config.workbench.editor.showTabs").string);
     const source = workbench.commands.source();
     const empty = try source.get_picks(source.context, allocator);
     defer allocator.free(empty);
