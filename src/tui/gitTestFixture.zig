@@ -101,9 +101,9 @@ fn gitDisabled(context: ?*anyopaque, reason: []const u8) void {
     self.statusbar.setStatusHint("Source Control disabled: {s}", .{reason});
 }
 
-fn providerOpenResource(context: *anyopaque, provider: *repository_mod.Repository, resource: *repository_mod.GitScmResource) anyerror!void {
+fn providerOpenResource(context: *anyopaque, _: *repository_mod.Repository, resource: *repository_mod.GitScmResource) anyerror!void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    return self.git_extension.commands.commandsFor(provider).openResource(resource);
+    return self.git_extension.commands.openResource(resource);
 }
 
 pub fn runGitTest(allocator: std.mem.Allocator, root: []const u8, args: []const []const u8) !bool {

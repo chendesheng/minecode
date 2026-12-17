@@ -27,236 +27,6 @@ const CommitAction = enum { commit, amend, push, sync };
 const dialogs = @import("../../../vs/platform/dialogs/common/dialogs.zig");
 const FileChange = @import("../../../vs/platform/files/common/files.zig").FileChange;
 
-pub const Commands = struct {
-    allocator: Allocator,
-    repository: *repository_mod.Repository,
-    configuration: ?IConfigurationService,
-    statusbar: IStatusbarService,
-    host: Host,
-
-    pub const Host = struct {
-        context: *anyopaque,
-        resources: ?ResourceHost = null,
-    };
-
-    pub const ResourceHost = struct {
-        io: std.Io,
-        dialogs: dialogs.IDialogService,
-        resolve_repository: *const fn (*anyopaque, []const u8) ?*repository_mod.Repository,
-        open_path: *const fn (*anyopaque, []const u8) anyerror!void,
-        open_resource: *const fn (*anyopaque, std.Uri, []const u8) anyerror!void,
-        open_diff: *const fn (*anyopaque, []const u8, git_mod.DiffRef, git_mod.DiffRef) anyerror!void,
-        open_ref_diff: *const fn (*anyopaque, []const u8, ?[]const u8, ?[]const u8, []const u8, []const u8, []const u8) anyerror!void,
-        focus_editor: *const fn (*anyopaque) void,
-        files_changed: *const fn (*anyopaque, []const FileChange) void,
-        request_frame: *const fn (*anyopaque) void,
-    };
-
-    pub fn openChange(self: Commands, resource: *repository_mod.GitScmResource) !void {
-        const host = self.host.resources orelse return error.ResourceActionsUnavailable;
-        if (resource.submodule) {
-            // The upstream change command opens the one parent-repository
-            // patch as a regular read-only resource, rather than diffing the
-            // submodule's directory or the Gitlink object.
-            const uri = try std.Uri.parse(resource.iface.multi_diff_modified_uri orelse return error.DiffResourceUnavailable);
-            try host.open_resource(self.host.context, uri, std.fs.path.basename(resource.absolute_path));
-            return;
-        }
-        if (resource.mergeComparison()) |comparison| {
-            try host.open_ref_diff(self.host.context, resource.absolute_path, null, comparison.left, comparison.right, "Base", comparison.title);
-            return;
-        }
-        // An index rename compares the old HEAD path with the new index
-        // path, not two revisions of the renamed destination.
-        if (resource.kind == .index and resource.status == 'R') if (resource.original_path) |old_path| {
-            try host.open_ref_diff(self.host.context, resource.absolute_path, old_path, "HEAD", "", "HEAD", "Index");
-            return;
-        };
-        if (resource.provider.diffRefsForResource(resource)) |refs| {
-            try host.open_diff(self.host.context, resource.absolute_path, refs.left, refs.right);
-        } else try host.open_path(self.host.context, resource.absolute_path);
-    }
-
-    /// Native Git commands own the resource-group and rename-path decisions.
-    /// This is the single-resource subset of stage, unstage, open and clean.
-    pub fn runResourceAction(self: Commands, action: scm.ResourceAction, resource: *const scm.ISCMResource) !void {
-        const host = self.host.resources orelse return error.ResourceActionsUnavailable;
-        const group = resource.resource_group;
-        if (!std.mem.eql(u8, group.provider.provider_id, "git")) return error.InvalidScmResource;
-        if (resource.execute_command_fn) |execute| {
-            switch (action) {
-                .stage => return execute(resource.context, "git.stage"),
-                .unstage => return execute(resource.context, "git.unstage"),
-                .discard => return execute(resource.context, "git.clean"),
-                .open_file => if (!resource.decorations.strike_through) {
-                    try host.open_path(self.host.context, resource.source_path);
-                    return host.focus_editor(self.host.context);
-                },
-                .open_change => {},
-            }
-            const original = resource.multi_diff_original_uri;
-            if (std.mem.eql(u8, group.id, "index")) {
-                if (original) |encoded| {
-                    var scratch = std.heap.ArenaAllocator.init(self.allocator);
-                    defer scratch.deinit();
-                    const params = try @import("uri.zig").fromGitUri(scratch.allocator(), try std.Uri.parse(encoded));
-                    if (!std.mem.eql(u8, params.path, resource.source_path)) {
-                        return host.open_ref_diff(self.host.context, resource.source_path, params.path, "HEAD", "", "HEAD", "Index");
-                    }
-                }
-                return host.open_diff(self.host.context, resource.source_path, .head, .index);
-            }
-            if (std.mem.eql(u8, group.id, "workingTree") or std.mem.eql(u8, group.id, "untracked")) {
-                return host.open_diff(self.host.context, resource.source_path, if (original == null) .empty else .index, .working);
-            }
-            return resource.open(false);
-        }
-        const provider = host.resolve_repository(self.host.context, group.provider.root_path orelse return error.NoRepository) orelse return error.NoRepository;
-        if (provider.interface() != group.provider) return error.InvalidScmResource;
-        for (&provider.groups) |*candidate| {
-            if (!std.mem.eql(u8, candidate.id, group.id)) continue;
-            for (candidate.resources.items) |item| {
-                if (std.mem.eql(u8, item.absolute_path, resource.source_path)) return self.runGitResourceAction(action, item);
-            }
-        }
-        return error.InvalidScmResource;
-    }
-
-    pub fn openResource(self: Commands, resource: *repository_mod.GitScmResource) !void {
-        try self.runGitResourceAction(resource.resolveDefaultCommand(), resource);
-    }
-
-    fn runGitResourceAction(self: Commands, action: scm.ResourceAction, git_resource: *repository_mod.GitScmResource) !void {
-        const host = self.host.resources orelse return error.ResourceActionsUnavailable;
-        const provider = git_resource.provider;
-        switch (action) {
-            .open_file => {
-                if (git_resource.status == 'D') {
-                    try self.openChange(git_resource);
-                } else {
-                    try host.open_path(self.host.context, git_resource.absolute_path);
-                    host.focus_editor(self.host.context);
-                }
-            },
-            .open_change => try self.openChange(git_resource),
-            .stage, .unstage => {
-                const head = provider.repository.stateRef().head;
-                const has_head = if (head) |branch| branch.ref.commit != null else false;
-                const operation: git_mod.Git.ResourceAction = if (action == .stage) .stage else if (has_head) .unstage else .unstage_unborn;
-                var paths = [_][]const u8{ git_resource.relative_path, "" };
-                var count: usize = 1;
-                if (git_resource.status == 'R') {
-                    if (git_resource.original_path) |path| {
-                        paths[1] = path;
-                        count += 1;
-                    }
-                }
-                try provider.runResourceAction(operation, paths[0..count]);
-            },
-            .discard => try self.confirmDiscard(git_resource),
-        }
-    }
-
-    /// The current local clean command confirms one working-tree or untracked
-    /// file. Trash/undo, bulk selection and checkout conflict dialogs remain
-    /// unported. Keep the resource identity copied until confirmation, then
-    /// resolve and validate the current repository rather than a stale row.
-    fn confirmDiscard(self: Commands, resource: *const repository_mod.GitScmResource) !void {
-        const host = self.host.resources orelse return error.ResourceActionsUnavailable;
-        if (host.dialogs.hasDialog()) return error.DialogAlreadyOpen;
-        if (resource.kind != .working and resource.kind != .untracked) return error.InvalidScmResource;
-        const untracked = resource.kind == .untracked;
-        const message = try std.fmt.allocPrint(self.allocator, "{s} {s}?", .{ if (untracked) "Permanently delete the untracked file" else "Discard working tree changes to", resource.relative_path });
-        defer self.allocator.free(message);
-        const root = try self.allocator.dupe(u8, resource.provider.root);
-        errdefer self.allocator.free(root);
-        const path = try self.allocator.dupe(u8, resource.relative_path);
-        errdefer self.allocator.free(path);
-        const pending = try self.allocator.create(DiscardConfirmation);
-        errdefer self.allocator.destroy(pending);
-        pending.* = .{ .allocator = self.allocator, .host = self.host, .statusbar = self.statusbar, .root = root, .path = path, .untracked = untracked };
-        _ = try host.dialogs.confirm(.{
-            .message = message,
-            .detail = if (untracked) "This deletes the file from disk." else "This restores the file from the Git index.",
-            .primary_button = if (untracked) "Delete" else "Discard",
-            .initial_focus = 1,
-        }, .{ .context = pending, .complete = DiscardConfirmation.complete, .dispose = DiscardConfirmation.dispose });
-    }
-
-    const DiscardConfirmation = struct {
-        allocator: Allocator,
-        host: Host,
-        statusbar: IStatusbarService,
-        root: []u8,
-        path: []u8,
-        untracked: bool,
-
-        fn complete(context: *anyopaque, result: dialogs.IConfirmationResult) void {
-            const self: *DiscardConfirmation = @ptrCast(@alignCast(context));
-            if (!result.confirmed) return;
-            self.resolve() catch |err| {
-                var buffer: [256]u8 = undefined;
-                self.statusbar.showHint(std.fmt.bufPrint(&buffer, "Discard failed: {s}", .{@errorName(err)}) catch "Discard failed");
-            };
-        }
-
-        fn dispose(context: *anyopaque) void {
-            const self: *DiscardConfirmation = @ptrCast(@alignCast(context));
-            self.allocator.free(self.root);
-            self.allocator.free(self.path);
-            self.allocator.destroy(self);
-        }
-
-        fn resolve(self: *DiscardConfirmation) !void {
-            const host = self.host.resources orelse return error.ResourceActionsUnavailable;
-            const context = self.host.context;
-            const provider = host.resolve_repository(context, self.root) orelse return error.NoRepository;
-            if (!std.mem.eql(u8, provider.root, self.root)) return error.RepositoryChanged;
-            const git = provider.git orelse return error.NoGit;
-            const absolute = try std.fs.path.join(self.allocator, &.{ self.root, self.path });
-            defer self.allocator.free(absolute);
-            // File listeners can close the repository before this returns.
-            defer if (host.resolve_repository(context, self.root)) |current| {
-                if (std.mem.eql(u8, current.root, self.root)) current.updateModelState();
-            };
-            var state = try git.status(self.root);
-            defer state.deinit(git.allocator);
-            const candidates = if (self.untracked) state.untracked_changes else state.working_tree_changes;
-            const change = for (candidates) |candidate| {
-                if (std.mem.eql(u8, candidate.path, self.path)) break candidate;
-            } else return error.ChangeNoLongerAvailable;
-            if (self.untracked) {
-                // Refuse a directory that replaced the confirmed file.
-                try std.Io.Dir.cwd().deleteFile(host.io, absolute);
-                host.request_frame(context);
-                return;
-            }
-            if (change.status == 'R' and change.original_path != null) {
-                try git.runResourceAction(self.root, .restore, &.{ self.path, change.original_path.? });
-                const original = try std.fs.path.join(self.allocator, &.{ self.root, change.original_path.? });
-                defer self.allocator.free(original);
-                host.files_changed(context, &.{.{ .type = .UPDATED, .resource = original }});
-            } else {
-                try git.runResourceAction(self.root, .restore, &.{self.path});
-            }
-            host.files_changed(context, &.{.{ .type = .UPDATED, .resource = absolute }});
-        }
-    };
-
-    /// Upstream `CommitOptions` subset applied by the repository's commit operation.
-    pub const CommitRequest = struct {
-        action: CommitAction = .commit,
-        /// Smart commit: stage all working-tree and untracked changes.
-        all: bool = false,
-        sign_commit: ?bool = null,
-        sign_off: bool = false,
-        empty: bool = false,
-    };
-};
-
-// Native counterpart of the command registration and publish picker in
-// extensions/git/src/commands.ts. The UI host implements the generic selected
-// SCM resource, input commit and editor-opening contracts.
 const platform_actions = @import("../../../vs/platform/actions/common/actions.zig");
 const ServicesAccessor = @import("../../../vs/platform/instantiation/common/instantiation.zig").ServicesAccessor;
 const QuickInputService = @import("../../../vs/platform/quickinput/browser/quickInputService.zig").QuickInputService;
@@ -345,83 +115,207 @@ pub const CommandContribution = struct {
         };
     }
 
-    pub fn commands(self: *CommandContribution) !Commands {
-        return self.commandsFor(self.model.repository orelse return error.NoRepository);
-    }
-
-    /// One command instance targets a captured repository. All native
-    /// resource and confirmation callbacks are resolved by the extension
-    /// contribution; the window supplies only the service/focus boundary.
-    pub fn commandsFor(self: *CommandContribution, repository: *repository_mod.Repository) Commands {
-        return .{
-            .allocator = self.allocator,
-            .repository = repository,
-            .configuration = self.configuration.*,
-            .statusbar = self.statusbar.*,
-            .host = .{
-                .context = self,
-                .resources = .{
-                    .io = self.io,
-                    .dialogs = self.dialogs.*,
-                    .resolve_repository = struct {
-                        fn run(context: *anyopaque, root: []const u8) ?*repository_mod.Repository {
-                            const owner: *CommandContribution = @ptrCast(@alignCast(context));
-                            return owner.model.repositoryForRoot(root);
-                        }
-                    }.run,
-                    .open_path = struct {
-                        fn run(context: *anyopaque, path: []const u8) !void {
-                            const owner: *CommandContribution = @ptrCast(@alignCast(context));
-                            try owner.editors.openEditor(path, .{});
-                        }
-                    }.run,
-                    .open_resource = struct {
-                        fn run(context: *anyopaque, resource: std.Uri, label: []const u8) !void {
-                            const owner: *CommandContribution = @ptrCast(@alignCast(context));
-                            try owner.editors.requestOpenResourceUri(resource, label);
-                        }
-                    }.run,
-                    .open_diff = struct {
-                        fn run(context: *anyopaque, path: []const u8, left: git_mod.DiffRef, right: git_mod.DiffRef) !void {
-                            const owner: *CommandContribution = @ptrCast(@alignCast(context));
-                            try owner.openDiff(path, left, right);
-                        }
-                    }.run,
-                    .open_ref_diff = struct {
-                        fn run(context: *anyopaque, path: []const u8, original_path: ?[]const u8, left: ?[]const u8, right: []const u8, left_label: []const u8, right_label: []const u8) !void {
-                            const owner: *CommandContribution = @ptrCast(@alignCast(context));
-                            try owner.openRefDiff(path, original_path, left, right, left_label, right_label);
-                        }
-                    }.run,
-                    .focus_editor = struct {
-                        fn run(context: *anyopaque) void {
-                            const owner: *CommandContribution = @ptrCast(@alignCast(context));
-                            owner.host.focus_editor(owner.host.context);
-                        }
-                    }.run,
-                    .files_changed = struct {
-                        fn run(context: *anyopaque, changes: []const FileChange) void {
-                            const owner: *CommandContribution = @ptrCast(@alignCast(context));
-                            owner.host.files_changed(owner.host.context, changes);
-                        }
-                    }.run,
-                    .request_frame = struct {
-                        fn run(context: *anyopaque) void {
-                            const owner: *CommandContribution = @ptrCast(@alignCast(context));
-                            owner.host.request_frame(owner.host.context);
-                        }
-                    }.run,
-                },
-            },
-        };
-    }
-
-    pub fn runResourceAction(self: *CommandContribution, action: scm.ResourceAction, resource: *const scm.ISCMResource) void {
-        const target = self.commands() catch |err| {
-            self.status("Source Control action failed: {s}", .{@errorName(err)});
+    fn openResourceChange(self: *CommandContribution, resource: *repository_mod.GitScmResource) !void {
+        if (resource.submodule) {
+            // The upstream change command opens the one parent-repository
+            // patch as a regular read-only resource, rather than diffing the
+            // submodule's directory or the Gitlink object.
+            const uri = try std.Uri.parse(resource.iface.multi_diff_modified_uri orelse return error.DiffResourceUnavailable);
+            try self.editors.requestOpenResourceUri(uri, std.fs.path.basename(resource.absolute_path));
+            return;
+        }
+        if (resource.mergeComparison()) |comparison| {
+            try self.openRefDiff(resource.absolute_path, null, comparison.left, comparison.right, "Base", comparison.title);
+            return;
+        }
+        // An index rename compares the old HEAD path with the new index
+        // path, not two revisions of the renamed destination.
+        if (resource.kind == .index and resource.status == 'R') if (resource.original_path) |old_path| {
+            try self.openRefDiff(resource.absolute_path, old_path, "HEAD", "", "HEAD", "Index");
             return;
         };
-        target.runResourceAction(action, resource) catch |err| self.status("Source Control action failed: {s}", .{@errorName(err)});
+        if (resource.provider.diffRefsForResource(resource)) |refs| {
+            try self.openDiff(resource.absolute_path, refs.left, refs.right);
+        } else try self.editors.openEditor(resource.absolute_path, .{});
+    }
+
+    /// Native Git commands own the resource-group and rename-path decisions.
+    /// This is the single-resource subset of stage, unstage, open and clean.
+    fn executeResourceAction(self: *CommandContribution, action: scm.ResourceAction, resource: *const scm.ISCMResource) !void {
+        const group = resource.resource_group;
+        if (!std.mem.eql(u8, group.provider.provider_id, "git")) return error.InvalidScmResource;
+        if (resource.execute_command_fn) |execute| {
+            switch (action) {
+                .stage => return execute(resource.context, "git.stage"),
+                .unstage => return execute(resource.context, "git.unstage"),
+                .discard => return execute(resource.context, "git.clean"),
+                .open_file => if (!resource.decorations.strike_through) {
+                    try self.editors.openEditor(resource.source_path, .{});
+                    return self.host.focus_editor(self.host.context);
+                },
+                .open_change => {},
+            }
+            const original = resource.multi_diff_original_uri;
+            if (std.mem.eql(u8, group.id, "index")) {
+                if (original) |encoded| {
+                    var scratch = std.heap.ArenaAllocator.init(self.allocator);
+                    defer scratch.deinit();
+                    const params = try @import("uri.zig").fromGitUri(scratch.allocator(), try std.Uri.parse(encoded));
+                    if (!std.mem.eql(u8, params.path, resource.source_path)) {
+                        return self.openRefDiff(resource.source_path, params.path, "HEAD", "", "HEAD", "Index");
+                    }
+                }
+                return self.openDiff(resource.source_path, .head, .index);
+            }
+            if (std.mem.eql(u8, group.id, "workingTree") or std.mem.eql(u8, group.id, "untracked")) {
+                return self.openDiff(resource.source_path, if (original == null) .empty else .index, .working);
+            }
+            return resource.open(false);
+        }
+        const provider = self.model.repositoryForRoot(group.provider.root_path orelse return error.NoRepository) orelse return error.NoRepository;
+        if (provider.interface() != group.provider) return error.InvalidScmResource;
+        for (&provider.groups) |*candidate| {
+            if (!std.mem.eql(u8, candidate.id, group.id)) continue;
+            for (candidate.resources.items) |item| {
+                if (std.mem.eql(u8, item.absolute_path, resource.source_path)) return self.runGitResourceAction(action, item);
+            }
+        }
+        return error.InvalidScmResource;
+    }
+
+    pub fn openResource(self: *CommandContribution, resource: *repository_mod.GitScmResource) !void {
+        try self.runGitResourceAction(resource.resolveDefaultCommand(), resource);
+    }
+
+    fn runGitResourceAction(self: *CommandContribution, action: scm.ResourceAction, git_resource: *repository_mod.GitScmResource) !void {
+        const provider = git_resource.provider;
+        switch (action) {
+            .open_file => {
+                if (git_resource.status == 'D') {
+                    try self.openResourceChange(git_resource);
+                } else {
+                    try self.editors.openEditor(git_resource.absolute_path, .{});
+                    self.host.focus_editor(self.host.context);
+                }
+            },
+            .open_change => try self.openResourceChange(git_resource),
+            .stage, .unstage => {
+                const head = provider.repository.stateRef().head;
+                const has_head = if (head) |branch| branch.ref.commit != null else false;
+                const operation: git_mod.Git.ResourceAction = if (action == .stage) .stage else if (has_head) .unstage else .unstage_unborn;
+                var paths = [_][]const u8{ git_resource.relative_path, "" };
+                var count: usize = 1;
+                if (git_resource.status == 'R') {
+                    if (git_resource.original_path) |path| {
+                        paths[1] = path;
+                        count += 1;
+                    }
+                }
+                try provider.runResourceAction(operation, paths[0..count]);
+            },
+            .discard => try self.confirmDiscard(git_resource),
+        }
+    }
+
+    /// The current local clean command confirms one working-tree or untracked
+    /// file. Trash/undo, bulk selection and checkout conflict dialogs remain
+    /// unported. Keep the resource identity copied until confirmation, then
+    /// resolve and validate the current repository rather than a stale row.
+    fn confirmDiscard(self: *CommandContribution, resource: *const repository_mod.GitScmResource) !void {
+        if (self.dialogs.hasDialog()) return error.DialogAlreadyOpen;
+        if (resource.kind != .working and resource.kind != .untracked) return error.InvalidScmResource;
+        const untracked = resource.kind == .untracked;
+        const message = try std.fmt.allocPrint(self.allocator, "{s} {s}?", .{ if (untracked) "Permanently delete the untracked file" else "Discard working tree changes to", resource.relative_path });
+        defer self.allocator.free(message);
+        const root = try self.allocator.dupe(u8, resource.provider.root);
+        errdefer self.allocator.free(root);
+        const path = try self.allocator.dupe(u8, resource.relative_path);
+        errdefer self.allocator.free(path);
+        const pending = try self.allocator.create(DiscardConfirmation);
+        errdefer self.allocator.destroy(pending);
+        pending.* = .{ .allocator = self.allocator, .owner = self, .root = root, .path = path, .untracked = untracked };
+        _ = try self.dialogs.confirm(.{
+            .message = message,
+            .detail = if (untracked) "This deletes the file from disk." else "This restores the file from the Git index.",
+            .primary_button = if (untracked) "Delete" else "Discard",
+            .initial_focus = 1,
+        }, .{ .context = pending, .complete = DiscardConfirmation.complete, .dispose = DiscardConfirmation.dispose });
+    }
+
+    const DiscardConfirmation = struct {
+        allocator: Allocator,
+        owner: *CommandContribution,
+        root: []u8,
+        path: []u8,
+        untracked: bool,
+
+        fn complete(context: *anyopaque, result: dialogs.IConfirmationResult) void {
+            const self: *DiscardConfirmation = @ptrCast(@alignCast(context));
+            if (!result.confirmed) return;
+            self.resolve() catch |err| {
+                var buffer: [256]u8 = undefined;
+                self.owner.statusbar.showHint(std.fmt.bufPrint(&buffer, "Discard failed: {s}", .{@errorName(err)}) catch "Discard failed");
+            };
+        }
+
+        fn dispose(context: *anyopaque) void {
+            const self: *DiscardConfirmation = @ptrCast(@alignCast(context));
+            self.allocator.free(self.root);
+            self.allocator.free(self.path);
+            self.allocator.destroy(self);
+        }
+
+        fn resolve(self: *DiscardConfirmation) !void {
+            const host = self.owner.host;
+            const provider = self.owner.model.repositoryForRoot(self.root) orelse return error.NoRepository;
+            if (!std.mem.eql(u8, provider.root, self.root)) return error.RepositoryChanged;
+            const git = provider.git orelse return error.NoGit;
+            const absolute = try std.fs.path.join(self.allocator, &.{ self.root, self.path });
+            defer self.allocator.free(absolute);
+            // File listeners can close the repository before this returns.
+            defer if (self.owner.model.repositoryForRoot(self.root)) |current| {
+                if (std.mem.eql(u8, current.root, self.root)) current.updateModelState();
+            };
+            var state = try git.status(self.root);
+            defer state.deinit(git.allocator);
+            const candidates = if (self.untracked) state.untracked_changes else state.working_tree_changes;
+            const change = for (candidates) |candidate| {
+                if (std.mem.eql(u8, candidate.path, self.path)) break candidate;
+            } else return error.ChangeNoLongerAvailable;
+            if (self.untracked) {
+                // Refuse a directory that replaced the confirmed file.
+                try std.Io.Dir.cwd().deleteFile(self.owner.io, absolute);
+                host.request_frame(host.context);
+                return;
+            }
+            if (change.status == 'R' and change.original_path != null) {
+                try git.runResourceAction(self.root, .restore, &.{ self.path, change.original_path.? });
+                const original = try std.fs.path.join(self.allocator, &.{ self.root, change.original_path.? });
+                defer self.allocator.free(original);
+                host.files_changed(host.context, &.{.{ .type = .UPDATED, .resource = original }});
+            } else {
+                try git.runResourceAction(self.root, .restore, &.{self.path});
+            }
+            host.files_changed(host.context, &.{.{ .type = .UPDATED, .resource = absolute }});
+        }
+    };
+
+    /// Upstream `CommitOptions` subset applied by the repository's commit operation.
+    pub const CommitRequest = struct {
+        action: CommitAction = .commit,
+        /// Smart commit: stage all working-tree and untracked changes.
+        all: bool = false,
+        sign_commit: ?bool = null,
+        sign_off: bool = false,
+        empty: bool = false,
+    };
+
+    pub fn runResourceAction(self: *CommandContribution, action: scm.ResourceAction, resource: *const scm.ISCMResource) void {
+        if (self.model.repository == null) {
+            self.status("Source Control action failed: {s}", .{@errorName(error.NoRepository)});
+            return;
+        }
+        self.executeResourceAction(action, resource) catch |err| self.status("Source Control action failed: {s}", .{@errorName(err)});
     }
 
     /// `git.sync`: reproduce the upstream confirmation before pulling and
@@ -710,7 +604,7 @@ pub const CommandContribution = struct {
         try self.commitWithInput(repository, .{ .action = action });
     }
 
-    fn commitWithInput(self: *CommandContribution, repository: *repository_mod.Repository, initial: Commands.CommitRequest) !void {
+    fn commitWithInput(self: *CommandContribution, repository: *repository_mod.Repository, initial: CommitRequest) !void {
         const input = repository.input orelse return error.NoRepository;
         if (!input.enabled()) return;
         const message = std.mem.trim(u8, input.value(), " \t\r\n");
@@ -743,7 +637,7 @@ pub const CommandContribution = struct {
 
     /// Builds the commit plan on the window thread and runs the staging and
     /// commit on a worker.
-    fn commitNow(self: *CommandContribution, repository: *repository_mod.Repository, message: []const u8, request: Commands.CommitRequest) void {
+    fn commitNow(self: *CommandContribution, repository: *repository_mod.Repository, message: []const u8, request: CommitRequest) void {
         const state = repository.repository.stateRef();
         const action = request.action;
         if (message.len == 0 and action != .amend and !state.rebase_in_progress and (repository.host.helpers == null or !self.configBool("git.useEditorAsCommitInput", true))) {
@@ -904,7 +798,7 @@ pub const CommandContribution = struct {
         contribution: *CommandContribution,
         root: []u8,
         message: []u8,
-        request: Commands.CommitRequest,
+        request: CommitRequest,
         kind: CommitPromptKind,
 
         fn complete(context: *anyopaque, selected: ?usize) void {
@@ -954,7 +848,7 @@ pub const CommandContribution = struct {
         }
     };
 
-    fn newCommitPrompt(self: *CommandContribution, kind: CommitPromptKind, repository: *repository_mod.Repository, message: []const u8, request: Commands.CommitRequest) ?*CommitPrompt {
+    fn newCommitPrompt(self: *CommandContribution, kind: CommitPromptKind, repository: *repository_mod.Repository, message: []const u8, request: CommitRequest) ?*CommitPrompt {
         const state = self.allocator.create(CommitPrompt) catch return null;
         const root = self.allocator.dupe(u8, repository.root) catch {
             self.allocator.destroy(state);
@@ -969,7 +863,7 @@ pub const CommandContribution = struct {
         return state;
     }
 
-    fn promptEmptyCommit(self: *CommandContribution, repository: *repository_mod.Repository, message: []const u8, request: Commands.CommitRequest) void {
+    fn promptEmptyCommit(self: *CommandContribution, repository: *repository_mod.Repository, message: []const u8, request: CommitRequest) void {
         if (self.dialogs.hasDialog()) return;
         const state = self.newCommitPrompt(.empty, repository, message, request) orelse {
             self.status("Commit failed: out of memory", .{});
@@ -985,7 +879,7 @@ pub const CommandContribution = struct {
         };
     }
 
-    fn promptSmartCommit(self: *CommandContribution, repository: *repository_mod.Repository, message: []const u8, request: Commands.CommitRequest) void {
+    fn promptSmartCommit(self: *CommandContribution, repository: *repository_mod.Repository, message: []const u8, request: CommitRequest) void {
         if (self.dialogs.hasDialog()) return;
         const state = self.newCommitPrompt(.smart, repository, message, request) orelse {
             self.status("Commit failed: out of memory", .{});
@@ -1913,7 +1807,7 @@ pub const CommandContribution = struct {
                                 const parsed = try std.Uri.parse(candidate orelse continue);
                                 const other = try std_uri.resourceKey(self.allocator, parsed);
                                 defer self.allocator.free(other);
-                                if (std.mem.eql(u8, key, other)) return self.commandsFor(repository).runResourceAction(action, resource);
+                                if (std.mem.eql(u8, key, other)) return self.executeResourceAction(action, resource);
                             }
                         }
                     }
@@ -2112,7 +2006,7 @@ pub const CommandContribution = struct {
         try self.commitVariant(.{});
     }
 
-    fn commitVariant(self: *CommandContribution, comptime request: Commands.CommitRequest) !void {
+    fn commitVariant(self: *CommandContribution, comptime request: CommitRequest) !void {
         const provider = self.model.repository orelse return;
         try self.commitWithInput(provider, request);
     }
@@ -2398,15 +2292,15 @@ pub const CommandContribution = struct {
             self.visibleActionDescriptor("git.unstageAll", "Unstage All Changes", unstageAll),
             self.actionDescriptor("git.refresh", "Refresh", refresh, .{}),
             self.actionDescriptor("git.commit", "Commit", commit, .{}),
-            self.gitAction("git.commitAmend", "Commit (Amend)", commitVariant, .{Commands.CommitRequest{ .action = .amend }}),
-            self.gitAction("git.commitSigned", "Commit (Signed Off)", commitVariant, .{Commands.CommitRequest{ .sign_off = true }}),
-            self.gitAction("git.commitStaged", "Commit Staged", commitVariant, .{Commands.CommitRequest{}}),
-            self.gitAction("git.commitStagedSigned", "Commit Staged (Signed Off)", commitVariant, .{Commands.CommitRequest{ .sign_off = true }}),
-            self.gitAction("git.commitStagedAmend", "Commit Staged (Amend)", commitVariant, .{Commands.CommitRequest{ .action = .amend }}),
-            self.gitAction("git.commitAll", "Commit All", commitVariant, .{Commands.CommitRequest{ .all = true }}),
-            self.gitAction("git.commitAllSigned", "Commit All (Signed Off)", commitVariant, .{Commands.CommitRequest{ .all = true, .sign_off = true }}),
-            self.gitAction("git.commitAllAmend", "Commit All (Amend)", commitVariant, .{Commands.CommitRequest{ .all = true, .action = .amend }}),
-            self.gitAction("git.commitEmpty", "Commit Empty", commitVariant, .{Commands.CommitRequest{ .empty = true }}),
+            self.gitAction("git.commitAmend", "Commit (Amend)", commitVariant, .{CommitRequest{ .action = .amend }}),
+            self.gitAction("git.commitSigned", "Commit (Signed Off)", commitVariant, .{CommitRequest{ .sign_off = true }}),
+            self.gitAction("git.commitStaged", "Commit Staged", commitVariant, .{CommitRequest{}}),
+            self.gitAction("git.commitStagedSigned", "Commit Staged (Signed Off)", commitVariant, .{CommitRequest{ .sign_off = true }}),
+            self.gitAction("git.commitStagedAmend", "Commit Staged (Amend)", commitVariant, .{CommitRequest{ .action = .amend }}),
+            self.gitAction("git.commitAll", "Commit All", commitVariant, .{CommitRequest{ .all = true }}),
+            self.gitAction("git.commitAllSigned", "Commit All (Signed Off)", commitVariant, .{CommitRequest{ .all = true, .sign_off = true }}),
+            self.gitAction("git.commitAllAmend", "Commit All (Amend)", commitVariant, .{CommitRequest{ .all = true, .action = .amend }}),
+            self.gitAction("git.commitEmpty", "Commit Empty", commitVariant, .{CommitRequest{ .empty = true }}),
         };
     }
 

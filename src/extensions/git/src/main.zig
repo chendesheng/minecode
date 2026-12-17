@@ -177,9 +177,9 @@ pub const GitExtension = struct {
         self.model.unbindWorkspace();
     }
 
-    fn openResource(context: *anyopaque, provider: *Repository, resource: *repository.GitScmResource) !void {
+    fn openResource(context: *anyopaque, _: *Repository, resource: *repository.GitScmResource) !void {
         const self: *GitExtension = @ptrCast(@alignCast(context));
-        try self.commands.commandsFor(provider).openResource(resource);
+        try self.commands.openResource(resource);
     }
 
     fn optionsForOpen(self: *GitExtension, phase: Request.OpenPhase) Model.OpenOptions {
