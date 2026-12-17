@@ -82,6 +82,13 @@ pub fn TestWindow(comptime Window: type, comptime factory: @import("../../browse
             return ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &event, null);
         }
 
+        pub fn clickActivity(workbench: *Window, y: usize) !void {
+            var event = ui.MouseEvent{ .kind = .down, .button = .left, .x = 1, .y = y };
+            try dispatchWindowPointer(workbench, event);
+            event.kind = .up;
+            try dispatchWindowPointer(workbench, event);
+        }
+
         pub fn dispatchWindowPointer(workbench: *Window, sample: ui.MouseEvent) !void {
             var event = sample;
             _ = try workbench.ui_window.dispatchMouseAt(&event);
