@@ -130,7 +130,7 @@ pub const MultiDiffEditorOpening = struct {
         tab_owned = false;
         added_model = false;
         self.opening.host.configure_tab(self.opening.host.context, tab);
-        self.opening.host.register_working_copy(self.opening.host.context, tab);
+        self.opening.registerWorkingCopy(tab);
         tab.layoutCells(dims.width, dims.height);
         if (!preserve_focus) {
             tab.focusEditor();
@@ -351,7 +351,6 @@ pub const MultiDiffEditorOpening = struct {
         }
         fn applyResolved(self: *SourceBinding, resources: []const multi_diff_input.ResolvedResourceItem) !void {
             const opening = self.opening;
-            const change = opening.host.change_working_copy orelse return self.input.publishResolvedResources(resources, self.resourceModelAdapter());
             // Retain the old file inputs until their registration delta is
             // applied. Unchanged file identities do not unregister/re-register.
             var previous: std.ArrayList(*FileEditorInput) = .empty;
@@ -383,7 +382,9 @@ pub const MultiDiffEditorOpening = struct {
             var iterator = delta.iterator();
             while (iterator.next()) |entry| {
                 const count = entry.value_ptr.*;
-                for (0..@abs(count)) |_| change(opening.host.context, entry.key_ptr.*, count > 0);
+                for (0..@abs(count)) |_| {
+                    if (count > 0) opening.acquireWorkingDocument(entry.key_ptr.*) else opening.releaseWorkingDocument(entry.key_ptr.*);
+                }
             }
             try result;
         }

@@ -512,7 +512,7 @@ pub const EditorService = struct {
         registered = true;
         if (self.opening) |opening| {
             opening.host.configure_tab(opening.host.context, tab);
-            opening.host.register_working_copy(opening.host.context, tab);
+            opening.registerWorkingCopy(tab);
         }
         tab.layoutCells(dims.width, dims.height);
         tab.focusEditor();
@@ -759,6 +759,7 @@ pub const EditorOpening = struct {
     allocator: Allocator,
     part: *EditorPart,
     group_actions: *GroupActions,
+    working_copies: *@import("../../workingCopy/common/workingCopyService.zig").WorkingCopyService,
     io: std.Io,
     external_opener: ?*@import("../../../../platform/opener/common/opener.zig").ExternalOpener = null,
     view_factory: editor_pane.EditorViewFactory,
@@ -778,8 +779,6 @@ pub const EditorOpening = struct {
         configure_editor: *const fn (*anyopaque, *Editor) void,
         configure_tab: *const fn (*anyopaque, *Tab) void,
         configure_diff_widget: ?*const fn (*anyopaque, *editor_pane.DiffWidget) anyerror!void = null,
-        register_working_copy: *const fn (*anyopaque, *Tab) void,
-        change_working_copy: ?*const fn (*anyopaque, *editor_mod.EditorDocument, bool) void = null,
         discard_tab: *const fn (*anyopaque, *Tab) void,
         focus_editor: *const fn (*anyopaque) void,
         request_frame: *const fn (*anyopaque) void,
@@ -972,6 +971,34 @@ pub const EditorOpening = struct {
         return resource_uri.isEqualOrParent(resource, source, a, ignore_case);
     }
 
+    const text_file_model = @import("../../textfile/common/textFileEditorModel.zig");
+
+    // TextFileEditorModel registers once per model in VS Code. Terminal
+    // panes and resolver entries share an EditorDocument and each holds
+    // a reference to its single registration until it releases the input.
+    pub fn acquireWorkingDocument(self: *EditorOpening, document: *editor_mod.EditorDocument) void {
+        if (self.text_file_service.notifications) |service| document.undo_redo.setNotificationService(service);
+        self.working_copies.acquireWorkingCopy(text_file_model.workingCopyInterface(document)) catch {};
+    }
+
+    pub fn releaseWorkingDocument(self: *EditorOpening, document: *editor_mod.EditorDocument) void {
+        _ = self.working_copies.releaseWorkingCopy(text_file_model.workingCopyInterface(document));
+    }
+
+    pub fn registerWorkingCopy(self: *EditorOpening, tab: *Tab) void {
+        for (0..tab.workingCopyCount()) |index| {
+            const document = tab.workingCopyAt(index) orelse continue;
+            self.acquireWorkingDocument(document);
+        }
+    }
+
+    pub fn unregisterWorkingCopy(self: *EditorOpening, tab: *Tab) void {
+        for (0..tab.workingCopyCount()) |index| {
+            const document = tab.workingCopyAt(index) orelse continue;
+            self.releaseWorkingDocument(document);
+        }
+    }
+
     /// EditorService.closeEditor targets the requested group even when a
     /// different group has focus. The group handles dirty confirmation.
     fn closeEditor(self: *EditorOpening, group_id: GroupIdentifier, input: *EditorInput, preserve_focus: bool) !void {
@@ -1046,7 +1073,7 @@ pub const EditorOpening = struct {
             if (tab.file_input != null) try self.text_model_resolver.registerDocument(tab.editor.document, false);
         }
         self.host.configure_tab(self.host.context, tab);
-        self.host.register_working_copy(self.host.context, tab);
+        self.registerWorkingCopy(tab);
     }
 
     /// Fresh, restored and refreshed diff panes configure both actual
@@ -1483,7 +1510,7 @@ pub const EditorOpening = struct {
         tab_owned = false;
         mounted = true;
         self.host.configure_tab(self.host.context, tab);
-        self.host.register_working_copy(self.host.context, tab);
+        self.registerWorkingCopy(tab);
         tab.ensureControllers() catch {};
         tab.focusEditor();
         self.host.focus_editor(self.host.context);
@@ -1554,7 +1581,7 @@ pub const EditorOpening = struct {
             tab.setImageRuntime(self.images);
             if (opened.is_new) {
                 self.host.configure_tab(self.host.context, tab);
-                self.host.register_working_copy(self.host.context, tab);
+                self.registerWorkingCopy(tab);
             }
             try tab.ensureControllers();
             if (options.selection_utf16) |position| try revealUtf16Position(tab.editor, position);

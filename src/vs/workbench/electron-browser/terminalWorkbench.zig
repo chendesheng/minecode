@@ -887,6 +887,7 @@ pub const TerminalWorkbench = struct {
             .window_events = &self.window_events,
             .text_file_service = &self.text_file_service,
             .text_model_resolver = &self.text_model_resolver,
+            .working_copies = &self.working_copy_service,
             .history = &self.history,
             .language_catalog = &self.language_catalog_api,
             .language_features = &self.language_extensions.features,
@@ -931,19 +932,6 @@ pub const TerminalWorkbench = struct {
                         try widget.attachGutterServices(&host.menu_service, host.core.context_keys.getContext(), host.context_menu_api);
                     }
                 }.configure,
-                .register_working_copy = struct {
-                    fn register(context: *anyopaque, tab: *Tab) void {
-                        const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        host.registerWorkingCopy(tab);
-                    }
-                }.register,
-                .change_working_copy = struct {
-                    fn change(context: *anyopaque, document: *@import("../../editor/common/services/editorDocument.zig").EditorDocument, add: bool) void {
-                        const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        if (add) host.acquireWorkingDocument(document) else host.releaseWorkingDocument(document);
-                    }
-                }.change,
-                .discard_tab = discardTransferPane,
                 .focus_editor = focusWindowEditor,
                 .request_frame = requestWorkbenchFrame,
             },
@@ -2211,29 +2199,6 @@ pub const TerminalWorkbench = struct {
         return &self.working_copy_service;
     }
 
-    fn acquireWorkingDocument(self: *TerminalWorkbench, document: *@import("../../editor/common/services/editorDocument.zig").EditorDocument) void {
-        document.undo_redo.setNotificationService(self.notification_api);
-        self.working_copy_service.acquireWorkingCopy(@import("../services/textfile/common/textFileEditorModel.zig").workingCopyInterface(document)) catch {};
-    }
-
-    fn releaseWorkingDocument(self: *TerminalWorkbench, document: *@import("../../editor/common/services/editorDocument.zig").EditorDocument) void {
-        _ = self.working_copy_service.releaseWorkingCopy(@import("../services/textfile/common/textFileEditorModel.zig").workingCopyInterface(document));
-    }
-
-    fn registerWorkingCopy(self: *TerminalWorkbench, tab: *Tab) void {
-        for (0..tab.workingCopyCount()) |index| {
-            const document = tab.workingCopyAt(index) orelse continue;
-            self.acquireWorkingDocument(document);
-        }
-    }
-
-    fn unregisterWorkingCopy(self: *TerminalWorkbench, tab: *Tab) void {
-        for (0..tab.workingCopyCount()) |index| {
-            const document = tab.workingCopyAt(index) orelse continue;
-            self.releaseWorkingDocument(document);
-        }
-    }
-
     fn reportWatcherMessage(_: *anyopaque, message: []const u8) void {
         std.log.scoped(.file_watcher).warn("{s}", .{message});
     }
@@ -2573,7 +2538,7 @@ pub const TerminalWorkbench = struct {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         self.editor_configuration.applyToTab(tab);
         self.instantiation.invokeFunction(@import("../workbench.common.main.zig").attachDiffEditorContributions, .{tab}) catch {};
-        if (!tab.isImage()) self.registerWorkingCopy(tab);
+        if (!tab.isImage()) self.editor_opening.registerWorkingCopy(tab);
     }
 
     fn copyTerminalPane(context: *anyopaque, target: *GroupPane, parent: *anyopaque) !*Tab {
@@ -2725,7 +2690,7 @@ pub const TerminalWorkbench = struct {
         self.editor_tab_menus.invalidateTab(tab);
         if (self.tabs_input.hovered_tab == tab) self.tabs_input.clearHover();
         self.history.detachHistoryTab(tab);
-        self.unregisterWorkingCopy(tab);
+        self.editor_opening.unregisterWorkingCopy(tab);
         self.requestFrame();
         tab.deinit();
     }
