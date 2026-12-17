@@ -71,6 +71,7 @@ pub const ViewOverlays = struct {
     // consume the prepared typed ranges in the line and margin painters.
     output: ?*StringBuilder = null,
     dynamic_overlays: std.array_list.Managed(*DynamicViewOverlay),
+    to_render: std.ArrayList(*DynamicViewOverlay) = .empty,
     lines: VisibleLinesCollection(ViewOverlayLine),
     is_focused: bool = false,
 
@@ -114,10 +115,14 @@ pub const ViewOverlays = struct {
         self.base.deinit();
         self.lines.lines.flush();
         self.lines.deinit();
+        self.to_render.deinit(self.allocator);
         self.dynamic_overlays.deinit();
     }
 
     pub fn addDynamicOverlay(self: *ViewOverlays, overlay: *DynamicViewOverlay) !void {
+        // Preparation is infallible. Reserve room for the entire filter
+        // result when the group grows.
+        try self.to_render.ensureTotalCapacity(self.allocator, self.dynamic_overlays.items.len + 1);
         try self.dynamic_overlays.append(overlay);
     }
 
@@ -189,8 +194,12 @@ pub const ViewOverlays = struct {
     }
 
     pub fn prepareRender(self: *ViewOverlays, context: *const RenderingContext) void {
+        self.to_render.clearRetainingCapacity();
         for (self.dynamic_overlays.items) |overlay| {
-            if (!overlay.handler.shouldRender()) continue;
+            if (overlay.handler.shouldRender()) self.to_render.appendAssumeCapacity(overlay);
+        }
+        for (0..self.to_render.items.len) |i| {
+            const overlay = self.to_render.items[i];
             overlay.prepareRender(context);
             overlay.handler.onDidRender();
         }

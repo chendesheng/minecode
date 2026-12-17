@@ -712,9 +712,8 @@ pub const TerminalViewHost = struct {
             _ = try self.decorations.getDecorationsViewportData(viewport.visibleRange);
         }
 
-        // The ported `View` owns the render pass: it prepares content
-        // overlays, renders `ViewLines`, collects dirty parts and clears
-        // their dirty bits. The terminal paints from the structured line
+        // View renders the lines before collecting dirty parts, including
+        // both overlay groups. The terminal consumes the structured line
         // data, so no text buffer is accumulated here.
         const ruler = &self.view.scrollbar.overview;
         ruler.setHeight(if (self.editor.scrollbar_width > 0) self.editor.textHeight() else 0);
