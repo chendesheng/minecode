@@ -1,7 +1,8 @@
-// Port of the composite identity/label subset of
+// Port of the composite identity, label and listener subset of
 // `src/vs/workbench/common/editor/sideBySideEditorInput.ts`. Rendering,
 // save/revert forwarding and serialization are handled by the terminal editor
-// services and are not part of this identity model.
+// services. Joined labels are owned UTF-8 slices, rebuilt on either side’s
+// label event. The caller retains ownership of both editor inputs.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const editor_input = @import("editorInput.zig");
@@ -9,6 +10,8 @@ const editor = @import("../editor.zig");
 const factory_mod = @import("editorFactory.zig");
 const IEditorSerializer = factory_mod.IEditorSerializer;
 const EditorInput = editor_input.EditorInput;
+const SignalSubscription = @import("../../../base/common/event.zig").SignalSubscription;
+const Capabilities = editor.EditorInputCapabilities;
 
 pub const ID = "workbench.editorinputs.sidebysideEditorInput";
 
@@ -18,7 +21,9 @@ pub const SideBySideEditorInput = struct {
     primary: *EditorInput,
     secondary: *EditorInput,
     has_identical_sides: bool,
-    owned_name: ?[]u8 = null,
+    preferred_name: ?[]u8 = null,
+    joined_name: ?[]u8 = null,
+    subscriptions: [7]?SignalSubscription = @splat(null),
     owned_description: ?[]u8 = null,
 
     pub fn init(
@@ -29,7 +34,6 @@ pub const SideBySideEditorInput = struct {
         primary: *EditorInput,
     ) !*SideBySideEditorInput {
         const self = try allocator.create(SideBySideEditorInput);
-        errdefer allocator.destroy(self);
         var base = EditorInput.init(allocator, ID);
         base.impl = self;
         base.matches_fn = matches;
@@ -37,7 +41,8 @@ pub const SideBySideEditorInput = struct {
         base.save_fn = saveHook;
         base.request_save_fn = requestSaveHook;
         base.revert_fn = revertHook;
-        base.capabilities = primary.capabilities | editor.EditorInputCapabilities.MultipleEditors;
+        base.is_dirty_fn = isDirty;
+        base.dispose_fn = dispose;
         self.* = .{
             .allocator = allocator,
             .base = base,
@@ -45,35 +50,92 @@ pub const SideBySideEditorInput = struct {
             .secondary = secondary,
             .has_identical_sides = primary.matches(.{ .input = secondary }),
         };
+        errdefer self.destroy();
         self.base.resource = if (self.has_identical_sides) primary.resource else null;
-        if (preferred_name) |name| {
-            self.owned_name = try allocator.dupe(u8, name);
-            self.base.name = self.owned_name.?;
-        } else if (self.has_identical_sides) {
-            self.base.name = primary.getName();
-        } else {
-            self.owned_name = try std.fmt.allocPrint(allocator, "{s} - {s}", .{ secondary.getName(), primary.getName() });
-            self.base.name = self.owned_name.?;
-        }
-        if (preferred_description) |description| {
-            self.owned_description = try allocator.dupe(u8, description);
-            self.base.description = self.owned_description.?;
-        } else if (self.has_identical_sides) {
-            self.base.description = primary.getDescription(.LONG);
-        }
+        self.base.capabilities = self.getCapabilities();
+        if (preferred_name) |name| self.preferred_name = try allocator.dupe(u8, name);
+        if (preferred_description) |description| self.owned_description = try allocator.dupe(u8, description);
+        try self.updateLabels();
+        try self.registerListeners();
         return self;
     }
 
+    fn registerListeners(self: *SideBySideEditorInput) !void {
+        self.subscriptions[0] = try self.primary.on_will_dispose.listenSignal(self, onSideDisposed);
+        self.subscriptions[1] = try self.secondary.on_will_dispose.listenSignal(self, onSideDisposed);
+        self.subscriptions[2] = try self.primary.on_did_change_dirty.listenSignal(&self.base, EditorInput.fireDirty);
+        self.subscriptions[3] = try self.primary.on_did_change_capabilities.listenSignal(self, onSideCapabilities);
+        self.subscriptions[4] = try self.secondary.on_did_change_capabilities.listenSignal(self, onSideCapabilities);
+        self.subscriptions[5] = try self.primary.on_did_change_label.listenSignal(self, onSideLabel);
+        self.subscriptions[6] = try self.secondary.on_did_change_label.listenSignal(self, onSideLabel);
+    }
+
+    fn detachListeners(self: *SideBySideEditorInput) void {
+        for (&self.subscriptions) |*slot| {
+            if (slot.*) |subscription| subscription.dispose();
+            slot.* = null;
+        }
+    }
+
+    fn onSideDisposed(self: *SideBySideEditorInput) anyerror!void {
+        self.detachListeners();
+        self.base.dispose();
+    }
+
+    fn dispose(base: *EditorInput) void {
+        const self: *SideBySideEditorInput = @ptrCast(@alignCast(base.impl.?));
+        self.detachListeners();
+    }
+
     pub fn destroy(self: *SideBySideEditorInput) void {
-        if (self.owned_name) |name| self.allocator.free(name);
+        self.detachListeners();
+        if (self.preferred_name) |name| self.allocator.free(name);
+        if (self.joined_name) |name| self.allocator.free(name);
         if (self.owned_description) |description| self.allocator.free(description);
         self.base.deinit();
         self.allocator.destroy(self);
     }
 
+    fn getCapabilities(self: *const SideBySideEditorInput) u32 {
+        const shared = Capabilities.RequiresTrust | Capabilities.Singleton | Capabilities.ForceReveal;
+        return (self.primary.capabilities & ~Capabilities.CanSplitInGroup) |
+            (self.secondary.capabilities & shared) | Capabilities.MultipleEditors;
+    }
+
+    fn onSideCapabilities(self: *SideBySideEditorInput) anyerror!void {
+        // Both sides forward their event even when the combined bits agree.
+        self.base.capabilities = self.getCapabilities();
+        try self.base.on_did_change_capabilities.fire({});
+    }
+
+    fn isDirty(base: *const EditorInput) bool {
+        const self: *const SideBySideEditorInput = @ptrCast(@alignCast(base.impl.?));
+        return self.primary.isDirty();
+    }
+
+    fn onSideLabel(self: *SideBySideEditorInput) anyerror!void {
+        try self.updateLabels();
+        try self.base.fireLabel();
+    }
+
+    fn updateLabels(self: *SideBySideEditorInput) !void {
+        const name = self.getPreferredName() orelse "";
+        const description = self.getPreferredDescription() orelse "";
+        if (name.len != 0) {
+            self.base.name = name;
+        } else if (self.has_identical_sides) {
+            self.base.name = self.primary.getName();
+        } else {
+            const joined = try std.fmt.allocPrint(self.allocator, "{s} - {s}", .{ self.secondary.getName(), self.primary.getName() });
+            if (self.joined_name) |old| self.allocator.free(old);
+            self.joined_name = joined;
+            self.base.name = joined;
+        }
+        self.base.description = if (description.len != 0) description else if (self.has_identical_sides) self.primary.getDescription(.LONG) else null;
+    }
+
     pub fn getPreferredName(self: *const SideBySideEditorInput) ?[]const u8 {
-        if (self.owned_name) |name| return name;
-        return null;
+        return self.preferred_name;
     }
 
     pub fn getPreferredDescription(self: *const SideBySideEditorInput) ?[]const u8 {
@@ -160,8 +222,8 @@ pub const SideBySideEditorSerializer = struct {
         try root.put(arena, "secondarySerialized", .{ .string = secondary_data });
         try root.put(arena, "primaryTypeId", .{ .string = composite.primary.type_id });
         try root.put(arena, "secondaryTypeId", .{ .string = composite.secondary.type_id });
-        if (composite.owned_name) |name| try root.put(arena, "name", .{ .string = name });
-        if (composite.owned_description) |description| try root.put(arena, "description", .{ .string = description });
+        if (composite.getPreferredName()) |name| try root.put(arena, "name", .{ .string = name });
+        if (composite.getPreferredDescription()) |description| try root.put(arena, "description", .{ .string = description });
         var out: std.Io.Writer.Allocating = .init(allocator);
         errdefer out.deinit();
         try std.json.Stringify.value(std.json.Value{ .object = root }, .{}, &out.writer);
