@@ -560,3 +560,25 @@ test "ChildExitMonitor: wakes on process exit instead of waiting full timeout" {
     // An event-driven wait completes well before the 2s timeout bound.
     try std.testing.expect(elapsed_ms < 1_000);
 }
+
+test "PtyHostService: idle pipe deadline polls after 16ms and cancels on detach" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const service = try PtyHostService.initLazy(allocator, io);
+    defer service.deinit();
+    var queue: window_dispatch.Queue = .{ .io = io };
+    var loop = try ui.HostLoop.init(allocator, null);
+    defer loop.deinit();
+    var failure: ?anyerror = null;
+    try service.attachReadiness(.{ .loop = &loop, .window = &queue, .failure = &failure });
+    // The Windows readiness path owns this deadline; install it directly so the
+    // idle scheduling contract is also covered on platforms with fd polling.
+    service.pipe_timer = .{ .queue = &queue, .context = service, .run = PtyHostService.onPipeDeadline };
+    try std.testing.expect(!PtyHostService.onPipeDeadline(service, 1000, false));
+    try std.testing.expectEqual(@as(i32, 16), queue.nextTimeout(1000, 1000));
+    _ = queue.dispatch(1016);
+    try std.testing.expectEqual(@as(i32, 16), queue.nextTimeout(1016, 1000));
+    service.detachReadiness();
+    try std.testing.expectEqual(@as(i32, 1000), queue.nextTimeout(1016, 1000));
+    try std.testing.expect(service.pipe_timer.queue == null);
+}
