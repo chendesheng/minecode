@@ -873,12 +873,7 @@ pub const TerminalWorkbench = struct {
         try self.breadcrumbs.bindContextKeys(self.context_keys.interface());
         self.editor_drop_target.init(allocator, self.part, &self.window_events, &self.configuration, &self.theme_controller.theme_palette, &self.ui_window.pointer, .{
             .context = self,
-            .overlay_document = struct {
-                fn run(context: *anyopaque) *ui.Document {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    return host.overlayDocument();
-                }
-            }.run,
+            .window = self.ui_window,
             .file_icon_theme = currentFileIconTheme,
             .terminal_panel_rect = struct {
                 fn run(context: *anyopaque) ?ui.Rect {
@@ -3406,11 +3401,6 @@ pub const TerminalWorkbench = struct {
     /// without support ignore the sequence and nothing in the frame changes.
     pub fn setPointerShapes(self: *TerminalWorkbench, enabled: bool) void {
         self.ui_window.setPointerShapes(enabled);
-    }
-
-    /// Native drag images and context views attach to the window document.
-    pub fn overlayDocument(self: *TerminalWorkbench) *ui.Document {
-        return self.ui_window.document();
     }
 
     /// The shape the next frame requests; the renderer diffs it against the

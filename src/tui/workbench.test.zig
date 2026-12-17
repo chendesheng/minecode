@@ -12641,7 +12641,8 @@ test "Workbench: editor drag paints all four destinations and uses the release c
 
         // The drag image and the drop zone are retained overlay DOM nodes, not
         // cell grids, and the drop zone paints under the ghost.
-        const overlays = workbench.overlayDocument();
+        const overlays = workbench.ui_window.document();
+        try std.testing.expect(workbench.editor_drop_target.before_paint != null);
         const ghost = workbench.editor_drop_target.drag_ghost orelse return error.MissingDragGhost;
         try std.testing.expect(workbench.editor_drop_target.editor_drag.data_transfer.image == null);
         try std.testing.expect(ghost.parent == overlays.root);
@@ -12684,6 +12685,7 @@ test "Workbench: editor drag paints all four destinations and uses the release c
         try std.testing.expectEqual(@as(usize, 2), workbench.groupCount());
         try std.testing.expect(workbench.editor_drop_target.drag_target == null and workbench.editor_drop_target.editor_drag.source == null);
         try std.testing.expect(workbench.editor_drop_target.drag_ghost == null and workbench.editor_drop_target.drop_preview == null);
+        try std.testing.expect(workbench.editor_drop_target.before_paint == null);
     }
 }
 
@@ -22511,7 +22513,7 @@ test "overlay surface paints popups above the UI surface and cell content" {
     defer allocator.free(before);
     try std.testing.expect(std.mem.indexOf(u8, before, "OVERLAY") == null);
 
-    const doc = wb.overlayDocument();
+    const doc = wb.ui_window.document();
     const popup = try doc.createElement(.div);
     try popup.setStyle(.{
         .position = .absolute,

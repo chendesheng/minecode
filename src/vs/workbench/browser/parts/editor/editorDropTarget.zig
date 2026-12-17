@@ -305,7 +305,6 @@ pub const EditorDropTarget = struct {
     drop_preview: ?*ui.Node = null,
     tab_selection_anchor: ?struct { pane: *GroupPane, tab: *Tab } = null,
     last_tab_click: ?tab_bar.TabClick = null,
-    ui_window: ?*ui.Window = null,
     before_paint: ?ui.Window.BeforePaintRegistration = null,
 
     pub fn tabDrag(self: *EditorDropTarget) tab_bar.TabDrag {
@@ -332,8 +331,8 @@ pub const EditorDropTarget = struct {
 
     pub const Host = struct {
         context: *anyopaque,
-        /// The window-level overlay document painted after the UI surface.
-        overlay_document: *const fn (*anyopaque) *ui.Document,
+        /// Drag images and drop zones use the same document as the editors.
+        window: *ui.Window,
         /// The active file-icon theme, so the drag image matches the tab strip.
         file_icon_theme: *const fn (*anyopaque) file_icon.FileIconThemeData,
         terminal_panel_rect: *const fn (*anyopaque) ?ui.Rect,
@@ -349,23 +348,12 @@ pub const EditorDropTarget = struct {
 
     pub fn init(self: *EditorDropTarget, allocator: std.mem.Allocator, part: *EditorPart, queue: *window.Queue, configuration: *?*ConfigurationService, theme_palette: *?*ThemeColors, pointer: *ui.Pointer, host: Host) void {
         self.* = .{ .allocator = allocator, .part = part, .configuration = configuration, .theme_palette = theme_palette, .pointer = pointer, .host = host, .drag_task = .{ .queue = queue, .context = self, .run = onEditorDragDeadline } };
-        self.attachUiWindow(ui.Window.windowOf(host.overlay_document(host.context)));
     }
 
-    pub fn attachUiWindow(self: *EditorDropTarget, win: ?*ui.Window) void {
-        if (self.ui_window == win) return;
-        if (self.before_paint) |reg| {
-            self.before_paint = null;
-            if (self.ui_window) |prev| prev.removeBeforePaint(reg);
-        }
-        self.ui_window = win;
-        if (win) |target| {
-            self.before_paint = target.addBeforePaint(.{
-                .context = self,
-                .run = beforePaint,
-                .order = 88,
-            }) catch null;
-        }
+    fn stopPresentation(self: *EditorDropTarget) void {
+        const registration = self.before_paint orelse return;
+        self.before_paint = null;
+        self.host.window.removeBeforePaint(registration);
     }
 
     fn beforePaint(context: *anyopaque) anyerror!void {
@@ -379,7 +367,7 @@ pub const EditorDropTarget = struct {
     }
 
     pub fn deinit(self: *EditorDropTarget) void {
-        self.attachUiWindow(null);
+        self.stopPresentation();
         self.clearTabDrag();
         self.destroyDragNodes();
         self.drag_task.schedule(null);
@@ -491,6 +479,7 @@ pub const EditorDropTarget = struct {
                 if (self.activeTab()) |active| active.editor.setMessage("Drop failed: {s}", .{@errorName(err)});
             },
             .dragend => {
+                self.stopPresentation();
                 if (event.data_transfer.payload) |tabs| self.allocator.free(tabs);
                 self.drag_target = null;
                 self.drag_tab_drop = null;
@@ -506,6 +495,13 @@ pub const EditorDropTarget = struct {
     /// editors use the label-only `.monaco-drag-image` form.
     fn onEditorDragStart(self: *EditorDropTarget, event: *EditorDrag.Event) !void {
         const source = event.source;
+        // DragSession delivers dragend even for a cancelled start. Keep
+        // animation and pointer projection bound to that lifetime.
+        self.before_paint = try self.host.window.addBeforePaint(.{
+            .context = self,
+            .run = beforePaint,
+            .order = 88,
+        });
         self.host.clear_hover(self.host.context);
         var tabs: std.ArrayList(*Tab) = .empty;
         defer tabs.deinit(self.allocator);
@@ -555,7 +551,7 @@ pub const EditorDropTarget = struct {
     /// matches the old `DataTransfer.setDragImage` values: 0 keeps the tab row
     /// under the pointer, -1 places the label image one cell down and right.
     fn createDragGhost(self: *EditorDropTarget, image: tab_bar.DragImage, offset: isize) !void {
-        const doc = self.host.overlay_document(self.host.context);
+        const doc = self.host.window.document();
         const root = doc.root orelse return error.MissingOverlayRoot;
         const width = @min(image.width, doc.cols);
         if (width == 0) return error.EmptyDragImage;
@@ -612,9 +608,9 @@ pub const EditorDropTarget = struct {
     }
 
     /// Paints the drag image and drop zone as retained overlay DOM nodes. The
-    /// host calls this once per frame before the overlay surface is painted.
+    /// drag session registers presentation only while the image is live.
     pub fn renderDom(self: *EditorDropTarget, cell_borders: bool, animate: bool, now: i64) !void {
-        const doc = self.host.overlay_document(self.host.context);
+        const doc = self.host.window.document();
         if (self.drag_ghost != null) self.positionDragGhost(doc);
         if (self.drag_target) |overlay| {
             try self.ensureDropPreview(doc);
