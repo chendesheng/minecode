@@ -3413,7 +3413,9 @@ pub const TerminalWorkbench = struct {
         if (self.outline_pane.view) |view| view.setBorderRendering(enabled);
         if (self.part.cell_borders == enabled) return;
         self.part.setCellBorders(enabled);
-        if (self.geometry().sidebarShown() or self.geometry().panelShown() or self.part.maximized_group != null) self.layout.layout();
+        // The terminal cell frame can also change an open context view
+        // when the editor is the only visible part.
+        self.layout.layout();
     }
 
     pub fn setCellBorderCapabilities(self: *TerminalWorkbench, capabilities: ?ui.cell_border.Capabilities) void {
