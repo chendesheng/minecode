@@ -22,6 +22,32 @@ The source inventory uses Minecode `77bfe5bd2` and the pinned
 [VS Code 1.147.0](https://github.com/microsoft/vscode/tree/e31c2e52f563620846caab877103f630ea361b9c).
 Recheck callers on the implementation branch before each extraction.
 
+### Editor and configuration checks after the release checkpoint
+
+These macOS arm64 Debug checks used Zig 0.17.1 and the same upstream pin.
+They cover later batches. The fresh install, PTY and benchmark results
+below remain tied to `7c1892da9`.
+
+* At `472b40f2f`, `zig build check check-tests check-workbench test-tui
+  -Dtest-filter=editor -Dfast-dev -j3` passed 133 steps and 1,014 cases
+  with six skips.
+* At `36b1af15b`, the unfiltered TUI run with automatic worker selection
+  failed the Git shared working file and revision snapshot case without
+  reporting an assertion. It passed alone in Debug. The same fast-dev
+  binary with `-Dtest-workers=4` passed 2,492 cases with 96 skips. The
+  original failure remains unexplained.
+* At `887827742`, `zig build check check-workbench check-tests test-editor
+  test-tui test-workbench -Dfast-dev -Dtest-workers=4 -j3` reported zero
+  production exceptions, 7,540 passes, 114 skips and one failure. A
+  focused Debug run reproduced it at `src/tui/app.test.zig:220`. The
+  explicit inline suggestion request was rejected while Quick Input had
+  focus. The pinned `TriggerInlineSuggestionAction` requires a writable
+  editor. Automatic requests check text focus separately.
+* At `f054f2a28`, the focused fast-dev checks passed with
+  `test-editor -Dtest-filter='inline completions debounce'` and
+  `test-tui -Dtest-filter='quick input owns keyboard focus'`.
+  The combined layer suite was not repeated after this correction.
+
 ## End state
 
 Delete the four workbench shell files. Move browser behavior into the standalone
