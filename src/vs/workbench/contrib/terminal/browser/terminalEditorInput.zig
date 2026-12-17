@@ -25,6 +25,7 @@ pub const TerminalEditorInput = struct {
     resource: []u8,
     instance: *TerminalInstance,
     host: ?*TerminalEditorService = null,
+    title_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
 
     pub fn init(allocator: std.mem.Allocator, instance: *TerminalInstance) !*TerminalEditorInput {
         const self = try allocator.create(TerminalEditorInput);
@@ -44,6 +45,12 @@ pub const TerminalEditorInput = struct {
         self.base.get_name_fn = getName;
         self.base.get_description_fn = getDescription;
         self.base.can_reopen_fn = canReopen;
+        errdefer {
+            self.base.deinit();
+            allocator.free(resource);
+        }
+        // The input remains alive during a panel transfer that can roll back.
+        if (instance.onDidChangeTitle) |*changes| self.title_listener = try changes.listenSignal(&self.base, EditorInput.fireLabel);
         return self;
     }
 
@@ -52,6 +59,7 @@ pub const TerminalEditorInput = struct {
     }
 
     pub fn deinit(self: *TerminalEditorInput) void {
+        if (self.title_listener) |listener| listener.dispose();
         self.base.dispose();
         self.base.deinit();
         if (self.host) |host| host.disposeInstance(self.instance);
