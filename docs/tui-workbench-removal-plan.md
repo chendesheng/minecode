@@ -434,8 +434,9 @@ without waiting for paint. SCM keeps its local layout aliases but
 identifies Changes and Graph by their registered IDs in service events.
 The Output service observes its view directly. Tasks, extensions and
 channel selection use the same reveal path with caller-selected focus.
-Desktop composition still supplies factory options and
-an Output link opener. Search resolves its registered single view on
+Output resolves the editor and workspace services on first reveal and
+opens file paths against the current workspace. The terminal detector
+still omits line and column ranges. Search resolves its registered single view on
 first mount. Replacing the workspace releases that view and its service.
 Search Editor can run first and share the service on later reveal.
 The sidebar delivers Search focus and blur directly to the body.
@@ -444,8 +445,12 @@ Its fixed search header provides the container-level lookup. ViewsService
 resolves shared panes from the active descriptor and the current container.
 The desktop pointer table and the parallel contributed-view map are gone.
 Contributed containers reuse the descriptor model across unmounts.
+The Explorer, Outline, Changes and Graph descriptors carry their own
+factories. A movable view keeps a lightweight adapter in each potential
+destination. The widget lifetime belongs to its contribution.
 SCMContribution mounts and unregisters Changes and Graph independently
-of Git activation. Group menus follow the visible repository lifetime.
+of Git activation. The registered sidebar menus and workspace Graph mode
+survive remount. Group menus follow the visible repository lifetime.
 The Git provider supplies the input command and an observable action
 button, including the secondary commands. Graph ViewChanges opens the provider's
 multi-diff source. File entries open either a read-only revision or a
@@ -474,8 +479,17 @@ passed 5,791 tests, skipped 105 and failed two terminal sizing cases.
 The controller had used the outer panel frame for the PTY. The correction
 at `ad06ff2a7` uses the inner panel bounds. At `883e9c165` the
 terminal-filtered TUI run passed 130 tests and skipped 77, including
-platform-dependent cases in the filter. The complete batch and installed
-application have not been rerun since the correction.
+platform-dependent cases in the filter. The following macOS check at `80ec6e327`
+covers the terminal sizing change, registered view factories, Output,
+SCM remount and editor option events.
+
+```sh
+zig build check check-workbench test-tui test-workbench -Dfast-dev -j4 -Dtest-workers=4 --summary all
+```
+
+All 125 steps succeeded, with 5,192 tests passed and 104 skipped.
+The standalone UI, installed application, pager and performance evidence
+below still covers earlier revisions.
 
 ### Phase 5 — Remove centralized frame preparation
 
@@ -535,6 +549,13 @@ application have not been rerun since the correction.
   Sidebar, panel and activity rail items subscribe to activity changes.
   The terminal displays the first description and uses a compact glyph
   on the rail. The horizontal bar has no fixed badge count limit.
+- [x] Expose `IWorkbenchLayoutService.layout` for startup, restoration and
+  commands. Native creation and resize supply the client area. EditorPart
+  handles configuration changes and disposable Zen Mode tab overrides.
+  Groups listen for option changes. A modal group uses its own title rules.
+- [x] Size panel terminals on composite layout, instance changes and sash
+  drags. PanelPart supplies inner bounds including the title row. Hiding the
+  body cancels capture. Terminal rows and toolbar still paint on presentation.
 - [ ] Keep layout policy in Layout, Grid, SplitView and the registered parts.
   Port CSS by hand following the [stylesheet rules](css.md). Check class ID
   ranges across the shared editor and workbench document.
@@ -809,7 +830,7 @@ Make each checker change in the same change as the corresponding migration.
 
 ## Verification and release criteria
 
-Run focused layer checks after each change. Use the checkout's Zig 0.17
+Batch focused layer checks across related commits. Use the checkout's Zig 0.17
 toolchain and root cache. Check free disk space before and after large builds.
 
 ```sh
