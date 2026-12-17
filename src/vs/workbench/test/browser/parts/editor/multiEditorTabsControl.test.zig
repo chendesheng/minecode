@@ -646,7 +646,7 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
             const workbench_window = try TestWindow.init(allocator, io, &.{ path_a, path_b }, 50, 10);
             const workbench = workbench_window.workbench;
             defer workbench_window.deinit();
-            try workbench.activateIndex(1);
+            try workbench.group_actions.activateIndex(1);
 
             var out: std.Io.Writer.Allocating = .init(allocator);
             defer out.deinit();
@@ -719,7 +719,7 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
             const workbench_window = try TestWindow.init(allocator, io, &.{ path_a, path_b }, 60, 12);
             const workbench = workbench_window.workbench;
             defer workbench_window.deinit();
-            try workbench.activateIndex(1);
+            try workbench.group_actions.activateIndex(1);
             var out: std.Io.Writer.Allocating = .init(allocator);
             defer out.deinit();
             try workbench.ui_window.render(&out.writer, .{});

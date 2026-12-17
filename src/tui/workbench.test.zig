@@ -780,7 +780,7 @@ test "Workbench: opens two files, switches tabs and closes them" {
     const doc = workbench.ui_window.document();
     try std.testing.expectEqual(doc.focusedElement().?, doc.text_cursor.?.owner);
 
-    try workbench.activateIndex(0);
+    try workbench.group_actions.activateIndex(0);
     try std.testing.expectEqualStrings("a.txt", workbench.activeTab().?.input.getName());
     try workbench.commands.execute("workbench.action.nextEditorInGroup");
     try std.testing.expectEqualStrings("b.txt", workbench.activeTab().?.input.getName());
@@ -870,7 +870,7 @@ test "Workbench: markdown reopen commands replace selected tabs and retain their
     const window = try TestWindow.init(allocator, io, &.{ a, b, c }, 90, 24);
     defer window.deinit();
     const wb = window.workbench;
-    try wb.activateIndex(0);
+    try wb.group_actions.activateIndex(0);
     const pane = wb.activePane().?;
     const first = pane.activeTab().?;
     const second = pane.tabs.items[1];
@@ -1153,7 +1153,7 @@ test "Workbench: split duplicates the active editor and shares its buffer" {
     const workbench_window = try TestWindow.init(allocator, io, &.{ path_a, path_b }, 50, 10);
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
-    try workbench.activateIndex(1);
+    try workbench.group_actions.activateIndex(1);
 
     try workbench.commands.execute("workbench.action.splitEditorRight");
     try std.testing.expectEqual(@as(usize, 2), workbench.groupCount());
@@ -1451,7 +1451,7 @@ test "Workbench: move and duplicate editor group commands" {
     const workbench_window = try TestWindow.init(allocator, io, &.{ path_a, path_b }, 60, 12);
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
-    try workbench.activateIndex(1);
+    try workbench.group_actions.activateIndex(1);
     try workbench.commands.execute("workbench.action.splitEditorRight");
     try std.testing.expectEqual(@as(usize, 2), workbench.groupCount());
     const source = workbench.activePane().?;
@@ -1491,7 +1491,7 @@ test "Workbench: move editor into group and split editor into group" {
     const workbench_window = try TestWindow.init(allocator, io, &.{ path_a, path_b }, 60, 12);
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
-    try workbench.activateIndex(1);
+    try workbench.group_actions.activateIndex(1);
     try workbench.commands.execute("workbench.action.splitEditorRight");
     const first = workbench.part.group_views.items[0];
     const second = workbench.part.group_views.items[1];
@@ -1500,7 +1500,7 @@ test "Workbench: move editor into group and split editor into group" {
 
     // Split the non-active tab from the source group into the right group.
     workbench.service.activateGroup(first.group);
-    try workbench.activateIndex(0);
+    try workbench.group_actions.activateIndex(0);
     try std.testing.expectEqualStrings("into_group_a.txt", workbench.activeTab().?.input.getName());
     _ = try workbench.commands.execute("workbench.action.splitEditorToRightGroup");
     try std.testing.expectEqual(@as(usize, 4), workbench.tabCount());
@@ -1625,14 +1625,14 @@ test "Workbench: directional group navigation and join all groups" {
     const workbench_window = try TestWindow.init(allocator, io, &.{ path_a, path_b }, 50, 10);
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
-    try workbench.activateIndex(1);
+    try workbench.group_actions.activateIndex(1);
     try workbench.commands.execute("workbench.action.splitEditorRight");
     try std.testing.expectEqualStrings("nav_b.txt", workbench.activeTab().?.input.getName());
 
     try workbench.commands.execute("workbench.action.focusLeftGroup");
     try std.testing.expectEqualStrings("nav_b.txt", workbench.activeTab().?.input.getName());
     // Switch the source group to its other tab, then navigate across groups.
-    try workbench.activateIndex(0);
+    try workbench.group_actions.activateIndex(0);
     try std.testing.expectEqualStrings("nav_a.txt", workbench.activeTab().?.input.getName());
     try workbench.commands.execute("workbench.action.focusRightGroup");
     try std.testing.expectEqualStrings("nav_b.txt", workbench.activeTab().?.input.getName());
@@ -1659,7 +1659,7 @@ test "Workbench: sash drag resizes the split" {
     const workbench_window = try TestWindow.init(allocator, io, &.{ path_a, path_b }, 50, 10);
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
-    try workbench.activateIndex(1);
+    try workbench.group_actions.activateIndex(1);
     try workbench.commands.execute("workbench.action.splitEditorRight");
     workbench.setCellBorders(true);
 
@@ -1841,7 +1841,7 @@ test "Workbench: dragging a tab into a pane moves it there" {
     const workbench_window = try TestWindow.init(allocator, io, &.{ path_a, path_b }, 50, 10);
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
-    try workbench.activateIndex(1);
+    try workbench.group_actions.activateIndex(1);
     try workbench.commands.execute("workbench.action.splitEditorRight");
     try std.testing.expectEqual(@as(usize, 2), workbench.groupCount());
 
@@ -1886,7 +1886,7 @@ test "Workbench: focused DOM tabs navigate, retain focus across redraw and open 
     const window = try TestWindow.init(allocator, io, &.{ a, b }, 80, 10);
     defer window.deinit();
     const workbench = window.workbench;
-    try workbench.activateIndex(0);
+    try workbench.group_actions.activateIndex(0);
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     try renderFrame(workbench, &out.writer);
@@ -1993,7 +1993,7 @@ test "Workbench: dropping a tab on another strip inserts at the previewed index"
     const workbench_window = try TestWindow.init(allocator, io, &.{ path_a, path_b }, 50, 10);
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
-    try workbench.activateIndex(1);
+    try workbench.group_actions.activateIndex(1);
     try workbench.commands.execute("workbench.action.splitEditorRight");
     try std.testing.expectEqual(@as(usize, 2), workbench.groupCount());
 
@@ -2153,7 +2153,7 @@ test "Workbench: serialize and restore a group" {
     const workbench_window = try TestWindow.init(allocator, io, &.{ path_a, path_b }, 60, 9);
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
-    try workbench.activateIndex(1);
+    try workbench.group_actions.activateIndex(1);
 
     var serializer = TestWindow.createFileSerializer(workbench);
     defer serializer.deinit();
@@ -2188,7 +2188,7 @@ test "Workbench: serialize and restore a group" {
     var observer = Observer{};
     const listener = try restored.service.on_did_active_editor_change.listen(&observer, Observer.changed);
     defer restored.service.on_did_active_editor_change.unlisten(listener);
-    try restored.activateIndex(0);
+    try restored.group_actions.activateIndex(0);
     try std.testing.expect(observer.active == restored.activeTab().?.input);
 }
 
@@ -2206,7 +2206,7 @@ test "Workbench: serialize and restore multiple groups" {
     const workbench_window = try TestWindow.init(allocator, io, &.{ path_a, path_b }, 70, 26);
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
-    try workbench.activateIndex(1);
+    try workbench.group_actions.activateIndex(1);
     try workbench.commands.execute("workbench.action.splitEditorDown");
     workbench.part.resizeSash(workbench.part.root, 20, 9);
     try std.testing.expectEqual(@as(usize, 2), workbench.groupCount());
@@ -3041,7 +3041,7 @@ test "Workbench: Explorer exclusions track visible group editors across tab swit
     const window = try TestWindow.init(allocator, io, &.{ other, hidden }, 80, 20);
     defer window.deinit();
     const wb = window.workbench;
-    try wb.activateIndex(0);
+    try wb.group_actions.activateIndex(0);
     try wb.initSidebar(root);
     pumpSidebarForTests(wb);
     const view = wb.explorer.view.?;
@@ -3057,9 +3057,9 @@ test "Workbench: Explorer exclusions track visible group editors across tab swit
         }
     };
     try std.testing.expect(!Row.visible(view));
-    try wb.activateIndex(1);
+    try wb.group_actions.activateIndex(1);
     try std.testing.expect(Row.visible(view));
-    try wb.activateIndex(0);
+    try wb.group_actions.activateIndex(0);
     try std.testing.expect(!Row.visible(view));
     try std.testing.expectEqual(2, wb.tabCount());
 }
@@ -5648,7 +5648,7 @@ test "Workbench: decoded divider drag resizes the split" {
     const workbench_window = try TestWindow.init(allocator, io, &.{ path_a, path_b }, 50, 10);
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
-    try workbench.activateIndex(1);
+    try workbench.group_actions.activateIndex(1);
     try workbench.commands.execute("workbench.action.splitEditorRight");
 
     var out: std.Io.Writer.Allocating = .init(allocator);
@@ -5703,7 +5703,7 @@ test "Workbench: sash follows drag motion without button bits" {
     const workbench_window = try TestWindow.init(allocator, io, &.{ path_a, path_b }, 50, 10);
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
-    try workbench.activateIndex(1);
+    try workbench.group_actions.activateIndex(1);
     try workbench.commands.execute("workbench.action.splitEditorRight");
 
     var out: std.Io.Writer.Allocating = .init(allocator);
@@ -5743,7 +5743,7 @@ test "Workbench: decoded divider drag resizes a vertical split" {
     const workbench_window = try TestWindow.init(allocator, io, &.{ path_a, path_b }, 50, 14);
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
-    try workbench.activateIndex(1);
+    try workbench.group_actions.activateIndex(1);
     try workbench.commands.execute("workbench.action.splitEditorDown");
 
     var out: std.Io.Writer.Allocating = .init(allocator);
@@ -6533,9 +6533,9 @@ test "Workbench: Quit Minecode lists every dirty tab and Don't Save reverts on s
     const workbench_window = try TestWindow.init(allocator, io, &.{ path_a, path_b }, 60, 20);
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
-    try workbench.activateIndex(0);
+    try workbench.group_actions.activateIndex(0);
     try workbench.activeTab().?.editor.insertText("a");
-    try workbench.activateIndex(1);
+    try workbench.group_actions.activateIndex(1);
     try workbench.activeTab().?.editor.insertText("b");
 
     try workbench.commands.execute("workbench.action.quit");
@@ -8247,7 +8247,7 @@ test "Workbench: right click on a tab neither closes nor activates it" {
     const workbench_window = try TestWindow.init(allocator, io, &.{ path_a, path_b }, 40, 9);
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
-    try workbench.activateIndex(1);
+    try workbench.group_actions.activateIndex(1);
 
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
@@ -8289,14 +8289,14 @@ test "Workbench: inactive breadcrumbs reuse a persistent control" {
     defer workbench_window.deinit();
     // The group factory and model update before any terminal frame is drawn.
     const original = workbench.breadcrumbs.activeControl().?;
-    try workbench.activateIndex(0);
+    try workbench.group_actions.activateIndex(0);
     try std.testing.expectEqual(original, workbench.breadcrumbs.activeControl().?);
     // A relative launch argument still has an absolute file resource.
     const absolute = try tmp.dir.realPathFileAlloc(io, "crumb_a.txt", allocator);
     defer allocator.free(absolute);
     try std.testing.expectEqualStrings(absolute, original.model.?.resource);
     try std.testing.expect(!original.model.?.isRelative());
-    try workbench.activateIndex(1);
+    try workbench.group_actions.activateIndex(1);
     try workbench.commands.execute("workbench.action.splitEditorRight");
     try std.testing.expectEqual(@as(usize, 2), workbench.groupCount());
 
@@ -8415,7 +8415,7 @@ test "Workbench: close saved keeps dirty tabs" {
     const workbench_window = try TestWindow.init(allocator, io, &.{ path_a, path_b }, 60, 12);
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
-    try workbench.activateIndex(0);
+    try workbench.group_actions.activateIndex(0);
     try workbench.activeTab().?.editor.insertText("x");
     try std.testing.expect(workbench.activeTab().?.editor.isDirty());
 
@@ -8947,7 +8947,7 @@ test "Workbench: cell borders remove the split gutter" {
     const workbench_window = try TestWindow.init(allocator, io, &.{ path_a, path_b }, 50, 10);
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
-    try workbench.activateIndex(1);
+    try workbench.group_actions.activateIndex(1);
     try workbench.commands.execute("workbench.action.splitEditorRight");
 
     const first = workbench.part.group_views.items[0];
@@ -12056,7 +12056,7 @@ test "built-in extension active editor event follows mounted controls without an
     try wb.openPath(second);
     try std.testing.expectEqual(@as(usize, 2), state.count);
     try std.testing.expect(state.last == .second);
-    try wb.activateIndex(0);
+    try wb.group_actions.activateIndex(0);
     try std.testing.expect(state.last == .first);
     try std.testing.expectEqual(@as(usize, 3), state.count);
 }
@@ -12080,7 +12080,7 @@ test "editor and quick input focus events precede the next terminal frame" {
     const b = wb.activeTab().?;
     try std.testing.expect(!a.view.isFocused());
     try std.testing.expect(b.view.isFocused());
-    try wb.activateIndex(0);
+    try wb.group_actions.activateIndex(0);
     try std.testing.expect(a.view.isFocused());
     try std.testing.expect(!b.view.isFocused());
 
@@ -12142,11 +12142,11 @@ test "HistoryService records active editor changes before a frame and detaches o
     const window = try TestWindow.init(allocator, io, &.{ path_a, path_b }, 60, 15);
     defer window.deinit();
     const workbench = window.workbench;
-    try workbench.activateIndex(0);
+    try workbench.group_actions.activateIndex(0);
     const first = workbench.activeTab().?;
     try first.editor.insertText("x");
     try std.testing.expectEqualStrings(first.editor.path, workbench.history.default_stacks.edits.current().?.path);
-    try workbench.activateIndex(1);
+    try workbench.group_actions.activateIndex(1);
     const second = workbench.activeTab().?;
     try second.editor.insertText("y");
     try std.testing.expectEqualStrings(second.editor.path, workbench.history.default_stacks.edits.current().?.path);
@@ -12460,11 +12460,11 @@ test "Open Previous and Next Editor traverse groups in grid order and skip empty
     defer window.deinit();
     const wb = window.workbench;
     const left = wb.activePane().?;
-    try wb.activateIndex(1);
+    try wb.group_actions.activateIndex(1);
     try wb.commands.execute("workbench.action.splitEditorRight");
     const right = wb.activePane().?;
     try wb.openPath(c);
-    try wb.activateIndex(0);
+    try wb.group_actions.activateIndex(0);
     try std.testing.expectEqualStrings("b.txt", wb.activeTab().?.input.getName());
     try wb.commands.execute("workbench.action.previousEditor");
     try std.testing.expectEqual(left, wb.activePane().?);
@@ -14098,7 +14098,7 @@ test "Workbench: editor title context uses picked tab keys and sticky pinning" {
     const window = try TestWindow.init(allocator, io, &.{ a, b }, 60, 12);
     defer window.deinit();
     const wb = window.workbench;
-    try wb.activateIndex(1);
+    try wb.group_actions.activateIndex(1);
     const pane = wb.activePane().?;
     const first = pane.tabAtIndex(allocator, 0).?;
     const second = pane.tabAtIndex(allocator, 1).?;
@@ -14141,10 +14141,10 @@ test "Workbench: group close confirmation veto keeps the entire editor set" {
     defer window.deinit();
     const wb = window.workbench;
     for (0..2) |index| {
-        try wb.activateIndex(index);
+        try wb.group_actions.activateIndex(index);
         try wb.activeTab().?.editor.insertText("x");
     }
-    try wb.activateIndex(2);
+    try wb.group_actions.activateIndex(2);
     const pane = wb.activePane().?;
     const anchor = @import("../vs/platform/contextview/browser/contextMenuService.zig").Anchor{ .x = 1, .y = 1 };
     try wb.editor_tab_menus.onTabContextMenu(pane, wb.activeTab().?, anchor);

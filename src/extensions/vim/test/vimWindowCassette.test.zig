@@ -48,7 +48,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const workbench_window = try TestWindow.init(allocator, io, paths, case.width, case.height);
             const workbench = workbench_window.workbench;
             defer workbench_window.deinit();
-            try workbench.activateIndex(case.seed.active);
+            try workbench.group_actions.activateIndex(case.seed.active);
 
             for (workbench.part.group_views.items) |pane| {
                 for (pane.tabs.items) |tab| {

@@ -490,7 +490,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try host.registerBuiltin(try helix_extension.create(allocator));
             host.activate();
 
-            try workbench.activateIndex(1);
+            try workbench.group_actions.activateIndex(1);
             try std.testing.expectEqualStrings("current.txt", workbench.activeTab().?.input.getName());
 
             // Helix's native `:bc`/`:bclose` alias; it closes the current

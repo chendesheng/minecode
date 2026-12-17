@@ -45,7 +45,7 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
             const workbench_window = try TestWindow.init(allocator, io, &.{ path_a, path_b }, 60, 10);
             const workbench = workbench_window.workbench;
             defer workbench_window.deinit();
-            try workbench.activateIndex(1);
+            try workbench.group_actions.activateIndex(1);
             try workbench.commands.execute("workbench.action.splitEditorRight");
 
             try std.testing.expectEqual(@as(usize, 2), workbench.groupCount());

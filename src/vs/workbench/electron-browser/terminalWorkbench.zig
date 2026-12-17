@@ -2538,10 +2538,6 @@ pub const TerminalWorkbench = struct {
         }
     }
 
-    pub fn activateIndex(self: *TerminalWorkbench, index: usize) !void {
-        try self.group_actions.activateIndex(index);
-    }
-
     fn onEditorPartFocus(_: void, self: *TerminalWorkbench) !void {
         const pane = self.activePane() orelse return;
         pane.syncActivePane();
