@@ -6,6 +6,8 @@
 // active-document/configuration events. Browser webview serialization and
 // locked preview settings are not implemented by this terminal adapter.
 const std = @import("std");
+const reopen = @import("../commands/reopenAsPreview.zig");
+const keys = @import("../../../../vs/base/common/keyCodes.zig");
 const terminal_markdown_preview = @import("previewTerminal.zig");
 const editor_pane = @import("../../../../vs/workbench/browser/parts/editor/editorPane.zig");
 const Tab = editor_pane.Tab;
@@ -93,12 +95,17 @@ pub const MarkdownPreviewManager = struct {
         };
     }
 
-    pub fn actionDescriptors(self: *MarkdownPreviewManager) [5]@import("../../../../vs/platform/actions/common/actions.zig").Action2 {
+    pub fn actionDescriptors(self: *MarkdownPreviewManager) [7]@import("../../../../vs/platform/actions/common/actions.zig").Action2 {
+        var side = self.action("markdown.showPreviewToSide", "Open Preview to the Side", commandShowMarkdownPreview);
+        side.keybindings = &.{.{ .id = "markdown.showPreviewToSide", .weight = 200, .when = &reopen.source_focus, .bindings = .{ .primary = keys.KeyChord(keys.KeyMod.CtrlCmd | @backingInt(keys.KeyCode.KeyK), @backingInt(keys.KeyCode.KeyV)) } }};
+        const editor_actions = reopen.descriptors(self);
         return .{
             self.action("markdown.showSource", "Show Source", commandShowMarkdownSource),
             self.action("markdown.showPreview", "Open Preview", commandOpenMarkdownPreview),
-            self.action("markdown.showPreviewToSide", "Open Preview to the Side", commandShowMarkdownPreview),
-            self.action("markdown.togglePreview", "Toggle Preview", commandToggleMarkdownPreview),
+            side,
+            editor_actions[0],
+            editor_actions[1],
+            editor_actions[2],
             self.action("markdown.preview.refresh", "Refresh Preview", commandRefreshMarkdownPreview),
         };
     }
@@ -283,12 +290,6 @@ pub const MarkdownPreviewManager = struct {
     fn commandShowMarkdownPreview(context: *anyopaque) anyerror!void {
         const self: *MarkdownPreviewManager = @ptrCast(@alignCast(context));
         try self.openDynamicPreview(true);
-    }
-
-    fn commandToggleMarkdownPreview(context: *anyopaque) anyerror!void {
-        const self: *MarkdownPreviewManager = @ptrCast(@alignCast(context));
-        const pane = self.part.activeView() orelse return;
-        try self.togglePreview(pane);
     }
 
     fn commandRefreshMarkdownPreview(context: *anyopaque) anyerror!void {

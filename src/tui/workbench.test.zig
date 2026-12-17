@@ -874,6 +874,36 @@ test "Workbench: opening a new file rebuilds its view once" {
     try std.testing.expectEqual(@as(usize, 1), view.renderCount());
 }
 
+test "Workbench: markdown reopen commands replace selected tabs and retain their inputs" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const a = try seedFile(allocator, io, &tmp, "first.md", "# First");
+    defer allocator.free(a);
+    const b = try seedFile(allocator, io, &tmp, "second.md", "# Second");
+    defer allocator.free(b);
+    const c = try seedFile(allocator, io, &tmp, "third.md", "# Third");
+    defer allocator.free(c);
+    const window = try TestWindow.init(allocator, io, &.{ a, b, c }, 90, 24);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.activateIndex(0);
+    const pane = wb.activePane().?;
+    const first = pane.activeTab().?;
+    const second = pane.tabs.items[1];
+    const third = pane.tabs.items[2];
+    const input = first.input;
+    try pane.group.model.setSelection(input, &.{second.input});
+    try std.testing.expect(try wb.commands.platform.execute("markdown.reopenAsPreview"));
+    try std.testing.expect(first.markdown_preview != null and second.markdown_preview != null);
+    try std.testing.expect(third.markdown_preview == null);
+    try std.testing.expect(try wb.commands.platform.execute("markdown.reopenAsSource"));
+    try std.testing.expect(first.markdown_preview == null and second.markdown_preview == null);
+    try std.testing.expect(pane.activeTab().?.input == input);
+    try std.testing.expectEqual(3, pane.group.model.count());
+}
+
 test "Workbench: markdown preview toggle changes the current editor in place" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
