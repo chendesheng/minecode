@@ -267,7 +267,7 @@ const ConfigurationService = @import("../../../services/configuration/browser/co
 const window = @import("../../../../base/common/windowDispatch.zig");
 const time_compat = @import("../../../../base/common/timeCompat.zig");
 const geometry = @import("../../../../base/browser/ui/geometry.zig");
-const file_icon = @import("../../../services/themes/browser/fileIconThemeData.zig");
+const ThemeService = @import("../../../services/themes/browser/workbenchThemeService.zig").ThemeService;
 
 const DragSource = struct { pane: *GroupPane, tab: ?*Tab };
 const DragTarget = union(enum) {
@@ -289,8 +289,12 @@ pub const EditorDropTarget = struct {
     part: *EditorPart,
     configuration: *?*ConfigurationService,
     theme_palette: *?*ThemeColors,
-    pointer: *ui.Pointer,
-    host: Host,
+    surface: *ui.Window,
+    themes: *const ?*ThemeService,
+    tabs: *tab_bar.MultiEditorTabsControl,
+    breadcrumbs: *@import("breadcrumbsControl.zig").BreadcrumbsControlCollection,
+    terminal: editor_tabs_control.TerminalTabActions,
+    transfer: EditorPart.TransferHost,
     editor_drag: EditorDrag = .{},
     drag_target: ?EditorOverlay = null,
     drag_tab_drop: ?TabDrop = null,
@@ -318,25 +322,14 @@ pub const EditorDropTarget = struct {
         };
     }
 
-    pub const Host = struct {
-        context: *anyopaque,
-        /// Drag images and drop zones use the same document as the editors.
-        window: *ui.Window,
-        /// The active file-icon theme, so the drag image matches the tab strip.
-        file_icon_theme: *const fn (*anyopaque) file_icon.FileIconThemeData,
-        terminal: editor_tabs_control.TerminalTabActions,
-        clear_hover: *const fn (*anyopaque) void,
-        transfer: EditorPart.TransferHost,
-    };
-
-    pub fn init(self: *EditorDropTarget, allocator: std.mem.Allocator, part: *EditorPart, queue: *window.Queue, configuration: *?*ConfigurationService, theme_palette: *?*ThemeColors, pointer: *ui.Pointer, host: Host) void {
-        self.* = .{ .allocator = allocator, .part = part, .configuration = configuration, .theme_palette = theme_palette, .pointer = pointer, .host = host, .drag_task = .{ .queue = queue, .context = self, .run = onEditorDragDeadline } };
+    pub fn dragTask(self: *EditorDropTarget, queue: *window.Queue) window.Task {
+        return .{ .queue = queue, .context = self, .run = onEditorDragDeadline };
     }
 
     fn stopPresentation(self: *EditorDropTarget) void {
         const registration = self.before_paint orelse return;
         self.before_paint = null;
-        self.host.window.removeBeforePaint(registration);
+        self.surface.removeBeforePaint(registration);
     }
 
     fn beforePaint(context: *anyopaque) anyerror!void {
@@ -428,7 +421,7 @@ pub const EditorDropTarget = struct {
 
     pub fn dragTarget(self: *EditorDropTarget, source: DragSource, mouse: ui.MouseEvent) ?DragTarget {
         if (source.tab) |tab| {
-            if (tab.terminal_control != null and (if (self.host.terminal.panel_rect(self.host.terminal.context)) |rect| geometry.contains(rect, mouse.x, mouse.y) else false))
+            if (tab.terminal_control != null and (if (self.terminal.panel_rect(self.terminal.context)) |rect| geometry.contains(rect, mouse.x, mouse.y) else false))
                 return .terminal_panel;
         }
         const pane = self.part.viewAt(mouse.x, mouse.y) orelse return null;
@@ -450,7 +443,7 @@ pub const EditorDropTarget = struct {
                 self.drag_tab_drop = null;
                 self.destroyDropPreview();
             },
-            .drag => self.pointer.* = .no_drop,
+            .drag => self.surface.pointer = .no_drop,
             .dragover => self.onEditorDragOver(event),
             .drop => self.onEditorDrop(event) catch |err| {
                 if (self.activeTab()) |active| active.editor.setMessage("Drop failed: {s}", .{@errorName(err)});
@@ -462,7 +455,7 @@ pub const EditorDropTarget = struct {
                 self.drag_tab_drop = null;
                 self.drag_hover = null;
                 self.destroyDragNodes();
-                self.pointer.* = .default;
+                self.surface.pointer = .default;
             },
         }
     }
@@ -474,12 +467,13 @@ pub const EditorDropTarget = struct {
         const source = event.source;
         // DragSession delivers dragend even for a cancelled start. Keep
         // animation and pointer projection bound to that lifetime.
-        self.before_paint = try self.host.window.addBeforePaint(.{
+        self.before_paint = try self.surface.addBeforePaint(.{
             .context = self,
             .run = beforePaint,
             .order = 88,
         });
-        self.host.clear_hover(self.host.context);
+        self.tabs.clearHover();
+        if (self.breadcrumbs.activeControl()) |control| control.clearHover();
         var tabs: std.ArrayList(*Tab) = .empty;
         defer tabs.deinit(self.allocator);
         try source.pane.orderedTabs(self.allocator, &tabs);
@@ -502,7 +496,7 @@ pub const EditorDropTarget = struct {
                 for (source.pane.hits.items) |hit| {
                     if (source.pane.tabAtIndex(self.allocator, hit.index) != dragged) continue;
                     if (hit.end <= hit.start) continue;
-                    const info = tab_bar.baseTabInfo(dragged, self.theme_palette.*, self.host.file_icon_theme(self.host.context), close.visible);
+                    const info = tab_bar.baseTabInfo(dragged, self.theme_palette.*, if (self.themes.*) |service| service.getFileIconTheme() else .{}, close.visible);
                     try self.createDragGhost(.{
                         .tab = info,
                         .width = hit.end - hit.start,
@@ -528,7 +522,7 @@ pub const EditorDropTarget = struct {
     /// matches the old `DataTransfer.setDragImage` values: 0 keeps the tab row
     /// under the pointer, -1 places the label image one cell down and right.
     fn createDragGhost(self: *EditorDropTarget, image: tab_bar.DragImage, offset: isize) !void {
-        const doc = self.host.window.document();
+        const doc = self.surface.document();
         const root = doc.root orelse return error.MissingOverlayRoot;
         const width = @min(image.width, doc.cols);
         if (width == 0) return error.EmptyDragImage;
@@ -587,7 +581,7 @@ pub const EditorDropTarget = struct {
     /// Paints the drag image and drop zone as retained overlay DOM nodes. The
     /// drag session registers presentation only while the image is live.
     pub fn renderDom(self: *EditorDropTarget, cell_borders: bool, animate: bool, now: i64) !void {
-        const doc = self.host.window.document();
+        const doc = self.surface.document();
         if (self.drag_ghost != null) self.positionDragGhost(doc);
         if (self.drag_target) |overlay| {
             try self.ensureDropPreview(doc);
@@ -667,7 +661,7 @@ pub const EditorDropTarget = struct {
             },
         }
         event.data_transfer.drop_effect = if (copy) .copy else .move;
-        self.pointer.* = if (copy) .copy else .grabbing;
+        self.surface.pointer = if (copy) .copy else .grabbing;
         event.preventDefault();
     }
 
@@ -727,7 +721,7 @@ pub const EditorDropTarget = struct {
         const copy = event.data_transfer.drop_effect == .copy;
         const source = event.source.pane;
         switch (event.target orelse return) {
-            .terminal_panel => try self.host.terminal.move_to_panel(self.host.terminal.context, source, tabs[0]),
+            .terminal_panel => try self.terminal.move_to_panel(self.terminal.context, source, tabs[0]),
             .tabs => {
                 const strip = self.drag_tab_drop orelse return;
                 try self.dropEditors(source, tabs, strip.pane, strip.index, copy, event.source.tab == null);
@@ -752,7 +746,7 @@ pub const EditorDropTarget = struct {
                 }
 
                 const pane = try self.part.splitGroup(overlay.pane, split_orientation, first);
-                errdefer if (copy or pane.tabs.items.len == 0) self.part.destroyGroup(pane, self.host.transfer);
+                errdefer if (copy or pane.tabs.items.len == 0) self.part.destroyGroup(pane, self.transfer);
                 try self.dropEditors(source, tabs, pane, null, copy, event.source.tab == null);
             },
         }
@@ -797,16 +791,16 @@ pub const EditorDropTarget = struct {
                 .index = if (index) |i| @intCast(i) else null,
             };
             const result = if (copy)
-                try target.copyEditor(tab, options, self.host.transfer.copy)
+                try target.copyEditor(tab, options, self.transfer.copy)
             else
-                try source.moveEditor(target, tab, options, self.host.transfer.move);
+                try source.moveEditor(target, tab, options, self.transfer.move);
             if (preferred == null or (is_active and group_active == null)) preferred = result;
             if (index != null) index = (target.group.model.indexOf(.{ .input = result.input }) orelse index.?) + 1;
         }
         if (preferred) |active| try target.activateTab(active);
         if (!copy and source != target and
             (whole_group or self.boolSetting("workbench.editor.closeEmptyGroups", true)))
-            self.part.collapseGroup(source, self.host.transfer);
+            self.part.collapseGroup(source, self.transfer);
         try focusGroup(target);
     }
 };

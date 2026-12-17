@@ -833,19 +833,19 @@ pub const TerminalWorkbench = struct {
         self.breadcrumbs.attachWindow(surface);
         errdefer self.breadcrumbs.deinit();
         try self.breadcrumbs.bindContextKeys(self.context_keys.interface());
-        self.editor_drop_target.init(allocator, self.part, &self.window_events, &self.configuration, &self.theme_controller.theme_palette, &self.ui_window.pointer, .{
-            .context = self,
-            .window = self.ui_window,
-            .file_icon_theme = currentFileIconTheme,
+        self.editor_drop_target = .{
+            .allocator = allocator,
+            .part = self.part,
+            .configuration = &self.configuration,
+            .theme_palette = &self.theme_controller.theme_palette,
+            .surface = self.ui_window,
+            .themes = &self.theme_controller.theme_service,
+            .tabs = &self.tabs_input,
+            .breadcrumbs = &self.breadcrumbs,
             .terminal = self.editor_tab_menus.terminal,
-            .clear_hover = struct {
-                fn run(context: *anyopaque) void {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    host.clearTabHover();
-                }
-            }.run,
             .transfer = self.group_actions.transfer,
-        });
+            .drag_task = self.editor_drop_target.dragTask(&self.window_events),
+        };
         errdefer self.editor_drop_target.deinit();
         self.services = .init(allocator);
         std.mem.swap(ServiceCollection, services, &self.services);
@@ -2765,11 +2765,6 @@ pub const TerminalWorkbench = struct {
     pub fn activeSidebarViewContainer(self: *const TerminalWorkbench) ?*view_pane_container_mod.ViewPaneContainer {
         const id = self.activity_bar_part.active_id orelse return null;
         return self.sidebar_part.getViewPaneContainer(id);
-    }
-
-    pub fn clearTabHover(self: *TerminalWorkbench) void {
-        self.tabs_input.clearHover();
-        if (self.breadcrumbs.activeControl()) |control| control.clearHover();
     }
 
     pub fn watermarkShortcuts(self: *TerminalWorkbench) editor_group_view.WatermarkShortcuts {
