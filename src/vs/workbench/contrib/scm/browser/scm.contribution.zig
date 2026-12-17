@@ -449,12 +449,6 @@ pub const SCMContribution = struct {
         entry.repository.provider.refresh();
     }
 
-    pub fn onDidRunOperation(context: *anyopaque) void {
-        const self: *SCMContribution = @ptrCast(@alignCast(context));
-        self.refreshActiveRepository();
-        if (self.history) |view| view.refresh(.reload) catch {};
-    }
-
     const ChangesInput = pane_container.Pane.Input(scm_view.SCMViewPane, struct {
         fn get(ctx: *anyopaque) ?*scm_view.SCMViewPane {
             const self: *SCMContribution = @ptrCast(@alignCast(ctx));

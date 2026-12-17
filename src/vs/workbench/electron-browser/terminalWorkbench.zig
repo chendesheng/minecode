@@ -1038,12 +1038,6 @@ pub const TerminalWorkbench = struct {
                 .host = .{
                     .context = self,
                     .focus_editor = scmFocusEditor,
-                    .did_run_operation = struct {
-                        fn run(context: *anyopaque) void {
-                            const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                            SCMContribution.onDidRunOperation(&host.scm);
-                        }
-                    }.run,
                     .request_frame = requestWorkbenchFrame,
                     .files_changed = struct {
                         fn run(context: *anyopaque, changes: []const @import("../../platform/files/common/files.zig").FileChange) void {

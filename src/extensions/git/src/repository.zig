@@ -658,8 +658,11 @@ pub const Repository = struct {
         }
 
         try self.initProvider();
+        errdefer self.deinitProvider();
         if (history_provider_mod.GitHistoryProvider.create(allocator, repository)) |history| {
+            errdefer history.destroy();
             if (git) |cli| history.attachGit(cli);
+            try history.bindOperations(&self.on_did_run_operation);
             self.history = history;
             self.history_provider_observable.set(history.interface(), null, null);
         } else |_| {}
@@ -886,14 +889,15 @@ pub const Repository = struct {
         if (!job.canceled and job.result == null and queued.request == .commit and queued.request.commit.message.len != 0) {
             if (self.input) |input| input.setValue("", false);
         }
-        // Repository.run awaits the model refresh before ending the operation.
-        // The handler can suspend here while joining a watcher status request.
-        queued.handler.complete(queued.handler.context, result);
+        // Repository.run updates the affected repository on success and
+        // failure. Publish its result before resolving the command.
+        if (!queued.operation.read_only) self.refresh() catch {};
         self.operations.end(queued.operation);
         self.on_did_run_operation.fire(.{
             .operation = queued.operation,
             .failure = if (result) |_| null else |err| err,
         }) catch {};
+        queued.handler.complete(queued.handler.context, result);
         self.operation_job = null;
         std.heap.page_allocator.destroy(job);
         queued.destroy(self.allocator);
@@ -932,7 +936,8 @@ pub const Repository = struct {
     }
 
     pub fn isOperationIdle(self: *const Repository) bool {
-        return self.operations.isIdle();
+        // A native completion can suspend before the queue advances.
+        return self.operation_completion_idle.isSet() and self.operations.isIdle();
     }
 
     /// Whether a request is running or waiting in the FIFO.
@@ -2001,10 +2006,17 @@ test "repository: operation stays pending while its completion is suspended" {
         entered: bool = false,
         finished: bool = false,
         release: std.Io.Event = .unset,
+        operation_reported: bool = false,
+        reported_before_completion: bool = false,
+
+        fn onOperation(result: operation_mod.OperationResult, self: *@This()) !void {
+            self.operation_reported = result.operation.kind == .sync and result.failure == null;
+        }
 
         fn complete(ctx: *anyopaque, result: anyerror!void) void {
             const self: *@This() = @ptrCast(@alignCast(ctx));
             result catch return;
+            self.reported_before_completion = self.operation_reported;
             self.entered = true;
             self.release.waitUncancelable(self.io);
             self.finished = true;
@@ -2012,6 +2024,8 @@ test "repository: operation stays pending while its completion is suspended" {
         fn dispose(_: *anyopaque) void {}
     };
     var probe: Probe = .{ .io = window.io };
+    const listener = try provider.on_did_run_operation.listenDisposable(&probe, Probe.onOperation);
+    defer listener.dispose();
     try provider.startOperation(operation_mod.sync, .{ .sync_check = .{ .fetch_on_pull = false, .ignore_rebase_warning = true } }, .{
         .context = &probe,
         .complete = Probe.complete,
@@ -2026,6 +2040,7 @@ test "repository: operation stays pending while its completion is suspended" {
     probe.release.set(window.io);
     while (probe.entered and !probe.finished) _ = window.dispatch(time.milliTimestamp(testing.io));
     try testing.expect(probe.entered and probe.finished);
+    try testing.expect(probe.reported_before_completion);
     try testing.expect(pending and !idle);
     try testing.expect(!provider.hasPendingOperations() and provider.isOperationIdle());
 }

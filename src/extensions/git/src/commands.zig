@@ -36,7 +36,6 @@ pub const Commands = struct {
 
     pub const Host = struct {
         context: *anyopaque,
-        did_run_operation: *const fn (*anyopaque) void,
         resources: ?ResourceHost = null,
     };
 
@@ -313,7 +312,6 @@ pub const CommandContribution = struct {
     pub const Host = struct {
         context: *anyopaque,
         focus_editor: *const fn (*anyopaque) void,
-        did_run_operation: *const fn (*anyopaque) void,
         files_changed: *const fn (*anyopaque, []const FileChange) void,
         request_frame: *const fn (*anyopaque) void,
         refresh: *const fn (*anyopaque) void,
@@ -363,12 +361,6 @@ pub const CommandContribution = struct {
             .statusbar = self.statusbar.*,
             .host = .{
                 .context = self,
-                .did_run_operation = struct {
-                    fn run(context: *anyopaque) void {
-                        const owner: *CommandContribution = @ptrCast(@alignCast(context));
-                        owner.host.did_run_operation(owner.host.context);
-                    }
-                }.run,
                 .resources = .{
                     .io = self.io,
                     .dialogs = self.dialogs.*,
@@ -494,8 +486,7 @@ pub const CommandContribution = struct {
         repository.startOperation(operation, request, handler) catch |err| handler.complete(handler.context, err);
     }
 
-    /// Small completion used by one-shot commands: refresh the model state and
-    /// optionally report a success or failure message.
+    /// Report one-shot command results after Repository.run updates the model.
     const StatusHandler = struct {
         contribution: *CommandContribution,
         root: []u8,
@@ -506,10 +497,8 @@ pub const CommandContribution = struct {
             const self: *StatusHandler = @ptrCast(@alignCast(context));
             defer dispose(context);
             if (result) |_| {
-                self.contribution.host.did_run_operation(self.contribution.host.context);
                 if (self.success) |message| self.contribution.status("{s}", .{message});
             } else |err| {
-                if (err == error.Conflict) self.contribution.host.did_run_operation(self.contribution.host.context);
                 if (err == error.NoStashFound) return self.contribution.status("There are no stashes in the repository.", .{});
                 self.contribution.status("{s}: {s}", .{ self.failure, @errorName(err) });
             }
@@ -609,11 +598,7 @@ pub const CommandContribution = struct {
         fn complete(context: *anyopaque, result: anyerror!void) void {
             const flow: *SyncFlow = @ptrCast(@alignCast(context));
             defer flow.destroy();
-            if (result) |_| {
-                flow.contribution.host.did_run_operation(flow.contribution.host.context);
-            } else |err| {
-                flow.contribution.status("Sync failed: {s}", .{@errorName(err)});
-            }
+            result catch |err| flow.contribution.status("Sync failed: {s}", .{@errorName(err)});
         }
 
         fn dispose(context: *anyopaque) void {
@@ -861,7 +846,6 @@ pub const CommandContribution = struct {
             var handed_off = false;
             defer if (!handed_off) self.destroy();
             if (result) |_| {
-                self.contribution.host.did_run_operation(self.contribution.host.context);
                 if (self.action == .commit or self.action == .amend) {
                     self.contribution.status("Committed", .{});
                     return;
@@ -902,7 +886,6 @@ pub const CommandContribution = struct {
             const flow: *CommitFlow = @ptrCast(@alignCast(context));
             defer flow.destroy();
             if (result) |_| {
-                flow.contribution.host.did_run_operation(flow.contribution.host.context);
                 flow.contribution.status("Committed", .{});
             } else |err| {
                 flow.contribution.status("Committed, but push failed: {s}", .{@errorName(err)});
@@ -1340,7 +1323,6 @@ pub const CommandContribution = struct {
             var handed_off = false;
             defer if (!handed_off) self.destroy();
             if (result) |_| {
-                self.contribution.host.did_run_operation(self.contribution.host.context);
                 if (self.pop_after_checkout) {
                     self.pop_after_checkout = false;
                     if (self.contribution.statusHandler(self.root, "Stash pop failed", null)) |handler| {

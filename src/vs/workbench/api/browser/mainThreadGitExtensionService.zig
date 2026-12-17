@@ -45,8 +45,6 @@ pub const MainThreadGitExtensionService = struct {
 
         fn complete(ctx: *anyopaque, result: anyerror!void) void {
             const self: *Pending = @ptrCast(@alignCast(ctx));
-            self.repo.refresh() catch {};
-            _ = self.repo.refreshHistoryRefs(true);
             self.finish(result);
         }
 

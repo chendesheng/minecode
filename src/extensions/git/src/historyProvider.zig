@@ -20,6 +20,8 @@ const git_common = @import("../../../vs/workbench/contrib/git/common/gitService.
 const scm_history = @import("../../../vs/workbench/contrib/scm/common/history.zig");
 const util = @import("./util.zig");
 const Git = @import("./git.zig").Git;
+const event_mod = @import("../../../vs/base/common/event.zig");
+const OperationResult = @import("operation.zig").OperationResult;
 
 const CancellationToken = git_common.CancellationToken;
 
@@ -28,6 +30,7 @@ pub const GitHistoryProvider = struct {
     repository: *git_browser.GitRepository,
     interface_value: scm_history.ISCMHistoryProvider,
 
+    operation_listener: ?event_mod.SignalSubscription = null,
     history_item_refs: std.ArrayList(scm_history.ISCMHistoryItemRef),
     ref_observable: *observableModule.ObservableValue(?scm_history.ISCMHistoryItemRef, void),
     remote_ref_observable: *observableModule.ObservableValue(?scm_history.ISCMHistoryItemRef, void),
@@ -85,7 +88,24 @@ pub const GitHistoryProvider = struct {
         return self;
     }
 
+    pub fn bindOperations(self: *GitHistoryProvider, operations: *event_mod.Emitter(OperationResult)) !void {
+        const next = try operations.listenDisposable(self, onDidRunWriteOperation);
+        if (self.operation_listener) |old| old.dispose();
+        self.operation_listener = next;
+    }
+
+    fn onDidRunWriteOperation(result: OperationResult, self: *GitHistoryProvider) !void {
+        const operation = result.operation;
+        if (operation.read_only) return;
+        const silent = operation.kind == .fetch and !operation.show_progress;
+        _ = self.refreshRefs(silent) catch |err| {
+            self.last_error = err;
+            return;
+        };
+    }
+
     pub fn destroy(self: *GitHistoryProvider) void {
+        if (self.operation_listener) |listener| listener.dispose();
         self.clearState();
         self.ref_observable.destroy();
         self.remote_ref_observable.destroy();
