@@ -132,3 +132,35 @@ pub fn pumpDiffForTests(workbench: *TerminalWorkbench) !void {
     }
     try std.testing.expect(!workbench.editor_opening.isResolvingDiff());
 }
+
+pub fn pumpGitOperations(workbench: *TerminalWorkbench) !void {
+    const deadline = time_compat.milliTimestamp(std.testing.io) + 10000;
+    while (true) {
+        const repository = workbench.git_extension.model.repository orelse break;
+        _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
+        if (!repository.hasPendingOperations()) break;
+        if (time_compat.milliTimestamp(std.testing.io) >= deadline) return error.TestExpectedOperationCompletion;
+        try std.testing.io.sleep(.fromMilliseconds(1), .awake);
+    }
+}
+
+pub fn captureGitTest(allocator: std.mem.Allocator, root: []const u8, args: []const []const u8) !?[]u8 {
+    var argv: std.ArrayList([]const u8) = .empty;
+    defer argv.deinit(allocator);
+    try argv.append(allocator, "git");
+    try argv.append(allocator, "-C");
+    try argv.append(allocator, root);
+    try argv.appendSlice(allocator, args);
+    const result = std.process.run(allocator, std.testing.io, .{
+        .argv = argv.items,
+        .stdout_limit = .limited(1024 * 1024),
+        .stderr_limit = .limited(1024 * 1024),
+        .timeout = .{ .duration = .{ .raw = std.Io.Duration.fromMilliseconds(20_000), .clock = .awake } },
+    }) catch return null;
+    defer allocator.free(result.stderr);
+    if (!(result.term == .exited and result.term.exited == 0)) {
+        allocator.free(result.stdout);
+        return null;
+    }
+    return result.stdout;
+}

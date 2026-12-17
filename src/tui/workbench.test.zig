@@ -148,17 +148,6 @@ fn pumpHistoryForTests(workbench: *Workbench) !void {
 
 /// Pumps the window queue until the Git operation FIFO is empty. Git work runs
 /// on a WorkerIo backing worker, so completions arrive through window events.
-fn pumpGitOperations(workbench: *Workbench) !void {
-    const deadline = time_compat.milliTimestamp(std.testing.io) + 10000;
-    while (true) {
-        const repository = workbench.git_extension.model.repository orelse break;
-        _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
-        if (!repository.hasPendingOperations()) break;
-        if (time_compat.milliTimestamp(std.testing.io) >= deadline) return error.TestExpectedOperationCompletion;
-        try std.testing.io.sleep(.fromMilliseconds(1), .awake);
-    }
-}
-
 const pumpOpenForTests = TestWindow.pumpOpenForTests;
 
 fn seedBinary(
@@ -12459,27 +12448,8 @@ fn sidebarMouseForTest(workbench: *Workbench, kind: ui.MouseKind, x: usize) !voi
 }
 
 const runGitTest = git_fixture.runGitTest;
-
-fn captureGitTest(allocator: Allocator, root: []const u8, args: []const []const u8) !?[]u8 {
-    var argv: std.ArrayList([]const u8) = .empty;
-    defer argv.deinit(allocator);
-    try argv.append(allocator, "git");
-    try argv.append(allocator, "-C");
-    try argv.append(allocator, root);
-    try argv.appendSlice(allocator, args);
-    const result = std.process.run(allocator, std.testing.io, .{
-        .argv = argv.items,
-        .stdout_limit = .limited(1024 * 1024),
-        .stderr_limit = .limited(1024 * 1024),
-        .timeout = .{ .duration = .{ .raw = std.Io.Duration.fromMilliseconds(20_000), .clock = .awake } },
-    }) catch return null;
-    defer allocator.free(result.stderr);
-    if (!(result.term == .exited and result.term.exited == 0)) {
-        allocator.free(result.stdout);
-        return null;
-    }
-    return result.stdout;
-}
+const captureGitTest = git_fixture.captureGitTest;
+const pumpGitOperations = git_fixture.pumpGitOperations;
 
 fn launchTestTerminal(service: *TerminalService, allocator: Allocator) anyerror!*terminal_service_mod.TerminalInstance {
     const instance = try terminal_service_mod.TerminalInstance.create(allocator, service.io, service.next_id, .{
