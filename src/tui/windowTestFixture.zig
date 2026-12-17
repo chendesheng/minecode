@@ -105,3 +105,9 @@ pub fn dispatchWindowShortcut(workbench: *Workbench, key: *const ui.KeyEvent) bo
     workbench.ui_window.document().dispatchEvent(&event);
     return event.default_prevented;
 }
+
+// Full-label checks and the 80x24 reference frames use a 28-column sash.
+// Fresh windows exercise Layout's client-dependent default separately.
+pub fn setWideSidebar(wb: *Workbench) !void {
+    try wb.layout.setSize(.sidebar, 28);
+}
