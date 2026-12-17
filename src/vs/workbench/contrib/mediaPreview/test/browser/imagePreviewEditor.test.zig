@@ -4,8 +4,8 @@
 // Upstream drives real `<img>`/canvas decoding and deferred file reads. The
 // terminal controller is synchronous and takes a host boundary; these tests
 // cover the same load/reload/LFS/failure outcomes with a fake host. The
-// browser image watcher tests are represented by the workbench integration
-// test in `src/vs/workbench/browser/workbench.zig`.
+// mounted cases below cover file changes, group identity and reopening
+// the preview's own input in a text editor.
 
 const std = @import("std");
 const image_preview_editor = @import("../../browser/imagePreviewEditor.zig");
@@ -139,4 +139,120 @@ test "imagePreviewEditor: a failed show leaves no image and reports a read error
     defer editor.deinit();
     try std.testing.expect(!editor.hasImage());
     try std.testing.expectEqualStrings(message_read_error, editor.message.?);
+}
+
+const Io = std.Io;
+const ui = @import("ui");
+const seedBinary = window_fixture.seedBinary;
+const test_png_1x1 = window_fixture.test_png_1x1;
+const window_fixture = @import("../../../../test/browser/workbenchTestServices.zig");
+
+/// Exercise the installed commands and real group lifecycle through the desktop test window.
+pub fn MountedTests(comptime Desktop: type, comptime createView: anytype) type {
+    const TestWindow = window_fixture.TestWindow(Desktop.TerminalWorkbench, createView);
+    const renderFrame = Desktop.renderFrame;
+    return struct {
+        fn paneTextAlloc(allocator: Allocator, pane: *@import("../../browser/imagePreviewPane.zig").ImagePreviewPane) ![]u8 {
+            const root = pane.body.element orelse return allocator.alloc(u8, 0);
+            return root.textContentAlloc(allocator);
+        }
+
+        test "Workbench: image files open in an image preview tab without touching the file" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try seedBinary(allocator, io, &tmp, "logo.png", &test_png_1x1);
+            defer allocator.free(path);
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{path}, 40, 12);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+            const tab = workbench.activeTab().?;
+            try std.testing.expect(tab.isImage());
+            try std.testing.expect(tab.image_input != null);
+            try std.testing.expect(tab.file_input == null);
+            try std.testing.expect(tab.editor.read_only);
+            try std.testing.expectEqualStrings("logo.png", tab.input.getName());
+
+            // No kitty support: the pane renders the message instead of alt/binary text.
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try renderFrame(workbench, &out.writer);
+            const message_text = try paneTextAlloc(allocator, @import("../../browser/imagePreviewPane.zig").fromTab(tab).?);
+            defer allocator.free(message_text);
+            try std.testing.expect(std.mem.indexOf(u8, message_text, "kitty graphics") != null);
+            try std.testing.expect(std.mem.indexOf(u8, out.written(), "kitty graphics") != null);
+
+            // Ctrl-S is a no-op for image tabs.
+            try workbench.commands.execute("workbench.action.files.save");
+            const bytes = try Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(4096));
+            defer allocator.free(bytes);
+            try std.testing.expectEqualSlices(u8, &test_png_1x1, bytes);
+
+            // The message button acts on the pane's input even when another group
+            // becomes active before the action finishes.
+            const source = workbench.activePane().?;
+            const message = tab.registered_pane.?.body.* orelse return error.ExpectedImageMessage;
+            try std.testing.expectEqual(message, workbench.ui_window.document().focusedElement());
+            _ = try workbench.group_actions.newEmptyGroup(.RIGHT);
+            const other_path = try seedBinary(allocator, io, &tmp, "other.png", &test_png_1x1);
+            defer allocator.free(other_path);
+            try workbench.openPath(other_path);
+            const other = workbench.activePane().?;
+            var enter: ui.KeyEvent = .{ .key = .enter };
+            try std.testing.expect(!ui.event.dispatchSyntheticKey(message, &enter));
+            try std.testing.expect(!source.activeTab().?.isImage());
+            try std.testing.expectEqualStrings("logo.png", source.activeTab().?.input.getName());
+            try std.testing.expect(other.activeTab().?.isImage());
+        }
+
+        test "Workbench: image files reload on change and open in a text editor" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try seedBinary(allocator, io, &tmp, "logo.png", &test_png_1x1);
+            defer allocator.free(path);
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{path}, 40, 12);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+            Desktop.setImageProtocol(workbench, .unicode_placeholders);
+            const tab = workbench.activeTab().?;
+            const pane = @import("../../browser/imagePreviewPane.zig").fromTab(tab).?;
+            const before = pane.editor.load_id;
+
+            var frame_requested = false;
+            workbench.ui_window.setPresentationScheduler(.{ .context = &frame_requested, .request = struct {
+                fn request(ctx: *anyopaque) void {
+                    const requested: *bool = @ptrCast(@alignCast(ctx));
+                    requested.* = true;
+                }
+            }.request });
+            defer workbench.ui_window.setPresentationScheduler(null);
+            workbench.disk_resource_provider.emitFileChanges(&.{.{ .type = .UPDATED, .resource = path }});
+            try std.testing.expect(pane.editor.load_id > before);
+            try std.testing.expect(frame_requested);
+
+            try @import("../../browser/mediaPreviewActions.zig").reopenActiveImageAsText(workbench.editor_api);
+            const text_tab = workbench.activeTab().?;
+            try std.testing.expect(!text_tab.isImage());
+            try std.testing.expectEqualStrings("logo.png", text_tab.input.getName());
+
+            // The typed replacement targets its own group even when the text model
+            // is already open in another group, instead of revealing that group.
+            const source = workbench.activePane().?;
+            _ = try workbench.group_actions.newEmptyGroup(.RIGHT);
+            const target = workbench.activePane().?;
+            try workbench.openPath(path);
+            try std.testing.expect(workbench.activeTab().?.isImage());
+            try workbench.commands.execute("imagePreview.openInTextEditor");
+            try std.testing.expect(workbench.activePane().? == target);
+            try std.testing.expect(!workbench.activeTab().?.isImage());
+            try std.testing.expectEqual(@as(usize, 1), target.group.model.count());
+            try std.testing.expectEqual(@as(usize, 2), workbench.groupCount());
+            try std.testing.expect(source.activeTab().?.editor.model == workbench.activeTab().?.editor.model);
+        }
+    };
 }
