@@ -143,7 +143,6 @@ const terminal_actions = @import("../contrib/terminal/browser/terminalActions.zi
 const terminal_window_controller = @import("../contrib/terminal/browser/terminalWindowController.zig");
 const task_terminal_host = @import("../contrib/tasks/browser/taskTerminalHost.zig");
 const focus_hints_controller = @import("../contrib/hints/browser/focusHintsController.zig");
-const git_mod = @import("../../../extensions/git/src/git.zig");
 const scm_contribution = @import("../contrib/scm/browser/scm.contribution.zig");
 const SCMContribution = scm_contribution.SCMContribution;
 const extensions_workbench_service = @import("../contrib/extensions/browser/extensionsWorkbenchService.zig");
@@ -157,8 +156,6 @@ const secrets_mod = @import("../../platform/secrets/common/secrets.zig");
 const secret_backend_mod = @import("../../platform/secrets/node/fileSecretBackend.zig");
 
 pub const Focus = enum { editor, sidebar, statusbar, breadcrumbs, panel };
-
-pub const DiffRef = git_mod.DiffRef;
 
 /// One editor group in the terminal editor part: the ported group view holds
 /// the group model, the tabs (views/controllers), the tab-strip hit cache and
@@ -2243,13 +2240,6 @@ pub const TerminalWorkbench = struct {
         const config = self.configuration orelse return;
         try configuration_extension_point.registerCatalogDefaults(catalog, config.registry);
         try config.reload();
-    }
-
-    /// Opens a diff between two refs of `path`. `working` uses the open buffer
-    /// (including unsaved edits) when the file is open, otherwise the file on
-    /// disk. `empty` produces the untracked/deleted side.
-    pub fn openDiff(self: *TerminalWorkbench, path: []const u8, left_ref: DiffRef, right_ref: DiffRef) !void {
-        try self.workspace_extensions.git.commands.openDiff(path, left_ref, right_ref);
     }
 
     const ShowTabs = layout_service_mod.EditorTabsMode;

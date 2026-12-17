@@ -1103,7 +1103,7 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             try workbench.initSidebar(root);
             pumpSidebarForTests(workbench);
             try git_fixture.init(workbench);
-            try workbench.openDiff(path, .head, .index);
+            try workbench.workspace_extensions.git.commands.openDiff(path, .head, .index);
             try pumpDiffForTests(workbench);
             const widget = workbench.activeTab().?.diff.?.widget;
             const cli = workbench.workspace_extensions.git.model.repository.?.git.?;
@@ -1778,7 +1778,7 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             try expectLine(working_input.document.model, 1, "one");
 
             // Staged and untracked diffs open with distinct titles/keys.
-            try workbench.openDiff(staged_path, .head, .index);
+            try workbench.workspace_extensions.git.commands.openDiff(staged_path, .head, .index);
             try pumpDiffForTests(workbench);
             const staged_tab = workbench.activeTab().?;
             try std.testing.expect(staged_tab.isDiff());
@@ -1789,7 +1789,7 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
 
             // Index <-> working tree diff for a file that was staged and then edited.
             try tmp.dir.writeFile(io, .{ .sub_path = "staged.txt", .data = "staged\nmore\n" });
-            try workbench.openDiff(staged_path, .index, .working);
+            try workbench.workspace_extensions.git.commands.openDiff(staged_path, .index, .working);
             try pumpDiffForTests(workbench);
             const index_working_tab = workbench.activeTab().?;
             try std.testing.expect(index_working_tab.isDiff());
@@ -1802,7 +1802,7 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             defer allocator.free(staged_alias);
             try std.testing.expect(index_working_tab.diff.?.matches(staged_alias, "Index", "Working Tree"));
 
-            try workbench.openDiff(untracked_path, .empty, .working);
+            try workbench.workspace_extensions.git.commands.openDiff(untracked_path, .empty, .working);
             try pumpDiffForTests(workbench);
             const untracked_tab = workbench.activeTab().?;
             try std.testing.expect(untracked_tab.isDiff());
@@ -2886,7 +2886,7 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             // the real Git original and the editable UTF-16 file's encoding.
             const working_path = try std.fs.path.join(scratch, &.{ root, "encoded.txt" });
             try tmp.dir.writeFile(io, .{ .sub_path = "encoded.txt", .data = "\xff\xfeA\x00\n\x00C\x00" });
-            try wb.openDiff(working_path, .head, .working);
+            try wb.workspace_extensions.git.commands.openDiff(working_path, .head, .working);
             try pumpDiffForTests(wb);
             const tab = wb.activeTab() orelse return error.TestExpectedDiff;
             const diff = tab.diff orelse return error.TestExpectedDiff;

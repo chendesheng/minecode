@@ -12912,7 +12912,7 @@ test "Diff editor commands: active workspace snippet edits preserve tabstops and
     try wb.initSidebar(root);
     pumpSidebarForTests(wb);
     try git_fixture.init(wb);
-    try wb.openDiff(first_path, .head, .working);
+    try wb.workspace_extensions.git.commands.openDiff(first_path, .head, .working);
     try pumpDiffForTests(wb);
     const widget = wb.activeTab().?.diff.?.widget;
     const editor = widget.modified_editor;
@@ -18402,7 +18402,7 @@ test "Workbench: Git diff reads the resolved working document without a file tab
     var reference = try wb.text_model_api.createModelFromText(uri, path, "live text\n", null, false);
     defer reference.dispose();
     try std.testing.expect(wb.findOpenInput(path) == null);
-    try wb.openDiff(path, .empty, .working);
+    try wb.workspace_extensions.git.commands.openDiff(path, .empty, .working);
     try pumpDiffForTests(wb);
     const tab = wb.activeTab() orelse return error.MissingWorkingDiff;
     const diff = tab.diff orelse return error.MissingWorkingDiff;
