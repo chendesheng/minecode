@@ -33,6 +33,21 @@ test "ExplorerItem: properties, children and find" {
     try std.testing.expect(root.getChild("path") == path);
     try std.testing.expect(root.find(file_path) == file);
     try std.testing.expect(root.find("missing") == null);
+    try std.testing.expect(root.find(root_path) == root);
+    try std.testing.expect(root.find(to_path) == to);
+    const trailing = try std.mem.concat(allocator, u8, &.{ to_path, std.fs.path.sep_str });
+    defer allocator.free(trailing);
+    try std.testing.expect(root.find(trailing) == to);
+    const mixed = try std.fs.path.join(allocator, &.{ root_path, "Path", "to", "FILE.txt" });
+    defer allocator.free(mixed);
+    if (@import("builtin").os.tag == .linux) {
+        try std.testing.expect(root.find(mixed) == null);
+    } else {
+        try std.testing.expect(root.find(mixed) == file);
+    }
+    const adjacent = try std.fs.path.join(allocator, &.{ root_path, "paths", "to" });
+    defer allocator.free(adjacent);
+    try std.testing.expect(path.find(adjacent) == null);
     try std.testing.expectEqual(@as(usize, 1), path.children.items.len);
 }
 

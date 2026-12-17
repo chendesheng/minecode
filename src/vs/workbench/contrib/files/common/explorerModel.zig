@@ -1,8 +1,8 @@
 // Port of `src/vs/workbench/contrib/files/common/explorerModel.ts`.
 //
 // Terminal adaptation: upstream `ExplorerItem` uses `URI`, `IFileService` and
-// configuration services. The TUI has no file service yet, so resources are
-// canonical path strings, children are resolved directly with `std.Io.Dir`,
+// configuration services. This local tree uses canonical paths and the
+// disk provider's path casing policy. Children are resolved with std.Io.Dir,
 // and the sort order is a small enum. The tree/merge/rename/move/find
 // behavior and names follow upstream.
 
@@ -13,6 +13,10 @@ const Io = std.Io;
 const files = @import("../../../../platform/files/common/files.zig");
 const workspace_context = @import("../../../services/workspaces/common/workspaceContextService.zig");
 const WorkspaceContextService = workspace_context.WorkspaceContextService;
+
+// DiskFileSystemProvider.capabilities advertises PathCaseSensitive on Linux.
+pub const ignore_path_case = @import("builtin").os.tag != .linux;
+const separators = if (std.fs.path.sep == '/') "/" else "/\\";
 
 pub const SortOrder = enum {
     Default,
@@ -150,7 +154,7 @@ pub const ExplorerItem = struct {
 
     pub fn getChild(self: *const ExplorerItem, name: []const u8) ?*ExplorerItem {
         for (self.children.items) |child| {
-            if (std.mem.eql(u8, child.name, name)) return child;
+            if (files.pathEqual(child.name, name, ignore_path_case)) return child;
         }
         return null;
     }
@@ -253,11 +257,19 @@ pub const ExplorerItem = struct {
     }
 
     pub fn find(self: *ExplorerItem, resource: []const u8) ?*ExplorerItem {
-        if (std.mem.eql(u8, self.resource, resource)) return self;
-        for (self.children.items) |child| {
-            if (child.find(resource)) |found| return found;
-        }
-        return null;
+        const path = std.mem.trimEnd(u8, resource, separators);
+        const base = std.mem.trimEnd(u8, self.resource, separators);
+        if (resource.len == 0) return null;
+        if (!files.pathEqual(path, base, ignore_path_case) and !files.isParent(resource, self.resource, ignore_path_case)) return null;
+        return self.findByPath(path, base.len);
+    }
+
+    fn findByPath(self: *ExplorerItem, path: []const u8, index: usize) ?*ExplorerItem {
+        if (files.pathEqual(std.mem.trimEnd(u8, self.resource, separators), path, ignore_path_case)) return self;
+        if (!self.is_directory) return null;
+        var names = std.mem.tokenizeAny(u8, path[index..], separators);
+        const child = self.getChild(names.next() orelse return null) orelse return null;
+        return child.findByPath(path, index + names.index);
     }
 
     pub fn forgetChildren(self: *ExplorerItem) void {
