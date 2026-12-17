@@ -381,6 +381,7 @@ const Position = @import("../../../../../editor/common/core/position.zig").Posit
 const seedFile = window_fixture.seedFile;
 const window_fixture = @import("../../workbenchTestServices.zig");
 
+const EOL = @import("../../../../../editor/common/core/misc/eolCounter.zig").EOL;
 pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, comptime native: type) type {
     const TestWindow = window_fixture.TestWindow(Desktop.TerminalWorkbench, createView);
     const renderFrame = Desktop.renderFrame;
@@ -662,6 +663,79 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             try std.testing.expectEqual(.editor, wb.focus);
             try std.testing.expect(!context.getContextKeyValue("statusBarFocused").boolean);
             try std.testing.expect(!context.getContextKeyValue("statusBarFocus").boolean);
+        }
+
+        test "Workbench: EOL and language pickers update the editor" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try seedFile(allocator, io, &tmp, "pick-actions.txt", "alpha\nbeta\ngamma");
+            defer allocator.free(path);
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{path}, 120, 10);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try renderFrame(workbench, &out.writer);
+
+            try std.testing.expect(try clickStatusEntry(workbench, "status.editor.encoding"));
+            var down = ui.KeyEvent{ .key = .down };
+            workbench.ui_window.document().dispatchEvent(&down);
+            var enter = ui.KeyEvent{ .key = .enter };
+            workbench.ui_window.document().dispatchEvent(&enter);
+            try std.testing.expectEqualStrings(
+                "utf8_with_bom",
+                workbench.activeTab().?.editor.getEncoding(),
+            );
+            try std.testing.expectEqualStrings(
+                "UTF-8 with BOM",
+                workbench.statusbar.main_part.model.findEntry("status.editor.encoding").?.item.text(),
+            );
+
+            try std.testing.expect(try clickStatusEntry(workbench, "status.editor.eol"));
+            workbench.ui_window.document().dispatchEvent(&down);
+            workbench.ui_window.document().dispatchEvent(&enter);
+            try std.testing.expect(!workbench.quick_access.isOpen());
+            try std.testing.expectEqual(EOL.CRLF, workbench.activeTab().?.editor.model.getEOL());
+            try std.testing.expectEqualStrings(
+                "CRLF",
+                workbench.statusbar.main_part.model.findEntry("status.editor.eol").?.item.text(),
+            );
+
+            try std.testing.expect(try clickStatusEntry(workbench, "status.editor.mode"));
+            for ("zig") |ch| {
+                var typed = ui.KeyEvent{ .key = .{ .char = ch } };
+                workbench.ui_window.document().dispatchEvent(&typed);
+            }
+            try std.testing.expectEqualStrings("zig", workbench.quick_access.inputService().pickerRef().activeItem().?.id);
+            workbench.ui_window.document().dispatchEvent(&enter);
+            try std.testing.expectEqualStrings("zig", workbench.activeTab().?.editor.languageId());
+            try std.testing.expectEqualStrings(
+                "Zig",
+                workbench.statusbar.main_part.model.findEntry("status.editor.mode").?.item.text(),
+            );
+
+            try std.testing.expect(try clickStatusEntry(workbench, "status.editor.selection"));
+            for ("2:3") |ch| {
+                var typed = ui.KeyEvent{ .key = .{ .char = ch } };
+                workbench.ui_window.document().dispatchEvent(&typed);
+            }
+            workbench.ui_window.document().dispatchEvent(&enter);
+            const selections = try workbench.activeTab().?.editor.getSelections();
+            defer allocator.free(selections);
+            try std.testing.expectEqual(@as(usize, 2), selections[0].startLineNumber);
+            try std.testing.expectEqual(@as(usize, 3), selections[0].startColumn);
+
+            try std.testing.expect(try clickStatusEntry(workbench, "status.editor.indentation"));
+            workbench.ui_window.document().dispatchEvent(&down);
+            workbench.ui_window.document().dispatchEvent(&enter);
+            try std.testing.expect(!workbench.activeTab().?.editor.model.getOptions().insertSpaces);
+            try std.testing.expectEqualStrings(
+                "Tab Size: 4",
+                workbench.statusbar.main_part.model.findEntry("status.editor.indentation").?.item.text(),
+            );
         }
     };
 }

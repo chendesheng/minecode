@@ -1200,5 +1200,87 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             try wb.commands.execute("workbench.action.focusPreviousPart");
             try std.testing.expectEqual(.sidebar, wb.focus);
         }
+
+        test "workbench context keys observe part visibility and dirty working copies between input events" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try seedFile(allocator, io, &tmp, "context.txt", "one");
+            defer allocator.free(path);
+            const workbench_window = try TestWindow.init(allocator, io, &.{path}, 60, 16);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+            const keys = &workbench.context_keys;
+            try std.testing.expect(keys.getValue("mainEditorAreaVisible").boolean);
+            try std.testing.expect(!keys.getValue("dirtyWorkingCopies").boolean);
+            try workbench.layout.setPartHidden(false, .panel);
+            try std.testing.expect(keys.getValue("panelVisible").boolean);
+            try workbench.layout.setPartHidden(true, .panel);
+            try std.testing.expect(!keys.getValue("panelVisible").boolean);
+            const editor = workbench.activeTab().?.editor;
+            try editor.insertText("two");
+            try std.testing.expect(keys.getValue("dirtyWorkingCopies").boolean);
+            try editor.save();
+            try std.testing.expect(!keys.getValue("dirtyWorkingCopies").boolean);
+
+            // The portable owner can detach before its underlying services go away.
+            workbench.core.disposeContextKeys();
+            try std.testing.expect(workbench.core.context_handler == null);
+            try workbench.layout.setPartHidden(false, .panel);
+            try editor.insertText("three");
+            try std.testing.expect(workbench.working_copy_service.hasDirty());
+            try std.testing.expect(!keys.getValue("panelVisible").boolean);
+            try std.testing.expect(!keys.getValue("dirtyWorkingCopies").boolean);
+            try editor.save();
+        }
+
+        test "Workbench: context keys follow language read-only and search focus events without key dispatch" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try seedFile(allocator, io, &tmp, "context-a.txt", "alpha\n");
+            defer allocator.free(path);
+            const other = try seedFile(allocator, io, &tmp, "context-b.txt", "beta\n");
+            defer allocator.free(other);
+            const root_path = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+            defer allocator.free(root_path);
+
+            const window = try TestWindow.init(allocator, io, &.{path}, 80, 24);
+            defer window.deinit();
+            const wb = window.workbench;
+            const keys = wb.context_keys.interface();
+            const first = wb.activeTab().?.editor;
+            try first.setLanguage("markdown");
+            try std.testing.expectEqualStrings("markdown", keys.getContextKeyValue("editorLangId").string);
+            first.setReadOnly(true);
+            try std.testing.expect(keys.getContextKeyValue("editorReadonly").boolean);
+            try std.testing.expect(keys.getContextKeyValue("editorReadOnly").boolean);
+            first.setReadOnly(false);
+            try std.testing.expect(!keys.getContextKeyValue("editorReadonly").boolean);
+
+            try wb.openPath(other);
+            try std.testing.expectEqualStrings("plaintext", keys.getContextKeyValue("editorLangId").string);
+            first.setReadOnly(true);
+            try first.setLanguage("json");
+            try std.testing.expectEqualStrings("plaintext", keys.getContextKeyValue("editorLangId").string);
+            try std.testing.expect(!keys.getContextKeyValue("editorReadonly").boolean);
+            try std.testing.expect(!keys.getContextKeyValue("editorReadOnly").boolean);
+            const second = wb.activeTab().?.editor;
+            second.setReadOnly(true);
+            try std.testing.expect(keys.getContextKeyValue("editorReadonly").boolean);
+            second.setReadOnly(false);
+
+            try wb.initSidebar(root_path);
+            _ = try wb.showActivityById("search");
+            const search_view = wb.search_window.view.?;
+            search_view.focus();
+            try std.testing.expect(keys.getContextKeyValue("inputFocus").boolean);
+            try std.testing.expect(!keys.getContextKeyValue("listFocus").boolean);
+            search_view.focusResults();
+            try std.testing.expect(!keys.getContextKeyValue("inputFocus").boolean);
+            try std.testing.expect(keys.getContextKeyValue("listFocus").boolean);
+        }
     };
 }

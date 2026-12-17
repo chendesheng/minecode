@@ -7,6 +7,7 @@ const Sidebar = @import("../../browser/views/explorerView.zig").Sidebar;
 const seedFile = window_fixture.seedFile;
 const window_fixture = @import("../../../../test/browser/workbenchTestServices.zig");
 
+const sidebar_part_mod = @import("../../../../browser/parts/sidebar/sidebarPart.zig");
 pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, comptime native: type) type {
     const TestWindow = window_fixture.TestWindow(Desktop.TerminalWorkbench, createView);
     const renderFrame = Desktop.renderFrame;
@@ -747,6 +748,460 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             pumpOpenForTests(wb);
             try std.testing.expectEqual(@as(usize, 0), wb.tabCount());
             try std.testing.expectEqual(@as(usize, 1), selection.getSelection().len);
+        }
+
+        test "Workbench: select all, focus parent, collapse all and preserve-focus commands" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+
+            const path_a = try seedFile(allocator, io, &tmp, "dir/a.txt", "a");
+            defer allocator.free(path_a);
+            const path_b = try seedFile(allocator, io, &tmp, "dir/b.txt", "b");
+            defer allocator.free(path_b);
+            const path_z = try seedFile(allocator, io, &tmp, "z.txt", "z");
+            defer allocator.free(path_z);
+            const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+            defer allocator.free(root);
+
+            const window = try TestWindow.init(allocator, io, &.{path_z}, 80, 20);
+            const wb = window.workbench;
+            defer window.deinit();
+            try wb.initSidebar(root);
+            pumpSidebarForTests(wb);
+            const sidebar = wb.explorer.view.?;
+            try sidebar.revealPath(path_a);
+            pumpSidebarForTests(wb);
+            wb.focusSidebar();
+            try std.testing.expectEqualStrings("a.txt", sidebar.selectedNode().?.name);
+
+            // Enable selection navigation for this Explorer registration so the
+            // updateFocus contract is observable.
+            for (wb.lists.lists.items) |registration| {
+                if (registration.widget.focus == &sidebar.list_focus) registration.widget.selection_navigation = true;
+            }
+
+            // list.focusAnyDown uses the same focus move as list.focusDown.
+            try wb.commands.execute("list.focusAnyDown");
+            try std.testing.expectEqualStrings("b.txt", sidebar.selectedNode().?.name);
+
+            // Starting on b.txt, select all selects the visible children of its
+            // parent folder (a.txt and b.txt), not unrelated top-level z.txt.
+            try wb.commands.execute("list.selectAll");
+            try std.testing.expectEqual(@as(usize, 2), sidebar.tree.tree.view.widget.getSelection().len);
+
+            // The old selection has two rows, so focusParent moves only the focus.
+            try wb.commands.execute("list.focusParent");
+            const focus_index = sidebar.tree.tree.view.focusIndex() orelse return error.TestUnexpectedResult;
+            try std.testing.expectEqualStrings("dir", sidebar.tree.renderedItem(focus_index).?.name);
+            try std.testing.expectEqual(@as(usize, 2), sidebar.tree.tree.view.widget.getSelection().len);
+
+            // Collapse all to focus collapses the focused folder and selects it.
+            const count_before_collapse = sidebar.tree.count();
+            try wb.commands.execute("list.collapseAllToFocus");
+            try std.testing.expectEqualStrings("dir", sidebar.selectedNode().?.name);
+            try std.testing.expect(sidebar.tree.count() < count_before_collapse);
+
+            // Expand again, then collapse all top-level collapsible children.
+            try wb.commands.execute("list.expand");
+            const count_after_expand = sidebar.tree.count();
+            try wb.commands.execute("list.collapseAll");
+            try std.testing.expect(sidebar.tree.count() < count_after_expand);
+
+            // Selecting a file with selectAndPreserveFocus opens it in the editor
+            // without taking focus away from the sidebar.
+            try sidebar.revealPath(path_a);
+            pumpSidebarForTests(wb);
+            wb.focusSidebar();
+            try wb.commands.execute("list.selectAndPreserveFocus");
+            pumpOpenForTests(wb);
+            try std.testing.expectEqualStrings("a.txt", wb.activeTab().?.input.getName());
+            try std.testing.expectEqual(.sidebar, wb.focus);
+        }
+
+        test "Workbench: list scroll, expand selection and toggle selection commands" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            var first_path_owned: ?[]u8 = null;
+            defer if (first_path_owned) |path| allocator.free(path);
+            for (0..20) |index| {
+                var name_buffer: [32]u8 = undefined;
+                const name = try std.fmt.bufPrint(&name_buffer, "f{d:0>2}.txt", .{index});
+                const path = try seedFile(allocator, io, &tmp, name, "x");
+                if (index == 0) {
+                    first_path_owned = path;
+                } else {
+                    allocator.free(path);
+                }
+            }
+            const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+            defer allocator.free(root);
+
+            const window = try TestWindow.init(allocator, io, &.{}, 70, 16);
+            const wb = window.workbench;
+            defer window.deinit();
+            try wb.initSidebar(root);
+            pumpSidebarForTests(wb);
+            const sidebar = wb.explorer.view.?;
+            try sidebar.revealPath(first_path_owned.?);
+            pumpSidebarForTests(wb);
+            wb.focusSidebar();
+            const widget = &sidebar.tree.tree.view.widget;
+            try std.testing.expectEqualStrings("f00.txt", sidebar.selectedNode().?.name);
+            try std.testing.expectEqual(@as(f64, 0), widget.scrollTop());
+
+            try wb.commands.execute("list.scrollDown");
+            try std.testing.expect(widget.scrollTop() > 0);
+            try wb.commands.execute("list.scrollUp");
+            try std.testing.expectEqual(@as(f64, 0), widget.scrollTop());
+
+            try wb.commands.execute("list.expandSelectionDown");
+            try std.testing.expectEqualSlices(usize, &.{ 0, 1 }, widget.getSelection());
+            try std.testing.expectEqual(@as(?usize, 1), sidebar.tree.tree.view.focusIndex());
+            try wb.commands.execute("list.expandSelectionUp");
+            try std.testing.expectEqualSlices(usize, &.{0}, widget.getSelection());
+            try std.testing.expectEqual(@as(?usize, 0), sidebar.tree.tree.view.focusIndex());
+
+            try wb.commands.execute("list.toggleSelection");
+            try std.testing.expectEqualSlices(usize, &.{}, widget.getSelection());
+            try wb.commands.execute("list.toggleSelection");
+            try std.testing.expectEqualSlices(usize, &.{0}, widget.getSelection());
+        }
+
+        test "Workbench: slash search jumps through the focused Explorer" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+
+            const names = [_][]const u8{ "alpha.txt", "beta.txt", "gamma.txt", "delta.txt" };
+            for (names) |name| {
+                var file = try tmp.dir.createFile(io, name, .{});
+                try file.writeStreamingAll(io, "x");
+                file.close(io);
+            }
+            const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+            defer allocator.free(root);
+            const first_path = try std.fmt.allocPrint(allocator, "{s}/alpha.txt", .{root});
+            defer allocator.free(first_path);
+            const window = try TestWindow.init(allocator, io, &.{}, 70, 12);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.initSidebar(root);
+            pumpSidebarForTests(wb);
+            try wb.openPath(first_path);
+            pumpSidebarForTests(wb);
+            wb.focusSidebar();
+            try std.testing.expectEqualStrings("alpha.txt", wb.explorer.view.?.selectedNode().?.name);
+
+            // The terminal decoder emits printable input as text runs: `/` opens the
+            // input and the typed run filters the list.
+            var slash = ui.KeyEvent{ .key = .{ .text = "/" } };
+            try std.testing.expect(dispatchWindowKey(wb, &slash));
+            try std.testing.expect(wb.list_search_controller.listSearchActive());
+            try std.testing.expect(wb.ui_window.document().focusedElement().?.isTag(.input));
+            try std.testing.expect(wb.context_keys.getValue("inputFocus").boolean);
+
+            var ga = ui.KeyEvent{ .key = .{ .text = "ga" } };
+            try std.testing.expect(dispatchWindowKey(wb, &ga));
+            try std.testing.expectEqualStrings("gamma.txt", wb.explorer.view.?.selectedNode().?.name);
+
+            var enter = ui.KeyEvent{ .key = .enter };
+            try std.testing.expect(dispatchWindowKey(wb, &enter));
+            try std.testing.expect(!wb.list_search_controller.listSearchActive());
+            try std.testing.expect(!wb.context_keys.getValue("inputFocus").boolean);
+            try std.testing.expectEqualStrings("gamma.txt", wb.explorer.view.?.selectedNode().?.name);
+
+            // Escape restores the selection from before the search.
+            try std.testing.expect(dispatchWindowKey(wb, &slash));
+            var d = ui.KeyEvent{ .key = .{ .text = "d" } };
+            try std.testing.expect(dispatchWindowKey(wb, &d));
+            try std.testing.expectEqualStrings("delta.txt", wb.explorer.view.?.selectedNode().?.name);
+            var escape = ui.KeyEvent{ .key = .escape };
+            try std.testing.expect(dispatchWindowKey(wb, &escape));
+            try std.testing.expect(!wb.list_search_controller.listSearchActive());
+            try std.testing.expectEqualStrings("gamma.txt", wb.explorer.view.?.selectedNode().?.name);
+
+            // The input replaces the side bar title row while it is open.
+            try std.testing.expect(dispatchWindowKey(wb, &slash));
+            var zz = ui.KeyEvent{ .key = .{ .text = "zz" } };
+            try std.testing.expect(dispatchWindowKey(wb, &zz));
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try renderFrame(wb, &out.writer);
+            const title = sidebar_part_mod.layout(&wb.sidebar_part, wb.geometry().sidebarRect()).title;
+            const title_text = try wb.ui_window.grid().rowText(allocator, ui.cell.snap(title.y));
+            defer allocator.free(title_text);
+            try std.testing.expect(std.mem.indexOf(u8, title_text, "/zz") != null);
+            try std.testing.expect(dispatchWindowKey(wb, &escape));
+            try std.testing.expect(!wb.list_search_controller.listSearchActive());
+            try std.testing.expect(dispatchWindowKey(wb, &slash));
+            wb.list_search_controller.list_search.in_chord = true;
+            try wb.sidebar_part.setVisible(false);
+            try std.testing.expect(!wb.list_search_controller.list_search.in_chord);
+            try std.testing.expect(wb.list_search_controller.list_search.widget == null);
+            try std.testing.expect(!wb.list_search_controller.listSearchActive());
+            try std.testing.expectEqualStrings("gamma.txt", wb.explorer.view.?.selectedNode().?.name);
+        }
+
+        test "Workbench: automatic type navigation starts on printable sidebar input" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+
+            const names = [_][]const u8{ "alpha.txt", "beta.txt", "gamma.txt", "delta.txt" };
+            for (names) |name| {
+                var file = try tmp.dir.createFile(io, name, .{});
+                try file.writeStreamingAll(io, "x");
+                file.close(io);
+            }
+            const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+            defer allocator.free(root);
+            const first_path = try std.fmt.allocPrint(allocator, "{s}/alpha.txt", .{root});
+            defer allocator.free(first_path);
+
+            const window = try TestWindow.init(allocator, io, &.{}, 70, 12);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.initSidebar(root);
+            pumpSidebarForTests(wb);
+            try wb.openPath(first_path);
+            pumpSidebarForTests(wb);
+            wb.focusSidebar();
+            try std.testing.expectEqualStrings("alpha.txt", wb.explorer.view.?.selectedNode().?.name);
+
+            // Default Automatic mode starts the same visible type-navigation input as
+            // the slash trigger, seeded with the first printable text run.
+            var gamma_text = ui.KeyEvent{ .key = .{ .text = "gamma" } };
+            const body = wb.sidebar_part.pane.activeContainer() orelse return error.MissingSidebar;
+            try std.testing.expect(@import("../../../../../base/browser/ui/viewBody.zig").ViewBody.dispatchKeyTo(body.firstChild() orelse body, &gamma_text));
+            try std.testing.expect(wb.list_search_controller.listSearchActive());
+            try std.testing.expectEqualStrings("gamma.txt", wb.explorer.view.?.selectedNode().?.name);
+
+            var escape = ui.KeyEvent{ .key = .escape };
+            try std.testing.expect(dispatchWindowKey(wb, &escape));
+            try std.testing.expect(!wb.list_search_controller.listSearchActive());
+            try std.testing.expectEqualStrings("alpha.txt", wb.explorer.view.?.selectedNode().?.name);
+
+            var delta_char = ui.KeyEvent{ .key = .{ .char = 'd' } };
+            try std.testing.expect(dispatchWindowKey(wb, &delta_char));
+            try std.testing.expect(wb.list_search_controller.listSearchActive());
+            try std.testing.expectEqualStrings("delta.txt", wb.explorer.view.?.selectedNode().?.name);
+            try std.testing.expect(dispatchWindowKey(wb, &escape));
+            try std.testing.expectEqualStrings("alpha.txt", wb.explorer.view.?.selectedNode().?.name);
+
+            // Modified input never starts automatic type navigation.
+            var ctrl_text = ui.KeyEvent{ .key = .{ .text = "qqq" }, .mods = .{ .ctrl = true } };
+            _ = dispatchWindowKey(wb, &ctrl_text);
+            try std.testing.expect(!wb.list_search_controller.listSearchActive());
+            var alt_text = ui.KeyEvent{ .key = .{ .text = "qqq" }, .mods = .{ .alt = true } };
+            _ = dispatchWindowKey(wb, &alt_text);
+            try std.testing.expect(!wb.list_search_controller.listSearchActive());
+            try std.testing.expectEqualStrings("alpha.txt", wb.explorer.view.?.selectedNode().?.name);
+
+            // A focused search input owns the keyboard instead of the focused list.
+            _ = try wb.showActivityById("search");
+            wb.focusSidebar();
+            const keys = &wb.context_keys;
+            try std.testing.expect(keys.getValue("inputFocus").boolean);
+            var delta_text = ui.KeyEvent{ .key = .{ .text = "delta" } };
+            _ = dispatchWindowKey(wb, &delta_text);
+            try std.testing.expect(!wb.list_search_controller.listSearchActive());
+        }
+
+        test "Workbench: typeNavigationMode setting and context keys choose automatic or trigger" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+
+            const names = [_][]const u8{ "alpha.txt", "beta.txt", "gamma.txt", "delta.txt" };
+            for (names) |name| {
+                var file = try tmp.dir.createFile(io, name, .{});
+                try file.writeStreamingAll(io, "x");
+                file.close(io);
+            }
+            const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+            defer allocator.free(root);
+            const first_path = try std.fmt.allocPrint(allocator, "{s}/alpha.txt", .{root});
+            defer allocator.free(first_path);
+
+            const window = try TestWindow.init(allocator, io, &.{}, 70, 12);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.initSidebar(root);
+            pumpSidebarForTests(wb);
+            try wb.openPath(first_path);
+            pumpSidebarForTests(wb);
+            wb.focusSidebar();
+            const settings_path = try seedFile(allocator, io, &tmp, "type-navigation-settings.json", "{}");
+            defer allocator.free(settings_path);
+            try wb.setUserSettingsPaths(&.{settings_path});
+            const keys = &wb.context_keys;
+            try std.testing.expectEqualStrings("", keys.getValue("listTypeNavigationMode").string);
+            try std.testing.expect(keys.getValue("listAutomaticKeyboardNavigation").boolean);
+
+            var escape = ui.KeyEvent{ .key = .escape };
+            var text = ui.KeyEvent{ .key = .{ .text = "delta" } };
+            _ = dispatchWindowKey(wb, &text);
+            try std.testing.expect(wb.list_search_controller.listSearchActive());
+            _ = dispatchWindowKey(wb, &escape);
+
+            // The setting chooses trigger mode by default when no context override
+            // exists: printable input falls through to normal key handling.
+            try wb.configuration_api.updateValue("workbench.list.typeNavigationMode", .{ .string = "trigger" }, .USER);
+            try std.testing.expectEqualStrings("trigger", wb.configuration_api.getString("workbench.list.typeNavigationMode").?);
+            text = .{ .key = .{ .text = "delta" } };
+            _ = dispatchWindowKey(wb, &text);
+            try std.testing.expect(!wb.list_search_controller.listSearchActive());
+
+            // listTypeNavigationMode takes priority over the setting.
+            const mode_key = try keys.createKey("listTypeNavigationMode", .{ .string = "" });
+            mode_key.set(.{ .string = "automatic" });
+            text = .{ .key = .{ .text = "delta" } };
+            _ = dispatchWindowKey(wb, &text);
+            try std.testing.expect(wb.list_search_controller.listSearchActive());
+            _ = dispatchWindowKey(wb, &escape);
+
+            try wb.configuration_api.updateValue("workbench.list.typeNavigationMode", .{ .string = "automatic" }, .USER);
+            mode_key.set(.{ .string = "trigger" });
+            text = .{ .key = .{ .text = "beta" } };
+            _ = dispatchWindowKey(wb, &text);
+            try std.testing.expect(!wb.list_search_controller.listSearchActive());
+            mode_key.reset();
+            text = .{ .key = .{ .text = "beta" } };
+            _ = dispatchWindowKey(wb, &text);
+            try std.testing.expect(wb.list_search_controller.listSearchActive());
+            _ = dispatchWindowKey(wb, &escape);
+
+            // The deprecated boolean only forces Trigger when false.
+            const legacy_key = try keys.createKey("listAutomaticKeyboardNavigation", .{ .boolean = true });
+            legacy_key.set(.{ .boolean = false });
+            text = .{ .key = .{ .text = "gamma" } };
+            _ = dispatchWindowKey(wb, &text);
+            try std.testing.expect(!wb.list_search_controller.listSearchActive());
+            legacy_key.set(.{ .boolean = true });
+            text = .{ .key = .{ .text = "gamma" } };
+            _ = dispatchWindowKey(wb, &text);
+            try std.testing.expect(wb.list_search_controller.listSearchActive());
+        }
+
+        test "Workbench: interactive tree find input drives pattern, navigation and highlight decoration" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const alpha = try seedFile(allocator, io, &tmp, "alpha.txt", "alpha");
+            defer allocator.free(alpha);
+            const alphabet = try seedFile(allocator, io, &tmp, "alphabet.txt", "alphabet");
+            defer allocator.free(alphabet);
+            const beta = try seedFile(allocator, io, &tmp, "beta.txt", "beta");
+            defer allocator.free(beta);
+            const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+            defer allocator.free(root);
+            const window = try TestWindow.init(allocator, io, &.{alpha}, 70, 16);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.initSidebar(root);
+            pumpSidebarForTests(wb);
+            wb.focusSidebar();
+            const explorer = wb.explorer.view.?;
+            const tree = explorer.tree.tree.view;
+            const initial_count = tree.count();
+
+            // The tree can open independently of a command or a window key event.
+            const listeners = tree.on_did_render_find.listenerCount();
+            tree.openFind();
+            try std.testing.expect(wb.list_search_controller.treeFindInputActive());
+            try std.testing.expect(wb.context_keys.interface().getContextKeyValue("treeFindOpen").boolean);
+            try std.testing.expectEqual(listeners + 1, tree.on_did_render_find.listenerCount());
+            wb.focusEditor();
+            try std.testing.expect(!wb.list_search_controller.treeFindInputActive());
+            try std.testing.expectEqual(listeners, tree.on_did_render_find.listenerCount());
+            wb.focusSidebar();
+            try std.testing.expect(wb.list_search_controller.treeFindInputActive());
+            try std.testing.expectEqual(listeners + 1, tree.on_did_render_find.listenerCount());
+            tree.closeFind();
+            try std.testing.expectEqual(listeners, tree.on_did_render_find.listenerCount());
+            try std.testing.expect(!wb.list_search_controller.treeFindInputActive());
+            try std.testing.expect(!wb.context_keys.interface().getContextKeyValue("treeFindOpen").boolean);
+
+            try wb.commands.execute("list.find");
+            try std.testing.expect(tree.isFindOpen());
+            try std.testing.expect(wb.list_search_controller.treeFindInputActive());
+            try std.testing.expectEqualStrings("", wb.list_search_controller.tree_find.query[0..wb.list_search_controller.tree_find.query_len]);
+
+            var alpha_text = ui.KeyEvent{ .key = .{ .text = "alpha" } };
+            try std.testing.expect(dispatchWindowKey(wb, &alpha_text));
+            try std.testing.expectEqualStrings("alpha", tree.find_pattern.items);
+            try std.testing.expectEqual(@as(usize, 2), tree.find_match_count);
+            try std.testing.expectEqual(@as(usize, 2), tree.find_match_rows.items.len);
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try renderFrame(wb, &out.writer);
+            const query = wb.list_search_controller.label.node.?.firstChild().?.nextSibling().?;
+            try std.testing.expect(wb.ui_window.document().focusedElement() == query);
+            try std.testing.expect(wb.ui_window.document().text_cursor.?.owner == query);
+            const caret = Desktop.cursorCell(wb) orelse return error.MissingSearchCursor;
+            try std.testing.expectEqual(query.boundingRect().y.snap(), caret.row);
+            try std.testing.expectEqual(query.boundingRect().x.snap() + 5, caret.col);
+            try std.testing.expectEqual(@as(usize, 2), tree.widget.view.find_matches.len);
+            try std.testing.expect(tree.widget.view.find_current != null);
+            try std.testing.expectEqual(@as(usize, 1), tree.currentFindMatch());
+
+            var enter = ui.KeyEvent{ .key = .enter };
+            try std.testing.expect(dispatchWindowKey(wb, &enter));
+            try std.testing.expect(tree.isFindOpen());
+            try std.testing.expectEqual(@as(usize, 2), tree.currentFindMatch());
+            try std.testing.expectEqual(tree.widget.view.find_current.?, tree.focus_index.?);
+            const status = query.nextSibling().?.firstChild().?;
+            try std.testing.expectEqualStrings("  2/2", status.textData());
+
+            try std.testing.expect(dispatchWindowKey(wb, &enter));
+            try std.testing.expectEqual(@as(usize, 1), tree.currentFindMatch());
+            var reverse = ui.KeyEvent{ .key = .enter, .mods = .{ .shift = true } };
+            try std.testing.expect(dispatchWindowKey(wb, &reverse));
+            try std.testing.expectEqual(@as(usize, 2), tree.currentFindMatch());
+
+            var backspace = ui.KeyEvent{ .key = .backspace };
+            try std.testing.expect(dispatchWindowKey(wb, &backspace));
+            try std.testing.expectEqualStrings("alph", tree.find_pattern.items);
+            try std.testing.expectEqualStrings("alph", wb.list_search_controller.tree_find.query[0..wb.list_search_controller.tree_find.query_len]);
+
+            try wb.commands.execute("list.toggleFindMode");
+            try std.testing.expect(tree.find_mode == .filter);
+            try std.testing.expect(tree.count() < initial_count);
+            try std.testing.expect(std.mem.endsWith(u8, status.textData(), " filter"));
+            try std.testing.expectEqual(@as(usize, 0), tree.widget.view.find_matches.len);
+            try std.testing.expect(wb.list_search_controller.treeFindInputActive());
+            try wb.commands.execute("list.toggleFindMode");
+            try std.testing.expect(tree.find_mode == .highlight);
+            try std.testing.expectEqual(@as(usize, 2), tree.widget.view.find_matches.len);
+
+            var escape = ui.KeyEvent{ .key = .escape };
+            try std.testing.expect(dispatchWindowKey(wb, &escape));
+            try std.testing.expect(!tree.isFindOpen());
+            try std.testing.expect(!wb.list_search_controller.treeFindInputActive());
+            try std.testing.expect(wb.sidebar_part.pane.activeContainer().?.contains(wb.ui_window.document().focusedElement()));
+            try std.testing.expectEqual(@as(usize, 0), tree.find_pattern.items.len);
+            try std.testing.expectEqual(initial_count, tree.count());
+
+            try wb.commands.execute("list.find");
+            try std.testing.expect(wb.list_search_controller.treeFindInputActive());
+            try wb.commands.execute("list.closeFind");
+            try std.testing.expect(!tree.isFindOpen());
+            try std.testing.expect(!wb.list_search_controller.treeFindInputActive());
+
+            tree.openFind();
+            try std.testing.expect(wb.list_search_controller.treeFindInputActive());
+            try wb.setWorkspaceFolders(&.{});
+            try std.testing.expect(!wb.list_search_controller.treeFindInputActive());
+            try std.testing.expect(wb.list_search_controller.tree_find.widget == null);
+            try std.testing.expect(wb.list_search_controller.find_render_listener == null);
         }
     };
 }
