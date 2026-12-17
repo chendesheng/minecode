@@ -1102,7 +1102,7 @@ test "View: overlay widget is placed top-right and takes focused keys" {
     const overlays = view.terminal_view_host.viewRef().overlayWidgets();
     try std.testing.expect(!overlays.base.shouldRender());
     overlay.focused = true;
-    view.terminal_view_host.viewRef().scheduleRender();
+    view.invalidate();
     try view.render(true, false);
     try std.testing.expect(view.surface.document().activeElement() != mounted);
     const browser_view = view.terminal_view_host.viewRef();
@@ -1382,7 +1382,7 @@ test "View: content widget geometry precedes all afterRender callbacks" {
     try std.testing.expectEqual(5, widgets.entries.items[1].width);
     try std.testing.expectEqual(9, second.width_cells);
     // A scheduled pass with clean widgets does not query their anchors again.
-    view.terminal_view_host.viewRef().scheduleRender();
+    view.invalidate();
     try view.render(true, false);
     try std.testing.expectEqual(5, widgets.entries.items[1].width);
     try std.testing.expect(!widgets.base.shouldRender());

@@ -774,13 +774,17 @@ pub const View = struct {
         }
     }
 
-    /// Marks the current document stale. The next paint/render flushes it.
+    /// Schedule the view. Only parts with a pending request participate.
     pub fn invalidate(self: *View) void {
-        // An explicit widget refresh can change the anchor without a view
-        // model event. Ordinary scheduled frames keep the existing placement.
-        self.terminal_view_host.viewRef().contentWidgets().forceShouldRender();
-        self.terminal_view_host.viewRef().overlayWidgets().forceShouldRender();
         self.terminal_view_host.viewRef().scheduleRender();
+    }
+
+    /// A resize changes available cells for both widget hosts, even
+    /// when a terminal inset changes outside the editor configuration.
+    fn layoutWidgetHosts(self: *View) void {
+        const view = self.terminal_view_host.viewRef();
+        view.contentWidgets().forceShouldRender();
+        view.overlayWidgets().forceShouldRender();
     }
 
     pub fn setTopInset(self: *View, rows: usize) void {
@@ -789,6 +793,7 @@ pub const View = struct {
         self.editor.setTopInset(clamped);
         if (clamped == self.top_inset_rows) return;
         self.top_inset_rows = clamped;
+        self.layoutWidgetHosts();
         self.terminal_view_host.viewRef().marginPart().forceShouldRender();
         self.terminal_view_host.viewRef().scrollbarPart().forceShouldRender();
         self.applyTopInset();
@@ -871,6 +876,7 @@ pub const View = struct {
         if (self.status_bar_visible == visible) return;
         self.status_bar_visible = visible;
         self.editor.setStatusRow(visible);
+        self.layoutWidgetHosts();
         self.terminal_view_host.viewRef().marginPart().forceShouldRender();
         self.terminal_view_host.viewRef().scrollbarPart().forceShouldRender();
         self.invalidate();
@@ -1431,6 +1437,7 @@ pub const View = struct {
         }
         self.viewport_width = width;
         self.viewport_height = height;
+        self.layoutWidgetHosts();
         self.applyTopInset();
         self.terminal_view_host.viewRef().getViewLines().clearWindow();
         self.needs_full_box_rebuild = true;
@@ -1489,6 +1496,7 @@ pub const View = struct {
         self.clearPaintStyles();
         self.refreshBracketHighlightColors();
         self.invalidate();
+        self.layoutWidgetHosts();
     }
 
     /// Drops every retained chrome pointer when the document that owns the
@@ -1771,6 +1779,7 @@ pub const View = struct {
     /// terminal equivalent of `render(now, everything)` without forcing a
     /// whole box-tree rebuild.
     pub fn refresh(self: *View) !void {
+        self.layoutWidgetHosts();
         self.invalidate();
         try self.render(true, false);
     }
