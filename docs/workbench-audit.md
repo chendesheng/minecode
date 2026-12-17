@@ -517,13 +517,17 @@ The former sidebar fallback explicitly requested focus during deregistration.
 That could re-enter the disposed breadcrumbs collection during shutdown.
 Like `PaneCompositePart.registerListeners`, replacement now leaves focus alone.
 
-Git owns activation and the lifetime of its model, commands, provider and
-SCM selection listener. The native registration order and disabled state are
+Desktop composition registers Git Base and Git in manifest dependency
+order. The built-in host activates them once. Git owns discovery, the
+model, commands, provider and SCM selection listener. The native registration order and disabled state are
 described in [design](design.md). Plain stdin and Git patch reconstruction
 remain independent of extension activation.
 
-SCMContribution mounts both lists and observes SCMService additions and
-removals. It also attaches to providers present when the views mount.
+SCMContribution observes SCMService additions and removals before first
+open. It also attaches to providers present when the services bind. As in
+`ViewsService.openView`, an active descriptor can open its composite
+before there is a live body. `PaneCompositePart` reuses that body on later
+opens and calls the factory again if a workspace change released it.
 Native Git resolves ISCMService and IQuickDiffService through the container.
 Its Repository owns the registrations, including input cleanup before
 source control disposal, as in the compiled equivalent of MainThreadSCM. Each visible repository owns group subscriptions.
@@ -890,15 +894,17 @@ outside it. The Git command host callback table is gone. As in
 operation result before command completion. The history provider refreshes
 its refs from that event. Status and ref reads can still block completion.
 
-The Explorer, Outline and SCM contributions register view factories with ViewsRegistry. Each movable descriptor supplies an adapter for its possible destinations. ViewDescriptorService feeds them into the mounted models, delivers availability/deregistration events and restores default models for workspace state. The SCM contribution creates its own container model; the native window no longer assembles feature-specific view descriptors or mutates SCM availability flags. Open Editors, separate EmptyView, SCM Repositories and extension-generated containers remain portable gaps.
+The Explorer, Outline and SCM contributions register view factories with ViewsRegistry. Each movable descriptor supplies an adapter for its possible destinations. ViewDescriptorService feeds them into the mounted models, delivers availability/deregistration events and restores default models for workspace state. ViewDescriptorService owns the SCM model. The SCM contribution supplies its factory and updates Graph availability. Open Editors, separate EmptyView, SCM Repositories and extension-generated containers remain portable gaps.
 
 Layout receives the client dimensions at native creation and resize.
 EditorPart listens for configuration replacements and settings changes.
 Zen Mode applies disposable tab overrides. Mounted editor groups observe
 the options event, while modal groups have a separate title policy.
 Panel placement and instance changes resize terminals before paint.
-Graph uses workspace storage for its view mode. Source Control still mounts
-both views together before Git activation on a normal desktop launch.
+Graph uses workspace storage for its view mode. Source Control mounts
+both lists together on first open. Restored layouts and explicit opens
+use the same factory. The descriptor model keeps saved view state even
+while the composite is absent.
 
 The original extraction measured 297 lines in the portable Workbench and
 4,322 lines in the native window. Current counts and direct imports are in

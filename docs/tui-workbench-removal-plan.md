@@ -567,8 +567,10 @@ Contributed containers reuse the descriptor model across unmounts.
 The Explorer, Outline, Changes and Graph descriptors carry their own
 factories. A movable view keeps a lightweight adapter in each potential
 destination. The widget lifetime belongs to its contribution.
-SCMContribution mounts and unregisters Changes and Graph independently
-of Git activation. The registered sidebar menus and workspace Graph mode
+SCMContribution registers the model and a composite factory. The first
+open creates Changes and Graph together. The service bindings remain
+active across unmounts. WorkspaceExtensions registers Git Base before Git,
+with activation and reverse disposal in the built-in host. The registered sidebar menus and workspace Graph mode
 survive remount. Group menus follow the visible repository lifetime.
 The Git provider supplies the input command and an observable action
 button, including the secondary commands. Graph ViewChanges opens the provider's
@@ -1095,7 +1097,8 @@ Make each checker change in the same change as the corresponding migration.
   18 Search cases in `searchView.test.zig` and 26 more Git extension
   cases in `extensions/git/src/test/smoke.test.zig`. Git fixtures use
   the real window queue and temporary repositories. Tests for generic
-  sidebar title actions and for SCM lists without Git stay separate.
+  sidebar title actions stay separate. The two SCM list lifetime and
+  Escape cases now exercise first open and remount in `viewsService.test.zig`.
   Mounted query controls, independent Search Editor startup and the
   submission label event run in `searchEditorModel.test.zig` through the
   TUI root. Side-by-side and diff input lifetimes run in their respective

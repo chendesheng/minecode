@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `70ba27210`.
+This snapshot covers the 2026-12-17 working tree based on `1ca1d4cab`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -11,10 +11,10 @@ Paths are relative to `src/vs/workbench/`.
 | File | Lines | Responsibility | Remaining work |
 | --- | ---: | --- | --- |
 | `browser/workbench.zig` | 333 | Strict instantiation, registry startup, context-key handler, lifecycle listeners, part construction, notifications, layout and restore | Separate the cell geometry and editor listener dependencies still reached through Layout |
-| `electron-browser/desktop.main.zig` | 886 | DesktopMain.open, launch setup, restore and reload, initial editor requests | Finish separating launch-only service setup from the renderer |
+| `electron-browser/desktop.main.zig` | 885 | DesktopMain.open, launch setup, restore and reload, initial editor requests | Finish separating launch-only service setup from the renderer |
 | `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
 | `electron-browser/terminalHost.zig` | 292 | Readiness, decoded input, suspend, resize, presentation and image reports | Keep terminal report normalization at the boundary |
-| `electron-browser/terminalWorkbench.zig` | 2775 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
+| `electron-browser/terminalWorkbench.zig` | 2743 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
 
 The production import graph has no `src/tui/` exceptions. The earlier
 `terminalServices.zig` adapter and `browser/workbenchHost.zig` have been
@@ -260,7 +260,7 @@ that a window owns the corresponding feature.
 | 4963, 5101–5139, 5187–5193 | Application | Changes and Graph formerly called the window for group changes, resource commands, refresh, commit and navigation. SCM commands and the Git command contribution supply these handlers. |
 | 5016–5024, 5085 | Application | Desktop comparison launch uses editor opening and diff inputs. Revision comparison uses live or virtual models. Neither consumes a pager stream. |
 | 5026–5056 | Native | Comparison file reads require owned paths, worker I/O and cleanup. File launch still supplies those bindings independently of the patch parser. |
-| 5145–5181 | Application | The shell mounted, rendered and selected input for Changes and Graph. SCMContribution registers both views and their list and menu lifetimes before provider activation. |
+| 5145–5181 | Application | The shell mounted, rendered and selected input for Changes and Graph. SCMContribution registers the model and a composite factory. The first open creates both lists and attaches menus. |
 | 5201–5243 | Application | Configuration, URI conversion and Extensions setup used concrete window helpers. Desktop bindings still supply the extension service. Part and view storage own visibility and restoration. |
 | 5250–5262 | Application | Window wrappers recorded and navigated locations. Registered commands resolve the history service and use the group's navigation host. |
 | 5266–5287, 5300–5304, 5329 | Application | EditorOpening owns resource matching, preview options, group choice and pending opens. ImagePreviewPane uses its bound input. The window still exposes path helpers. |
@@ -558,7 +558,7 @@ entry and the generic workbench test fixture.
 | Explorer, Outline and panel mounting | ExplorerViewPaneContainer, OutlineView and PaneCompositePart register, show and detach bodies. View owners release them on disposal. | Sidebar visibility, panel switching and Refactor Preview reopen tests |
 | Extension transport | HostManager signals its frame queue on complete payloads and EOF. Startup borrows the host during Ready, wakes on cancellation and detaches before teardown. The reader posts the RPC task after window attachment. | Legacy launcher, silent-peer timeout and cancellation, slow pinned Node startup and installed transport |
 | Local extension host | ModalExtensions owns Vim and Helix startup and teardown. WindowExtensionHost owns the initial process request and cancellation. ExtensionHostRuntime handles description changes, vetoes, replay and restart. The built-in catalog can start without the management service. | Empty inventory, cancellation before dispatch, async start, veto and restart tests |
-| SCM views and repository actions | SCMContribution mounts Changes and Graph before provider activation. Group subscriptions own the inline menus. Git owns the accept command, the observable button and repository refresh after operations. Graph opens provider revisions through IEditorService. Changes resolves resource menus in group scope. Git supplies default commands and editor commands open provider URIs. | Repeated attach and detach, disabled group action, commit retry, local sync and installed Graph add/delete/rename |
+| SCM views and repository actions | SCMContribution observes provider events independently of the mounted Changes and Graph lists. Group subscriptions own the inline menus. Git owns the accept command, the observable button and repository refresh after operations. Graph opens provider revisions through IEditorService. Changes resolves resource menus in group scope. Git supplies default commands and editor commands open provider URIs. | Repeated attach and detach, disabled group action, commit retry, local sync and installed Graph add/delete/rename |
 | Git resource commands | CommandContribution resolves URIs or the active editor. The model re-resolves confirmed paths and the disk provider receives changes. History observes operation results on the affected repository. | `extensions/git/src/test/smoke.test.zig`, operation ordering, discard confirmation and Graph refresh |
 | Group actions | EditorPart assigns bounds before announcing changes. ModalEditorPart observes its group and configuration. Tests use registered focus and split actions. | Directional focus, Vim and Helix cursor overrides, modal tab count and live configuration |
 | Extension command forwarding | MainThreadCommands forwards the argument array. The registered handlers own tab moves, indices, core movement and folding. | Fixed and dynamic indices, argument validation, explicit fold rows and empty selections |
@@ -572,7 +572,7 @@ entry and the generic workbench test fixture.
 | Problems filter toolbar | FilterWidget binds the scoped dropdown. MarkersView owns the five filter options and their aggregate checked state. | Keyboard and mouse selection, filter state and focus return |
 | Editor and terminal caret | The focused editor root publishes its primary ViewCursor. TerminalRenderer supplies the active split or terminal editor caret. UI box paint applies offsets and clipping. | UI clip and blur, terminal cursor position and hide, split editor placement |
 | Repository selection | `scm.setActiveProvider` creates RepositoryPicker through the instantiation service. ISCMViewService supplies non-hidden repositories including those outside the current view selection. Quick Input owns the interaction. The picker retains copied labels and checks registration before pinning. | Hosted unregister while open, Git multi-root pin and Auto |
-| Git activation dependencies | `extensions/git/src/main.zig` owns the model, commands and filesystem provider. CommandContribution resolves services at startup. Model tracks SCMViewService selection while enabled. Each Git Repository owns its SCM registration and Quick Diff handles. Desktop supplies native options. | Git activation, SCM view remount with a live draft, and Git pager scenarios |
+| Git activation dependencies | `extensions/git/src/main.zig` owns the model, commands and filesystem provider. CommandContribution resolves services at startup. Model tracks SCMViewService selection while enabled. Each Git Repository owns its SCM registration and Quick Diff handles. WorkspaceExtensions registers Git Base before Git. The host activates and disposes them. Git command tests now call the extension directly. | Git activation, SCM view remount with a live draft, and Git pager scenarios |
 | Dialog and global keys | The window identifies modal layers. Dialog capture precedes focused controls and the window keybinding listener. WindowKeybindings keeps the subscription when the user file changes and rebuilds its resolver on demand. | Modal interception, bubbling and shortcut tests |
 | Editor bindings and watermark | Editor defaults and clipboard shortcuts register in `editor.all`. WindowKeybindings owns the editor target, both resolver lifetimes and the change event. EditorGroupWatermark owns its subscription. | Both diff sides, scoped soft dispatch, unchanged reload, invalidation order, watermark label and release |
 | Search mounting | The Search descriptor resolves the registered body on first reveal. Search Editor shares the workspace service independently. The sidebar transfers body focus. | First Search Editor query, workspace replacement, repeated focus, switching away and reopening |

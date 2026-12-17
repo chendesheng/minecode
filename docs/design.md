@@ -825,7 +825,10 @@ These are language-overridable schema defaults, not the detected options of
 the active editor. The file settings are exposed to extensions; registration
 alone does not implement the corresponding save participants.
 
-The built-in extension host activates Git and Git Base in Zig. Git owns
+The desktop registers Git Base before Git to honor the manifest dependency.
+The built-in extension host activates them in registration order and
+deactivates them in reverse order. In minimal windows without language
+features, the Git Base folding provider is omitted. Git owns
 repository discovery, watches, status, the read-only `git:` filesystem
 and the SCM and quick-diff registrations. Git Base contributes commit
 message folding. The pinned catalog supplies language definitions, grammars
@@ -2555,6 +2558,10 @@ remains separate from the service's optional delegate.
   provider or group pointers. Selection persistence and name/path sorting
   of repositories remain unported.
   The tests and diff benchmarks use the same Git activation path as the app.
+  The first Source Control open constructs Changes and Graph together.
+  The view descriptor service owns the model and restores its saved state
+  before the views exist. Repository tracking, context keys, status and
+  Quick Diff continue while the sidebar is closed.
   The SCM contribution (`scm.contribution.zig`) owns
   the Changes/Graph views, SCM service and quick-diff controllers. Each
   Git repository registers its source control, listens to its input and
