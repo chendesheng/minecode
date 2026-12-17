@@ -3393,6 +3393,8 @@ test "Workbench: Problems filter toolbar opens scoped actions and returns to the
     try std.testing.expectEqualStrings("Show Active File Only", items[4].label);
     try std.testing.expectEqualStrings("Show Excluded Files", items[5].label);
     try std.testing.expect(!items[4].checked and items[5].checked);
+    try std.testing.expect(dispatchWindowKey(wb, &.{ .key = .home }));
+    try std.testing.expectEqualStrings("Show Errors", menu.popup.?.focusedItem().?.label);
     try std.testing.expect(dispatchWindowKey(wb, &.{ .key = .enter }));
     try std.testing.expect(wb.context_menu_service.current == null);
     try std.testing.expect(!view.filters.get(.show_errors));
@@ -3405,6 +3407,15 @@ test "Workbench: Problems filter toolbar opens scoped actions and returns to the
     try std.testing.expectEqualStrings("abc", widget.getFilterText());
     try renderFrame(wb, &out.writer);
     try std.testing.expectEqual(input.boundingRect().x.snap() + 3, cursorCell(wb).?.col);
+
+    const bounds = button.boundingRect();
+    try dispatchWindowPointer(wb, .{ .kind = .down, .button = .left, .x = bounds.x.snap() + 1, .y = bounds.y.snap() });
+    try std.testing.expect(wb.context_menu_service.current != null);
+    try dispatchWindowPointer(wb, .{ .kind = .up, .button = .left, .x = bounds.x.snap() + 1, .y = bounds.y.snap() });
+    try std.testing.expect(wb.context_menu_service.current != null);
+    try chooseContextMenuItem(wb, "Show Errors");
+    try std.testing.expect(view.filters.get(.show_errors));
+    try std.testing.expect(!button.hasClass(workbench_css.views.Class.checked));
 }
 
 test "Workbench: Problems table mode renders rows and follows filter and tree switching" {
