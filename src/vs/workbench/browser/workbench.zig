@@ -212,7 +212,7 @@ pub const Workbench = struct {
     }
 
     fn createNotificationsHandlers(self: *Workbench, accessor: ServicesAccessor) !void {
-        const controller = try (try accessor.get(Notifications.factory_id)).create(self.allocator, self.context_keys);
+        const controller = try (try accessor.get(Notifications.factory_id)).create(self.allocator, self.context_keys, accessor);
         errdefer controller.deinit();
         if (self.layout.main_container) |main| controller.attachWindow(ui.Window.windowOf(main.ownerDocument()), main);
         try controller.attachHostService(self.host_service_api);

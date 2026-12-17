@@ -4,6 +4,8 @@
 // the instantiation service instead of the workbench shell.
 const std = @import("std");
 const ui = @import("ui");
+const opener = @import("../../../../platform/opener/common/opener.zig");
+const editor_groups = @import("../../../services/editor/common/editorGroupsService.zig");
 const model = @import("../../../common/notifications.zig");
 const Service = @import("../../../services/notification/common/notificationService.zig").NotificationService;
 const Statusbar = @import("../statusbar/statusbarPart.zig").StatusbarService;
@@ -30,10 +32,9 @@ pub const Factory = struct {
     statusbar: *Statusbar,
     window: *Queue,
     configuration: *const ?*configuration_mod.ConfigurationService,
-    host: NotificationsController.Host,
 
-    pub fn create(self: Factory, allocator: std.mem.Allocator, context_keys: contextkey.IContextKeyService) !*NotificationsController {
-        const controller = try NotificationsController.create(allocator, self.service, self.statusbar, self.window, context_keys, self.host);
+    pub fn create(self: Factory, allocator: std.mem.Allocator, context_keys: contextkey.IContextKeyService, accessor: instantiation.ServicesAccessor) !*NotificationsController {
+        const controller = try NotificationsController.create(allocator, self.service, self.statusbar, self.window, context_keys, try accessor.get(opener.opener_service_id), try accessor.get(editor_groups.editor_groups_service_id));
         errdefer controller.deinit();
         try controller.attachConfiguration(self.configuration.*);
         return controller;
@@ -51,7 +52,8 @@ pub const NotificationsController = struct {
     toasts: *Toasts,
     status: *Status,
     list: List,
-    host: Host,
+    opener_service: *const opener.IOpenerService,
+    editor_group_service: *const editor_groups.IEditorGroupsService,
     center_key: contextkey.IContextKey,
     toasts_key: contextkey.IContextKey,
     focus_key: contextkey.IContextKey,
@@ -70,22 +72,16 @@ pub const NotificationsController = struct {
     center_listener: usize,
     toasts_listener: usize,
 
-    pub const Host = struct {
-        context: *anyopaque,
-        request_frame: *const fn (*anyopaque) void,
-        open_link: *const fn (*anyopaque, []const u8) anyerror!void,
-        focus_editor: *const fn (*anyopaque) void,
-    };
-    pub fn create(allocator: std.mem.Allocator, service: *Service, statusbar: *Statusbar, window: *Queue, context_keys: contextkey.IContextKeyService, host: Host) !*NotificationsController {
+    pub fn create(allocator: std.mem.Allocator, service: *Service, statusbar: *Statusbar, window: *Queue, context_keys: contextkey.IContextKeyService, opener_service: *const opener.IOpenerService, editor_group_service: *const editor_groups.IEditorGroupsService) !*NotificationsController {
         const self = try allocator.create(NotificationsController);
         errdefer allocator.destroy(self);
         const center = try Center.create(allocator, &service.model);
         errdefer center.deinit();
         const toasts = try Toasts.create(allocator, &service.model, window);
         errdefer toasts.deinit();
-        const status = try Status.create(allocator, service, statusbar, window, host.context, host.request_frame);
+        const status = try Status.create(allocator, service, statusbar, window);
         errdefer status.deinit();
-        self.* = .{ .allocator = allocator, .service = service, .center = center, .toasts = toasts, .status = status, .list = .init(allocator), .host = host, .center_key = try context_keys.createKey("notificationCenterVisible", .{ .boolean = false }), .toasts_key = undefined, .focus_key = undefined, .center_visibility = undefined, .toasts_visibility = undefined, .center_listener = undefined, .toasts_listener = undefined };
+        self.* = .{ .allocator = allocator, .service = service, .center = center, .toasts = toasts, .status = status, .list = .init(allocator), .opener_service = opener_service, .editor_group_service = editor_group_service, .center_key = try context_keys.createKey("notificationCenterVisible", .{ .boolean = false }), .toasts_key = undefined, .focus_key = undefined, .center_visibility = undefined, .toasts_visibility = undefined, .center_listener = undefined, .toasts_listener = undefined };
         self.list.listener = .{
             .context = self,
             .key_down = onKeyDown,
@@ -141,6 +137,7 @@ pub const NotificationsController = struct {
         }
         if (self.render_container != container) self.list.unmount();
         self.ui_window = window;
+        self.status.ui_window = window;
         self.render_container = container;
         if (window) |win| {
             self.cursor_provider = win.addCursorProvider(.{
@@ -212,7 +209,7 @@ pub const NotificationsController = struct {
     }
     fn requestFrame(self: *NotificationsController) void {
         self.focus_key.set(.{ .boolean = (self.center.is_visible and self.center_focus) or self.toasts.focusedItem() != null });
-        self.host.request_frame(self.host.context);
+        if (self.ui_window) |window| window.requestPresentation();
     }
     pub fn show(self: *NotificationsController) void {
         self.toasts.hide();
@@ -261,7 +258,7 @@ pub const NotificationsController = struct {
                 .toggle => item.toggle(),
                 .primary => |index| if (index < item.actions.primary.len and item.actions.primary[index].enabled()) try item.actions.primary[index].execute(null),
                 .secondary => |index| if (index < item.actions.secondary.len and item.actions.secondary[index].enabled()) try item.actions.secondary[index].execute(null),
-                .link => |index| if (index < item.message.linked_text.nodes.len and item.message.linked_text.nodes[index] == .link) try self.host.open_link(self.host.context, item.message.linked_text.nodes[index].link.href),
+                .link => |index| if (index < item.message.linked_text.nodes.len and item.message.linked_text.nodes[index] == .link) try self.opener_service.openUrl(item.message.linked_text.nodes[index].link.href, .{ .allow_commands = true }),
                 else => {},
             }
         } else switch (hit.action) {
@@ -322,7 +319,7 @@ pub const NotificationsController = struct {
         const root = self.list.dom_root orelse return;
         if (root.ownerDocument().focusedElement() != root) return;
         root.blur();
-        self.host.focus_editor(self.host.context);
+        if (self.editor_group_service.activeGroup()) |group| group.focus();
     }
 
     fn onBlur(context: ?*anyopaque, _: *ui.FocusEvent) void {

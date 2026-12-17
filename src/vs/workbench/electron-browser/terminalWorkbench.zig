@@ -1175,12 +1175,6 @@ pub const TerminalWorkbench = struct {
             .statusbar = &self.statusbar,
             .window = &self.window_events,
             .configuration = &self.configuration,
-            .host = .{
-                .context = self,
-                .request_frame = notificationFrame,
-                .open_link = notificationOpenLink,
-                .focus_editor = notificationFocusEditor,
-            },
         };
         _ = try self.services.set(notifications.factory_id, &self.notification_factory);
         // BlockRestore contributions can inject the root service before
@@ -1194,23 +1188,6 @@ pub const TerminalWorkbench = struct {
             self.restoration = .{ .data = data, .configuration = self.configuration_api, .panes = self.restorationPanes() };
             _ = try self.services.set(@import("../browser/parts/editor/editorRestoration.zig").restoration_id, &self.restoration);
         };
-    }
-
-    fn notificationFrame(context: *anyopaque) void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        self.requestFrame();
-    }
-    fn notificationFocusEditor(context: *anyopaque) void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        self.focusEditor();
-    }
-    fn notificationOpenLink(context: *anyopaque, href: []const u8) !void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        if (std.mem.startsWith(u8, href, "command:")) {
-            try self.commands.execute(href["command:".len..]);
-        } else if (std.mem.startsWith(u8, href, "file://")) {
-            self.requestOpenPath(href["file://".len..]);
-        } else try self.external_opener.requestOpen(href);
     }
 
     const NativeListeners = struct {

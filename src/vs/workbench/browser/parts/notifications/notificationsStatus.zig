@@ -31,10 +31,9 @@ pub const NotificationsStatus = struct {
     hide_task: queue_mod.Task,
     tooltip: [160]u8 = undefined,
     icons: ?icon_presentation.IIconPresenter = null,
-    request_frame: *const fn (*anyopaque) void,
-    frame_context: *anyopaque,
+    ui_window: ?*@import("ui").Window = null,
 
-    pub fn create(allocator: std.mem.Allocator, service: *service_mod.NotificationService, bar: *statusbar_mod.StatusbarService, queue: *queue_mod.Queue, frame_context: *anyopaque, request_frame: *const fn (*anyopaque) void) !*NotificationsStatus {
+    pub fn create(allocator: std.mem.Allocator, service: *service_mod.NotificationService, bar: *statusbar_mod.StatusbarService, queue: *queue_mod.Queue) !*NotificationsStatus {
         const self = try allocator.create(NotificationsStatus);
         errdefer allocator.destroy(self);
         self.* = .{
@@ -46,8 +45,6 @@ pub const NotificationsStatus = struct {
             .filter_listener = undefined,
             .show_task = .{ .queue = queue, .context = self, .run = showDeadline },
             .hide_task = .{ .queue = queue, .context = self, .run = hideDeadline },
-            .request_frame = request_frame,
-            .frame_context = frame_context,
         };
         self.notification_listener = try service.model.on_did_change_notification.listen(self, notificationChanged);
         errdefer service.model.on_did_change_notification.unlisten(self.notification_listener);
@@ -121,7 +118,7 @@ pub const NotificationsStatus = struct {
             self.alignment = desired;
         }
         if (self.bell) |accessor| accessor.update(entry) else self.bell = try self.statusbar_service.addEntry(entry, "status.notifications", desired, .{ .number = if (desired == .left) 9007199254740991 else -std.math.inf(f64) });
-        self.request_frame(self.frame_context);
+        if (self.ui_window) |window| window.requestPresentation();
     }
     fn getTooltip(self: *NotificationsStatus, progress: usize) ![]const u8 {
         if (self.center_visible) return "Hide Notifications";
@@ -159,13 +156,13 @@ pub const NotificationsStatus = struct {
         if (self.status_entry) |entry| entry.dispose();
         self.status_entry = null;
         self.current_status = null;
-        self.request_frame(self.frame_context);
+        if (self.ui_window) |window| window.requestPresentation();
     }
     fn showDeadline(ctx: *anyopaque, _: i64, _: bool) bool {
         const self: *NotificationsStatus = @ptrCast(@alignCast(ctx));
         const item = self.current_status orelse return false;
         self.status_entry = self.statusbar_service.addEntry(.{ .name = "Status Message", .text = item.message, .aria_label = item.message }, "status.message", .left, .{ .number = -std.math.inf(f64) }) catch return false;
-        self.request_frame(self.frame_context);
+        if (self.ui_window) |window| window.requestPresentation();
         return true;
     }
     fn hideDeadline(ctx: *anyopaque, _: i64, _: bool) bool {
