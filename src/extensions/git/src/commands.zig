@@ -14,7 +14,6 @@ const support_sort = @import("../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const repository_mod = @import("repository.zig");
 const git_mod = @import("git.zig");
-const SnapshotSource = @import("../../../vs/editor/browser/widget/diffEditor/diffProviderFactoryService.zig").SnapshotSource;
 const IConfigurationService = @import("../../../vs/platform/configuration/common/configuration.zig").IConfigurationService;
 const ConfigurationTarget = @import("../../../vs/platform/configuration/common/configuration.zig").ConfigurationTarget;
 const IStatusbarService = @import("../../../vs/workbench/services/statusbar/browser/statusbar.zig").IStatusbarService;
@@ -317,9 +316,6 @@ pub const CommandContribution = struct {
         did_run_operation: *const fn (*anyopaque) void,
         files_changed: *const fn (*anyopaque, []const FileChange) void,
         request_frame: *const fn (*anyopaque) void,
-        has_diff: *const fn (*anyopaque, []const u8, []const u8, []const u8) bool,
-        // Consumes the virtual source even when opening fails.
-        open_snapshot: *const fn (*anyopaque, []const u8, SnapshotSource, []const u8, []const u8) anyerror!void,
         refresh: *const fn (*anyopaque) void,
         selected_resource: *const fn (*anyopaque) ?*scm.ISCMResource,
         open_active_diff: *const fn (*anyopaque) anyerror!void,
@@ -1698,15 +1694,15 @@ pub const CommandContribution = struct {
         const right_label = right.label();
         var working = if (left == .working or right == .working) try self.opening.snapshotWorkingText(path) else null;
         defer if (working) |*text| text.deinit();
-        const source = try self.model.snapshotSource(self.snapshot_io, path, if (working) |text| text.items else null, left, right, self.host.has_diff(self.host.context, path, left_label, right_label));
-        try self.host.open_snapshot(self.host.context, path, source, left_label, right_label);
+        const source = try self.model.snapshotSource(self.snapshot_io, path, if (working) |text| text.items else null, left, right, self.opening.hasSnapshotDiff(path, left_label, right_label));
+        try self.opening.requestOpenSnapshotDiff(self.configuration.*, path, source, left_label, right_label);
     }
 
     /// Open the Graph history source by its upstream source URI. The registered
     /// resolver owns the ordered resource set and its readiness lifecycle.
     pub fn openRefDiff(self: *CommandContribution, path: []const u8, original_path: ?[]const u8, left: ?[]const u8, right: []const u8, left_label: []const u8, right_label: []const u8) !void {
         const source = try self.model.revisionSnapshotSource(self.snapshot_io, path, original_path, left, right);
-        try self.host.open_snapshot(self.host.context, path, source, left_label, right_label);
+        try self.opening.requestOpenSnapshotDiff(self.configuration.*, path, source, left_label, right_label);
     }
 
     fn diffStageHunkOrSelection(context: *anyopaque, _: ServicesAccessor, argument: CommandArgument) !void {

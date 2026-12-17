@@ -1052,18 +1052,6 @@ pub const TerminalWorkbench = struct {
                             host.disk_resource_provider.emitFileChanges(changes);
                         }
                     }.run,
-                    .has_diff = struct {
-                        fn get(context: *anyopaque, path: []const u8, left: []const u8, right: []const u8) bool {
-                            const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                            return (editor_service_mod.EditorService{ .part = host.part }).findDiffTab(path, left, right) != null;
-                        }
-                    }.get,
-                    .open_snapshot = struct {
-                        fn open(context: *anyopaque, path: []const u8, source: @import("../../editor/browser/widget/diffEditor/diffProviderFactoryService.zig").SnapshotSource, left: []const u8, right: []const u8) !void {
-                            const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                            try host.openSnapshotDiff(path, source, left, right);
-                        }
-                    }.open,
                     .refresh = struct {
                         fn refresh(context: *anyopaque) void {
                             const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
@@ -3285,16 +3273,6 @@ pub const TerminalWorkbench = struct {
 
     pub fn openFileDiff(self: *TerminalWorkbench, original_path: []const u8, modified_path: []const u8) !void {
         try self.editor_opening.openFileDiff(if (self.configuration) |config| config.interface() else null, original_path, modified_path);
-    }
-
-    fn openSnapshotDiff(
-        self: *TerminalWorkbench,
-        path: []const u8,
-        source: @import("../../editor/browser/widget/diffEditor/diffProviderFactoryService.zig").SnapshotSource,
-        left_label: []const u8,
-        right_label: []const u8,
-    ) !void {
-        try self.editor_opening.requestOpenSnapshotDiff(if (self.configuration) |config| config.interface() else null, path, source, left_label, right_label);
     }
 
     fn scmFocusEditor(context: *anyopaque) void {

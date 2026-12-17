@@ -1120,6 +1120,10 @@ pub const EditorOpening = struct {
         );
     }
 
+    pub fn hasSnapshotDiff(self: *EditorOpening, path: []const u8, left: []const u8, right: []const u8) bool {
+        return (EditorService{ .part = self.part }).findDiffTab(path, left, right) != null;
+    }
+
     /// Terminal comparisons capture the shared working document on the
     /// window thread. An unmounted document can still have a live reference.
     /// Fall back to the editor service's file identity for path aliases.
