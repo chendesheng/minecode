@@ -76,3 +76,69 @@ test "MultiDiffEditorLayoutDebug: composes nested patches" {
     const normalized = try std.json.Stringify.valueAlloc(a, try parse(a, result), .{});
     try testing.expectEqualStrings(final, normalized);
 }
+
+const multi_diff_editor_mod = @import("../../browser/multiDiffEditor.zig");
+const Io = std.Io;
+const time_compat = @import("../../../../../base/common/timeCompat.zig");
+const window_fixture = @import("../../../../test/browser/workbenchTestServices.zig");
+
+/// Exercise the installed commands and real group lifecycle through the desktop test window.
+pub fn MountedTests(comptime Host: type, comptime createView: anytype) type {
+    const TestWindow = window_fixture.TestWindow(Host.TerminalWorkbench, createView);
+    const Workbench = Host.TerminalWorkbench;
+    return struct {
+        test "Workbench: serialize and restore multiple diff layout debug log follows the source until disposal" {
+            const a = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            try tmp.dir.writeFile(io, .{ .sub_path = "changed.txt", .data = "new text\nsecond line\n" });
+            const path = try tmp.dir.realPathFileAlloc(io, "changed.txt", a);
+            defer a.free(path);
+            var uri = try @import("../../../../../base/common/uri.zig").URI.file(a, path);
+            defer uri.deinit();
+            const encoded = try uri.toStringEncoded(a);
+            defer a.free(encoded);
+            const window = try TestWindow.init(a, io, &.{}, 120, 25);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.editor_api.openMultiDiffResources(.{ .multiDiffSource = try std.Uri.parse("multi-diff-editor:layout-debug"), .resources = &.{.{ .modified = try std.Uri.parse(encoded) }} });
+            const source_group = wb.activePane().?;
+            const multi = multi_diff_editor_mod.fromTab(wb.activeTab().?) orelse return error.TestExpectedMultiDiffTab;
+            for (0..6000) |_| {
+                if (!multi.widget.getViewModel().?.isLoading()) break;
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
+                std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
+            }
+            const vm = multi.widget.getViewModel().?;
+            try std.testing.expectEqual(@as(usize, 1), vm.items().len);
+            try wb.commands.execute("multiDiffEditor.openLayoutDebug");
+            const debug_group = wb.activePane().?;
+            try std.testing.expect(debug_group != source_group);
+            const log = wb.activeTab().?.text_resource_input orelse return error.TestExpectedLayoutDebugInput;
+            try std.testing.expectEqualStrings("inmemory", log.document.model.uri().scheme);
+            try std.testing.expect(wb.activeTab().?.editor.isReadOnly());
+            const log_line = try log.document.model.getLineContent(1);
+            defer log_line.deinit();
+            const initial = try std.json.parseFromSlice(std.json.Value, a, log_line.items, .{});
+            defer initial.deinit();
+            const state = initial.value.object.get("set").?.object;
+            try std.testing.expect(state.contains("scrollDimensions"));
+            try std.testing.expect(state.contains("layout"));
+            try std.testing.expectEqual(@as(usize, 1), state.get("items").?.array.items.len);
+            try std.testing.expectEqualStrings("changed.txt", state.get("items").?.array.items[0].object.get("label").?.string);
+            const before = log.document.model.getLineCount();
+            try vm.items()[0].setCollapsed(true);
+            try std.testing.expect(log.document.model.getLineCount() > before);
+            var contents = try log.document.model.getValue(null, false);
+            defer contents.deinit();
+            try std.testing.expect(std.mem.indexOf(u8, contents.items, "\"patch\":") != null);
+            try std.testing.expect(std.mem.indexOf(u8, contents.items, "/items/0/collapsed") != null);
+            source_group.focus();
+            try wb.commands.execute("workbench.action.closeActiveEditor");
+            try std.testing.expect(debug_group.activeTab().?.text_resource_input == log);
+            debug_group.focus();
+            try wb.commands.execute("workbench.action.closeActiveEditor");
+        }
+    };
+}

@@ -73,3 +73,13 @@ pub fn sendDragMouse(workbench: *Workbench, report: usize, x: usize, y: usize, r
     const mouse = &decoded.items[0].mouse;
     _ = try workbench.window_events.dispatchPointerInput(workbench.ui_window, mouse);
 }
+
+pub fn finishConfigurationUpdates(workbench: *Workbench) !void {
+    const service = workbench.configuration orelse return;
+    for (0..5000) |_| {
+        if (service.update_group.token.load(.acquire) == null) return;
+        _ = workbench.window_events.dispatch(@import("../vs/base/common/timeCompat.zig").milliTimestamp(std.testing.io));
+        std.testing.io.sleep(.fromMilliseconds(1), .awake) catch {};
+    }
+    return error.ConfigurationUpdateTimedOut;
+}

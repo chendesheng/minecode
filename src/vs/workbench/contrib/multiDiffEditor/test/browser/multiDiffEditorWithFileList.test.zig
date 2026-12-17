@@ -551,3 +551,197 @@ pub fn Tests(comptime View: type) type {
         }
     };
 }
+
+const multi_diff_editor_mod = @import("../../browser/multiDiffEditor.zig");
+const Io = std.Io;
+const time_compat = @import("../../../../../base/common/timeCompat.zig");
+const window_fixture = @import("../../../../test/browser/workbenchTestServices.zig");
+
+/// Exercise the installed commands and real group lifecycle through the desktop test window.
+pub fn MountedTests(comptime Host: type, comptime createView: anytype, comptime native: type) type {
+    const TestWindow = window_fixture.TestWindow(Host.TerminalWorkbench, createView);
+    const Workbench = Host.TerminalWorkbench;
+    const dispatchWindowKey = TestWindow.dispatchWindowKey;
+    const finishConfigurationUpdates = native.finishConfigurationUpdates;
+    return struct {
+        test "Workbench: serialize and restore multiple diff file list actions share focus and profile state" {
+            const a = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            try tmp.dir.createDirPath(io, "docs");
+            try tmp.dir.writeFile(io, .{ .sub_path = "config", .data = "\x00\x02" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "docs/readme.png", .data = "\x00\x01" });
+            const config_path = try tmp.dir.realPathFileAlloc(io, "config", a);
+            defer a.free(config_path);
+            const doc_path = try tmp.dir.realPathFileAlloc(io, "docs/readme.png", a);
+            defer a.free(doc_path);
+            const missing_path = try std.fs.path.join(a, &.{ config_path, "missing.png" });
+            defer a.free(missing_path);
+            const URI = @import("../../../../../base/common/uri.zig").URI;
+            var config_uri = try URI.file(a, config_path);
+            defer config_uri.deinit();
+            var doc_uri = try URI.file(a, doc_path);
+            defer doc_uri.deinit();
+            var missing_uri = try URI.file(a, missing_path);
+            defer missing_uri.deinit();
+            const config_encoded = try config_uri.toStringEncoded(a);
+            defer a.free(config_encoded);
+            const doc_encoded = try doc_uri.toStringEncoded(a);
+            defer a.free(doc_encoded);
+            const missing_encoded = try missing_uri.toStringEncoded(a);
+            defer a.free(missing_encoded);
+            const res: [3]@import("../../../../common/editor.zig").IMultiDiffEditorResource = .{
+                .{ .modified = try std.Uri.parse(config_encoded) },
+                .{ .original = try std.Uri.parse(missing_encoded) },
+                .{ .modified = try std.Uri.parse(doc_encoded) },
+            };
+            const window = try TestWindow.init(a, io, &.{}, 120, 25);
+            defer window.deinit();
+            const wb = window.workbench;
+            const settings_path = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/settings.json", .{tmp.sub_path});
+            defer a.free(settings_path);
+            try wb.setUserSettingsPaths(&.{settings_path});
+            try wb.setUserConfigurationValue("multiDiffEditor.experimental.fileList", .{ .bool = true });
+            try wb.commands.execute("multiDiffEditor.viewFileListAsTree");
+            try wb.editor_api.openMultiDiffResources(.{ .multiDiffSource = try std.Uri.parse("multi-diff-editor:files-list-first"), .resources = &res });
+            for (0..6000) |_| {
+                if (wb.activeTab()) |tab| if (multi_diff_editor_mod.fromTab(tab)) |multi| {
+                    if (!multi.widget.getViewModel().?.isLoading()) break;
+                };
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
+                std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
+            }
+            const first = multi_diff_editor_mod.fromTab(wb.activeTab().?) orelse return error.TestExpectedMultiDiffTab;
+            const composite = first.composite orelse return error.TestExpectedFileList;
+            const file_list = composite.file_list orelse return error.TestExpectedFileList;
+            try std.testing.expect(first.fileListVisible());
+            try std.testing.expectEqual(@as(usize, 2), first.input.entries.len);
+            try std.testing.expectEqual(@as(usize, 2), file_list.files.len);
+            try std.testing.expect(first.input.last_resolution_failure != null);
+            try std.testing.expectEqualStrings("readme.png", file_list.files[0].name);
+            try std.testing.expectEqualStrings("config", file_list.files[1].name);
+            try std.testing.expectEqualStrings("multiDiffEditor", wb.editor_api.activeEditorPane().?.getId());
+            const keys = &wb.context_keys;
+            try std.testing.expect(keys.getValue("multiDiffEditorFileListAvailable").boolean);
+            try std.testing.expect(keys.getValue("multiDiffEditorFileListVisible").boolean);
+            const editor_title = wb.activePane().?.title_control.primaryActions();
+            try std.testing.expect(for (editor_title) |action| {
+                if (std.mem.eql(u8, action.id(), "multiDiffEditor.toggleFileList")) break true;
+            } else false);
+            try wb.commands.execute("multiDiffEditor.toggleFileList");
+            try std.testing.expect(!first.fileListVisible());
+            const source = wb.commands.source();
+            const picks = try source.get_picks(source.context, a);
+            defer a.free(picks);
+            try std.testing.expect(for (picks) |pick| {
+                if (std.mem.eql(u8, pick.command_id, "multiDiffEditor.focusFileList")) break true;
+            } else false);
+            try wb.commands.execute("multiDiffEditor.focusFileList");
+            try std.testing.expect(first.fileListVisible() and first.fileListFocused());
+            try std.testing.expect(keys.getValue("multiDiffEditorFileListFocus").boolean);
+            try std.testing.expect(keys.getValue("listFocus").boolean);
+            try std.testing.expect(!keys.getValue("editorTextFocus").boolean);
+            try std.testing.expect(dispatchWindowKey(wb, &.{ .key = .f1, .mods = .{ .alt = true } }));
+            const accessibility = &wb.accessible_view;
+            try std.testing.expect(accessibility.visible());
+            try std.testing.expectEqual(.MultiDiffEditorFileList, accessibility.current.?.provider.id);
+            var help = try accessibility.current.?.editor.model.getValue(null, false);
+            defer help.deinit();
+            try std.testing.expect(std.mem.indexOf(u8, help.items, "You are in the changed files list of a multi diff editor.") != null);
+            try std.testing.expect(std.mem.indexOf(u8, help.items, "Press Enter to reveal the selected file") != null);
+            try std.testing.expect(dispatchWindowKey(wb, &.{ .key = .f6, .mods = .{ .alt = true } }));
+            try finishConfigurationUpdates(wb);
+            try std.testing.expect(!wb.configuration.?.getBool("accessibility.verbosity.multiDiffEditorFileList", true));
+            var escape: ui.KeyEvent = .{ .key = .escape };
+            try std.testing.expect(ui.event.dispatchEventInFocusScope(wb.ui_window.document(), &escape, null));
+            try std.testing.expect(!accessibility.visible());
+            try std.testing.expect(first.fileListFocused());
+            try wb.commands.execute("multiDiffEditor.positionFileListLeft");
+            try std.testing.expectEqual(@as(usize, 0), composite.listX());
+            try std.testing.expect(first.fileListFocused());
+            try wb.commands.execute("multiDiffEditor.viewFileListAsList");
+            try std.testing.expectEqualStrings("config", composite.file_list.?.files[0].name);
+            try wb.setUserConfigurationValue("multiDiffEditor.experimental.variant", .{ .string = "cards" });
+            try std.testing.expectEqual(@import("../../../../../editor/common/multiDiffEditor.zig").MultiDiffEditorVariant.cards, first.widget.impl.variant);
+            try std.testing.expect(first.fileListVisible());
+            try wb.editor_api.openMultiDiffResources(.{ .multiDiffSource = try std.Uri.parse("multi-diff-editor:files-list-second"), .resources = &res });
+            for (0..6000) |_| {
+                if (wb.activeTab()) |tab| if (multi_diff_editor_mod.fromTab(tab)) |multi| {
+                    if (multi != first and !multi.widget.getViewModel().?.isLoading()) break;
+                };
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
+                std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
+            }
+            const second = multi_diff_editor_mod.fromTab(wb.activeTab().?) orelse return error.TestExpectedMultiDiffTab;
+            try std.testing.expect(second != first and second.fileListVisible());
+            try wb.commands.execute("multiDiffEditor.toggleFileList");
+            try std.testing.expect(!first.fileListVisible() and !second.fileListVisible());
+        }
+
+        test "Workbench: serialize and restore multiple diff file list preferences before creating restored panes" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            try tmp.dir.writeFile(io, .{ .sub_path = "settings.json", .data = "{\"multiDiffEditor.experimental.fileList\": true}" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "changed.png", .data = "\x00\x01" });
+            const root = try tmp.dir.realPathFileAlloc(io, ".", allocator);
+            defer allocator.free(root);
+            const settings_path = try std.fs.path.join(allocator, &.{ root, "settings.json" });
+            defer allocator.free(settings_path);
+            const profile_path = try std.fs.path.join(allocator, &.{ root, "profile.json" });
+            defer allocator.free(profile_path);
+            const session_path = try std.fs.path.join(allocator, &.{ root, "session.json" });
+            defer allocator.free(session_path);
+            const file_path = try std.fs.path.join(allocator, &.{ root, "changed.png" });
+            defer allocator.free(file_path);
+            var file_uri = try @import("../../../../../base/common/uri.zig").URI.file(allocator, file_path);
+            defer file_uri.deinit();
+            const encoded = try file_uri.toStringEncoded(allocator);
+            defer allocator.free(encoded);
+            const input_mod = @import("../../browser/multiDiffEditorInput.zig");
+            const registry_mod = @import("../../../../common/editor/editorFactory.zig");
+            const session = @import("../../../../browser/parts/editor/editorSession.zig");
+            const common = @import("../../common/multiDiffEditor.zig");
+            var registry = registry_mod.EditorFactoryRegistry.init(allocator);
+            defer registry.deinit();
+            var serializer = input_mod.MultiDiffEditorSerializer.init(allocator);
+            try registry.registerEditorSerializer(input_mod.ID, serializer.interface());
+            const options: window_fixture.WorkbenchOptions = .{
+                .initial_user_settings_paths = &.{settings_path},
+                .profile_storage_path = profile_path,
+            };
+            {
+                const window = try TestWindow.initWithOptions(allocator, io, &.{}, 120, 25, options, null);
+                defer window.deinit();
+                const wb = window.workbench;
+                try wb.editor_api.openMultiDiffResources(.{ .multiDiffSource = try std.Uri.parse("multi-diff-editor:prefs"), .resources = &.{.{ .modified = try std.Uri.parse(encoded) }} });
+                const pane = multi_diff_editor_mod.fromTab(wb.activeTab().?) orelse return error.TestExpectedMultiDiffTab;
+                try std.testing.expect(pane.fileListVisible());
+                try wb.commands.execute("multiDiffEditor.viewFileListAsTree");
+                try wb.commands.execute("multiDiffEditor.positionFileListLeft");
+                try wb.commands.execute("multiDiffEditor.toggleFileList");
+                try wb.core.storage_api.store(common.FILE_LIST_WIDTH_STORAGE_KEY, .{ .number = 425 }, .profile, .user);
+                try wb.core.storage_api.flush(.shutdown);
+                var state = try wb.part.createState(allocator, &registry);
+                defer state.deinit(allocator);
+                try session.savePart(allocator, io, session_path, &state);
+            }
+            var restored_state = (try session.loadPart(allocator, io, session_path)).?;
+            defer restored_state.deinit(allocator);
+            const restored = try TestWindow.initWithOptions(allocator, io, &.{}, 120, 25, options, .{ .data = restored_state, .registry = &registry });
+            defer restored.deinit();
+            const wb = restored.workbench;
+            const pane = multi_diff_editor_mod.fromTab(wb.activeTab().?) orelse return error.TestExpectedMultiDiffTab;
+            const composite = pane.composite orelse return error.TestExpectedFileList;
+            try std.testing.expect(!pane.fileListVisible());
+            try std.testing.expectEqual(common.MultiDiffEditorFileListViewMode.tree, composite.mode);
+            try std.testing.expectEqual(common.MultiDiffEditorFileListPosition.left, composite.position);
+            try std.testing.expectEqual(@as(usize, 25), composite.preferred_width);
+            try wb.commands.execute("multiDiffEditor.focusFileList");
+            try std.testing.expect(pane.fileListVisible());
+            try std.testing.expect(pane.fileListFocused());
+        }
+    };
+}
