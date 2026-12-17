@@ -5002,9 +5002,9 @@ test "View: embedded editor releases its mounted document before view-zone clipp
         child: *View,
         removed: usize = 0,
         id: ?[]const u8 = null,
-        fn build(context: ?*anyopaque, doc: *ui.Document, info: editorBrowser.IViewZone.RenderInfo) !*ui.Node {
+        fn build(context: ?*anyopaque, zone_doc: *ui.Document, info: editorBrowser.IViewZone.RenderInfo) !*ui.Node {
             const self: *@This() = @ptrCast(@alignCast(context.?));
-            const root = try doc.createElement(.div);
+            const root = try zone_doc.createElement(.div);
             try root.setStyle(.{ .width = .{ .percent = 100 }, .height = .{ .percent = 100 } });
             const mount = self.parent.surfaceContext();
             self.child.editor.setViewport(info.width, info.height);
