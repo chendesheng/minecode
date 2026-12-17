@@ -8,6 +8,19 @@ const Emitter = @import("../../../../base/common/event.zig").Emitter;
 const dispatch = @import("../../../../base/common/windowDispatch.zig");
 const contextkey = @import("../../../../platform/contextkey/common/contextkey.zig");
 
+const actions = @import("../../../../platform/actions/common/actions.zig");
+const view_filter_menu = actions.MenuId{ .id = "menu.view.filter" };
+pub const view_filter_submenu = actions.MenuId{ .id = "submenu.view.filter" };
+
+pub fn registerFilterMenu(registry: *actions.MenuRegistry) !void {
+    try registry.appendSubmenuItem(view_filter_menu, .{
+        .submenu = view_filter_submenu,
+        .title = "More Filters...",
+        .group = "navigation",
+        .icon = @import("../../../../base/common/codicons.zig").Codicon.filter.id,
+    });
+}
+
 pub const FilterWidget = struct {
     pub const delay_ms = 300;
     const Placement = struct { parent: *ui.Node, bounds: ui.Rect, content: ui.Rect };

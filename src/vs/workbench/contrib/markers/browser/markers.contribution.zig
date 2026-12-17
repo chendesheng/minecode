@@ -72,6 +72,8 @@ const tree_view_mode: contextkey.Expr = .{ .Equals = .{ .key = markers.MARKERS_V
 const table_view_mode: contextkey.Expr = .{ .Equals = .{ .key = markers.MARKERS_VIEW_MODE_CONTEXT_KEY, .value = .{ .string = "table" } } };
 // Terminal palette entries remain available for an empty or filtered view.
 // problemsVisibility belongs to the tree, not to its enclosing view.
+const view_filter_submenu = @import("../../../browser/parts/views/viewFilter.zig").view_filter_submenu;
+const in_markers_view: contextkey.Expr = .{ .Equals = .{ .key = "view", .value = .{ .string = markers.Markers.MARKERS_VIEW_ID } } };
 const problems_visible: contextkey.Expr = .{ .Defined = "view." ++ markers.Markers.MARKERS_VIEW_ID ++ ".visible" };
 const filter_focused: contextkey.Expr = .{ .Equals = .{ .key = markers.MARKERS_VIEW_FILTER_FOCUS_CONTEXT_KEY, .value = .{ .boolean = true } } };
 const show_errors: contextkey.Expr = .{ .Equals = .{ .key = markers.MARKERS_FILTER_ERRORS_CONTEXT_KEY, .value = .{ .boolean = true } } };
@@ -124,30 +126,35 @@ pub const view_actions = [_]actions.Action2{
     },
     .{
         .command = .{ .id = markers.Markers.MARKERS_VIEW_TOGGLE_ERRORS_ACTION_ID, .title = "Show Errors", .category = "Problems", .precondition = &problems_visible, .toggled = &show_errors },
+        .menus = &.{.{ .id = view_filter_submenu, .when = &in_markers_view, .group = "1_filter", .order = 1 }},
         .f1 = true,
         .context = @constCast(&{}),
         .run_fn = toggleErrorsAction,
     },
     .{
         .command = .{ .id = markers.Markers.MARKERS_VIEW_TOGGLE_WARNINGS_ACTION_ID, .title = "Show Warnings", .category = "Problems", .precondition = &problems_visible, .toggled = &show_warnings },
+        .menus = &.{.{ .id = view_filter_submenu, .when = &in_markers_view, .group = "1_filter", .order = 2 }},
         .f1 = true,
         .context = @constCast(&{}),
         .run_fn = toggleWarningsAction,
     },
     .{
         .command = .{ .id = markers.Markers.MARKERS_VIEW_TOGGLE_INFOS_ACTION_ID, .title = "Show Infos", .category = "Problems", .precondition = &problems_visible, .toggled = &show_infos },
+        .menus = &.{.{ .id = view_filter_submenu, .when = &in_markers_view, .group = "1_filter", .order = 3 }},
         .f1 = true,
         .context = @constCast(&{}),
         .run_fn = toggleInfosAction,
     },
     .{
         .command = .{ .id = markers.Markers.MARKERS_VIEW_TOGGLE_ACTIVE_FILE_ACTION_ID, .title = "Show Active File Only", .category = "Problems", .precondition = &problems_visible, .toggled = &show_active_file },
+        .menus = &.{.{ .id = view_filter_submenu, .when = &in_markers_view, .group = "2_filter", .order = 1 }},
         .f1 = true,
         .context = @constCast(&{}),
         .run_fn = toggleActiveFileAction,
     },
     .{
         .command = .{ .id = markers.Markers.MARKERS_VIEW_TOGGLE_EXCLUDED_FILES_ACTION_ID, .title = "Show Excluded Files", .category = "Problems", .precondition = &problems_visible, .toggled = &show_excluded_files },
+        .menus = &.{.{ .id = view_filter_submenu, .when = &in_markers_view, .group = "2_filter", .order = 2 }},
         .f1 = true,
         .context = @constCast(&{}),
         .run_fn = toggleExcludedFilesAction,

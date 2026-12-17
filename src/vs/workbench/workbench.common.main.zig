@@ -315,6 +315,7 @@ pub fn registerActions(commands: *CommandRegistry, instantiation: *Instantiation
     try commands.registerAction(instantiation, scm_contribution.show_scm_action);
     try commands.registerAction(instantiation, @import("services/extensions/electron-browser/nativeExtensionService.zig").restart_extension_host);
     for (@import("contrib/extensions/browser/extensions.contribution.zig").actions) |action| try commands.registerAction(instantiation, action);
+    try @import("browser/parts/views/viewFilter.zig").registerFilterMenu(&commands.menus);
     for (markers_contribution.view_actions) |action| try commands.registerAction(instantiation, action);
     for (@import("contrib/output/browser/output.contribution.zig").view_actions) |action| try commands.registerAction(instantiation, action);
     for (@import("contrib/debug/browser/debug.contribution.zig").view_actions) |action| try commands.registerAction(instantiation, action);
