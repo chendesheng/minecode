@@ -675,9 +675,13 @@ on allocations and input latency at the next release checkpoint.
 - [x] Size panel terminals on composite layout, instance changes and sash
   drags. PanelPart supplies inner bounds including the title row. Hiding the
   body cancels capture. Terminal rows and toolbar still paint on presentation.
-- [ ] Keep layout policy in Layout, Grid, SplitView and the registered parts.
-  Port CSS by hand following the [stylesheet rules](css.md). Check class ID
-  ranges across the shared editor and workbench document.
+- [x] Check all 45 class ID ranges across the shared editor and
+  workbench document using the [stylesheet rules](css.md).
+- [x] Apply part bounds before Layout change listeners run. EditorPart
+  sizes groups before publishing grid changes. Moving, copying and
+  opening editors no longer call back into the window to size groups.
+- [ ] Keep remaining layout policy in Layout, Grid, SplitView and the
+  registered parts. Review composite opening and the sidebar default.
 - [x] Move bracket matching out of paint. The editor contribution owns
   the 50 ms deadline and the decoration collection. A full redraw
   invalidates every part. Release the scheduled request at the end of
@@ -2290,3 +2294,11 @@ At `b217c64ed`, `zig build test-workbench test-tui -Dfast-dev -j4 -Dtest-workers
 passed 2,785 workbench tests and 2,418 TUI tests with eight and 96 skips
 respectively. The earlier installed and timing results remain scoped to
 their recorded revisions.
+
+### Group layout and hover checkpoint on 2026-12-17
+
+At `6bfb502d9` the Debug fast-dev compile and architecture checks passed
+127 of 127 steps. The combined platform, workbench, TUI and architecture
+run at `33cb3e901` passed 6,092 tests with 107 skips and three TUI failures.
+The failing cases were Settings modal tab visibility, the Git integration
+scenario and an assertion about the Graph hover registration at mount.

@@ -153,6 +153,10 @@ Rules:
   document. Assign disjoint blocks by hand. Add each sheet to the range
   test in `src/vs/workbench/browser/workbenchCss.zig` in the order below.
   The test checks every enum value and the full size of each sheet.
+  The December 17 review found 45 distinct ranges in 49 tracked
+  `*_css.zig` files. Both folding imports refer to the margin sheet.
+  Linked editing, Unicode highlighting and the multi-diff file list
+  use no class IDs, as described below.
 
   | file | base | classes |
   | --- | --- | --- |

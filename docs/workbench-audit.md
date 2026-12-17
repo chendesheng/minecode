@@ -11,6 +11,14 @@ desktop adapters, importers, tests and ownership gaps.
 
 ## Startup and input ownership on 2026-12-17
 
+In the pinned `editorPart.ts`, grid operations size the groups before
+the part announces an addition or move. The terminal previously relied
+on a native listener and a layout callback in TransferHost. EditorPart
+now assigns cell rectangles and lays out each group inside the grid
+operation. The split test checks both widths immediately. Group actions,
+editor opening, extension tab moves and keyboard navigation use those
+bounds. File input deserialization requires no window dimensions.
+
 ExtensionsViewPaneContainer in the pinned `extensionsViewlet.ts` receives
 its workbench dependencies at construction. The terminal controller now
 holds stable service references while the window finishes startup. The

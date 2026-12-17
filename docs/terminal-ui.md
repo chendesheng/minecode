@@ -3335,6 +3335,10 @@ rules, not changes to the ported view pipeline.
 
 ### Workbench layout storage
 
+SidebarPart supplies the default of 28 columns. The pinned Layout uses
+a quarter of the client width capped at 300 pixels. The dynamic default
+remains a porting gap. A saved size takes precedence on startup.
+
 The terminal saves side bar width, panel alignment and the last non-maximized
 panel width and height in terminal cells under
 `User/globalStorage/layout.state.json`. Workspace storage keeps pane visibility,

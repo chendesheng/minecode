@@ -2383,7 +2383,9 @@ remains separate from the service's optional delegate.
   entry reopens the side bar.
 - The primary side bar is a ported pane-composite part
   (`src/vs/workbench/browser/parts/sidebar/sidebarPart.zig`), the same way as
-  the panel. The part owns the side bar width/position/visibility, the
+  the panel. Layout initializes the width from SidebarPart and applies
+  the saved size when present. The initial 28-cell width still differs
+  from the dynamic default in upstream `layout.ts`. The part owns the
   active viewlet, its title row and its
   toolbar actions; the row is built with the `ui` DOM (`Document` painted
   through a `Window`) exactly like the panel title, and the view pane
