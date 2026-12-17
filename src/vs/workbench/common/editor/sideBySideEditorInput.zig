@@ -245,8 +245,12 @@ pub const SideBySideEditorSerializer = struct {
         const primary_serializer = self.registry.getEditorSerializerByType(primary_type) orelse return null;
         const secondary_serializer = self.registry.getEditorSerializerByType(secondary_type) orelse return null;
         const primary = (try primary_serializer.deserialize(primary_serializer.context, primary_data)) orelse return null;
+        var adopted = false;
+        defer if (!adopted) primary_serializer.discardDeserialized(primary);
         const secondary = (try secondary_serializer.deserialize(secondary_serializer.context, secondary_data)) orelse return null;
+        defer if (!adopted) secondary_serializer.discardDeserialized(secondary);
         const composite = try SideBySideEditorInput.init(self.allocator, stringField(object, "name"), stringField(object, "description"), secondary, primary);
+        adopted = true;
         return &composite.base;
     }
 };
