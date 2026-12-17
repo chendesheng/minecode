@@ -192,7 +192,7 @@ pub const EditorStatus = struct {
 
     pub fn deinit(self: *EditorStatus) void {
         if (self.tab_focus_config_listener) |listener| listener.dispose();
-        if (self.tab_focus) |mode| if (self.tab_focus_listener) |id| mode.on_did_change_tab_focus.unlisten(id);
+        if (self.tab_focus_listener) |listener| listener.dispose();
         if (self.tab_focus_accessor) |accessor| accessor.dispose();
         self.active_editor_listeners.dispose();
         self.detachActivePane();
@@ -207,7 +207,7 @@ pub const EditorStatus = struct {
     pub fn bindTabFocus(self: *EditorStatus, mode: *TabFocus, service: configuration.IConfigurationService) !void {
         self.tab_focus_config = service;
         self.tab_focus = mode;
-        self.tab_focus_listener = try mode.on_did_change_tab_focus.listen(self, onTabFocusModeChange);
+        self.tab_focus_listener = try mode.on_did_change_tab_focus.listenDisposable(self, onTabFocusModeChange);
         if (service.on_did_change_configuration) |changes| {
             self.tab_focus_config_listener = try changes.listenDisposable(self, onTabFocusConfigurationChange);
         }
