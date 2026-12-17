@@ -160,7 +160,7 @@ pub const TerminalActionServices = struct {
     tabbed_view: *TerminalTabbedView,
     input: *quick_input.QuickInputService,
     dialogs: DialogService,
-    close_host: GroupView.CloseHost,
+    close_context: GroupView.CloseContext,
     ensure_service: *const fn (*anyopaque) anyerror!*TerminalService,
     reveal_panel: *const fn (*anyopaque) anyerror!void,
     reveal_editor: *const fn (*anyopaque, bool) anyerror!void,
@@ -305,7 +305,7 @@ pub const TerminalActionServices = struct {
         const pane = self.part.activeView() orelse return false;
         const tab = pane.activeTab() orelse return false;
         if (tab.terminal_control == null) return false;
-        if (!self.dialogs.hasDialog()) try self.close_host.close_tab(self.close_host.context, pane, tab);
+        if (!self.dialogs.hasDialog()) try self.close_context.closeTab(pane, tab);
         return true;
     }
 
@@ -393,7 +393,7 @@ pub const TerminalActionServices = struct {
                 const pane = self.part.activeView() orelse return;
                 const tab = pane.activeTab() orelse return;
                 if (tab.terminal_control == null) return;
-                try service.moveToTerminalView(pane, tab, self.close_host);
+                try service.moveToTerminalView(pane, tab, self.close_context);
                 try self.reveal_panel(self.context);
             },
             .kill_editor => _ = try self.killEditorTerminal(),

@@ -140,7 +140,7 @@ pub const EditorTabsControl = struct {
                 for (self.tabs) |candidate| {
                     if (pane.indexOfTab(candidate) != null and !candidate.input.hasCapability(Capabilities.CannotClose)) try candidates.append(owner.allocator, candidate);
                 }
-                try pane.closeEditors(candidates.items, owner.groups.dialog_service.*, owner.groups.close_host);
+                try pane.closeEditors(candidates.items, owner.groups.dialog_service.*, owner.groups.closeContext());
             } else if (std.mem.eql(u8, id, close_others_id) or std.mem.eql(u8, id, close_right_id) or std.mem.eql(u8, id, close_saved_id) or std.mem.eql(u8, id, close_all_id) or std.mem.eql(u8, id, keep_id) or std.mem.eql(u8, id, pin_id) or std.mem.eql(u8, id, unpin_id)) {
                 const operation: GroupActions.TabOperation = if (std.mem.eql(u8, id, close_others_id)) .close_others else if (std.mem.eql(u8, id, close_right_id)) .close_right else if (std.mem.eql(u8, id, close_saved_id)) .close_saved else if (std.mem.eql(u8, id, close_all_id)) .close_all else if (std.mem.eql(u8, id, keep_id)) .keep else if (std.mem.eql(u8, id, pin_id)) .pin else .unpin;
                 try owner.groups.runTabOperation(pane, self.tabs, operation);

@@ -236,14 +236,14 @@ pub const TerminalService = struct {
         _ = self.group.detach(index);
     }
 
-    pub fn moveToTerminalView(self: *TerminalService, pane: *GroupView, tab: *Tab, host: GroupView.CloseHost) !void {
+    pub fn moveToTerminalView(self: *TerminalService, pane: *GroupView, tab: *Tab, host: GroupView.CloseContext) !void {
         const input = @import("terminalEditorInput.zig").TerminalEditorInput.get(tab.input) orelse return;
         try self.group.instances.ensureUnusedCapacity(self.group.allocator, 1);
         try self.editor.instances.ensureUnusedCapacity(self.editor.allocator, 1);
         const instance = input.detachInstance();
-        host.close_tab(host.context, pane, tab) catch |err| {
+        host.closeTab(pane, tab) catch |err| {
             // A close can report an allocation failure after removing the tab.
-            if (host.is_alive(host.context, pane, tab)) {
+            if (host.isAlive(pane, tab)) {
                 input.registerInstance(&self.editor);
                 return err;
             }

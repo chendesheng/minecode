@@ -747,7 +747,6 @@ pub const TerminalWorkbench = struct {
             .part = self.part,
             .transfer = self.groupTransferHost(),
             .configuration = &self.configuration,
-            .close_host = self.closeEditorHost(),
             .dialog_service = &self.dialog_api,
             .history = &self.history,
         };
@@ -1342,7 +1341,7 @@ pub const TerminalWorkbench = struct {
             .highlight_host = range_highlight_mod.Host.forEditorPart(self.part, self.io),
         });
         try self.panel_part.pane.registerBody(terminal_window_controller.Controller.ID, self.terminal_controller.compositeBody());
-        self.terminal_controller.initServices(self.group_actions.close_host);
+        self.terminal_controller.initServices(self.group_actions.closeContext());
         try self.terminal_controller.initContextKeys(self.core.context_keys);
         self.github_publish = .{
             .allocator = self.allocator,
@@ -2316,13 +2315,6 @@ pub const TerminalWorkbench = struct {
         try self.terminal_controller.openEditorWithProfile(profile);
     }
 
-    fn paneExists(self: *const TerminalWorkbench, pane: *GroupPane) bool {
-        for (self.part.group_views.items) |candidate| {
-            if (candidate == pane) return true;
-        }
-        return false;
-    }
-
     fn activeGroup(self: *TerminalWorkbench) *editor_groups.EditorGroup {
         return self.service.activeGroup();
     }
@@ -2546,65 +2538,6 @@ pub const TerminalWorkbench = struct {
     pub fn closeTab(self: *TerminalWorkbench, pane: *GroupPane, tab: *Tab) !bool {
         try self.group_actions.closeEditor(pane, tab);
         return false;
-    }
-
-    pub fn closeEditorHost(self: *TerminalWorkbench) GroupPane.CloseHost {
-        return .{
-            .context = self,
-            .prepare_dialog = struct {
-                fn run(context: *anyopaque) void {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    host.part.cancelSashDrag();
-                    host.editor_drop_target.clearTabDrag();
-                    host.editor_drop_target.last_tab_click = null;
-                }
-            }.run,
-            .focus_editor = struct {
-                fn run(context: *anyopaque, tab: ?*Tab) void {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    if (tab) |target| host.focusEditorAfterDialog(target) else host.focusActiveEditor();
-                }
-            }.run,
-            .is_alive = struct {
-                fn run(context: *anyopaque, pane: *GroupPane, tab: *Tab) bool {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    return host.paneExists(pane) and pane.indexOfTab(tab) != null;
-                }
-            }.run,
-            .close_tab = struct {
-                fn run(context: *anyopaque, pane: *GroupPane, tab: *Tab) !void {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    try host.performCloseTab(pane, tab);
-                }
-            }.run,
-            .report_error = struct {
-                fn run(context: *anyopaque, err: anyerror) void {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    host.reportDialogError(err);
-                }
-            }.run,
-        };
-    }
-
-    fn reportDialogError(self: *TerminalWorkbench, err: anyerror) void {
-        if (self.activeTab()) |tab| {
-            tab.editor.setMessage("Close failed: {s}", .{@errorName(err)});
-        }
-        self.focusActiveEditor();
-    }
-
-    fn focusEditorAfterDialog(self: *TerminalWorkbench, tab: *Tab) void {
-        self.focusEditor();
-        tab.focusEditor();
-    }
-
-    fn focusActiveEditor(self: *TerminalWorkbench) void {
-        self.focusEditor();
-        if (self.activeTab()) |tab| tab.focusEditor();
-    }
-
-    fn performCloseTab(self: *TerminalWorkbench, pane: *GroupPane, tab: *Tab) !void {
-        try self.part.closeEditor(pane, tab, self.group_actions.transfer);
     }
 
     pub fn toggleExpandGroup(self: *TerminalWorkbench, pane: *GroupPane) void {

@@ -137,7 +137,7 @@ pub const AbstractCloseAllAction = struct {
 
     allocator: std.mem.Allocator,
     part: *EditorPart,
-    host: GroupView.CloseHost,
+    host: GroupView.CloseContext,
     targets: []Target,
     history: ?*HistoryService = null,
     collapse_host: ?EditorPart.TransferHost = null,
@@ -147,7 +147,7 @@ pub const AbstractCloseAllAction = struct {
     advancing_save: bool = false,
     save_failed: bool = false,
 
-    fn run(part: *EditorPart, dialog_service: dialogs.IDialogService, host: GroupView.CloseHost, mode: Mode, history: ?*HistoryService, collapse_host: ?EditorPart.TransferHost) !void {
+    fn run(part: *EditorPart, dialog_service: dialogs.IDialogService, host: GroupView.CloseContext, mode: Mode, history: ?*HistoryService, collapse_host: ?EditorPart.TransferHost) !void {
         if (dialog_service.hasDialog()) return;
         const active = part.activeView();
         const active_tab = if (active) |pane| pane.activeTab() else null;
@@ -197,7 +197,7 @@ pub const AbstractCloseAllAction = struct {
             return;
         }
 
-        host.prepare_dialog(host.context);
+        host.prepareDialog();
         // Reveal the first affected editor in each group, not every dirty tab.
         var reveal_pane: ?*GroupView = null;
         for (targets.items) |target| {
@@ -207,7 +207,7 @@ pub const AbstractCloseAllAction = struct {
         }
         if (reveal_pane) |pane| part.service.activateGroup(pane.group);
         if (part.activeView()) |pane| if (pane.activeTab()) |tab| try tab.ensureControllers();
-        host.focus_editor(host.context, null);
+        host.restoreFocus(null);
 
         const pending = try part.allocator.create(AbstractCloseAllAction);
         errdefer part.allocator.destroy(pending);
@@ -223,7 +223,7 @@ pub const AbstractCloseAllAction = struct {
 
     fn complete(context: *anyopaque, result: dialogs.ConfirmResult) void {
         const self: *AbstractCloseAllAction = @ptrCast(@alignCast(context));
-        self.resolve(result) catch |err| self.host.report_error(self.host.context, err);
+        self.resolve(result) catch |err| self.host.reportError(err);
     }
 
     fn dispose(context: *anyopaque) void {
@@ -241,12 +241,12 @@ pub const AbstractCloseAllAction = struct {
     fn resolve(self: *AbstractCloseAllAction, result: dialogs.ConfirmResult) !void {
         const host = self.host;
         if (result == .CANCEL) {
-            host.focus_editor(host.context, null);
+            host.restoreFocus(null);
             return;
         }
         if (result == .SAVE) return self.saveNext();
         for (self.targets) |target| {
-            if (!target.confirm or !host.is_alive(host.context, target.pane, target.tab)) continue;
+            if (!target.confirm or !host.isAlive(target.pane, target.tab)) continue;
             const tab = target.tab;
             if (!tab.input.isDirty() and tab.input.close_handler == null) continue;
             tab.input.revert(target.pane.group.id) catch {};
@@ -261,7 +261,7 @@ pub const AbstractCloseAllAction = struct {
         while (!self.waiting_save and !self.save_failed and self.next_save < self.targets.len) {
             const target = self.targets[self.next_save];
             self.next_save += 1;
-            if (!target.confirm or !self.host.is_alive(self.host.context, target.pane, target.tab)) continue;
+            if (!target.confirm or !self.host.isAlive(target.pane, target.tab)) continue;
             const tab = target.tab;
             if (!tab.input.isDirty() and tab.input.close_handler == null) continue;
             self.waiting_save = true;
@@ -276,7 +276,7 @@ pub const AbstractCloseAllAction = struct {
         defer self.release();
         self.waiting_save = false;
         const target = self.targets[self.next_save - 1];
-        if (self.host.is_alive(self.host.context, target.pane, target.tab)) {
+        if (self.host.isAlive(target.pane, target.tab)) {
             const tab = target.tab;
             const saved = result catch |err| blk: {
                 tab.editor.setMessage("Unable to save {s}: {s}", .{ tab.input.getName(), @errorName(err) });
@@ -284,29 +284,29 @@ pub const AbstractCloseAllAction = struct {
             };
             if (!saved or tab.input.isDirty()) {
                 self.save_failed = true;
-                self.revealFailure(target.pane, tab) catch |err| self.host.report_error(self.host.context, err);
+                self.revealFailure(target.pane, tab) catch |err| self.host.reportError(err);
                 return;
             }
         } else if (result) |_| {} else |_| {
             self.save_failed = true;
             return;
         }
-        self.saveNext() catch |err| self.host.report_error(self.host.context, err);
+        self.saveNext() catch |err| self.host.reportError(err);
     }
 
     fn revealFailure(self: *AbstractCloseAllAction, pane: *GroupView, tab: *Tab) !void {
         self.part.service.activateGroup(pane.group);
         try pane.activateTab(tab);
         try tab.ensureControllers();
-        self.host.focus_editor(self.host.context, tab);
+        self.host.restoreFocus(tab);
     }
 
     fn doCloseAll(self: *AbstractCloseAllAction) !void {
         if (self.history) |history| history.beginClosedBatch();
         defer if (self.history) |history| history.endClosedBatch();
         for (self.targets) |target| {
-            if (!self.host.is_alive(self.host.context, target.pane, target.tab)) continue;
-            try self.host.close_tab(self.host.context, target.pane, target.tab);
+            if (!self.host.isAlive(target.pane, target.tab)) continue;
+            try self.host.closeTab(target.pane, target.tab);
         }
         if (self.collapse_host) |host| {
             const ordered = try self.part.orderedViews(self.allocator);
@@ -328,7 +328,7 @@ pub const AbstractCloseAllAction = struct {
                 self.part.collapseGroup(pane, host);
             }
         }
-        self.host.focus_editor(self.host.context, null);
+        self.host.restoreFocus(null);
     }
 };
 
@@ -339,9 +339,12 @@ pub const GroupActions = struct {
     part: *EditorPart,
     transfer: EditorPart.TransferHost,
     configuration: *const ?*@import("../../../services/configuration/browser/configurationService.zig").ConfigurationService,
-    close_host: GroupView.CloseHost,
     dialog_service: *const dialogs.IDialogService,
     history: *HistoryService,
+
+    pub fn closeContext(self: *const GroupActions) GroupView.CloseContext {
+        return .{ .part = self.part, .transfer = &self.transfer };
+    }
 
     pub const GroupTarget = enum { first, last, previous, next, left, right, up, down };
 
@@ -467,7 +470,7 @@ pub const GroupActions = struct {
     pub fn closeEditorsAndGroup(self: *GroupActions) !void {
         const pane = self.part.activeView() orelse return;
         if (pane.tabs.items.len == 0) return self.closeEmptyActiveGroup();
-        try pane.closeEditorsWithOptions(pane.tabs.items, self.dialog_service.*, self.close_host, .{});
+        try pane.closeEditorsWithOptions(pane.tabs.items, self.dialog_service.*, self.closeContext(), .{});
     }
 
     /// `workbench.action.closeGroup`: remove an empty group, otherwise close
@@ -583,13 +586,13 @@ pub const GroupActions = struct {
 
     pub fn closeEditor(self: *GroupActions, pane: *GroupView, tab: *Tab) !void {
         if (self.dialog_service.hasDialog() or tab.input.hasCapability(Capabilities.CannotClose)) return;
-        try pane.handleCloseConfirmation(tab, self.dialog_service.*, self.close_host);
+        try pane.handleCloseConfirmation(tab, self.dialog_service.*, self.closeContext());
     }
 
     pub fn closeModalEditor(self: *GroupActions) !void {
         const view = self.part.modal.view orelse return;
         if (view.tabs.items.len == 0) return self.part.collapseGroup(view, self.transfer);
-        try view.closeEditors(view.tabs.items, self.dialog_service.*, self.close_host);
+        try view.closeEditors(view.tabs.items, self.dialog_service.*, self.closeContext());
     }
 
     pub fn toggleModalEditorMaximized(self: *GroupActions) !void {
@@ -603,7 +606,7 @@ pub const GroupActions = struct {
     }
 
     pub fn closeActiveEditor(self: *GroupActions) !void {
-        self.close_host.prepare_dialog(self.close_host.context);
+        self.closeContext().prepareDialog();
         const pane = self.part.activeView() orelse return;
         if (pane.tabs.items.len == 0) return self.closeEmptyActiveGroup();
         const tab = pane.activeTab() orelse return;
@@ -629,7 +632,7 @@ pub const GroupActions = struct {
             // Closing the last tab can remove the group and focus its neighbor.
             if (self.part.activeView() != pane) break;
             const tab = pane.activeTab() orelse break;
-            try self.close_host.close_tab(self.close_host.context, pane, tab);
+            try self.closeContext().closeTab(pane, tab);
         }
     }
 
@@ -637,11 +640,11 @@ pub const GroupActions = struct {
         const pane = self.part.activeView() orelse return;
         const tab = pane.activeTab() orelse return;
         if (self.dialog_service.hasDialog() or tab.input.hasCapability(Capabilities.CannotClose)) return;
-        self.close_host.prepare_dialog(self.close_host.context);
+        self.closeContext().prepareDialog();
         // Normal revert first, soft-revert/close fallback when the disk
         // resource cannot be reloaded, matching RevertAndCloseEditorAction.
         tab.input.revert(pane.group.id) catch {
-            try self.close_host.close_tab(self.close_host.context, pane, tab);
+            try self.closeContext().closeTab(pane, tab);
             return;
         };
         try self.closeEditor(pane, tab);
@@ -745,15 +748,15 @@ pub const GroupActions = struct {
     }
 
     pub fn closeAllEditors(self: *GroupActions) !void {
-        try AbstractCloseAllAction.run(self.part, self.dialog_service.*, self.close_host, .all, self.history, null);
+        try AbstractCloseAllAction.run(self.part, self.dialog_service.*, self.closeContext(), .all, self.history, null);
     }
 
     pub fn closeAllGroups(self: *GroupActions) !void {
-        try AbstractCloseAllAction.run(self.part, self.dialog_service.*, self.close_host, .all_groups, self.history, self.transfer);
+        try AbstractCloseAllAction.run(self.part, self.dialog_service.*, self.closeContext(), .all_groups, self.history, self.transfer);
     }
 
     pub fn closeOtherEditors(self: *GroupActions) !void {
-        try AbstractCloseAllAction.run(self.part, self.dialog_service.*, self.close_host, .others, self.history, null);
+        try AbstractCloseAllAction.run(self.part, self.dialog_service.*, self.closeContext(), .others, self.history, null);
     }
 
     pub const TabOperation = enum { close_others, close_left, close_right, close_saved, close_all, keep, pin, unpin };
@@ -799,7 +802,7 @@ pub const GroupActions = struct {
             if (operation == .close_others and std.mem.indexOfScalar(*Tab, tabs, tab) != null) continue;
             try candidates.append(allocator, tab);
         }
-        try pane.closeEditors(candidates.items, self.dialog_service.*, self.close_host);
+        try pane.closeEditors(candidates.items, self.dialog_service.*, self.closeContext());
     }
 
     fn runActiveTabOperation(self: *GroupActions, operation: TabOperation) !void {
@@ -809,11 +812,11 @@ pub const GroupActions = struct {
     }
 
     fn closeInOtherGroups(self: *GroupActions) !void {
-        try AbstractCloseAllAction.run(self.part, self.dialog_service.*, self.close_host, .other_groups, self.history, null);
+        try AbstractCloseAllAction.run(self.part, self.dialog_service.*, self.closeContext(), .other_groups, self.history, null);
     }
 
     fn closeInAllGroups(self: *GroupActions) !void {
-        try AbstractCloseAllAction.run(self.part, self.dialog_service.*, self.close_host, .same_editor, self.history, null);
+        try AbstractCloseAllAction.run(self.part, self.dialog_service.*, self.closeContext(), .same_editor, self.history, null);
     }
 
     fn moveTab(self: *GroupActions, to: enum { left, right, first, last }) !void {

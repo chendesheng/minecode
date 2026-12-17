@@ -1005,7 +1005,7 @@ pub const EditorOpening = struct {
         const pane = self.part.viewForGroup(group) orelse return;
         const tab = pane.tabForInput(input) orelse return;
         const actions = self.group_actions;
-        try pane.closeEditorsWithOptions(&.{tab}, actions.dialog_service.*, actions.close_host, .{ .preserve_focus = preserve_focus });
+        try pane.closeEditorsWithOptions(&.{tab}, actions.dialog_service.*, actions.closeContext(), .{ .preserve_focus = preserve_focus });
     }
 
     fn handleDeletedFile(self: *EditorOpening, source: std.Uri, moved_to: ?std.Uri) !void {

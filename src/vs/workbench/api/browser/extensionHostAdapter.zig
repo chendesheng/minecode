@@ -1851,7 +1851,7 @@ pub const Extensions = struct {
                         };
                     },
                 }
-                pane.closeEditorsWithOptions(tabs.items, group_actions.dialog_service.*, group_actions.close_host, .{
+                pane.closeEditorsWithOptions(tabs.items, group_actions.dialog_service.*, group_actions.closeContext(), .{
                     .preserve_focus = self.preserve_focus,
                     .completion = .{ .context = self, .complete = groupClosed },
                 }) catch {

@@ -811,15 +811,47 @@ pub fn EditorGroupView(comptime View: type) type {
             return tab;
         }
 
-        /// Terminal window hooks for the remaining pane disposal and focus
-        /// boundary. Confirmation, reveal, save and revert belong to the group.
-        pub const CloseHost = struct {
-            context: *anyopaque,
-            prepare_dialog: *const fn (*anyopaque) void,
-            focus_editor: *const fn (*anyopaque, ?View) void,
-            is_alive: *const fn (*anyopaque, *Self, View) bool,
-            close_tab: *const fn (*anyopaque, *Self, View) anyerror!void,
-            report_error: *const fn (*anyopaque, anyerror) void,
+        /// Save and confirmation callbacks can outlive the originating
+        /// group. Keep the editor part and its transfer bindings alive at
+        /// window scope and recheck membership before dereferencing a pane.
+        pub const CloseContext = struct {
+            const Part = @import("editorPart.zig").EditorPart(Self);
+
+            part: *Part,
+            transfer: *const Part.TransferHost,
+
+            pub fn isAlive(ctx: CloseContext, pane: *Self, tab: View) bool {
+                for (ctx.part.group_views.items) |candidate| {
+                    if (candidate == pane) return candidate.indexOfTab(tab) != null;
+                }
+                return false;
+            }
+
+            pub fn closeTab(ctx: CloseContext, pane: *Self, tab: View) !void {
+                try ctx.part.closeEditor(pane, tab, ctx.transfer.*);
+            }
+
+            pub fn prepareDialog(ctx: CloseContext) void {
+                ctx.part.cancelSashDrag();
+                ctx.transfer.drop_target.clearTabDrag();
+                ctx.transfer.drop_target.last_tab_click = null;
+            }
+
+            fn activePaneTab(ctx: CloseContext) ?View {
+                const pane = ctx.part.activeView() orelse return null;
+                return pane.activeTab();
+            }
+
+            pub fn restoreFocus(ctx: CloseContext, tab: ?View) void {
+                ctx.transfer.focus_editor(ctx.transfer.copy.context);
+                const target = tab orelse ctx.activePaneTab() orelse return;
+                target.focusEditor();
+            }
+
+            pub fn reportError(ctx: CloseContext, err: anyerror) void {
+                if (ctx.activePaneTab()) |tab| tab.editor.setMessage("Close failed: {s}", .{@errorName(err)});
+                ctx.restoreFocus(null);
+            }
         };
 
         fn shouldConfirmClose(input: *const EditorInput) bool {
@@ -837,17 +869,17 @@ pub fn EditorGroupView(comptime View: type) type {
 
         /// Upstream handleCloseConfirmation, with the asynchronous result
         /// delivered by the file dialog service on the window thread.
-        pub fn handleCloseConfirmation(self: *Self, tab: View, dialog_service: dialogs.IDialogService, host: CloseHost) !void {
+        pub fn handleCloseConfirmation(self: *Self, tab: View, dialog_service: dialogs.IDialogService, host: CloseContext) !void {
             const input = tab.editorInput();
             if (!shouldConfirmClose(input) or self.isOpenedInOtherGroup(input)) {
-                try host.close_tab(host.context, self, tab);
+                try host.closeTab(self, tab);
                 return;
             }
-            host.prepare_dialog(host.context);
+            host.prepareDialog();
             self.group.service.activateGroup(self.group);
             try self.activateTab(tab);
             try tab.ensureControllers();
-            host.focus_editor(host.context, tab);
+            host.restoreFocus(tab);
 
             const pending = try self.allocator.create(CloseConfirmation);
             errdefer self.allocator.destroy(pending);
@@ -866,14 +898,14 @@ pub fn EditorGroupView(comptime View: type) type {
             completion: ?struct { context: *anyopaque, complete: *const fn (*anyopaque, bool) void } = null,
         };
 
-        pub fn closeEditors(self: *Self, tabs_to_close: []const View, dialog_service: dialogs.IDialogService, host: CloseHost) !void {
+        pub fn closeEditors(self: *Self, tabs_to_close: []const View, dialog_service: dialogs.IDialogService, host: CloseContext) !void {
             try self.closeEditorsWithOptions(tabs_to_close, dialog_service, host, .{});
         }
 
         /// Completion is called exactly once after a started operation, also
         /// when a confirmation is canceled or disposed. Allocation errors
         /// before starting the operation are returned to the caller.
-        pub fn closeEditorsWithOptions(self: *Self, tabs_to_close: []const View, dialog_service: dialogs.IDialogService, host: CloseHost, options: CloseEditorsOptions) !void {
+        pub fn closeEditorsWithOptions(self: *Self, tabs_to_close: []const View, dialog_service: dialogs.IDialogService, host: CloseContext, options: CloseEditorsOptions) !void {
             if (tabs_to_close.len == 0 or dialog_service.hasDialog()) {
                 if (options.completion) |completion| completion.complete(completion.context, tabs_to_close.len == 0);
                 return;
@@ -890,7 +922,7 @@ pub fn EditorGroupView(comptime View: type) type {
             state.* = .{ .allocator = self.allocator, .pane = self, .tabs = tabs, .dialog_service = dialog_service, .host = host, .options = options };
             defer state.release();
             state.confirmNext() catch |err| {
-                host.report_error(host.context, err);
+                host.reportError(err);
                 state.finish(false);
             };
         }
@@ -900,7 +932,7 @@ pub fn EditorGroupView(comptime View: type) type {
             pane: *Self,
             tabs: []View,
             dialog_service: dialogs.IDialogService,
-            host: CloseHost,
+            host: CloseContext,
             options: CloseEditorsOptions,
             next: usize = 0,
             refs: usize = 1,
@@ -924,14 +956,14 @@ pub fn EditorGroupView(comptime View: type) type {
                 while (self.next < self.tabs.len) {
                     const tab = self.tabs[self.next];
                     self.next += 1;
-                    if (!host.is_alive(host.context, self.pane, tab)) continue;
+                    if (!host.isAlive(self.pane, tab)) continue;
                     const input = tab.editorInput();
                     if (!shouldConfirmClose(input) or self.pane.isOpenedInOtherGroup(input)) continue;
-                    host.prepare_dialog(host.context);
+                    host.prepareDialog();
                     self.pane.group.service.activateGroup(self.pane.group);
                     try self.pane.activateTab(tab);
                     try tab.ensureControllers();
-                    host.focus_editor(host.context, tab);
+                    host.restoreFocus(tab);
                     self.refs += 1;
                     errdefer self.release();
                     _ = try file_dialogs.showSaveConfirm(self.allocator, self.dialog_service, &.{input.getName()}, .{
@@ -949,7 +981,7 @@ pub fn EditorGroupView(comptime View: type) type {
                 const self: *CloseEditorsOperation = @ptrCast(@alignCast(ptr));
                 const host = self.host;
                 const tab = self.tabs[self.next - 1];
-                if (host.is_alive(host.context, self.pane, tab)) {
+                if (host.isAlive(self.pane, tab)) {
                     const input = tab.editorInput();
                     if (result == .SAVE and (input.close_handler != null or shouldConfirmClose(input))) {
                         self.refs += 1;
@@ -957,7 +989,7 @@ pub fn EditorGroupView(comptime View: type) type {
                         return;
                     }
                     if (self.pane.doHandleCloseConfirmation(tab, result)) {
-                        host.focus_editor(host.context, tab);
+                        host.restoreFocus(tab);
                         self.finish(false);
                         return;
                     }
@@ -966,7 +998,7 @@ pub fn EditorGroupView(comptime View: type) type {
                     return;
                 }
                 self.confirmNext() catch |err| {
-                    host.report_error(host.context, err);
+                    host.reportError(err);
                     self.finish(false);
                 };
             }
@@ -976,9 +1008,9 @@ pub fn EditorGroupView(comptime View: type) type {
                 defer self.release();
                 const host = self.host;
                 const tab = self.tabs[self.next - 1];
-                if (host.is_alive(host.context, self.pane, tab)) {
+                if (host.isAlive(self.pane, tab)) {
                     if (saveVeto(tab, result)) {
-                        host.focus_editor(host.context, tab);
+                        host.restoreFocus(tab);
                         self.finish(false);
                         return;
                     }
@@ -987,7 +1019,7 @@ pub fn EditorGroupView(comptime View: type) type {
                     return;
                 }
                 self.confirmNext() catch |err| {
-                    host.report_error(host.context, err);
+                    host.reportError(err);
                     self.finish(false);
                 };
             }
@@ -1001,15 +1033,15 @@ pub fn EditorGroupView(comptime View: type) type {
                 const host = self.host;
                 var active: ?View = null;
                 for (self.tabs) |tab| {
-                    if (!host.is_alive(host.context, self.pane, tab)) continue;
+                    if (!host.isAlive(self.pane, tab)) continue;
                     if (self.pane.activeTab() == tab) {
                         active = tab;
                         continue;
                     }
-                    try host.close_tab(host.context, self.pane, tab);
+                    try host.closeTab(self.pane, tab);
                 }
-                if (active) |tab| if (host.is_alive(host.context, self.pane, tab)) try host.close_tab(host.context, self.pane, tab);
-                if (!self.options.preserve_focus) host.focus_editor(host.context, null);
+                if (active) |tab| if (host.isAlive(self.pane, tab)) try host.closeTab(self.pane, tab);
+                if (!self.options.preserve_focus) host.restoreFocus(null);
             }
         };
 
@@ -1017,14 +1049,14 @@ pub fn EditorGroupView(comptime View: type) type {
             allocator: Allocator,
             pane: *Self,
             tab: View,
-            host: CloseHost,
+            host: CloseContext,
             refs: usize = 1,
 
             fn complete(context: *anyopaque, result: dialogs.ConfirmResult) void {
                 const self: *CloseConfirmation = @ptrCast(@alignCast(context));
                 const host = self.host;
-                if (!host.is_alive(host.context, self.pane, self.tab)) {
-                    host.focus_editor(host.context, null);
+                if (!host.isAlive(self.pane, self.tab)) {
+                    host.restoreFocus(null);
                     return;
                 }
                 const input = self.tab.editorInput();
@@ -1034,30 +1066,30 @@ pub fn EditorGroupView(comptime View: type) type {
                     return;
                 }
                 if (self.pane.doHandleCloseConfirmation(self.tab, result)) {
-                    host.focus_editor(host.context, self.tab);
+                    host.restoreFocus(self.tab);
                     return;
                 }
-                host.close_tab(host.context, self.pane, self.tab) catch |err| {
-                    host.report_error(host.context, err);
+                host.closeTab(self.pane, self.tab) catch |err| {
+                    host.reportError(err);
                     return;
                 };
-                host.focus_editor(host.context, null);
+                host.restoreFocus(null);
             }
 
             fn saveCompleted(context: *anyopaque, result: anyerror!bool) void {
                 const self: *CloseConfirmation = @ptrCast(@alignCast(context));
                 defer self.release();
                 const host = self.host;
-                if (!host.is_alive(host.context, self.pane, self.tab)) return;
+                if (!host.isAlive(self.pane, self.tab)) return;
                 if (saveVeto(self.tab, result)) {
-                    host.focus_editor(host.context, self.tab);
+                    host.restoreFocus(self.tab);
                     return;
                 }
-                host.close_tab(host.context, self.pane, self.tab) catch |err| {
-                    host.report_error(host.context, err);
+                host.closeTab(self.pane, self.tab) catch |err| {
+                    host.reportError(err);
                     return;
                 };
-                host.focus_editor(host.context, null);
+                host.restoreFocus(null);
             }
 
             fn release(self: *CloseConfirmation) void {
