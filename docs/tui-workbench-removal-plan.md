@@ -2049,6 +2049,46 @@ controller arrives. The remount regression and the original integration
 case both passed on the rerun. These results precede the Explorer
 ownership changes. No additional performance samples were taken here.
 
+### Lazy Explorer and Extensions on 2026-12-17
+
+At `a5119c398` the mounted-panel commands above ran again on macOS
+arm64 in Debug. This snapshot precedes the status-bar changes.
+
+| Check | Result |
+| --- | --- |
+| Combined checks | 218/218 steps, 5,230 tests passed and 106 skipped in uncached steps. The extension host passed 43 and skipped two. All 178 scripts validated. |
+| Default install | 392/392 steps |
+| Fresh offline install | 86/86 passed, including Explorer, Search, SCM, Git pager and extension scenarios |
+| Separate installed PTYs | Empty input, byte-exact redirection, output before EOF, later chunks, split UTF-8, pending-read cancellation, normal EOF and both merge saves with unchanged sources passed. |
+
+Six alternating runs per revision used the same 1,507-line fixture and
+seed `0x42`. The medians below compare the full migration with its
+original baseline.
+
+| Measurement | `77bfe5bd2` | `a5119c398` |
+| --- | ---: | ---: |
+| Workbench and open (ms) | 69.14 | 48.84 |
+| First frame (ms) | 31.02 | 29.40 |
+| Time through first frame (ms) | 116.21 | 94.24 |
+| First-frame allocations | 2,275 | 1,460 |
+| First-frame requested bytes | 3,112,319 | 2,898,156 |
+| Live bytes through first frame | 15,221,337 | 15,419,293 |
+| Live bytes after disposal | 0 | 0 |
+
+Time through first frame ranged from 114.42 to 211.34 ms on the
+baseline and 93.14 to 96.60 ms on the candidate. Live memory at the
+first frame increased by 197,956 bytes against the baseline and fell by
+65,934 bytes from the panel sample. Several owners changed between runs.
+
+The installed builds had identical `share` and `lib` trees. Eight
+interleaved launches per build at 120×28 with separate profiles gave
+a median of 433.65 → 388.02 ms to visible text. Across 512 paced
+arrow responses per build, the median was 13.50 → 13.13 ms, p95
+20.80 → 21.14 ms and maximum 26.48 → 27.20 ms. Tail latency was
+slightly higher in this sample. Four-second idle intervals produced
+zero output and median process CPU time of zero on both builds. The
+maximum was zero on the baseline and 0.01 seconds on the candidate.
+
 **Done** means all seven baseline production files are retired, the pager and
 Git patch parser remain separately testable, and the executable uses
 the same startup and event paths as integration tests. The final review must
