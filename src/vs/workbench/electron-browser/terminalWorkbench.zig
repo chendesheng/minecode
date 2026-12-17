@@ -745,12 +745,7 @@ pub const TerminalWorkbench = struct {
                         return host.language_extensions.markdownClient();
                     }
                 }.get,
-                .open_external = struct {
-                    fn open(context: *anyopaque, href: []const u8) !void {
-                        const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        try host.external_opener.requestOpen(href);
-                    }
-                }.open,
+                .opener = &self.opener_api,
                 .models = self.text_model_api,
                 .commands = &self.commands.platform,
                 .editors = &self.editor_api,

@@ -19,7 +19,7 @@ const std_uri = @import("../../../../vs/base/common/stdUri.zig");
 pub const Host = struct {
     context: *anyopaque,
     get_client: *const fn (*anyopaque) anyerror!*language.Client,
-    open_external: *const fn (*anyopaque, []const u8) anyerror!void,
+    opener: *const @import("../../../../vs/platform/opener/common/opener.zig").IOpenerService,
     commands: *commands.CommandRegistry,
     models: models.ITextModelService,
     editors: *const editors.IEditorService,
@@ -40,7 +40,7 @@ pub fn openLink(manager: *Manager, tab: *pane_mod.Tab, href: []const u8) !void {
     }
     if (try links.getAbsoluteUri(arena, href) != null) {
         if (@import("../../../../vs/platform/opener/common/opener.zig").isExternalLink(href))
-            try manager.link_host.open_external(manager.link_host.context, href);
+            try manager.link_host.opener.openUrl(href, .{});
         return;
     }
     const client = try manager.link_host.get_client(manager.link_host.context);

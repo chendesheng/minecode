@@ -1139,15 +1139,16 @@ test "Workbench: markdown preview sends external README links to the opener" {
     const Capture = struct {
         expected: []const u8,
         calls: usize = 0,
-        fn open(ctx: *anyopaque, url: []const u8) !void {
+        fn open(ctx: *anyopaque, url: []const u8, options: @import("../vs/platform/opener/common/opener.zig").OpenOptions) !void {
             const self: *@This() = @ptrCast(@alignCast(ctx));
+            try std.testing.expect(!options.allow_commands);
             try std.testing.expectEqualStrings(self.expected, url);
             self.calls += 1;
         }
     };
     var opened: Capture = .{ .expected = notes };
-    wb.markdown_previews.link_host.context = &opened;
-    wb.markdown_previews.link_host.open_external = Capture.open;
+    const opener = @import("../vs/platform/opener/common/opener.zig").IOpenerService{ .context = &opened, .open_url = Capture.open };
+    wb.markdown_previews.link_host.opener = &opener;
     try clickMarkdownLink(wb, notes);
     try std.testing.expectEqual(@as(usize, 1), opened.calls);
     opened.expected = badge;
