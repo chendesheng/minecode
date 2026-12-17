@@ -47,6 +47,18 @@ fn assertMatches(
     try std.testing.expectEqualStrings(decorated_word.?, actual.items);
 }
 
+test "matchesFuzzy2 permits weak starts and coalesces consecutive matches" {
+    const a = std.testing.allocator;
+    var scorer = try filters.FuzzyScorer.init(a);
+    defer scorer.deinit();
+    const matches = (try scorer.matchesFuzzy2("agT", "diag-table.txt")).?;
+    defer a.free(matches);
+    try std.testing.expectEqualSlices(filters.Match, &.{
+        .{ .start = 2, .end = 4 }, .{ .start = 5, .end = 6 },
+    }, matches);
+    try std.testing.expect(try scorer.matchesFuzzy2("zt", "diag-table.txt") == null);
+}
+
 test "fuzzyScore, #23215" {
     const allocator = std.testing.allocator;
     const options = filters.FuzzyScoreOptions{};

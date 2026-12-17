@@ -701,6 +701,24 @@ pub const FuzzyScorer = struct {
         return char_score;
     }
 
+    /// Port of matchesFuzzy2 using the caller's scorer for a batch of
+    /// candidates. Like score(), offsets refer to the original UTF-8 bytes.
+    /// The caller owns the returned matches. Case folding is ASCII only.
+    pub fn matchesFuzzy2(self: *FuzzyScorer, pattern: []const u8, word: []const u8) !?[]Match {
+        var pattern_low: [MAX_SCORER_LEN]u8 = undefined;
+        var word_low: [MAX_SCORER_LEN]u8 = undefined;
+        const p = pattern[0..@min(pattern.len, MAX_SCORER_LEN)];
+        const w = word[0..@min(word.len, MAX_SCORER_LEN)];
+        for (p, 0..) |byte, i| pattern_low[i] = std.ascii.toLower(byte);
+        for (w, 0..) |byte, i| word_low[i] = std.ascii.toLower(byte);
+        const result = try self.score(pattern, pattern_low[0..p.len], 0, word, word_low[0..w.len], 0, .{
+            .first_match_can_be_weak = true,
+            .boost_full_match = true,
+        }) orelse return null;
+        defer result.deinit(self.allocator);
+        return try createScorerMatches(self.allocator, result);
+    }
+
     /// Port of upstream `fuzzyScore`. Returns null when there is no score.
     pub fn score(
         self: *FuzzyScorer,

@@ -252,6 +252,8 @@ pub const FilterOptions = struct {
         resources: []const *model_mod.ResourceMarkers,
         file_label: FileLabel,
     ) ![]model_mod.MarkerTableItem {
+        var scorer: ?filters.FuzzyScorer = null;
+        defer if (scorer) |*value| value.deinit();
         var items: std.ArrayList(model_mod.MarkerTableItem) = .empty;
         errdefer {
             for (items.items) |*item| item.deinit(allocator);
@@ -276,12 +278,15 @@ pub const FilterOptions = struct {
                 errdefer item.deinit(allocator);
                 var matched = false;
                 const query = self.text_filter.text;
+                if (scorer == null and (marker.source != null or marker.code != null or file_label == .tree)) {
+                    scorer = try filters.FuzzyScorer.init(allocator);
+                }
                 if (marker.source) |source| {
-                    item.source_matches = (try filters.matchesFuzzy(allocator, query, source)) orelse &.{};
+                    item.source_matches = (try scorer.?.matchesFuzzy2(query, source)) orelse &.{};
                     matched = matched or item.source_matches.len > 0;
                 }
                 if (marker.code) |code| {
-                    item.code_matches = (try filters.matchesFuzzy(allocator, query, code)) orelse &.{};
+                    item.code_matches = (try scorer.?.matchesFuzzy2(query, code)) orelse &.{};
                     matched = matched or item.code_matches.len > 0;
                 }
                 item.message_matches = (try filters.matchesFuzzy(allocator, query, marker.message)) orelse &.{};
@@ -295,7 +300,7 @@ pub const FilterOptions = struct {
                         item.file_matches = (try filters.matchesFuzzy(allocator, query, label orelse marker.resource.path)) orelse &.{};
                     },
                     .tree => if (!self.text_filter.negate) {
-                        item.file_matches = (try filters.matchesFuzzy(allocator, query, std.fs.path.basename(marker.resource.path))) orelse &.{};
+                        item.file_matches = (try scorer.?.matchesFuzzy2(query, std.fs.path.basename(marker.resource.path))) orelse &.{};
                     },
                 }
                 matched = matched or item.file_matches.len > 0;
