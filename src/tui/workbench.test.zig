@@ -18867,6 +18867,18 @@ test "Workbench: restore remembers hidden composites without opening their views
     try std.testing.expectEqualStrings("search", wb.pane_composite_api.getActivePaneComposite(.sidebar).?.id);
     try std.testing.expectEqualStrings(PROBLEMS_CONTAINER_ID, wb.pane_composite_api.getActivePaneComposite(.panel).?.id);
     try std.testing.expectEqual(@as(usize, 2), observer.opens);
+
+    // A direct open while hidden must bypass restoration of the previous
+    // composite and honor preserveFocus on the original request.
+    try wb.layout.setPartHidden(true, .sidebar);
+    try wb.layout.setPartHidden(true, .panel);
+    wb.focusEditor();
+    try std.testing.expect(try wb.pane_composite_api.openPaneComposite("explorer", .sidebar, false));
+    try std.testing.expect(try wb.pane_composite_api.openPaneComposite(OUTPUT_CONTAINER_ID, .panel, false));
+    try std.testing.expectEqual(@as(usize, 4), observer.opens);
+    try std.testing.expectEqualStrings("explorer", wb.pane_composite_api.getActivePaneComposite(.sidebar).?.id);
+    try std.testing.expectEqualStrings(OUTPUT_CONTAINER_ID, wb.pane_composite_api.getActivePaneComposite(.panel).?.id);
+    try std.testing.expectEqual(.editor, wb.focus);
 }
 
 test "Workbench: status bar navigation uses upstream context-key command registration" {

@@ -76,6 +76,10 @@ pub const SidebarPart = struct {
     /// the pinned/visible id fallbacks when the side bar does not host the
     /// composite bar.
     activity_bar: ?*activity_bar_mod.ActivityBarPart = null,
+    prepare: ?struct {
+        context: *anyopaque,
+        run: *const fn (*anyopaque) anyerror!void,
+    } = null,
     /// One-row title chrome. `title` holds the title label and the actions,
     /// `bar` holds the top/bottom activity bar composite bar.
     title_nodes: std.array_list.Managed(TitleNode),
@@ -567,6 +571,11 @@ pub const SidebarPart = struct {
 
     pub fn openPaneCompositeWithFocus(self: *SidebarPart, id: []const u8, focus: bool) !bool {
         if (self.pane.getPaneComposite(id) == null) return false;
+        if (self.activity_bar == null) {
+            if (self.prepare) |setup| try setup.run(setup.context);
+        }
+        if (self.layout_service_api) |layout| if (!try self.pane.reveal(layout)) return true;
+        if (self.activity_bar) |bar| _ = try bar.setActive(id);
         if (self.pane.active_id != null and !std.mem.eql(u8, self.pane.active_id.?, id)) {
             self.focusActiveContainer(false);
             self.setActiveContainerVisible(false);
@@ -589,6 +598,9 @@ pub const SidebarPart = struct {
             self.focusActiveContainer(true);
         }
         self.updateTitleArea();
+        if (focus) {
+            if (self.layout_service_api) |layout| layout.focusPart(.sidebar);
+        }
         return true;
     }
 

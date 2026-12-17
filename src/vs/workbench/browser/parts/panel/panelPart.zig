@@ -583,6 +583,7 @@ pub const PanelPart = struct {
 
     pub fn openPaneCompositeWithFocus(self: *PanelPart, id: []const u8, focus: bool) !bool {
         if (self.pane.getPaneComposite(id) == null) return false;
+        if (self.layout_service) |manager| if (!try self.pane.reveal(manager.interface())) return true;
         if (self.pane.active_id != null and !std.mem.eql(u8, self.pane.active_id.?, id)) {
             if (self.activeViewPaneContainer()) |container| {
                 container.setFocused(false);
@@ -604,6 +605,9 @@ pub const PanelPart = struct {
             container.setFocused(self.focused);
         }
         try self.base.fireChange();
+        if (focus) {
+            if (self.layout_service) |manager| manager.interface().focusPart(.panel);
+        }
         return true;
     }
 

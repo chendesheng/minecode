@@ -1254,11 +1254,11 @@ pub const TerminalWorkbench = struct {
         self.pane_composite_service = .{
             .sidebar = &self.sidebar_part,
             .panel = &self.panel_part,
-            .host = .{ .context = self, .open = openNativePaneComposite },
         };
         self.pane_composite_api = self.pane_composite_service.interface();
         _ = try self.services.set(@import("../services/panecomposite/browser/panecomposite.zig").pane_composite_part_service_id, &self.pane_composite_api);
         self.sidebar_part.layout_service_api = self.layout_api;
+        self.sidebar_part.prepare = .{ .context = self, .run = prepareSidebar };
         self.tabs_input = .{
             .menus = &self.editor_tab_menus,
             .drop = self.editor_drop_target.tabDrag(),
@@ -2120,12 +2120,7 @@ pub const TerminalWorkbench = struct {
 
     /// Shows the activity container with `id` (for example `workbench.view.scm`).
     pub fn showActivityById(self: *TerminalWorkbench, id: []const u8) !bool {
-        for (self.activity_bar_part.activities.items) |activity| {
-            if (!std.mem.eql(u8, activity.id, id)) continue;
-            try self.openActivity(activity.id, true);
-            return true;
-        }
-        return false;
+        return self.pane_composite_api.openPaneComposite(id, .sidebar, true);
     }
 
     /// Sets the workspace folders and rebuilds the Explorer roots. Upstream
@@ -2325,7 +2320,7 @@ pub const TerminalWorkbench = struct {
     }
 
     pub fn initSidebarFromWorkspace(self: *TerminalWorkbench) !void {
-        try self.openActivity(self.activity_bar_part.activities.items[0].id, false);
+        _ = try self.pane_composite_api.openPaneComposite(self.activity_bar_part.activities.items[0].id, .sidebar, false);
     }
 
     /// Mount native view adapters without choosing which pane is visible.
@@ -2337,18 +2332,12 @@ pub const TerminalWorkbench = struct {
 
     pub fn showActivity(self: *TerminalWorkbench, index: usize) !void {
         const activity = self.activity_bar_part.activityAtVisibleIndex(index) orelse return;
-        try self.openActivity(activity.id, true);
+        _ = try self.showActivityById(activity.id);
     }
 
-    fn openActivity(self: *TerminalWorkbench, id: []const u8, focus: bool) !void {
-        if (self.sidebar_part.activity_bar == null) try self.prepareSidebarFromWorkspace();
-        _ = try self.activity_bar_part.setActive(id);
-        _ = try self.sidebar_part.openPaneCompositeWithFocus(id, focus);
-        try self.setSidebarVisible(true);
-        if (focus) {
-            self.setFocus(.sidebar);
-            self.statusbar.main_part.clearFocus();
-        }
+    fn prepareSidebar(context: *anyopaque) !void {
+        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+        try self.prepareSidebarFromWorkspace();
     }
 
     pub fn toggleSidebar(self: *TerminalWorkbench) !void {
@@ -2405,33 +2394,8 @@ pub const TerminalWorkbench = struct {
         self.layout.setPartHidden(true, .panel) catch {};
     }
 
-    /// Native mounting and focus, behind IPaneCompositePartService.
-    fn openNativePaneComposite(context: *anyopaque, id: []const u8, location: views_mod.ViewContainerLocation, focus: bool) !bool {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        switch (location) {
-            .sidebar => {
-                try self.openActivity(id, focus);
-                return true;
-            },
-            .panel => return self.openPanelContainerWithFocus(id, focus),
-            .auxiliary_bar => return false,
-        }
-    }
-
     pub fn openPanelContainer(self: *TerminalWorkbench, id: []const u8) !bool {
-        return self.openPanelContainerWithFocus(id, true);
-    }
-
-    fn openPanelContainerWithFocus(self: *TerminalWorkbench, id: []const u8, focus: bool) !bool {
-        const was_hidden = !self.layout.isVisible(.panel);
-        if (!try self.panel_part.openPaneCompositeWithFocus(id, focus)) return false;
-        if (was_hidden) try self.layout.onPanelOpened();
-        if (focus) {
-            self.setFocus(.panel);
-            self.statusbar.main_part.clearFocus();
-            if (self.breadcrumbs.activeControl()) |control| control.setFocused(false);
-        }
-        return true;
+        return self.pane_composite_api.openPaneComposite(id, .panel, true);
     }
 
     fn initTaskService(self: *TerminalWorkbench) !void {
@@ -3080,6 +3044,7 @@ pub const TerminalWorkbench = struct {
                 if (!self.geometry().panelShown() or self.panel_part.activePaneComposite() == null) return self.focusEditor();
                 self.setFocus(.panel);
                 self.statusbar.main_part.clearFocus();
+                if (self.breadcrumbs.activeControl()) |control| control.setFocused(false);
             },
             .statusbar => if (self.geometry().statusBarVisible()) self.focusStatusBar() else self.focusEditor(),
             else => self.focusEditor(),

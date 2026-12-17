@@ -1,7 +1,6 @@
 // Port of src/vs/workbench/browser/parts/paneCompositePartService.ts.
-// The terminal mounts the sidebar and panel (no auxiliary bar). The native
-// opener supplies lazy view creation and host focus; part state remains in
-// the corresponding PaneCompositePart rather than the command handlers.
+// The terminal mounts the sidebar and panel. Their own open paths reveal
+// the part, create the requested composite and restore focus.
 const std = @import("std");
 const views = @import("../../common/views.zig");
 const SidebarPart = @import("sidebar/sidebarPart.zig").SidebarPart;
@@ -14,11 +13,6 @@ const IPaneCompositePartService = @import("../../services/panecomposite/browser/
 pub const PaneCompositePartService = struct {
     sidebar: *SidebarPart,
     panel: *PanelPart,
-    host: struct {
-        context: *anyopaque,
-        open: *const fn (*anyopaque, []const u8, views.ViewContainerLocation, bool) anyerror!bool,
-    },
-
     /// Explicit factory registration replaces the browser instantiation
     /// descriptors. Populate each part from the registry in view order.
     pub fn populateParts(sidebar: *SidebarPart, panel: *PanelPart, descriptors: *ViewDescriptorService) !void {
@@ -79,9 +73,11 @@ pub const PaneCompositePartService = struct {
 
     fn openPaneComposite(context: *anyopaque, id: []const u8, location: views.ViewContainerLocation, focus: bool) !bool {
         const self: *PaneCompositePartService = @ptrCast(@alignCast(context));
-        const part = self.getPartByLocation(location) orelse return false;
-        if (part.getPaneComposite(id) == null) return false;
-        return self.host.open(self.host.context, id, location, focus);
+        return switch (location) {
+            .sidebar => self.sidebar.openPaneCompositeWithFocus(id, focus),
+            .panel => self.panel.openPaneCompositeWithFocus(id, focus),
+            .auxiliary_bar => false,
+        };
     }
 
     fn getActivePaneComposite(context: *anyopaque, location: views.ViewContainerLocation) ?pane.PaneCompositeDescriptor {

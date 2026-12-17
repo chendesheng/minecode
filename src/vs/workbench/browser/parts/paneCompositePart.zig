@@ -16,8 +16,8 @@
 // terminal registers factories and retained DOM bodies together. Method names and
 // ordering stay upstream-shaped (`updateTitle`, `onTitleAreaUpdate`,
 // `hideActiveComposite`, `updateCompositeBar`). Opening a composite reveals the
-// part in the browser (`layoutService.setPartHidden`); here the workbench
-// reveals the owning part after `openPaneComposite` succeeds.
+// part before opening the body. A reentrant request from synchronous layout
+// shares the outer reveal rather than awaiting the browser's DeferredPromise.
 
 const std = @import("std");
 const ui = @import("ui");
@@ -213,6 +213,7 @@ pub const PaneCompositePart = struct {
     /// Layout visibility of the owning part, like
     /// `layoutService.isVisible(partId)` upstream.
     visible: bool = false,
+    block_opening: bool = false,
     /// `ICompositePartOptions.hasTitle` / `trailingSeparator`.
     has_title: bool = true,
     trailing_separator: bool = false,
@@ -675,6 +676,24 @@ pub const PaneCompositePart = struct {
 
     pub fn hidePaneComposite(self: *PaneCompositePart, id: []const u8) !bool {
         return self.setPaneCompositeVisible(id, false);
+    }
+
+    /// First half of doOpenPaneComposite. Layout may try to restore the
+    /// previous composite while showing this part. Only the outer caller
+    /// should mount or focus a body.
+    pub fn reveal(self: *PaneCompositePart, layout: @import("../../services/layout/browser/layoutService.zig").IWorkbenchLayoutService) !bool {
+        if (self.block_opening) return false;
+        const part: @import("../../services/layout/browser/layoutService.zig").Parts = switch (self.location) {
+            .sidebar => .sidebar,
+            .panel => .panel,
+            .auxiliary_bar => return false,
+        };
+        if (!layout.isVisible(part)) {
+            self.block_opening = true;
+            defer self.block_opening = false;
+            try layout.setPartHidden(false, part);
+        }
+        return true;
     }
 
     /// Opens (activates) `id`, like `AbstractPaneCompositePart.openPaneComposite`.
