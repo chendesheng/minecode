@@ -2378,7 +2378,6 @@ pub const TerminalWorkbench = struct {
     }
 
     fn onTabFocusChanged(_: bool, self: *TerminalWorkbench) !void {
-        self.updateContextKeys();
         self.requestFrame();
     }
 
@@ -3100,7 +3099,6 @@ pub const TerminalWorkbench = struct {
             .editor_part_modal = self.part.modal.view != null and self.focus == .editor,
             .custom_editor_id = if (markdown_preview and active.?.file_input != null) "vscode.markdown.preview.editor" else "",
             .editor_focused = self.focus == .editor,
-            .editor_tab_moves_focus = if (target) |editor| editor.getTabFocusMode() or self.tab_focus.getTabFocusMode() else self.tab_focus.getTabFocusMode(),
             .sidebar_focused = self.focus == .sidebar and geometry_value.sidebarShown(),
             .sidebar_visible = geometry_value.sidebarShown(),
             .active_activity = self.activity_bar_part.active_id orelse "",

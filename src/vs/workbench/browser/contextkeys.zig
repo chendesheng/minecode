@@ -11,6 +11,7 @@ const ServicesAccessor = @import("../../platform/instantiation/common/instantiat
 const IWorkingCopy = @import("../services/workingCopy/common/workingCopy.zig").IWorkingCopy;
 
 const std = @import("std");
+const tab_focus = @import("../../editor/browser/config/tabFocus.zig");
 const Editor = @import("../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 
 /// Terminal adaptation of the browser's scoped focus/context services. One
@@ -20,7 +21,6 @@ pub const WindowContextState = struct {
     editor_part_modal: bool = false,
     custom_editor_id: []const u8,
     editor_focused: bool,
-    editor_tab_moves_focus: bool = false,
     sidebar_focused: bool,
     sidebar_visible: bool,
     active_activity: []const u8,
@@ -152,6 +152,9 @@ pub const WorkbenchContextKeysHandler = struct {
     active_editor: ?*Editor = null,
     editor_dispose: SignalSubscription = undefined,
     model_listener: SignalSubscription = undefined,
+    tab_mode: *tab_focus.TabFocus,
+    tab_listener: SignalSubscription = undefined,
+    configuration_listener: SignalSubscription = undefined,
     text_focus_listener: ?usize = null,
     language_listener: SignalSubscription = undefined,
     read_only_listener: ?usize = null,
@@ -197,6 +200,7 @@ pub const WorkbenchContextKeysHandler = struct {
         .dependencies = &.{
             descriptors.dependency(contextkeys.context_key_service_id),
             descriptors.dependency(services.layout_service_id),
+            descriptors.dependency(tab_focus.tab_focus_id),
             descriptors.dependency(workspace.workspace_context_service_id),
             descriptors.dependency(editor_service.editor_service_id),
             descriptors.dependency(working_copy.working_copy_service_id),
@@ -212,6 +216,7 @@ pub const WorkbenchContextKeysHandler = struct {
         self.* = .{
             .allocator = allocator,
             .layout_service = layout,
+            .tab_mode = try accessor.get(tab_focus.tab_focus_id),
             .context_service = try accessor.get(workspace.workspace_context_service_id),
             .window_keys = try WindowContextKeys.init(keys),
             .working_copy_service = copies,
@@ -249,6 +254,9 @@ pub const WorkbenchContextKeysHandler = struct {
         errdefer layout.on_did_change_panel_alignment.unlisten(self.alignment_listener);
         try self.group_keys.bind(keys, (try accessor.get(editor_service.editor_service_id)).*);
         errdefer self.group_keys.dispose();
+        self.tab_listener = try self.tab_mode.on_did_change_tab_focus.listenSignal(self, updateTabFocus);
+        errdefer self.tab_listener.dispose();
+        try self.updateTabFocus();
         try self.updateWorkspaceFolderCountContextKey();
         self.folders_listener = try self.context_service.on_did_change_workspace_folders.listenSignal(self, updateWorkspaceFolderCountContextKey);
         errdefer self.folders_listener.dispose();
@@ -264,6 +272,7 @@ pub const WorkbenchContextKeysHandler = struct {
         defer self.allocator.destroy(self);
         if (self.active_editor) |editor| self.detachEditor(editor);
         self.group_keys.dispose();
+        self.tab_listener.dispose();
         self.folders_listener.dispose();
         self.working_copy_service.on_did_change_dirty.unlisten(self.dirty_listener);
         self.layout_service.on_did_change_panel_position.unlisten(self.position_listener);
@@ -286,7 +295,6 @@ pub const WorkbenchContextKeysHandler = struct {
         keys.editor_focus.set(.{ .boolean = state.editor_focused });
         keys.editor_part_modal.set(.{ .boolean = state.editor_part_modal });
         keys.active_custom_editor_id.set(.{ .string = state.custom_editor_id });
-        keys.editor_tab_moves_focus.set(.{ .boolean = state.editor_tab_moves_focus });
         keys.side_bar_focus.set(.{ .boolean = state.sidebar_focused });
         keys.status_bar_focus.set(.{ .boolean = state.statusbar_focused });
         keys.legacy_status_bar_focus.set(.{ .boolean = state.statusbar_focused });
@@ -314,6 +322,8 @@ pub const WorkbenchContextKeysHandler = struct {
         errdefer active.on_did_change_text_focus.unlisten(text_focus_listener);
         self.editor_dispose = try active.on_will_dispose.listenSignal(self, onEditorDisposed);
         errdefer self.editor_dispose.dispose();
+        self.configuration_listener = try active.on_did_change_configuration.listenSignal(self, updateTabFocus);
+        errdefer self.configuration_listener.dispose();
         self.model_listener = try active.on_did_change_model.listenSignal(self, updateLanguage);
         errdefer self.model_listener.dispose();
         self.language_listener = try active.on_did_change_model_language.listenSignal(self, updateLanguage);
@@ -373,6 +383,7 @@ pub const WorkbenchContextKeysHandler = struct {
         self.text_focus_listener = text_focus_listener;
         self.setTextFocus(active.hasViewFocus());
         self.updateLanguage() catch {};
+        self.updateTabFocus() catch {};
         self.setReadOnly(active.isReadOnly());
     }
 
@@ -383,6 +394,7 @@ pub const WorkbenchContextKeysHandler = struct {
     fn detachEditor(self: *@This(), editor: *Editor) void {
         self.editor_dispose.dispose();
         self.model_listener.dispose();
+        self.configuration_listener.dispose();
         if (self.text_focus_listener) |id| editor.on_did_change_text_focus.unlisten(id);
         self.text_focus_listener = null;
         self.setTextFocus(false);
@@ -448,6 +460,12 @@ pub const WorkbenchContextKeysHandler = struct {
         self.active_editor = null;
         self.window_keys.editor_lang_id.reset();
         self.setReadOnly(false);
+        self.updateTabFocus() catch {};
+    }
+
+    fn updateTabFocus(self: *@This()) !void {
+        const local = if (self.active_editor) |editor| editor.getTabFocusMode() else false;
+        self.window_keys.editor_tab_moves_focus.set(.{ .boolean = local or self.tab_mode.getTabFocusMode() });
     }
 
     fn setTextFocus(self: *@This(), focused: bool) void {
