@@ -919,6 +919,9 @@ test "View: editor.renderWhitespace setting overrides the selection default" {
             return &self.value;
         }
     };
+    try view.paint();
+    const widgets = view.content_widgets_root.?;
+    const gutter = view.gutter_root.?;
     var settings = Settings{};
     _ = try view.applyEditorSettings(.{ .context = &settings, .get_value = Settings.get }, null, null);
 
@@ -926,6 +929,8 @@ test "View: editor.renderWhitespace setting overrides the selection default" {
     defer out.deinit();
     try view.renderAnsi(&out.writer);
 
+    try std.testing.expectEqual(widgets, view.content_widgets_root.?);
+    try std.testing.expectEqual(gutter, view.gutter_root.?);
     const rendered = try rowText(view, allocator, 0);
     defer allocator.free(rendered);
     try std.testing.expect(std.mem.indexOf(u8, rendered, "a b c") != null);

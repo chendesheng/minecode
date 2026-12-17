@@ -1640,9 +1640,6 @@ pub const View = struct {
         return self.indent_guide_colors[level % self.indent_guide_color_count];
     }
 
-    /// Applies `editor.*` view settings to the ported options and dispatches a
-    /// configuration-change view event, then schedules a rebuild. Model-level
-    /// settings are applied by the owning editor.
     /// Each mounted editor configuration listens to the global TabFocus
     /// event, in addition to its validated resource/language option.
     pub fn bindTabFocus(self: *View, mode: *@import("../../browser/config/tabFocus.zig").TabFocus) !void {
@@ -1655,16 +1652,22 @@ pub const View = struct {
         try onTabFocusChanged(mode.getTabFocusMode(), self);
     }
 
+    // View.onConfigurationChanged updates layout in place. The retained
+    // document and widget containers outlive individual option changes.
+    fn onConfigurationChanged(self: *View, changed: *const terminal_editor_config.ChangeSet) void {
+        const source = editor_options.ConfigurationChangedEvent.init(changed);
+        self.editor.emitViewEvent(.{ .ViewConfigurationChanged = view_events.ViewConfigurationChangedEvent.init(source) });
+        for (self.configuration_listeners.items) |listener| listener.notify(listener.context, source);
+        self.invalidate();
+    }
+
     fn onTabFocusChanged(_: bool, self: *View) !void {
         const effective = self.editor.getTabFocusMode();
         if (self.terminal_view_host.options.get(.tabFocusMode) == effective) return;
         self.terminal_view_host.options.set(.tabFocusMode, effective);
         var changed: terminal_editor_config.ChangeSet = @splat(false);
         changed[@backingInt(editor_options.EditorOption.tabFocusMode)] = true;
-        const source = editor_options.ConfigurationChangedEvent.init(&changed);
-        self.editor.emitViewEvent(.{ .ViewConfigurationChanged = view_events.ViewConfigurationChangedEvent.init(source) });
-        for (self.configuration_listeners.items) |listener| listener.notify(listener.context, source);
-        self.invalidate();
+        self.onConfigurationChanged(&changed);
     }
 
     pub fn applyEditorSettings(
@@ -1681,12 +1684,7 @@ pub const View = struct {
         // exactly like the upstream view-model event flow. Calling the concrete
         // `View` method directly skipped `ViewLines`, leaving line options such
         // as `renderWhitespace` stale.
-        const source = editor_options.ConfigurationChangedEvent.init(&changed);
-        const event = view_events.ViewConfigurationChangedEvent.init(source);
-        self.editor.emitViewEvent(.{ .ViewConfigurationChanged = event });
-        for (self.configuration_listeners.items) |listener| listener.notify(listener.context, source);
-        self.document_ready = false;
-        self.invalidate();
+        self.onConfigurationChanged(&changed);
         return true;
     }
 
@@ -1695,22 +1693,14 @@ pub const View = struct {
     pub fn applySubEditorOptionOverrides(self: *View, glyph_margin: ?bool, sticky_scroll: ?bool, code_lens: ?bool) void {
         var changed: terminal_editor_config.ChangeSet = undefined;
         if (!self.terminal_view_host.setSubEditorOptionOverrides(glyph_margin, sticky_scroll, code_lens, &changed)) return;
-        const source = editor_options.ConfigurationChangedEvent.init(&changed);
-        self.editor.emitViewEvent(.{ .ViewConfigurationChanged = view_events.ViewConfigurationChangedEvent.init(source) });
-        for (self.configuration_listeners.items) |listener| listener.notify(listener.context, source);
-        self.document_ready = false;
-        self.invalidate();
+        self.onConfigurationChanged(&changed);
     }
 
     pub fn inheritEmbeddedOptions(self: *View, parent: *const TerminalViewHost) void {
         if (parent.editor.tab_focus) |mode| self.bindTabFocus(mode) catch {};
         var changed: terminal_editor_config.ChangeSet = undefined;
         self.terminal_view_host.inheritEmbeddedOptions(parent, &changed);
-        const source = editor_options.ConfigurationChangedEvent.init(&changed);
-        self.editor.emitViewEvent(.{ .ViewConfigurationChanged = view_events.ViewConfigurationChangedEvent.init(source) });
-        for (self.configuration_listeners.items) |listener| listener.notify(listener.context, source);
-        self.document_ready = false;
-        self.invalidate();
+        self.onConfigurationChanged(&changed);
     }
 
     /// Port of `CodeEditorWidget.updateOptions({ lineNumbers })` for the zen
@@ -1737,12 +1727,7 @@ pub const View = struct {
         var changed: terminal_editor_config.ChangeSet = undefined;
         @memset(changed[0..], false);
         changed[@backingInt(editor_options.EditorOption.lineNumbers)] = true;
-        const source = editor_options.ConfigurationChangedEvent.init(&changed);
-        const event = view_events.ViewConfigurationChangedEvent.init(source);
-        self.editor.emitViewEvent(.{ .ViewConfigurationChanged = event });
-        for (self.configuration_listeners.items) |listener| listener.notify(listener.context, source);
-        self.document_ready = false;
-        self.invalidate();
+        self.onConfigurationChanged(&changed);
     }
 
     /// Content background for the current-line highlight. `gutter` and `none`
