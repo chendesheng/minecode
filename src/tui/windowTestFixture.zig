@@ -116,3 +116,13 @@ pub fn findPanelTitleRow(allocator: std.mem.Allocator, workbench: *Workbench) ![
     const title = workbench.geometry().panelRect();
     return workbench.ui_window.grid().rowText(allocator, ui.cell.snap(title.y));
 }
+
+const terminal_service_mod = @import("../vs/workbench/contrib/terminal/browser/terminalService.zig");
+pub fn launchTestTerminal(service: *terminal_service_mod.TerminalService, allocator: std.mem.Allocator) anyerror!*terminal_service_mod.TerminalInstance {
+    const instance = try terminal_service_mod.TerminalInstance.create(allocator, service.io, service.next_id, .{
+        .shell = "/bin/true",
+        .profile_name = "true",
+    });
+    service.next_id += 1;
+    return instance;
+}
