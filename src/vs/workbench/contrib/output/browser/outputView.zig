@@ -9,6 +9,8 @@
 const std = @import("std");
 const ui = @import("ui");
 const dom_list = @import("../../../../base/browser/ui/list/listView.zig");
+const editor = @import("../../../services/editor/common/editorService.zig");
+const workspace_context = @import("../../../services/workspaces/common/workspaceContextService.zig");
 const output = @import("../../../services/output/common/output.zig");
 const OutputService = @import("outputServices.zig").OutputService;
 const IQuickInputService = @import("../../../../platform/quickinput/common/quickInput.zig").IQuickInputService;
@@ -18,7 +20,8 @@ const ViewBody = @import("../../../../base/browser/ui/viewBody.zig").ViewBody;
 pub const OutputViewPane = struct {
     pub const ID = output.OUTPUT_VIEW_ID;
     service: *OutputService,
-    host: Host,
+    editors: *const editor.IEditorService,
+    workspace: *workspace_context.WorkspaceContextService,
     quick_input: ?IQuickInputService = null,
     /// When enabled new output keeps the bottom row visible; scrolling up
     /// turns it off until the view is returned to the bottom.
@@ -29,20 +32,15 @@ pub const OutputViewPane = struct {
     model_listener: ?usize = null,
     active_listener: ?usize = null,
 
-    pub const Host = struct {
-        context: *anyopaque,
-        changed: *const fn (*anyopaque) void,
-        open_path: ?*const fn (*anyopaque, []const u8) void = null,
-    };
     pub const Options = struct {
         service: *OutputService,
-        host: Host,
     };
 
     pub fn createView(accessor: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor, self: *OutputViewPane, options: Options) !void {
         self.* = .{
             .service = options.service,
-            .host = options.host,
+            .editors = try accessor.get(editor.editor_service_id),
+            .workspace = try accessor.get(workspace_context.workspace_context_service_id),
             .quick_input = (try accessor.get(@import("../../../../platform/quickinput/common/quickInput.zig").quick_input_service_id)).*,
         };
         errdefer self.deinit();
@@ -60,13 +58,18 @@ pub const OutputViewPane = struct {
         self.body.deinit();
     }
 
+    fn requestRender(self: *OutputViewPane) void {
+        const element = self.body.element orelse return;
+        if (element.ownerDocument().defaultView()) |window| window.requestPresentation();
+    }
+
     fn onChanged(_: void, self: *OutputViewPane) !void {
-        self.host.changed(self.host.context);
+        self.requestRender();
     }
     fn onActiveChanged(_: void, self: *OutputViewPane) !void {
         self.scroll = 0;
         self.auto_scroll = true;
-        self.host.changed(self.host.context);
+        self.requestRender();
     }
 
     fn onKeyDown(ctx: ?*anyopaque, event: *ui.KeyEvent) void {
@@ -91,7 +94,7 @@ pub const OutputViewPane = struct {
         if (event.key == .escape and self.service.filterText() != null) {
             try self.service.setFilterText("");
             self.scroll = 0;
-            self.host.changed(self.host.context);
+            self.requestRender();
             return true;
         }
         switch (event.key) {
@@ -123,7 +126,7 @@ pub const OutputViewPane = struct {
             .right => try self.service.cycleChannels(false),
             else => return false,
         }
-        self.host.changed(self.host.context);
+        self.requestRender();
         return true;
     }
 
@@ -137,7 +140,7 @@ pub const OutputViewPane = struct {
         const self: *OutputViewPane = @ptrCast(@alignCast(context));
         try self.service.setFilterText(value orelse "");
         self.scroll = 0;
-        self.host.changed(self.host.context);
+        self.requestRender();
     }
 
     pub fn mount(self: *OutputViewPane, parent: *ui.Node) !void {
@@ -167,8 +170,20 @@ pub const OutputViewPane = struct {
         const row = if (event.target == null) event.y - content_y - 1 else dom_list.getRowIndexFromEventTarget(event) orelse return false;
         const line_number = self.visibleLineNumber(active.model.content, row) orelse return false;
         const target = linkTarget(line_number) orelse return false;
-        if (self.host.open_path) |open| open(self.host.context, target);
+        self.openLink(target) catch {};
         return true;
+    }
+
+    // The terminal link detector still returns file paths without a range.
+    // Resolve relative targets against the current workspace at click time.
+    fn openLink(self: *OutputViewPane, path: []const u8) !void {
+        if (std.fs.path.isAbsolute(path)) return self.editors.openEditor(path, .{ .force_text = true });
+        const folders = self.workspace.getWorkspace().folders.items;
+        if (folders.len == 0) return;
+        const allocator = self.service.allocator;
+        const full = try std.fs.path.join(allocator, &.{ folders[0].resource, path });
+        defer allocator.free(full);
+        try self.editors.openEditor(full, .{ .force_text = true });
     }
 
     fn visibleLineNumber(self: *OutputViewPane, text: []const u8, row: usize) ?[]const u8 {
@@ -211,13 +226,13 @@ pub const OutputViewPane = struct {
             self.scroll -|= @intCast(-lines);
             if (self.scroll == 0) self.auto_scroll = true;
         }
-        self.host.changed(self.host.context);
+        self.requestRender();
     }
 
     pub fn toggleAutoScroll(self: *OutputViewPane) void {
         self.auto_scroll = !self.auto_scroll;
         if (self.auto_scroll) self.scroll = 0;
-        self.host.changed(self.host.context);
+        self.requestRender();
     }
 
     pub fn render(self: *OutputViewPane, rect: ui.Rect, focused: bool, theme: ?*const ThemeColors) void {
@@ -494,16 +509,20 @@ test "View: mounted output link and wheel dispatch use the mounted row nodes" {
     const Host = struct {
         opens: usize = 0,
         changes: usize = 0,
-        last: ?[]const u8 = null,
+        last: ?[]u8 = null,
+        force_text: bool = false,
 
         fn changed(context: *anyopaque) void {
             const self: *@This() = @ptrCast(@alignCast(context));
             self.changes += 1;
         }
-        fn open(context: *anyopaque, path: []const u8) void {
+        fn open(context: *anyopaque, path: []const u8, options: editor.OpenOptions) !void {
             const self: *@This() = @ptrCast(@alignCast(context));
             self.opens += 1;
-            self.last = path;
+            self.force_text = options.force_text;
+            if (self.last) |last| allocator.free(last);
+            self.last = null;
+            self.last = try allocator.dupe(u8, path);
         }
     };
 
@@ -521,9 +540,18 @@ test "View: mounted output link and wheel dispatch use the mounted row nodes" {
     const root = try window.document().createElement(.div);
     window.document().setRoot(root);
     var host = Host{};
+    defer if (host.last) |last| allocator.free(last);
+    window.setPresentationScheduler(.{ .context = &host, .request = Host.changed });
+    defer window.setPresentationScheduler(null);
+    var editors: editor.IEditorService = undefined;
+    editors.context = &host;
+    editors.open_editor_fn = Host.open;
+    const workspace = try workspace_context.WorkspaceContextService.initEmpty(allocator, "links");
+    defer workspace.deinit();
     var view = OutputViewPane{
         .service = &output_service,
-        .host = .{ .context = &host, .changed = Host.changed, .open_path = Host.open },
+        .editors = &editors,
+        .workspace = workspace,
     };
     defer view.deinit();
     try view.mount(root);
@@ -538,13 +566,18 @@ test "View: mounted output link and wheel dispatch use the mounted row nodes" {
     try std.testing.expect(target.isElement() and target.tag() == .span);
     try std.testing.expect(std.mem.indexOf(u8, target.firstChild().?.textData(), "src/app.zig:3:4: error") != null);
     var click: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = 3, .y = 3 };
+    try view.openLink("src/app.zig");
+    try std.testing.expectEqual(@as(usize, 0), host.opens);
+    try workspace.addFolder("project");
     _ = try window.dispatchMouseAt(&click);
     try std.testing.expectEqual(@as(usize, 1), host.opens);
-    try std.testing.expectEqualStrings("src/app.zig", host.last.?);
+    const expected = try std.fs.path.join(allocator, &.{ "project", "src/app.zig" });
+    defer allocator.free(expected);
+    try std.testing.expectEqualStrings(expected, host.last.?);
+    try std.testing.expect(host.force_text);
     try std.testing.expect(click.default_prevented);
 
-    // One wheel event through the mounted listener scrolls one row and calls
-    // the ownership callback once; it does not depend on a host-side scroll.
+    // Each wheel event scrolls one row and schedules the next frame.
     const changes_before_wheel = host.changes;
     var wheel: ui.MouseEvent = .{ .kind = .wheel, .x = 3, .y = 2, .delta_y = -1 };
     _ = try window.dispatchMouseAt(&wheel);
@@ -552,6 +585,7 @@ test "View: mounted output link and wheel dispatch use the mounted row nodes" {
     try std.testing.expect(!view.auto_scroll);
     try std.testing.expectEqual(changes_before_wheel + 1, host.changes);
     try std.testing.expect(wheel.default_prevented);
+    try window.paintFrame();
     var wheel_again: ui.MouseEvent = .{ .kind = .wheel, .x = 3, .y = 2, .delta_y = -1 };
     _ = try window.dispatchMouseAt(&wheel_again);
     try std.testing.expectEqual(@as(usize, 2), view.scroll);

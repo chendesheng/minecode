@@ -1595,7 +1595,6 @@ pub const TerminalWorkbench = struct {
         try self.sidebar_part.pane.registerBody("search", self.search_window.compositeBody());
         try self.panel_part.pane.registerSingleView(OUTPUT_VIEW_ID, @import("../contrib/output/browser/outputView.zig").OutputViewPane, self.instantiation, .{
             .service = &self.output_service,
-            .host = .{ .context = self, .changed = requestWorkbenchFrame, .open_path = openOutputPathHost },
         });
         try self.panel_part.pane.registerSingleView(DEBUG_PANEL_ID, Repl, self.instantiation, .{});
         try self.panel_part.pane.registerSingleView(BulkEditPane.ID, BulkEditPane, self.instantiation, .{
@@ -2804,18 +2803,6 @@ pub const TerminalWorkbench = struct {
             .terminals = &self.terminal_controller,
         } };
         try self.task_host.?.init();
-    }
-
-    fn openOutputPathHost(context: *anyopaque, path: []const u8) void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        if (std.fs.path.isAbsolute(path)) {
-            self.openPathWithOptions(path, .{ .force_text = true }) catch {};
-            return;
-        }
-        const root = self.workspaceFolderPath() orelse return;
-        const full = std.fs.path.join(self.allocator, &.{ root, path }) catch return;
-        defer self.allocator.free(full);
-        self.openPathWithOptions(full, .{ .force_text = true }) catch {};
     }
 
     fn openTerminalEditorWithProfile(context: *anyopaque, profile: terminal_platform.ITerminalProfile) !void {
