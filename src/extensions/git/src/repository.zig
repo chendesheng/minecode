@@ -13,6 +13,7 @@ const Allocator = std.mem.Allocator;
 
 const scm = @import("../../../vs/workbench/contrib/scm/common/scm.zig");
 const quick_diff = @import("../../../vs/workbench/contrib/scm/common/quickDiff.zig");
+const IDisposable = @import("../../../vs/base/common/lifecycle.zig").IDisposable;
 const git_quick_diff = @import("quickDiffProvider.zig");
 const git_common = @import("../../../vs/workbench/contrib/git/common/gitService.zig");
 const git_browser = @import("../../../vs/workbench/contrib/git/browser/gitService.zig");
@@ -554,6 +555,8 @@ pub const Repository = struct {
     group_pointers: [4]*scm.ISCMResourceGroup,
     group_slice: [4]*scm.ISCMResourceGroup,
     base: scm.ISCMProvider,
+    source_control: ?*scm.ISCMRepository = null,
+    quick_registrations: [2]IDisposable = @splat(.none),
     input: ?scm.ISCMInput = null,
     count_observable: *observableModule.ObservableValue(?usize, void),
     active_repository_name_observable: *observableModule.ObservableValue(?[]const u8, void),
@@ -790,6 +793,33 @@ pub const Repository = struct {
             self.upstream_watcher = null;
         }
         if (target) |path| self.upstream_watcher = service.watch(.{ .scheme = "file", .path = .{ .raw = path } }, .{ .recursive = false }) catch null;
+    }
+
+    /// The compiled extension performs the createSourceControl and
+    /// MainThreadSCM registration steps in process. The input and both
+    /// Quick Diff providers have the source control's lifetime.
+    pub fn registerSourceControl(self: *Repository, service: scm.ISCMService, quick_service: quick_diff.IQuickDiffService) !void {
+        if (self.source_control != null) return error.ProviderAlreadyExists;
+        const registered = try service.registerSCMProvider(self.interface());
+        self.source_control = registered;
+        errdefer self.unregisterSourceControl();
+        if (!self.base.is_hidden) {
+            for (self.quickDiffProviders(), &self.quick_registrations) |provider, *slot| {
+                slot.* = try quick_service.addQuickDiffProvider(provider);
+            }
+        }
+        try self.attachInput(registered.input);
+    }
+
+    pub fn unregisterSourceControl(self: *Repository) void {
+        self.detachInput();
+        const registered = self.source_control orelse return;
+        self.source_control = null;
+        for (&self.quick_registrations) |*slot| {
+            slot.dispose();
+            slot.* = .none;
+        }
+        registered.dispose();
     }
 
     pub fn attachInput(self: *Repository, input: scm.ISCMInput) !void {
@@ -1108,7 +1138,7 @@ pub const Repository = struct {
     }
 
     pub fn destroy(self: *Repository) void {
-        self.detachInput();
+        self.unregisterSourceControl();
         const allocator = self.allocator;
         self.status_timer.detach();
         if (self.operation_window) |window| {
