@@ -2579,7 +2579,6 @@ pub const SearchWindow = struct {
         context: *anyopaque,
         ensure_configuration: *const fn (*anyopaque) anyerror!void,
         configure_tab: *const fn (*anyopaque, *NativeTab) void,
-        layout: *const fn (*anyopaque) void,
         focus_editor: *const fn (*anyopaque) void,
         focus_result: *const fn (*anyopaque) void,
     },
@@ -2691,12 +2690,6 @@ pub const SearchWindow = struct {
                     fn run(context: *anyopaque, tab: *NativeTab) void {
                         const window: *SearchWindow = @ptrCast(@alignCast(context));
                         window.host.configure_tab(window.host.context, tab);
-                    }
-                }.run,
-                .layout = struct {
-                    fn run(context: *anyopaque) void {
-                        const window: *SearchWindow = @ptrCast(@alignCast(context));
-                        window.host.layout(window.host.context);
                     }
                 }.run,
                 .focus_editor = struct {

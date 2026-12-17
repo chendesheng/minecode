@@ -129,7 +129,6 @@ pub const SearchEditorFactory = struct {
         extra_files: *const fn (*anyopaque, Allocator) anyerror![][]u8,
         ensure_configuration: *const fn (*anyopaque) anyerror!void,
         configure_tab: *const fn (*anyopaque, *Tab) void,
-        layout: *const fn (*anyopaque) void,
         focus_editor: *const fn (*anyopaque) void,
         open_match: *const fn (*anyopaque, []const u8, ?Range) anyerror!void,
     },
@@ -211,7 +210,6 @@ pub const SearchEditorFactory = struct {
         errdefer _ = pane.group.model.closeEditor(tab.input, .UNKNOWN, true) catch {};
         try pane.addTab(tab);
         self.host.configure_tab(self.host.context, tab);
-        self.host.layout(self.host.context);
         self.host.focus_editor(self.host.context);
         if (config.query.len > 0 and query.form.contextLines() > 0) query.triggerSearch(0, true);
     }

@@ -1089,12 +1089,6 @@ pub const TerminalWorkbench = struct {
                         host.editor_configuration.applyToTab(tab);
                     }
                 }.run,
-                .layout = struct {
-                    fn run(context: *anyopaque) void {
-                        const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        host.layout.layout();
-                    }
-                }.run,
                 .focus_editor = focusWindowEditor,
                 .focus_result = struct {
                     fn run(context: *anyopaque) void {
