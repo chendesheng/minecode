@@ -99,6 +99,34 @@ wrap within one group. The modal extensions' force-close is a product
 command that skips dirty confirmation. It cancels sash and tab drags
 and keeps the ordinary group removal and focus path.
 
+### Pane construction and focus
+
+At the pin, `AbstractTextCodeEditor.createEditorControl` in
+`textCodeEditor.ts` and `TextDiffEditor.createEditorControl` in
+`textDiffEditor.ts` instantiate the controls in their pane scopes.
+`CodeEditorWidget` registers itself during construction and removes
+itself on disposal. The terminal allocates the document and view before
+attaching the services. The former desktop callback ignored a failed
+editor registration. `CodeEditorServices.attach` now returns errors to
+the opener and binds labels, dispatch and language configuration for
+new and restored text editors and both diff sides. Split views share the
+document and inherit the source's bindings.
+
+`DiffEditorWidget._createDiffEditorContributions` reads registered
+descriptors. The Zig workbench supplies the descriptors and breadcrumb
+factory at composition. Both single comparisons and recycled Multi Diff
+templates resolve actions and gutters from the same services. The
+terminal still supplies the parent context for gutter menus and attaches
+native input when an embedded widget is first bound. A separate scoped
+DOM context per diff is still missing.
+
+`Layout.focusPart` restores the active editor group. The terminal's
+Activity Bar owns DOM focus independently of the last focused pane.
+The Minecode F4 overlay used to consult the pane after blurring the
+document. It now retains the layout part before opening and restores it
+through the layout service. The Activity Bar focuses its first button.
+Minecode has no upstream F4 overlay or corresponding stylesheet.
+
 ### Editor transfers and close requests
 
 In the pin, `DropOverlay.handleDrop` moves or copies through the source

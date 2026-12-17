@@ -1047,7 +1047,10 @@ Make each checker change in the same change as the corresponding migration.
   the reverse move and the absence of move events on copies and reorders.
   The mounted file-open and side-group cases use
   `services/editor/test/browser/editorService.test.zig`. They cover
-  pending target identity and focus preservation through completion.
+  pending target identity, focus preservation through completion and
+  editor service bindings on both diff sides and copied views. The mounted
+  F4 and word-hint cases now live in `contrib/hints/test/browser/hints.test.zig`,
+  including Activity Bar focus restoration after Escape.
   The TUI root instantiates 11 mounted label, overflow, menu, focus,
   selection and pinning cases in
   `test/browser/parts/editor/multiEditorTabsControl.test.zig` and eight

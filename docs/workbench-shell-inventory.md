@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `7c1892da9`.
+This snapshot covers the 2026-12-17 working tree based on `36b1af15b`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -14,7 +14,7 @@ Paths are relative to `src/vs/workbench/`.
 | `electron-browser/desktop.main.zig` | 1061 | DesktopMain.open, launch setup, restore and reload, launch options, input delivery | Finish separating launch-only service setup from the renderer |
 | `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
 | `electron-browser/terminalHost.zig` | 243 | Readiness, decoding, resize, presentation and image reports | Keep terminal report normalization at the boundary |
-| `electron-browser/terminalWorkbench.zig` | 3021 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
+| `electron-browser/terminalWorkbench.zig` | 2897 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
 
 The production import graph has no `src/tui/` exceptions. The earlier
 `terminalServices.zig` adapter and `browser/workbenchHost.zig` have been
@@ -277,7 +277,7 @@ that a window owns the corresponding feature.
 | --- | --- | --- |
 | 5646, 6316–6321, 6627 | Application | Explorer reveal and active container lookup use sidebar and workspace services. Desktop helpers still expose container and folder lookup. |
 | 5653–5670, 5849, 6282–6286 | Application | Split, copy, move and expand use GroupActions and EditorPart. Group geometry is available before the active group event. |
-| 5674–5731, 5836–5844, 6272, 6290–6300 | Application | Transfer and tab disposal used window callbacks for drag cleanup, layout, copied pane setup and focus. EditorPart owns removal and transfer. EditorDropTarget uses the same group transfer bindings as actions. EditorOpening configures copied files and the terminal controller copies terminal inputs. Source group move events cancel drags. The part has a narrow capture cancellation interface for closes and group removal. The group releases tab control and working-copy registrations before destroying a discarded pane. History listens to the pane disposal event. Native focus still crosses the desktop boundary. |
+| 5674–5731, 5836–5844, 6272, 6290–6300 | Application | Transfer and tab disposal used window callbacks for drag cleanup, layout, copied pane setup and focus. EditorPart owns removal and transfer. EditorDropTarget uses the same group transfer bindings as actions. EditorOpening configures copied files and the terminal controller copies terminal inputs. Source group move events cancel drags. The part has a narrow capture cancellation interface for closes and group removal. The group releases tab control and working-copy registrations before destroying a discarded pane. History listens to the pane disposal event. EditorGroupView.focus activates the group through EditorPart. Moves, splits and dialog completion no longer call a desktop focus function. |
 | 5737, 5768–5823 | Application | EditorGroupView coordinates dirty confirmation. EditorPart supplies group membership, drag cancellation, focus restoration and error reporting to the pending operation. The group releases the pane and uses the native focus binding. |
 | 5743–5754 | Product | Modal extension force-close bypasses dirty confirmation. GroupActions cancels drags and closes within the captured group through the same EditorPart close path. |
 | 5828 | Application | Reopening closed editors resolves the history service in the registered action. |
@@ -288,7 +288,7 @@ that a window owns the corresponding feature.
 | 6254, 6305–6311, 6353 | Browser | Sash cancellation and hover clearing follow capture and leave events. The desktop still cancels pointer interactions. EditorDropTarget clears tab and breadcrumb hover at drag start. |
 | 6328–6334, 6926 | Application | Title controls and ViewPaneContainer resolve scoped actions. MultiEditorTabsControl reports action failures through the status service. |
 | 6358–6376 | Application | The editor watermark subscribes to visible shortcut changes. Its controls receive events through the mounted group. |
-| 6382–6503, 6534–6539 | Product | Minecode focus and word hints used to enumerate targets and apply actions in the window. FocusHintsController owns selection, scrolling, cancellation and return focus. |
+| 6382–6503, 6534–6539 | Product | Minecode focus and word hints used to enumerate targets and apply actions in the window. FocusHintsController remembers the focused layout part before the overlay takes DOM focus. It uses the active editor group for word positions and reads visible targets from the panel, sidebar and status bar. |
 | 6514, 6550 | Browser | The window used to dispatch to a second focused document. Mounted controls now receive keyboard events from the UI window. The desktop retains part focus requests. |
 | 6636–6706 | Application | Layout controls part visibility, centered layout and zen mode. Terminal focus callbacks select the corresponding mounted part. |
 | 6736, 7022 | Application | BreadcrumbsControlCollection owns group binding and input context. The host formerly created a single control and handled return focus. |
@@ -622,6 +622,7 @@ entry and the generic workbench test fixture.
 | Late language activation | Delayed language and marker decoration singletons serve Problems and Outline. Model events update decorations. DocumentSymbolsOutline observes the provider registry even before activation. | Early diagnostics, deferred quick fixes, Markdown outline created before activation, transient model removal |
 | Search model lifetime | SearchResult borrows the window launch directory and binds existing and newly registered models synchronously through IModelService. FileMatch observes edits and model disposal. SearchWindow still collects open paths and manages highlights through groups. | Inactive model, relative paths and late registration |
 | Editor disposal | EditorOpening resolves explicit closes and file deletion by group and input. Tab cleanup uses the same disposal function as group transfers. | `editorService.test.zig` closeEditor, Git smoke live resource changes, restored tabs |
+| Editor controls | Text panes attach code-editor services, keybindings and labels before opening. DiffEditorWidget binds the registered contributions, breadcrumbs and menus through the instantiation scope. Search Editor uses TextEditorConfiguration directly. | `editorService.test.zig` live lists, contributions, split service identity and teardown. `editorGroupsService.test.zig` preserve-focus moves and reverse moves |
 | File opening | EditorOpening uses findGroup once for side requests, including asynchronous reads with preserveFocus. It tracks pending reads by target group. A replacement cancels the read for that group. Closed groups drop their completions. | Overlapping requests in adjacent groups and Markdown navigation |
 | Color theme | WorkbenchThemeController publishes the cell palette synchronously. Parts, editor panes and mounted views own subscriptions. Window listeners bind document styles, copy feedback, menu colors and controls. | Change colors with two open tabs, dispose one and update the survivor |
 | Icon presentation | WorkbenchThemeController observes product icons and terminal font mode. Problems, language status, notifications and Testing subscribe to the presenter. SCM history subscribes to file icons while mounted. SCMContribution requests presentation after applying settings. | Status bar glyph changes, Changes and Graph configuration |
