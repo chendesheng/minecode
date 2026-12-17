@@ -79,16 +79,10 @@ pub const IEditorStatusTarget = struct {
     subscribe: ?*const fn (*anyopaque, Allocator, StatusListener) anyerror!IDisposable = null,
 };
 
-pub const Host = struct {
-    context: *anyopaque,
-    focus: *const fn (context: *anyopaque) void,
-};
-
 pub const EditorStatus = struct {
     allocator: Allocator,
     statusbar: *StatusbarService,
     quick_input: *QuickInputService,
-    host: Host,
     target: ?IEditorStatusTarget = null,
     active_editor_listeners: IDisposable = .none,
     editor_service: ?EditorService = null,
@@ -144,7 +138,6 @@ pub const EditorStatus = struct {
         allocator: Allocator,
         statusbar: *StatusbarService,
         quick_input: *QuickInputService,
-        host: Host,
     ) !*EditorStatus {
         const self = try allocator.create(EditorStatus);
         errdefer allocator.destroy(self);
@@ -152,7 +145,6 @@ pub const EditorStatus = struct {
             .allocator = allocator,
             .statusbar = statusbar,
             .quick_input = quick_input,
-            .host = host,
             .picker_arena = std.heap.ArenaAllocator.init(allocator),
         };
         errdefer self.picker_arena.deinit();
@@ -567,9 +559,15 @@ pub const EditorStatus = struct {
         );
     }
 
+    fn focusActiveEditor(self: *EditorStatus) void {
+        const editors = self.editor_service orelse return;
+        const group = editors.part.activeView() orelse return;
+        group.focus();
+    }
+
     fn refreshed(self: *EditorStatus) void {
         self.update(self.target) catch {};
-        self.host.focus(self.host.context);
+        self.focusActiveEditor();
     }
 };
 
@@ -629,6 +627,10 @@ fn onGotoLineAccepted(context: *anyopaque, picker: *QuickPick) anyerror!void {
 
 fn onIndentationAction(context: *anyopaque, picker: *QuickPick) anyerror!void {
     const self: *EditorStatus = @ptrCast(@alignCast(context));
+    if (self.target == null) return;
+    // EditorStatus focuses the active text control before running an
+    // indentation action, including actions that open the tab-size picker.
+    self.focusActiveEditor();
     const target = self.target orelse return;
     const item = picker.selectedItem() orelse return;
     const options = target.indentation(target.context);
@@ -655,7 +657,7 @@ fn onIndentationAction(context: *anyopaque, picker: *QuickPick) anyerror!void {
     } else {
         return;
     }
-    self.refreshed();
+    self.update(self.target) catch {};
 }
 
 fn onTabSizeAccepted(context: *anyopaque, picker: *QuickPick) anyerror!void {

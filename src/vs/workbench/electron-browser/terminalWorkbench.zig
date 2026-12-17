@@ -1531,7 +1531,6 @@ pub const TerminalWorkbench = struct {
             self.allocator,
             &self.statusbar,
             self.quick_access.inputService(),
-            .{ .context = self, .focus = statusFocusEditor },
         );
         errdefer {
             if (self.editor_status) |status| status.deinit();
@@ -2516,11 +2515,6 @@ fn reportEditorMessage(context: *anyopaque, message: []const u8) bool {
     const tab = self.activeTab() orelse return false;
     tab.editor.setMessage("{s}", .{message});
     return true;
-}
-
-fn statusFocusEditor(context: *anyopaque) void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    self.focusEditor();
 }
 
 fn reportInputFailure(context: *anyopaque, err: anyerror) void {
