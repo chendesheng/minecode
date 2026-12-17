@@ -403,3 +403,443 @@ test "ThemeService: file icon themes dedupe by id with the last registration win
     }
     try testing.expect(found_zeta and found_alpha);
 }
+
+const Io = std.Io;
+const ui = @import("ui");
+const file_icon = @import("../../browser/fileIconThemeData.zig");
+const time_compat = @import("../../../../../base/common/timeCompat.zig");
+const seedFile = window_fixture.seedFile;
+const window_fixture = @import("../../../../test/browser/workbenchTestServices.zig");
+
+pub fn MountedTests(comptime Desktop: type, comptime createView: anytype) type {
+    const TestWindow = window_fixture.TestWindow(Desktop.TerminalWorkbench, createView);
+    const Workbench = Desktop.TerminalWorkbench;
+    return struct {
+        test "Workbench: color theme settings load a registered theme palette" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+
+            var theme_file = try tmp.dir.createFile(io, "theme.json", .{});
+            try theme_file.writeStreamingAll(io,
+                \\{ "colors": { "editor.background": "#ffffff", "editor.foreground": "#101010", "statusBar.background": "#eeeeee" } }
+            );
+            theme_file.close(io);
+            var settings_file = try tmp.dir.createFile(io, "settings.json", .{});
+            try settings_file.writeStreamingAll(io,
+                \\{ "workbench.colorTheme": "Test Theme", "workbench.iconTheme": null }
+            );
+            settings_file.close(io);
+
+            var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            const root_len = try tmp.dir.realPath(io, &buffer);
+            const root = try allocator.dupe(u8, buffer[0..root_len]);
+            defer allocator.free(root);
+            const settings_path = try std.fmt.allocPrint(allocator, "{s}/settings.json", .{root});
+            defer allocator.free(settings_path);
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{}, 60, 12);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+            try workbench.registerThemeSources(&.{
+                .{
+                    .root = root,
+                    .id = "Test Theme",
+                    .settings_id = "Test Theme",
+                    .label = "Test Theme",
+                    .ui_theme = "vs",
+                    .path = "theme.json",
+                },
+            });
+            try workbench.setUserSettingsPaths(&.{settings_path});
+            workbench.applyThemeSettings();
+
+            const service = workbench.theme_controller.theme_service.?;
+            const theme = @import("../../../../../platform/theme/common/themeService.zig");
+            const api = try workbench.instantiation.invokeFunction(struct {
+                fn resolve(accessor: @import("../../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor) !*theme.IThemeService {
+                    return accessor.get(theme.theme_service_id);
+                }
+            }.resolve, .{});
+            try std.testing.expectEqual(@as(*anyopaque, service), api.context);
+            try std.testing.expectEqual(&service.onDidColorThemeChange, api.on_did_color_theme_change);
+            try std.testing.expectEqualStrings("Test Theme", service.getActiveThemeId());
+            try std.testing.expect(service.getFileIconTheme().disabled);
+            var changes: usize = 0;
+            const listener = try service.onDidFileIconThemeChange.listen(&changes, struct {
+                fn changed(data: file_icon.FileIconThemeData, count: *usize) !void {
+                    try std.testing.expect(!data.disabled);
+                    count.* += 1;
+                }
+            }.changed);
+            defer service.onDidFileIconThemeChange.unlisten(listener);
+            try workbench.setUserConfigurationValue("workbench.iconTheme", .{ .string = "vs-seti" });
+            try std.testing.expect(!service.getFileIconTheme().disabled);
+            try std.testing.expectEqual(@as(usize, 1), changes);
+            try std.testing.expectEqualStrings("light", service.getFileIconTheme().variant);
+            const palette = workbench.theme_controller.theme_palette.?;
+            try std.testing.expectEqual(@as(u8, 0xff), palette.background.r);
+            try std.testing.expectEqual(@as(u8, 0x10), palette.foreground.g);
+            const status = palette.color("statusBar.background", .{ 0, 0, 0 });
+            try std.testing.expectEqual(@as(u8, 0xee), status.r);
+
+            // The service applies customizations through the configuration event
+            // without an explicit host reload or a frame.
+            var colors: std.json.ObjectMap = .empty;
+            defer colors.deinit(allocator);
+            try colors.put(allocator, "editor.background", .{ .string = "#123456" });
+            try workbench.setUserConfigurationValue("workbench.colorCustomizations", .{ .object = colors });
+            try std.testing.expectEqual(@as(u8, 0x12), workbench.theme_controller.theme_palette.?.background.r);
+            try workbench.setUserConfigurationValue("workbench.colorCustomizations", null);
+            try std.testing.expectEqual(@as(u8, 0xff), workbench.theme_controller.theme_palette.?.background.r);
+        }
+
+        const PickerThemeSetup = struct {
+            root: []u8,
+            settings_path: []u8,
+            themes: [3]extensions_registry.Theme,
+
+            fn deinit(self: *PickerThemeSetup, allocator: Allocator) void {
+                allocator.free(self.root);
+                allocator.free(self.settings_path);
+            }
+        };
+
+        /// Writes the three picker fixture themes plus a settings file and returns the
+        /// absolute root, the settings path and the theme contributions.
+        fn seedPickerThemes(allocator: Allocator, io: Io, tmp: *std.testing.TmpDir, settings_text: []const u8) !PickerThemeSetup {
+            try tmp.dir.writeFile(io, .{ .sub_path = "settings.json", .data = settings_text });
+            try tmp.dir.writeFile(io, .{ .sub_path = "test-dark.json", .data = "{\"colors\":{\"editor.background\":\"#111111\",\"editor.foreground\":\"#dddddd\"}}" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "test-light.json", .data = "{\"colors\":{\"editor.background\":\"#ffffff\",\"editor.foreground\":\"#101010\"}}" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "test-hc.json", .data = "{\"colors\":{\"editor.background\":\"#000000\",\"editor.foreground\":\"#ffffff\"}}" });
+            var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            const root_len = try tmp.dir.realPath(io, &buffer);
+            const root = try allocator.dupe(u8, buffer[0..root_len]);
+            errdefer allocator.free(root);
+            const settings_path = try std.fmt.allocPrint(allocator, "{s}/settings.json", .{root});
+            errdefer allocator.free(settings_path);
+            return .{
+                .root = root,
+                .settings_path = settings_path,
+                .themes = .{
+                    .{ .root = root, .id = "Test Light", .settings_id = "Test Light", .label = "Test Light", .ui_theme = "vs", .path = "test-light.json" },
+                    .{ .root = root, .id = "Test Dark", .settings_id = "Test Dark", .label = "Test Dark", .ui_theme = "vs-dark", .path = "test-dark.json" },
+                    .{ .root = root, .id = "Test HC", .settings_id = "Test HC", .label = "Test HC", .ui_theme = "hc-black", .path = "test-hc.json" },
+                },
+            };
+        }
+
+        fn pickerItemIndex(picker: anytype, id: []const u8) ?usize {
+            for (picker.items.items, 0..) |item, index| {
+                if (item == .item and std.mem.eql(u8, item.item.id, id)) return index;
+            }
+            return null;
+        }
+
+        fn runThemePreviewDeadline(workbench: *Workbench, io: Io) void {
+            const deadline = time_compat.milliTimestamp(io) + 1000;
+            for (0..64) |_| {
+                if (workbench.window_events.nextTimeout(deadline, 1) != 0) break;
+                _ = workbench.window_events.dispatch(deadline);
+            }
+        }
+
+        fn readSettingsFile(allocator: Allocator, io: Io, path: []const u8) ![]u8 {
+            return std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .unlimited);
+        }
+
+        test "Workbench: color theme picker previews, restores and persists" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            var fixture = try seedPickerThemes(allocator, io, &tmp,
+                \\{ "workbench.colorTheme": "Test Dark" }
+            );
+            defer fixture.deinit(allocator);
+
+            const workbench_window = try TestWindow.initWithOptions(allocator, io, &.{}, 100, 20, .{
+                .initial_user_settings_paths = &.{fixture.settings_path},
+            }, null);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+            try workbench.registerThemeSources(&fixture.themes);
+            workbench.applyThemeSettings();
+            try std.testing.expectEqual(@as(u8, 0x11), workbench.theme_controller.theme_palette.?.background.r);
+
+            try workbench.commands.execute("workbench.action.selectTheme");
+            try std.testing.expect(workbench.quick_access.isPickOpen());
+            const picker = workbench.quick_access.inputService().pickerRef();
+            try std.testing.expectEqualStrings("Test Dark", picker.activeItem().?.id);
+            try std.testing.expect(pickerItemIndex(picker, "__install") != null);
+            try std.testing.expect(pickerItemIndex(picker, "Test HC") != null);
+
+            var down = ui.KeyEvent{ .key = .down };
+            workbench.ui_window.document().dispatchEvent(&down);
+            try std.testing.expectEqualStrings("Test HC", picker.activeItem().?.id);
+            runThemePreviewDeadline(workbench, io);
+            try std.testing.expectEqual(@as(u8, 0x00), workbench.theme_controller.theme_palette.?.background.r);
+            {
+                const settings = try readSettingsFile(allocator, io, fixture.settings_path);
+                defer allocator.free(settings);
+                try std.testing.expect(std.mem.indexOf(u8, settings, "Test Dark") != null);
+                try std.testing.expect(std.mem.indexOf(u8, settings, "Test HC") == null);
+            }
+
+            var escape = ui.KeyEvent{ .key = .escape };
+            workbench.ui_window.document().dispatchEvent(&escape);
+            try std.testing.expect(!workbench.quick_access.isOpen());
+            try std.testing.expectEqual(@as(u8, 0x11), workbench.theme_controller.theme_palette.?.background.r);
+
+            try workbench.commands.execute("workbench.action.selectTheme");
+            workbench.ui_window.document().dispatchEvent(&down);
+            var enter = ui.KeyEvent{ .key = .enter };
+            workbench.ui_window.document().dispatchEvent(&enter);
+            try std.testing.expect(!workbench.quick_access.isOpen());
+            try std.testing.expectEqual(@as(u8, 0x00), workbench.theme_controller.theme_palette.?.background.r);
+            const accepted = try readSettingsFile(allocator, io, fixture.settings_path);
+            defer allocator.free(accepted);
+            try std.testing.expect(std.mem.indexOf(u8, accepted, "Test HC") != null);
+        }
+
+        test "Workbench: color theme picker writes the preferred setting when detection is enabled" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            var fixture = try seedPickerThemes(allocator, io, &tmp,
+                \\{ "window.autoDetectColorScheme": true, "workbench.preferredDarkColorTheme": "Test Dark" }
+            );
+            defer fixture.deinit(allocator);
+
+            const workbench_window = try TestWindow.initWithOptions(allocator, io, &.{}, 100, 20, .{
+                .initial_user_settings_paths = &.{fixture.settings_path},
+            }, null);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+            try workbench.registerThemeSources(&fixture.themes);
+            workbench.applyThemeSettings();
+            try std.testing.expectEqualStrings("Test Dark", workbench.theme_controller.theme_service.?.getActiveThemeId());
+
+            try workbench.commands.execute("workbench.action.selectTheme");
+            const picker = workbench.quick_access.inputService().pickerRef();
+            try std.testing.expectEqualStrings("Select Color Theme for System Dark Mode", picker.placeholder);
+            try std.testing.expectEqualStrings("Test Dark", picker.activeItem().?.id);
+
+            var down = ui.KeyEvent{ .key = .down };
+            workbench.ui_window.document().dispatchEvent(&down);
+            try std.testing.expectEqualStrings("Test Light", picker.activeItem().?.id);
+            var enter = ui.KeyEvent{ .key = .enter };
+            workbench.ui_window.document().dispatchEvent(&enter);
+            try std.testing.expect(!workbench.quick_access.isOpen());
+            try std.testing.expectEqualStrings("Test Light", workbench.theme_controller.theme_service.?.getActiveThemeId());
+            const settings = try readSettingsFile(allocator, io, fixture.settings_path);
+            defer allocator.free(settings);
+            try std.testing.expect(std.mem.indexOf(u8, settings, "workbench.preferredDarkColorTheme") != null);
+            try std.testing.expect(std.mem.indexOf(u8, settings, "Test Light") != null);
+            try std.testing.expect(std.mem.indexOf(u8, settings, "workbench.colorTheme") == null);
+        }
+
+        test "Workbench: file icon theme picker previews, persists and None writes null" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            try tmp.dir.createDirPath(io, "icons-ext");
+            try tmp.dir.writeFile(io, .{ .sub_path = "icons-ext/package.json", .data =
+                \\{
+                \\  "name": "icons",
+                \\  "version": "1.0.0",
+                \\  "publisher": "example",
+                \\  "engines": { "vscode": "*" },
+                \\  "contributes": {
+                \\    "iconThemes": [
+                \\      { "id": "alpha-icons", "label": "Alpha Icons", "path": "./alpha.json" },
+                \\      { "id": "beta-icons", "label": "Beta Icons", "path": "./beta.json" }
+                \\    ]
+                \\  }
+                \\}
+            });
+            try tmp.dir.writeFile(io, .{ .sub_path = "icons-ext/alpha.json", .data =
+                \\{
+                \\  "iconDefinitions": { "javascript": { "fontCharacter": "\\E60C" } },
+                \\  "fileExtensions": { "txt": "javascript" }
+                \\}
+            });
+            try tmp.dir.writeFile(io, .{ .sub_path = "icons-ext/beta.json", .data =
+                \\{
+                \\  "iconDefinitions": { "python": { "fontCharacter": "\\E606" } },
+                \\  "fileExtensions": { "txt": "python" }
+                \\}
+            });
+            var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            const root_len = try tmp.dir.realPath(io, &buffer);
+            const extension_root = try std.fmt.allocPrint(allocator, "{s}/icons-ext", .{buffer[0..root_len]});
+            defer allocator.free(extension_root);
+            const settings_path = try seedFile(allocator, io, &tmp, "icon-settings.json", "{\"workbench.iconTheme\":\"alpha-icons\"}");
+            defer allocator.free(settings_path);
+
+            var registry = try extensions_registry.scan(allocator, io, &.{extension_root});
+            defer registry.deinit();
+
+            const workbench_window = try TestWindow.initWithOptions(allocator, io, &.{}, 90, 20, .{
+                .initial_user_settings_paths = &.{settings_path},
+            }, null);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+            workbench.setDeclarativeExtensions(&registry);
+            workbench.applyThemeSettings();
+            const service = workbench.theme_controller.theme_service.?;
+            try std.testing.expectEqualStrings("alpha-icons", service.getFileIconTheme().settings_id.?);
+            const alpha_glyph = service.getFileIconTheme().forFile("a.txt", "plaintext").?.glyph;
+            try std.testing.expectEqual(@as(u21, 0xE60C), alpha_glyph);
+
+            try workbench.commands.execute("workbench.action.selectIconTheme");
+            try std.testing.expect(workbench.quick_access.isPickOpen());
+            const picker = workbench.quick_access.inputService().pickerRef();
+            try std.testing.expectEqualStrings("alpha-icons", picker.activeItem().?.id);
+            try std.testing.expect(pickerItemIndex(picker, "__none") != null);
+
+            var down = ui.KeyEvent{ .key = .down };
+            workbench.ui_window.document().dispatchEvent(&down);
+            try std.testing.expectEqualStrings("beta-icons", picker.activeItem().?.id);
+            runThemePreviewDeadline(workbench, io);
+            try std.testing.expectEqualStrings("beta-icons", service.getFileIconTheme().settings_id.?);
+            try std.testing.expectEqual(@as(u21, 0xE606), service.getFileIconTheme().forFile("a.txt", "plaintext").?.glyph);
+            {
+                const settings = try readSettingsFile(allocator, io, settings_path);
+                defer allocator.free(settings);
+                try std.testing.expect(std.mem.indexOf(u8, settings, "alpha-icons") != null);
+            }
+
+            var enter = ui.KeyEvent{ .key = .enter };
+            workbench.ui_window.document().dispatchEvent(&enter);
+            try std.testing.expect(!workbench.quick_access.isOpen());
+            {
+                const settings = try readSettingsFile(allocator, io, settings_path);
+                defer allocator.free(settings);
+                try std.testing.expect(std.mem.indexOf(u8, settings, "beta-icons") != null);
+            }
+
+            // Selecting "None" persists an explicit JSON null, which disables icons.
+            try workbench.commands.execute("workbench.action.selectIconTheme");
+            const reopened = workbench.quick_access.inputService().pickerRef();
+            const none_index = pickerItemIndex(reopened, "__none") orelse return error.TestUnexpectedResult;
+            reopened.setActiveIndex(none_index);
+            runThemePreviewDeadline(workbench, io);
+            try std.testing.expect(service.getFileIconTheme().disabled);
+            workbench.ui_window.document().dispatchEvent(&enter);
+            try std.testing.expect(service.getFileIconTheme().disabled);
+            const settings = try readSettingsFile(allocator, io, settings_path);
+            defer allocator.free(settings);
+            try std.testing.expect(std.mem.indexOf(u8, settings, "\"workbench.iconTheme\"") != null);
+            try std.testing.expect(std.mem.indexOf(u8, settings, "null") != null);
+        }
+
+        test "Workbench: product icon theme picker offers and persists Default" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const settings_path = try seedFile(allocator, io, &tmp, "product-settings.json", "{}");
+            defer allocator.free(settings_path);
+
+            const workbench_window = try TestWindow.initWithOptions(allocator, io, &.{}, 90, 20, .{
+                .initial_user_settings_paths = &.{settings_path},
+            }, null);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+            workbench.applyThemeSettings();
+
+            try workbench.commands.execute("workbench.action.selectProductIconTheme");
+            const picker = workbench.quick_access.inputService().pickerRef();
+            try std.testing.expectEqualStrings("__default", picker.activeItem().?.id);
+            try std.testing.expect(pickerItemIndex(picker, "__install") != null);
+            var enter = ui.KeyEvent{ .key = .enter };
+            workbench.ui_window.document().dispatchEvent(&enter);
+            try std.testing.expect(!workbench.quick_access.isOpen());
+            const settings = try readSettingsFile(allocator, io, settings_path);
+            defer allocator.free(settings);
+            try std.testing.expect(std.mem.indexOf(u8, settings, "workbench.productIconTheme") != null);
+            try std.testing.expect(std.mem.indexOf(u8, settings, "Default") != null);
+        }
+
+        test "Workbench: toggle light/dark themes follows the preferred setting" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            var fixture = try seedPickerThemes(allocator, io, &tmp,
+                \\{ "workbench.colorTheme": "Test Dark", "workbench.preferredLightColorTheme": "Test Light" }
+            );
+            defer fixture.deinit(allocator);
+
+            const workbench_window = try TestWindow.initWithOptions(allocator, io, &.{}, 100, 20, .{
+                .initial_user_settings_paths = &.{fixture.settings_path},
+            }, null);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+            try workbench.registerThemeSources(&fixture.themes);
+            workbench.applyThemeSettings();
+
+            try workbench.commands.execute("workbench.action.toggleLightDarkThemes");
+            try std.testing.expectEqualStrings("Test Light", workbench.theme_controller.theme_service.?.getActiveThemeId());
+            {
+                const settings = try readSettingsFile(allocator, io, fixture.settings_path);
+                defer allocator.free(settings);
+                try std.testing.expect(std.mem.indexOf(u8, settings, "Test Light") != null);
+            }
+
+            // With system color mode detection the command explains instead of toggling.
+            try workbench.setUserConfigurationValue("window.autoDetectColorScheme", .{ .bool = true });
+            const active_before = try allocator.dupe(u8, workbench.theme_controller.theme_service.?.getActiveThemeId());
+            defer allocator.free(active_before);
+            const notifications_before = workbench.notification_service.model.notifications.items.len;
+            try workbench.commands.execute("workbench.action.toggleLightDarkThemes");
+            try std.testing.expectEqual(notifications_before + 1, workbench.notification_service.model.notifications.items.len);
+            try std.testing.expectEqualStrings(active_before, workbench.theme_controller.theme_service.?.getActiveThemeId());
+        }
+
+        test "Workbench: try new default themes previews and persists defaults" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            var fixture = try seedPickerThemes(allocator, io, &tmp,
+                \\{ "workbench.colorTheme": "Dark 2026" }
+            );
+            defer fixture.deinit(allocator);
+            const default_themes = [_]extensions_registry.Theme{
+                .{ .root = fixture.root, .id = "Dark 2026", .settings_id = "Dark 2026", .label = "Dark 2026", .ui_theme = "vs-dark", .path = "test-dark.json" },
+                .{ .root = fixture.root, .id = "Light 2026", .settings_id = "Light 2026", .label = "Light 2026", .ui_theme = "vs", .path = "test-light.json" },
+            };
+
+            const workbench_window = try TestWindow.initWithOptions(allocator, io, &.{}, 100, 20, .{
+                .initial_user_settings_paths = &.{fixture.settings_path},
+            }, null);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+            try workbench.registerThemeSources(&default_themes);
+            workbench.applyThemeSettings();
+            try std.testing.expectEqualStrings("Dark 2026", workbench.theme_controller.theme_service.?.getActiveThemeId());
+
+            try workbench.commands.execute("workbench.action.tryNewDefaultThemes");
+            try std.testing.expect(workbench.quick_access.isPickOpen());
+            const picker = workbench.quick_access.inputService().pickerRef();
+            try std.testing.expectEqual(@as(usize, 2), picker.items.items.len);
+            try std.testing.expectEqualStrings("Dark 2026", picker.activeItem().?.id);
+
+            var down = ui.KeyEvent{ .key = .down };
+            workbench.ui_window.document().dispatchEvent(&down);
+            var enter = ui.KeyEvent{ .key = .enter };
+            workbench.ui_window.document().dispatchEvent(&enter);
+            try std.testing.expect(!workbench.quick_access.isOpen());
+            try std.testing.expectEqualStrings("Light 2026", workbench.theme_controller.theme_service.?.getActiveThemeId());
+            const settings = try readSettingsFile(allocator, io, fixture.settings_path);
+            defer allocator.free(settings);
+            try std.testing.expect(std.mem.indexOf(u8, settings, "workbench.preferredLightColorTheme") != null);
+            try std.testing.expect(std.mem.indexOf(u8, settings, "workbench.preferredDarkColorTheme") != null);
+        }
+    };
+}
