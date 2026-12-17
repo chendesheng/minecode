@@ -226,6 +226,30 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             };
         }
 
+        test "Workbench: command labels honor overrides before the first key and after invalidation" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try seedFile(allocator, io, &tmp, "keybindings.json",
+                \\[{"key":"ctrl+alt+b","command":"workbench.action.splitEditor"}]
+            );
+            defer allocator.free(path);
+            const window = try TestWindow.init(allocator, io, &.{}, 90, 24);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.setKeybindingsPaths(&.{path});
+            const labels = wb.keybinding_labels;
+            const command = "workbench.action.splitEditor";
+            try std.testing.expectEqualStrings("Ctrl+Alt+B", labels.lookup(labels.context, command) orelse "");
+            try wb.window_keybindings.updateResolver();
+            try std.testing.expect(wb.window_keybindings.current == null);
+            try std.testing.expectEqualStrings("Ctrl+Alt+B", labels.lookup(labels.context, command) orelse "");
+            const menu = wb.menu_service.keybindings.?;
+            try std.testing.expectEqualStrings("Ctrl+Alt+B", menu.lookup(menu.context, command) orelse "");
+            try std.testing.expect(labels.lookup(labels.context, "missing.command") == null);
+        }
+
         test "Workbench: quick access row buttons open to the side, configure shortcuts and remove history" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
