@@ -21,7 +21,6 @@ pub const WindowContextState = struct {
     active_editor: ?*Editor,
     editor_part_modal: bool = false,
     editor_focused: bool,
-    sidebar_focused: bool,
     sidebar_visible: bool,
     active_activity: []const u8,
     resource_scheme: []const u8,
@@ -63,12 +62,8 @@ const WindowContextKeys = struct {
     quick_diff_decoration_count: contextkeys.IContextKey,
     dirty_diff_visible: contextkeys.IContextKey,
     explorer_viewlet_visible: contextkeys.IContextKey,
-    explorer_viewlet_focus: contextkeys.IContextKey,
-    files_explorer_focus: contextkeys.IContextKey,
     search_viewlet_visible: contextkeys.IContextKey,
-    search_view_focus: contextkeys.IContextKey,
     scm_viewlet_visible: contextkeys.IContextKey,
-    scm_view_focus: contextkeys.IContextKey,
     explorer_resource_is_root: contextkeys.IContextKey,
     explorer_resource_readonly: contextkeys.IContextKey,
     resource_scheme: contextkeys.IContextKey,
@@ -112,12 +107,8 @@ const WindowContextKeys = struct {
             .text_input_focus = try service.createKey("textInputFocus", .{ .boolean = false }),
             .editor_tab_moves_focus = try service.createKey("editorTabMovesFocus", .{ .boolean = false }),
             .explorer_viewlet_visible = try service.createKey("explorerViewletVisible", .{ .boolean = false }),
-            .explorer_viewlet_focus = try service.createKey("explorerViewletFocus", .{ .boolean = false }),
-            .files_explorer_focus = try service.createKey("filesExplorerFocus", .{ .boolean = false }),
             .search_viewlet_visible = try service.createKey("searchViewletVisible", .{ .boolean = false }),
-            .search_view_focus = try service.createKey("searchViewFocus", .{ .boolean = false }),
             .scm_viewlet_visible = try service.createKey("scmViewletVisible", .{ .boolean = false }),
-            .scm_view_focus = try service.createKey("scmViewFocus", .{ .boolean = false }),
             .explorer_resource_is_root = try service.createKey("explorerResourceIsRoot", .{ .boolean = false }),
             .explorer_resource_readonly = try service.createKey("explorerResourceReadonly", .{ .boolean = false }),
             .resource_scheme = try service.createKey("resourceScheme", .{ .string = "file" }),
@@ -279,12 +270,8 @@ pub const WorkbenchContextKeysHandler = struct {
         keys.editor_focus.set(.{ .boolean = state.editor_focused });
         keys.editor_part_modal.set(.{ .boolean = state.editor_part_modal });
         keys.explorer_viewlet_visible.set(.{ .boolean = state.sidebar_visible and explorer_active });
-        keys.explorer_viewlet_focus.set(.{ .boolean = state.sidebar_focused and explorer_active });
-        keys.files_explorer_focus.set(.{ .boolean = state.sidebar_focused and explorer_active });
         keys.search_viewlet_visible.set(.{ .boolean = state.sidebar_visible and search_active });
-        keys.search_view_focus.set(.{ .boolean = state.sidebar_focused and search_active });
         keys.scm_viewlet_visible.set(.{ .boolean = state.sidebar_visible and scm_active });
-        keys.scm_view_focus.set(.{ .boolean = state.sidebar_focused and scm_active });
         // Unported Explorer operations keep their required bindings inert.
         keys.explorer_resource_is_root.set(.{ .boolean = false });
         keys.explorer_resource_readonly.set(.{ .boolean = false });

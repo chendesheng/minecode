@@ -1611,6 +1611,7 @@ test "ListService scopes context keys per registration and follows focused scope
         .context = &state_a,
         .focus = &focus_a,
         .tree_element_state = WidgetState.treeElement,
+        .focus_context_keys = &.{ "firstList", "firstTree" },
         .run = NoopList.run,
         .selection_count = WidgetState.selectionCount,
         .selection_navigation = true,
@@ -1639,6 +1640,9 @@ test "ListService scopes context keys per registration and follows focused scope
 
     focus_a.setFocused(true);
     try std.testing.expect(keys.activeScope() == scope_a);
+    try std.testing.expect(keys.getValue("firstList").boolean);
+    try std.testing.expect(keys.getValue("firstTree").boolean);
+    try std.testing.expect(!scope_b.getValue("firstList").boolean);
     try std.testing.expect(keys.getValue("listSelectionNavigation").boolean);
     try std.testing.expect(keys.getValue("listHasSelectionOrFocus").boolean);
     try std.testing.expect(!keys.getValue("listSupportsFind").boolean);

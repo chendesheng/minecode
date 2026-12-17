@@ -1224,6 +1224,7 @@ pub const SCMViewPane = struct {
         try service.register(.{
             .context = self,
             .focus = &self.list_focus,
+            .focus_context_keys = &.{"scmViewFocus"},
             .run = runListCommand,
             .selection_count = listSelectionCount,
             .multiple_selection_support = true,

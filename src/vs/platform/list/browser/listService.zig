@@ -545,6 +545,9 @@ pub const WorkbenchListWidget = struct {
     /// Upstream `ListService.register(widget, extraContextKeys?)`. Owners whose
     /// wrapper creates extra boolean context keys carry those handles here.
     extra_context_keys: []const contextkey.IContextKey = &.{},
+    /// Boolean keys bound to the widget's own context key service. They
+    /// follow the active list scope even when a container has several lists.
+    focus_context_keys: []const []const u8 = &.{},
     /// Per-widget context key overrides created by ListService when a root
     /// ContextKeyService is bound (upstream `WorkbenchList.contextKeyService`).
     context_scope: ?*contextkey.ScopedContextKeyService = null,
@@ -815,7 +818,9 @@ pub const ListService = struct {
     fn ensureContextScope(self: *ListService, entry: *Registration) !void {
         if (entry.widget.context_scope != null) return;
         const keys = self.context_key_service orelse return;
+        for (entry.widget.focus_context_keys) |name| _ = try keys.createKey(name, .{ .boolean = false });
         const scope = try keys.createScoped();
+        for (entry.widget.focus_context_keys) |name| scope.setValue(name, .{ .boolean = true });
         entry.widget.context_scope = scope;
         const widget = entry.widget;
         entry.updateScrollBoundary();

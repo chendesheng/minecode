@@ -352,6 +352,7 @@ pub const Sidebar = struct {
         try service.register(.{
             .context = self,
             .focus = &self.list_focus,
+            .focus_context_keys = &.{ "filesExplorerFocus", "explorerViewletFocus" },
             .run = runListCommand,
             .list_widget = list_widget,
             .update_tree_options = applyTreeOptions,

@@ -434,6 +434,7 @@ pub const SearchView = struct {
         try service.register(.{
             .context = self,
             .focus = &self.list_focus,
+            .focus_context_keys = &.{"searchViewFocus"},
             .run = runListCommand,
             .list_widget = list,
             .update_tree_options = applyTreeOptions,

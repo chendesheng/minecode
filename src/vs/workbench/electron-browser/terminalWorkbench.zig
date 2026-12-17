@@ -3101,7 +3101,6 @@ pub const TerminalWorkbench = struct {
             .active_editor = target,
             .editor_part_modal = self.part.modal.view != null and self.focus == .editor,
             .editor_focused = self.focus == .editor,
-            .sidebar_focused = self.focus == .sidebar and geometry_value.sidebarShown(),
             .sidebar_visible = geometry_value.sidebarShown(),
             .active_activity = self.activity_bar_part.active_id orelse "",
             .resource_scheme = if (terminal_editor) "vscode-terminal" else if (target) |editor| editor.model.uri().scheme else "file",
