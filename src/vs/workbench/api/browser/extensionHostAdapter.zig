@@ -6749,17 +6749,21 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }
             try std.testing.expect(tooltip_found);
             hint_hover.hideContentHover();
-            try selection_editor.setCursorPosition(Position.init(1, 1));
+            // The label points at line 2. The fixture's definition provider
+            // resolves that anchor to line 1. Start away from both positions.
+            try std.testing.expectEqual(2, inlay_hint.label[0].location.?.range.startLineNumber);
+            try selection_editor.setCursorPosition(Position.init(3, 1));
             var click: @import("ui").MouseEvent = .{ .kind = .down, .button = .left, .x = cell.x, .y = cell.y, .mods = .{ .ctrl = true } };
             _ = try input_dispatch.handleMouseEvent(hint_view, hint_hover, null, selection_editor, &click);
             click = .{ .kind = .up, .button = .left, .x = cell.x, .y = cell.y, .mods = .{ .ctrl = true } };
             _ = try input_dispatch.handleMouseEvent(hint_view, hint_hover, null, selection_editor, &click);
             const link_deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
-            while (selection_editor.modelCursorPosition().lineNumber != 2 and time_compat.milliTimestamp(std.testing.io) < link_deadline) {
+            while (selection_editor.modelCursorPosition().lineNumber != 1 and time_compat.milliTimestamp(std.testing.io) < link_deadline) {
                 _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
                 time_compat.sleepMillis(std.testing.io, 10);
             }
-            try std.testing.expectEqual(@as(usize, 2), selection_editor.modelCursorPosition().lineNumber);
+            try std.testing.expectEqual(Position.init(1, 1), selection_editor.modelCursorPosition());
+            try std.testing.expect(selection_editor.getSelection().isEmpty());
 
             const action_model = @import("../../../editor/contrib/codeAction/browser/codeAction.zig");
             const action_types = @import("../../../editor/contrib/codeAction/common/types.zig");
