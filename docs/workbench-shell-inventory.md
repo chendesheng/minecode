@@ -135,7 +135,7 @@ composition boundary in `TerminalWorkbench`. Those are identified below.
 | 57, 69–75 | Application | Editor and panel focus used to select a terminal from the host. The active terminal surface and editor bindings provide the focused instance. | Sidebar and panel keyboard input, terminal panel |
 | 114–122, 132 | Product | The in-process modal extensions use a compiled API. `builtinExtensionServices` supplies the language and configuration services directly and retains a configuration readiness callback. | Local extension host, window-owned language registrations |
 | 125–128, 137 | Product | The compiled API formerly supplied terminal launch, lookup and messages via host functions. It now borrows the terminal controller and status bar. | Extension prompts, terminal hints |
-| 140–149 | Product | Built-in navigation uses editor opening and group services. Force-close and relative switching still enter the window via callbacks. | Group actions, extension input |
+| 140–149 | Product | Built-in navigation uses editor opening and group services. Force-close and relative switching use GroupActions directly. The final tab disposal callback still enters the desktop. | Group actions, extension input |
 | 152–161 | Product | The compiled word hint and navigation operations used callback wrappers. Their service bundle now borrows focus hints and history directly. | Focus hints, editor history and recents |
 | 192–207, 222 | Application | Main-thread extension adapters use service dependencies upstream. The port supplies a shared binding plus window-specific services. Configuration readiness, context keys and editor focus retain callbacks. | Local extension host, editor command scope |
 | 210–219 | Application | Extension terminals previously reached the window for service creation, visibility and disposal. Terminal operations share the controller used by built-in actions. | Terminal panel |
@@ -268,8 +268,47 @@ that a window owns the corresponding feature.
 | 5308 | Application | StatusbarService supplies hints to callers formerly using the shell. |
 | 5336–5369, 5473–5502 | Application | The old window dispatched provider actions and notified extensions of keys. Symbol navigation uses editor services. BuiltinExtensionHost subscribes to the focused text editor. |
 | 5403–5440 | Application | URL and side editor routing used a window callback. LinkDetector and the Markdown adapter supply target and column preferences through the opener. Native launching remains a boundary. |
-| 5509–5565, 5581–5609, 5618–5642 | Application | GroupActions and editor commands now select, move and close editors through groups. Tab input uses the mounted group. Desktop helpers still expose activation by index, pane focus and some close operations. |
+| 5509–5565, 5581–5609, 5618–5642 | Application | GroupActions and editor commands now select, move and close editors through groups. MultiEditorTabsControl selects the mounted group and calls GroupActions. Desktop helpers still expose activation by index, pane focus and some close operations. |
 | 5570, 5614 | Application | Group focus events update the active editor. The desktop still supplies a concrete pane destruction callback. |
+
+#### Group operations, presentation and input
+
+| Lines | Responsibility | Original methods and current bindings |
+| --- | --- | --- |
+| 5646, 6316–6321, 6627 | Application | Explorer reveal and active container lookup use sidebar and workspace services. Desktop helpers still expose container and folder lookup. |
+| 5653–5670, 5849, 6282–6286 | Application | Split, copy, move and expand use GroupActions and EditorPart. Group geometry is available before the active group event. |
+| 5674–5731, 5836–5844, 6272, 6290–6300 | Application | Transfer and tab disposal used window callbacks for drag cleanup, layout, copied pane setup and focus. EditorPart owns removal and transfer. Concrete copy, terminal transfer and drag invalidation adapters remain. |
+| 5737, 5768–5823 | Application | GroupView coordinates dirty confirmation. The window still supplies dialog preparation, liveness checks, focus, error reporting and final tab disposal. |
+| 5743–5754 | Product | Modal extension force-close bypasses dirty confirmation. GroupActions cancels drags and closes within the captured group through the same final removal callback. |
+| 5828 | Application | Reopening closed editors resolves the history service in the registered action. |
+| 5853–5910, 6582–6613 | Application | The old window refreshed unrelated context keys on focus, list, scroll and activity events. Scoped services, parts, lists and tree controls now update their keys. Desktop dialog and part focus bindings remain. |
+| 6005–6009, 6056–6195, 7110 | Application | The shell used to refresh all open views on a theme change. WorkbenchThemeController and the icon presenter deliver theme changes to consumers. The window installs document colors and theme sources. |
+| 6014–6048, 6203–6221 | Application | KeybindingService and editor scopes resolve removals, overrides and command context. The concrete window still wires keybinding updates and global access. |
+| 6242–6248, 6894 | Native | Reload, shutdown and suspend requests cross the desktop lifetime boundary. |
+| 6254, 6305–6311, 6353 | Browser | Sash cancellation and hover clearing follow capture and leave events. The desktop still cancels pointer interactions and exposes a tab hover reset. |
+| 6328–6334, 6926 | Application | Title controls and ViewPaneContainer resolve scoped actions. The desktop supplies an error reporter. |
+| 6358–6376 | Application | The editor watermark subscribes to visible shortcut changes. Its controls receive events through the mounted group. |
+| 6382–6503, 6534–6539 | Product | Minecode focus and word hints used to enumerate targets and apply actions in the window. FocusHintsController owns selection, scrolling, cancellation and return focus. |
+| 6514, 6550 | Browser | The window used to dispatch to a second focused document. Mounted controls now receive keyboard events from the UI window. The desktop retains part focus requests. |
+| 6636–6706 | Application | Layout controls part visibility, centered layout and zen mode. Terminal focus callbacks select the corresponding mounted part. |
+| 6736, 7022 | Application | BreadcrumbsControlCollection owns group binding and input context. The host formerly created a single control and handled return focus. |
+| 6740–6795 | Application | Editor resolver and registered reopen actions handle editor overrides and side placement. The desktop still maps untitled resources to file extensions. |
+| 6805–6814, 6935–6981, 7011–7017, 7616 | Application | Outline creation, visibility, rendering, symbol filtering, position and focus used shell lookups. OutlineView and OutlinePane follow the active text control, workspace configuration and model service. |
+| 6831–6835, 6877, 7006 | Browser | The UI window schedules presentation and supplies a shared overlay document. Resize updates part placement. |
+| 6855–6872, 6883–6887, 6901 | Native | Terminal border and pointer capabilities are supplied by the desktop. Controls use the shared pointer service. |
+| 6906–6920, 6931, 7609 | Application | ExplorerViewPaneContainer creates and disposes the view. The old window mounted its body and fetched the active instance for input. |
+| 6987, 7028–7034 | Application | Testing and navigation resolve the current editor and open locations through editor services. |
+| 7041–7073 | Application | Keybinding labels, default content and accessibility actions use service lookups and the mounted Accessible View. |
+| 7078–7099, 7115–7149 | Application | History scope and exclude patterns, file search settings, container focus, popup cancellation and errors were supplied by shell functions. History and Quick Access use their own service bindings. Quick Access construction still lives in the window. |
+| 7157–7191 | Application | The window tracked synchronous completion, errors, result ownership and picker cleanup for a marker. MarkerViewModel and QuickFixAction now own requests and results. |
+| 7197–7272 | Application | Problems used window callbacks for workspace filtering, sibling tests, editor selection, mode and focus. The mounted view follows configuration, editor and marker events. |
+| 7278–7311 | Application | Status entries and command service handle messages, commands and return focus. A concrete editor focus callback remains for transfers. |
+| 7322–7418 | Application | TypeNavigationController and tree find handle capture, query changes, termination and focus. The window no longer routes keys by querying their visibility. |
+| 7424–7456, 7550–7564 | Application | Editor targeting, keybindings and global commands resolve through scoped services. The built-in host receives the focused control's original event. |
+| 7468–7527 | Application | Clipboard actions and PostEditWidget own copy, cut, paste, edit type selection and dismissal. Native clipboard transport remains separate. |
+| 7534–7540 | Application | Markdown references use the active text editor and references provider. |
+| 7575–7598 | Native | Owned path copies and the worker environment follow the lifetime of the native options and background work. |
+| 7623–7630 | Application | The two SCM input adapters looked up Changes and Graph on the concrete window. The registered panes now own both lists. |
 
 ### Pager declaration review
 

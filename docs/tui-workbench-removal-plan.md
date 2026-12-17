@@ -113,8 +113,10 @@ Keep existing child processes for the PTY host and extension host.
   each responsibility as a browser API, upstream application behavior,
   native service binding or Minecode-only product behavior.
   The [declaration reviews](workbench-shell-inventory.md#application-declaration-review)
-  cover 56 app, 103 workbench, 65 service adapter and 66 pager declarations.
-  The original window accounts for the other 879 declarations.
+  classify all 1,169 declarations, including 879 from the original window.
+  Each CSV row maps to one range in its file's section. These ranges
+  group related declarations. They do not establish that every owner
+  has a method-level comparison with the pin, CSS and test references.
 - [x] Capture the command palette, menus, keybindings, startup and disposal
   order, representative terminal frames, focus and drag behavior. Record the
   build flags, terminal size, fixture contents and platform for performance
