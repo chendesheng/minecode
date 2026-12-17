@@ -362,6 +362,10 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype) type {
             try std.testing.expectEqual(control, workbench.breadcrumbs.activeControl().?);
             try std.testing.expectEqual(model, control.model.?);
             try std.testing.expectEqual(@as(usize, 1), model.getElements().len);
+            try workbench.setWorkspaceFolders(&.{});
+            try std.testing.expectEqual(model, control.model.?);
+            try std.testing.expect(!model.isRelative());
+            try std.testing.expect(std.fs.path.isAbsolute(model.resource.path));
             try workbench.setWorkspaceFolders(&.{root});
             try std.testing.expectEqual(model, control.model.?);
             try std.testing.expectEqual(@as(usize, 2), model.getElements().len);
@@ -667,7 +671,7 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype) type {
             // A relative launch argument still has an absolute file resource.
             const absolute = try tmp.dir.realPathFileAlloc(io, "crumb_a.txt", allocator);
             defer allocator.free(absolute);
-            try std.testing.expectEqualStrings(absolute, original.model.?.resource);
+            try std.testing.expectEqualStrings(absolute, original.model.?.resource.path);
             try std.testing.expect(!original.model.?.isRelative());
             try workbench.group_actions.activateIndex(1);
             try workbench.commands.execute("workbench.action.splitEditorRight");
