@@ -1451,10 +1451,7 @@ test "benchmark: startup" {
         if (workbench.activeTab()) |active| try active.ensureControllers();
         counter.report("startup-workbench-and-open", t_wb);
 
-        const t_git = counter.snapshot();
-        try workbench.scm.mount();
-        counter.report("startup-scm", t_git);
-
+        try std.testing.expect(workbench.scm.changes == null and workbench.scm.history == null);
         const t_frame = counter.snapshot();
         var out: std.Io.Writer.Allocating = .init(allocator);
         defer out.deinit();
@@ -1462,6 +1459,13 @@ test "benchmark: startup" {
         try renderFrame(workbench, &out.writer);
         counter.report("startup-first-frame", t_frame);
         counter.report("startup-time-to-first-frame", total_before);
+
+        // Measure the first use separately. This exercises the same composite
+        // factory and view focus as the Source Control command in the app.
+        const t_scm = counter.snapshot();
+        try workbench.commands.execute("workbench.view.scm");
+        try std.testing.expect(workbench.scm.changes != null and workbench.scm.history != null);
+        counter.report("first-source-control-open", t_scm);
     }
     counter.report("startup-total-through-disposal", total_before);
     try std.testing.expectEqual(total_before.live, counter.snapshot().live);
