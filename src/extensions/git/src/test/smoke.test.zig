@@ -3595,13 +3595,11 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             _ = try runGitTest(allocator, root, &.{ "add", "note.txt" });
             _ = try runGitTest(allocator, root, &.{ "-c", "commit.gpgsign=false", "commit", "-m", "initial" });
 
-            var surface: ui.Window = undefined;
-            try Host.initUiWindow(&surface, allocator, 100, 30);
-            defer surface.deinit();
-            const workbench = try @import("../../../../vs/workbench/electron-browser/desktop.main.zig").startWorkbenchWithOptions(allocator, io, &surface, &.{}, null, .{
+            const window = try TestWindow.initWithOptions(allocator, io, &.{}, 100, 30, .{
                 .initial_workspace_folders = &.{root},
-            });
-            defer workbench.deinit();
+            }, null);
+            defer window.deinit();
+            const workbench = window.workbench;
 
             try git_fixture.initAsync(workbench);
             const deadline = time_compat.milliTimestamp(io) + 10_000;
