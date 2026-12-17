@@ -46,6 +46,7 @@ pub const SearchEditorInput = struct {
     base: editor_input.EditorInput,
     editor: *Editor,
     name: []const u8,
+    config_listener: @import("../../../../base/common/event.zig").SignalSubscription,
     search_editor: *SearchEditor,
     host: Host = undefined,
     old_decorations_ids: []u64 = &.{},
@@ -69,14 +70,12 @@ pub const SearchEditorInput = struct {
             self.editor.setMessage("Search failed: {s}", .{@errorName(err)});
             return true;
         };
-        if (changed) self.updateName() catch {};
         return changed;
     }
 
     pub fn init(
         allocator: std.mem.Allocator,
         io: std.Io,
-        query: []const u8,
         search_editor: *SearchEditor,
         text: []const u8,
         width: usize,
@@ -84,15 +83,20 @@ pub const SearchEditorInput = struct {
     ) !*SearchEditorInput {
         const self = try allocator.create(SearchEditorInput);
         errdefer allocator.destroy(self);
-        const name = try createName(allocator, query);
+        const name = try createName(allocator, search_editor.configuration_model.config.query);
         errdefer allocator.free(name);
         const editor = try Editor.createFromTextWithOptions(allocator, io, text, "search-results.code-search", width, height, .{ .reserve_scrollbar = true });
+        errdefer {
+            editor.deinit();
+            allocator.destroy(editor);
+        }
         editor.setReadOnly(true);
         self.* = .{
             .base = editor_input.EditorInput.init(allocator, ID),
             .editor = editor,
             .name = name,
             .search_editor = search_editor,
+            .config_listener = try search_editor.configuration_model.on_config_did_update.listenSignal(self, updateName),
         };
         self.base.name = name;
         self.base.impl = self;
@@ -142,8 +146,8 @@ pub const SearchEditorInput = struct {
             std.fmt.allocPrint(allocator, "Search: {s}", .{query});
     }
 
-    pub fn updateName(self: *SearchEditorInput) !void {
-        const query = self.search_editor.form.value(.search);
+    fn updateName(self: *SearchEditorInput) anyerror!void {
+        const query = self.search_editor.configuration_model.config.query;
         const allocator = self.base.allocator;
         const name = try createName(allocator, query);
         if (std.mem.eql(u8, self.name, name)) {
@@ -158,6 +162,7 @@ pub const SearchEditorInput = struct {
 
     pub fn deinit(self: *SearchEditorInput) void {
         const allocator = self.base.allocator;
+        self.config_listener.dispose();
         self.search_editor.deinit();
         self.base.dispose();
         self.base.deinit();

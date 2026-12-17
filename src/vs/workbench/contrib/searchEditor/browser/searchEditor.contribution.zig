@@ -191,7 +191,7 @@ pub const SearchEditorFactory = struct {
         const configuration = self.configuration.*.?;
         const dims = pane.contentDimensions();
         const query = try search_editor.SearchEditor.init(self.allocator, self.window.io, .{ .context = self, .start_text_search = startSearchEditorJob }, config, configuration);
-        const input = SearchEditorInput.init(self.allocator, self.io, config.query, query, snapshot.text, dims.width, dims.height) catch |err| {
+        const input = SearchEditorInput.init(self.allocator, self.io, query, snapshot.text, dims.width, dims.height) catch |err| {
             query.deinit();
             return err;
         };

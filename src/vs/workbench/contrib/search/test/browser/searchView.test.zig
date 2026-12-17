@@ -346,7 +346,7 @@ test "Search Editor: release double-click opens the result and listeners are rep
         .{ .query = "alpha" },
         configuration,
     );
-    const input = try SearchEditorInput.init(allocator, std.testing.io, "alpha", query, "  1: alpha\n  2: alpha\n", 40, 10);
+    const input = try SearchEditorInput.init(allocator, std.testing.io, query, "  1: alpha\n  2: alpha\n", 40, 10);
     defer input.deinit();
     try query.setLocations(&.{.{ .line = 1, .path = "/root/a.txt" }});
 

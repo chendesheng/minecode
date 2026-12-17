@@ -6444,6 +6444,16 @@ test "Workbench: Search Editor runs before the Search sidebar has ever been open
     const matches = try input.getMatchRanges(allocator);
     defer allocator.free(matches);
     try std.testing.expectEqual(1, matches.len);
+    // doRunSearch returns before replacing results or publishing an empty
+    // configuration. The last submitted query still names this editor.
+    try input.search_editor.form.setValue(.search, "");
+    try wb.commands.execute("rerunSearchEditorSearch");
+    try waitForSearch(wb);
+    try std.testing.expectEqualStrings("Search: alpha", input.base.getName());
+    try std.testing.expectEqualStrings("alpha", input.search_editor.configuration_model.config.query);
+    const retained = try input.getMatchRanges(allocator);
+    defer allocator.free(retained);
+    try std.testing.expectEqualSlices(@TypeOf(matches[0]), matches, retained);
     try std.testing.expect(wb.search_window.view == null);
     const service = wb.search_window.service.?;
     try wb.findInFiles();

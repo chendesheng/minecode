@@ -14,22 +14,15 @@ const Editor = @import("../../../../editor/browser/widget/codeEditor/codeEditorW
 const SearchEditorInput = @import("searchEditorInput.zig").SearchEditorInput;
 const serialization = @import("searchEditorSerialization.zig");
 
-pub const Config = struct {
-    query: []const u8 = "",
-    includes: []const u8 = "",
-    excludes: []const u8 = "",
-    match_case: bool = false,
-    whole_word: bool = false,
-    regex: bool = false,
-    use_excludes: bool = true,
-    show_details: bool = false,
-};
+pub const Config = @import("searchEditorModel.zig").Config;
+const SearchConfigurationModel = @import("searchEditorModel.zig").SearchConfigurationModel;
 
 pub const SearchEditor = struct {
     io: std.Io,
     allocator: Allocator,
     form: *widget.SearchWidget,
     model: *SearchModel,
+    configuration_model: SearchConfigurationModel,
     query_focused: bool = true,
     on_did_change_query_focus: @import("../../../../base/common/event.zig").Emitter(bool),
     pending_at: ?i64 = null,
@@ -54,7 +47,7 @@ pub const SearchEditor = struct {
         errdefer form.deinit();
         const model = try SearchModel.init(allocator, io, service);
         errdefer model.deinit();
-        self.* = .{ .allocator = allocator, .io = io, .form = form, .model = model, .on_did_change_query_focus = .init(allocator) };
+        self.* = .{ .allocator = allocator, .io = io, .form = form, .model = model, .configuration_model = undefined, .on_did_change_query_focus = .init(allocator) };
         errdefer self.on_did_change_query_focus.deinit();
 
         form.editor_mode = true;
@@ -71,6 +64,7 @@ pub const SearchEditor = struct {
         var number: [8]u8 = undefined;
         try form.context_lines.setValue(try std.fmt.bufPrint(&number, "{d}", .{if (context == 0) 1 else context}));
         self.configure(configuration);
+        self.configuration_model = try .init(allocator, self.readConfigFromWidget());
         form.callbacks = .{
             .context = self,
             .on_change = onChange,
@@ -87,6 +81,7 @@ pub const SearchEditor = struct {
         self.unregisterEditorListeners();
         serialization.freeLocations(self.allocator, self.files);
         self.on_did_change_query_focus.deinit();
+        self.configuration_model.deinit();
         self.model.deinit();
         self.form.deinit();
         self.allocator.destroy(self);
@@ -231,6 +226,20 @@ pub const SearchEditor = struct {
         return self.form.handleKey(event) or (!event.mods.ctrl and !event.mods.alt);
     }
 
+    fn readConfigFromWidget(self: *SearchEditor) Config {
+        return .{
+            .query = self.form.value(.search),
+            .includes = self.form.value(.includes),
+            .excludes = self.form.value(.excludes),
+            .match_case = self.form.match_case,
+            .whole_word = self.form.whole_word,
+            .regex = self.form.regex,
+            .use_excludes = self.form.use_excludes,
+            .show_details = self.form.details_visible,
+            .context_lines = self.form.contextLines(),
+        };
+    }
+
     pub fn dispatch(
         self: *SearchEditor,
         now_ms: i64,
@@ -244,28 +253,26 @@ pub const SearchEditor = struct {
             if (now_ms < deadline) return false;
             self.pending_at = null;
             self.model.delivery.timer.schedule(null);
-            const value = self.form.value(.search);
-            if (value.len == 0) {
-                self.model.clear();
-                try input.editor.replaceGeneratedContents("", true);
-                try input.setMatchRanges(&.{});
-                try self.setLocations(&.{});
-                return true;
-            }
+            const config = self.readConfigFromWidget();
+            if (config.query.len == 0) return false;
             const builder = QueryBuilder.init(self.allocator, configuration, workspace);
-            const query = try builder.text(.{
-                .pattern = value,
-                .is_case_sensitive = self.form.match_case,
-                .is_word_match = self.form.whole_word,
-                .is_regex = self.form.regex,
+            var query = try builder.text(.{
+                .pattern = config.query,
+                .is_case_sensitive = config.match_case,
+                .is_word_match = config.whole_word,
+                .is_regex = config.regex,
             }, .{
-                .include_pattern = self.form.value(.includes),
-                .exclude_pattern = self.form.value(.excludes),
-                .use_excludes_and_ignore_files = self.form.use_excludes,
+                .include_pattern = config.includes,
+                .exclude_pattern = config.excludes,
+                .use_excludes_and_ignore_files = config.use_excludes,
                 .extra_files = extras,
-                .surrounding_context = self.form.contextLines(),
+                .surrounding_context = config.context_lines,
                 .is_smart_case = configuration.getBool("search.smartCase", false),
             });
+            self.configuration_model.updateConfig(config) catch |err| {
+                query.deinit();
+                return err;
+            };
             if (!try self.model.search(query)) {
                 input.editor.setMessage("Invalid search pattern", .{});
                 return true;
