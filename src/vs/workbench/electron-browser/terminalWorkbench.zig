@@ -1459,7 +1459,7 @@ pub const TerminalWorkbench = struct {
         });
         try @import("../browser/parts/paneCompositePartService.zig").PaneCompositePartService.populateParts(&self.sidebar_part, &self.panel_part, &self.view_descriptor_service);
         try self.extensions_controller.register();
-        self.testing_contribution = try @import("../contrib/testing/browser/testing.contribution.zig").TestingContribution.create(self.allocator, &self.testing_service, &self.window_views, &self.window_events, .{ .context = self, .surface = self.ui_window, .open_test = openTestingLocation });
+        self.testing_contribution = try @import("../contrib/testing/browser/testing.contribution.zig").TestingContribution.create(self.allocator, &self.testing_service, &self.window_views, &self.window_events, self.ui_window, &self.commands.platform);
         errdefer self.testing_contribution.deinit();
         try self.testing_contribution.view.registerList(&self.lists);
         try self.sidebar_part.setWidth(28);
@@ -2610,25 +2610,6 @@ pub const TerminalWorkbench = struct {
         return self.ui_window.pointer;
     }
 };
-
-fn openTestingLocation(context: *anyopaque, item: std.json.Value) !void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    if (item != .object) return;
-    const uri = item.object.get("uri") orelse return;
-    var arena = std.heap.ArenaAllocator.init(self.allocator);
-    defer arena.deinit();
-    const encoded = try std_uri.encodedResourceFromJson(arena.allocator(), uri);
-    const parsed = try std.Uri.parse(encoded);
-    if (!std.mem.eql(u8, parsed.scheme, "file")) return;
-    const path = try std_uri.fsPath(parsed, arena.allocator());
-    try self.openPath(path);
-    if (self.activeTab()) |tab| {
-        if (item.object.get("range")) |range| {
-            if (@import("../api/browser/mainThreadLanguageFeatures.zig").rangeFromJson(tab.editor.model.interface(), range)) |selection| try tab.editor.setSelection(selection);
-        }
-    }
-    self.focusEditor();
-}
 
 fn requestWorkbenchFrame(context: *anyopaque) void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));

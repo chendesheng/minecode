@@ -34,10 +34,11 @@ const passed_foreground = ui.Color{ .r = 89, .g = 196, .b = 102 };
 const failed_foreground = ui.Color{ .r = 242, .g = 109, .b = 109 };
 const pending_foreground = ui.Color{ .r = 170, .g = 170, .b = 170 };
 
-pub const Host = struct {
-    context: *anyopaque,
-    surface: *ui.Window,
-    open_test: *const fn (*anyopaque, Value) anyerror!void,
+const CommandRegistry = @import("../../../../platform/commands/common/commands.zig").CommandRegistry;
+pub const RevealTestRequest = struct {
+    id: []const u8,
+    preserve_focus: bool = false,
+    open_to_side: bool = false,
 };
 
 pub const TestingExplorerView = struct {
@@ -45,7 +46,8 @@ pub const TestingExplorerView = struct {
     allocator: Allocator,
     service: *TestService,
     window: *Window,
-    host: Host,
+    surface: *ui.Window,
+    commands: *CommandRegistry,
     tree: *projection.Tree,
     list_focus: list_service.ListFocus,
     projection: projection.TreeProjection,
@@ -67,10 +69,10 @@ pub const TestingExplorerView = struct {
         return if (self.icons) |icons| icons.resolveIcon(value) else value.fallback;
     }
 
-    pub fn create(a: Allocator, service: *TestService, window: *Window, host: Host) !*TestingExplorerView {
+    pub fn create(a: Allocator, service: *TestService, window: *Window, surface: *ui.Window, commands: *CommandRegistry) !*TestingExplorerView {
         const self = try a.create(TestingExplorerView);
         errdefer a.destroy(self);
-        self.* = .{ .allocator = a, .service = service, .window = window, .host = host, .tree = undefined, .list_focus = .init(a), .projection = .{ .allocator = a } };
+        self.* = .{ .allocator = a, .service = service, .window = window, .surface = surface, .commands = commands, .tree = undefined, .list_focus = .init(a), .projection = .{ .allocator = a } };
         errdefer self.list_focus.deinit();
         self.tree = try projection.Tree.init(a, ID, false, .{});
         errdefer {
@@ -106,11 +108,11 @@ pub const TestingExplorerView = struct {
 
     fn collectionChanged(self: *TestingExplorerView) !void {
         try self.projection.apply(self.tree, &self.service.collection);
-        self.host.surface.requestPresentation();
+        self.surface.requestPresentation();
     }
 
     fn resultsChanged(self: *TestingExplorerView) !void {
-        self.host.surface.requestPresentation();
+        self.surface.requestPresentation();
     }
 
     pub fn pane(self: *TestingExplorerView) Pane {
@@ -322,8 +324,10 @@ pub const TestingExplorerView = struct {
     fn activate(context: ?*anyopaque, element: *projection.Element) void {
         const self: *TestingExplorerView = @ptrCast(@alignCast(context orelse return));
         const item = self.service.collection.getItem(element.id) orelse return;
-        if (types.field(item.item(), "uri") != .null) {
-            self.host.open_test(self.host.context, item.item()) catch {};
+        const node = self.tree.model.getNode(element) catch return;
+        if (node.children.items.len == 0 and types.field(item.item(), "uri") != .null) {
+            const request = RevealTestRequest{ .id = element.id, .preserve_focus = true };
+            _ = self.commands.executeWithArgument("vscode.revealTest", .from(RevealTestRequest, &request)) catch return;
         } else if (self.tree.isCollapsed(element)) {
             _ = self.tree.setCollapsed(element, false, false) catch false;
             self.maybeExpand(element, true);
@@ -395,7 +399,7 @@ pub const TestingExplorerView = struct {
                 if (self.projection.nodes.get(test_key)) |element| _ = try self.tree.setCollapsed(element, true, true);
             }
         }
-        self.host.surface.requestPresentation();
+        self.surface.requestPresentation();
     }
 
     const ProfilePicker = struct {
@@ -731,8 +735,6 @@ fn setDomRunText(span: *ui.Node, text: []const u8) !void {
     }
 }
 
-fn testOpenTest(_: *anyopaque, _: Value) anyerror!void {}
-
 test "View: test explorer sidebar toolbar retains valid actions in every state" {
     const allocator = std.testing.allocator;
     var service = TestService.init(allocator, std.testing.io);
@@ -740,11 +742,9 @@ test "View: test explorer sidebar toolbar retains valid actions in every state" 
     var window: Window = .{ .io = std.testing.io };
     var ui_window = try ui.Window.init(allocator, .{ .cols = 40, .rows = 3 });
     defer ui_window.deinit();
-    const view = try TestingExplorerView.create(allocator, &service, &window, .{
-        .context = undefined,
-        .surface = &ui_window,
-        .open_test = testOpenTest,
-    });
+    var registry = CommandRegistry.init(allocator);
+    defer registry.deinit();
+    const view = try TestingExplorerView.create(allocator, &service, &window, &ui_window, &registry);
     defer view.deinit();
 
     const sidebar = @import("../../../browser/parts/sidebar/sidebarPart.zig");
@@ -797,11 +797,9 @@ test "View: test explorer paints DOM rows, selection, hover and guides" {
     defer ui_window.deinit();
     const parent = try ui_window.document().createElement(.div);
     ui_window.document().setRoot(parent);
-    const view = try TestingExplorerView.create(allocator, &service, &window, .{
-        .context = undefined,
-        .surface = &ui_window,
-        .open_test = testOpenTest,
-    });
+    var registry = CommandRegistry.init(allocator);
+    defer registry.deinit();
+    const view = try TestingExplorerView.create(allocator, &service, &window, &ui_window, &registry);
     defer view.deinit();
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();

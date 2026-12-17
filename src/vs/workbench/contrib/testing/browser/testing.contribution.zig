@@ -38,12 +38,12 @@ pub const TestingContribution = struct {
     controller_listener: ?Subscription = null,
     result_listener: ?Subscription = null,
     refresh_listener: ?Subscription = null,
-    pub fn create(a: std.mem.Allocator, service: *TestService, views_service: *ViewsService, window: *Window, host: explorer.Host) !*TestingContribution {
+    pub fn create(a: std.mem.Allocator, service: *TestService, views_service: *ViewsService, window: *Window, surface: *@import("ui").Window, registry: *commands.CommandRegistry) !*TestingContribution {
         const self = try a.create(TestingContribution);
         errdefer a.destroy(self);
-        self.* = .{ .allocator = a, .service = service, .service_api = service.interface(), .views_service = views_service, .view = try explorer.TestingExplorerView.create(a, service, window, host), .results_view = undefined };
+        self.* = .{ .allocator = a, .service = service, .service_api = service.interface(), .views_service = views_service, .view = try explorer.TestingExplorerView.create(a, service, window, surface, registry), .results_view = undefined };
         errdefer self.view.deinit();
-        self.results_view = try TestResultsView.create(a, &service.results, host.surface);
+        self.results_view = try TestResultsView.create(a, &service.results, surface);
         errdefer self.results_view.deinit();
         self.view.show_output = .{ .context = self, .run = showResultsFromExplorer };
         self.controller_listener = try service.on_did_change.listenSignal(self, controllerChanged);
@@ -67,7 +67,7 @@ pub const TestingContribution = struct {
 
     fn refreshChanged(self: *TestingContribution) !void {
         if (self.views_service.getViewPaneContainer(container_id)) |container| container.updateTitleArea();
-        self.view.host.surface.requestPresentation();
+        self.view.surface.requestPresentation();
     }
 
     fn controllerChanged(self: *TestingContribution) !void {
@@ -81,7 +81,7 @@ pub const TestingContribution = struct {
             self.views_service.unmountContributedPane(container_id, explorer.TestingExplorerView.ID);
             self.mounted = false;
         }
-        self.view.host.surface.requestPresentation();
+        self.view.surface.requestPresentation();
     }
     fn showResultsFromExplorer(context: *anyopaque) !void {
         const self: *TestingContribution = @ptrCast(@alignCast(context));
@@ -159,18 +159,23 @@ pub fn registerCommands(registry: *commands.CommandRegistry, instantiation: *Ins
 fn noTest(_: *anyopaque) !void {}
 
 fn revealTestArgument(context: *anyopaque, argument: commands.CommandArgument) !void {
+    const instantiation: *InstantiationService = @ptrCast(@alignCast(context));
+    if (argument.as(explorer.RevealTestRequest)) |request| return instantiation.invokeFunction(revealTest, .{request.*});
     const args = argument.jsonArguments() orelse return;
     if (args.len == 0 or args[0] != .string) return;
-    const instantiation: *InstantiationService = @ptrCast(@alignCast(context));
     const options: std.json.Value = if (args.len > 1) args[1] else .null;
-    try instantiation.invokeFunction(revealTest, .{ args[0].string, options });
+    try instantiation.invokeFunction(revealTest, .{explorer.RevealTestRequest{
+        .id = args[0].string,
+        .preserve_focus = types.boolean(options, "preserveFocus") orelse false,
+        .open_to_side = types.boolean(options, "openToSide") orelse false,
+    }});
 }
 
 /// The terminal has no testing decoration tracker or error peek yet. Use
 /// the collection's original range start until those services are ported.
-fn revealTest(accessor: Accessor, id: []const u8, options: std.json.Value) !void {
+fn revealTest(accessor: Accessor, request: explorer.RevealTestRequest) !void {
     const tests = try accessor.get(@import("../common/testService.zig").test_service_id);
-    const test_item = tests.collection.getItem(id) orelse return;
+    const test_item = tests.collection.getItem(request.id) orelse return;
     const item = test_item.item();
     const uri = types.field(item, "uri");
     if (uri == .null) return;
@@ -186,8 +191,6 @@ fn revealTest(accessor: Accessor, id: []const u8, options: std.json.Value) !void
     const range = types.field(item, "range");
     const line = types.integer(range, "startLineNumber") orelse 0;
     const column = types.integer(range, "startColumn") orelse 0;
-    const preserve_focus = types.boolean(options, "preserveFocus") orelse false;
-    const side = types.boolean(options, "openToSide") orelse false;
     if (service.stat(resource) catch null) |stat| {
         if (!files.FileType.isFile(stat.type)) {
             _ = try registry.platform.executeWithArgument("revealInExplorer", .from(std.Uri, &resource));
@@ -196,7 +199,7 @@ fn revealTest(accessor: Accessor, id: []const u8, options: std.json.Value) !void
     }
     if (line > 0 and column > 0) resource.fragment = .{ .raw = try std.fmt.allocPrint(arena, "L{d}:{d}", .{ line, column }) };
     try opener.openUrl(try std.fmt.allocPrint(arena, "{f}", .{resource}), .{
-        .open_to_side = side,
-        .editor_options = .{ .preserve_focus = preserve_focus },
+        .open_to_side = request.open_to_side,
+        .editor_options = .{ .preserve_focus = request.preserve_focus },
     });
 }
