@@ -15,6 +15,10 @@ const Allocator = std.mem.Allocator;
 const ui = @import("ui");
 
 const editorBrowser = @import("../../editorBrowser.zig");
+const events = @import("../../../common/viewEvents.zig");
+const ViewContext = @import("../../../common/viewModel/viewContext.zig").ViewContext;
+const ViewPart = @import("../../view/viewPart.zig").ViewPart;
+const rendering = @import("../../view/renderingContext.zig");
 const IContentWidget = editorBrowser.IContentWidget;
 const ContentWidgetPositionPreference = editorBrowser.ContentWidgetPositionPreference;
 const IViewModel = @import("../../../common/viewModel.zig").IViewModel;
@@ -59,6 +63,9 @@ const Widget = struct {
 
 /// Port of `ViewContentWidgets` (terminal paint boundary).
 pub const ViewContentWidgets = struct {
+    base: ViewPart = undefined,
+    lines: ?*ViewLines = null,
+    target: ?RenderTarget = null,
     allocator: Allocator,
     widgets: std.ArrayList(Widget),
     /// Retained containers in insertion (registration) order.
@@ -66,6 +73,67 @@ pub const ViewContentWidgets = struct {
     next_entries: std.ArrayList(ContentWidgetEntry),
     doc: ?*ui.Document = null,
     tree: ?*ui.BoxTree = null,
+
+    pub const RenderTarget = struct {
+        doc: *ui.Document,
+        tree: *ui.BoxTree,
+        root: *ui.Node,
+        overflow: ?*ui.Node,
+        allow_overflow: bool,
+        cols: usize,
+        text_right: usize,
+        gutter: usize,
+        host: ?*editorBrowser.RetainedViewPartHost,
+    };
+
+    pub fn attach(self: *ViewContentWidgets, context: *ViewContext, lines: *ViewLines) void {
+        self.lines = lines;
+        self.base.init(context, .{
+            .onConfigurationChanged = changed(events.ViewConfigurationChangedEvent),
+            .onDecorationsChanged = changed(events.ViewDecorationsChangedEvent),
+            .onFlushed = changed(events.ViewFlushedEvent),
+            .onLineMappingChanged = changed(events.ViewLineMappingChangedEvent),
+            .onLinesChanged = changed(events.ViewLinesChangedEvent),
+            .onLinesDeleted = changed(events.ViewLinesDeletedEvent),
+            .onLinesInserted = changed(events.ViewLinesInsertedEvent),
+            .onScrollChanged = changed(events.ViewScrollChangedEvent),
+            .onZonesChanged = changed(events.ViewZonesChangedEvent),
+        }, preparePart, renderPart);
+    }
+
+    // Anchors are translated from their model positions during prepareRender.
+    fn changed(comptime E: type) *const fn (*anyopaque, *const E) bool {
+        return struct {
+            fn handle(_: *anyopaque, _: *const E) bool {
+                return true;
+            }
+        }.handle;
+    }
+
+    pub fn forceShouldRender(self: *ViewContentWidgets) void {
+        if (self.lines != null) self.base.handler.forceShouldRender();
+    }
+
+    fn preparePart(part: *ViewPart, ctx: *rendering.RenderingContext) void {
+        const self: *ViewContentWidgets = @fieldParentPtr("base", part);
+        const target = self.target orelse return;
+        self.prepareRender(part.context.view_model, self.lines.?, target.cols, target.text_right, @intFromFloat(ctx.restricted.viewportHeight), target.gutter, @intFromFloat(ctx.restricted.scrollLeft), target.allow_overflow);
+    }
+
+    fn renderPart(part: *ViewPart, _: *rendering.RestrictedRenderingContext) anyerror!void {
+        const self: *ViewContentWidgets = @fieldParentPtr("base", part);
+        const target = self.target orelse return;
+        try self.render(target.doc, target.tree, target.root, target.overflow, target.allow_overflow, target.text_right);
+        if (target.host) |retained| {
+            for (self.entries.items) |entry| {
+                if (entry.reused) {
+                    try retained.rebuildSubtree(entry.container);
+                } else {
+                    try retained.addSubtree(entry.container);
+                }
+            }
+        }
+    }
 
     pub fn init(allocator: Allocator) ViewContentWidgets {
         return .{
@@ -77,6 +145,8 @@ pub const ViewContentWidgets = struct {
     }
 
     pub fn deinit(self: *ViewContentWidgets) void {
+        if (self.lines != null) self.base.deinit();
+        self.lines = null;
         self.prepareNodeReset();
         self.widgets.deinit(self.allocator);
         self.entries.deinit(self.allocator);
@@ -86,6 +156,7 @@ pub const ViewContentWidgets = struct {
     /// The host will discard the document subtree. Keep registrations so
     /// visible widgets build into the replacement document on the next render.
     pub fn prepareNodeReset(self: *ViewContentWidgets) void {
+        self.forceShouldRender();
         for (self.entries.items) |entry| {
             if (entry.widget.on_before_node_removed) |notify| notify(entry.widget.context);
         }
@@ -97,6 +168,7 @@ pub const ViewContentWidgets = struct {
 
     pub fn add(self: *ViewContentWidgets, widget: IContentWidget) !void {
         try self.widgets.append(self.allocator, .{ .actual = widget });
+        self.forceShouldRender();
     }
 
     pub fn remove(self: *ViewContentWidgets, id: []const u8) bool {
@@ -104,6 +176,7 @@ pub const ViewContentWidgets = struct {
             const widget = registered.actual;
             if (!std.mem.eql(u8, widget.get_id(widget.context), id)) continue;
             _ = self.widgets.orderedRemove(index);
+            self.forceShouldRender();
             for (self.entries.items, 0..) |entry, entry_index| {
                 if (entry.widget.context != widget.context) continue;
                 _ = self.entries.orderedRemove(entry_index);

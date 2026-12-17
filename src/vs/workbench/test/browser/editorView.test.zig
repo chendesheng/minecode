@@ -1364,6 +1364,11 @@ test "View: content widget geometry precedes all afterRender callbacks" {
     const widgets = view.terminal_view_host.viewRef().contentWidgets();
     try std.testing.expectEqual(5, widgets.entries.items[1].width);
     try std.testing.expectEqual(9, second.width_cells);
+    // A scheduled pass with clean widgets does not query their anchors again.
+    view.terminal_view_host.viewRef().scheduleRender();
+    try view.render(true, false);
+    try std.testing.expectEqual(5, widgets.entries.items[1].width);
+    try std.testing.expect(!widgets.base.shouldRender());
     try view.refresh();
     try std.testing.expectEqual(9, widgets.entries.items[1].width);
 }

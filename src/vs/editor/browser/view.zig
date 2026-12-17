@@ -125,10 +125,13 @@ pub const View = struct {
     /// Port of `View.addContentWidget`/`removeContentWidget`.
     pub fn addContentWidget(self: *View, widget: IContentWidget) !void {
         try self.content_widgets.add(widget);
+        self.scheduleRender();
     }
 
     pub fn removeContentWidget(self: *View, id: []const u8) bool {
-        return self.content_widgets.remove(id);
+        if (!self.content_widgets.remove(id)) return false;
+        self.scheduleRender();
+        return true;
     }
 
     /// Port of `View.addOverlayWidget`/`removeOverlayWidget`.
@@ -175,10 +178,8 @@ pub const View = struct {
         zone_content_root: *ui.Node,
         zone_margin_root: *ui.Node,
         overlay_widgets_root: *ui.Node,
-        content_widgets_root: *ui.Node,
         /// Upstream overflowing hosts; null keeps overflow widgets in the
         /// ordinary root while they still escape text-area clamping.
-        overflowing_content_widgets_root: ?*ui.Node = null,
         overflowing_overlay_widgets_root: ?*ui.Node = null,
         allow_overflow: bool = false,
         /// Explicit box-tree sync for retained parts; null while a full box
@@ -193,35 +194,7 @@ pub const View = struct {
 
     pub fn renderDocumentParts(self: *View, options: DocumentPartsOptions) !void {
         const host = options.host;
-        self.content_widgets.prepareRender(
-            self.context.view_model,
-            &self.view_lines,
-            options.cols,
-            options.text_right,
-            options.text_height,
-            options.gutter,
-            options.scroll_left,
-            options.allow_overflow,
-        );
         try self.view_zones.renderDocument(options.doc, options.zone_content_root, options.zone_margin_root, options.gutter, options.text_right -| options.gutter, options.scroll_left, host);
-        try self.content_widgets.render(
-            options.doc,
-            options.tree,
-            options.content_widgets_root,
-            options.overflowing_content_widgets_root,
-            options.allow_overflow,
-            options.text_right,
-        );
-        if (host) |retained| {
-            for (self.content_widgets.entries.items) |entry| {
-                if (entry.reused) {
-                    try retained.rebuildSubtree(entry.container);
-                } else {
-                    try retained.addSubtree(entry.container);
-                }
-            }
-        }
-
         // As in View.ts, content widgets establish the anchors for overlays.
         try self.overlay_widgets.renderRetainedWithOverflow(
             options.doc,

@@ -776,6 +776,9 @@ pub const View = struct {
 
     /// Marks the current document stale. The next paint/render flushes it.
     pub fn invalidate(self: *View) void {
+        // An explicit widget refresh can change the anchor without a view
+        // model event. Ordinary scheduled frames keep the existing placement.
+        self.terminal_view_host.viewRef().contentWidgets().forceShouldRender();
         self.terminal_view_host.viewRef().scheduleRender();
     }
 
@@ -2553,6 +2556,19 @@ pub const View = struct {
                 .folding = self.terminal_view_host.foldingDecorations(),
             };
             defer margin.target = null;
+            const content = self.terminal_view_host.viewRef().contentWidgets();
+            content.target = .{
+                .doc = doc,
+                .tree = tree,
+                .root = self.content_widgets_root orelse return error.DocumentRootMissing,
+                .overflow = self.overflowing_content_widgets_root,
+                .allow_overflow = self.terminal_view_host.options.get(.allowOverflow),
+                .cols = cols,
+                .text_right = text_right,
+                .gutter = gutter,
+                .host = if (self.needs_full_box_rebuild) null else &chrome_host,
+            };
+            defer content.target = null;
             try self.terminal_view_host.renderViewport();
         } else {
             self.terminal_view_host.viewRef().finishPreparingText();
@@ -2641,7 +2657,6 @@ pub const View = struct {
         _ = self.content_root orelse return error.DocumentRootMissing;
         const block_root = self.block_root orelse return error.DocumentRootMissing;
         const overlay_widgets_root = self.overlay_widgets_root orelse return error.DocumentRootMissing;
-        const content_widgets_root = self.content_widgets_root orelse return error.DocumentRootMissing;
         const status_root = self.status_root orelse return error.DocumentRootMissing;
         const chrome_host_ptr: ?*editorBrowser.RetainedViewPartHost =
             if (self.needs_full_box_rebuild) null else &chrome_host;
@@ -2719,8 +2734,6 @@ pub const View = struct {
             .zone_content_root = self.zone_content_root orelse return error.DocumentRootMissing,
             .zone_margin_root = self.zone_margin_root orelse return error.DocumentRootMissing,
             .overlay_widgets_root = overlay_widgets_root,
-            .content_widgets_root = content_widgets_root,
-            .overflowing_content_widgets_root = self.overflowing_content_widgets_root,
             .overflowing_overlay_widgets_root = self.overflowing_overlay_widgets_root,
             .allow_overflow = self.terminal_view_host.options.get(.allowOverflow),
             .host = chrome_host_ptr,
