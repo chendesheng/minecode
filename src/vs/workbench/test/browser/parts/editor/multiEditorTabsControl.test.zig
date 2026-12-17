@@ -773,5 +773,194 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
             _ = workbench.context_menu_service.handleKey(&enter);
             try std.testing.expectEqual(@as(usize, 0), workbench.tabCount());
         }
+
+        const dispatchCapturedPointer = TestWindow.dispatchCapturedPointer;
+
+        fn dispatchTabPointer(workbench: *Workbench, mouse: *const ui.MouseEvent) bool {
+            var event = mouse.*;
+            return workbench.window_events.dispatchPointerInput(workbench.ui_window, &event) catch false;
+        }
+
+        test "Workbench: focused DOM tabs navigate, retain focus across redraw and open their menu" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const a = try seedFile(allocator, io, &tmp, "a.txt", "alpha");
+            defer allocator.free(a);
+            const b = try seedFile(allocator, io, &tmp, "b.txt", "beta");
+            defer allocator.free(b);
+            const window = try TestWindow.init(allocator, io, &.{ a, b }, 80, 10);
+            defer window.deinit();
+            const workbench = window.workbench;
+            try workbench.group_actions.activateIndex(0);
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try workbench.ui_window.render(&out.writer, .{});
+
+            const pane = workbench.part.group_views.items[0];
+            const root = pane.tab_dom_root.?;
+            const doc = root.ownerDocument();
+            var child = root.firstChild();
+            while (child) |node| : (child = node.nextSibling()) {
+                const index = node.getAttribute("data-tab") orelse continue;
+                if (std.mem.eql(u8, index, "0")) {
+                    _ = node.focus();
+                    break;
+                }
+            } else return error.MissingTab;
+            var right = ui.KeyEvent{ .key = .right };
+            try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &right, null));
+            try std.testing.expectEqual(pane.tabAtIndex(allocator, 1), pane.activeTab());
+            try workbench.resize(95, 12);
+            try workbench.ui_window.render(&out.writer, .{});
+            try std.testing.expectEqual(root, pane.tab_dom_root.?);
+            try std.testing.expectEqualStrings("1", doc.focusedElement().?.getAttribute("data-tab").?);
+            var edge = ui.KeyEvent{ .key = .right };
+            try std.testing.expect(!ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &edge, null));
+            var home = ui.KeyEvent{ .key = .home };
+            try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &home, null));
+            try std.testing.expectEqual(pane.tabAtIndex(allocator, 0), pane.activeTab());
+            var menu = ui.KeyEvent{ .key = .f10, .mods = .{ .shift = true } };
+            try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &menu, null));
+            try std.testing.expect(workbench.context_menu_service.current != null);
+        }
+
+        test "Workbench: double click pins a preview tab and toggles a pinned group" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+
+            const path = try seedFile(allocator, io, &tmp, "dblclick.txt", "alpha");
+            defer allocator.free(path);
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{}, 40, 10);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+            try workbench.openPreviewPath(path);
+            try workbench.activeTab().?.ensureControllers();
+
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try workbench.ui_window.render(&out.writer, .{});
+
+            const pane = workbench.activePane().?;
+            const hit = pane.hits.items[0];
+            const x = hit.start + 1;
+            const y = pane.rect.y.snap();
+            var first = ui.MouseEvent{ .kind = .down, .x = x, .y = y, .button = .left };
+            try std.testing.expect(dispatchTabPointer(workbench, &first));
+            try std.testing.expect(!pane.group.model.isPinned(.{ .editor = workbench.activeTab().?.input }));
+            // A real terminal also delivers the release between the two presses.
+            var up = ui.MouseEvent{ .kind = .up, .x = x, .y = y, .button = .left };
+            try std.testing.expect(dispatchTabPointer(workbench, &up));
+            // Simulate a slow second click caused by the first activation's work.
+            workbench.editor_drop_target.last_tab_click.?.at_ms -= 700;
+            var second = ui.MouseEvent{ .kind = .down, .x = x, .y = y, .button = .left };
+            try std.testing.expect(dispatchTabPointer(workbench, &second));
+            try std.testing.expect(pane.group.model.isPinned(.{ .editor = workbench.activeTab().?.input }));
+            try std.testing.expect(workbench.part.maximized_group == null);
+
+            // The UI repaints the now-pinned label without italics.
+            try workbench.ui_window.render(&out.writer, .{});
+            const hit_after = pane.hits.items[0];
+            var col = hit_after.start;
+            while (col < hit_after.end) : (col += 1) {
+                try std.testing.expect(fixture.isItalic(workbench.ui_window, col, y) == false);
+            }
+
+            // A second double click on the now-pinned tab expands the group.
+            var third = ui.MouseEvent{ .kind = .down, .x = x, .y = y, .button = .left };
+            try std.testing.expect(dispatchTabPointer(workbench, &third));
+            var fourth = ui.MouseEvent{ .kind = .down, .x = x, .y = y, .button = .left };
+            try std.testing.expect(dispatchTabPointer(workbench, &fourth));
+            try std.testing.expect(workbench.part.maximized_group == pane);
+
+            // And another double click restores the split layout.
+            try workbench.ui_window.render(&out.writer, .{});
+            var fifth = ui.MouseEvent{ .kind = .down, .x = x, .y = y, .button = .left };
+            try std.testing.expect(dispatchTabPointer(workbench, &fifth));
+            var sixth = ui.MouseEvent{ .kind = .down, .x = x, .y = y, .button = .left };
+            try std.testing.expect(dispatchTabPointer(workbench, &sixth));
+            try std.testing.expect(workbench.part.maximized_group == null);
+        }
+
+        test "Workbench: double click still pins after a jittery drag starts" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+
+            const path = try seedFile(allocator, io, &tmp, "jitter.txt", "alpha");
+            defer allocator.free(path);
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{}, 40, 10);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+            try workbench.openPreviewPath(path);
+            try workbench.activeTab().?.ensureControllers();
+
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try workbench.ui_window.render(&out.writer, .{});
+
+            const pane = workbench.activePane().?;
+            const hit = pane.hits.items[0];
+            const x = hit.start + 1;
+            const y = pane.rect.y.snap();
+            var first = ui.MouseEvent{ .kind = .down, .x = x, .y = y, .button = .left };
+            try std.testing.expect(dispatchDomPointer(workbench, &first));
+
+            // Hand jitter turns the pending click into a drag before the second press.
+            var jitter = ui.MouseEvent{ .kind = .move, .x = x + 3, .y = y, .button = .left };
+            try std.testing.expect(dispatchCapturedPointer(workbench, &jitter));
+            try std.testing.expect(workbench.editor_drop_target.editor_drag.active);
+
+            var second = ui.MouseEvent{ .kind = .down, .x = x, .y = y, .button = .left };
+            try std.testing.expect(!dispatchCapturedPointer(workbench, &second));
+            try std.testing.expect(dispatchDomPointer(workbench, &second));
+            try std.testing.expect(pane.group.model.isPinned(.{ .editor = workbench.activeTab().?.input }));
+        }
+
+        test "Workbench: right click on a tab neither closes nor activates it" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+
+            const path_a = try seedFile(allocator, io, &tmp, "right_a.txt", "alpha");
+            defer allocator.free(path_a);
+            const path_b = try seedFile(allocator, io, &tmp, "right_b.txt", "beta");
+            defer allocator.free(path_b);
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{ path_a, path_b }, 40, 9);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+            try workbench.group_actions.activateIndex(1);
+
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try workbench.ui_window.render(&out.writer, .{});
+
+            const pane = workbench.part.group_views.items[0];
+            const tab_x = pane.hits.items[0].start + 1;
+            const tab_y = pane.rect.y.snap();
+            var down = ui.MouseEvent{ .kind = .down, .x = tab_x, .y = tab_y, .button = .right };
+            try std.testing.expect(dispatchDomPointer(workbench, &down));
+            try std.testing.expect(!workbench.isQuickAccessOpen());
+            try std.testing.expect(workbench.context_menu_service.current != null);
+            var release = down;
+            release.kind = .up;
+            try std.testing.expect(workbench.context_menu_service.handleMouse(&release, &workbench.ui_window.pointer));
+            try std.testing.expect(workbench.context_menu_service.current != null);
+            try std.testing.expectEqual(tab_x, workbench.context_menu_service.current.?.popup.?.options.x.?);
+            try std.testing.expectEqual(tab_y, workbench.context_menu_service.current.?.popup.?.options.y.?);
+            var escape = ui.KeyEvent{ .key = .escape };
+            _ = workbench.context_menu_service.handleKey(&escape);
+
+            try std.testing.expectEqual(@as(usize, 2), workbench.tabCount());
+            try std.testing.expectEqualStrings("right_b.txt", workbench.activeTab().?.input.getName());
+        }
     };
 }
