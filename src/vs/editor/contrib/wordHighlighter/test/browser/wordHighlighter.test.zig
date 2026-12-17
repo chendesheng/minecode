@@ -811,3 +811,49 @@ test "WordHighlighterContribution: outside-viewport navigation centers the selec
     const row = harness.editor.visibleRowOfViewLine(harness.editor.viewPositionOfModelPosition(Position.init(10, 1)).lineNumber).?;
     try std.testing.expect(row > 0 and row + 1 < harness.editor.textHeight());
 }
+
+const ui = @import("ui");
+
+pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, comptime native: type, comptime window_fixture: type) type {
+    const TestWindow = window_fixture.TestWindow(Desktop.TerminalWorkbench, createView);
+    const dispatchWindowShortcut = native.dispatchWindowShortcut;
+    const seedFile = window_fixture.seedFile;
+    return struct {
+        test "Word highlights drive the active editor context and upstream F7 action before rendering" {
+            const a = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try seedFile(a, io, &tmp, "highlights.txt", "word word word\n");
+            defer a.free(path);
+            const other = try seedFile(a, io, &tmp, "other.txt", "different\n");
+            defer a.free(other);
+            const window = try TestWindow.init(a, io, &.{path}, 100, 24);
+            defer window.deinit();
+            const wb = window.workbench;
+            const keys = wb.context_keys.interface();
+            const tab = wb.activeTab().?;
+            const contribution = tab.editor.getInstantiatedContribution(@import("../../browser/wordHighlighter.zig").WordHighlighterContribution).?;
+            try std.testing.expect(!keys.getContextKeyValue("hasWordHighlights").boolean);
+            const f7: ui.KeyEvent = .{ .key = .f7 };
+            try std.testing.expect(!dispatchWindowShortcut(wb, &f7));
+            contribution.trigger();
+            try std.testing.expect(tab.editor.has_word_highlights);
+            try std.testing.expect(keys.getContextKeyValue("hasWordHighlights").boolean);
+            try std.testing.expect(dispatchWindowShortcut(wb, &f7));
+            try std.testing.expectEqual(Position.init(1, 6), tab.editor.modelCursorPosition());
+            const previous: ui.KeyEvent = .{ .key = .f7, .mods = .{ .shift = true } };
+            try std.testing.expect(dispatchWindowShortcut(wb, &previous));
+            try std.testing.expectEqual(Position.init(1, 1), tab.editor.modelCursorPosition());
+            contribution.stopHighlighting();
+            try std.testing.expect(!keys.getContextKeyValue("hasWordHighlights").boolean);
+            try wb.commands.execute("editor.action.wordHighlight.trigger");
+            try std.testing.expect(contribution.word_highlighter.?.pending_deadline_ms != null);
+            try std.testing.expect(!keys.getContextKeyValue("hasWordHighlights").boolean);
+            contribution.trigger();
+            try std.testing.expect(keys.getContextKeyValue("hasWordHighlights").boolean);
+            try wb.openPath(other);
+            try std.testing.expect(!keys.getContextKeyValue("hasWordHighlights").boolean);
+        }
+    };
+}

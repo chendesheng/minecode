@@ -19,7 +19,6 @@ const editor_all = @import("../../../../editor.all.zig");
 pub fn Tests(comptime ViewType: type) type {
     return struct {
         const View = ViewType;
-        const std = @import("std");
         const testing = std.testing;
         const ui = @import("ui");
 
@@ -1129,6 +1128,55 @@ pub fn Tests(comptime ViewType: type) type {
             const row0 = try view.surface.grid().rowText(allocator, 0);
             defer allocator.free(row0);
             try testing.expect(std.mem.indexOf(u8, row0, "async function ensureWebDevExtensions") != null);
+        }
+    };
+}
+
+const std = @import("std");
+const Io = std.Io;
+
+pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, comptime native: type, comptime window_fixture: type) type {
+    const TestWindow = window_fixture.TestWindow(Desktop.TerminalWorkbench, createView);
+    const renderFrame = Desktop.renderFrame;
+    const frameText = native.frameText;
+    const seedFile = window_fixture.seedFile;
+    return struct {
+        test "Workbench: sticky scroll paints scope headers" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+
+            var source: std.ArrayList(u8) = .empty;
+            defer source.deinit(allocator);
+            try source.appendSlice(allocator, "async function stickyScope() {\n");
+            var line_buffer: [64]u8 = undefined;
+            for (0..30) |index| {
+                const line = try std.fmt.bufPrint(&line_buffer, "\tconst value{d} = {d};\n", .{ index, index });
+                try source.appendSlice(allocator, line);
+            }
+            try source.appendSlice(allocator, "}\n");
+
+            const path = try seedFile(allocator, io, &tmp, "sticky.js", source.items);
+            defer allocator.free(path);
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{path}, 80, 12);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+            const tab = workbench.activeTab().?;
+            try tab.ensureControllers();
+            if (tab.controllers) |controllers| {
+                const sticky = controllers.editor.getContribution(@import("../../browser/stickyScrollController.zig").StickyScrollController).?;
+                _ = sticky.onTick(std.math.maxInt(i64));
+            }
+            _ = tab.editor.setTopViewLine(5);
+
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try renderFrame(workbench, &out.writer);
+            const text = try frameText(allocator, workbench.ui_window.grid());
+            defer allocator.free(text);
+            try std.testing.expect(std.mem.indexOf(u8, text, "async function stickyScope") != null);
         }
     };
 }

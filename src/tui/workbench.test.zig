@@ -128,44 +128,6 @@ test "Workbench: threaded tokenizer shuts down after tabs" {
     try std.testing.expect(workbench.textmate_background != null);
 }
 
-test "Workbench: sticky scroll paints scope headers" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var source: std.ArrayList(u8) = .empty;
-    defer source.deinit(allocator);
-    try source.appendSlice(allocator, "async function stickyScope() {\n");
-    var line_buffer: [64]u8 = undefined;
-    for (0..30) |index| {
-        const line = try std.fmt.bufPrint(&line_buffer, "\tconst value{d} = {d};\n", .{ index, index });
-        try source.appendSlice(allocator, line);
-    }
-    try source.appendSlice(allocator, "}\n");
-
-    const path = try seedFile(allocator, io, &tmp, "sticky.js", source.items);
-    defer allocator.free(path);
-
-    const workbench_window = try TestWindow.init(allocator, io, &.{path}, 80, 12);
-    const workbench = workbench_window.workbench;
-    defer workbench_window.deinit();
-    const tab = workbench.activeTab().?;
-    try tab.ensureControllers();
-    if (tab.controllers) |controllers| {
-        const sticky = controllers.editor.getContribution(@import("../vs/editor/contrib/stickyScroll/browser/stickyScrollController.zig").StickyScrollController).?;
-        _ = sticky.onTick(std.math.maxInt(i64));
-    }
-    _ = tab.editor.setTopViewLine(5);
-
-    var out: std.Io.Writer.Allocating = .init(allocator);
-    defer out.deinit();
-    try renderFrame(workbench, &out.writer);
-    const text = try frameText(allocator, workbench.ui_window.grid());
-    defer allocator.free(text);
-    try std.testing.expect(std.mem.indexOf(u8, text, "async function stickyScope") != null);
-}
-
 test "Workbench: native markdown outline, sticky sections and folding" {
     const StickyWidgetState = @import("../vs/editor/contrib/stickyScroll/browser/stickyScrollWidget.zig").StickyScrollWidgetState;
     const allocator = std.testing.allocator;
@@ -1653,37 +1615,6 @@ test "Workbench: user keybindings override defaults, honor when and removals" {
     try std.testing.expect(!dispatchWindowShortcut(workbench, &ctrl_alt_g));
 }
 
-test "Find reads language options before paint and observes settings changes immediately" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const path = try seedFile(allocator, io, &tmp, "file.json", "{}");
-    defer allocator.free(path);
-    const settings = try seedFile(allocator, io, &tmp, "settings.json",
-        \\{
-        \\    "[json]": { "editor.find.cursorMoveOnType": false, "editor.find.history": "never" },
-        \\    "editor.find.seedSearchStringFromSelection": false,
-        \\    "editor.find.autoFindInSelection": true
-        \\}
-    );
-    defer allocator.free(settings);
-    const workbench_window = try TestWindow.init(allocator, io, &.{path}, 60, 12);
-    const workbench = workbench_window.workbench;
-    defer workbench_window.deinit();
-    try workbench.setUserSettingsPaths(&.{settings});
-    const find = workbench.activeTab().?.editor.getContribution(RegisteredFind).?;
-    try std.testing.expect(!find.model.cursor_move_on_type);
-    try std.testing.expect(!find.widget().history_enabled);
-    try std.testing.expectEqual(.never, find.seed_search_string_from_selection);
-    try std.testing.expectEqual(.always, find.auto_find_in_selection);
-
-    try workbench.setUserConfigurationValue("editor.find.loop", .{ .bool = false });
-    try std.testing.expect(!find.state.loop);
-    try workbench.setUserConfigurationValue("editor.find.loop", null);
-    try std.testing.expect(find.state.loop);
-}
-
 test "Workbench: a menu opened before the first key uses the window shortcut" {
     const allocator = std.testing.allocator;
     const window = try TestWindow.init(allocator, std.testing.io, &.{}, 80, 8);
@@ -3162,65 +3093,6 @@ test "Workbench: content widgets show diagnostics in a rounded hover" {
     try workbench.commands.execute("editor.action.hideHover");
     try std.testing.expect(!keys.getContextKeyValue("hoverVisible").boolean);
     try std.testing.expect(!keys.getContextKeyValue("hoverFocused").boolean);
-}
-
-test "Workbench: the find bar reserves a view-zone row" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const path = try seedFile(allocator, io, &tmp, "find_zone.txt", "alpha\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n17\n18\n19");
-    defer allocator.free(path);
-
-    const workbench_window = try TestWindow.init(allocator, io, &.{path}, 60, 12);
-    const workbench = workbench_window.workbench;
-    defer workbench_window.deinit();
-    const tab = workbench.activeTab().?;
-    try tab.ensureControllers();
-    const find = tab.editor.getContribution(RegisteredFind).?.widget();
-    find.open();
-    // The model-anchored zone is present before the next paint, rather than
-    // being discovered by a top-inset comparison during Tab.paint.
-    const zone = find.view_zone_id orelse return error.TestExpectedFindZone;
-    try std.testing.expectEqual(@as(usize, 1), find.view_zone_height);
-    try std.testing.expectEqual(@as(usize, 1), tab.editor.visibleRowOfViewLine(1).?);
-    try std.testing.expectEqual(@as(usize, 0), tab.top_view_zone_rows);
-    var saved = try tab.editor.saveViewState(allocator);
-    defer saved.deinit(allocator);
-    const find_json = (try saved.contributionsState.getJson(allocator, @import("../vs/editor/contrib/find/browser/findController.zig").FindController.ID)) orelse return error.MissingFindState;
-    defer allocator.free(find_json);
-    const find_state = try std.json.parseFromSlice(struct { widgetViewZoneVisible: bool, scrollTop: usize }, allocator, find_json, .{});
-    defer find_state.deinit();
-    try std.testing.expect(find_state.value.widgetViewZoneVisible);
-
-    var out: std.Io.Writer.Allocating = .init(allocator);
-    defer out.deinit();
-    try renderFrame(workbench, &out.writer);
-
-    const pane = workbench.part.group_views.items[0];
-    const top = pane.rect.y.snap() + pane.chromeHeight();
-    const row = try workbench.ui_window.grid().rowText(allocator, top + 1);
-    defer allocator.free(row);
-    try std.testing.expect(std.mem.indexOf(u8, row, "alpha") != null);
-    try std.testing.expectEqual(@as(usize, 0), tab.top_view_zone_rows);
-
-    _ = tab.editor.scrollViewLines(3);
-    try std.testing.expectEqualStrings(zone, find.view_zone_id.?);
-    try std.testing.expect(!find.getViewState().widgetViewZoneVisible);
-    try renderFrame(workbench, &out.writer);
-    try std.testing.expectEqual(@as(usize, 0), tab.top_view_zone_rows);
-    try tab.editor.restoreViewState(saved);
-    try std.testing.expect(find.getViewState().widgetViewZoneVisible);
-    try std.testing.expectEqual(@as(usize, 1), tab.editor.visibleRowOfViewLine(1).?);
-
-    find.toggleReplace();
-    try std.testing.expectEqualStrings(zone, find.view_zone_id.?);
-    try std.testing.expectEqual(@as(usize, 2), find.view_zone_height);
-    find.setAddExtraSpaceOnTop(false);
-    try std.testing.expect(find.view_zone_id == null);
-    try std.testing.expectEqual(@as(usize, 0), tab.editor.visibleRowOfViewLine(1).?);
-    find.close();
 }
 
 test "startup opens files at the laid-out pane width with one wrapping pass" {
@@ -6384,43 +6256,6 @@ test "Diff editor commands: accessible hover uses the focused real pane and upda
     try std.testing.expectEqual(@as(usize, 2), provider.increased);
 }
 
-test "Word highlights drive the active editor context and upstream F7 action before rendering" {
-    const a = std.testing.allocator;
-    const io = std.testing.io;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const path = try seedFile(a, io, &tmp, "highlights.txt", "word word word\n");
-    defer a.free(path);
-    const other = try seedFile(a, io, &tmp, "other.txt", "different\n");
-    defer a.free(other);
-    const window = try TestWindow.init(a, io, &.{path}, 100, 24);
-    defer window.deinit();
-    const wb = window.workbench;
-    const keys = wb.context_keys.interface();
-    const tab = wb.activeTab().?;
-    const contribution = tab.editor.getInstantiatedContribution(@import("../vs/editor/contrib/wordHighlighter/browser/wordHighlighter.zig").WordHighlighterContribution).?;
-    try std.testing.expect(!keys.getContextKeyValue("hasWordHighlights").boolean);
-    const f7: ui.KeyEvent = .{ .key = .f7 };
-    try std.testing.expect(!dispatchWindowShortcut(wb, &f7));
-    contribution.trigger();
-    try std.testing.expect(tab.editor.has_word_highlights);
-    try std.testing.expect(keys.getContextKeyValue("hasWordHighlights").boolean);
-    try std.testing.expect(dispatchWindowShortcut(wb, &f7));
-    try std.testing.expectEqual(Position.init(1, 6), tab.editor.modelCursorPosition());
-    const previous: ui.KeyEvent = .{ .key = .f7, .mods = .{ .shift = true } };
-    try std.testing.expect(dispatchWindowShortcut(wb, &previous));
-    try std.testing.expectEqual(Position.init(1, 1), tab.editor.modelCursorPosition());
-    contribution.stopHighlighting();
-    try std.testing.expect(!keys.getContextKeyValue("hasWordHighlights").boolean);
-    try wb.commands.execute("editor.action.wordHighlight.trigger");
-    try std.testing.expect(contribution.word_highlighter.?.pending_deadline_ms != null);
-    try std.testing.expect(!keys.getContextKeyValue("hasWordHighlights").boolean);
-    contribution.trigger();
-    try std.testing.expect(keys.getContextKeyValue("hasWordHighlights").boolean);
-    try wb.openPath(other);
-    try std.testing.expect(!keys.getContextKeyValue("hasWordHighlights").boolean);
-}
-
 test "Workbench: window Io yields through the native dispatcher and resumes on the window thread" {
     const allocator = std.testing.allocator;
     const workbench_window = try TestWindow.init(allocator, std.testing.io, &.{}, 40, 10);
@@ -7435,35 +7270,6 @@ test "Workbench: suspend is bound to ctrl+z unless the terminal has focus" {
     try std.testing.expectEqual(@as(usize, 1), suspends);
 }
 
-test "Remaining commands: find navigation and replacement share the find controller" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const path = try seedFile(allocator, io, &tmp, "find.txt", "one ONE one");
-    defer allocator.free(path);
-    const window = try TestWindow.init(allocator, io, &.{path}, 80, 20);
-    defer window.deinit();
-    const wb = window.workbench;
-    const editor = wb.activeTab().?.editor;
-    const FindController = @import("../vs/editor/contrib/find/browser/findController.zig").FindController;
-    try editor.setSelection(.{ .startLineNumber = 1, .startColumn = 1, .endLineNumber = 1, .endColumn = 4 });
-    try wb.commands.execute("actions.findWithSelection");
-    const controller = editor.getContribution(FindController).?;
-    try std.testing.expectEqualStrings("one", controller.state.search_string);
-    try wb.commands.execute("toggleFindCaseSensitive");
-    try std.testing.expect(controller.state.matchCase());
-    try wb.commands.execute("editor.action.selectAllMatches");
-    try std.testing.expectEqual(@as(usize, 2), editor.cursorCount());
-    try controller.find_widget.replace_input.setValue("two");
-    try wb.commands.execute("editor.action.replaceAll");
-    const line = try editor.model.getLineContent(1);
-    defer line.deinit();
-    try std.testing.expectEqualStrings("two ONE two", line.items);
-    try wb.commands.execute("closeFindWidget");
-    try std.testing.expect(!controller.isOpen());
-}
-
 test "Remaining commands: whole-line edits preserve selections and undo" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
@@ -7557,44 +7363,6 @@ test "Remaining commands: indentation pick changes model settings" {
     wb.ui_window.document().dispatchEvent(&enter);
     try std.testing.expect(editor.model.getOptions().insertSpaces);
     try std.testing.expectEqual(@as(usize, 3), editor.model.getOptions().tabSize);
-}
-
-test "Remaining commands: find with arguments and match picker navigate live" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const path = try seedFile(allocator, io, &tmp, "findargs.txt", "one ONE one\none");
-    defer allocator.free(path);
-    const window = try TestWindow.init(allocator, io, &.{path}, 80, 20);
-    defer window.deinit();
-    const wb = window.workbench;
-    const editor = wb.activeTab().?.editor;
-    const FindController = @import("../vs/editor/contrib/find/browser/findController.zig").FindController;
-    const args = try std.json.parseFromSlice([]const std.json.Value, allocator, "[{\"searchString\":\"one\",\"replaceString\":\"two\",\"isCaseSensitive\":true}]", .{});
-    defer args.deinit();
-    const argument = @import("../vs/platform/commands/common/commands.zig").CommandArgument;
-    try std.testing.expect(try wb.commands.platform.executeWithArgument("editor.actions.findWithArgs", argument.from([]const std.json.Value, &args.value)));
-    const controller = editor.getContribution(FindController).?;
-    try std.testing.expect(controller.isOpen());
-    try std.testing.expect(controller.state.is_replace_revealed);
-    try std.testing.expectEqualStrings("one", controller.find_widget.find_input.getValue());
-    try std.testing.expectEqualStrings("two", controller.find_widget.replace_input.getValue());
-    try std.testing.expectEqual(@as(usize, 3), controller.state.matches_count);
-    const keys = &wb.context_keys;
-    try std.testing.expect(keys.getValue("findWidgetVisible").boolean);
-    try wb.commands.execute("editor.action.goToMatchFindAction");
-    const picker = wb.quick_access.inputService().pickerRef();
-    try picker.setValue("99");
-    try std.testing.expect(picker.validation_message.len != 0);
-    try picker.setValue("-1");
-    try std.testing.expectEqual(@as(usize, 2), editor.getSelection().positionLineNumber);
-    try std.testing.expectEqualStrings("", picker.validation_message);
-    var enter = ui.KeyEvent{ .key = .enter };
-    wb.ui_window.document().dispatchEvent(&enter);
-    try std.testing.expect(!wb.quick_access.isOpen());
-    try wb.commands.execute("closeFindWidget");
-    try std.testing.expect(!keys.getValue("findWidgetVisible").boolean);
 }
 
 test "Remaining commands: terminal scroll extremes and persisted default profile" {
@@ -8177,53 +7945,6 @@ test "Workbench: shutdown disposes Quick Diff while the decorated editor is aliv
     try std.testing.expectEqual(@as(usize, 0), editor.lineDecorationsWidth());
     try std.testing.expect(wb.quick_diff.instance == null);
     try std.testing.expect(wb.core.instantiation_ready);
-}
-
-test "Workbench: viewport semantic tokens defer configuration reads on scroll" {
-    const a = std.testing.allocator;
-    const io = std.testing.io;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    try tmp.dir.writeFile(io, .{ .sub_path = "viewport.txt", .data = "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n" });
-    const path = try tmp.dir.realPathFileAlloc(io, "viewport.txt", a);
-    defer a.free(path);
-    const window = try TestWindow.init(a, io, &.{path}, 80, 12);
-    defer window.deinit();
-    const wb = window.workbench;
-    try wb.language_extensions.enable();
-    const editor = wb.activeTab().?.editor;
-    const viewport = editor.getContribution(@import("../vs/editor/contrib/semanticTokens/browser/viewportSemanticTokens.zig").ViewportSemanticTokensContribution).?;
-    const feature = viewport.services.?.document;
-    const previous = feature.configuration.?;
-    try std.testing.expect(viewport.model == editor.model);
-    const config = @import("../vs/platform/configuration/common/configuration.zig");
-    const Model = @import("../vs/editor/common/model/textModel.zig").TextModel;
-    const Probe = struct {
-        delegate: @TypeOf(previous),
-        calls: usize = 0,
-        fn get(context: *anyopaque, model: *Model, key: []const u8) ?*const config.Value {
-            const self: *@This() = @ptrCast(@alignCast(context));
-            self.calls += 1;
-            return self.delegate.getValue(model, key);
-        }
-        fn update(context: *anyopaque, model: *Model, key: []const u8, value: ?config.Value, target: ?config.ConfigurationTarget) !void {
-            const self: *@This() = @ptrCast(@alignCast(context));
-            try self.delegate.updateValue(model, key, value, target);
-        }
-    };
-    var probe = Probe{ .delegate = previous };
-    feature.configuration = .{ .context = &probe, .get_value = Probe.get, .update_value = Probe.update };
-    defer feature.configuration = previous;
-    viewport.timer.cancel();
-    try std.testing.expect(editor.setScrollTop(5));
-    try std.testing.expectEqual(@as(usize, 0), probe.calls);
-    const deadline = viewport.timer.at orelse return error.ExpectedViewportDeadline;
-    for (0..1000) |_| {
-        if (viewport.timer.at == null) break;
-        _ = wb.window_events.dispatch(deadline);
-    }
-    try std.testing.expect(viewport.timer.at == null);
-    try std.testing.expect(probe.calls > 0);
 }
 
 test "Workbench: language hover preserves provider content and copies only the selected part" {

@@ -11,9 +11,7 @@ const editor_all = @import("../../../../editor.all.zig");
 pub fn Tests(comptime ViewType: type) type {
     return struct {
         const View = ViewType;
-        const std = @import("std");
         const Allocator = std.mem.Allocator;
-        const ui = @import("ui");
 
         const Editor = @import("../../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 
@@ -966,6 +964,175 @@ pub fn Tests(comptime ViewType: type) type {
             _ = try view.dispatchMouse(&up);
 
             try std.testing.expectEqual(width_cells -| 10, widget.preferred_width);
+        }
+    };
+}
+
+const std = @import("std");
+const RegisteredFind = @import("../../browser/findController.zig").FindController;
+const Io = std.Io;
+const ui = @import("ui");
+
+pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, comptime window_fixture: type) type {
+    const TestWindow = window_fixture.TestWindow(Desktop.TerminalWorkbench, createView);
+    const renderFrame = Desktop.renderFrame;
+    const seedFile = window_fixture.seedFile;
+    return struct {
+        test "Find reads language options before paint and observes settings changes immediately" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try seedFile(allocator, io, &tmp, "file.json", "{}");
+            defer allocator.free(path);
+            const settings = try seedFile(allocator, io, &tmp, "settings.json",
+                \\{
+                \\    "[json]": { "editor.find.cursorMoveOnType": false, "editor.find.history": "never" },
+                \\    "editor.find.seedSearchStringFromSelection": false,
+                \\    "editor.find.autoFindInSelection": true
+                \\}
+            );
+            defer allocator.free(settings);
+            const workbench_window = try TestWindow.init(allocator, io, &.{path}, 60, 12);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+            try workbench.setUserSettingsPaths(&.{settings});
+            const find = workbench.activeTab().?.editor.getContribution(RegisteredFind).?;
+            try std.testing.expect(!find.model.cursor_move_on_type);
+            try std.testing.expect(!find.widget().history_enabled);
+            try std.testing.expectEqual(.never, find.seed_search_string_from_selection);
+            try std.testing.expectEqual(.always, find.auto_find_in_selection);
+
+            try workbench.setUserConfigurationValue("editor.find.loop", .{ .bool = false });
+            try std.testing.expect(!find.state.loop);
+            try workbench.setUserConfigurationValue("editor.find.loop", null);
+            try std.testing.expect(find.state.loop);
+        }
+
+        test "Workbench: the find bar reserves a view-zone row" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+
+            const path = try seedFile(allocator, io, &tmp, "find_zone.txt", "alpha\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n17\n18\n19");
+            defer allocator.free(path);
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{path}, 60, 12);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+            const tab = workbench.activeTab().?;
+            try tab.ensureControllers();
+            const find = tab.editor.getContribution(RegisteredFind).?.widget();
+            find.open();
+            // The model-anchored zone is present before the next paint, rather than
+            // being discovered by a top-inset comparison during Tab.paint.
+            const zone = find.view_zone_id orelse return error.TestExpectedFindZone;
+            try std.testing.expectEqual(@as(usize, 1), find.view_zone_height);
+            try std.testing.expectEqual(@as(usize, 1), tab.editor.visibleRowOfViewLine(1).?);
+            try std.testing.expectEqual(@as(usize, 0), tab.top_view_zone_rows);
+            var saved = try tab.editor.saveViewState(allocator);
+            defer saved.deinit(allocator);
+            const find_json = (try saved.contributionsState.getJson(allocator, @import("../../browser/findController.zig").FindController.ID)) orelse return error.MissingFindState;
+            defer allocator.free(find_json);
+            const find_state = try std.json.parseFromSlice(struct { widgetViewZoneVisible: bool, scrollTop: usize }, allocator, find_json, .{});
+            defer find_state.deinit();
+            try std.testing.expect(find_state.value.widgetViewZoneVisible);
+
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try renderFrame(workbench, &out.writer);
+
+            const pane = workbench.part.group_views.items[0];
+            const top = pane.rect.y.snap() + pane.chromeHeight();
+            const row = try workbench.ui_window.grid().rowText(allocator, top + 1);
+            defer allocator.free(row);
+            try std.testing.expect(std.mem.indexOf(u8, row, "alpha") != null);
+            try std.testing.expectEqual(@as(usize, 0), tab.top_view_zone_rows);
+
+            _ = tab.editor.scrollViewLines(3);
+            try std.testing.expectEqualStrings(zone, find.view_zone_id.?);
+            try std.testing.expect(!find.getViewState().widgetViewZoneVisible);
+            try renderFrame(workbench, &out.writer);
+            try std.testing.expectEqual(@as(usize, 0), tab.top_view_zone_rows);
+            try tab.editor.restoreViewState(saved);
+            try std.testing.expect(find.getViewState().widgetViewZoneVisible);
+            try std.testing.expectEqual(@as(usize, 1), tab.editor.visibleRowOfViewLine(1).?);
+
+            find.toggleReplace();
+            try std.testing.expectEqualStrings(zone, find.view_zone_id.?);
+            try std.testing.expectEqual(@as(usize, 2), find.view_zone_height);
+            find.setAddExtraSpaceOnTop(false);
+            try std.testing.expect(find.view_zone_id == null);
+            try std.testing.expectEqual(@as(usize, 0), tab.editor.visibleRowOfViewLine(1).?);
+            find.close();
+        }
+
+        test "Remaining commands: find navigation and replacement share the find controller" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try seedFile(allocator, io, &tmp, "find.txt", "one ONE one");
+            defer allocator.free(path);
+            const window = try TestWindow.init(allocator, io, &.{path}, 80, 20);
+            defer window.deinit();
+            const wb = window.workbench;
+            const editor = wb.activeTab().?.editor;
+            const FindController = @import("../../browser/findController.zig").FindController;
+            try editor.setSelection(.{ .startLineNumber = 1, .startColumn = 1, .endLineNumber = 1, .endColumn = 4 });
+            try wb.commands.execute("actions.findWithSelection");
+            const controller = editor.getContribution(FindController).?;
+            try std.testing.expectEqualStrings("one", controller.state.search_string);
+            try wb.commands.execute("toggleFindCaseSensitive");
+            try std.testing.expect(controller.state.matchCase());
+            try wb.commands.execute("editor.action.selectAllMatches");
+            try std.testing.expectEqual(@as(usize, 2), editor.cursorCount());
+            try controller.find_widget.replace_input.setValue("two");
+            try wb.commands.execute("editor.action.replaceAll");
+            const line = try editor.model.getLineContent(1);
+            defer line.deinit();
+            try std.testing.expectEqualStrings("two ONE two", line.items);
+            try wb.commands.execute("closeFindWidget");
+            try std.testing.expect(!controller.isOpen());
+        }
+
+        test "Remaining commands: find with arguments and match picker navigate live" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try seedFile(allocator, io, &tmp, "findargs.txt", "one ONE one\none");
+            defer allocator.free(path);
+            const window = try TestWindow.init(allocator, io, &.{path}, 80, 20);
+            defer window.deinit();
+            const wb = window.workbench;
+            const editor = wb.activeTab().?.editor;
+            const FindController = @import("../../browser/findController.zig").FindController;
+            const args = try std.json.parseFromSlice([]const std.json.Value, allocator, "[{\"searchString\":\"one\",\"replaceString\":\"two\",\"isCaseSensitive\":true}]", .{});
+            defer args.deinit();
+            const argument = @import("../../../../../platform/commands/common/commands.zig").CommandArgument;
+            try std.testing.expect(try wb.commands.platform.executeWithArgument("editor.actions.findWithArgs", argument.from([]const std.json.Value, &args.value)));
+            const controller = editor.getContribution(FindController).?;
+            try std.testing.expect(controller.isOpen());
+            try std.testing.expect(controller.state.is_replace_revealed);
+            try std.testing.expectEqualStrings("one", controller.find_widget.find_input.getValue());
+            try std.testing.expectEqualStrings("two", controller.find_widget.replace_input.getValue());
+            try std.testing.expectEqual(@as(usize, 3), controller.state.matches_count);
+            const keys = &wb.context_keys;
+            try std.testing.expect(keys.getValue("findWidgetVisible").boolean);
+            try wb.commands.execute("editor.action.goToMatchFindAction");
+            const picker = wb.quick_access.inputService().pickerRef();
+            try picker.setValue("99");
+            try std.testing.expect(picker.validation_message.len != 0);
+            try picker.setValue("-1");
+            try std.testing.expectEqual(@as(usize, 2), editor.getSelection().positionLineNumber);
+            try std.testing.expectEqualStrings("", picker.validation_message);
+            var enter = ui.KeyEvent{ .key = .enter };
+            wb.ui_window.document().dispatchEvent(&enter);
+            try std.testing.expect(!wb.quick_access.isOpen());
+            try wb.commands.execute("closeFindWidget");
+            try std.testing.expect(!keys.getValue("findWidgetVisible").boolean);
         }
     };
 }
