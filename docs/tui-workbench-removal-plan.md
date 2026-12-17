@@ -4,6 +4,10 @@
 retired. The executable has no production import of `src/tui/`. The
 [ownership ledger](workbench-shell-inventory.md) lists the remaining desktop
 adapters, their direct importers and the tests covering each extraction.
+The [macOS release checkpoint](#macos-release-checkpoint-at-7c1892da9)
+covers the startup fixes and fresh install. Remaining review work includes
+method-level comparisons behind the grouped inventory, regression coverage
+for those differences and moving owner-specific tests out of the TUI suite.
 
 | Area | Implemented | Still open |
 | --- | --- | --- |
@@ -2768,3 +2772,66 @@ After correcting it, `zig build test-tui -Dtest-filter=status -Dfast-dev -j3 --s
 passed 49/49 tests. These counts cover the status filter only.
 See the [status bar audit](workbench-audit.md#status-bar-entry-commands-and-presentation)
 for the event, command and retention differences.
+
+### macOS release checkpoint at `7c1892da9`
+
+Apple Silicon, Zig 0.17.1, Debug with symbols, VS Code `e31c2e52`
+and vscode-textmate `5fc17580`. The earlier `bf797a080` install passed
+the offline suite. The parallel TUI run crashed in the F4 fold-glyph
+case in Multi Diff. Running `zig build test-tui -Dtest-filter='F4 clicks' -Dtest-workers=1 -j2 --summary all`
+reproduced the crash without other tests. After the initial configuration
+binding moved before Ready, the TUI run completed that case and reported
+a changed command palette fixture and two 2,552-byte leaks during
+Problems reload. The leaks also reproduced with only the reload case.
+FilterOptions now finishes allocation before transferring its arena.
+The final TUI run completed both cases without a leak or crash. The [startup comparison](workbench-audit.md#configuration-before-the-first-editor)
+describes the variant change and the palette precondition.
+
+| Check | Result |
+| --- | --- |
+| `zig build check check-tests check-workbench ui-test test-e2e-runner test test-extension-host -Dtest-workers=4 -j2 --summary all` | 218/218 steps, 5,334 passed and 106 skipped among the tests executed. TUI passed 2,491 with 96 skipped, workbench passed 2,797 with eight skipped and extension host passed 43 with two skipped. Unchanged layers used cached results. Zero production import exceptions and 178 scripts validated. |
+| `zig build install bench-open -Dbench-filter='benchmark: startup' -Dbench-file="$fixture" -j2 --summary all` | 396/396 steps, two benchmark cases passed. |
+| `zig build test-e2e-local -Dtest-workers=4 --prefix "$prefix" -- --suite offline --artifacts-dir "$artifacts"` | 86 passed, zero failed on a fresh install, including the real Git pager. The executable matched `zig-out/bin/minecode` byte for byte. |
+| Separate installed PTYs | Streaming text appeared before EOF, subsequent chunks preserved split UTF-8, and cancellation with an open writer and normal EOF both quit cleanly. Empty and redirected input passed byte comparisons. Both merge choices saved the expected result with Ctrl+S, preserved all three sources and quit cleanly. |
+
+The fixed input was the 1,507-line copy of `77bfe5bd2:src/tui/app.zig`.
+Six invocations per Debug benchmark binary alternated the order of
+the builds with seed `0x42`. The range includes the first run.
+
+| Startup measure | `77bfe5bd2` | `7c1892da9` |
+| --- | ---: | ---: |
+| Median through the first frame | 113.43 ms | 88.75 ms |
+| Range through the first frame | 110.76–206.78 ms | 87.99–175.78 ms |
+| Median first frame alone | 29.49 ms | 27.52 ms |
+| Allocations through the first frame | 28,767 | 15,216 |
+| Requested bytes through the first frame | 25,429,916 | 22,818,169 |
+| First frame allocations alone | 2,275 | 1,447 |
+| Requested bytes for the first frame alone | 3,112,319 | 2,874,149 |
+| Live bytes after the first frame | 15,221,337 | 15,446,771 |
+| Live bytes after disposal | 0 | 0 |
+
+The extra 225,434 live bytes at first presentation break down into
+280,562 more in workbench creation and opening, 2,032 fewer in SCM
+and 53,096 fewer in the frame. Compared with the previous checkpoint
+at `938edf9fc`, the live total increased by 1,160 bytes and total
+requested bytes fell by 114,524.
+
+The shorter installed check used identical `share` and `lib` trees and
+a fresh profile and extension directory per 120×28 PTY launch. Each
+binary ran twice in reverse order on the second pass. The timer measured
+launch until fixture text appeared, then 64 paced arrow responses per
+launch through cursor presentation. The p95 uses the nearest rank.
+
+| Installed measure | `77bfe5bd2` | `7c1892da9` |
+| --- | ---: | ---: |
+| Launch times | 557.07 and 436.60 ms | 481.98 and 382.08 ms |
+| Median arrow response, 128 samples | 16.66 ms | 12.81 ms |
+| p95 arrow response | 20.10 ms | 18.87 ms |
+| Slowest response | 31.40 ms | 23.37 ms |
+| CPU time during four seconds idle, each run | 0.00 s | 0.01 s |
+| Idle output, each run | 0 bytes | 0 bytes |
+
+The idle difference is one reporting increment. The prior eight-launch
+comparison also observed a maximum of 0.01 seconds. These two runs per
+build are a spot check. Linux, Windows ConPTY and the online suite were
+not exercised here.
