@@ -1335,11 +1335,11 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             try tmp.dir.writeFile(io, .{ .sub_path = "untracked.txt", .data = "untracked\n" });
             if (!try runGitTest(allocator, root, &.{ "add", "staged.txt" })) return error.SkipZigTest;
 
-            const path = try std.fmt.allocPrint(allocator, "{s}/a.txt", .{root});
+            const path = try std.fs.path.join(allocator, &.{ root, "a.txt" });
             defer allocator.free(path);
-            const staged_path = try std.fmt.allocPrint(allocator, "{s}/staged.txt", .{root});
+            const staged_path = try std.fs.path.join(allocator, &.{ root, "staged.txt" });
             defer allocator.free(staged_path);
-            const untracked_path = try std.fmt.allocPrint(allocator, "{s}/untracked.txt", .{root});
+            const untracked_path = try std.fs.path.join(allocator, &.{ root, "untracked.txt" });
             defer allocator.free(untracked_path);
 
             const workbench_window = try TestWindow.init(allocator, io, &.{path}, 100, 30);
