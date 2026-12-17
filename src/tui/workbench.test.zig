@@ -24444,6 +24444,7 @@ test "Remaining commands: symbol peek and open to side use provider targets" {
     try std.testing.expect(keys.getValue("referenceSearchVisible").boolean);
     try std.testing.expectEqual(@as(usize, 3), editor.modelCursorPosition().lineNumber);
     try wb.commands.execute("openReference");
+    try std.testing.expect(wb.definitions_peek.peek == null);
     try std.testing.expectEqual(@as(usize, 1), editor.modelCursorPosition().lineNumber);
     try std.testing.expect(!keys.getValue("referenceSearchVisible").boolean);
     try wb.commands.execute("editor.action.peekDefinition");

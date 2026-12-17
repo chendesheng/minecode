@@ -156,7 +156,7 @@ const hover_actions = @import("../../editor/contrib/hover/browser/hoverActions.z
 const MarkdownPreviewManager = @import("../../../extensions/markdown-language-features/src/preview/previewManager.zig").MarkdownPreviewManager;
 const ImagePreviewEditorInput = @import("../contrib/mediaPreview/browser/imagePreviewEditorInput.zig").ImagePreviewEditorInput;
 const std_uri = @import("../../base/common/stdUri.zig");
-const definitions_peek_controller = @import("../../editor/contrib/gotoSymbol/browser/peek/definitionsPeekController.zig");
+const definitions_peek_controller = @import("../../editor/contrib/gotoSymbol/browser/peek/referencesController.zig");
 const MarkerService = @import("../../platform/markers/common/markerService.zig").MarkerService;
 const EditorFeatures = @import("../workbench.common.main.zig").EditorFeatures;
 const Position = @import("../../editor/common/core/position.zig").Position;
@@ -469,7 +469,7 @@ pub const TerminalWorkbench = struct {
         self.references_view_registered = false;
         self.sticky_definition = .{};
         self.focus_hints = null;
-        self.definitions_peek = .{ .allocator = allocator, .navigate_context = self, .navigate_fn = definitionsPeekNavigate };
+        self.definitions_peek = .{ .allocator = allocator, .editors = &self.code_editor_api };
         self.markers_controller = markers_window_controller.Controller.init(allocator);
         self.allocator = allocator;
         self.view_factory = view_factory;
@@ -2791,7 +2791,7 @@ pub const TerminalWorkbench = struct {
             self.allocator.free(links);
         }
         if (links.len == 0) return;
-        self.navigateDefinitionLinks(links, position);
+        self.definitions_peek.navigate(tab, links, position);
     }
 
     const InlayNavigation = @import("../../editor/contrib/inlayHints/browser/inlayHintsMenu.zig").NavigationKind;
@@ -2826,27 +2826,14 @@ pub const TerminalWorkbench = struct {
             };
             self.showDefinitionsPeek(links, location.range.getStartPosition(), title);
         } else {
-            self.navigateDefinitionLinks(links, location.range.getStartPosition());
+            self.definitions_peek.navigate(tab, links, location.range.getStartPosition());
         }
         return true;
-    }
-
-    fn navigateDefinitionLinks(self: *TerminalWorkbench, links: []const @import("../../editor/common/languages.zig").LocationLink, anchor: @import("../../editor/common/core/position.zig").Position) void {
-        if (links.len == 1) {
-            self.navigateToLink(links[0], .{}) catch {};
-            return;
-        }
-        self.showDefinitionsPeek(links, anchor, "Definitions");
     }
 
     pub fn showDefinitionsPeek(self: *TerminalWorkbench, links: []const @import("../../editor/common/languages.zig").LocationLink, anchor: @import("../../editor/common/core/position.zig").Position, title: []const u8) void {
         const tab = self.activeTab() orelse return;
         self.definitions_peek.show(tab, links, anchor, title);
-    }
-
-    fn definitionsPeekNavigate(context: *anyopaque, link: @import("../../editor/common/languages.zig").LocationLink) void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        self.navigateToLink(link, .{}) catch {};
     }
 
     fn attachLanguageContributionServices(self: *TerminalWorkbench, tab: *Tab) void {

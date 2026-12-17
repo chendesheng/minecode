@@ -1,7 +1,5 @@
-// Lifecycle controller for the terminal Definitions/References peek. The peek
-// widget and its state live in the editor contribution; this owner keeps the
-// active Tab, dispose/model listeners and the peek pointer together instead of
-// leaving that state on TerminalWorkbench.
+// Port of src/vs/editor/contrib/gotoSymbol/browser/peek/referencesController.ts.
+// The terminal widget is scoped to the source tab and its model lifetime.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Position = @import("../../../../common/core/position.zig").Position;
@@ -17,8 +15,12 @@ pub fn Controller(comptime Tab: type) type {
         owner: ?*Tab = null,
         dispose_listener: ?usize = null,
         model_listener: ?usize = null,
-        navigate_context: *anyopaque,
-        navigate_fn: *const fn (*anyopaque, LocationLink) void,
+        editors: *const @import("../../../../browser/services/codeEditorService.zig").ICodeEditorService,
+
+        pub fn navigate(self: *Self, tab: *Tab, links: []const LocationLink, anchor: Position) void {
+            if (links.len == 1) return self.openReference(links[0]);
+            self.show(tab, links, anchor, "Definitions");
+        }
 
         pub fn show(
             self: *Self,
@@ -71,7 +73,22 @@ pub fn Controller(comptime Tab: type) type {
 
         fn navigateCallback(context: *anyopaque, link: LocationLink) void {
             const self: *Self = @ptrCast(@alignCast(context));
-            self.navigate_fn(self.navigate_context, link);
+            // Closing the widget releases the entry and its URI.
+            const uri = self.allocator.dupe(u8, link.uri) catch return;
+            defer self.allocator.free(uri);
+            var target = link;
+            target.uri = uri;
+            self.dismiss();
+            self.openReference(target);
+        }
+
+        fn openReference(self: *Self, link: LocationLink) void {
+            self.editors.openCodeEditor(.{
+                .resource = std.Uri.parse(link.uri) catch return,
+                .selection = link.target_selection_range,
+                .selection_utf16 = link.target_selection_range_utf16,
+                .pinned = true,
+            }) catch |err| std.log.scoped(.references).warn("Cannot open reference: {s}", .{@errorName(err)});
         }
     };
 }

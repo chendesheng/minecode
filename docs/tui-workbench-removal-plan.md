@@ -348,7 +348,8 @@ provider command host is now built by `CommandRegistry.commandHost` instead of
 a terminal-window callback adapter, and command-keybinding label lookup lives
 in the keybinding service module against the window's service slot, and the
 Definitions/References peek tab/listener lifecycle moved into a
-`definitionsPeekController.Controller` in the goto-symbol contribution. The
+`referencesController.Controller` in the goto-symbol contribution. It
+closes the widget before asking `ICodeEditorService` to open a reference. The
 local task service's terminal host moved out of TerminalWorkbench into
 `src/vs/workbench/contrib/tasks/browser/taskTerminalHost.zig`; its controller
 owns the task service, recent-task storage, task-to-terminal reuse map and
