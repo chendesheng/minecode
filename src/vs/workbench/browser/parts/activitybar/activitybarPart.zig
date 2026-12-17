@@ -33,6 +33,8 @@ const context_menu_service = @import("../../../../platform/contextview/browser/c
 const PaneService = @import("../../../services/panecomposite/browser/panecomposite.zig").IPaneCompositePartService;
 const GlobalActivityActionViewItem = @import("../globalCompositeBar.zig").GlobalActivityActionViewItem;
 const Part = @import("../../part.zig").Part;
+const config_keys = @import("../../../../platform/configuration/common/configuration.zig");
+const WorkspaceContextService = @import("../../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService;
 
 pub const ActivityBarPart = struct {
     base: Part,
@@ -244,11 +246,11 @@ pub const ActivityBarPart = struct {
         try self.base.fireChange();
     }
 
-    pub fn bindConfiguration(self: *ActivityBarPart, binding: *@import("../../../services/configuration/browser/configurationService.zig").ConfigurationService) !void {
+    pub fn bindConfiguration(self: *ActivityBarPart, binding: config_keys.IConfigurationService, workspace: *const WorkspaceContextService) !void {
         const key = @import("../../../services/layout/browser/layoutService.zig").LayoutSettings.activity_bar_compact;
-        try self.base.bindSettings(binding, ActivityBarPart, &.{key}, struct {
+        try self.base.bindSettings(binding, workspace, ActivityBarPart, &.{key}, struct {
             fn apply(part: *ActivityBarPart, config: anytype, root: ?[]const u8) !void {
-                const value = config.getValue(key, .{ .resource = root });
+                const value = config.getValueWithOverrides(key, .{ .resource = root });
                 try part.setCompact(if (value != null and value.?.* == .bool) value.?.bool else false);
             }
         }.apply);

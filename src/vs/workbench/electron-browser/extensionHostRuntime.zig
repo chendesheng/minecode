@@ -10,7 +10,7 @@ const std = @import("std");
 const ui = @import("ui");
 const Extensions = @import("../api/browser/extensionHostAdapter.zig").Extensions;
 const ExtensionServices = @import("../api/browser/extensionHostServices.zig").Services;
-const ConfigurationService = @import("../services/configuration/browser/configurationService.zig").ConfigurationService;
+const config_mod = @import("../../platform/configuration/common/configuration.zig");
 const abstract = @import("../services/extensions/common/abstractExtensionService.zig");
 const Service = @import("../contrib/extensions/browser/extensionsWorkbenchService.zig").ExtensionsWorkbenchService;
 const dispatch = @import("../../base/common/windowDispatch.zig");
@@ -24,7 +24,7 @@ pub const RuntimeHost = struct {
     allocator: std.mem.Allocator,
     ui_window: *ui.Window,
     services: *ServiceCollection,
-    configuration: *const ?*ConfigurationService,
+    configuration: config_mod.IConfigurationService,
     api: ExtensionServices,
 };
 
@@ -373,7 +373,7 @@ pub const ExtensionHostRuntime = struct {
             return;
         }
         try abstract.doHandleExtensionPoints(self.runtime_host.api.extension_points, null, &.{});
-        if (self.runtime_host.configuration.*) |configuration| try configuration.reload();
+        try self.runtime_host.configuration.reloadConfiguration();
         self.acceptRestartInventory();
         try self.service.setRuntimeStatusService(null);
         self.restarting = false;

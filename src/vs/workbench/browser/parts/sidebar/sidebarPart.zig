@@ -45,6 +45,8 @@ pub const CompositeBarPosition = pane.CompositeBarPosition;
 
 const ViewPaneContainer = @import("../views/viewPaneContainer.zig").ViewPaneContainer;
 const DropDestination = @import("../views/viewPaneContainer.zig").DropDestination;
+const config_keys = @import("../../../../platform/configuration/common/configuration.zig");
+const WorkspaceContextService = @import("../../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService;
 
 const Part = @import("../../part.zig").Part;
 
@@ -506,9 +508,9 @@ pub const SidebarPart = struct {
         return @max(default_width, optimal_width);
     }
 
-    pub fn bindConfiguration(self: *SidebarPart, binding: *@import("../../../services/configuration/browser/configurationService.zig").ConfigurationService) !void {
+    pub fn bindConfiguration(self: *SidebarPart, binding: config_keys.IConfigurationService, workspace: *const WorkspaceContextService) !void {
         const settings = layout_service.LayoutSettings;
-        try self.base.bindSettings(binding, SidebarPart, &.{
+        try self.base.bindSettings(binding, workspace, SidebarPart, &.{
             settings.activity_bar_location, settings.activity_bar_auto_hide, settings.always_show_header_actions,
         }, struct {
             fn apply(part: *SidebarPart, config: anytype, root: ?[]const u8) !void {

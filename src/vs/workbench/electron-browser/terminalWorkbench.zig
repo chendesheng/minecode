@@ -574,6 +574,7 @@ pub const TerminalWorkbench = struct {
         self.search_window = undefined;
         self.search_window.view = null;
         self.search_window.service = null;
+        self.search_window.workspace_listener = null;
         self.settings_editor_factory = null;
         self.lifecycle = .init(allocator);
         errdefer self.lifecycle.deinit();
@@ -703,7 +704,7 @@ pub const TerminalWorkbench = struct {
         errdefer self.configured_languages.deinit();
         self.files_configuration = .{ .allocator = self.allocator, .marker_service = &self.marker_service, .configuration = &self.configuration_api, .workspace = self.workspace, .on_did_change_readonly = .init(self.allocator) };
         errdefer self.files_configuration.deinit();
-        self.editor_configuration = .{ .files_configuration = &self.files_configuration, .part = self.part, .io = self.io, .configuration = self.configuration.?, .theme = &self.theme_controller.theme_palette, .tab_focus = &self.tab_focus };
+        self.editor_configuration = .{ .files_configuration = &self.files_configuration, .part = self.part, .io = self.io, .configuration = self.configuration_api, .theme = &self.theme_controller.theme_palette, .tab_focus = &self.tab_focus };
         try self.editor_configuration.attach();
         errdefer self.editor_configuration.deinit();
         self.markdown_previews = .{
@@ -727,7 +728,7 @@ pub const TerminalWorkbench = struct {
         self.group_actions = .{
             .part = self.part,
             .transfer = self.groupTransferHost(),
-            .configuration = &self.configuration,
+            .configuration = self.configuration_api,
             .dialog_service = &self.dialog_api,
             .history = &self.history,
         };
@@ -755,7 +756,7 @@ pub const TerminalWorkbench = struct {
                 .tabs = &self.tabs_input,
                 .tabs_options = .{
                     .drop_target = &self.editor_drop_target,
-                    .configuration = &self.configuration,
+                    .configuration = self.configuration_api,
                     .workspace = self.workspace.getWorkspace(),
                     .theme_service = &self.theme_controller.theme_service,
                     .palette = &self.theme_controller.theme_palette,
@@ -778,7 +779,7 @@ pub const TerminalWorkbench = struct {
         self.context_view_service = .{ .layout_service = self.layout.interface().base };
         self.context_view_api = self.context_view_service.interface();
         errdefer self.context_view_service.deinit();
-        try self.breadcrumbs.init(allocator, self.io, self.part, self.workspace, configuration, outlines, .{
+        try self.breadcrumbs.init(allocator, self.io, self.part, self.workspace, configuration.interface(), outlines, .{
             .context = self,
             .editors = &self.editor_api,
             .commands = &self.commands.platform,
@@ -802,7 +803,7 @@ pub const TerminalWorkbench = struct {
         self.editor_drop_target = .{
             .allocator = allocator,
             .part = self.part,
-            .configuration = &self.configuration,
+            .configuration = self.configuration_api,
             .theme_palette = &self.theme_controller.theme_palette,
             .surface = self.ui_window,
             .themes = &self.theme_controller.theme_service,
@@ -918,6 +919,7 @@ pub const TerminalWorkbench = struct {
             .window = &self.window_events,
         };
         self.search_window.bindEditorFactory();
+        try self.search_window.bindWorkspace();
         self.symbol_navigation = .{
             .window = &self.window_events,
             .allocator = allocator,
@@ -1596,7 +1598,7 @@ pub const TerminalWorkbench = struct {
             .allocator = self.allocator,
             .ui_window = self.ui_window,
             .services = &self.services,
-            .configuration = &self.configuration,
+            .configuration = self.configuration_api,
             .api = self.extensionHostServices(),
         };
     }
@@ -1775,7 +1777,7 @@ pub const TerminalWorkbench = struct {
         // outside built-in extension activation.
         self.scm.unmountViews();
         self.workspace_extensions.git.deinit();
-        self.search_window.destroy();
+        self.search_window.deinit();
         self.deinitShellModels();
         self.icon_registry.deinit();
         self.language_extensions.shutdown();
@@ -1925,32 +1927,27 @@ pub const TerminalWorkbench = struct {
             _ = try replacement.workspace.addFolder(path, name orelse std.fs.path.basename(path));
         }
         try replacement.setConfiguration(configuration_path);
-        self.sidebar_part.setFocused(false);
-        self.search_window.destroy();
-        // Stop the quick-open listing while the old workspace snapshot is
-        // still alive; the worker owns copies, but this keeps the ordering
-        // explicit and drops picker items that borrow old paths.
-        self.quick_access.endFileSession();
-        self.terminal_controller.clearWorkspace();
+        // Save the old workspace's view state before its folders are swapped.
+        // Search, Quick Access, Multi Diff and the terminal root update through
+        // their workspace listeners during folder-event delivery below.
         self.view_descriptor_service.saveSidebarState() catch {};
         // The context service (and its subscribers) has window lifetime.
         // Keep the previous model alive in replacement until the event has
         // delivered both added and removed folder descriptors.
         if (self.configuration) |configuration| {
             configuration.updateWorkspaceAndInitializeConfiguration(replacement) catch |err| {
-                self.terminal_controller.syncWorkspace();
                 return err;
             };
-            try self.configuration_migrations.bind(configuration);
+            self.configuration_migrations.bind(configuration) catch |err| {
+                configuration.updateWorkspaceAndInitializeConfiguration(replacement) catch {};
+                return err;
+            };
         } else {
             self.workspace.swapWorkspace(replacement);
         }
-        self.multi_diff_opening.setMultiDiffWorkspace(self.workspace);
-        self.search_window.setWorkspace(self.workspace);
-        self.terminal_controller.syncWorkspace();
+        self.sidebar_part.setFocused(false);
         try self.view_descriptor_service.resetWorkspace();
         self.layout.layout();
-        try self.quick_access.setWorkspace(self.workspace);
         try self.workspace.notifyWorkspaceFoldersChanged(replacement.getWorkspace());
         if (configuration_path) |path| {
             try self.workspaces_api.addRecentlyOpened(.{ .kind = .workspace, .path = path });

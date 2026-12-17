@@ -3,7 +3,7 @@ const std = @import("std");
 const ui = @import("ui");
 const Allocator = std.mem.Allocator;
 const time = @import("../../../../base/common/timeCompat.zig");
-const ConfigurationService = @import("../../../services/configuration/browser/configurationService.zig").ConfigurationService;
+const config = @import("../../../../platform/configuration/common/configuration.zig");
 const WorkspaceContextService = @import("../../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService;
 const QueryBuilder = @import("../../../services/search/common/queryBuilder.zig").QueryBuilder;
 const search = @import("../../../services/search/common/search.zig");
@@ -40,7 +40,7 @@ pub const SearchEditor = struct {
     } = null,
     go_to_location: bool = true,
 
-    pub fn init(allocator: Allocator, io: std.Io, service: search.ISearchService, config: Config, configuration: *ConfigurationService) !*SearchEditor {
+    pub fn init(allocator: Allocator, io: std.Io, service: search.ISearchService, search_config: Config, configuration: config.IConfigurationService) !*SearchEditor {
         const self = try allocator.create(SearchEditor);
         errdefer allocator.destroy(self);
         const form = try widget.SearchWidget.init(allocator);
@@ -51,14 +51,14 @@ pub const SearchEditor = struct {
         errdefer self.on_did_change_query_focus.deinit();
 
         form.editor_mode = true;
-        try form.setValue(.search, config.query);
-        try form.setValue(.includes, config.includes);
-        try form.setValue(.excludes, config.excludes);
-        form.match_case = config.match_case;
-        form.whole_word = config.whole_word;
-        form.regex = config.regex;
-        form.use_excludes = config.use_excludes;
-        form.details_visible = config.show_details or config.includes.len != 0 or config.excludes.len != 0 or !config.use_excludes;
+        try form.setValue(.search, search_config.query);
+        try form.setValue(.includes, search_config.includes);
+        try form.setValue(.excludes, search_config.excludes);
+        form.match_case = search_config.match_case;
+        form.whole_word = search_config.whole_word;
+        form.regex = search_config.regex;
+        form.use_excludes = search_config.use_excludes;
+        form.details_visible = search_config.show_details or search_config.includes.len != 0 or search_config.excludes.len != 0 or !search_config.use_excludes;
         const context = readContextLines(configuration);
         form.context_enabled = context > 0;
         var number: [8]u8 = undefined;
@@ -87,12 +87,12 @@ pub const SearchEditor = struct {
         self.allocator.destroy(self);
     }
 
-    pub fn configure(self: *SearchEditor, configuration: *ConfigurationService) void {
-        const behavior = configuration.getValue("search.searchEditor.doubleClickBehaviour", .{});
+    pub fn configure(self: *SearchEditor, configuration: config.IConfigurationService) void {
+        const behavior = configuration.getValue("search.searchEditor.doubleClickBehaviour");
         self.go_to_location = behavior == null or behavior.?.* != .string or std.mem.eql(u8, behavior.?.string, "goToLocation");
         self.search_on_type = configuration.getBool("search.searchOnType", true);
         self.focus_results_on_search = configuration.getBool("search.searchEditor.focusResultsOnSearch", false);
-        if (configuration.getValue("search.searchOnTypeDebouncePeriod", .{})) |value| {
+        if (configuration.getValue("search.searchOnTypeDebouncePeriod")) |value| {
             if (value.* == .integer) self.debounce = @max(value.integer, 0);
         }
     }
@@ -243,7 +243,7 @@ pub const SearchEditor = struct {
     pub fn dispatch(
         self: *SearchEditor,
         now_ms: i64,
-        configuration: *ConfigurationService,
+        configuration: config.IConfigurationService,
         workspace: *WorkspaceContextService,
         extras: []const []const u8,
         input: *SearchEditorInput,
@@ -253,23 +253,23 @@ pub const SearchEditor = struct {
             if (now_ms < deadline) return false;
             self.pending_at = null;
             self.model.delivery.timer.schedule(null);
-            const config = self.readConfigFromWidget();
-            if (config.query.len == 0) return false;
+            const search_config = self.readConfigFromWidget();
+            if (search_config.query.len == 0) return false;
             const builder = QueryBuilder.init(self.allocator, configuration, workspace);
             var query = try builder.text(.{
-                .pattern = config.query,
-                .is_case_sensitive = config.match_case,
-                .is_word_match = config.whole_word,
-                .is_regex = config.regex,
+                .pattern = search_config.query,
+                .is_case_sensitive = search_config.match_case,
+                .is_word_match = search_config.whole_word,
+                .is_regex = search_config.regex,
             }, .{
-                .include_pattern = config.includes,
-                .exclude_pattern = config.excludes,
-                .use_excludes_and_ignore_files = config.use_excludes,
+                .include_pattern = search_config.includes,
+                .exclude_pattern = search_config.excludes,
+                .use_excludes_and_ignore_files = search_config.use_excludes,
                 .extra_files = extras,
-                .surrounding_context = config.context_lines,
+                .surrounding_context = search_config.context_lines,
                 .is_smart_case = configuration.getBool("search.smartCase", false),
             });
-            self.configuration_model.updateConfig(config) catch |err| {
+            self.configuration_model.updateConfig(search_config) catch |err| {
                 query.deinit();
                 return err;
             };
@@ -286,7 +286,7 @@ pub const SearchEditor = struct {
             if (message.kind == .err) return true;
         }
         if (self.model.isSearching()) return false;
-        const setting = configuration.getValue("search.sortOrder", .{});
+        const setting = configuration.getValue("search.sortOrder");
         const order: search.SearchSortOrder = if (setting != null and setting.?.* == .string)
             search.SearchSortOrder.fromString(setting.?.string)
         else
@@ -381,8 +381,8 @@ pub const SearchEditor = struct {
     }
 };
 
-fn readContextLines(configuration: *ConfigurationService) u16 {
-    const value = configuration.getValue("search.searchEditor.defaultNumberOfContextLines", .{}) orelse return 1;
+fn readContextLines(configuration: config.IConfigurationService) u16 {
+    const value = configuration.getValue("search.searchEditor.defaultNumberOfContextLines") orelse return 1;
     return switch (value.*) {
         .integer => |number| @intCast(std.math.clamp(number, 0, std.math.maxInt(u16))),
         .null => 0,

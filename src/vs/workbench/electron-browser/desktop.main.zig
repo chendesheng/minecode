@@ -154,12 +154,12 @@ pub const DesktopMain = struct {
         try window.registerActions();
         try @import("../workbench.common.main.zig").registerMenus(&window.commands.menus);
         configuration.watchSettings(window.file_service_api, window.async_io) catch {};
-        try window.part.bindPartOptions(configuration);
-        try window.activity_bar_part.bindConfiguration(configuration);
-        try window.panel_part.bindConfiguration(configuration);
-        try window.sidebar_part.bindConfiguration(configuration);
+        try window.part.bindPartOptions(window.configuration_api);
+        try window.activity_bar_part.bindConfiguration(window.configuration_api, window.workspace);
+        try window.panel_part.bindConfiguration(window.configuration_api, window.workspace);
+        try window.sidebar_part.bindConfiguration(window.configuration_api, window.workspace);
         // The grid reads the configured part constraints on changes.
-        try window.layout.bindConfiguration(configuration);
+        try window.layout.bindConfiguration(window.configuration_api, window.workspace);
     }
 
     pub fn startup(window: *Workbench) !*@import("../../platform/instantiation/common/instantiationService.zig").InstantiationService {
@@ -632,6 +632,14 @@ fn openInitialEditors(workbench: *Workbench, request: PathsToOpen, merge_editor:
     }
 }
 
+/// Applies the launch operands once after restoration. Reload keeps its
+/// serialized editor layout, so reopening the original operands would
+/// duplicate them. A pager stream owns the editor and never opens local files.
+pub fn openLaunchEditors(workbench: *Workbench, request: PathsToOpen, merge_editor: *MergeEditor, reloading: bool) !void {
+    if (reloading) return;
+    try openInitialEditors(workbench, request, merge_editor);
+}
+
 pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const NativeParsedArgs, profile: *const vscode_profile.Profile, request: PathsToOpen, installed_extensions: []const u8, executable_dir: []const u8, log_service: ?log_module.ILogger, reload_state: *const ReloadState, next_reload_state: *ReloadState, invocation: ?*native_window.EditorInvocation) !u8 {
     const io = init.io;
     var source = if (args.pager) try stdin.Input.open(allocator, io) else null;
@@ -810,8 +818,8 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     defer if (page) |*value| value.deinit();
     if (source) |*stream| {
         page = try pager.Page.open(allocator, io, stream, workbench.text_model_api, workbench.editor_api);
-    } else if (!restored) {
-        try openInitialEditors(workbench, request, &merge_editor);
+    } else {
+        try openLaunchEditors(workbench, request, &merge_editor, reloading);
     }
 
     if (session_boot.backup_service) |*backups| {

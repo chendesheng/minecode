@@ -289,6 +289,105 @@ test "Layout: initial editors prefer a complete merge then a complete diff then 
     try std.testing.expectEqual(0, LayoutModel.resolveEditorsToOpen(.{}).files.len);
 }
 
+test "Layout and parts read workspace resource overrides through IConfigurationService" {
+    const allocator = std.testing.allocator;
+    const configuration = @import("../../../platform/configuration/common/configuration.zig");
+    const Emitter = @import("../../../base/common/event.zig").Emitter;
+    const WorkspaceContextService = @import("../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService;
+    const Panel = @import("../../browser/parts/panel/panelPart.zig").PanelPart;
+    const layout_service = @import("../../services/layout/browser/layoutService.zig");
+
+    const MockConfig = struct {
+        changes: *Emitter(configuration.Change),
+        panel_labels: configuration.Value = .{ .bool = true },
+        sidebar_position: configuration.Value = .{ .string = "left" },
+        hide_status_bar: configuration.Value = .{ .bool = true },
+        last_resource: ?[]const u8 = null,
+
+        fn getValue(_: *anyopaque, _: []const u8) ?*const configuration.Value {
+            return null;
+        }
+
+        fn getValueWithOverrides(context: *anyopaque, key: []const u8, overrides: configuration.Overrides) ?*const configuration.Value {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.last_resource = overrides.resource;
+            if (std.mem.eql(u8, key, layout_service.LayoutSettings.panel_show_labels)) return &self.panel_labels;
+            if (std.mem.eql(u8, key, layout_service.LayoutSettings.sidebar_position)) return &self.sidebar_position;
+            if (std.mem.eql(u8, key, layout_service.ZenModeSettings.hide_status_bar)) return &self.hide_status_bar;
+            return null;
+        }
+
+        fn interface(self: *@This()) configuration.IConfigurationService {
+            return .{
+                .context = self,
+                .get_value = getValue,
+                .get_value_with_overrides = getValueWithOverrides,
+                .on_did_change_configuration = self.changes,
+            };
+        }
+    };
+
+    var changes = Emitter(configuration.Change).init(allocator);
+    defer changes.deinit();
+    var config = MockConfig{ .changes = &changes };
+    const api = config.interface();
+    const workspace = try WorkspaceContextService.initWithFolders(allocator, "test", &.{"/first"});
+    defer workspace.deinit();
+
+    const layout_values = layout_service.LayoutSettingsValues.load(api, "/folder");
+    try std.testing.expectEqualStrings("/folder", config.last_resource.?);
+    try std.testing.expect(layout_values.panel_show_labels);
+    try std.testing.expectEqual(Position.left, layout_values.sidebar_position);
+
+    const zen_values = zen_mode_contribution.load(api, "/folder");
+    try std.testing.expectEqualStrings("/folder", config.last_resource.?);
+    try std.testing.expect(zen_values.hide_status_bar);
+
+    var layout = LayoutModel.init(allocator);
+    defer layout.deinit();
+    try layout.bindConfiguration(api, workspace);
+    try std.testing.expectEqualStrings("/first", config.last_resource.?);
+    try std.testing.expectEqual(Position.left, layout.getSideBarPosition());
+
+    // A keyless reload re-reads every setting from the same service.
+    config.sidebar_position = .{ .string = "right" };
+    config.last_resource = null;
+    try changes.fire(.{ .source = .DEFAULT, .keys = &.{} });
+    try std.testing.expectEqual(Position.right, layout.getSideBarPosition());
+    try std.testing.expectEqualStrings("/first", config.last_resource.?);
+
+    // Unrelated keyed changes do not re-read layout settings.
+    config.sidebar_position = .{ .string = "left" };
+    config.last_resource = null;
+    try changes.fire(.{ .source = .USER, .keys = &.{"unrelated.key"} });
+    try std.testing.expectEqual(Position.right, layout.getSideBarPosition());
+    try std.testing.expect(config.last_resource == null);
+
+    try changes.fire(.{ .source = .USER, .keys = &.{layout_service.LayoutSettings.sidebar_position} });
+    try std.testing.expectEqual(Position.left, layout.getSideBarPosition());
+    try std.testing.expectEqualStrings("/first", config.last_resource.?);
+
+    var panel = Panel.init(allocator);
+    defer panel.deinit();
+    try panel.bindConfiguration(api, workspace);
+    try std.testing.expect(panel.show_labels);
+    try std.testing.expectEqualStrings("/first", config.last_resource.?);
+
+    config.panel_labels = .{ .bool = false };
+    try changes.fire(.{ .source = .DEFAULT, .keys = &.{} });
+    try std.testing.expect(!panel.show_labels);
+
+    // The workspace context is injected separately from the settings service.
+    const replacement = try WorkspaceContextService.initWithFolders(allocator, "test", &.{"/second"});
+    workspace.swapWorkspace(replacement);
+    replacement.deinit();
+    config.panel_labels = .{ .bool = true };
+    config.last_resource = null;
+    try changes.fire(.{ .source = .DEFAULT, .keys = &.{} });
+    try std.testing.expect(panel.show_labels);
+    try std.testing.expectEqualStrings("/second", config.last_resource.?);
+}
+
 const layout_service_mod = @import("../../services/layout/browser/layoutService.zig");
 const Io = std.Io;
 const editor_options = @import("../../../editor/common/config/editorOptions.zig");

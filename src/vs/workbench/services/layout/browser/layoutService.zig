@@ -4,7 +4,6 @@
 const std = @import("std");
 const ui = @import("ui");
 const configuration = @import("../../../../platform/configuration/common/configuration.zig");
-const ConfigurationService = @import("../../configuration/browser/configurationService.zig").ConfigurationService;
 
 const Part = @import("../../../browser/part.zig").Part;
 const IDisposable = @import("../../../../base/common/lifecycle.zig").IDisposable;
@@ -228,33 +227,33 @@ pub const LayoutSettingsValues = struct {
     /// folder-level `.minecode/settings.json` layer for a resource inside the
     /// folder, so the workbench passes its workspace root; upstream
     /// `getValue(key)` resolves the window-level setting without a resource.
-    pub fn load(configuration_service: ?*ConfigurationService, resource: ?[]const u8) LayoutSettingsValues {
+    pub fn load(configuration_service: ?configuration.IConfigurationService, resource: ?[]const u8) LayoutSettingsValues {
         var values = LayoutSettingsValues{};
         const config = configuration_service orelse return values;
         const overrides: configuration.Overrides = if (resource) |path| .{ .resource = path } else .{};
-        if (config.getValue(LayoutSettings.sidebar_position, overrides)) |v| {
+        if (config.getValueWithOverrides(LayoutSettings.sidebar_position, overrides)) |v| {
             if (v.* == .string and std.mem.eql(u8, v.string, "right")) values.sidebar_position = .right;
         }
-        if (config.getValue(LayoutSettings.panel_show_labels, overrides)) |value| {
+        if (config.getValueWithOverrides(LayoutSettings.panel_show_labels, overrides)) |value| {
             if (value.* == .bool) values.panel_show_labels = value.bool;
         }
-        if (config.getValue(LayoutSettings.panel_position, overrides)) |value| {
+        if (config.getValueWithOverrides(LayoutSettings.panel_position, overrides)) |value| {
             if (value.* == .string) values.panel_position = std.meta.stringToEnum(Position, value.string) orelse .bottom;
         }
-        if (config.getValue(LayoutSettings.panel_opens_maximized, overrides)) |value| {
+        if (config.getValueWithOverrides(LayoutSettings.panel_opens_maximized, overrides)) |value| {
             if (value.* == .string) values.panel_opens_maximized = std.meta.stringToEnum(PartOpensMaximizedOptions, value.string) orelse .preserve;
         }
-        if (config.getValue(LayoutSettings.status_bar_visible, overrides)) |value| {
+        if (config.getValueWithOverrides(LayoutSettings.status_bar_visible, overrides)) |value| {
             if (value.* == .bool) values.status_bar_visible = value.bool;
         }
-        if (config.getValue(LayoutSettings.activity_bar_location, overrides)) |value| {
+        if (config.getValueWithOverrides(LayoutSettings.activity_bar_location, overrides)) |value| {
             values.activity_bar_location = activityBarPosition(value.*, .default);
         }
-        if (config.getValue(LayoutSettings.activity_bar_auto_hide, overrides)) |value| {
+        if (config.getValueWithOverrides(LayoutSettings.activity_bar_auto_hide, overrides)) |value| {
             if (value.* == .bool) values.activity_bar_auto_hide = value.bool;
         }
         values.always_show_header_actions = config.getBool(LayoutSettings.always_show_header_actions, false);
-        if (config.getValue(LayoutSettings.activity_bar_compact, overrides)) |value| {
+        if (config.getValueWithOverrides(LayoutSettings.activity_bar_compact, overrides)) |value| {
             if (value.* == .bool) values.activity_bar_compact = value.bool;
         }
         return values;

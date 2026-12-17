@@ -617,6 +617,113 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             try std.testing.expectEqualSlices(i64, &.{ 7, 2 }, &observer.seen);
         }
 
+        test "configuration: cancelled workspace replacement preserves old workspace, terminal root and search view" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            try tmp.dir.createDirPath(io, "old/.minecode");
+            try writeFile(&tmp, io, "old/.minecode/settings.json", "{\"editor.tabSize\":7}");
+            try tmp.dir.createDirPath(io, "next/.minecode");
+            try writeFile(&tmp, io, "next/.minecode/settings.json", "{\"editor.tabSize\":4}");
+            var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            const base = try absoluteRoot(&tmp, io, &buffer);
+            const old_root = try std.fs.path.join(allocator, &.{ base, "old" });
+            defer allocator.free(old_root);
+            const next_root = try std.fs.path.join(allocator, &.{ base, "next" });
+            defer allocator.free(next_root);
+
+            const window = try TestWindow.init(allocator, io, &.{}, 100, 28);
+            defer window.deinit();
+            const wb = window.workbench;
+            const user = try fixture.seedFile(allocator, io, &tmp, "user.json", "{\"editor.tabSize\":2}");
+            defer allocator.free(user);
+            try wb.setUserSettingsPaths(&.{user});
+            try wb.setWorkspaceFolders(&.{old_root});
+            try std.testing.expectEqual(@as(i64, 7), wb.configuration_api.getValue("editor.tabSize").?.integer);
+            const terminal_service = try wb.terminal_controller.ensureService();
+            try std.testing.expectEqualStrings(old_root, terminal_service.options.workspace_root.?);
+            try wb.initSidebarFromWorkspace();
+            _ = try wb.showActivityById("search");
+            const search_view = wb.search_window.view;
+
+            // Cancelling updates makes the replacement fail before any workspace
+            // or subscriber state changes; old search and terminal state survive.
+            wb.configuration.?.cancelUpdates();
+            if (wb.setWorkspaceFolders(&.{next_root})) |_| {
+                return error.TestExpectedReplacementFailure;
+            } else |_| {}
+            try std.testing.expectEqual(@as(usize, 1), wb.workspace.workspaceFolders().len);
+            try std.testing.expectEqualStrings(old_root, wb.workspace.workspaceFolders()[0].resource);
+            try std.testing.expectEqual(@as(i64, 7), wb.configuration_api.getValue("editor.tabSize").?.integer);
+            try std.testing.expectEqualStrings(old_root, wb.terminal_controller.service.?.options.workspace_root.?);
+            try std.testing.expect(wb.terminal_controller.service.? == terminal_service);
+            try std.testing.expect(wb.search_window.view == search_view);
+        }
+
+        test "configuration: workspace folder changes update subscribers, terminal root and multi-root state" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            try tmp.dir.createDirPath(io, "old/.minecode");
+            try writeFile(&tmp, io, "old/.minecode/settings.json", "{\"editor.tabSize\":7}");
+            try tmp.dir.createDirPath(io, "next/.minecode");
+            try writeFile(&tmp, io, "next/.minecode/settings.json", "{\"editor.tabSize\":4}");
+            var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            const base = try absoluteRoot(&tmp, io, &buffer);
+            const old_root = try std.fs.path.join(allocator, &.{ base, "old" });
+            defer allocator.free(old_root);
+            const next_root = try std.fs.path.join(allocator, &.{ base, "next" });
+            defer allocator.free(next_root);
+
+            const window = try TestWindow.init(allocator, io, &.{}, 100, 28);
+            defer window.deinit();
+            const wb = window.workbench;
+            const user = try fixture.seedFile(allocator, io, &tmp, "user.json", "{\"editor.tabSize\":2}");
+            defer allocator.free(user);
+            try wb.setUserSettingsPaths(&.{user});
+            try wb.setWorkspaceFolders(&.{old_root});
+            const terminal_service = try wb.terminal_controller.ensureService();
+            try wb.initSidebarFromWorkspace();
+            _ = try wb.showActivityById("search");
+            try std.testing.expect(wb.search_window.view != null);
+
+            const Observer = struct {
+                removed_count: usize = 0,
+                fn changed(change: workspace_context.WorkspaceFoldersChangeEvent, self: *@This()) !void {
+                    _ = change;
+                    self.removed_count += 1;
+                }
+            };
+            var observer = Observer{};
+            const listener = try wb.workspace.on_did_change_workspace_folders.listenDisposable(&observer, Observer.changed);
+            defer listener.dispose();
+
+            try wb.setWorkspaceFolders(&.{next_root});
+            try std.testing.expectEqual(@as(i64, 4), wb.configuration_api.getValue("editor.tabSize").?.integer);
+            try std.testing.expectEqualStrings(next_root, wb.terminal_controller.service.?.options.workspace_root.?);
+            try std.testing.expect(!wb.terminal_controller.service.?.options.multi_root);
+            try std.testing.expect(wb.search_window.view == null);
+
+            try wb.setWorkspaceFolders(&.{ old_root, next_root });
+            try std.testing.expectEqual(@as(usize, 2), wb.workspace.workspaceFolders().len);
+            try std.testing.expect(wb.terminal_controller.service.?.options.multi_root);
+            try std.testing.expectEqualStrings(old_root, wb.terminal_controller.service.?.options.workspace_root.?);
+
+            try wb.setWorkspaceFolders(&.{next_root});
+            try std.testing.expectEqual(@as(usize, 1), wb.workspace.workspaceFolders().len);
+            try std.testing.expectEqualStrings(next_root, wb.terminal_controller.service.?.options.workspace_root.?);
+            try std.testing.expect(!wb.terminal_controller.service.?.options.multi_root);
+
+            try wb.setWorkspaceFolders(&.{});
+            try std.testing.expectEqual(@as(usize, 0), wb.workspace.workspaceFolders().len);
+            try std.testing.expect(wb.terminal_controller.service.?.options.workspace_root == null);
+            try std.testing.expectEqual(@as(i64, 2), wb.configuration_api.getValue("editor.tabSize").?.integer);
+            try std.testing.expect(observer.removed_count >= 3);
+            _ = terminal_service;
+        }
+
         test "configuration: switch user settings profiles without losing listeners" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
@@ -715,7 +822,7 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             try std.testing.expect(wb.terminal_controller.skipsShell("profile.one"));
             try std.testing.expect(!wb.terminal_controller.skipsShell("profile.two"));
             try std.testing.expect(!wb.terminal_controller.skipsShell("workbench.action.quickOpen"));
-            try std.testing.expect(wb.breadcrumbs.configuration == config_service);
+            try std.testing.expectEqual(config_service.interface().context, wb.breadcrumbs.configuration.?.context);
             try std.testing.expect(wb.breadcrumbs.configuration_listener != null);
             try std.testing.expect(!wb.breadcrumbs.settings.enabled);
 
@@ -948,6 +1055,38 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             try workbench.setUserConfigurationValue("files.associations", null);
             try std.testing.expectEqualStrings("plaintext", workbench.activeTab().?.editor.languageId());
             try std.testing.expectEqualStrings("plaintext", reference.object.getLanguageId());
+        }
+
+        test "Workbench: language overrides reach open editors through IConfigurationService" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const settings = try fixture.seedFile(allocator, io, &tmp, "settings.json",
+                \\{"files.associations":{"*.custom":"zig"},"[zig]":{"editor.lineNumbers":"off"}}
+            );
+            defer allocator.free(settings);
+            const path = try seedFile(allocator, io, &tmp, "override.custom", "body");
+            defer allocator.free(path);
+
+            const workbench_window = try TestWindow.initWithOptions(allocator, io, &.{}, 40, 9, .{
+                .initial_user_settings_paths = &.{settings},
+            }, null);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+            try workbench.openPath(path);
+            const tab = workbench.activeTab().?;
+            try std.testing.expectEqualStrings("zig", tab.editor.languageId());
+            try std.testing.expectEqual(
+                editor_options.RenderLineNumbersType.Off,
+                tab.view.terminal_view_host.options.get(.lineNumbers).render_type,
+            );
+            // The override is read through the resource/language-aware interface.
+            const reader_value = workbench.editor_configuration.configuration.getValueWithOverrides("editor.lineNumbers", .{
+                .override_identifier = "zig",
+                .resource = tab.editor.path,
+            }) orelse return error.MissingOverride;
+            try std.testing.expectEqualStrings("off", reader_value.string);
         }
     };
 }

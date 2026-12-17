@@ -54,6 +54,8 @@ pub const Position = layout_mod.Position;
 const ActivityService = @import("../../../services/activity/browser/activityService.zig").ActivityService;
 const Part = @import("../../part.zig").Part;
 const ViewPaneContainer = @import("../views/viewPaneContainer.zig").ViewPaneContainer;
+const config_keys = @import("../../../../platform/configuration/common/configuration.zig");
+const WorkspaceContextService = @import("../../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService;
 
 /// Upstream `pinnedViewContainersKey` for the panel part.
 pub const pinned_containers_key = "workbench.panel.pinnedPanels";
@@ -414,11 +416,11 @@ pub const PanelPart = struct {
         return self.getViewPaneContainer(self.pane.active_id orelse return null);
     }
 
-    pub fn bindConfiguration(self: *PanelPart, binding: *@import("../../../services/configuration/browser/configurationService.zig").ConfigurationService) !void {
+    pub fn bindConfiguration(self: *PanelPart, binding: config_keys.IConfigurationService, workspace: *const WorkspaceContextService) !void {
         const key = @import("../../../services/layout/browser/layoutService.zig").LayoutSettings.panel_show_labels;
-        try self.base.bindSettings(binding, PanelPart, &.{key}, struct {
+        try self.base.bindSettings(binding, workspace, PanelPart, &.{key}, struct {
             fn apply(part: *PanelPart, config: anytype, root: ?[]const u8) !void {
-                const value = config.getValue(key, .{ .resource = root });
+                const value = config.getValueWithOverrides(key, .{ .resource = root });
                 try part.setShowLabels(if (value != null and value.?.* == .bool) value.?.bool else true);
             }
         }.apply);

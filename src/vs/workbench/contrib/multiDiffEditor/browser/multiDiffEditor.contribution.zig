@@ -132,13 +132,6 @@ pub const MultiDiffEditorOpening = struct {
         self.opening.ui_window.requestPresentation();
     }
 
-    pub fn setMultiDiffWorkspace(self: *MultiDiffEditorOpening, workspace: *@import("../../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService) void {
-        self.services.workspace = workspace;
-        for (self.opening.part.group_views.items) |pane| for (pane.tabs.items) |tab| {
-            if (multi_editor.fromTab(tab)) |multi| multi.setWorkspace(workspace) catch {};
-        };
-    }
-
     /// Fresh and restored multi-diff inputs mount the same pane and worker.
     fn createMultiDiffTab(self: *MultiDiffEditorOpening, input: *multi_diff_input.MultiDiffEditorInput, width: usize, height: usize, preserve_focus: bool) !*Tab {
         const services = self.services;

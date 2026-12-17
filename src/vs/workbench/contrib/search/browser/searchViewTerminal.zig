@@ -20,6 +20,7 @@
 //   tree row.
 
 const std = @import("std");
+const event_mod = @import("../../../../base/common/event.zig");
 const codicons = @import("../../../../base/common/codicons.zig");
 const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 const Allocator = std.mem.Allocator;
@@ -2566,6 +2567,7 @@ pub const SearchWindow = struct {
     window: *@import("../../../../base/common/windowDispatch.zig").Queue,
     service: ?*NativeSearchService = null,
     view: ?*SearchView = null,
+    workspace_listener: ?event_mod.SignalSubscription = null,
     theme: ?*const theme_colors_mod.ThemeColors = null,
     file_icons: *const file_icon.FileIconThemeData = &.{},
     factory: SearchEditorFactory = undefined,
@@ -2646,8 +2648,22 @@ pub const SearchWindow = struct {
     /// folders. Both the view's next search and existing Search Editor
     /// inputs must resolve the replacement, not retain the disposed service.
     pub fn setWorkspace(self: *SearchWindow, workspace: *WorkspaceContextService) void {
+        if (self.workspace == workspace) return;
+        if (self.workspace_listener) |listener| listener.dispose();
+        self.workspace_listener = null;
+        self.destroy();
         self.workspace = workspace;
         self.factory.workspace = workspace;
+        self.workspace_listener = workspace.on_did_change_workspace_folders.listenDisposable(self, onWorkspaceChanged) catch null;
+    }
+
+    pub fn bindWorkspace(self: *SearchWindow) !void {
+        if (self.workspace_listener != null) return;
+        self.workspace_listener = try self.workspace.on_did_change_workspace_folders.listenDisposable(self, onWorkspaceChanged);
+    }
+
+    fn onWorkspaceChanged(_: workspace_context.WorkspaceFoldersChangeEvent, self: *SearchWindow) !void {
+        self.destroy();
     }
 
     pub fn bindEditorFactory(self: *SearchWindow) void {
@@ -2747,6 +2763,12 @@ pub const SearchWindow = struct {
         }
         if (self.service) |service| self.allocator.destroy(service);
         self.service = null;
+    }
+
+    pub fn deinit(self: *SearchWindow) void {
+        if (self.workspace_listener) |listener| listener.dispose();
+        self.workspace_listener = null;
+        self.destroy();
     }
 
     fn searchOpenMatch(context: *anyopaque, path: []const u8, range: ?Range) anyerror!void {

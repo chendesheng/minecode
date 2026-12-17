@@ -25,6 +25,7 @@ const list_service = @import("../../../../platform/list/browser/listService.zig"
 const abstract_tree_mod = @import("../../../../base/browser/ui/tree/abstractTree.zig");
 const event = @import("../../../../base/common/event.zig");
 const Workspace = @import("../../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService;
+const WorkspaceFoldersChangeEvent = @import("../../../services/workspaces/common/workspaceContextService.zig").WorkspaceFoldersChangeEvent;
 const ThemeColors = @import("../../../browser/themeColors.zig").ThemeColors;
 const file_icon = @import("../../../services/themes/browser/fileIconThemeData.zig");
 
@@ -176,7 +177,7 @@ pub const MultiDiffEditorFileList = struct {
         self.tree.view.widget.on_selection = onListSelection;
         self.tree.view.widget.view.setScrollObserver(.{ .context = self, .callback = onListScroll });
         self.layout_listener = try widget.on_did_change_layout.listenDisposable(self, onLayout);
-        if (workspace) |service| self.workspace_listener = try service.on_did_add_folder.listenDisposable(self, onWorkspaceFolder);
+        if (workspace) |service| self.workspace_listener = try service.on_did_change_workspace_folders.listenDisposable(self, onWorkspaceFolder);
         if (lists) |service| try service.register(.{
             .context = self,
             .focus = &self.list_focus,
@@ -358,7 +359,7 @@ pub const MultiDiffEditorFileList = struct {
         if (self.workspace_listener) |listener| listener.dispose();
         self.workspace_listener = null;
         self.workspace = workspace;
-        if (workspace) |service| self.workspace_listener = try service.on_did_add_folder.listenDisposable(self, onWorkspaceFolder);
+        if (workspace) |service| self.workspace_listener = try service.on_did_change_workspace_folders.listenDisposable(self, onWorkspaceFolder);
         try self.rebuild();
     }
     pub fn setModel(self: *Self, value: ?*model.MultiDiffEditorViewModel) !void {
@@ -380,7 +381,7 @@ pub const MultiDiffEditorFileList = struct {
         }
         self.syncSelection();
     }
-    fn onWorkspaceFolder(_: []const u8, self: *Self) !void {
+    fn onWorkspaceFolder(_: WorkspaceFoldersChangeEvent, self: *Self) !void {
         try self.rebuild();
     }
     pub fn setMode(self: *Self, mode: common.MultiDiffEditorFileListViewMode) !void {

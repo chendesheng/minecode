@@ -13,7 +13,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const IDisposable = @import("../../../../base/common/lifecycle.zig").IDisposable;
 const GroupIdentifier = @import("../../../common/editor.zig").GroupIdentifier;
-const ConfigurationService = @import("../../../services/configuration/browser/configurationService.zig").ConfigurationService;
+const configuration = @import("../../../../platform/configuration/common/configuration.zig");
 
 pub const properties = [_]@import("../../../../platform/configuration/common/configurationRegistry.zig").PropertySchema{
     .{ .key = "breadcrumbs.enabled", .value_type = "boolean", .description = "Enable/disable navigation breadcrumbs.", .default = .{ .bool = true } },
@@ -35,22 +35,22 @@ pub const Settings = struct {
     show_editor_type: bool = true,
 
     /// Reads the terminal breadcrumb settings with upstream defaults.
-    pub fn load(configuration: ?*ConfigurationService) Settings {
+    pub fn load(configuration_service: ?configuration.IConfigurationService) Settings {
         var settings = Settings{};
-        const config = configuration orelse return settings;
-        if (config.getValue("breadcrumbs.enabled", .{})) |value| {
+        const config = configuration_service orelse return settings;
+        if (config.getValue("breadcrumbs.enabled")) |value| {
             if (value.* == .bool) settings.enabled = value.bool;
         }
-        if (config.getValue("breadcrumbs.filePath", .{})) |value| {
+        if (config.getValue("breadcrumbs.filePath")) |value| {
             settings.file_path = pathMode(value.*, .on);
         }
-        if (config.getValue("breadcrumbs.symbolPath", .{})) |value| {
+        if (config.getValue("breadcrumbs.symbolPath")) |value| {
             settings.symbol_path = pathMode(value.*, .on);
         }
-        if (config.getValue("breadcrumbs.icons", .{})) |value| {
+        if (config.getValue("breadcrumbs.icons")) |value| {
             if (value.* == .bool) settings.icons = value.bool;
         }
-        if (config.getValue("breadcrumbs.showEditorType", .{})) |value| {
+        if (config.getValue("breadcrumbs.showEditorType")) |value| {
             if (value.* == .bool) settings.show_editor_type = value.bool;
         }
         return settings;

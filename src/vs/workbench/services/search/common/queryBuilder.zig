@@ -26,9 +26,7 @@ const TextQueryOptions = search.TextQueryOptions;
 const PreviewOptions = search.PreviewOptions;
 const DEFAULT_MAX_SEARCH_RESULTS = search.DEFAULT_MAX_SEARCH_RESULTS;
 const glob = @import("../../../../base/common/glob.zig");
-const configuration_service = @import("../../configuration/browser/configurationService.zig");
 const IConfigurationService = @import("../../../../platform/configuration/common/configuration.zig").IConfigurationService;
-const ConfigurationService = configuration_service.ConfigurationService;
 const workspace_context = @import("../../workspaces/common/workspaceContextService.zig");
 const WorkspaceContextService = workspace_context.WorkspaceContextService;
 const text_model_search = @import("../../../../editor/common/model/textModelSearch.zig");
@@ -49,12 +47,12 @@ pub const TextQueryBuilderOptions = struct {
 
 pub const QueryBuilder = struct {
     allocator: Allocator,
-    configuration: *ConfigurationService,
+    configuration: IConfigurationService,
     workspace: *WorkspaceContextService,
 
     pub fn init(
         allocator: Allocator,
-        configuration_service_value: *ConfigurationService,
+        configuration_service_value: IConfigurationService,
         workspace: *WorkspaceContextService,
     ) QueryBuilder {
         return .{
@@ -96,7 +94,7 @@ pub const QueryBuilder = struct {
         }
 
         const use_excludes = options.use_excludes_and_ignore_files;
-        const config = self.configuration.interface();
+        const config = self.configuration;
         const settings = fileSearchSettings(config);
         const excludes: []glob.ExcludeEntry = if (use_excludes) try getExcludesForFolder(allocator, config) else &.{};
         defer search.freeExcludes(allocator, excludes);
@@ -136,7 +134,7 @@ pub const QueryBuilder = struct {
     }
 
     fn maxResults(self: *const QueryBuilder) usize {
-        const value = self.configuration.getValue("search.maxResults", .{}) orelse
+        const value = self.configuration.getValue("search.maxResults") orelse
             return DEFAULT_MAX_SEARCH_RESULTS;
         return switch (value.*) {
             .null => std.math.maxInt(usize),

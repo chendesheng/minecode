@@ -185,7 +185,7 @@ const Workspace = @import("../../../../platform/workspace/common/workspace.zig")
 const resource_input = @import("../../../common/editor/resourceEditorInput.zig");
 const TabStrip = group_contract.TabStrip(*Tab);
 const editor = @import("../../../common/editor.zig");
-const ConfigurationService = @import("../../../services/configuration/browser/configurationService.zig").ConfigurationService;
+const config_mod = @import("../../../../platform/configuration/common/configuration.zig");
 const ThemeService = @import("../../../services/themes/browser/workbenchThemeService.zig").ThemeService;
 
 const GroupView = @import("editorGroupView.zig").EditorGroupView(*Tab);
@@ -290,7 +290,7 @@ pub const MultiEditorTabsControl = struct {
         }
         try redraw(pane.tabStrip(), doc, .{
             .input = self,
-            .configuration = services.configuration.*,
+            .configuration = services.configuration,
             .workspace = services.workspace,
             .theme_service = services.theme_service.*,
             .palette = services.palette.*,
@@ -545,7 +545,7 @@ pub const MultiEditorTabsControl = struct {
 
 pub const RedrawOptions = struct {
     input: ?*MultiEditorTabsControl = null,
-    configuration: ?*ConfigurationService,
+    configuration: ?config_mod.IConfigurationService,
     workspace: *const Workspace,
     theme_service: ?*ThemeService,
     palette: ?*const theme_colors_mod.ThemeColors,
@@ -556,13 +556,13 @@ pub const RedrawOptions = struct {
     cell_borders: bool,
 };
 
-fn stringSetting(configuration: ?*ConfigurationService, key: []const u8, fallback: []const u8) []const u8 {
+fn stringSetting(configuration: ?config_mod.IConfigurationService, key: []const u8, fallback: []const u8) []const u8 {
     const service = configuration orelse return fallback;
-    const value = service.getValue(key, .{}) orelse return fallback;
+    const value = service.getValue(key) orelse return fallback;
     return if (value.* == .string) value.string else fallback;
 }
 
-pub fn tabSizing(config: ?*ConfigurationService) TabSizing {
+pub fn tabSizing(config: ?config_mod.IConfigurationService) TabSizing {
     return std.meta.stringToEnum(TabSizing, stringSetting(config, "workbench.editor.tabSizing", "fit")) orelse .fit;
 }
 
@@ -573,7 +573,7 @@ pub const CloseButton = struct {
 
 /// The `workbench.editor.tabCloseButton` option, shared by the strip and the
 /// drag image so both reserve the same close cell.
-pub fn closeButton(configuration: ?*ConfigurationService) CloseButton {
+pub fn closeButton(configuration: ?config_mod.IConfigurationService) CloseButton {
     const setting = stringSetting(configuration, "workbench.editor.tabCloseButton", "right");
     return .{ .visible = tabCloseButtonVisible(setting), .left = std.mem.eql(u8, setting, "left") };
 }

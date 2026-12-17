@@ -32,7 +32,8 @@ const Tab = @import("../../../browser/parts/editor/editorPane.zig").Tab;
 const GroupPane = @import("../../../browser/parts/editor/editorGroupView.zig").EditorGroupView(*Tab);
 const EditorPart = @import("../../../browser/parts/editor/editorPart.zig").EditorPart(GroupPane);
 const CloseEditorContext = EditorPart.CloseContext;
-const WorkspaceContextService = @import("../../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService;
+const workspace_context = @import("../../../services/workspaces/common/workspaceContextService.zig");
+const WorkspaceContextService = workspace_context.WorkspaceContextService;
 const terminal_service_mod = @import("terminalService.zig");
 const TerminalService = terminal_service_mod.TerminalService;
 const TerminalInstance = terminal_service_mod.TerminalInstance;
@@ -87,6 +88,7 @@ pub const Controller = struct {
     instances_subscription: ?SignalSubscription = null,
     focus_subscription: ?SignalSubscription = null,
     output_subscription: ?SignalSubscription = null,
+    workspace_listener: ?SignalSubscription = null,
     readiness: ?Readiness = null,
 
     pub fn initInPlace(self: *Controller, host: Host, pty_host_enabled: bool) !void {
@@ -107,6 +109,7 @@ pub const Controller = struct {
         errdefer self.suggest.service.deinit();
         const configuration = host.configuration.* orelse return error.ConfigurationNotInitialized;
         try self.setConfiguration(configuration);
+        self.workspace_listener = try self.host.workspace.*.on_did_change_workspace_folders.listenDisposable(self, onWorkspaceChanged);
     }
 
     pub fn initServices(self: *Controller, close_context: CloseEditorContext) void {
@@ -140,6 +143,8 @@ pub const Controller = struct {
     }
 
     pub fn disposeListeners(self: *Controller) void {
+        if (self.workspace_listener) |listener| listener.dispose();
+        self.workspace_listener = null;
         if (self.instances_subscription) |sub| sub.dispose();
         self.instances_subscription = null;
         if (self.focus_subscription) |sub| sub.dispose();
@@ -193,10 +198,6 @@ pub const Controller = struct {
         if (self.service) |service| service.options.configuration = config;
     }
 
-    pub fn clearWorkspace(self: *Controller) void {
-        if (self.service) |service| service.options.workspace_root = null;
-    }
-
     fn workspaceRoot(self: *const Controller) ?[]const u8 {
         const folders = self.host.workspace.*.getWorkspace().folders.items;
         return if (folders.len > 0) folders[0].resource else null;
@@ -207,6 +208,10 @@ pub const Controller = struct {
             service.options.workspace_root = self.workspaceRoot();
             service.options.multi_root = self.host.workspace.*.getWorkspace().folders.items.len > 1;
         }
+    }
+
+    fn onWorkspaceChanged(_: workspace_context.WorkspaceFoldersChangeEvent, self: *Controller) !void {
+        self.syncWorkspace();
     }
 
     pub fn syncFocusedInstance(self: *Controller, blocked: bool) void {

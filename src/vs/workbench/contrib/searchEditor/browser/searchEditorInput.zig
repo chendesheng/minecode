@@ -26,9 +26,9 @@ const match_owner_id = 8;
 
 const Queue = @import("../../../../base/common/windowDispatch.zig").Queue;
 const Workspace = @import("../../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService;
-const Configuration = @import("../../../services/configuration/browser/configurationService.zig").ConfigurationService;
+const configuration_mod = @import("../../../../platform/configuration/common/configuration.zig");
 
-pub const Environment = struct { workspace: *Workspace, configuration: *Configuration };
+pub const Environment = struct { workspace: *Workspace, configuration: configuration_mod.IConfigurationService };
 pub const Host = struct {
     context: *anyopaque,
     environment: *const fn (*anyopaque) ?Environment,

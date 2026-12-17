@@ -108,7 +108,7 @@ const Header = struct {
     fn element(ctx: *anyopaque) ?*ui.Node {
         return input(ctx).search_editor.form.element;
     }
-    fn configure(ctx: *anyopaque, service: *ConfigurationService) void {
+    fn configure(ctx: *anyopaque, service: @import("../../../../platform/configuration/common/configuration.zig").IConfigurationService) void {
         input(ctx).search_editor.configure(service);
     }
     fn dispose(ctx: *anyopaque) void {
@@ -138,7 +138,7 @@ pub const SearchEditorFactory = struct {
 
     fn searchEditorEnvironment(context: *anyopaque) ?search_editor_input_mod.Environment {
         const self: *SearchEditorFactory = @ptrCast(@alignCast(context));
-        return .{ .workspace = self.workspace, .configuration = self.configuration.* orelse return null };
+        return .{ .workspace = self.workspace, .configuration = (self.configuration.* orelse return null).interface() };
     }
 
     fn searchExtraFiles(context: *anyopaque, allocator: Allocator) ![][]u8 {
@@ -187,7 +187,7 @@ pub const SearchEditorFactory = struct {
         const pane = self.part.activeView() orelse return error.GroupPaneMissing;
         const configuration = self.configuration.* orelse return error.ConfigurationNotInitialized;
         const dims = pane.contentDimensions();
-        const query = try search_editor.SearchEditor.init(self.allocator, self.window.io, .{ .context = self, .start_text_search = startSearchEditorJob }, config, configuration);
+        const query = try search_editor.SearchEditor.init(self.allocator, self.window.io, .{ .context = self, .start_text_search = startSearchEditorJob }, config, configuration.interface());
         const input = SearchEditorInput.init(self.allocator, self.io, query, snapshot.text, dims.width, dims.height) catch |err| {
             query.deinit();
             return err;

@@ -76,7 +76,7 @@ pub const TextEditorHeader = struct {
     height_listener: @import("../../../../base/common/event.zig").SignalSubscription,
     focus_listener: @import("../../../../base/common/event.zig").SignalSubscription,
     set_focused: *const fn (*anyopaque, bool) bool,
-    configure: *const fn (*anyopaque, *@import("../../../services/configuration/browser/configurationService.zig").ConfigurationService) void,
+    configure: *const fn (*anyopaque, @import("../../../../platform/configuration/common/configuration.zig").IConfigurationService) void,
     dispose: *const fn (*anyopaque) void,
     set_theme: ?*const fn (*anyopaque, ?*const theme_colors_mod.ThemeColors) void = null,
     layout: *const fn (*anyopaque, *ui.Node, usize, usize) anyerror!void,

@@ -24,6 +24,7 @@ const ui = @import("ui");
 const drop_css = @import("media/editordroptarget_css.zig");
 const grid = @import("../../../../base/browser/ui/grid/grid.zig");
 const ThemeColors = @import("../../themeColors.zig").ThemeColors;
+const config_mod = @import("../../../../platform/configuration/common/configuration.zig");
 
 /// The upstream drop overlay respects the workbench reduced-motion setting.
 pub fn animationsEnabled(configuration: ?@import("../../../../platform/configuration/common/configuration.zig").IConfigurationService) bool {
@@ -263,7 +264,6 @@ const tab_bar = @import("multiEditorTabsControl.zig");
 const group_mod = @import("../../../common/editor/editorGroupModel.zig");
 const editor_mod = @import("../../../common/editor.zig");
 const editor_groups = @import("../../../services/editor/common/editorGroupsService.zig");
-const ConfigurationService = @import("../../../services/configuration/browser/configurationService.zig").ConfigurationService;
 const window = @import("../../../../base/common/windowDispatch.zig");
 const time_compat = @import("../../../../base/common/timeCompat.zig");
 const geometry = @import("../../../../base/browser/ui/geometry.zig");
@@ -287,7 +287,7 @@ const DragHover = struct { pane: *GroupPane, tab: *Tab, deadline: ?i64 };
 pub const EditorDropTarget = struct {
     allocator: std.mem.Allocator,
     part: *EditorPart,
-    configuration: *?*ConfigurationService,
+    configuration: config_mod.IConfigurationService,
     theme_palette: *?*ThemeColors,
     surface: *ui.Window,
     themes: *const ?*ThemeService,
@@ -386,7 +386,7 @@ pub const EditorDropTarget = struct {
         const queue = self.drag_task.queue orelse return;
         self.renderDom(
             self.part.cell_borders,
-            animationsEnabled(if (self.configuration.*) |config| config.interface() else null),
+            animationsEnabled(self.configuration),
             time_compat.milliTimestamp(queue.io),
         ) catch |err| std.log.scoped(.workbench).err("drag overlay render failed: {s}", .{@errorName(err)});
     }
@@ -413,12 +413,11 @@ pub const EditorDropTarget = struct {
     }
 
     fn boolSetting(self: *EditorDropTarget, key: []const u8, default: bool) bool {
-        const config = self.configuration.* orelse return default;
-        return config.getBool(key, default);
+        return self.configuration.getBool(key, default);
     }
 
     fn preferredSideBySideDirection(self: *EditorDropTarget) editor_groups.GroupDirection {
-        return editor_groups.preferredSideBySideGroupDirection(if (self.configuration.*) |config| config.interface() else null);
+        return editor_groups.preferredSideBySideGroupDirection(self.configuration);
     }
 
     fn cancelEditorDrag(context: *anyopaque) bool {
@@ -544,9 +543,9 @@ pub const EditorDropTarget = struct {
         if (tabs.items.len == 0) return error.EmptyDrag;
         event.data_transfer.payload = try tabs.toOwnedSlice(self.allocator);
 
-        const close = tab_bar.closeButton(self.configuration.*);
+        const close = tab_bar.closeButton(self.configuration);
         if (source.tab) |dragged| {
-            if (event.data_transfer.payload.?.len == 1 and tab_bar.tabSizing(self.configuration.*) != .shrink) {
+            if (event.data_transfer.payload.?.len == 1 and tab_bar.tabSizing(self.configuration) != .shrink) {
                 for (source.pane.hits.items) |hit| {
                     if (source.pane.tabAtIndex(self.allocator, hit.index) != dragged) continue;
                     if (hit.end <= hit.start) continue;
@@ -723,7 +722,7 @@ pub const EditorDropTarget = struct {
         var deadline: ?i64 = null;
         if (self.drag_hover) |hover| deadline = hover.deadline;
         if (self.drag_target) |overlay| {
-            if (animationsEnabled(if (self.configuration.*) |config| config.interface() else null)) {
+            if (animationsEnabled(self.configuration)) {
                 if (overlay.frameDeadline()) |frame| deadline = @min(deadline orelse frame, frame);
             }
         }
@@ -734,7 +733,7 @@ pub const EditorDropTarget = struct {
         const self: *EditorDropTarget = @ptrCast(@alignCast(context));
         defer self.scheduleEditorDragDeadline();
         var redraw = false;
-        const animate = animationsEnabled(if (self.configuration.*) |config| config.interface() else null);
+        const animate = animationsEnabled(self.configuration);
         if (self.drag_target) |*overlay| {
             if (animate) redraw = overlay.advance(now);
         }

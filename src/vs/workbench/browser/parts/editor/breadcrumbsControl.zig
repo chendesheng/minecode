@@ -26,7 +26,7 @@ const icon_presentation = @import("../../../../platform/theme/common/iconPresent
 
 const GroupIdentifier = @import("../../../common/editor.zig").GroupIdentifier;
 const WorkspaceContextService = @import("../../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService;
-const ConfigurationService = @import("../../../services/configuration/browser/configurationService.zig").ConfigurationService;
+const configuration_types = @import("../../../../platform/configuration/common/configuration.zig");
 const outline_mod = @import("../../../services/outline/browser/outline.zig");
 const OutlineEditor = outline_mod.OutlineEditor;
 const IOutline = outline_mod.IOutline;
@@ -117,7 +117,7 @@ pub const BreadcrumbsControl = struct {
     allocator: Allocator,
     host: Host,
     workspace: *WorkspaceContextService,
-    configuration: ?*ConfigurationService,
+    configuration: ?configuration_types.IConfigurationService,
     outline_service: ?OutlineServiceRef,
     settings: Settings,
     model: ?*BreadcrumbsModel = null,
@@ -140,7 +140,7 @@ pub const BreadcrumbsControl = struct {
         allocator: Allocator,
         host: Host,
         workspace: *WorkspaceContextService,
-        configuration: ?*ConfigurationService,
+        configuration: ?configuration_types.IConfigurationService,
         outline_service: ?OutlineServiceRef,
     ) !*BreadcrumbsControl {
         const self = try allocator.create(BreadcrumbsControl);
@@ -688,9 +688,9 @@ pub const BreadcrumbsControl = struct {
     }
 };
 
-fn readHiddenEditorTypes(arena: Allocator, configuration: ?*ConfigurationService) []const []const u8 {
+fn readHiddenEditorTypes(arena: Allocator, configuration: ?configuration_types.IConfigurationService) []const []const u8 {
     const config = configuration orelse return &.{};
-    const value = config.getValue(resolver_common.hidden_editor_types_setting_id, .{}) orelse return &.{};
+    const value = config.getValue(resolver_common.hidden_editor_types_setting_id) orelse return &.{};
     if (value.* != .array) return &.{};
     var list: std.ArrayList([]const u8) = .empty;
     for (value.array.items) |item| {
@@ -722,7 +722,7 @@ const GroupPane = @import("editorGroupView.zig").EditorGroupView(*Tab);
 const EditorPart = @import("editorPart.zig").EditorPart(GroupPane);
 const EditorInput = @import("../../../common/editor/editorInput.zig").EditorInput;
 const IDisposable = @import("../../../../base/common/lifecycle.zig").IDisposable;
-const configuration_types = @import("../../../../platform/configuration/common/configuration.zig");
+const SignalSubscription = @import("../../../../base/common/event.zig").SignalSubscription;
 
 /// Zig composition of the per-group BreadcrumbsControlFactory instances.
 /// The group pane's mounted-editor event replaces the browser editor-pane
@@ -732,8 +732,8 @@ pub const BreadcrumbsControlCollection = struct {
     allocator: Allocator,
     part: *EditorPart,
     workspace: *WorkspaceContextService,
-    configuration: ?*ConfigurationService = null,
-    configuration_listener: ?usize = null,
+    configuration: ?configuration_types.IConfigurationService = null,
+    configuration_listener: ?SignalSubscription = null,
     outline_service: OutlineServiceRef,
     theme: ?*const theme_colors_mod.ThemeColors = null,
     settings: Settings,
@@ -804,10 +804,10 @@ pub const BreadcrumbsControlCollection = struct {
         list_service: ?*list_service.ListService = null,
     };
 
-    pub fn init(self: *BreadcrumbsControlCollection, allocator: Allocator, io: std.Io, part: *EditorPart, workspace: *WorkspaceContextService, configuration: *ConfigurationService, outline_service: OutlineServiceRef, host: CollectionHost) !void {
+    pub fn init(self: *BreadcrumbsControlCollection, allocator: Allocator, io: std.Io, part: *EditorPart, workspace: *WorkspaceContextService, configuration: configuration_types.IConfigurationService, outline_service: OutlineServiceRef, host: CollectionHost) !void {
         self.* = .{ .allocator = allocator, .part = part, .workspace = workspace, .configuration = configuration, .outline_service = outline_service, .settings = Settings.load(configuration), .service = breadcrumbs.BreadcrumbsService.init(allocator), .host = host, .io = io, .picker_arena = std.heap.ArenaAllocator.init(allocator) };
         errdefer self.deinit();
-        self.configuration_listener = try configuration.listenConfigurationChange(self, onConfigurationChanged);
+        self.configuration_listener = if (configuration.on_did_change_configuration) |changes| try changes.listenDisposable(self, onConfigurationChanged) else null;
         self.add_listener = try part.on_did_add_group.listen(self, onAddGroup);
         self.remove_listener = try part.on_did_remove_group.listen(self, onRemoveGroup);
         if (host.editor_resolver) |resolver| {
@@ -873,7 +873,7 @@ pub const BreadcrumbsControlCollection = struct {
     pub fn detachServices(self: *BreadcrumbsControlCollection) void {
         self.suspended = true;
         self.updateContext();
-        if (self.configuration_listener) |id| self.configuration.?.unlistenConfigurationChange(id);
+        if (self.configuration_listener) |listener| listener.dispose();
         self.configuration_listener = null;
         self.configuration = null;
         self.closePicker();

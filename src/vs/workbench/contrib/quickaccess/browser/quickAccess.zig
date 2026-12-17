@@ -187,6 +187,7 @@ pub const QuickAccessService = struct {
     on_hide: @import("../../../../base/common/event.zig").Emitter(void),
     ui_window: ?*ui.Window = null,
     before_paint: ?ui.Window.BeforePaintRegistration = null,
+    workspace_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
 
     pub fn init(
         allocator: Allocator,
@@ -220,6 +221,7 @@ pub const QuickAccessService = struct {
         self.file_session_active = false;
         self.ui_window = null;
         self.before_paint = null;
+        self.workspace_listener = null;
         self.on_show = .init(allocator);
         errdefer self.on_show.deinit();
         self.on_hide = .init(allocator);
@@ -288,6 +290,7 @@ pub const QuickAccessService = struct {
             self.quick_input_context = try @import("../../../services/quickinput/browser/quickInputService.zig").QuickInputContext.init(keys);
             try self.quick_input_context.?.registerListeners(self.interface());
         }
+        self.workspace_listener = try workspace.on_did_change_workspace_folders.listenDisposable(self, onWorkspaceChanged);
 
         return self;
     }
@@ -385,6 +388,8 @@ pub const QuickAccessService = struct {
     }
 
     pub fn deinit(self: *QuickAccessService) void {
+        if (self.workspace_listener) |listener| listener.dispose();
+        self.workspace_listener = null;
         self.detachWindow();
         if (self.quick_input_context) |*context| context.dispose();
         self.input.deinit();
@@ -410,8 +415,17 @@ pub const QuickAccessService = struct {
     }
 
     pub fn setWorkspace(self: *QuickAccessService, workspace: *WorkspaceContextService) !void {
+        if (self.workspace != workspace) {
+            if (self.workspace_listener) |listener| listener.dispose();
+            self.workspace_listener = null;
+            self.workspace = workspace;
+            self.workspace_listener = try workspace.on_did_change_workspace_folders.listenDisposable(self, onWorkspaceChanged);
+        }
+        try onWorkspaceChanged(.{}, self);
+    }
+
+    fn onWorkspaceChanged(_: workspace_context.WorkspaceFoldersChangeEvent, self: *QuickAccessService) !void {
         self.endFileSession();
-        self.workspace = workspace;
         if (self.input.isVisible()) self.input.hide();
         // Picker items borrow the worker result; drop them before the next
         // session frees it.
@@ -1266,6 +1280,56 @@ test "QuickAccessService: direct controller hide ends the file session" {
     service.controller.hide();
     try std.testing.expect(!service.file_session_active);
     try std.testing.expect(!service.file_search.isBusy());
+}
+
+test "QuickAccessService: workspace folder changes replace the active file session" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var root_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const root_length = try tmp.dir.realPath(io, &root_buffer);
+    const context = try WorkspaceContextService.initWithFolders(allocator, "test", &.{root_buffer[0..root_length]});
+    defer context.deinit();
+    var history = HistoryService.init(allocator);
+    defer history.deinit();
+    var commands = CommandRegistry.init(allocator);
+    defer commands.deinit();
+    const State = struct {
+        fn openFile(_: *anyopaque, _: []const u8) anyerror!void {}
+        fn report(_: *anyopaque, _: []const u8) void {}
+    };
+    var state = State{};
+    const service = try QuickAccessService.init(allocator, io, context, &history, &commands, .{
+        .context = &state,
+        .open_file = State.openFile,
+        .report_error = State.report,
+    });
+    defer service.deinit();
+
+    try service.showFilePicker();
+    try std.testing.expect(service.isOpen());
+    try std.testing.expect(service.file_session_active);
+
+    var replacement = try WorkspaceContextService.initEmpty(allocator, "test");
+    defer replacement.deinit();
+    context.swapWorkspace(replacement);
+    try context.notifyWorkspaceFoldersChanged(replacement.getWorkspace());
+    try std.testing.expect(service.isOpen());
+    try std.testing.expect(service.file_session_active);
+    try std.testing.expectEqual(@as(usize, 0), service.workspace.getWorkspace().folders.items.len);
+
+    var escape = ui.KeyEvent{ .key = .escape };
+    _ = service.handleKey(&escape);
+    try std.testing.expect(!service.isOpen());
+    try std.testing.expect(!service.file_session_active);
+
+    var replacement2 = try WorkspaceContextService.initWithFolders(allocator, "test", &.{"/workspace/moved"});
+    defer replacement2.deinit();
+    context.swapWorkspace(replacement2);
+    try context.notifyWorkspaceFoldersChanged(replacement2.getWorkspace());
+    try std.testing.expect(!service.isOpen());
+    try std.testing.expect(!service.file_session_active);
 }
 
 test "QuickAccessService: missing rg reports a picker error instead of hanging" {

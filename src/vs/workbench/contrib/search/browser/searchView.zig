@@ -322,7 +322,7 @@ pub const SearchView = struct {
             for (paths) |path| try extra_slices.append(self.allocator, path);
         }
 
-        const builder = QueryBuilder.init(self.allocator, self.configuration, self.workspace);
+        const builder = QueryBuilder.init(self.allocator, self.configuration.interface(), self.workspace);
         const query = builder.text(
             .{
                 .pattern = pattern,

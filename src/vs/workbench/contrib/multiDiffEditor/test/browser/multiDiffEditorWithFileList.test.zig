@@ -334,6 +334,35 @@ pub fn Tests(comptime View: type) type {
             try rowName(f.list(), 2, "b.png");
         }
 
+        test "View: MultiDiffEditorWithFileList follows workspace folder replacement" {
+            const a = try binaryItem(.{ .scheme = "git", .path = .{ .raw = "/repo/src/app/a.png" } }, .{ .scheme = "git", .path = .{ .raw = "/repo/src/app/a.png" } });
+            defer a.release();
+            const b = try binaryItem(.{ .scheme = "git", .path = .{ .raw = "/repo/src/app/b.png" } }, null);
+            defer b.release();
+            var f: Fixture = .{};
+            try f.init(&.{ a, b }, true, .tree, 80, 20, "/repo", null);
+            defer f.deinit();
+            try rowName(f.list(), 0, "src/app");
+            try testing.expectEqualStrings("src/app", f.list().files[0].description);
+
+            // Replace the workspace model in place, matching setWorkspaceFolders.
+            var replacement = try Workspace.initWithFolders(testing.allocator, "workspace", &.{"/repo/src"});
+            defer replacement.deinit();
+            f.workspace.?.swapWorkspace(replacement);
+            try f.workspace.?.notifyWorkspaceFoldersChanged(replacement.getWorkspace());
+            try rowName(f.list(), 0, "app");
+            try rowName(f.list(), 1, "a.png");
+            try rowName(f.list(), 2, "b.png");
+            try testing.expectEqualStrings("app", f.list().files[0].description);
+
+            // Switching to an empty workspace rebuilds without retaining old paths.
+            var empty = try Workspace.initEmpty(testing.allocator, "workspace");
+            defer empty.deinit();
+            f.workspace.?.swapWorkspace(empty);
+            try f.workspace.?.notifyWorkspaceFoldersChanged(empty.getWorkspace());
+            try testing.expectEqual(@as(usize, 2), f.list().files.len);
+        }
+
         test "View: MultiDiffEditorWithFileList preserves a file and folder sharing the same path" {
             const a = try binaryItem(file("/repo/config"), null);
             defer a.release();

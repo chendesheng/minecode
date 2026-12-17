@@ -29,7 +29,6 @@ test "TextEditorPaneSelection compares by line proximity" {
 const Tab = @import("editorPane.zig").Tab;
 const GroupPane = @import("editorGroupView.zig").EditorGroupView(*Tab);
 const EditorPart = @import("editorPart.zig").EditorPart(GroupPane);
-const ConfigurationService = @import("../../../services/configuration/browser/configurationService.zig").ConfigurationService;
 const config = @import("../../../../platform/configuration/common/configuration.zig");
 const terminal_config = @import("../../../../editor/browser/config/terminalEditorConfiguration.zig");
 const RenderLineNumbersType = @import("../../../../editor/common/config/editorOptions.zig").RenderLineNumbersType;
@@ -45,7 +44,7 @@ const text_mate = @import("../../../services/textMate/browser/textMateTokenizati
 pub const TextEditorConfiguration = struct {
     part: *EditorPart,
     io: std.Io,
-    configuration: *ConfigurationService,
+    configuration: config.IConfigurationService,
     theme: *const ?*ThemeColors,
     tab_focus: ?*@import("../../../../editor/browser/config/tabFocus.zig").TabFocus = null,
     listener: ?SignalSubscription = null,
@@ -56,7 +55,7 @@ pub const TextEditorConfiguration = struct {
     pub fn attach(self: *TextEditorConfiguration) !void {
         if (self.files_configuration) |files| self.readonly_listener = try files.on_did_change_readonly.listenDisposable(self, onReadonlyChanged);
         errdefer if (self.readonly_listener) |listener| listener.dispose();
-        self.listener = try self.configuration.change_emitter.listenDisposable(self, onConfigurationChanged);
+        self.listener = if (self.configuration.on_did_change_configuration) |changes| try changes.listenDisposable(self, onConfigurationChanged) else null;
     }
 
     pub fn deinit(self: *TextEditorConfiguration) void {
@@ -97,7 +96,7 @@ pub const TextEditorConfiguration = struct {
 
     fn readSetting(context: *anyopaque, key: []const u8, language_id: ?[]const u8, resource: ?[]const u8) ?*const config.Value {
         const self: *TextEditorConfiguration = @ptrCast(@alignCast(context));
-        return self.configuration.getValue(key, .{ .override_identifier = language_id, .resource = resource });
+        return self.configuration.getValueWithOverrides(key, .{ .override_identifier = language_id, .resource = resource });
     }
 
     fn reader(self: *TextEditorConfiguration) terminal_config.Reader {
@@ -138,7 +137,7 @@ pub const TextEditorConfiguration = struct {
                     defer scratch.deinit();
                     const resource = @import("../../../../base/common/stdUri.zig").fsPath(source.uri, scratch.allocator()) catch "";
                     const language = if (source.textModel) |document| document.model.getLanguageId() else null;
-                    var options = @import("textDiffEditor.zig").computeConfigurationForResource(self.configuration.interface(), .{ .resource = resource, .override_identifier = language });
+                    var options = @import("textDiffEditor.zig").computeConfigurationForResource(self.configuration, .{ .resource = resource, .override_identifier = language });
                     options.original_editable = entry.item.options.original_editable;
                     options.read_only = entry.item.options.read_only;
                     entry.item.updateOptions(options) catch {};
@@ -153,7 +152,7 @@ pub const TextEditorConfiguration = struct {
                 var scratch = std.heap.ArenaAllocator.init(tab.editor.allocator);
                 defer scratch.deinit();
                 const resource = @import("../../../../base/common/stdUri.zig").fsPath(diff.widget.modifiedModel().uri(), scratch.allocator()) catch diff.widget.modified_editor.path;
-                const options = @import("textDiffEditor.zig").computeConfigurationForResource(self.configuration.interface(), .{ .resource = resource, .override_identifier = diff.widget.modified_editor.languageId() });
+                const options = @import("textDiffEditor.zig").computeConfigurationForResource(self.configuration, .{ .resource = resource, .override_identifier = diff.widget.modified_editor.languageId() });
                 if (diff.updateOptions(options) catch false) tab.syncDiffViews();
             }
             const settings = self.reader();

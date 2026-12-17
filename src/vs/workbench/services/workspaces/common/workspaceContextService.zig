@@ -66,6 +66,10 @@ pub const WorkspaceContextService = struct {
         return &self.workspace;
     }
 
+    pub fn workspaceFolders(self: *const WorkspaceContextService) []const WorkspaceFolder {
+        return self.workspace.folders.items;
+    }
+
     pub fn addFolder(self: *WorkspaceContextService, resource: []const u8) !void {
         const previous = self.getWorkbenchState();
         const name = std.fs.path.basename(resource);
@@ -100,7 +104,6 @@ pub const WorkspaceContextService = struct {
         for (previous.folders.items) |folder| {
             if (findFolder(self.workspace.folders.items, folder.resource) == null) try removed.append(self.allocator, folder);
         }
-        if (added.items.len == 0 and removed.items.len == 0 and changed.items.len == 0) return;
         try self.on_did_change_workspace_folders.fire(.{ .added = added.items, .removed = removed.items, .changed = changed.items });
     }
 

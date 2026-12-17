@@ -29,7 +29,6 @@ const layout_service = @import("../../../services/layout/browser/layoutService.z
 const editor_options = @import("editor.zig");
 const configuration = @import("../../../../platform/configuration/common/configuration.zig");
 const Disposable = @import("../../../../base/common/lifecycle.zig").IDisposable;
-const ConfigurationService = @import("../../../services/configuration/browser/configurationService.zig").ConfigurationService;
 const Part = @import("../../part.zig").Part;
 const editor_panes = @import("editorPanes.zig");
 const grid = @import("../../../../base/browser/ui/grid/grid.zig");
@@ -68,7 +67,7 @@ pub fn EditorPart(comptime GroupView: type) type {
         visible: bool = true,
         part_options: editor_options.EditorPartOptions = .{},
         on_did_change_editor_part_options: Emitter(editor_options.EditorPartOptionsChange),
-        part_configuration: ?*ConfigurationService = null,
+        part_configuration: ?configuration.IConfigurationService = null,
         part_configuration_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
         enforced_part_options: std.ArrayList(*EnforcedPartOptions) = .empty,
         allocator: Allocator,
@@ -295,8 +294,8 @@ pub fn EditorPart(comptime GroupView: type) type {
             self.allocator.destroy(self);
         }
 
-        pub fn bindPartOptions(self: *Self, binding: *ConfigurationService) !void {
-            const sub = try binding.change_emitter.listenDisposable(self, onConfigurationUpdated);
+        pub fn bindPartOptions(self: *Self, binding: configuration.IConfigurationService) !void {
+            const sub = if (binding.on_did_change_configuration) |changes| try changes.listenDisposable(self, onConfigurationUpdated) else null;
             if (self.part_configuration_listener) |listener| listener.dispose();
             self.part_configuration_listener = sub;
             self.part_configuration = binding;
@@ -353,17 +352,17 @@ pub fn EditorPart(comptime GroupView: type) type {
             self.on_did_change_editor_part_options.fire(.{ .old = old, .new = self.part_options }) catch {};
         }
 
-        fn getLabelFormat(config: ?*ConfigurationService) editor_options.LabelFormat {
+        fn getLabelFormat(config: ?configuration.IConfigurationService) editor_options.LabelFormat {
             const service = config orelse return .default;
-            const setting = service.getValue("workbench.editor.labelFormat", .{}) orelse return .default;
+            const setting = service.getValue("workbench.editor.labelFormat") orelse return .default;
             if (setting.* != .string) return .default;
             return std.meta.stringToEnum(editor_options.LabelFormat, setting.string) orelse .default;
         }
 
-        fn getTabsMode(config: ?*ConfigurationService, enforced: ?layout_service.EditorTabsMode) layout_service.EditorTabsMode {
+        fn getTabsMode(config: ?configuration.IConfigurationService, enforced: ?layout_service.EditorTabsMode) layout_service.EditorTabsMode {
             if (enforced) |mode| return mode;
             const service = config orelse return .multiple;
-            const setting = service.getValue(layout_service.LayoutSettings.editor_tabs_mode, .{}) orelse return .multiple;
+            const setting = service.getValue(layout_service.LayoutSettings.editor_tabs_mode) orelse return .multiple;
             return layout_service.editorTabsMode(setting.*, .multiple);
         }
 
@@ -1425,7 +1424,7 @@ pub fn EditorPart(comptime GroupView: type) type {
             if (@hasDecl(GroupView, "registerModelListeners")) try view.registerModelListeners();
             // The modal editor part supplies its own title policy.
             if (self.service.modal_group == group) {
-                try self.modal.attach(view, if (self.part_configuration) |binding| binding.interface() else null);
+                try self.modal.attach(view, self.part_configuration);
             } else if (@hasDecl(GroupView, "registerPartOptions")) {
                 try view.registerPartOptions(&self.on_did_change_editor_part_options, self.part_options);
             }

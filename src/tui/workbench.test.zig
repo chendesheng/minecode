@@ -4012,7 +4012,7 @@ test "disposing a constructed workbench before startup leaves the window empty" 
     try std.testing.expect(wb.terminal_controller.configuration.listener != null);
     try std.testing.expect(!wb.terminal_controller.configuration.allow_chords);
     try std.testing.expect(wb.terminal_controller.skipsShell("teardown.only"));
-    try std.testing.expect(wb.breadcrumbs.configuration == configuration);
+    try std.testing.expectEqual(configuration.interface().context, wb.breadcrumbs.configuration.?.context);
     try std.testing.expect(wb.breadcrumbs.configuration_listener != null);
     try std.testing.expect(!wb.breadcrumbs.settings.enabled);
     try std.testing.expect(wb.configuration_migrations.configuration == configuration);
@@ -4211,7 +4211,7 @@ test "workbench delivers initial profile settings to feature owners before start
     try std.testing.expect(!wb.terminal_controller.configuration.allow_chords);
     try std.testing.expect(!wb.terminal_controller.skipsShell("workbench.action.quickOpen"));
     try std.testing.expect(wb.terminal_controller.skipsShell("initial.only"));
-    try std.testing.expect(wb.breadcrumbs.configuration == configuration);
+    try std.testing.expectEqual(configuration.interface().context, wb.breadcrumbs.configuration.?.context);
     try std.testing.expect(wb.breadcrumbs.configuration_listener != null);
     try std.testing.expect(!wb.breadcrumbs.settings.enabled);
     try std.testing.expect(wb.configuration_migrations.configuration == configuration);
@@ -5463,6 +5463,146 @@ test "Workbench: ui.Window.render presents parts directly without terminalHost.r
     out.clearRetainingCapacity();
     try wb.ui_window.render(&out.writer, .{});
     try std.testing.expectEqual(@as(usize, 0), out.written().len);
+}
+
+test "Workbench: retained editor layout updates inactive splits and tab targets on events" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path_a = try seedFile(allocator, io, &tmp, "layout-a.txt", "alpha");
+    defer allocator.free(path_a);
+    const path_b = try seedFile(allocator, io, &tmp, "layout-b.txt", "beta");
+    defer allocator.free(path_b);
+    const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer allocator.free(root);
+    const settings_path = try std.fmt.allocPrint(allocator, "{s}/settings.json", .{root});
+    defer allocator.free(settings_path);
+    const window = try TestWindow.init(allocator, io, &.{path_a}, 90, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.setUserSettingsPaths(&.{settings_path});
+    try wb.openPath(path_b);
+    try wb.commands.execute("workbench.action.splitEditorRight");
+    try std.testing.expectEqual(@as(usize, 2), wb.part.group_views.items.len);
+    const first = wb.part.group_views.items[0];
+    const second = wb.part.group_views.items[1];
+
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try wb.ui_window.render(&out.writer, .{});
+    try std.testing.expect(first.hits.items.len > 0);
+    try std.testing.expect(second.hits.items.len > 0);
+    const first_before = first.rect;
+    const second_before = second.rect;
+    const chrome_with_tabs = first.chromeHeight();
+    out.clearRetainingCapacity();
+    try wb.ui_window.render(&out.writer, .{});
+    try std.testing.expectEqual(@as(usize, 0), out.written().len);
+
+    // Focusing another split changes the active group without discarding
+    // either pane's geometry or hit targets.
+    wb.part.service.activateGroup(first.group);
+    try wb.ui_window.render(&out.writer, .{});
+    try std.testing.expectEqual(first.group, wb.part.service.activeGroup());
+    try std.testing.expect(first.hits.items.len > 0 and second.hits.items.len > 0);
+    try std.testing.expectEqual(first_before, first.rect);
+    try std.testing.expectEqual(second_before, second.rect);
+
+    // Configuration events update chrome height before the next paint and the
+    // rebuilt paint clears or restores the tab hit targets accordingly.
+    try wb.setUserConfigurationValue("workbench.editor.showTabs", .{ .string = "none" });
+    try std.testing.expect(!first.tabs_visible and !second.tabs_visible);
+    try std.testing.expect(first.chromeHeight() < chrome_with_tabs);
+    try wb.ui_window.render(&out.writer, .{});
+    try std.testing.expectEqual(@as(usize, 0), first.hits.items.len);
+    try std.testing.expectEqual(@as(usize, 0), second.hits.items.len);
+    try wb.setUserConfigurationValue("workbench.editor.showTabs", .{ .string = "multiple" });
+    try std.testing.expect(first.tabs_visible and second.tabs_visible);
+    try wb.ui_window.render(&out.writer, .{});
+    try std.testing.expect(first.hits.items.len > 0 and second.hits.items.len > 0);
+    for (first.hits.items) |hit| {
+        try std.testing.expect(hit.start < hit.end);
+        try std.testing.expect(hit.end <= first.rect.x.snap() + first.rect.w.snap());
+    }
+
+    // Resizing updates retained split geometry and hit targets.
+    try wb.resize(64, 14);
+    try std.testing.expect(first.rect.w != first_before.w or second.rect.w != second_before.w);
+    try wb.ui_window.render(&out.writer, .{});
+    for (wb.part.group_views.items) |pane| {
+        const dimensions = pane.contentDimensions();
+        try std.testing.expect(dimensions.width > 0 and dimensions.height > 0);
+        for (pane.hits.items) |hit| try std.testing.expect(hit.end <= pane.rect.x.snap() + pane.rect.w.snap());
+    }
+}
+
+test "Workbench: dirty close dialog cancellation restores focus and closing releases the copy" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, io, &tmp, "close-focus.txt", "alpha");
+    defer allocator.free(path);
+    const window = try TestWindow.init(allocator, io, &.{path}, 60, 12);
+    defer window.deinit();
+    const wb = window.workbench;
+    const tab = wb.activeTab().?;
+    try tab.ensureControllers();
+    try tab.editor.insertText("dirty ");
+    wb.focusEditor();
+    try wb.commands.execute("workbench.action.closeActiveEditor");
+    try std.testing.expect(wb.isDialogOpen());
+    var escape = ui.KeyEvent{ .key = .escape };
+    wb.ui_window.document().dispatchEvent(&escape);
+    try std.testing.expect(escape.default_prevented);
+    try std.testing.expect(!wb.isDialogOpen());
+    try std.testing.expect(!wb.lifecycle.will_shutdown);
+    try std.testing.expectEqual(@as(usize, 1), wb.tabCount());
+    try std.testing.expect(wb.activeTab().?.editor.isDirty());
+    const focused = wb.ui_window.document().focusedElement() orelse return error.TestExpectedFocusedEditor;
+    const element = wb.activeTab().?.pointerElement() orelse return error.TestExpectedEditorElement;
+    try std.testing.expect(element.contains(focused));
+
+    // Discarding through the dialog releases the dirty working copy and leaves
+    // the window open on its empty editor group.
+    try wb.commands.execute("workbench.action.closeActiveEditor");
+    try std.testing.expect(wb.isDialogOpen());
+    var down = ui.KeyEvent{ .key = .down };
+    wb.ui_window.document().dispatchEvent(&down);
+    var enter = ui.KeyEvent{ .key = .enter };
+    wb.ui_window.document().dispatchEvent(&enter);
+    try std.testing.expect(!wb.isDialogOpen());
+    try std.testing.expectEqual(@as(usize, 0), wb.tabCount());
+    try std.testing.expectEqual(@as(usize, 0), wb.workingCopyService().modifiedCount());
+    try std.testing.expect(!wb.lifecycle.will_shutdown);
+    try std.testing.expect(wb.ui_window.document().root != null);
+}
+
+test "Workbench: closing a split's last tab restores focus to the remaining group" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path_a = try seedFile(allocator, io, &tmp, "split-close-a.txt", "alpha");
+    defer allocator.free(path_a);
+    const path_b = try seedFile(allocator, io, &tmp, "split-close-b.txt", "beta");
+    defer allocator.free(path_b);
+    const window = try TestWindow.init(allocator, io, &.{path_a}, 70, 14);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.openPath(path_b);
+    try wb.commands.execute("workbench.action.splitEditorRight");
+    try std.testing.expectEqual(@as(usize, 2), wb.part.group_views.items.len);
+    const source = wb.part.activeView().?;
+    const remaining = wb.part.group_views.items[0];
+    source.focus();
+    try wb.commands.execute("workbench.action.closeActiveEditor");
+    try std.testing.expectEqual(@as(usize, 1), wb.part.group_views.items.len);
+    try std.testing.expectEqual(remaining, wb.part.activeView().?);
+    const focused = wb.ui_window.document().focusedElement() orelse return error.TestExpectedFocusedEditor;
+    const element = remaining.activeTab().?.pointerElement() orelse return error.TestExpectedEditorElement;
+    try std.testing.expect(element.contains(focused));
 }
 
 test "Workbench: unsupported split reports through the registered status bar" {

@@ -338,7 +338,7 @@ pub const AbstractCloseAllAction = struct {
 pub const GroupActions = struct {
     part: *EditorPart,
     transfer: EditorPart.TransferHost,
-    configuration: *const ?*@import("../../../services/configuration/browser/configurationService.zig").ConfigurationService,
+    configuration: @import("../../../../platform/configuration/common/configuration.zig").IConfigurationService,
     dialog_service: *const dialogs.IDialogService,
     history: *HistoryService,
 
@@ -349,7 +349,7 @@ pub const GroupActions = struct {
     pub const GroupTarget = enum { first, last, previous, next, left, right, up, down };
 
     pub fn preferredSideBySideDirection(self: *GroupActions) groups.GroupDirection {
-        return groups.preferredSideBySideGroupDirection(if (self.configuration.*) |configuration| configuration.interface() else null);
+        return groups.preferredSideBySideGroupDirection(self.configuration);
     }
 
     fn focusPane(pane: *GroupView) !void {

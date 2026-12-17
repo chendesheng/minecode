@@ -16,7 +16,6 @@ const grid = @import("../../base/browser/ui/grid/grid.zig");
 const split_view = @import("../../base/browser/ui/splitview/splitview.zig");
 const config_keys = @import("../../platform/configuration/common/configuration.zig");
 const zen = @import("workbench.zenMode.contribution.zig");
-const configuration_mod = @import("../services/configuration/browser/configurationService.zig");
 const platform_layout = @import("../../platform/layout/browser/layoutService.zig");
 const layout_service = @import("../services/layout/browser/layoutService.zig");
 const WorkspaceContextService = @import("../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService;
@@ -289,7 +288,7 @@ pub const Layout = struct {
     terminal_geometry: ?TerminalGeometry = null,
     /// Port of `LayoutStateKeys.ZEN_MODE_ACTIVE` / `ZEN_MODE_EXIT_INFO`.
     focus_host: ?FocusHost = null,
-    configuration_service: ?*configuration_mod.ConfigurationService = null,
+    configuration_service: ?config_keys.IConfigurationService = null,
     configuration_listener: ?SignalSubscription = null,
     editor_configuration: ?*@import("parts/editor/textEditor.zig").TextEditorConfiguration = null,
     notification_service: ?@import("../../platform/notification/common/notification.zig").INotificationService = null,
@@ -1306,11 +1305,12 @@ pub const Layout = struct {
         focus_part: *const fn (*anyopaque, Parts) void,
     };
 
-    pub fn bindConfiguration(self: *Layout, binding: *configuration_mod.ConfigurationService) !void {
-        const listener = try binding.change_emitter.listenDisposable(self, onConfigurationChange);
+    pub fn bindConfiguration(self: *Layout, binding: config_keys.IConfigurationService, workspace: *const WorkspaceContextService) !void {
+        const listener = if (binding.on_did_change_configuration) |changes| try changes.listenDisposable(self, onConfigurationChange) else null;
         if (self.configuration_listener) |old| old.dispose();
         self.configuration_listener = listener;
         self.configuration_service = binding;
+        self.workspace_context_service = workspace;
         try self.updateLayoutConfiguration(null);
     }
 
@@ -1346,8 +1346,8 @@ pub const Layout = struct {
     }
 
     fn workspaceRoot(self: *const Layout) ?[]const u8 {
-        const config = self.configuration_service orelse return null;
-        const folders = config.workspace.getWorkspace().folders.items;
+        const workspace = self.workspace_context_service orelse return null;
+        const folders = workspace.workspaceFolders();
         return if (folders.len == 0) null else folders[0].resource;
     }
 
@@ -1462,7 +1462,7 @@ pub const Layout = struct {
         maximized_group: bool = false,
         complex_editor: bool = false,
 
-        pub fn fromEditorPart(part: anytype, configuration: ?*@import("../services/configuration/browser/configurationService.zig").ConfigurationService) CenteredEditorOptions {
+        pub fn fromEditorPart(part: anytype, configuration: ?config_keys.IConfigurationService) CenteredEditorOptions {
             const side_by_side = if (configuration) |config| config.getBool("diffEditor.renderSideBySide", true) else true;
             const complex = for (part.group_views.items) |view| {
                 const input = view.group.model.activeEditor() orelse continue;

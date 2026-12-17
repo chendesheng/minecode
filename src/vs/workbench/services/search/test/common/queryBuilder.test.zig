@@ -32,7 +32,7 @@ test "QueryBuilder: smart case and preview options" {
     defer f.configuration.deinit();
     defer f.workspace.deinit();
 
-    const builder = query_builder.QueryBuilder.init(allocator, f.configuration, f.workspace);
+    const builder = query_builder.QueryBuilder.init(allocator, f.configuration.interface(), f.workspace);
     var query = try builder.text(.{ .pattern = "Foo" }, .{ .is_smart_case = true });
     defer query.deinit();
     try std.testing.expect(query.is_case_sensitive);
@@ -46,7 +46,7 @@ test "QueryBuilder: regex preview and newline normalization" {
     defer f.configuration.deinit();
     defer f.workspace.deinit();
 
-    const builder = query_builder.QueryBuilder.init(allocator, f.configuration, f.workspace);
+    const builder = query_builder.QueryBuilder.init(allocator, f.configuration.interface(), f.workspace);
     var query = try builder.text(.{ .pattern = "foo\nbar", .is_regex = true }, .{});
     defer query.deinit();
     try std.testing.expectEqualStrings("foo\\nbar", query.pattern);
@@ -59,7 +59,7 @@ test "QueryBuilder: configuration excludes and useIgnoreFiles" {
     defer f.configuration.deinit();
     defer f.workspace.deinit();
 
-    const builder = query_builder.QueryBuilder.init(allocator, f.configuration, f.workspace);
+    const builder = query_builder.QueryBuilder.init(allocator, f.configuration.interface(), f.workspace);
     var query = try builder.text(.{ .pattern = "foo" }, .{});
     defer query.deinit();
     try std.testing.expect(query.exclude_entries.len >= 2);

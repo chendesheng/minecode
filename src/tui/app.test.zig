@@ -891,6 +891,45 @@ test "app: reload joins configured autosave before taking backups" {
     try std.testing.expectEqualStrings("saved original", contents);
 }
 
+test "app: launch operands open once after restoration and are skipped on reload" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "app-launch-a.txt", .data = "alpha" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "app-launch-b.txt", .data = "beta" });
+    const path_a = try tmp.dir.realPathFileAlloc(io, "app-launch-a.txt", a);
+    defer a.free(path_a);
+    const path_b = try tmp.dir.realPathFileAlloc(io, "app-launch-b.txt", a);
+    defer a.free(path_b);
+    const window = try TestWindow.init(a, io, &.{path_a}, 70, 14);
+    defer window.deinit();
+    const wb = window.workbench;
+    const restored_tab = wb.activeTab().?;
+    var arena_state = std.heap.ArenaAllocator.init(a);
+    defer arena_state.deinit();
+    const request = try @import("../vs/platform/windows/electron-main/windowsMainService.zig").PathsToOpen.extractPathsFromCLI(
+        arena_state.allocator(),
+        io,
+        &.{path_b},
+        .{},
+    );
+    var merge_editor = @import("../vs/workbench/contrib/mergeEditor/browser/view/mergeEditor.zig").MergeEditor{};
+    defer merge_editor.deinit();
+    try desktop_main.openLaunchEditors(wb, request, &merge_editor, false);
+    try std.testing.expectEqual(@as(usize, 2), wb.tabCount());
+    try std.testing.expect(wb.activeTab().? != restored_tab);
+    try std.testing.expect(std.mem.endsWith(u8, wb.activeTab().?.input.getName(), "app-launch-b.txt"));
+
+    // A reload already carries the restored serialized layout, so the same
+    // launch operands must not be opened a second time.
+    const count_after_launch = wb.tabCount();
+    const active_after_launch = wb.activeTab().?;
+    try desktop_main.openLaunchEditors(wb, request, &merge_editor, true);
+    try std.testing.expectEqual(count_after_launch, wb.tabCount());
+    try std.testing.expectEqual(active_after_launch, wb.activeTab().?);
+}
+
 test "app: standalone preview is absent from help and treated as an unknown option" {
     const a = std.testing.allocator;
     var stdout = Io.Writer.Allocating.init(a);

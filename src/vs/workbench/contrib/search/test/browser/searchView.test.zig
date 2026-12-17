@@ -344,7 +344,7 @@ test "Search Editor: release double-click opens the result and listeners are rep
         std.testing.io,
         .{ .context = &SearchDomFixture.context_byte, .start_text_search = SearchDomFixture.startTextSearch },
         .{ .query = "alpha" },
-        configuration,
+        configuration.interface(),
     );
     const input = try SearchEditorInput.init(allocator, std.testing.io, query, "  1: alpha\n  2: alpha\n", 40, 10);
     defer input.deinit();

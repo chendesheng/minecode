@@ -18,7 +18,6 @@ const std = @import("std");
 const configuration = @import("../../platform/configuration/common/configuration.zig");
 const configuration_registry = @import("../../platform/configuration/common/configurationRegistry.zig");
 const layout_service = @import("../services/layout/browser/layoutService.zig");
-const ConfigurationService = @import("../services/configuration/browser/configurationService.zig").ConfigurationService;
 
 pub const EditorTabsMode = layout_service.EditorTabsMode;
 pub const ZenModeSettings = layout_service.ZenModeSettings;
@@ -113,7 +112,7 @@ pub const ZenModeConfiguration = struct {
     silent_notifications: bool = true,
 };
 
-pub fn load(configuration_service: ?*ConfigurationService, resource: ?[]const u8) ZenModeConfiguration {
+pub fn load(configuration_service: ?configuration.IConfigurationService, resource: ?[]const u8) ZenModeConfiguration {
     var values = ZenModeConfiguration{};
     const config = configuration_service orelse return values;
     const overrides: configuration.Overrides = if (resource) |path| .{ .resource = path } else .{};
@@ -145,11 +144,11 @@ pub fn load(configuration_service: ?*ConfigurationService, resource: ?[]const u8
 }
 
 fn readValue(
-    config: *ConfigurationService,
+    config: configuration.IConfigurationService,
     key: []const u8,
     overrides: configuration.Overrides,
 ) ?*const configuration.Value {
-    return config.getValue(key, overrides);
+    return config.getValueWithOverrides(key, overrides);
 }
 
 /// Upstream `EditorTabsMode` string values, used when a zen-tabs action writes

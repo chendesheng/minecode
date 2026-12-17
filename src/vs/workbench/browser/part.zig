@@ -6,8 +6,8 @@ const dom_text = @import("../../base/browser/ui/domText.zig");
 const Emitter = @import("../../base/common/event.zig").Emitter;
 const IDisposable = @import("../../base/common/lifecycle.zig").IDisposable;
 const service = @import("../services/layout/browser/layoutService.zig");
-const configuration = @import("../services/configuration/browser/configurationService.zig");
 const config_keys = @import("../../platform/configuration/common/configuration.zig");
+const WorkspaceContextService = @import("../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService;
 
 pub const Part = struct {
     id: service.Parts,
@@ -27,7 +27,8 @@ pub const Part = struct {
     content_area: ?*ui.Node = null,
     create_content_area: ?*const fn (*Part, *ui.Node) anyerror!*ui.Node = null,
     layout_contents: ?*const fn (*Part) void = null,
-    settings: ?*configuration.ConfigurationService = null,
+    settings: ?config_keys.IConfigurationService = null,
+    workspace_context: ?*const WorkspaceContextService = null,
     settings_listener: ?@import("../../base/common/event.zig").SignalSubscription = null,
     theme_listener: ?@import("../../base/common/event.zig").SignalSubscription = null,
     registration: IDisposable = .none,
@@ -204,7 +205,7 @@ pub const Part = struct {
 
     /// Keep subscriptions on the part across workspace/profile replacements.
     /// Read initial settings directly and handle keyless reloads as full changes.
-    pub fn bindSettings(self: *Part, binding: *configuration.ConfigurationService, comptime Owner: type, comptime keys: []const []const u8, comptime apply: anytype) !void {
+    pub fn bindSettings(self: *Part, binding: config_keys.IConfigurationService, workspace: *const WorkspaceContextService, comptime Owner: type, comptime keys: []const []const u8, comptime apply: anytype) !void {
         const Listener = struct {
             fn changed(change: config_keys.Change, base: *Part) !void {
                 const config = base.settings orelse return;
@@ -214,14 +215,15 @@ pub const Part = struct {
                     } else return;
                 }
                 const owner: *Owner = @fieldParentPtr("base", base);
-                const folders = config.workspace.getWorkspace().folders.items;
+                const folders = if (base.workspace_context) |workspace_context| workspace_context.workspaceFolders() else &.{};
                 try apply(owner, config, if (folders.len == 0) null else folders[0].resource);
             }
         };
-        const listener = try binding.change_emitter.listenDisposable(self, Listener.changed);
+        const listener = if (binding.on_did_change_configuration) |changes| try changes.listenDisposable(self, Listener.changed) else null;
         if (self.settings_listener) |old| old.dispose();
         self.settings_listener = listener;
         self.settings = binding;
+        self.workspace_context = workspace;
         try Listener.changed(.{ .source = .DEFAULT, .keys = &.{} }, self);
     }
 
