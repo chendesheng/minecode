@@ -753,12 +753,17 @@ pub const SearchResult = struct {
     query: ?*const TextQuery = null,
     models: ?IModelService = null,
     io: std.Io,
+    cwd: ?[]u8 = null,
     relative_files: std.StringHashMapUnmanaged(*FileMatch) = .empty,
     model_listener: ?@import("../../../../../base/common/event.zig").SignalSubscription = null,
     queue: ?*Queue = null,
     on_change: Emitter(ChangeEvent),
 
     pub fn bindModels(self: *SearchResult, models: IModelService, queue: *Queue) !void {
+        // Like SearchResult.add in the browser, applying a batch must finish
+        // synchronously. File I/O here can suspend a window handler and let
+        // a subsequent completion overtake the remaining results.
+        self.cwd = try std.Io.Dir.cwd().realPathFileAlloc(self.io, ".", self.allocator);
         self.models = models;
         self.queue = queue;
         const existing = try models.getModels(self.allocator);
@@ -786,6 +791,7 @@ pub const SearchResult = struct {
         if (self.model_listener) |listener| listener.dispose();
         self.heading.deinit();
         self.relative_files.deinit(self.allocator);
+        if (self.cwd) |cwd| self.allocator.free(cwd);
         self.on_change.deinit();
         self.allocator.free(self.id);
         self.allocator.destroy(self);

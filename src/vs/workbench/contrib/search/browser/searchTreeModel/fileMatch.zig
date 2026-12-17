@@ -207,7 +207,7 @@ pub const FileMatch = struct {
             const result = self.parent_folder.heading.parent_result;
             if (result.models) |models| {
                 if (self.absolute_path == null and !std.fs.path.isAbsolute(self.path)) {
-                    const path = try @import("../../../../services/textfile/common/textFileService.zig").absolutePath(self.allocator, result.io, self.path);
+                    const path = try std.fs.path.resolve(self.allocator, &.{ result.cwd.?, self.path });
                     self.absolute_path = path;
                     const slot = try result.relative_files.getOrPut(result.allocator, path);
                     if (slot.found_existing) {
