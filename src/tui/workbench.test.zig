@@ -15546,6 +15546,9 @@ test "Workbench: git scm integration, shared working files and read-only revisio
     const working_resource = provider.groups[2].resources.items[0];
     const working_input = workbench.findOpenInput(path).?;
     try std.testing.expectEqualStrings("a.txt", working_resource.relative_path);
+    // A queued status refresh can replace every resource while the
+    // diff opens. Keep the address for the ownership check only.
+    const resource_path_address = @intFromPtr(working_resource.absolute_path.ptr);
     try workbench.scm.changes.?.openResource(&working_resource.iface);
     try pumpDiffForTests(workbench);
     var tab = workbench.activeTab() orelse return error.TestExpectedTab;
@@ -15556,7 +15559,8 @@ test "Workbench: git scm integration, shared working files and read-only revisio
     try std.testing.expectEqual(working_input.document.model, tab.editor.model);
     try std.testing.expectEqualStrings("git", tab.diff.?.widget.originalModel().uri().scheme);
     try std.testing.expectEqualStrings("file", tab.editor.model.uri().scheme);
-    try std.testing.expect(tab.diff.?.model.modified_path.ptr != working_resource.absolute_path.ptr);
+    try std.testing.expectEqualStrings(path, tab.diff.?.model.modified_path);
+    try std.testing.expect(@intFromPtr(tab.diff.?.model.modified_path.ptr) != resource_path_address);
 
     // The diff tab composites both panes, the center gutter and its title.
     try std.testing.expect(tab.diff.?.widget.sideBySide());
@@ -20520,7 +20524,9 @@ test "Workbench: SCM owns both list registrations before provider activation" {
         }
         try std.testing.expectEqual(before + 2, wb.lists.lists.items.len);
         try std.testing.expect(wb.sidebar_part.getViewPaneContainer("scm") == wb.scm.container.?);
-        try std.testing.expect(wb.scm.history.?.hover_before_paint != null);
+        try std.testing.expect(wb.scm.history.?.ui_window == wb.ui_window);
+        try std.testing.expect(wb.scm.history.?.hover_before_paint == null);
+        try std.testing.expect(wb.scm.history.?.delayed_hover.deadline.at == null);
         try std.testing.expect(wb.scm.sidebar_menus == &wb.sidebar_menus);
         try std.testing.expect(wb.scm.changes.?.input_box.copy_support == &wb.copy_support);
         try std.testing.expectError(error.ProviderAlreadyExists, wb.scm.mount());
