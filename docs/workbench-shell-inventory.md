@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `33cb3e901`.
+This snapshot covers the 2026-12-17 working tree based on `a6b894560`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -14,7 +14,7 @@ Paths are relative to `src/vs/workbench/`.
 | `electron-browser/desktop.main.zig` | 1052 | DesktopMain.open, launch setup, restore and reload, launch options, input delivery | Finish separating launch-only service setup from the renderer |
 | `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
 | `electron-browser/terminalHost.zig` | 243 | Readiness, decoding, resize, presentation and image reports | Keep terminal report normalization at the boundary |
-| `electron-browser/terminalWorkbench.zig` | 3731 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
+| `electron-browser/terminalWorkbench.zig` | 3553 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
 
 The production import graph has no `src/tui/` exceptions. The earlier
 `terminalServices.zig` adapter and `browser/workbenchHost.zig` have been
@@ -148,6 +148,8 @@ entry and the generic workbench test fixture.
 | Local extension host | ModalExtensions owns Vim and Helix startup and teardown. WindowExtensionHost owns the initial process request and cancellation. ExtensionHostRuntime handles description changes, vetoes, replay and restart. The built-in catalog can start without the management service. | Empty inventory, cancellation before dispatch, async start, veto and restart tests |
 | SCM views and repository actions | SCMContribution mounts Changes and Graph before provider activation. Group subscriptions own the inline menus. Git owns the accept command, the observable button and repository refresh after operations. Graph opens provider revisions through IEditorService. Changes resolves resource menus in group scope. Git supplies default commands and editor commands open provider URIs. | Repeated attach and detach, disabled group action, commit retry, local sync and installed Graph add/delete/rename |
 | Git resource commands | CommandContribution resolves URIs or the active editor. The model re-resolves confirmed paths and the disk provider receives changes. History observes operation results on the affected repository. | `extensions/git/src/test/smoke.test.zig`, operation ordering, discard confirmation and Graph refresh |
+| Group actions | EditorPart assigns bounds before announcing changes. ModalEditorPart observes its group and configuration. Tests use registered focus and split actions. | Directional focus, Vim and Helix cursor overrides, modal tab count and live configuration |
+| Extension command forwarding | MainThreadCommands forwards the argument array. The registered handlers own tab moves, indices, core movement and folding. | Fixed and dynamic indices, argument validation, explicit fold rows and empty selections |
 | Layout and tabs | Layout owns grid placement, Zen Mode and centered layout. The rail, panel and sidebar observe their settings independently. EditorPart listens to the configuration binding and applies disposable overrides. Groups own the resulting title height. | Zen Mode transitions, ordered disposal, startup settings and modal group layout |
 | Terminal panel | PanelPart provides inner bounds. TerminalTabbedView sizes the PTYs before paint, including after a split or join. | Mounted split sash, hidden-panel capture and glyph frame insets |
 | Sidebar view factories | Registered descriptors build the movable pane adapters. ViewDescriptorService saves models with registered sidebar storage IDs. | Moving a view, restoring saved placement and switching workspaces |

@@ -348,6 +348,12 @@ the cell origin. The controller resolves the StickyScrollContext menu
 from registered actions. CommandRegistry.commandHost handles provider
 commands and the keybinding service supplies their shortcut labels.
 
+The extension RPC path now forwards borrowed JSON arguments to the
+registry. Editor actions handle splitting, tab selection, closing,
+moving, scrolling and folding. Window callbacks for extension tab
+commands and the separate test navigation path are gone. Native typing,
+deletion and some command conversions still use dedicated adapter paths.
+
 The lazy `ReferencesController` contribution dismisses its peek on view,
 model and language changes. It closes the widget before asking
 `ICodeEditorService` to open a reference.
@@ -680,8 +686,11 @@ on allocations and input latency at the next release checkpoint.
 - [x] Apply part bounds before Layout change listeners run. EditorPart
   sizes groups before publishing grid changes. Moving, copying and
   opening editors no longer call back into the window to size groups.
-- [ ] Keep remaining layout policy in Layout, Grid, SplitView and the
-  registered parts. Review composite opening and the sidebar default.
+- [x] Remove the full window layout calls from sidebar and panel
+  opening, Search Editor creation and group navigation. The shared Part
+  owns change notification. The modal observes editor and settings events.
+- [ ] Review remaining layout policy, including the sidebar default
+  and terminal sizing when the panel is visible without an active body.
 - [x] Move bracket matching out of paint. The editor contribution owns
   the 50 ms deadline and the decoration collection. A full redraw
   invalidates every part. Release the scheduled request at the end of
@@ -2302,3 +2311,15 @@ At `6bfb502d9` the Debug fast-dev compile and architecture checks passed
 run at `33cb3e901` passed 6,092 tests with 107 skips and three TUI failures.
 The failing cases were Settings modal tab visibility, the Git integration
 scenario and an assertion about the Graph hover registration at mount.
+
+At `8f4b00136` the Debug fast-dev TUI rerun passed 2,419 tests with
+96 skips. The Git case had dereferenced a resource after a queued
+refresh. The test now records the address before the open and checks
+the diff's owned path afterward. Mounting alone does not register a
+Graph hover paint hook. Modal tab visibility follows its group model
+and changes to `workbench.editor.useModal`.
+
+At `a6b894560` the combined `check check-tests check-workbench` run
+passed 127 of 127 steps with `-Dfast-dev -j4`. This covers compilation
+and architecture for the subsequent command changes. Runtime and
+installed application results above apply to the earlier revisions.

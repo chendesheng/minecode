@@ -4549,6 +4549,19 @@ a palette item.
 
 ### Editor group behavior
 
+Group grid operations size their panes before notifying listeners. Modal
+editors show the tab row only when `workbench.editor.useModal` is `all`
+and more than one editor is open. Changing the setting applies to an
+already open modal. The command `workbench.action.openEditorAtIndex`
+takes a zero-based argument. The numbered commands select their fixed
+tabs even if an extension supplies an argument.
+
+Extension and native editor commands share the registry. Fold and
+Unfold use zero-based `selectionLines` when supplied and all selection
+starts otherwise. An empty list targets no regions. The terminal
+preserves the top model line when applying hidden ranges. The upstream
+post-action reveal remains a difference.
+
 - `EditorGroupModel.openEditor` now forwards the requested `supportSideBySide`
   mode into editor matching, so opening a plain input with
   `supportSideBySide: BOTH` reuses an existing side-by-side composite. The

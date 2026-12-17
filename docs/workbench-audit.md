@@ -11,6 +11,23 @@ desktop adapters, importers, tests and ownership gaps.
 
 ## Startup and input ownership on 2026-12-17
 
+The extension adapter formerly selected a split direction, interpreted
+tab numbers and ran movement and folding code outside the registry.
+Following `MainThreadCommands.$executeCommand`, the generic branch
+passes the original argument array into the registered command.
+`editorCommands.ts` distinguishes the zero-based index parameter from
+fixed one-based command suffixes. `FoldingAction.getLineNumbers`
+distinguishes a missing selection list from an empty list. The Zig
+handlers accept nonnegative integral line indices. Fold actions use
+the model's batch operations on all selected starts. The terminal
+retains its existing top-line preservation during folding. Upstream
+also reveals the selection after running the action.
+
+`ModalEditorPartImpl.enforceModalPartOptions` runs on editor count and
+configuration changes. The terminal has one modal group, so the model
+subscription receives the event that EditorService forwards upstream.
+The modal releases both subscriptions before group removal or shutdown.
+
 In the pinned `editorPart.ts`, grid operations size the groups before
 the part announces an addition or move. The terminal previously relied
 on a native listener and a layout callback in TransferHost. EditorPart
