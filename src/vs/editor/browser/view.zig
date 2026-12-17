@@ -363,6 +363,15 @@ pub const View = struct {
         return self.render_scheduled;
     }
 
+    /// View.render(now, everything) forces every part for a full redraw.
+    /// Dynamic overlays are separate from ViewPart in the cell renderer.
+    pub fn forceShouldRender(self: *View) void {
+        self.view_lines.forceShouldRender();
+        for (self.view_parts.items) |part| part.handler.forceShouldRender();
+        for (self.content_overlays.items) |overlay| overlay.handler.forceShouldRender();
+        self.scheduleRender();
+    }
+
     pub fn scheduleRender(self: *View) void {
         self.render_scheduled = true;
     }
@@ -698,6 +707,16 @@ test "view renders lines and drives view parts" {
     view.view_lines.forceShouldRender();
     try view.renderText(&fixture.viewport, &sb);
     try testing.expectEqualStrings("hello", sb.build());
+    try testing.expectEqual(1, part.rendered);
+
+    sb.reset();
+    view.forceShouldRender();
+    try testing.expect(view.shouldRender());
+    try view.renderText(&fixture.viewport, &sb);
+    try testing.expectEqualStrings("hello", sb.build());
+    try testing.expectEqual(2, part.prepared);
+    try testing.expectEqual(2, part.rendered);
+    try testing.expect(!view.shouldRender());
 }
 
 test "view fans configuration and focus events out to parts and overlays" {

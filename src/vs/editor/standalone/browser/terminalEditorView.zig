@@ -1770,7 +1770,9 @@ pub const View = struct {
     /// A deferred request is consumed at window presentation. Immediate
     /// requests flush the same pipeline for synchronous geometry queries.
     pub fn render(self: *View, now: bool, everything: bool) !void {
-        if (everything or !now) self.invalidate();
+        if (everything) {
+            self.terminal_view_host.viewRef().forceShouldRender();
+        } else if (!now) self.invalidate();
         if (!now or !self.needsRender()) return;
         try self.ensureSurface();
         try self.flushAccumulatedAndRenderNow();
