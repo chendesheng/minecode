@@ -114,8 +114,8 @@ pub const SCMActiveRepositoryController = struct {
             allocator.destroy(self);
         }
 
-        if (config) |service| {
-            self.count_badge_config = try platformObservable.observableConfigValue(CountBadgeMode, allocator, service, "scm.countBadge", .all, null);
+        if (config) |settings| {
+            self.count_badge_config = try platformObservable.observableConfigValue(CountBadgeMode, allocator, settings, "scm.countBadge", .all, null);
         }
         errdefer if (self.count_badge_config) |value| value.destroy();
 
