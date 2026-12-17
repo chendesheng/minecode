@@ -220,6 +220,7 @@ pub const GenericLocationsArgs = struct {
     open_in_peek: bool = false,
 };
 
+const ReferencesController = @import("peek/referencesController.zig").ReferencesController;
 pub const SymbolNavigationActionHost = struct {
     pub const service_id = @import("../../../../platform/instantiation/common/instantiation.zig").ServiceIdentifier(SymbolNavigationActionHost, "symbolNavigationActionHost");
 
@@ -230,12 +231,6 @@ pub const SymbolNavigationActionHost = struct {
     editors: *const @import("../../../browser/services/codeEditorService.zig").ICodeEditorService,
     models: @import("../../../common/services/modelService.zig").IModelService,
     workspace: *const @import("../../../../platform/workspace/common/workspace.zig").Workspace,
-    host: struct {
-        context: *anyopaque,
-        show_peek: ?*const fn (*anyopaque, []const LocationLink, Position, []const u8) void = null,
-        close_peek: ?*const fn (*anyopaque) void = null,
-        open_peek: ?*const fn (*anyopaque) void = null,
-    },
     pending_locations: ?struct {
         links: []LocationLink,
         multiple: @FieldType(GenericLocationsArgs, "multiple"),
@@ -295,13 +290,15 @@ pub const SymbolNavigationActionHost = struct {
             .{ .command = .{ .id = "closeReferenceSearch", .title = "Close Reference Search", .precondition = &reference_visible }, .keybindings = &close_reference_bindings, .context = self, .run_fn = struct {
                 fn run(context: *anyopaque, _: ServicesAccessor) !void {
                     const owner: *SymbolNavigationActionHost = @ptrCast(@alignCast(context));
-                    if (owner.host.close_peek) |close| close(owner.host.context);
+                    const editor = Editor.fromInterface(owner.editors.getActiveCodeEditor()) orelse return;
+                    if (editor.getInstantiatedContribution(ReferencesController)) |controller| controller.dismiss();
                 }
             }.run },
             .{ .command = .{ .id = "openReference", .title = "Open Reference", .precondition = &reference_visible }, .context = self, .run_fn = struct {
                 fn run(context: *anyopaque, _: ServicesAccessor) !void {
                     const owner: *SymbolNavigationActionHost = @ptrCast(@alignCast(context));
-                    if (owner.host.open_peek) |open| open(owner.host.context);
+                    const editor = Editor.fromInterface(owner.editors.getActiveCodeEditor()) orelse return;
+                    if (editor.getInstantiatedContribution(ReferencesController)) |controller| controller.openSelected();
                 }
             }.run },
         };
@@ -564,10 +561,10 @@ pub const SymbolNavigationActionHost = struct {
             return false;
         }
         if (action.open_in_peek) {
-            if (self.host.show_peek) |show| {
+            if (editor.getContribution(ReferencesController)) |controller| {
                 const unique = try arena.alloc(LocationLink, references.references.len);
                 for (unique, references.references) |*link, reference| link.* = reference.link;
-                show(self.host.context, unique, position, action.title);
+                controller.show(unique, position, action.title);
                 return true;
             }
         }

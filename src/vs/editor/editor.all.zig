@@ -78,6 +78,7 @@ pub fn installContributions(editor: *Editor) !void {
     try editor.registerEditorContribution(smart_select.SmartSelectContribution, .lazy);
     try editor.registerEditorContribution(folding.FoldingController, .eager);
     try editor.registerEditorContribution(in_place_replace.InPlaceReplaceController, .lazy);
+    try editor.registerEditorContribution(@import("contrib/gotoSymbol/browser/peek/referencesController.zig").ReferencesController, .lazy);
     try editor.registerEditorContribution(@import("contrib/links/browser/links.zig").LinkDetector, .after_first_render);
     try editor.registerEditorContribution(snippet.SnippetController2, .lazy);
     try @import("contrib/dropOrPasteInto/browser/copyPasteContribution.zig").registerEditorContribution(editor);

@@ -145,7 +145,6 @@ const configuration_extension_point = @import("../api/common/configurationExtens
 const editor_input = @import("../common/editor/editorInput.zig");
 const EditorInput = editor_input.EditorInput;
 const LanguageFeaturesService = @import("../../editor/common/services/languageFeaturesService.zig").LanguageFeaturesService;
-const languages = @import("../../editor/common/languages.zig");
 const go_to_commands = @import("../../editor/contrib/gotoSymbol/browser/goToCommands.zig");
 const sticky_definition_mod = @import("../../editor/contrib/stickyScroll/browser/stickyDefinition.zig");
 const goto_symbol_quick_access = @import("../contrib/codeEditor/browser/quickaccess/gotoSymbolQuickAccess.zig");
@@ -153,7 +152,7 @@ const hover_actions = @import("../../editor/contrib/hover/browser/hoverActions.z
 const MarkdownPreviewManager = @import("../../../extensions/markdown-language-features/src/preview/previewManager.zig").MarkdownPreviewManager;
 const ImagePreviewEditorInput = @import("../contrib/mediaPreview/browser/imagePreviewEditorInput.zig").ImagePreviewEditorInput;
 const std_uri = @import("../../base/common/stdUri.zig");
-const definitions_peek_controller = @import("../../editor/contrib/gotoSymbol/browser/peek/referencesController.zig");
+const ReferencesController = @import("../../editor/contrib/gotoSymbol/browser/peek/referencesController.zig").ReferencesController;
 const MarkerService = @import("../../platform/markers/common/markerService.zig").MarkerService;
 const EditorFeatures = @import("../workbench.common.main.zig").EditorFeatures;
 const Position = @import("../../editor/common/core/position.zig").Position;
@@ -410,7 +409,6 @@ pub const TerminalWorkbench = struct {
     language_features: ?*LanguageFeaturesService = null,
     editor_features: ?*EditorFeatures,
     sticky_definition: sticky_definition_mod.Cache = .{},
-    definitions_peek: definitions_peek_controller.Controller(Tab),
     marker_service: MarkerService,
     focus: Focus = .editor,
     input_failure: ?*?anyerror,
@@ -466,7 +464,6 @@ pub const TerminalWorkbench = struct {
         self.references_view_registered = false;
         self.sticky_definition = .{};
         self.focus_hints = null;
-        self.definitions_peek = .{ .allocator = allocator, .editors = &self.code_editor_api };
         self.markers_controller = markers_window_controller.Controller.init(allocator);
         self.allocator = allocator;
         self.view_factory = view_factory;
@@ -1159,27 +1156,6 @@ pub const TerminalWorkbench = struct {
             .editors = &self.code_editor_api,
             .models = self.model_service_api,
             .workspace = self.workspace.getWorkspace(),
-            .host = .{
-                .context = self,
-                .show_peek = struct {
-                    fn show(context: *anyopaque, links: []const languages.LocationLink, anchor: @import("../../editor/common/core/position.zig").Position, title: []const u8) void {
-                        const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        host.showDefinitionsPeek(links, anchor, title);
-                    }
-                }.show,
-                .close_peek = struct {
-                    fn close(context: *anyopaque) void {
-                        const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        if (host.definitions_peek.owner == host.activeTab()) host.definitions_peek.dismiss();
-                    }
-                }.close,
-                .open_peek = struct {
-                    fn open(context: *anyopaque) void {
-                        const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        if (host.definitions_peek.owner == host.activeTab()) host.definitions_peek.openSelected();
-                    }
-                }.open,
-            },
         };
         self.symbol_quick_access = .{
             .allocator = allocator,
@@ -2102,7 +2078,6 @@ pub const TerminalWorkbench = struct {
         self.contributions.dispose();
         self.editors.disposeVisibleEditorWatches();
         self.language_extensions.stopListening();
-        self.definitions_peek.dismiss();
         self.list_search_controller.deinit();
         // The tracker owns a lifecycle shutdown listener (and, while a save
         // confirmation is open, a veto handle). Detach it before the shell
@@ -2794,7 +2769,7 @@ pub const TerminalWorkbench = struct {
             self.allocator.free(links);
         }
         if (links.len == 0) return;
-        self.definitions_peek.navigate(tab, links, position);
+        if (tab.editor.getContribution(ReferencesController)) |controller| controller.navigate(links, position);
     }
 
     const InlayNavigation = @import("../../editor/contrib/inlayHints/browser/inlayHintsMenu.zig").NavigationKind;
@@ -2820,6 +2795,7 @@ pub const TerminalWorkbench = struct {
             self.allocator.free(links);
         }
         if (links.len == 0) return false;
+        const controller = tab.editor.getContribution(ReferencesController) orelse return false;
         if (force_peek) {
             const title = switch (kind) {
                 .definition => "Definitions",
@@ -2827,16 +2803,11 @@ pub const TerminalWorkbench = struct {
                 .implementation => "Implementations",
                 .references => "References",
             };
-            self.showDefinitionsPeek(links, location.range.getStartPosition(), title);
+            controller.show(links, location.range.getStartPosition(), title);
         } else {
-            self.definitions_peek.navigate(tab, links, location.range.getStartPosition());
+            controller.navigate(links, location.range.getStartPosition());
         }
         return true;
-    }
-
-    pub fn showDefinitionsPeek(self: *TerminalWorkbench, links: []const @import("../../editor/common/languages.zig").LocationLink, anchor: @import("../../editor/common/core/position.zig").Position, title: []const u8) void {
-        const tab = self.activeTab() orelse return;
-        self.definitions_peek.show(tab, links, anchor, title);
     }
 
     fn attachLanguageContributionServices(self: *TerminalWorkbench, tab: *Tab) void {

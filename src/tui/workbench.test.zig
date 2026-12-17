@@ -23512,10 +23512,11 @@ test "Workbench: definitions peek lists targets with source previews" {
         .{ .uri = uri, .range = Range.init(1, 1, 1, 6), .target_selection_range = Range.init(1, 1, 1, 6) },
         .{ .uri = uri, .range = Range.init(2, 1, 2, 7), .target_selection_range = Range.init(2, 1, 2, 7) },
     };
-    wb.showDefinitionsPeek(&links, Position.init(1, 1), "Definitions");
-    defer wb.definitions_peek.dismiss();
-    try std.testing.expect(wb.definitions_peek.peek != null);
-    const preview = wb.definitions_peek.peek.?.preview.editor;
+    const references = tab.editor.getContribution(@import("../vs/editor/contrib/gotoSymbol/browser/peek/referencesController.zig").ReferencesController).?;
+    references.show(&links, Position.init(1, 1), "Definitions");
+    defer references.dismiss();
+    try std.testing.expect(references.peek != null);
+    const preview = references.peek.?.preview.editor;
     try std.testing.expect(preview.in_reference_search_editor);
     try std.testing.expect(!tab.editor.in_reference_search_editor);
     try std.testing.expect(preview.model == tab.editor.model);
@@ -24438,18 +24439,20 @@ test "Remaining commands: symbol peek and open to side use provider targets" {
     defer registration.dispose();
     const editor = wb.activeTab().?.editor;
     const keys = &wb.context_keys;
+    const References = @import("../vs/editor/contrib/gotoSymbol/browser/peek/referencesController.zig").ReferencesController;
+    const references = editor.getContribution(References).?;
     try editor.setCursorPosition(Position.init(3, 1));
     try wb.commands.execute("editor.action.peekDefinition");
-    try std.testing.expect(wb.definitions_peek.peek != null);
+    try std.testing.expect(references.peek != null);
     try std.testing.expect(keys.getValue("referenceSearchVisible").boolean);
     try std.testing.expectEqual(@as(usize, 3), editor.modelCursorPosition().lineNumber);
     try wb.commands.execute("openReference");
-    try std.testing.expect(wb.definitions_peek.peek == null);
+    try std.testing.expect(references.peek == null);
     try std.testing.expectEqual(@as(usize, 1), editor.modelCursorPosition().lineNumber);
     try std.testing.expect(!keys.getValue("referenceSearchVisible").boolean);
     try wb.commands.execute("editor.action.peekDefinition");
     try wb.commands.execute("closeReferenceSearch");
-    try std.testing.expect(wb.definitions_peek.peek == null);
+    try std.testing.expect(references.peek == null);
     try std.testing.expect(!keys.getValue("referenceSearchVisible").boolean);
     try editor.setCursorPosition(Position.init(3, 1));
     try wb.commands.execute("editor.action.revealDefinitionAside");
@@ -24458,9 +24461,20 @@ test "Remaining commands: symbol peek and open to side use provider targets" {
     try std.testing.expectEqual(@as(usize, 1), wb.activeTab().?.editor.modelCursorPosition().lineNumber);
     try std.testing.expectEqual(@as(usize, 3), editor.modelCursorPosition().lineNumber);
     try wb.commands.execute("editor.action.peekDefinition");
-    try std.testing.expect(wb.definitions_peek.peek != null);
+    const other = wb.activeTab().?.editor.getContribution(References).?;
+    try std.testing.expect(other != references);
+    try std.testing.expect(other.peek != null);
+    try std.testing.expect(references.peek == null);
+    const preview = other.peek.?.preview.editor;
+    var disposed = false;
+    _ = try preview.on_will_dispose.listen(&disposed, struct {
+        fn closed(_: void, flag: *bool) !void {
+            flag.* = true;
+        }
+    }.closed);
     try wb.commands.execute("workbench.action.closeActiveEditor");
-    try std.testing.expect(wb.definitions_peek.peek == null);
+    try std.testing.expect(disposed);
+    try std.testing.expect(references.peek == null);
 }
 
 test "Workbench: markdown document links navigate with the open link command" {

@@ -347,8 +347,9 @@ to `stickyDefinition.Cache` in the sticky-scroll contribution. The language
 provider command host is now built by `CommandRegistry.commandHost` instead of
 a terminal-window callback adapter, and command-keybinding label lookup lives
 in the keybinding service module against the window's service slot, and the
-Definitions/References peek tab/listener lifecycle moved into a
-`referencesController.Controller` in the goto-symbol contribution. It
+Definitions/References peek lifecycle moved into the lazy
+`ReferencesController` contribution on each code editor. Its listeners
+dismiss the widget on view, model or language changes. It
 closes the widget before asking `ICodeEditorService` to open a reference. The
 local task service's terminal host moved out of TerminalWorkbench into
 `src/vs/workbench/contrib/tasks/browser/taskTerminalHost.zig`; its controller
