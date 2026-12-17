@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `a0607137d`.
+This snapshot covers the 2026-12-17 working tree based on `60dff428b`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -14,7 +14,7 @@ Paths are relative to `src/vs/workbench/`.
 | `electron-browser/desktop.main.zig` | 1054 | DesktopMain.open, launch setup, restore and reload, launch options, input delivery | Finish separating launch-only service setup from the renderer |
 | `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
 | `electron-browser/terminalHost.zig` | 243 | Readiness, decoding, resize, presentation and image reports | Keep terminal report normalization at the boundary |
-| `electron-browser/terminalWorkbench.zig` | 4450 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
+| `electron-browser/terminalWorkbench.zig` | 4325 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
 
 The production import graph has no `src/tui/` exceptions. The earlier
 `terminalServices.zig` adapter and `browser/workbenchHost.zig` have been
@@ -134,6 +134,8 @@ entry and the generic workbench test fixture.
 | Quick Input | QuickAccessService observes document input for the controller lifetime. The query or list receives focus on show. Context View and Quick Input use the active layout container. Layout focuses the primary component if the invoker disappears. The picker resolves Quit in capture. Ctrl+P navigates its list while visible. The input box receives the original hit-tested event. | Open, switch, close and reopen, inline suggestion precedence, double and triple click |
 | Accessible View | ContextView hosts the view. Its listeners forward body clicks once to the embedded editor and let matching shortcuts bubble. | Caret position, close, outside dismissal and diff focus |
 | Notifications | NotificationsController binds keyboard, pointer, blur and leave events to the mounted list. The list uses inline fragments and cell hit regions. | Pre-paint Escape, blur, toast hover, double click, focus and primary action |
+| Editor titles | EditorGroupView supplies per-group menu context and listens to the mounted model’s language changes. MultiEditorTabsControl dispatches toolbar and dropdown events. TerminalEditor supplies the profile dropdown. | Markdown source, preview and side opens, Search Again, terminal profiles and narrow tab strips |
+| Editor overrides | EditorTypePicker, editorCommands and EditorService resolve the selected inputs and group. EditorResolverService invokes the registered text provider and leaves working copies in place. | Breadcrumbs, Alt-open with selection, multi-selection, default association and provider disposal |
 | Breadcrumb input | BreadcrumbsControlCollection binds the active group’s context keys. The mounted bar and picker receive DOM focus. ContextView handles outside presses. Picker keys reach the tree and chord continuations bubble to the window. | Focus, blur, arrows, Enter, Escape, picker chords and palette snapshot |
 | Merge input | MergeEditor scopes four actions to the active result pane. Title navigation uses orders 2 and 3. Closing the pane detaches listeners and the model. | Inactive and closed result, ordinary file Save and installed merge case |
 | Inline completions | Editor commands use the active controller’s visibility, indentation and edit position keys. The session releases provider lists and clears context when the editor detaches. | Resolver, pending Escape, tab focus, extension host and installed inline-completion cases |

@@ -3499,8 +3499,12 @@ The preview view and renderer worker are owned by `src/extensions/markdown-langu
   group. The workbench reuses that group and its ordinary draggable divider.
   An unlocked preview follows the active Markdown file. `Markdown: Show Source`
   returns to the source group, and either tab can be closed independently.
-- `Markdown: Toggle Preview` (`Ctrl-Shift-V`) switches the current file
-  between source and preview in place. `Markdown: Refresh Preview` refreshes
+- `Markdown: Toggle Preview` (`Ctrl-Shift-V`), `Open as Preview` and
+  `Reopen as source file` use `reopenActiveEditorWith`. The editor command
+  expands a selected target to the selected tabs in its group. The resolver
+  invokes the preview manager’s text provider on the existing input. This
+  keeps edits, selection and undo history on the same working copy. Dynamic
+  previews use a separate panel input. `Markdown: Refresh Preview` refreshes
   the rendered content.
 - The preview shares the terminal Markdown renderer and keeps VS Code's
   bidirectional scroll sync: `markdown.preview.scrollPreviewWithEditor`

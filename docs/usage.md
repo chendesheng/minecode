@@ -637,7 +637,8 @@ lists every registered command. All of these can be rebound in
 | Problems | `Ctrl-Shift-M` |
 | Filter Problems | `Ctrl-F` in Problems. Left and Right move the caret. Up and Down recall previous queries. |
 | Zen mode | `Ctrl-K Z` |
-| Markdown preview to the side / toggle | `Ctrl-K V` / `Ctrl-Shift-V` |
+| Markdown preview to the side / toggle selected Markdown tabs in place | `Ctrl-K V` / `Ctrl-Shift-V` |
+| Search Again in the Search Editor, keeping the cursor position | `Ctrl-Shift-R` |
 | Show or Focus Hover | Command Palette, `Space k` in Helix or `gh` in Vim |
 | Suggest, toggle details while open | `Ctrl-Space` |
 | Open suggestion details with the mouse | Hover the focused row and click its chevron. Use the close icon to collapse the details. |

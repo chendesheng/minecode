@@ -115,6 +115,9 @@ diagnostic. These hints leave the status bar warning count unchanged.
 Use **Open Link** with multiple cursors to open several links in the focused
 editor. Each editor manages its own link requests.
 
+Use **Ctrl-K V** to preview Markdown beside its source, or **Ctrl-Shift-V**
+to switch selected Markdown tabs between source and preview in place.
+
 Markdown previews and extension READMEs show nested lists, aligned numbers,
 read-only task checkboxes and tables that wrap to fit the pane. Click a
 disclosure triangle or its summary to open or close a section. Terminals

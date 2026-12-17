@@ -522,7 +522,15 @@ Workbench.startup now initiates restore immediately after layout, deferring save
 
 Layout now closes the active sidebar composite on hide, restores the last active/default/visible composite on show, and preserves upstream panel/editor focus preference. Sidebar visibility and focus commands resolve IWorkbenchLayoutService and IPaneCompositePartService.
 
-EditorTabsControl now resolves EditorTitleContext through MenuRegistry/MenuService with a captured group and editor context, and owns overflow selection and disposal invalidation. The close, keep-open, pin/unpin and preferred-direction split actions use the group model; Pin means sticky, not merely non-preview. Terminal editor menu contributions have their own terminal owner. Group close actions confirm all target inputs before closing any; a veto keeps the full editor set, and sticky inputs are excluded for Close Others/Right/Saved/All. The unported editor resolver, share and split/move submenus remain portable gaps.
+EditorTabsControl now resolves EditorTitleContext through MenuRegistry/MenuService with a captured group and editor context, and owns overflow selection and disposal invalidation. The close, keep-open, pin/unpin and preferred-direction split actions use the group model; Pin means sticky, not merely non-preview. Terminal editor menu contributions have their own terminal owner. Group close actions confirm all target inputs before closing any; a veto keeps the full editor set, and sticky inputs are excluded for Close Others/Right/Saved/All. The resolver prompt, share and split/move submenus remain portable gaps.
+
+The EditorTitle menu now supplies Markdown preview, Search Again and terminal
+actions alongside the diff controls. The group overlays the pane, language,
+custom editor, webview and resource scheme keys. The menu follows group and
+language changes. Alternate actions receive the pointer modifiers on press.
+The terminal pane supplies the profile dropdown for the registered primary
+action. Profiles are read when the menu opens. The overflow menu still lacks
+the per-group Reopen Editor With submenu from EditorGroupView.createEditorActions.
 
 Layout restore now owns sidebar/panel container resolution and fallback, including the persisted sidebar ID. Native layout storage receives only allocator, I/O, workspace folders and Layout; reading JSON never opens a hidden pane.
 

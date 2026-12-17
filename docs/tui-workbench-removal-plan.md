@@ -406,6 +406,20 @@ back on failure before the window publishes its borrowed references.
 The preview's client lookup, the configuration binding and native resolver
 still need narrower contracts.
 
+Editor type actions use the selected group’s editor service and resolver.
+The Markdown extension registers its text provider and owns disposal.
+Open, reopen and open to the side share that provider. The existing input
+and model retain the selection and unsaved edits. Explicit overrides cover
+text-backed editors. Interactive selection for other editor types, custom
+document serialization and the overflow submenu are still open.
+
+EditorTitleControl now reads the mounted group’s context for Markdown,
+Search Editor and Terminal. The toolbar invokes the registered command or
+its alternate and asks the pane for dropdown actions. Search Again keeps
+the cursor in the generated results. The terminal uses focus in the
+active Search Editor for its scoped shortcut. An Alt or Shift press on the
+Markdown side-preview button chooses the same-group command.
+
 ExplorerViewPaneContainer owns the Explorer instance, model and movable
 pane descriptors. Layout reserves the sidebar width before creating a view.
 A hidden sidebar or a restored Search leaves Explorer unconstructed. A
@@ -506,6 +520,23 @@ zig build test-tui -Dtest-filter='list-search and empty-view host overlays' -j4 
 These checks cover the list caret, Quick Input fallback, workspace
 Outline settings and layout subscriptions. The full suite has not
 been rerun at this revision.
+
+**Editor commands and title actions** — At `1be222cd7` the macOS
+compile and architecture checks passed 127/127 steps. The combined
+workbench and TUI command above at `d21a50f07` passed 5,195 tests,
+skipped 104 and failed two. The palette output added the two Markdown
+reopen commands and restricted Search Again to the Search Editor.
+The fixture at `38e71617c` matches that captured output byte for byte.
+The other failure was a missing Ctrl-K V chord. The rule now has static
+storage. Both focused tests passed at `60dff428b` (93/93 steps).
+
+```sh
+zig build test-tui -Dtest-filter='markdown side preview' -Dfast-dev -j4 -Dtest-workers=1 --summary all
+```
+
+The palette test and combined suite have not been rerun since those
+corrections. Installed, pager and performance results below apply to the
+revisions named there.
 
 ### Phase 5 — Remove centralized frame preparation
 
