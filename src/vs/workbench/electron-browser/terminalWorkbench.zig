@@ -1194,10 +1194,8 @@ pub const TerminalWorkbench = struct {
         visible_editors: ?Subscription = null,
         quick_input_show: ?Subscription = null,
         quick_input_hide: ?Subscription = null,
-        activity: ?Subscription = null,
         window_focus: ?Subscription = null,
         layout: ?Subscription = null,
-        panel: ?Subscription = null,
 
         fn dispose(self: *NativeListeners) void {
             inline for (@typeInfo(NativeListeners).@"struct".field_names) |field| {
@@ -1222,14 +1220,8 @@ pub const TerminalWorkbench = struct {
         listeners.visible_editors = try self.service.on_did_visible_editors_change.listenSignal(self, updatePartFocus);
         listeners.quick_input_show = try self.quick_input_api.on_show.listenSignal(self, updatePartFocus);
         listeners.quick_input_hide = try self.quick_input_api.on_hide.listenSignal(self, updatePartFocus);
-        listeners.activity = try self.activity_bar_part.on_did_change.listenSignal(self, onActivityBarChanged);
         listeners.window_focus = try self.host_api.on_did_change_focus.listenDisposable(self, onWindowFocusChanged);
         listeners.layout = try self.layout.on_did_change.listenDisposable(self, onGridChanged);
-        listeners.panel = try self.panel_part.on_did_change.listenSignal(self, struct {
-            fn run(host: *TerminalWorkbench) !void {
-                host.requestFrame();
-            }
-        }.run);
         const editor_service = @import("../services/editor/browser/editorService.zig").EditorService{ .part = self.part };
         if (self.editor_status) |status| try status.bindActiveEditor(editor_service);
     }
@@ -3260,10 +3252,6 @@ pub const TerminalWorkbench = struct {
     fn cancelPointer(self: *TerminalWorkbench) void {
         const captured = self.window_events.cancelPointerCapture();
         if (self.ui_window.cancelPointer() or captured) self.requestFrame();
-    }
-
-    fn onActivityBarChanged(self: *TerminalWorkbench) !void {
-        self.requestFrame();
     }
 
     fn updatePartFocus(self: *TerminalWorkbench) !void {

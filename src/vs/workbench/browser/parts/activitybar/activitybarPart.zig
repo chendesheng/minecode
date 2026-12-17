@@ -12,7 +12,6 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const Emitter = @import("../../../../base/common/event.zig").Emitter;
 const codicons = @import("../../../../base/common/codicons.zig");
 const terminal_icon = @import("../../../../platform/theme/common/iconPresentation.zig");
 
@@ -42,7 +41,6 @@ pub const ActivityBarPart = struct {
     active_id: ?[]const u8 = null,
     visible: bool = false,
     compact: bool = false,
-    on_did_change: Emitter(void),
     panes: ?PaneService = null,
     manage: ?GlobalActivityActionViewItem = null,
     activity_source: ?ViewContainerActivityAction.Source = null,
@@ -69,7 +67,6 @@ pub const ActivityBarPart = struct {
             .base = Part.init(allocator, .activitybar, ActivityBarPart),
             .allocator = allocator,
             .activities = .empty,
-            .on_did_change = Emitter(void).init(allocator),
         };
     }
 
@@ -125,7 +122,6 @@ pub const ActivityBarPart = struct {
         self.dom_root = null;
         self.dom_doc = null;
         self.base.deinit();
-        self.on_did_change.deinit();
         self.activities.deinit(self.allocator);
     }
 
@@ -245,7 +241,7 @@ pub const ActivityBarPart = struct {
         self.visible = visible;
         self.dom_dirty = true;
         try self.base.setVisible(visible);
-        try self.on_did_change.fire({});
+        try self.base.fireChange();
     }
 
     pub fn bindConfiguration(self: *ActivityBarPart, binding: *@import("../../../services/configuration/browser/configurationService.zig").ConfigurationServiceBinding) !void {
@@ -262,7 +258,7 @@ pub const ActivityBarPart = struct {
         if (self.compact == compact) return;
         self.compact = compact;
         self.dom_dirty = true;
-        try self.on_did_change.fire({});
+        try self.base.fireChange();
     }
 
     pub fn addActivity(self: *ActivityBarPart, activity: Activity) !void {
@@ -274,7 +270,7 @@ pub const ActivityBarPart = struct {
                 existing.activity_action = action;
                 if (action) |attached| attached.id = activity.id;
                 if (self.active_id == null and activity.visible) self.active_id = activity.id;
-                try self.on_did_change.fire({});
+                try self.base.fireChange();
                 _ = index;
                 return;
             }
@@ -288,7 +284,7 @@ pub const ActivityBarPart = struct {
         item.activity_action = if (self.activity_source) |source| try ViewContainerActivityAction.create(self.allocator, activity.id, source) else null;
         self.activities.insertAssumeCapacity(insert_at, item);
         if (self.active_id == null and activity.visible) self.active_id = activity.id;
-        try self.on_did_change.fire({});
+        try self.base.fireChange();
     }
 
     pub fn removeActivity(self: *ActivityBarPart, id: []const u8) !void {
@@ -300,7 +296,7 @@ pub const ActivityBarPart = struct {
             if (self.active_id != null and std.mem.eql(u8, self.active_id.?, id)) {
                 self.active_id = self.firstVisibleId();
             }
-            try self.on_did_change.fire({});
+            try self.base.fireChange();
             return;
         }
     }
@@ -349,7 +345,7 @@ pub const ActivityBarPart = struct {
         for (self.activities.items) |activity| {
             if (!std.mem.eql(u8, activity.id, id) or !activity.visible) continue;
             self.active_id = activity.id;
-            try self.on_did_change.fire({});
+            try self.base.fireChange();
             return true;
         }
         return false;

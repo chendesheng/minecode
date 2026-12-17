@@ -39,7 +39,6 @@ const std = @import("std");
 const codicons = @import("../../../../base/common/codicons.zig");
 const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 const Allocator = std.mem.Allocator;
-const Emitter = @import("../../../../base/common/event.zig").Emitter;
 const pane = @import("../paneCompositePart.zig");
 const layout_mod = @import("../../layout.zig");
 const theme_colors_mod = @import("../../themeColors.zig");
@@ -104,7 +103,6 @@ pub const PanelPart = struct {
     context_keys: ?*const @import("../../../../platform/contextkey/common/contextkey.zig").IContextKeyService = null,
     title_menu: ?*menus.Menu = null,
     view_title_menus: std.StringHashMapUnmanaged(*menus.Menu) = .empty,
-    on_did_change: Emitter(void),
     /// Inputs used to build the current title elements.
     title_signature: ?u64 = null,
     /// Profile storage for the pinned composite order (upstream
@@ -145,7 +143,6 @@ pub const PanelPart = struct {
             ),
             .title_nodes = std.array_list.Managed(TitleNode).init(allocator),
             .title_action_nodes = std.array_list.Managed(TitleNode).init(allocator),
-            .on_did_change = Emitter(void).init(allocator),
         };
         // PanelPart always shows its composite bar in the title.
         part.pane.composite_bar_position = .title;
@@ -310,7 +307,6 @@ pub const PanelPart = struct {
             self.allocator.destroy(menu.*);
         }
         self.view_title_menus.deinit(self.allocator);
-        self.on_did_change.deinit();
         self.pane.deinit();
     }
 
@@ -356,7 +352,7 @@ pub const PanelPart = struct {
         // the rendered buttons unclickable for that frame. The render loop
         // clears and rebuilds the nodes after `title_signature` invalidation.
         self.title_signature = null;
-        try self.on_did_change.fire({});
+        try self.base.fireChange();
     }
 
     fn navigationActions(menu: ?*menus.Menu) []const IAction {
@@ -432,7 +428,7 @@ pub const PanelPart = struct {
         if (self.show_labels == show_labels) return;
         self.show_labels = show_labels;
         self.title_signature = null;
-        try self.on_did_change.fire({});
+        try self.base.fireChange();
     }
 
     fn bindActivities(self: *PanelPart, service: *ActivityService) !void {
@@ -528,7 +524,7 @@ pub const PanelPart = struct {
             container.setFocused(self.focused and visible);
         }
         try self.base.setVisible(visible);
-        try self.on_did_change.fire({});
+        try self.base.fireChange();
     }
 
     pub fn isVisible(self: *const PanelPart) bool {
@@ -546,7 +542,7 @@ pub const PanelPart = struct {
         const clamped = if (horizontal) @max(self.minimum_height, @min(size, self.maximum_height)) else @max(self.minimum_width, size);
         if (self.size == clamped) return;
         self.size = clamped;
-        try self.on_did_change.fire({});
+        try self.base.fireChange();
     }
 
     pub fn getSize(self: *const PanelPart) usize {
@@ -561,7 +557,7 @@ pub const PanelPart = struct {
     pub fn setPosition(self: *PanelPart, position: Position) !void {
         if (self.position == position) return;
         self.position = position;
-        try self.on_did_change.fire({});
+        try self.base.fireChange();
     }
 
     pub fn getPosition(self: *const PanelPart) Position {
@@ -604,7 +600,7 @@ pub const PanelPart = struct {
             container.setVisible(true);
             container.setFocused(self.focused);
         }
-        try self.on_did_change.fire({});
+        try self.base.fireChange();
         return true;
     }
 
@@ -624,7 +620,7 @@ pub const PanelPart = struct {
             try self.base.setVisible(false);
         }
         self.hovered_id = null;
-        try self.on_did_change.fire({});
+        try self.base.fireChange();
     }
 
     pub fn getPinnedPaneCompositeIds(self: *const PanelPart, allocator: Allocator) ![][]const u8 {
@@ -694,7 +690,7 @@ pub const PanelPart = struct {
         if (!self.pane.bar.moveBefore(composite_id, to_composite_id, before)) return false;
         self.title_signature = null;
         try self.saveCompositeBarOrder();
-        try self.on_did_change.fire({});
+        try self.base.fireChange();
         return true;
     }
 
@@ -787,7 +783,7 @@ pub const PanelPart = struct {
         self.drag.cancel(self);
         if (had_target) {
             self.title_signature = null;
-            self.on_did_change.fire({}) catch {};
+            self.base.fireChange() catch {};
         }
     }
 
@@ -877,7 +873,7 @@ pub const PanelPart = struct {
                 self.pressed_tab = null;
                 if (self.titleNode(event.source.id)) |node| event.data_transfer.setDragImage(node, 0, 0);
                 self.mountDragOverlay();
-                self.on_did_change.fire({}) catch {};
+                self.base.fireChange() catch {};
             },
             .dragenter, .drag => {},
             .dragover => {
@@ -902,7 +898,7 @@ pub const PanelPart = struct {
                         self.scheduleActivation();
                     }
                     self.title_signature = null;
-                    self.on_did_change.fire({}) catch {};
+                    self.base.fireChange() catch {};
                 }
             },
             .dragleave => self.clearDragTarget(),
@@ -918,7 +914,7 @@ pub const PanelPart = struct {
                 self.unmountDragOverlay();
                 self.pressed_tab = null;
                 self.clearDragTarget();
-                self.on_did_change.fire({}) catch {};
+                self.base.fireChange() catch {};
             },
         }
     }
@@ -928,7 +924,7 @@ pub const PanelPart = struct {
         if (self.drag_target == null) return;
         self.drag_target = null;
         self.title_signature = null;
-        self.on_did_change.fire({}) catch {};
+        self.base.fireChange() catch {};
     }
 
     fn titleNode(self: *const PanelPart, id: []const u8) ?*ui.Node {

@@ -33,7 +33,7 @@ test "ActivityBarPart: compact and visibility changes fire onDidChange" {
     defer part.deinit();
 
     var changes: usize = 0;
-    try part.on_did_change.event(&changes, struct {
+    try part.base.on_did_change.event(&changes, struct {
         fn callback(_: void, context: *usize) !void {
             context.* += 1;
         }

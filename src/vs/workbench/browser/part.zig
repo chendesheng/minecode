@@ -11,6 +11,8 @@ const config_keys = @import("../../platform/configuration/common/configuration.z
 
 pub const Part = struct {
     id: service.Parts,
+    // Terminal parts emit the undefined-size variant of IView.onDidChange.
+    on_did_change: Emitter(void),
     on_did_visibility_change: Emitter(bool),
     bounds: ?ui.Rect = null,
     parent: ?*ui.Node = null,
@@ -46,7 +48,7 @@ pub const Part = struct {
                 try parent.setVisible(visible);
             }
         };
-        return .{ .id = id, .on_did_visibility_change = .init(allocator), .read_visible = Adapter.get, .apply_visible = Adapter.set };
+        return .{ .id = id, .on_did_change = .init(allocator), .on_did_visibility_change = .init(allocator), .read_visible = Adapter.get, .apply_visible = Adapter.set };
     }
 
     pub fn register(self: *Part, layout_service: service.IWorkbenchLayoutService) !void {
@@ -124,6 +126,11 @@ pub const Part = struct {
         };
         if (!std.meta.eql(node.style(), style)) try node.setStyle(style);
         try node.setDecoration(decoration);
+    }
+
+    pub fn fireChange(self: *Part) !void {
+        if (self.ui_window) |window| window.requestPresentation();
+        try self.on_did_change.fire({});
     }
 
     pub fn setVisible(self: *Part, visible: bool) !void {
@@ -242,6 +249,7 @@ pub const Part = struct {
         self.attachBeforePaint(null, null);
         self.placeholder.deinit();
         self.registration.dispose();
+        self.on_did_change.deinit();
         self.on_did_visibility_change.deinit();
     }
 };

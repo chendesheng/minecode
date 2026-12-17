@@ -31,7 +31,6 @@ const std = @import("std");
 const ActivityService = @import("../../../services/activity/browser/activityService.zig").ActivityService;
 const Allocator = std.mem.Allocator;
 const ListSearchController = @import("../../../../platform/list/browser/listSearch.zig").Controller;
-const Emitter = @import("../../../../base/common/event.zig").Emitter;
 const view_pane = @import("../views/viewPane.zig");
 const pane = @import("../paneCompositePart.zig");
 const activity_bar_mod = @import("../activitybar/activitybarPart.zig");
@@ -84,7 +83,6 @@ pub const SidebarPart = struct {
     list_search: ?*ListSearchController = null,
     geometry: ?*const ?@import("../../layout.zig").TerminalGeometry = null,
     palette: ?*const ?*theme_colors_mod.ThemeColors = null,
-    on_did_change: Emitter(void),
     /// Inputs used to build the retained title and composite-bar elements.
     title_signature: ?u64 = null,
     bar_signature: ?u64 = null,
@@ -124,7 +122,6 @@ pub const SidebarPart = struct {
             ),
             .title_nodes = std.array_list.Managed(TitleNode).init(allocator),
             .bar_nodes = std.array_list.Managed(TitleNode).init(allocator),
-            .on_did_change = Emitter(void).init(allocator),
         };
     }
 
@@ -315,7 +312,6 @@ pub const SidebarPart = struct {
         }
         self.bar_element = null;
         self.bar_nodes.deinit();
-        self.on_did_change.deinit();
         self.pane.deinit();
     }
 
@@ -449,7 +445,7 @@ pub const SidebarPart = struct {
         self.focusActiveContainer(self.focused and visible);
         try self.pane.setVisible(visible);
         try self.base.setVisible(visible);
-        try self.on_did_change.fire({});
+        try self.base.fireChange();
     }
 
     pub fn isVisible(self: *const SidebarPart) bool {
@@ -474,13 +470,13 @@ pub const SidebarPart = struct {
         const clamped = @max(self.minimum_width, @min(width, self.maximum_width));
         if (self.width == clamped) return;
         self.width = clamped;
-        try self.on_did_change.fire({});
+        try self.base.fireChange();
     }
 
     pub fn setPosition(self: *SidebarPart, position: Position) !void {
         if (self.position == position) return;
         self.position = position;
-        try self.on_did_change.fire({});
+        try self.base.fireChange();
     }
 
     /// Port of `SidebarPart.get preferredWidth`: the active viewlet's optimal
@@ -575,7 +571,7 @@ pub const SidebarPart = struct {
         if (!self.visible) {
             self.visible = true;
             try self.base.setVisible(true);
-            try self.on_did_change.fire({});
+            try self.base.fireChange();
         }
         self.setActiveContainerVisible(true);
         if (self.focused) {
@@ -608,7 +604,7 @@ pub const SidebarPart = struct {
         if (self.visible) {
             self.visible = false;
             try self.base.setVisible(false);
-            try self.on_did_change.fire({});
+            try self.base.fireChange();
         }
         try self.pane.hideActivePaneComposite();
     }
