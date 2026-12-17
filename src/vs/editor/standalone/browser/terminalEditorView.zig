@@ -2437,6 +2437,12 @@ pub const View = struct {
                 .handle_mouse_wheel = false,
             });
             self.line_scroll_ready = true;
+            // Like view.ts, ViewZones paint under ViewLines. The terminal
+            // scroll wrappers span even the gaps between lines. Only the
+            // actual lines may intercept a press above a zone control.
+            self.line_scroll.rootNode().setPointerEvents(false);
+            self.line_scroll.viewport.setPointerEvents(false);
+            self.line_scroll.contentNode().setPointerEvents(false);
             try self.line_scroll.contentNode().addClass(editor_css.view_lines.Class.view_lines);
 
             const chrome_root = try doc.createElement(.div);
@@ -2457,8 +2463,7 @@ pub const View = struct {
             // Upstream document order: content widgets paint above the line
             // layer but below the gutter/scrollbar/overlay chrome, and the
             // block-decoration outline paints after overlay widgets. The zone
-            // layer paints below the line layer like upstream; explicit zone
-            // hit testing keeps its widgets clickable.
+            // layer paints below the line layer like upstream.
             self.content_widgets_root = try appendChromePartRoot(doc, chrome_root);
             self.zone_margin_root = try appendChromePartRoot(doc, chrome_root);
             self.gutter_root = try appendChromePartRoot(doc, chrome_root);

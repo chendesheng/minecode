@@ -151,7 +151,23 @@ pub fn Tests(comptime terminal: type, comptime createView: anytype) type {
             const control = multi.widget.activeControl() orelse return error.ExpectedDiffControl;
             try std.testing.expect(!control.original_editor.isModelLineVisible(1));
             for ([_]bool{ false, true }) |modified| {
-                try control.showAllUnchangedRegions();
+                // A click in the gap between view lines must reach the
+                // mounted zone button, even inside a virtualized diff.
+                try terminal.renderFrame(wb, &out.writer);
+                const folded = wb.ui_window.grid();
+                const label_text = "Show all";
+                const point = find: for (0..wb.rows) |row| {
+                    const start = if (modified) wb.cols / 2 else 0;
+                    const end = if (modified) wb.cols else wb.cols / 2;
+                    for (start..end - label_text.len + 1) |col| {
+                        for (label_text, 0..) |ch, index| {
+                            if (folded.cluster[folded.index(col + index, row)] != ch) break;
+                        } else break :find .{ .x = col, .y = row };
+                    }
+                } else return error.MissingUnfoldButton;
+                try TestWindow.dispatchWindowPointer(wb, .{ .kind = .down, .button = .left, .x = point.x, .y = point.y });
+                try TestWindow.dispatchWindowPointer(wb, .{ .kind = .up, .button = .left, .x = point.x, .y = point.y });
+                try std.testing.expect(control.view_model.unchangedRegions()[0].getHiddenModifiedRange().isEmpty());
                 const now = time_compat.milliTimestamp(io);
                 while (wb.window_events.nextTimeout(now, 1) == 0) _ = try wb.window_events.dispatchChecked(now);
                 try terminal.renderFrame(wb, &out.writer);
