@@ -757,7 +757,6 @@ pub const TerminalWorkbench = struct {
                 .theme_service = &self.theme_controller.theme_service,
             },
         };
-        self.scm.title_action_host = .{ .context = self, .run = runPaneTitleAction };
         try self.explorer.create();
         self.configured_languages = .{ .allocator = allocator, .part = self.part, .configuration = &self.configuration_binding };
         try self.configured_languages.attach();
@@ -4189,11 +4188,6 @@ pub const TerminalWorkbench = struct {
         self.host_api.request_suspend = handler;
     }
 };
-
-fn runPaneTitleAction(context: *anyopaque, id: []const u8) void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    self.sidebar_menus.runTitleAction(id, null);
-}
 
 fn openTestingLocation(context: *anyopaque, item: std.json.Value) !void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));

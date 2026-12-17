@@ -31,7 +31,8 @@ const ActivityService = @import("../../../services/activity/browser/activityServ
 const WindowQueue = @import("../../../../base/common/windowDispatch.zig").Queue;
 const quick_models = @import("quickDiffModel.zig");
 
-const SidebarPart = @import("../../../browser/parts/sidebar/sidebarPart.zig").SidebarPart;
+const sidebar_part = @import("../../../browser/parts/sidebar/sidebarPart.zig");
+const SidebarPart = sidebar_part.SidebarPart;
 const ViewDescriptorService = @import("../../../services/views/browser/viewDescriptorService.zig").ViewDescriptorService;
 const ViewContainerModel = @import("../../../services/views/common/viewContainerModel.zig").ViewContainerModel;
 const pane_container = @import("../../../browser/parts/views/viewPaneContainer.zig");
@@ -61,10 +62,7 @@ pub const SCMContribution = struct {
     activity: ?*SCMActiveRepositoryController = null,
     configuration_service: ?*ConfigurationService = null,
     configuration_listener: ?usize = null,
-    title_action_host: ?struct {
-        context: *anyopaque,
-        run: *const fn (*anyopaque, []const u8) void,
-    } = null,
+    sidebar_menus: ?*sidebar_part.SidebarViewMenus = null,
 
     const ProviderBinding = struct {
         repository: *scm.ISCMRepository,
@@ -203,6 +201,7 @@ pub const SCMContribution = struct {
         const allocator = self.allocator;
         if (self.changes != null) return error.ProviderAlreadyExists;
         errdefer self.detachProvider();
+        self.sidebar_menus = try accessor.get(sidebar_part.sidebar_view_menus_id);
         const api = try self.ensureService();
         const keys = (try accessor.get(contextkey.context_key_service_id)).*;
         self.context_keys = keys;
@@ -462,8 +461,7 @@ pub const SCMContribution = struct {
 
     fn runTitleAction(context: *anyopaque, id: []const u8) void {
         const self: *SCMContribution = @ptrCast(@alignCast(context));
-        const host = self.title_action_host orelse return;
-        host.run(host.context, id);
+        if (self.sidebar_menus) |menus| menus.runTitleAction(id, null);
     }
 
     pub fn changesPane(self: *SCMContribution) pane_container.Pane {
