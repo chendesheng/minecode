@@ -134,3 +134,93 @@ test "mergeEditorSession: toggling the accepted input and resetting follows the 
     defer allocator.free(saved);
     try std.testing.expect(std.mem.indexOf(u8, saved, "b") != null);
 }
+
+pub fn MountedTests(comptime Workbench: type, comptime createView: anytype) type {
+    const fixture = @import("../../../../test/browser/workbenchTestServices.zig");
+    const TestWindow = fixture.TestWindow(Workbench, createView);
+    const seedFile = fixture.seedFile;
+    const ui = @import("ui");
+    const time_compat = @import("../../../../../base/common/timeCompat.zig");
+    const MergeEditor = @import("../../browser/view/mergeEditor.zig").MergeEditor;
+    return struct {
+        test "Workbench: merge commands follow the active result pane and release it on close" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const base = try seedFile(allocator, io, &tmp, "base.txt", "a\nb\nc\n");
+            defer allocator.free(base);
+            const left = try seedFile(allocator, io, &tmp, "left.txt", "a\nX\nc\n");
+            defer allocator.free(left);
+            const right = try seedFile(allocator, io, &tmp, "right.txt", "a\nY\nc\n");
+            defer allocator.free(right);
+            const result = try seedFile(allocator, io, &tmp, "result.txt", "a\n<<<<<<< HEAD\nX\n=======\nY\n>>>>>>> branch\nc\n");
+            defer allocator.free(result);
+            const window = try TestWindow.init(allocator, io, &.{result}, 80, 20);
+            defer window.deinit();
+            const wb = window.workbench;
+            var merge = MergeEditor{};
+            defer merge.deinit();
+            const tab = wb.activeTab().?;
+            const keys = &wb.context_keys;
+            const resolver = try wb.ensureGlobalService();
+            const events = wb.editor_api.on_did_active_editor_change;
+            const before = events.listenerCount();
+            const missing = try std.fs.path.join(allocator, &.{ std.fs.path.dirname(left).?, "missing.txt" });
+            defer allocator.free(missing);
+            try std.testing.expectError(error.FileNotFound, merge.setInput(.{
+                .base = base,
+                .input1 = missing,
+                .input2 = right,
+                .result = result,
+            }, &wb.editor_opening, wb.editor_api, keys.interface()));
+            try std.testing.expect(merge.tab == null);
+            try std.testing.expect(tab.merge_editor == null);
+            try std.testing.expectEqual(before, events.listenerCount());
+            try merge.setInput(.{
+                .base = base,
+                .input1 = left,
+                .input2 = right,
+                .result = result,
+            }, &wb.editor_opening, wb.editor_api, keys.interface());
+            const session = merge.input.input_model.?;
+            try std.testing.expectEqual(tab.editor.document, session.result_document);
+            try std.testing.expectEqual(session, try merge.input.resolve(allocator, io, tab.editor.document, wb.configuration_api));
+            try std.testing.expectEqualStrings("Merge: conflict 1/1, 1 unhandled", wb.statusbar.model().findEntry("workbench.hint").?.item.text());
+            try std.testing.expectEqual(before + 1, events.listenerCount());
+            const doc = wb.ui_window.document();
+            const toggle = ui.KeyEvent{ .key = .{ .char = '1' }, .mods = .{ .alt = true } };
+            try std.testing.expectEqualStrings("merge.toggleActiveConflictInput1", resolver.softDispatch(toggle).commandId.?);
+            try std.testing.expectEqualStrings("merge.goToNextUnhandledConflict", resolver.softDispatch(.{ .key = .f8 }).commandId.?);
+            try std.testing.expectEqualStrings("merge.goToPreviousUnhandledConflict", resolver.softDispatch(.{ .key = .f7 }).commandId.?);
+            try wb.openPath(base);
+            try std.testing.expect(!merge.active);
+            try std.testing.expectEqualStrings("", wb.statusbar.model().findEntry("workbench.hint").?.item.text());
+            try std.testing.expect(!std.mem.eql(u8, "merge.toggleActiveConflictInput1", resolver.softDispatch(toggle).commandId orelse ""));
+            try wb.commands.execute("merge.toggleActiveConflictInput1");
+            try std.testing.expectEqual(1, session.unhandledConflictCount());
+            try wb.openPath(result);
+            var event = toggle;
+            doc.dispatchEvent(&event);
+            try std.testing.expect(event.default_prevented);
+            try std.testing.expectEqual(0, session.unhandledConflictCount());
+            try std.testing.expectEqualStrings("Merge: conflict 1/1, 0 unhandled", wb.statusbar.model().findEntry("workbench.hint").?.item.text());
+            var save = ui.KeyEvent{ .key = .{ .char = 's' }, .mods = .{ .ctrl = true } };
+            doc.dispatchEvent(&save);
+            try std.testing.expect(save.default_prevented);
+            var guard: usize = 0;
+            while (tab.editor.document.isDirty() and guard < 2000) : (guard += 1) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                std.Io.sleep(io, .fromMilliseconds(1), .awake) catch {};
+            }
+            const saved = try std.Io.Dir.cwd().readFileAlloc(io, result, allocator, .limited(1024));
+            defer allocator.free(saved);
+            try std.testing.expectEqualStrings("a\nX\nc\n", saved);
+            try wb.commands.execute("workbench.action.closeActiveEditor");
+            try std.testing.expect(merge.tab == null);
+            try std.testing.expect(merge.input.input_model == null);
+            try std.testing.expectEqual(before, events.listenerCount());
+            try std.testing.expect(!std.mem.eql(u8, "merge.goToNextUnhandledConflict", resolver.softDispatch(.{ .key = .f8 }).commandId orelse ""));
+        }
+    };
+}
