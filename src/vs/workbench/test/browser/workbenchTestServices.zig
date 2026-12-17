@@ -4,7 +4,7 @@ const std = @import("std");
 const ui = @import("ui");
 const time_compat = @import("../../../base/common/timeCompat.zig");
 
-const WorkbenchOptions = @import("../../browser/workbench.zig").IWorkbenchOptions;
+pub const WorkbenchOptions = @import("../../browser/workbench.zig").IWorkbenchOptions;
 
 pub fn expectLine(model: anytype, line: usize, expected: []const u8) !void {
     const content = try model.getLineContent(line);

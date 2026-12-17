@@ -1444,7 +1444,7 @@ pub fn Tests(comptime Host: type, comptime createView: anytype, comptime native:
             defer tmp.cleanup();
             const workspace_path = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}/workspace.vscdb", .{tmp.sub_path});
             defer allocator.free(workspace_path);
-            const options: @import("../../../../browser/workbench.zig").IWorkbenchOptions = .{ .workspace_storage_path = workspace_path };
+            const options: fixture.WorkbenchOptions = .{ .workspace_storage_path = workspace_path };
             {
                 const window = try TestWindow.initWithOptions(allocator, io, &.{}, 90, 16, options, null);
                 defer window.deinit();
