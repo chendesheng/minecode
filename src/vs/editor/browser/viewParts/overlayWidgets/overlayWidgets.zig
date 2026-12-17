@@ -119,7 +119,7 @@ pub const ViewOverlayWidgets = struct {
         // per-preference stack coordinates.
         const Ordered = struct {
             index: usize,
-            ordinal: i32,
+            ordinal: ?i32,
         };
         const order = try self.allocator.alloc(Ordered, self.widgets.items.len);
         defer self.allocator.free(order);
@@ -127,12 +127,14 @@ pub const ViewOverlayWidgets = struct {
             const widget = self.widgets.items[index];
             slot.* = .{
                 .index = index,
-                .ordinal = if (widget.get_stack_ordinal) |get| (get(widget.context) orelse 0) else 0,
+                .ordinal = if (widget.get_stack_ordinal) |get| get(widget.context) else null,
             };
         }
         support_sort.unstable(Ordered, order, {}, struct {
             fn lessThan(_: void, a: Ordered, b: Ordered) bool {
-                if (a.ordinal != b.ordinal) return a.ordinal < b.ordinal;
+                const left = a.ordinal orelse 0;
+                const right = b.ordinal orelse 0;
+                if (left != right) return left < right;
                 return a.index < b.index;
             }
         }.lessThan);
@@ -158,7 +160,7 @@ pub const ViewOverlayWidgets = struct {
             }
 
             const preference = widget.get_position(widget.context);
-            const stacked = widget.get_stack_ordinal != null and widget.get_position_coordinates == null;
+            const stacked = ordered.ordinal != null and widget.get_position_coordinates == null;
             var top: usize = switch (preference) {
                 .top_right_corner, .top_center, .top_left_corner => 0,
                 .bottom_right_corner => editor_height -| height,
@@ -409,6 +411,26 @@ test "overlay widgets stack by ordinal and contribute a minimum content width" {
     try testing.expectEqual(@as(usize, 14), part.entries.items[0].left);
     try testing.expectEqual(@as(usize, 14), part.entries.items[1].left);
     try testing.expectEqual(@as(usize, 30), part.maxMinContentWidth());
+}
+
+test "overlay widgets with an absent ordinal do not consume the zero stack" {
+    const allocator = testing.allocator;
+    var doc = try ui.Document.init(allocator, .{ .cols = 20, .rows = 12 });
+    defer doc.deinit();
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+    var part = ViewOverlayWidgets.init(allocator);
+    defer part.deinit();
+    var unstacked = FakeWidget{};
+    var zero = FakeWidget{ .ordinal = 0 };
+    var last = FakeWidget{ .ordinal = 1 };
+    try part.add(unstacked.interface());
+    try part.add(zero.interface());
+    try part.add(last.interface());
+    try part.render(&doc, root, 20, 12);
+    try testing.expectEqual(0, part.entries.items[0].top);
+    try testing.expectEqual(0, part.entries.items[1].top);
+    try testing.expectEqual(6, part.entries.items[2].top);
 }
 
 test "overlay widgets place bottom-right/top-center and restore focus" {
