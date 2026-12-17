@@ -1203,5 +1203,44 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             try std.testing.expect(wb.list_search_controller.tree_find.widget == null);
             try std.testing.expect(wb.list_search_controller.find_render_listener == null);
         }
+
+        test "Workbench: opens a folder workspace with no initial tabs" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+
+            var file = try tmp.dir.createFile(io, "folder_file.txt", .{});
+            try file.writeStreamingAll(io, "from folder");
+            file.close(io);
+
+            const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+            defer allocator.free(root);
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{}, 70, 12);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+            try workbench.setWorkspaceFolders(&.{root});
+            try setWideSidebar(workbench);
+            try workbench.initSidebarFromWorkspace();
+            pumpSidebarForTests(workbench);
+            workbench.focusSidebar();
+
+            try std.testing.expectEqual(@as(usize, 0), workbench.tabCount());
+            try std.testing.expect(workbench.activeTab() == null);
+
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try renderFrame(workbench, &out.writer);
+            try std.testing.expect(std.mem.indexOf(u8, out.written(), "EXPLORER") != null);
+            try std.testing.expect(std.mem.indexOf(u8, out.written(), "folder_file.txt") != null);
+
+            const explorer_body = workbench.explorer.container.?.bodyRect("explorer").?;
+            const click = ui.MouseEvent{ .kind = .down, .x = 4, .y = explorer_body.y.snap() };
+            try dispatchWindowPointer(workbench, click);
+            pumpOpenForTests(workbench);
+            try std.testing.expectEqual(@as(usize, 1), workbench.tabCount());
+            try std.testing.expectEqualStrings("folder_file.txt", workbench.activeTab().?.input.getName());
+        }
     };
 }
