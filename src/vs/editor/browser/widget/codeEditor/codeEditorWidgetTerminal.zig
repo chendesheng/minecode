@@ -839,6 +839,11 @@ pub const Editor = struct {
             const target = editor(ctx);
             if (std.mem.eql(u8, key, "editorReadonly")) return .{ .boolean = target.isReadOnly() };
             if (std.mem.eql(u8, key, "editorHasDefinitionProvider")) return .{ .boolean = target.hasModel() and target.language_features != null and target.language_features.?.definition_provider.has(target.model) };
+            if (std.mem.eql(u8, key, "editorHasDeclarationProvider")) return .{ .boolean = target.hasModel() and target.language_features != null and target.language_features.?.declaration_provider.has(target.model) };
+            if (std.mem.eql(u8, key, "editorHasImplementationProvider")) return .{ .boolean = target.hasModel() and target.language_features != null and target.language_features.?.implementation_provider.has(target.model) };
+            if (std.mem.eql(u8, key, "editorHasTypeDefinitionProvider")) return .{ .boolean = target.hasModel() and target.language_features != null and target.language_features.?.type_definition_provider.has(target.model) };
+            if (std.mem.eql(u8, key, "editorHasReferenceProvider")) return .{ .boolean = target.hasModel() and target.language_features != null and target.language_features.?.reference_provider.has(target.model) };
+            if (std.mem.eql(u8, key, "isInEmbeddedEditor")) return .{ .boolean = target.embedded_parent != null };
             if (std.mem.eql(u8, key, "editorHasRenameProvider")) return .{ .boolean = target.rename_available };
             if (std.mem.eql(u8, key, "renameInputVisible")) return .{ .boolean = target.rename_input_visible };
             if (std.mem.eql(u8, key, "config.editor.rename.enablePreview")) return .{ .boolean = target.rename_preview };

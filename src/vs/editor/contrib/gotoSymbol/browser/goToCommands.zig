@@ -281,14 +281,52 @@ pub const SymbolNavigationActionHost = struct {
         return result;
     }
 
-    const has_definition = @import("../../../../platform/contextkey/common/contextkey.zig").Expr{ .Defined = "editorHasDefinitionProvider" };
+    pub fn registerContextMenu(_: *SymbolNavigationActionHost, registry: *platform_actions.MenuRegistry) !void {
+        try registry.appendSubmenuItem(platform_actions.menu_ids.EditorContext, .{
+            .submenu = platform_actions.menu_ids.EditorContextPeek,
+            .title = "Peek",
+            .group = "navigation",
+            .order = 100,
+        });
+    }
+
+    // SymbolNavigationAction patches each menu's when clause with its
+    // provider precondition. Inlay menus inspect the unfiltered registry.
+    fn navigationMenus(comptime action: ActionDescriptor) []const platform_actions.MenuRegistration {
+        if (action.open_to_side or std.mem.eql(u8, action.id, find_references.id)) return &.{};
+        const Menu = struct {
+            const peek = action.open_in_peek or std.mem.eql(u8, action.id, peek_references.id);
+            const provider = contextkey.Expr{ .Defined = action.precondition.? };
+            const outer = contextkey.Expr{ .Not = "isInEmbeddedEditor" };
+            const outside_peek = contextkey.Expr{ .Not = "inReferenceSearchEditor" };
+            const when = if (peek or action.kind == .references)
+                contextkey.Expr{ .And = @constCast(&[_]*const contextkey.Expr{ &provider, &outside_peek, &outer }) }
+            else if (action.kind == .declaration)
+                contextkey.Expr{ .And = @constCast(&[_]*const contextkey.Expr{ &provider, &outer }) }
+            else
+                provider;
+            const items = [_]platform_actions.MenuRegistration{.{
+                .id = if (peek) platform_actions.menu_ids.EditorContextPeek else platform_actions.menu_ids.EditorContext,
+                .group = if (peek) "peek" else "navigation",
+                .order = switch (action.kind) {
+                    .definition => if (peek) 2 else 1.1,
+                    .declaration => if (peek) 3 else 1.3,
+                    .type_definition => if (peek) 4 else 1.4,
+                    .implementation => if (peek) 5 else 1.45,
+                    .references => if (peek) 6 else 1.45,
+                },
+                .when = &when,
+            }};
+        };
+        return &Menu.items;
+    }
 
     fn actionDescriptor(self: *SymbolNavigationActionHost, comptime action: ActionDescriptor) platform_actions.Action2 {
         return .{
             .command = .{ .id = action.id, .title = action.label, .category = "Go", .tooltip = action.description },
             .f1 = true,
             .keybindings = comptime navigationBindings(action),
-            .menus = if (comptime std.mem.eql(u8, action.id, definition.id)) &.{.{ .id = platform_actions.menu_ids.EditorContext, .group = "navigation", .order = 1.1, .when = &has_definition }} else &.{},
+            .menus = comptime navigationMenus(action),
             .context = self,
             .run_fn = struct {
                 fn run(context: *anyopaque, _: ServicesAccessor) !void {

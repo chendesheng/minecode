@@ -292,6 +292,7 @@ pub fn registerActions(registrar: ActionRegistrar) !void {
 }
 
 pub fn registerSymbolNavigationActions(registrar: ActionRegistrar, navigation: *SymbolNavigationActionHost) !void {
+    try navigation.registerContextMenu(registrar.menus);
     for (navigation.actionDescriptors()) |action| try registrar.registerEditorAction(action);
     for (navigation.genericActions()) |action| try registrar.registerAction(action);
     for (navigation.referenceActions()) |action| try registrar.registerEditorAction(action);
