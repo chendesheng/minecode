@@ -20,7 +20,27 @@ pub fn appendDefaultPath(allocator: Allocator, paths: *std.ArrayList([]const u8)
 /// borrow the launch arena, or the previous window's state during reload.
 pub const PathsToOpen = struct {
     pub const Diff = struct { original: []const u8, modified: []const u8 };
-    pub const Merge = struct { input1: []const u8, input2: []const u8, base: []const u8, result: []const u8 };
+    pub const Merge = struct {
+        input1: []const u8,
+        input2: []const u8,
+        base: []const u8,
+        result: []const u8,
+
+        /// The terminal merge editor needs a file-backed document even for
+        /// a new output. Never truncate an output supplied by another writer.
+        pub fn ensureResultFile(self: Merge, io: Io) !void {
+            const cwd = Io.Dir.cwd();
+            if (cwd.statFile(io, self.result, .{}) catch |err| switch (err) {
+                error.FileNotFound => null,
+                else => return err,
+            }) |_| return;
+            const file = cwd.createFile(io, self.result, .{ .exclusive = true }) catch |err| switch (err) {
+                error.PathAlreadyExists => return,
+                else => return err,
+            };
+            file.close(io);
+        }
+    };
     pub const Options = struct { editor: bool = false, diff: bool = false, merge: bool = false };
 
     cwd: []const u8,
@@ -155,4 +175,23 @@ test "local launch keeps missing file operands and consumes comparisons once" {
     try std.testing.expectEqual(2, mixed.files.len);
     try std.testing.expect(mixed.diff == null);
     try std.testing.expectError(error.ExpectedFile, PathsToOpen.extractPathsFromCLI(a, io, &.{"."}, .{ .editor = true }));
+}
+
+test "local launch creates a merge result only on open and preserves existing data" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var buffer: [Io.Dir.max_path_bytes]u8 = undefined;
+    const dir = buffer[0..try tmp.dir.realPath(io, &buffer)];
+    const result = try std.fs.path.join(a, &.{ dir, "result.txt" });
+    const request = try PathsToOpen.extractPathsFromCLI(a, io, &.{ "left", "right", "base", result }, .{ .merge = true });
+    try std.testing.expectError(error.FileNotFound, tmp.dir.statFile(io, "result.txt", .{}));
+    try request.merge.?.ensureResultFile(io);
+    try std.testing.expectEqual(0, (try tmp.dir.statFile(io, "result.txt", .{})).size);
+    try tmp.dir.writeFile(io, .{ .sub_path = "result.txt", .data = "resolved" });
+    try request.merge.?.ensureResultFile(io);
+    try std.testing.expectEqualStrings("resolved", try tmp.dir.readFile(io, "result.txt", &buffer));
 }

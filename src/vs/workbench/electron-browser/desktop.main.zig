@@ -646,6 +646,7 @@ fn openInitialEditors(
         page.* = try pager.Page.open(allocator, io, stream, workbench.text_model_api, workbench.editor_api);
     } else if (!restored) {
         if (request.merge) |merge_request| {
+            try merge_request.ensureResultFile(io);
             try workbench.openPath(merge_request.result);
             if (workbench.findOpenInput(merge_request.result)) |file_input| {
                 const tab = workbench.activeTab() orelse return error.InvalidMergeResult;
@@ -685,12 +686,6 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     defer if (source) |*stream| stream.deinit(allocator, io);
     const startup_start_ms = std.Io.Timestamp.now(io, .awake).toMilliseconds();
     const reloading = reload_state.part != null;
-    if (request.merge) |merge| {
-        const cwd = Io.Dir.cwd();
-        if (cwd.statFile(io, merge.result, .{}) catch null) |_| {} else {
-            if (cwd.createFile(io, merge.result, .{})) |file| file.close(io) else |_| {}
-        }
-    }
 
     var ext_bootstrap: ExtensionBootstrap = undefined;
     try ext_bootstrap.initInPlace(allocator, io, init.environ_map, profile, installed_extensions, request.folders, log_service, startup_start_ms);
