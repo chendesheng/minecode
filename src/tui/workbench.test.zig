@@ -11423,15 +11423,7 @@ fn dispatchTabPointer(workbench: *Workbench, mouse: *const ui.MouseEvent) bool {
 
 const dispatchCapturedPointer = TestWindow.dispatchCapturedPointer;
 
-fn sendDragMouse(workbench: *Workbench, report: usize, x: usize, y: usize, release: bool) !void {
-    var buf: [64]u8 = undefined;
-    const bytes = try std.fmt.bufPrint(&buf, "\x1b[<{d};{d};{d}{c}", .{ report, x + 1, y + 1, @as(u8, if (release) 'm' else 'M') });
-    var decoded = try ui.input.decode(workbench.allocator, bytes);
-    defer decoded.deinit(workbench.allocator);
-    try std.testing.expectEqual(@as(usize, 1), decoded.items.len);
-    const mouse = &decoded.items[0].mouse;
-    _ = try workbench.window_events.dispatchPointerInput(workbench.ui_window, mouse);
-}
+const sendDragMouse = @import("windowTestFixture.zig").sendDragMouse;
 
 fn sidebarMouseForTest(workbench: *Workbench, kind: ui.MouseKind, x: usize) !void {
     try dispatchWindowPointer(workbench, .{ .kind = kind, .x = x, .y = 2, .button = .left });

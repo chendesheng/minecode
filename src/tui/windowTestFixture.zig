@@ -63,3 +63,13 @@ pub fn waitForSearch(workbench: *Workbench) !void {
         _ = workbench.window_events.dispatch(ready_at);
     }
 }
+
+pub fn sendDragMouse(workbench: *Workbench, report: usize, x: usize, y: usize, release: bool) !void {
+    var buf: [64]u8 = undefined;
+    const bytes = try std.fmt.bufPrint(&buf, "\x1b[<{d};{d};{d}{c}", .{ report, x + 1, y + 1, @as(u8, if (release) 'm' else 'M') });
+    var decoded = try ui.input.decode(workbench.allocator, bytes);
+    defer decoded.deinit(workbench.allocator);
+    try std.testing.expectEqual(@as(usize, 1), decoded.items.len);
+    const mouse = &decoded.items[0].mouse;
+    _ = try workbench.window_events.dispatchPointerInput(workbench.ui_window, mouse);
+}
