@@ -234,6 +234,12 @@ pub const Part = struct {
         try self.updateStyles();
     }
 
+    pub fn bindColors(self: *Part, changes: *@import("themeColors.zig").ColorChanges, current: ?*const @import("themeColors.zig").ThemeColors, owner: anytype) !void {
+        const listener = try @import("themeColors.zig").bind(changes, current, owner);
+        self.unbindTheme();
+        self.theme_listener = listener;
+    }
+
     pub fn unbindTheme(self: *Part) void {
         if (self.theme_listener) |listener| listener.dispose();
         self.theme_listener = null;

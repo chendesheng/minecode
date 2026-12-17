@@ -48,7 +48,6 @@ const list_search_mod = @import("../../platform/list/browser/listSearch.zig");
 const keybinding_resolver = @import("../../platform/keybinding/common/keybindingResolver.zig");
 const editor_drop_target = @import("../browser/parts/editor/editorDropTarget.zig");
 const editor_group_view = @import("../browser/parts/editor/editorGroupView.zig");
-const editor_group_watermark = @import("../browser/parts/editor/editorGroupWatermark.zig");
 const editor_part = @import("../browser/parts/editor/editorPart.zig");
 const Tab = @import("../browser/parts/editor/editorPane.zig").Tab;
 const FileEditorInput = @import("../contrib/files/browser/editors/fileEditorInputTerminal.zig").FileEditorInput;
@@ -1166,6 +1165,7 @@ pub const TerminalWorkbench = struct {
         visible_editors: ?Subscription = null,
         quick_input_show: ?Subscription = null,
         quick_input_hide: ?Subscription = null,
+        layout_colors: ?Subscription = null,
         editor_icons: ?Subscription = null,
         picker_icons: ?Subscription = null,
         breadcrumb_icons: ?Subscription = null,
@@ -1187,6 +1187,12 @@ pub const TerminalWorkbench = struct {
         try self.context_menu_service.attachWindow(self.ui_window, self.host_api.on_did_change_focus);
         try self.activity_bar_part.attachWindow(self.ui_window, &self.activity_service);
         try self.statusbar.main_part.bindWorkspace(self.workspace);
+        const changes = &self.theme_controller.on_did_change_colors;
+        const palette = self.theme_controller.theme_palette;
+        listeners.layout_colors = try theme_colors_mod.bind(changes, palette, self.layout);
+        inline for (.{ self.part, &self.titlebar_part, &self.activity_bar_part, self.statusbar.main_part }) |part| {
+            try part.base.bindColors(changes, palette, part);
+        }
         const icons = &(try self.theme_controller.ensureThemeService()).onDidFileIconThemeChange;
         listeners.editor_icons = try icons.listenSignal(self.part, @TypeOf(self.part.*).onFileIconThemeChanged);
         listeners.picker_icons = try icons.listenSignal(self.quick_access, QuickAccessService.onFileIconThemeChanged);
@@ -2820,11 +2826,6 @@ pub const TerminalWorkbench = struct {
         self.breadcrumbs.setThemeColors(palette);
         self.dialog_handler.setThemeColors(palette);
         self.accessible_view.setThemeColors(palette);
-        self.layout.setBackground(if (palette) |colors| colors.background else null);
-        self.part.watermark_colors = editor_group_watermark.Colors.fromTheme(palette);
-        self.titlebar_part.setThemeColors(palette);
-        self.activity_bar_part.setThemeColors(palette);
-        self.statusbar.main_part.setThemeColors(palette);
         if (self.core.notification_controller) |controller| controller.setThemeColors(palette);
         const icon_presenter = if (palette) |colors| colors.icons else null;
         if (self.markers_controller.view) |*view| view.setIconPresenter(icon_presenter);

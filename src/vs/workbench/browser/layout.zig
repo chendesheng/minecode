@@ -552,6 +552,10 @@ pub const Layout = struct {
         return if (self.statusBarVisible(rows)) rows - 1 else rows;
     }
 
+    pub fn setThemeColors(self: *Layout, palette: ?*const @import("themeColors.zig").ThemeColors) void {
+        self.setBackground(if (palette) |colors| colors.background else null);
+    }
+
     pub fn setBackground(self: *Layout, background: ?ui.Color) void {
         self.background = background;
         const container = self.main_container orelse return;

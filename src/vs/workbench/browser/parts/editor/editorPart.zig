@@ -1408,6 +1408,10 @@ pub fn EditorPart(comptime GroupView: type) type {
             if (@hasDecl(GroupView, "disposeEditorMenus")) for (self.group_views.items) |view| view.disposeEditorMenus();
         }
 
+        pub fn setThemeColors(self: *Self, palette: ?*const @import("../../themeColors.zig").ThemeColors) void {
+            self.watermark_colors = @import("editorGroupWatermark.zig").Colors.fromTheme(palette);
+        }
+
         pub fn attachTheme(self: *Self, changes: *@import("../../themeColors.zig").ColorChanges) void {
             self.color_changes = changes;
             for (self.group_views.items) |view| view.color_changes = changes;

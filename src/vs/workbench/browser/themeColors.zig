@@ -22,6 +22,18 @@ const codicons = @import("../../base/common/codicons.zig").Codicon;
 /// replace borrowed colors synchronously before the previous palette is freed.
 pub const ColorChanges = @import("../../base/common/event.zig").Emitter(?*const ThemeColors);
 
+/// Themable's initial read followed by synchronous onThemeChange.
+pub fn bind(changes: *ColorChanges, current: ?*const ThemeColors, target: anytype) !@import("../../base/common/event.zig").SignalSubscription {
+    const Listener = struct {
+        fn changed(palette: ?*const ThemeColors, owner: @TypeOf(target)) !void {
+            owner.setThemeColors(palette);
+        }
+    };
+    const subscription = try changes.listenDisposable(target, Listener.changed);
+    target.setThemeColors(current);
+    return subscription;
+}
+
 pub fn treeTwistie(palette: ?*const ThemeColors, expanded: bool) []const u8 {
     return icon_presentation.disclosureGlyph(if (palette) |colors| colors.icons else null, expanded);
 }
