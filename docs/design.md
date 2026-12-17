@@ -1063,8 +1063,17 @@ events. Pending diagnostic and hover requests are cancelled when the document
 closes or the client is replaced. The editor keeps only the text model and the
 edit application path.
 
+The main-thread extension host and the compiled JSON and Markdown clients
+subscribe through `mainThreadDocumentsAndEditors.observeDocuments`. They
+receive synchronizable models already in the model service and later model
+additions. Language activation separately listens to rich language requests.
+Desktop startup registers the settings registry and the workspace together.
+The JSON client uses the same registry as Preferences for settings schemas.
+
 The compiled Markdown extension in `extension.shared.zig` binds the
 document observer, workspace symbols, file references and link updater.
+The workspace symbol registry belongs to Search. Quick Access, the compiled
+extension and the Node host share one instance per workbench.
 Its adapter consumes workspace changes and the stable configuration
 binding. File events use the same canonical resource keys as the models.
 The embedded client also receives directory and linked-resource changes

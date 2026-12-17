@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `6f6fc16a0`.
+This snapshot covers the 2026-12-17 working tree based on `677d294b9`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -14,7 +14,7 @@ Paths are relative to `src/vs/workbench/`.
 | `electron-browser/desktop.main.zig` | 892 | DesktopMain.open, launch setup, restore and reload, initial editor requests | Finish separating launch-only service setup from the renderer |
 | `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
 | `electron-browser/terminalHost.zig` | 257 | Readiness, decoded input, suspend, resize, presentation and image reports | Keep terminal report normalization at the boundary |
-| `electron-browser/terminalWorkbench.zig` | 2554 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
+| `electron-browser/terminalWorkbench.zig` | 2552 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
 
 The production import graph has no `src/tui/` exceptions. The earlier
 `terminalServices.zig` adapter and `browser/workbenchHost.zig` have been
@@ -622,6 +622,18 @@ colors and glyphs. It has no browser font loader.
 | 6129 `onColorThemeChanged`, 6145 `applyThemeToParts` | The window walked tabs and views. The pin's `applyTheme` installs `updateDynamicCSSRules` before firing the color change. | The controller installs shared contribution styles once, then publishes colors. Copy feedback retains its queue. The palette test changes hover and copy colors without a frame. |
 | 6178 `refreshSyntaxTheme`, 6195 `refreshOpenViews` | Syntax theme replacement was followed by another full tab walk. The pin delivers a view theme event to affected editors. | The controller refreshes syntax before publication. Mounted panes own subscriptions. The themed-file and semantic-token cases exercise initial styling and editor updates. |
 
+## Language activation and workspace registration
+
+These are application registrations and native document bindings. They
+do not change the CSS or rendering of the symbols picker.
+
+| Baseline in `workbenchWindow.zig` | Pinned owner and first difference | Result and regression coverage |
+| --- | --- | --- |
+| `initQuickAccess` (2262), `enableLanguageFeatures` (4385) | The picker owned the provider array. In `contrib/search/common/search.ts` the registry belongs to Search. `MainThreadLanguageFeatures.$registerWorkspaceSymbolProvider` and `symbolsQuickAccess.ts` share it. | The shared entry point registers one delayed Search registry per window. Markdown registers through the accessor. The picker and RPC actor resolve the same registry. `markdownEditorLanguageFeatures.test.zig` verifies identity, one registration after repeated activation and a live symbol query. |
+| `json_features` and Markdown client fields (566–571), `enableLanguageFeatures` (4385) | The shell built providers and connected editors. `MainThreadDocumentAndEditorStateComputer` in `mainThreadDocumentsAndEditors.ts` subscribes to model events before computing initial state and filters models with `shouldSynchronizeModel`. | The native document is a typed borrow on the model handle. The main-thread mirror and embedded clients use the same filtered subscription. `mainThreadDocumentsAndEditors.test.zig` covers restored, newly published and excluded models and disposal. Each consumer still owns its per-document cleanup. |
+| `maybeStartJsonLanguageServer`, `cancelJsonActivation`, `setJsonLanguageClient` (4862–4870) | Activation formerly needed an editor. `WorkbenchLanguageService` listens to rich language requests and fires the language activation event independently of document synchronization. | `LanguageActivation` listens to the window model service and each document’s rich language requests. JSON releases the listeners when the worker starts. The desktop JSON tests cover an existing model and a language change with no tab. |
+| Preferences (320–321), `ensureConfiguration` (2976), `configureJsonLanguage` and `jsonSchemasValue` (4853–4858) | The window patched Preferences after construction. The pin’s `DesktopMain.initServices` supplies workspace and configuration together. Preferences consults `Extensions.Configuration` and the JSON client reads workspace settings. | DesktopMain registers the workspace, settings interface and window-owned registry before native services. Initial publication follows menu and command setup. Preferences and JSON share the registry for schema lookup, checked by the desktop activation test. |
+
 ## Workspace and profile changes
 
 The original `workbenchWindow.zig` replaced configuration consumers even
@@ -683,9 +695,18 @@ are application behaviors and require no change to picker CSS.
 
 The terminal text view reports `ViewFocusChanged` to `SuggestModel`.
 That listener already cancels the current session and pending triggers.
-`QuickAccessService.showWidget` now relies on this event. An overlay
-can cover the pointer without movement, so `EditorPart.setEditorFocus`
-dismisses active editor hovers while a modal surface blocks the part.
+`QuickAccessService.showWidget` now relies on this event. Quick Input can
+cover a stationary pointer without a mouseleave. `EditorPart.onQuickInputShow`
+dismisses the active pane’s hovers when the picker appears. As in the pin’s
+`QuickInputController.show`, the widget takes focus after the show event.
+Closing a keyboard hover can return focus to the editor during that event.
+
+The provider in `hoverAccessibleViews.ts` keeps the hover alive
+and listens for content changes while Accessible View has focus. Dismissing
+hovers on every blocked editor focus change cleared its text. The mounted
+diff test in `contentHover.test.zig` checks both sides through verbosity
+changes, Help, focus restoration and opening Quick Input.
+
 The error callback at baseline 7127 now receives the editor part.
 `quickAccess.test.zig` opens suggestions, dispatches Ctrl+P and Escape
 through the document and checks text focus before and after dismissal.
@@ -883,7 +904,7 @@ the base widget. Neither owns workbench list commands or their settings.
 | Part and list contexts | EditorPart and ModalEditorPart supply command focus. PaneCompositePart binds the active panel and viewlet, visibility and focus. ListService activates a list's own keys. StatusbarPart and the terminal controller bind their focus keys. | Hidden and reopened panel, preserved focus, Search input versus results, terminal transfer, status entry navigation |
 | Settings context | The pane publishes query, search focus, suggestions and defaults through its factory. The active editor event selects the pane for the shared command scope. | Query edits, opening Settings over a comparison, clearing keys on close |
 | Window link and symbol callbacks | LinkDetector uses IOpenerService. The Markdown adapter supplies the column preference. SymbolNavigationAction resolves target models and owns cancellation. ReferencesController is lazy per editor. Inlay and sticky-scroll actions use the shared navigation path. The symbol picker observes IEditorService. The extension adapter runs registered commands. | Cross-document UTF-16 offsets, canceled resolution, closing a split, command URI opt-in and ordered multi-cursor links |
-| Window-owned language registrations | `vs/editor/editor.all.zig` owns provider registrations, marker navigation and semantic tokens. CodeEditorService announces changes after updating its lists. EditorFeatures resolves typed marker, configuration, model, outline and theme services. It binds PasteDropHost per control through CodeEditorService. The JSON and Markdown extensions own their clients and subscribe to file and settings changes. LanguageActivation follows rich language requests from shared models. DesktopMain starts the compiled language extensions through the service accessor. Their native inputs include the resolver, configuration binding, worker I/O and workspace symbol registry. LanguageExtensions shares activation with the Markdown preview. Native settings and theme callbacks remain in the window. | Late activation on file and diff, split paste, close, unshown models and last reference |
+| Window-owned language registrations | `vs/editor/editor.all.zig` owns provider registrations, marker navigation and semantic tokens. CodeEditorService announces changes after updating its lists. EditorFeatures resolves typed marker, configuration, model, outline and theme services. It binds PasteDropHost per control through CodeEditorService. The JSON and Markdown extensions own their clients and subscribe to file and settings changes. LanguageActivation follows rich language requests from shared models. DesktopMain starts the compiled language extensions through the service accessor. DesktopMain supplies window and worker I/O. Search owns the workspace symbol registry. The clients resolve models and settings through the service accessor. LanguageExtensions shares activation with the Markdown preview. Native settings and theme callbacks remain in the window. | Late activation on file and diff, split paste, close, unshown models and last reference |
 | Clipboard and edit options | The clipboard contribution registers actions. IClipboardService owns copy metadata. PostEditWidget owns the selector and its tracked range. ViewContentWidgets releases the layout subtree on removal. The shared ActionWidget lists alternatives. | Both diff sides, editor focus, split editors, provider failure, range exit, click, checkmark, dismissal and focus return |
 | Theme service creation | Shared preferences color registration and the extension and language registries replace the desktop preparation callback. Parts bind color changes at startup and release their own listeners. | Color picker preview and restore, file icon changes, product icon reset and workbench service identity |
 | Semantic token themes | DocumentSemanticTokensFeature subscribes to IThemeService and releases previous results before a full request. EditorFeatures disconnects editor listeners and stops requests before theme teardown. | Editor theme switch, foreground change, release IDs, scroll and shutdown |

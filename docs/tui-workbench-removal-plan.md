@@ -11,8 +11,9 @@ to the mounted panes. See the [native host](#native-host-and-resolver-checks-on-
 [PTY transport](#pty-transport-checks-on-2026-12-17),
 [editor navigation](#editor-navigation-checks-on-2026-12-17),
 [extension runtime](#untitled-and-extension-runtime-checks-on-2026-12-17),
-[Markdown settings](#markdown-preview-checks-on-2026-12-17)
-and [picker focus](#quick-input-blur-checks-on-2026-12-17) checks
+[Markdown settings](#markdown-preview-checks-on-2026-12-17),
+[picker focus](#quick-input-blur-checks-on-2026-12-17) and
+[model registration and settings](#model-registration-and-settings-checks-on-2026-12-17) checks
 for later desktop changes.
 
 **How to read the checklist** — 54 of 56 boxes are checked. The
@@ -28,7 +29,7 @@ also track work outside the checkbox count.
 | --- | --- | --- |
 | Browser and services | UI queue, timers, capture, presentation, descriptors, strict startup, PTY transport registration, process delivery and extension runtime lifetime | Review reader and writer registration and verify the named-pipe deadline on Windows |
 | Desktop startup | DesktopMain.open, typed Workbench.startup, editor restoration and NativeWindow creation. IWorkbenchHost and workbenchHost.zig have been removed. | Split remaining service construction, feature callbacks and launch setup |
-| Feature owners | Editor and model subscriptions, untitled editor matching, Explorer and Outline construction, composite mounting, Git activation, merge actions | Language provider bindings, configuration consumer bindings and other Phase 4 rows |
+| Feature owners | Editor and model subscriptions, workspace symbols, JSON and Markdown activation, untitled editor matching, Explorer and Outline construction, composite mounting, Git activation, merge actions | Language associations, configuration consumer bindings and other Phase 4 rows |
 | Rendering | Part-owned presentation hooks, registered overlays and cursor providers. The terminal frame entry delegates to ui.Window. | Finish event-driven updates to retained elements and editor hit testing |
 | Input | Dialog, menu and Quick Input capture, window keybindings, per-group tab selection, group transfers, pane input and terminal reports | Remove remaining pane coordinate adapters |
 | Launch and pager | CLI, reload loop, TerminalHostLoop.run, native wait-file lifetime, separate streaming and Git patch owners | Linux and Windows verification |
@@ -425,7 +426,7 @@ service. Its watcher follows the selected files. Reloads emit changed keys
 before workspace folder observers read settings. SCM activity and both
 mounted views use the configuration service from the service collection.
 The desktop still constructs the first service, prepares workspace roots
-and binds the settings editor, theme and language services.
+and supplies the initial configuration to the theme, Git, terminal and breadcrumb services.
 
 The Problems quick-fix request, action-set, label, picker-item and
 completion state moved from `TerminalWorkbench` to the markers-owned
@@ -520,8 +521,11 @@ covers documents created during restoration. Provider registration rolls
 back on failure. LanguageExtensions owns the provider set and shares
 activation between normal startup and the Markdown preview link resolver.
 The preview uses IOpenerService for external links with commands disabled.
-Activation still takes a native resolver, workspace symbols, worker I/O
-and a callback to load settings.
+DesktopMain supplies window and worker I/O. JSON and Markdown obtain the
+model service and settings through the accessor. Their document subscriptions
+share the main-thread filter and initial enumeration with the Node host.
+Search owns a delayed workspace symbol registry shared with both extension
+paths and Quick Access. See the [method review](workbench-shell-inventory.md#language-activation-and-workspace-registration).
 
 Editor type actions use the selected group’s editor service and resolver.
 The Markdown extension registers its text provider and owns disposal.
@@ -3195,3 +3199,30 @@ passed 133/133 steps with 70 tests passed, one skipped and zero
 production exceptions on macOS arm64. The
 [editor blur case](workbench-shell-inventory.md#quick-input-and-editor-blur)
 uses document events to check cancellation and focus restoration.
+
+### Model registration and settings checks on 2026-12-17
+
+At `752175f3a`, `zig build check check-tests check-workbench test-tui
+-Dtest-workers=4 -Dfast-dev -j2 --summary all` reported zero production
+exceptions, 2,730 passes, 96 skips and two failures on macOS arm64.
+`test-workbench -Dtest-filter=documentsAndEditors` passed all six cases
+including the model replay, filtering and disposal test.
+
+* Accessible View showed an empty summary on the original side of a diff.
+  Narrowing hover dismissal to Quick Input restored the text. The extended
+  case also caught focus loss when closing the hover. After moving focus
+  behind the show event at `a64da9098`, `test-tui -Dtest-filter='accessible
+  hover uses' -Dtest-workers=1` passed both cases in Debug.
+* In a separate Debug run the Git shared working file case failed at
+  `smoke.test.zig:1736`. Automatic inline mode had been disabled, but the
+  diff opened inline. A deterministic test at `502fb1440` reproduced an
+  older queued settings read overwriting this setting after a successful
+  write. The pin’s `ConfigurationService.writeConfigurationValue` reloads
+  the affected configuration after the queued write. Minecode reads all
+  scopes together and now retires any earlier read before reloading.
+  The initial Git failure did not record which settings read was applied.
+* At `677d294b9`, `check check-workbench test-tui -Dtest-filter='shared
+  working files'` passed 117 steps and both cases with zero production
+  exceptions. `test-workbench -Dtest-filter=SettingsWatcher` passed four
+  cases including both watcher tests. These focused runs used `-Dfast-dev
+  -j2`. The full TUI suite and installed scenarios predate these fixes.
