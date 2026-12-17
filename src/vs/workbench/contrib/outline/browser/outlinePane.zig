@@ -54,11 +54,10 @@ const view_handler_mod = @import("../../../../editor/common/viewEventHandler.zig
 const ViewEventHandler = view_handler_mod.ViewEventHandler;
 const markerSeverity = @import("../../../../platform/markers/common/markers.zig").MarkerSeverity;
 
-pub const Host = struct {
-    context: *anyopaque,
-    request_render: *const fn (context: *anyopaque) void,
-    title_actions_changed: ?*const fn (context: *anyopaque) void = null,
-    focus_editor: *const fn (context: *anyopaque) void,
+pub const Services = struct {
+    window: ?*ui.Window = null,
+    menus: ?*@import("../../../browser/parts/sidebar/sidebarPart.zig").SidebarViewMenus = null,
+    layout: ?*const @import("../../../services/layout/browser/layoutService.zig").IWorkbenchLayoutService = null,
 };
 
 const SortContext = struct {
@@ -75,7 +74,7 @@ const editor_service = @import("../../../services/editor/common/editorService.zi
 pub const OutlinePane = struct {
     pub const ID = @import("outline.zig").outline_id;
     allocator: Allocator,
-    host: Host,
+    services: Services,
     outline_service: outline_mod.IOutlineService,
     view_state: OutlineViewState,
     outline: ?*IOutline = null,
@@ -111,14 +110,14 @@ pub const OutlinePane = struct {
 
     pub fn init(
         allocator: Allocator,
-        host: Host,
+        services: Services,
         outline_service: outline_mod.IOutlineService,
     ) !*OutlinePane {
         const self = try allocator.create(OutlinePane);
         errdefer allocator.destroy(self);
         self.* = .{
             .allocator = allocator,
-            .host = host,
+            .services = services,
             .outline_service = outline_service,
             .view_state = OutlineViewState.init(allocator),
             .tree = undefined,
@@ -147,6 +146,10 @@ pub const OutlinePane = struct {
         self.tree.tree.view.setFindLabelProvider(self, outlineFindLabel);
         self.tree.setDomRenderer(outlineDomRenderer(self));
         return self;
+    }
+
+    fn requestPresentation(self: *OutlinePane) void {
+        if (self.services.window) |window| window.requestPresentation();
     }
 
     pub fn deinit(self: *OutlinePane) void {
@@ -484,7 +487,7 @@ pub const OutlinePane = struct {
 
     fn handleEditorControlChanged(self: *OutlinePane) !void {
         try self.setEditor(self.codeEditor());
-        self.host.request_render(self.host.context);
+        self.requestPresentation();
     }
 
     // The document symbol creator accepts a text or diff control. A
@@ -499,7 +502,7 @@ pub const OutlinePane = struct {
         const previous = self.editor;
         try self.handleEditorChanged();
         if (self.editor == previous) try self.refresh();
-        self.host.request_render(self.host.context);
+        self.requestPresentation();
     }
 
     // Terminal controls can be destroyed before the active input changes
@@ -570,7 +573,7 @@ pub const OutlinePane = struct {
 
     fn onOutlineChanged(_: outline_mod.OutlineChangeEvent, self: *OutlinePane) !void {
         try self.updateOutline();
-        self.host.request_render(self.host.context);
+        self.requestPresentation();
     }
 
     fn updateOutline(self: *OutlinePane) !void {
@@ -598,7 +601,7 @@ pub const OutlinePane = struct {
         const self: *OutlinePane = @ptrCast(@alignCast(context));
         if (!self.view_state.follow_cursor) return false;
         const changed = self.revealActiveElement();
-        if (changed) self.host.request_render(self.host.context);
+        if (changed) self.requestPresentation();
         return changed;
     }
 
@@ -628,15 +631,15 @@ pub const OutlinePane = struct {
         self.refresh() catch {
             self.message = "The outline could not be created.";
         };
-        self.host.request_render(self.host.context);
+        self.requestPresentation();
         return true;
     }
 
     pub fn setFollowCursor(self: *OutlinePane, value: bool) !void {
         try self.view_state.setFollowCursor(value);
         if (value) _ = self.revealActiveElement();
-        if (self.host.title_actions_changed) |changed| changed(self.host.context);
-        self.host.request_render(self.host.context);
+        if (self.services.menus) |menus| menus.sidebar.updateTitleArea();
+        self.requestPresentation();
     }
 
     pub fn setFilterOnType(self: *OutlinePane, value: bool) !void {
@@ -645,27 +648,27 @@ pub const OutlinePane = struct {
             self.filter_text.clearRetainingCapacity();
             try self.rebuildInput();
         }
-        if (self.host.title_actions_changed) |changed| changed(self.host.context);
-        self.host.request_render(self.host.context);
+        if (self.services.menus) |menus| menus.sidebar.updateTitleArea();
+        self.requestPresentation();
     }
 
     pub fn setSortBy(self: *OutlinePane, order: OutlineSortOrder) !void {
         try self.view_state.setSortBy(order);
         try self.rebuildInput();
-        if (self.host.title_actions_changed) |changed| changed(self.host.context);
-        self.host.request_render(self.host.context);
+        if (self.services.menus) |menus| menus.sidebar.updateTitleArea();
+        self.requestPresentation();
     }
 
     pub fn collapseAll(self: *OutlinePane) void {
         _ = self.tree.tree.setCollapsed(null, true, true) catch {};
-        if (self.host.title_actions_changed) |changed| changed(self.host.context);
-        self.host.request_render(self.host.context);
+        if (self.services.menus) |menus| menus.sidebar.updateTitleArea();
+        self.requestPresentation();
     }
 
     pub fn expandAll(self: *OutlinePane) void {
         _ = self.tree.tree.setCollapsed(null, false, true) catch {};
-        if (self.host.title_actions_changed) |changed| changed(self.host.context);
-        self.host.request_render(self.host.context);
+        if (self.services.menus) |menus| menus.sidebar.updateTitleArea();
+        self.requestPresentation();
     }
 
     pub fn isAllCollapsed(self: *const OutlinePane) bool {
@@ -978,7 +981,7 @@ pub const OutlinePane = struct {
                     self.filter_text.clearRetainingCapacity();
                     try self.rebuildInput();
                 } else {
-                    self.host.focus_editor(self.host.context);
+                    if (self.services.layout) |layout| layout.focusPart(.editor);
                 }
                 return true;
             },
@@ -1022,7 +1025,7 @@ pub const OutlinePane = struct {
             } else if (element.children.len == 0 or event.x != twistie_x) {
                 if (self.outline) |outline| {
                     outline.reveal(element.element, .{ .select = false }) catch {};
-                    self.host.focus_editor(self.host.context);
+                    if (self.services.layout) |layout| layout.focusPart(.editor);
                 }
             }
         }
@@ -1160,7 +1163,7 @@ fn activate(context: ?*anyopaque, element: *const TreeElement) void {
     const self: *OutlinePane = @ptrCast(@alignCast(context orelse return));
     const outline = self.outline orelse return;
     outline.reveal(element.element, .{ .select = false }) catch {};
-    self.host.focus_editor(self.host.context);
+    if (self.services.layout) |layout| layout.focusPart(.editor);
 }
 
 const OutlineRowColors = struct {
@@ -1306,11 +1309,7 @@ test "OutlinePane: detach on control disposal even without an active editor even
     const allocator = std.testing.allocator;
     var service = OutlineService.init(allocator);
     defer service.deinit();
-    const pane = try OutlinePane.init(allocator, .{
-        .context = @ptrCast(&service),
-        .request_render = fakeRequestRender,
-        .focus_editor = fakeFocusEditor,
-    }, service.interface());
+    const pane = try OutlinePane.init(allocator, .{}, service.interface());
     defer pane.deinit();
 
     {
@@ -1370,11 +1369,7 @@ test "OutlinePane: tree rows, collapsing, filtering and sorting" {
     defer ui_window.deinit();
     const parent = try ui_window.document().createElement(.div);
     ui_window.document().setRoot(parent);
-    const pane = try OutlinePane.init(allocator, .{
-        .context = @ptrCast(&service),
-        .request_render = fakeRequestRender,
-        .focus_editor = fakeFocusEditor,
-    }, service.interface());
+    const pane = try OutlinePane.init(allocator, .{}, service.interface());
     defer pane.deinit();
 
     var fake_outline = IOutline{
@@ -1472,8 +1467,6 @@ test "OutlinePane: tree rows, collapsing, filtering and sorting" {
     pane.outline = null;
 }
 
-fn fakeRequestRender(_: *anyopaque) void {}
-fn fakeFocusEditor(_: *anyopaque) void {}
 fn fakeBreadcrumbs(_: *anyopaque) []const outline_mod.BreadcrumbsOutlineElement {
     return &.{};
 }
@@ -1485,17 +1478,16 @@ pub const OutlineView = struct {
     const Menu = @import("../../../../platform/contextview/browser/contextMenuHandler.zig").Menu;
     allocator: Allocator,
     view: ?*OutlinePane = null,
-    host: Host,
+    services: Services,
     outlines: outline_mod.OutlineServiceRef,
     editors: *const editor_service.IEditorService,
     lists: *list_service.ListService,
     palette: *const ?*theme_colors_mod.ThemeColors,
     cell_borders: *const bool,
-    menus: *@import("../../../browser/parts/sidebar/sidebarPart.zig").SidebarViewMenus,
 
     fn ensureView(self: *@This()) !*OutlinePane {
         if (self.view) |view| return view;
-        const view = try OutlinePane.init(self.allocator, self.host, (try self.outlines.get()).*);
+        const view = try OutlinePane.init(self.allocator, self.services, (try self.outlines.get()).*);
         errdefer view.deinit();
         try view.registerList(self.lists);
         view.setThemeColors(self.palette.*);
@@ -1519,7 +1511,7 @@ pub const OutlineView = struct {
     }
 
     fn runTitleAction(context: *anyopaque, id: []const u8) void {
-        fromContext(context).menus.runTitleAction(id, null);
+        if (fromContext(context).services.menus) |menus| menus.runTitleAction(id, null);
     }
 
     pub fn pane(self: *@This()) Pane {

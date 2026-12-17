@@ -416,6 +416,11 @@ pub const Layout = struct {
         // The active editor group can restore an editor hidden by a
         // maximized panel when it receives focus.
         if (part != .editor and !self.isVisible(part)) return;
+        if (part == .editor) {
+            if (self.terminal_geometry) |geometry| {
+                if (geometry.part.activeView()) |group| return group.focus();
+            }
+        }
         const host = self.focus_host orelse return;
         host.focus_part(host.context, part);
     }

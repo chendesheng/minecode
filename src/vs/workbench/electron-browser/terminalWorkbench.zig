@@ -722,17 +722,10 @@ pub const TerminalWorkbench = struct {
             .lists = &self.lists,
             .palette = &self.theme_controller.theme_palette,
             .cell_borders = &self.part.cell_borders,
-            .menus = &self.sidebar_menus,
-            .host = .{
-                .context = self,
-                .request_render = requestWorkbenchFrame,
-                .title_actions_changed = struct {
-                    fn changed(context: *anyopaque) void {
-                        const workbench: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        workbench.sidebar_part.updateTitleArea();
-                    }
-                }.changed,
-                .focus_editor = focusActiveEditorFromView,
+            .services = .{
+                .menus = &self.sidebar_menus,
+                .window = self.ui_window,
+                .layout = &self.layout_api,
             },
         };
         self.explorer = .{
