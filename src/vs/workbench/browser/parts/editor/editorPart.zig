@@ -1052,7 +1052,8 @@ pub fn EditorPart(comptime GroupView: type) type {
             if (hit.tab.pointerElement(event.kind)) |element| if (element.contains(node)) return;
             const active = group.group == self.service.activeGroup();
             if (!active and event.kind != .down and event.kind != .wheel) return;
-            if (event.kind == .down and (!active or !self.editor_focused)) group.focus();
+            const focus_gained = event.kind == .down and !self.editor_focused;
+            if (event.kind == .down and (!active or focus_gained)) group.focus();
             if (event.kind == .move) if (self.base.ui_window) |win| {
                 win.pointer = hit.tab.pointerAt(hit.event.x, hit.event.y) catch .default;
             };
