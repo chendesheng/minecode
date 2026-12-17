@@ -406,8 +406,6 @@ pub const TerminalWorkbench = struct {
     input_failure: ?*?anyerror,
     focus_hints: ?focus_hints_controller.Controller = null,
     native_listeners: NativeListeners = .{},
-    list_focus_subscription: ?@import("../../base/common/event.zig").SignalSubscription = null,
-    list_selection_subscription: ?@import("../../base/common/event.zig").SignalSubscription = null,
     trust_requests: @import("../services/workspaces/common/workspaceTrust.zig").WorkspaceTrustRequestService,
     trust_management_api: @import("../../platform/workspace/common/workspaceTrust.zig").IWorkspaceTrustManagementService,
     trust_request_api: @import("../../platform/workspace/common/workspaceTrust.zig").IWorkspaceTrustRequestService,
@@ -493,8 +491,6 @@ pub const TerminalWorkbench = struct {
         self.terminal_controller.initInPlace(terminalWindowHost(self), options.pty_host);
         errdefer self.terminal_controller.suggest.service.deinit();
         self.native_listeners = .{};
-        self.list_focus_subscription = null;
-        self.list_selection_subscription = null;
         self.scm = SCMContribution.init(allocator);
         self.shutdown_tracker = null;
         self.images = ui.image.Runtime.init(allocator);
@@ -1535,8 +1531,6 @@ pub const TerminalWorkbench = struct {
         self.lists = .init(self.allocator);
         errdefer self.lists.deinit();
         try self.lists.bindContextKeyService(&self.context_keys);
-        self.list_focus_subscription = try self.lists.on_did_change_focus.listenSignal(self, onListContextChanged);
-        self.list_selection_subscription = try self.lists.on_did_change_selection.listenSignal(self, onListContextChanged);
         try self.terminal_controller.attachList();
         errdefer self.list_search_controller.deinit();
         try self.list_search_controller.registerListeners();
@@ -1660,10 +1654,6 @@ pub const TerminalWorkbench = struct {
         self.explorer.deinit();
         self.extensions_controller.detach();
         self.testing_contribution.deinit();
-        if (self.list_focus_subscription) |subscription| subscription.dispose();
-        self.list_focus_subscription = null;
-        if (self.list_selection_subscription) |subscription| subscription.dispose();
-        self.list_selection_subscription = null;
         self.lists.deinit();
         self.core.disposeListeners();
         self.dialog_handler.destroy();
@@ -3135,7 +3125,6 @@ pub const TerminalWorkbench = struct {
         const target = Editor.fromInterface(self.code_editor_api.getFocusedCodeEditor() orelse self.code_editor_api.getActiveCodeEditor());
         const text_editor = target != null;
         const geometry_value = self.geometry();
-        const tree_element = self.lists.treeElementState();
         handler.updateWindowContext(.{
             .active_editor = target,
             .editor_part_modal = self.part.modal.view != null and self.focus == .editor,
@@ -3148,10 +3137,6 @@ pub const TerminalWorkbench = struct {
             .sidebar_visible = geometry_value.sidebarShown(),
             .active_activity = self.activity_bar_part.active_id orelse "",
             .search_results_focused = if (self.search_window.view) |view| view.results_focused else false,
-            .tree_element_can_collapse = if (tree_element) |state| state.can_collapse else false,
-            .tree_element_has_parent = if (tree_element) |state| state.has_parent else false,
-            .tree_element_can_expand = if (tree_element) |state| state.can_expand else false,
-            .tree_element_has_child = if (tree_element) |state| state.has_child else false,
             .list_search_active = self.list_search_controller.list_search.active or self.list_search_controller.tree_find.active,
             .breadcrumbs_picker_focused = self.breadcrumbs.pickerVisible(),
             .statusbar_focused = self.focus == .statusbar,
@@ -3406,12 +3391,6 @@ pub const TerminalWorkbench = struct {
     fn cancelPointer(self: *TerminalWorkbench) void {
         const captured = self.window_events.cancelPointerCapture();
         if (self.ui_window.cancelPointer() or captured) self.requestFrame();
-    }
-
-    // List focus can change inside a part. Writing part focus back into
-    // the list here would undo its blur while dispatching the same event.
-    fn onListContextChanged(self: *TerminalWorkbench) !void {
-        self.updateContextKeys();
     }
 
     fn onActivityBarChanged(self: *TerminalWorkbench) !void {

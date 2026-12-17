@@ -776,6 +776,10 @@ pub const ListService = struct {
         self.unbindContextKeyService();
         // Defaults when no list has an active scope.
         _ = try service.createKey("listFocus", .{ .boolean = false });
+        _ = try service.createKey("treeElementCanCollapse", .{ .boolean = false });
+        _ = try service.createKey("treeElementHasParent", .{ .boolean = false });
+        _ = try service.createKey("treeElementCanExpand", .{ .boolean = false });
+        _ = try service.createKey("treeElementHasChild", .{ .boolean = false });
         _ = try service.createKey("treestickyScrollFocused", .{ .boolean = false });
         _ = try service.createKey(list_type_navigation_mode_context_key, .{ .string = "" });
         _ = try service.createKey(list_automatic_keyboard_navigation_context_key, .{ .boolean = true });
@@ -1399,11 +1403,6 @@ pub const ListService = struct {
     pub fn scrollAtBoundary(self: *const ListService) ListScrollBoundary {
         const widget = self.lastFocusedList() orelse return .none;
         return if (widget.scroll_boundary) |scroll_boundary| scroll_boundary(widget.context) else .none;
-    }
-
-    pub fn treeElementState(self: *const ListService) ?TreeElementState {
-        const widget = self.lastFocusedList() orelse return null;
-        return if (widget.tree_element_state) |tree_element_state| tree_element_state(widget.context) else null;
     }
 
     pub fn clearSelection(self: *const ListService) void {

@@ -29,10 +29,6 @@ pub const WindowContextState = struct {
     sidebar_visible: bool,
     active_activity: []const u8,
     search_results_focused: bool,
-    tree_element_can_collapse: bool = false,
-    tree_element_has_parent: bool = false,
-    tree_element_can_expand: bool = false,
-    tree_element_has_child: bool = false,
     list_search_active: bool = false,
     /// The anchored breadcrumb picker tree owns the keyboard. This is the
     /// terminal stand-in for upstream's scoped `listFocus` on the picker's
@@ -86,10 +82,6 @@ const WindowContextKeys = struct {
     dirty_diff_visible: contextkeys.IContextKey,
     active_custom_editor_id: contextkeys.IContextKey,
     input_focus: contextkeys.IContextKey,
-    tree_element_can_collapse: contextkeys.IContextKey,
-    tree_element_has_parent: contextkeys.IContextKey,
-    tree_element_can_expand: contextkeys.IContextKey,
-    tree_element_has_child: contextkeys.IContextKey,
     breadcrumbs_picker_focus: contextkeys.IContextKey,
     side_bar_focus: contextkeys.IContextKey,
     status_bar_focus: contextkeys.IContextKey,
@@ -150,10 +142,6 @@ const WindowContextKeys = struct {
             .text_input_focus = try service.createKey("textInputFocus", .{ .boolean = false }),
             .editor_tab_moves_focus = try service.createKey("editorTabMovesFocus", .{ .boolean = false }),
             .input_focus = try service.createKey("inputFocus", .{ .boolean = false }),
-            .tree_element_can_collapse = try service.createKey("treeElementCanCollapse", .{ .boolean = false }),
-            .tree_element_has_parent = try service.createKey("treeElementHasParent", .{ .boolean = false }),
-            .tree_element_can_expand = try service.createKey("treeElementCanExpand", .{ .boolean = false }),
-            .tree_element_has_child = try service.createKey("treeElementHasChild", .{ .boolean = false }),
             .breadcrumbs_picker_focus = try service.createKey("breadcrumbsPickerFocus", .{ .boolean = false }),
             .side_bar_focus = try service.createKey("sideBarFocus", .{ .boolean = false }),
             .status_bar_focus = try service.createKey("statusBarFocused", .{ .boolean = false }),
@@ -323,10 +311,6 @@ pub const WorkbenchContextKeysHandler = struct {
         keys.active_custom_editor_id.set(.{ .string = state.custom_editor_id });
         keys.editor_tab_moves_focus.set(.{ .boolean = state.editor_tab_moves_focus });
         keys.side_bar_focus.set(.{ .boolean = state.sidebar_focused });
-        keys.tree_element_can_collapse.set(.{ .boolean = state.tree_element_can_collapse });
-        keys.tree_element_has_parent.set(.{ .boolean = state.tree_element_has_parent });
-        keys.tree_element_can_expand.set(.{ .boolean = state.tree_element_can_expand });
-        keys.tree_element_has_child.set(.{ .boolean = state.tree_element_has_child });
         keys.breadcrumbs_picker_focus.set(.{ .boolean = state.breadcrumbs_picker_focused });
         keys.input_focus.set(.{ .boolean = !state.breadcrumbs_picker_focused and (state.list_search_active or (state.sidebar_focused and search_active and !state.search_results_focused)) });
         keys.status_bar_focus.set(.{ .boolean = state.statusbar_focused });

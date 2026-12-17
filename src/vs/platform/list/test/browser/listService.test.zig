@@ -1590,12 +1590,17 @@ test "ListService scopes context keys per registration and follows focused scope
 
     const WidgetState = struct {
         count: usize,
+        tree: ?mod.TreeElementState = null,
+        fn treeElement(context: *anyopaque) ?mod.TreeElementState {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            return self.tree;
+        }
         fn selectionCount(context: *anyopaque) usize {
             const self: *@This() = @ptrCast(@alignCast(context));
             return self.count;
         }
     };
-    var state_a = WidgetState{ .count = 1 };
+    var state_a = WidgetState{ .count = 1, .tree = .{ .can_collapse = true, .has_child = true } };
     var state_b = WidgetState{ .count = 3 };
     var focus_a = mod.ListFocus.init(allocator);
     defer focus_a.deinit();
@@ -1605,6 +1610,7 @@ test "ListService scopes context keys per registration and follows focused scope
     try service.register(.{
         .context = &state_a,
         .focus = &focus_a,
+        .tree_element_state = WidgetState.treeElement,
         .run = NoopList.run,
         .selection_count = WidgetState.selectionCount,
         .selection_navigation = true,
@@ -1637,14 +1643,23 @@ test "ListService scopes context keys per registration and follows focused scope
     try std.testing.expect(keys.getValue("listHasSelectionOrFocus").boolean);
     try std.testing.expect(!keys.getValue("listSupportsFind").boolean);
 
+    try std.testing.expect(keys.getValue("treeElementCanCollapse").boolean);
+    try std.testing.expect(keys.getValue("treeElementHasChild").boolean);
+    state_a.tree = .{ .can_expand = true, .has_parent = true };
     state_a.count = 2;
     focus_a.notifyScrollChanged();
     try std.testing.expect(!scope_a.getValue("listDoubleSelection").boolean);
     focus_a.notifySelectionChanged();
+    try std.testing.expect(!keys.getValue("treeElementCanCollapse").boolean);
+    try std.testing.expect(keys.getValue("treeElementCanExpand").boolean);
+    try std.testing.expect(keys.getValue("treeElementHasParent").boolean);
     try std.testing.expect(scope_a.getValue("listDoubleSelection").boolean);
     try std.testing.expect(scope_b.getValue("listMultiSelection").boolean);
 
     focus_a.setFocused(false);
+    try std.testing.expect(!keys.getValue("treeElementCanExpand").boolean);
+    try std.testing.expect(!keys.getValue("treeElementHasParent").boolean);
+    try std.testing.expect(scope_a.getValue("treeElementCanExpand").boolean);
     // Terminal list commands can still target the last selection after blur.
     try std.testing.expect(keys.getValue("listHasSelectionOrFocus").boolean);
     try std.testing.expect(keys.getValue("listDoubleSelection").boolean);
