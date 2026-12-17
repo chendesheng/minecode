@@ -6,9 +6,15 @@ const instantiation = @import("../../../../platform/instantiation/common/instant
 
 pub const host_service_id = instantiation.ServiceIdentifier(IHostService, "hostService");
 
+pub const WorkspaceTarget = struct {
+    folders: []const []const u8,
+    names: []const ?[]const u8 = &.{},
+    configuration: ?[]const u8 = null,
+};
+
 pub const WindowTarget = union(enum) {
     file: []const u8,
-    workspace: struct { folders: []const []const u8, names: []const ?[]const u8 = &.{}, configuration: ?[]const u8 = null },
+    workspace: WorkspaceTarget,
 };
 pub const IHostService = struct {
     context: *anyopaque,

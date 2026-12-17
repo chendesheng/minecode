@@ -1251,8 +1251,6 @@ pub const TerminalWorkbench = struct {
             const tracker = try @import("../services/workingCopy/common/workingCopyBackupTracker.zig").BackupTracker.init(self.allocator, &self.working_copy_service, backups, &self.window_events, &self.files_configuration);
             try self.shutdown_tracker.?.attachBackups(tracker, self.notification_api);
         }
-        self.host_api.open_window_context = self;
-        self.host_api.open_window_fn = openWindowTarget;
         _ = try self.services.set(@import("../services/filesConfiguration/common/filesConfigurationService.zig").service_id, &self.files_configuration);
         self.history_registration = .{
             .service = &self.history,
@@ -1346,7 +1344,10 @@ pub const TerminalWorkbench = struct {
         try self.list_search_controller.registerListeners();
         self.dialog_service = .init(self.allocator);
         errdefer self.dialog_service.deinit();
-        self.host_service = .init(self.allocator, &self.lifecycle, self.dialog_service.interface());
+        self.host_service = .init(self.allocator, self.io, &self.lifecycle, self.dialog_service.interface(), .{
+            .context = self,
+            .open = openWorkspace,
+        });
         errdefer self.host_service.deinit();
         self.dialog_handler = try @import("../browser/parts/dialogs/dialog.web.contribution.zig").DialogHandlerContribution.create(self.allocator, &self.dialog_service.model);
         errdefer self.dialog_handler.destroy();
@@ -1953,15 +1954,10 @@ pub const TerminalWorkbench = struct {
         try self.replaceWorkspace(folders, &.{}, null);
     }
 
-    fn openWindowTarget(ctx: *anyopaque, target: @import("../services/host/browser/host.zig").WindowTarget) !void {
+    fn openWorkspace(ctx: *anyopaque, target: @import("../services/host/browser/host.zig").WorkspaceTarget) !void {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(ctx));
-        switch (target) {
-            .workspace => |w| {
-                try self.replaceWorkspace(w.folders, w.names, w.configuration);
-                if (w.folders.len > 0) try self.initSidebarFromWorkspace();
-            },
-            .file => |path| try ui.launcher.openFileInNewTerminal(self.allocator, self.io, path),
-        }
+        try self.replaceWorkspace(target.folders, target.names, target.configuration);
+        if (target.folders.len > 0) try self.initSidebarFromWorkspace();
     }
 
     fn replaceWorkspace(self: *TerminalWorkbench, folders: []const []const u8, names: []const ?[]const u8, configuration_path: ?[]const u8) !void {
