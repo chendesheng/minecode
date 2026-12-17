@@ -46,7 +46,7 @@ pub const MountedHover = struct {
         const allocator = editor.allocator;
         const self = try allocator.create(MountedHover);
         errdefer allocator.destroy(self);
-        self.* = .{ .editor = editor, .view = view, .hover_sink = .{ .model = editor.model, .owner = 4 }, .hover_participant = undefined, .marker_hover_participant = undefined, .inlay_hover_participant = undefined, .participants = undefined, .hover = undefined };
+        self.* = .{ .editor = editor, .view = view, .hover_sink = .{ .model = editor.model, .owner = 4 }, .hover_participant = undefined, .marker_hover_participant = undefined, .inlay_hover_participant = undefined, .participants = undefined, .hover = hover };
         self.hover_participant = MarkdownHoverParticipant.init(allocator, editor.model, &.{});
         errdefer self.hover_participant.deinit();
         self.marker_hover_participant = MarkerHoverParticipant.init(
@@ -69,7 +69,7 @@ pub const MountedHover = struct {
         const settings = hoverSettings(view);
         self.hover_participant.show_long_line_warning = settings.show_long_line_warning;
         try hover.bindModel(editor.model, &self.participants, settings, .{
-            .context = view,
+            .context = self,
             .decoration_context = self.hover_sink.context(),
             .text_height = viewTextHeight,
             .visible_row_of = viewVisibleRowOf,
@@ -82,7 +82,6 @@ pub const MountedHover = struct {
             },
         });
         errdefer hover.unbindModel();
-        self.hover = hover;
         try self.updateServices();
         try view.addConfigurationListener(.{ .context = self, .notify = onConfigurationChanged });
         errdefer view.removeConfigurationListener(.{ .context = self, .notify = onConfigurationChanged });
@@ -173,20 +172,23 @@ pub fn hoverSettings(view: *View) @import("contentHoverController.zig").HoverSet
 }
 
 fn viewTextHeight(context: *anyopaque) usize {
-    const view: *View = @ptrCast(@alignCast(context));
-    return view.editor.textHeight();
+    const self: *MountedHover = @ptrCast(@alignCast(context));
+    return self.view.editor.textHeight();
 }
 
 fn viewVisibleRowOf(context: *anyopaque, position: Position) ?usize {
-    const view: *View = @ptrCast(@alignCast(context));
-    return view.visibleRowOf(position);
+    const self: *MountedHover = @ptrCast(@alignCast(context));
+    return self.view.visibleRowOf(position);
 }
 
-fn viewRequestFrame(_: *anyopaque) void {}
+fn viewRequestFrame(context: *anyopaque) void {
+    const self: *MountedHover = @ptrCast(@alignCast(context));
+    if (self.hover.mounted != null) self.view.layoutContentWidget(self.hover.widget().contentWidget());
+}
 
 fn viewFocusEditor(context: *anyopaque) void {
-    const view: *View = @ptrCast(@alignCast(context));
-    view.focusEditor();
+    const self: *MountedHover = @ptrCast(@alignCast(context));
+    self.view.focusEditor();
 }
 
 fn setHoverModelDecoration(context: *anyopaque, range: ?Range) void {

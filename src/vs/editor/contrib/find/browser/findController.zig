@@ -114,7 +114,7 @@ pub const FindController = struct {
         errdefer view.removeOverlayWidget(overlay.get_id(overlay.context)) catch {};
         try view.addConfigurationListener(.{ .context = self, .notify = onConfiguration });
         self.mounted_view = view;
-        self.find_widget.layout_context = view;
+        self.find_widget.layout_context = self;
         self.find_widget.on_layout = requestRender;
         self.editor.setFindController(self, startFromContext);
         self.applyConfiguration(view.terminal_view_host.options.get(.find));
@@ -140,8 +140,8 @@ pub const FindController = struct {
     }
 
     fn requestRender(context: ?*anyopaque) void {
-        const view: *ContributionView = @ptrCast(@alignCast(context orelse return));
-        view.invalidate();
+        const self: *FindController = @ptrCast(@alignCast(context orelse return));
+        if (self.mounted_view) |view| view.layoutOverlayWidget(self.find_widget.interface());
     }
 
     fn onWindow(window: *WindowQueue, self: *FindController) !void {

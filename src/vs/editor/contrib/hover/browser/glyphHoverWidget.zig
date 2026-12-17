@@ -184,7 +184,7 @@ pub const GlyphHoverWidget = struct {
     }
 
     fn invalidate(self: *GlyphHoverWidget) void {
-        if (self.view) |view| view.invalidate();
+        if (self.view) |view| view.layoutOverlayWidget(self.interface());
     }
 
     fn id(_: *anyopaque) []const u8 {
