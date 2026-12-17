@@ -6,7 +6,6 @@
 // code does not depend on the concrete native window type.
 const std = @import("std");
 const common = @import("builtinExtensionHost.zig");
-const EditorGroups = @import("../../services/editor/common/editorGroupsService.zig");
 const ContextKeyService = @import("../../../platform/contextkey/common/contextkey.zig").ContextKeyService;
 const MarkerService = @import("../../../platform/markers/common/markerService.zig").MarkerService;
 const TerminalInstance = @import("../../contrib/terminal/browser/terminalInstance.zig").TerminalInstance;
@@ -61,20 +60,12 @@ pub const Services = struct {
     trust_requests: @import("../../../platform/workspace/common/workspaceTrust.zig").IWorkspaceTrustRequestService,
     terminal_completions: *@import("../../contrib/terminalContrib/suggest/browser/terminalCompletionService.zig").TerminalCompletionService,
     has_editor_focus: *const fn (*anyopaque) bool,
-    close_path: *const fn (*anyopaque, []const u8) anyerror!bool,
-    close_active: *const fn (*anyopaque) anyerror!bool,
-    split_active: *const fn (*anyopaque, EditorGroups.GroupDirection) anyerror!void,
     move_active_editor: *const fn (*anyopaque, []const u8, []const u8, usize) anyerror!void,
     activate_index: *const fn (*anyopaque, usize) anyerror!void,
     /// Platform secret store used by `context.secrets` and the authentication
     /// service. Null keeps the extension host usable in narrow unit fixtures.
     secrets: ?*secrets.SecretStorageService = null,
     storage: storage.IStorageService,
-
-    pub fn preferredSideBySideDirection(self: Services) EditorGroups.GroupDirection {
-        const configuration = self.common.configuration.*;
-        return EditorGroups.preferredSideBySideGroupDirection(if (configuration) |config| config.interface() else null);
-    }
 
     pub fn workspaceFolderPath(self: Services) ?[]const u8 {
         const folders = self.workspace.getWorkspace().folders.items;

@@ -1254,7 +1254,7 @@ test "Workbench: split duplicates the active editor and shares its buffer" {
     defer workbench_window.deinit();
     try workbench.activateIndex(1);
 
-    try workbench.splitActive(.horizontal);
+    try workbench.commands.execute("workbench.action.splitEditorRight");
     try std.testing.expectEqual(@as(usize, 2), workbench.groupCount());
     try std.testing.expectEqual(@as(usize, 3), workbench.tabCount());
     try std.testing.expectEqualStrings("split_b.txt", workbench.activeTab().?.input.getName());
@@ -1293,7 +1293,7 @@ test "Workbench: split duplicates the active editor and shares its buffer" {
     try workbench.activeTab().?.editor.undo();
 
     // Splitting again duplicates the active tab into a third group.
-    try workbench.splitActive(.vertical);
+    try workbench.commands.execute("workbench.action.splitEditorDown");
     try std.testing.expectEqual(@as(usize, 3), workbench.groupCount());
     try std.testing.expectEqual(@as(usize, 4), workbench.tabCount());
 }
@@ -1399,7 +1399,7 @@ test "Workbench: editor group focus stays put when wheeling over another pane" {
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
     const left = workbench.activePane().?;
-    try workbench.splitActive(.horizontal);
+    try workbench.commands.execute("workbench.action.splitEditorRight");
     const right = workbench.activePane().?;
     const left_tab = left.activeTab().?;
     const right_tab = right.activeTab().?;
@@ -1551,7 +1551,7 @@ test "Workbench: move and duplicate editor group commands" {
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
     try workbench.activateIndex(1);
-    try workbench.splitActive(.horizontal);
+    try workbench.commands.execute("workbench.action.splitEditorRight");
     try std.testing.expectEqual(@as(usize, 2), workbench.groupCount());
     const source = workbench.activePane().?;
 
@@ -1591,7 +1591,7 @@ test "Workbench: move editor into group and split editor into group" {
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
     try workbench.activateIndex(1);
-    try workbench.splitActive(.horizontal);
+    try workbench.commands.execute("workbench.action.splitEditorRight");
     const first = workbench.part.group_views.items[0];
     const second = workbench.part.group_views.items[1];
     try std.testing.expectEqual(@as(usize, 2), workbench.groupCount());
@@ -1725,7 +1725,7 @@ test "Workbench: directional group navigation and join all groups" {
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
     try workbench.activateIndex(1);
-    try workbench.splitActive(.horizontal);
+    try workbench.commands.execute("workbench.action.splitEditorRight");
     try std.testing.expectEqualStrings("nav_b.txt", workbench.activeTab().?.input.getName());
 
     try workbench.commands.execute("workbench.action.focusLeftGroup");
@@ -1759,7 +1759,7 @@ test "Workbench: sash drag resizes the split" {
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
     try workbench.activateIndex(1);
-    try workbench.splitActive(.horizontal);
+    try workbench.commands.execute("workbench.action.splitEditorRight");
     workbench.setCellBorders(true);
 
     try std.testing.expectEqual(@as(usize, 25), workbench.part.root.kind.split.first.rect.w.snap());
@@ -1915,7 +1915,7 @@ test "Workbench: closing the last tab collapses the empty group" {
     const workbench_window = try TestWindow.init(allocator, io, &.{path_a}, 50, 10);
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
-    try workbench.splitActive(.horizontal);
+    try workbench.commands.execute("workbench.action.splitEditorRight");
     try std.testing.expectEqual(@as(usize, 2), workbench.groupCount());
     try std.testing.expectEqual(@as(usize, 2), workbench.part.group_views.items.len);
 
@@ -1941,7 +1941,7 @@ test "Workbench: dragging a tab into a pane moves it there" {
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
     try workbench.activateIndex(1);
-    try workbench.splitActive(.horizontal);
+    try workbench.commands.execute("workbench.action.splitEditorRight");
     try std.testing.expectEqual(@as(usize, 2), workbench.groupCount());
 
     var out: std.Io.Writer.Allocating = .init(allocator);
@@ -2093,7 +2093,7 @@ test "Workbench: dropping a tab on another strip inserts at the previewed index"
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
     try workbench.activateIndex(1);
-    try workbench.splitActive(.horizontal);
+    try workbench.commands.execute("workbench.action.splitEditorRight");
     try std.testing.expectEqual(@as(usize, 2), workbench.groupCount());
 
     // The source group starts with A and B; close B so moving A empties it.
@@ -2253,7 +2253,7 @@ test "Workbench: openPath reveals an already-open file in another group" {
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
     try workbench.activateIndex(1);
-    try workbench.splitActive(.horizontal);
+    try workbench.commands.execute("workbench.action.splitEditorRight");
 
     try std.testing.expectEqual(@as(usize, 2), workbench.groupCount());
     try std.testing.expectEqualStrings("reveal_b.txt", workbench.activeTab().?.input.getName());
@@ -2332,7 +2332,7 @@ test "Workbench: serialize and restore multiple groups" {
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
     try workbench.activateIndex(1);
-    try workbench.splitActive(.vertical);
+    try workbench.commands.execute("workbench.action.splitEditorDown");
     workbench.part.resizeSash(workbench.part.root, 20, 9);
     try std.testing.expectEqual(@as(usize, 2), workbench.groupCount());
 
@@ -8835,7 +8835,7 @@ test "Workbench: decoded divider drag resizes the split" {
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
     try workbench.activateIndex(1);
-    try workbench.splitActive(.horizontal);
+    try workbench.commands.execute("workbench.action.splitEditorRight");
 
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
@@ -8890,7 +8890,7 @@ test "Workbench: sash follows drag motion without button bits" {
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
     try workbench.activateIndex(1);
-    try workbench.splitActive(.horizontal);
+    try workbench.commands.execute("workbench.action.splitEditorRight");
 
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
@@ -8930,7 +8930,7 @@ test "Workbench: decoded divider drag resizes a vertical split" {
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
     try workbench.activateIndex(1);
-    try workbench.splitActive(.vertical);
+    try workbench.commands.execute("workbench.action.splitEditorDown");
 
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
@@ -11567,7 +11567,7 @@ test "Workbench: inactive breadcrumbs reuse a persistent control" {
     try std.testing.expectEqualStrings(absolute, original.model.?.resource);
     try std.testing.expect(!original.model.?.isRelative());
     try workbench.activateIndex(1);
-    try workbench.splitActive(.horizontal);
+    try workbench.commands.execute("workbench.action.splitEditorRight");
     try std.testing.expectEqual(@as(usize, 2), workbench.groupCount());
 
     try std.testing.expectEqual(@as(usize, 2), workbench.breadcrumbs.factories.count());
@@ -12196,7 +12196,7 @@ test "Workbench: breadcrumb symbol filtering survives editor group focus changes
     defer registration.dispose();
 
     const first = workbench.activePane().?;
-    try workbench.splitActive(.horizontal);
+    try workbench.commands.execute("workbench.action.splitEditorRight");
     const second = workbench.activePane().?;
     try std.testing.expect(first != second);
     try second.activeTab().?.editor.setCursorPosition(Position.init(2, 1));
@@ -12305,7 +12305,7 @@ test "Workbench: clicking a pane body focuses its group" {
     defer workbench_window.deinit();
     try workbench.setUserSettingsPaths(&.{settings_path});
     workbench.ensureConfigurationReady();
-    try workbench.splitActive(.horizontal);
+    try workbench.commands.execute("workbench.action.splitEditorRight");
     try std.testing.expectEqual(@as(usize, 2), workbench.groupCount());
 
     var out: std.Io.Writer.Allocating = .init(allocator);
@@ -12368,7 +12368,7 @@ test "Workbench: cell borders remove the split gutter" {
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
     try workbench.activateIndex(1);
-    try workbench.splitActive(.horizontal);
+    try workbench.commands.execute("workbench.action.splitEditorRight");
 
     const first = workbench.part.group_views.items[0];
     const second = workbench.part.group_views.items[1];
@@ -12405,7 +12405,7 @@ test "Workbench: mixed editor splits join inside a single rounded frame" {
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
     const first = workbench.activePane().?;
-    try workbench.splitActive(.horizontal);
+    try workbench.commands.execute("workbench.action.splitEditorRight");
     _ = try workbench.part.splitGroup(first, .vertical, false);
     workbench.part.layout(workbench.part.viewport);
 
@@ -12489,7 +12489,7 @@ test "Workbench: stacked editor dividers use the editor background and sash colo
     defer workbench_window.deinit();
     workbench.theme_controller.theme_palette = try allocator.create(theme_colors_mod.ThemeColors);
     workbench.theme_controller.theme_palette.?.* = theme_colors_mod.ThemeColors.init(theme);
-    try workbench.splitActive(.vertical);
+    try workbench.commands.execute("workbench.action.splitEditorDown");
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
 
@@ -12742,7 +12742,7 @@ test "Workbench: editor drag keeps range selection and cancels on source removal
     try sendDragMouse(workbench, 0, hit.start, destination.rect.y.snap(), false);
     try sendDragMouse(workbench, 32, edge_x, center_y, false);
     try std.testing.expect(workbench.editor_drop_target.editor_drag.active);
-    _ = try workbench.closePath(source_tab.editor.path);
+    _ = try workbench.closeTab(destination, source_tab);
     try std.testing.expect(workbench.editor_drop_target.editor_drag.source == null and workbench.editor_drop_target.drag_target == null);
     try sendDragMouse(workbench, 0, edge_x, center_y, true);
     try std.testing.expectEqual(@as(usize, 2), workbench.groupCount());
@@ -14100,7 +14100,7 @@ test "Workbench: sidebar and single editor have outlines with and without cell b
         }
         workbench.part.restoreGroupSizes();
 
-        try workbench.splitActive(.horizontal);
+        try workbench.commands.execute("workbench.action.splitEditorRight");
         const editor_split = workbench.part.root.kind.split;
         const editor_sash_x = editor_split.first.rect.right().snap();
         const sidebar_sash_x = ui.cell.snap(workbench.sidebar_part.base.bounds.?.right()) - 1;
@@ -14378,7 +14378,7 @@ test "Workbench: dragging the sidebar divider resizes the side bar" {
     try workbench.commands.execute("workbench.action.closePanel");
 
     // An uneven editor split must still reserve each group's minimum.
-    try workbench.splitActive(.horizontal);
+    try workbench.commands.execute("workbench.action.splitEditorRight");
     workbench.part.root.kind.split.ratio = 0.8;
     try workbench.layout.resizeEditorPart(-100, 0);
     const split = workbench.part.root.kind.split;
@@ -16803,7 +16803,7 @@ test "Layout resizePart changes the active group before resizing the editor part
     defer window.deinit();
     const wb = window.workbench;
     try wb.showProblems();
-    try wb.splitActive(.horizontal);
+    try wb.commands.execute("workbench.action.splitEditorRight");
     const group = wb.activePane().?;
     const editor_size = wb.layout_api.getSize(.editor);
     const group_size = wb.part.getSize(group);
@@ -17089,7 +17089,7 @@ test "Open Previous and Next Editor traverse groups in grid order and skip empty
     const wb = window.workbench;
     const left = wb.activePane().?;
     try wb.activateIndex(1);
-    try wb.splitActive(.horizontal);
+    try wb.commands.execute("workbench.action.splitEditorRight");
     const right = wb.activePane().?;
     try wb.openPath(c);
     try wb.activateIndex(0);

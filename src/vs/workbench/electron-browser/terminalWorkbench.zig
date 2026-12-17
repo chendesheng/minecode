@@ -46,7 +46,6 @@ const hint_overlay = @import("../contrib/hints/browser/focusHints.zig");
 const list_service = @import("../../platform/list/browser/listService.zig");
 const list_search_mod = @import("../../platform/list/browser/listSearch.zig");
 const keybinding_resolver = @import("../../platform/keybinding/common/keybindingResolver.zig");
-const grid_mod = @import("../../base/browser/ui/grid/grid.zig");
 const editor_drop_target = @import("../browser/parts/editor/editorDropTarget.zig");
 const editor_group_view = @import("../browser/parts/editor/editorGroupView.zig");
 const editor_group_watermark = @import("../browser/parts/editor/editorGroupWatermark.zig");
@@ -168,9 +167,6 @@ const storage_mod = @import("../../platform/storage/common/storage.zig");
 const secrets_mod = @import("../../platform/secrets/common/secrets.zig");
 const secret_backend_mod = @import("../../platform/secrets/node/fileSecretBackend.zig");
 
-pub const SplitDirection = grid_mod.Orientation;
-/// Target selector shared by the move/copy editor and group commands, port of
-/// upstream `SelectedEditorsMoveCopyArguments.to`.
 pub const Focus = enum { editor, sidebar, statusbar, breadcrumbs, panel };
 
 pub const DiffRef = git_mod.DiffRef;
@@ -1732,15 +1728,6 @@ pub const TerminalWorkbench = struct {
             fn hasEditorFocus(context: *anyopaque) bool {
                 return get(context).focus == .editor;
             }
-            fn closePath(context: *anyopaque, path: []const u8) !bool {
-                return get(context).closePath(path);
-            }
-            fn closeActive(context: *anyopaque) !bool {
-                return get(context).closeActive();
-            }
-            fn splitActive(context: *anyopaque, direction: editor_groups.GroupDirection) !void {
-                try get(context).splitActiveInDirection(direction);
-            }
             fn moveActiveEditor(context: *anyopaque, to: []const u8, by: []const u8, value: usize) !void {
                 try get(context).moveActiveEditor(to, by, value);
             }
@@ -1788,9 +1775,6 @@ pub const TerminalWorkbench = struct {
             .trust_requests = self.trust_request_api,
             .terminal_completions = &self.terminal_controller.suggest.service,
             .has_editor_focus = Adapter.hasEditorFocus,
-            .close_path = Adapter.closePath,
-            .close_active = Adapter.closeActive,
-            .split_active = Adapter.splitActive,
             .move_active_editor = Adapter.moveActiveEditor,
             .activate_index = Adapter.activateIndex,
             .secrets = self.secrets_service,
@@ -2702,17 +2686,6 @@ pub const TerminalWorkbench = struct {
         try self.group_actions.activateIndex(index);
     }
 
-    /// Closes the tab showing `path`, if any. Used by extension tab commands.
-    pub fn closePath(self: *TerminalWorkbench, path: []const u8) !bool {
-        for (self.part.group_views.items) |pane| {
-            for (pane.tabs.items) |tab| {
-                if (!self.samePath(tab.editor.path, path)) continue;
-                return self.closeTab(pane, tab);
-            }
-        }
-        return false;
-    }
-
     pub fn switchTab(self: *TerminalWorkbench, delta: isize) !void {
         try self.group_actions.switchTab(delta);
     }
@@ -2733,45 +2706,12 @@ pub const TerminalWorkbench = struct {
         self.part.destroyGroup(pane, self.groupTransferHost());
     }
 
-    pub fn closeAllEditors(self: *TerminalWorkbench) !void {
-        try self.group_actions.closeAllEditors();
-    }
-
-    pub fn closeOtherEditors(self: *TerminalWorkbench) !void {
-        try self.group_actions.closeOtherEditors();
-    }
-
-    pub fn lastEditorInGroup(self: *TerminalWorkbench) !void {
-        try self.group_actions.lastEditorInGroup();
-    }
-
-    pub fn previousEditor(self: *TerminalWorkbench) !void {
-        try self.group_actions.previousEditor();
-    }
-
-    pub fn revertAndCloseActiveEditor(self: *TerminalWorkbench) !void {
-        try self.group_actions.revertAndCloseActiveEditor();
-    }
-
     pub fn moveActiveEditor(self: *TerminalWorkbench, to: []const u8, by: []const u8, value: usize) !void {
         try @import("../browser/parts/editor/editorCommands.zig").moveActiveEditor(&self.group_actions, to, by, value);
     }
 
     pub fn showExplorer(self: *TerminalWorkbench) !void {
         if (try self.showActivityById("explorer")) self.focusSidebar();
-    }
-
-    /// Port of `workbench.action.splitEditor`: duplicate the active editor
-    /// into a new group in the preferred side-by-side direction.
-    pub fn splitActive(self: *TerminalWorkbench, direction: SplitDirection) !void {
-        try self.splitActiveInDirection(switch (direction) {
-            .horizontal => .RIGHT,
-            .vertical => .DOWN,
-        });
-    }
-
-    pub fn splitActiveInDirection(self: *TerminalWorkbench, direction: editor_groups.GroupDirection) !void {
-        try self.group_actions.splitActiveInDirection(direction);
     }
 
     fn copyTabIntoPaneWithOptions(self: *TerminalWorkbench, target: *GroupPane, tab: *Tab, options: group_mod.EditorOpenOptions) !*Tab {

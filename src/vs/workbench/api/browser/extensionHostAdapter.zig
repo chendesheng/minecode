@@ -41,7 +41,6 @@ const diff_input_mod = @import("../../common/editor/diffEditorInput.zig");
 const MultiDiffEditorInput = @import("../../contrib/multiDiffEditor/browser/multiDiffEditorInput.zig").MultiDiffEditorInput;
 const Task = @import("../../../base/common/windowDispatch.zig").Task;
 const ModelLanguageChangedEvent = @import("../../../editor/common/textModelEvents.zig").ModelLanguageChangedEvent;
-const GroupDirection = @import("../../services/editor/common/editorGroupsService.zig").GroupDirection;
 const statusbar = @import("../../services/statusbar/browser/statusbar.zig");
 const statusbar_part = @import("../../browser/parts/statusbar/statusbarPart.zig");
 const configuration = @import("../../../platform/configuration/common/configuration.zig");
@@ -3123,34 +3122,6 @@ fn executeHostCommand(context: *anyopaque, command: []const u8, command_args: st
         self.requestRender();
         return null;
     }
-    if (std.mem.eql(u8, command, "workbench.action.splitEditor") or
-        std.mem.eql(u8, command, "workbench.action.splitEditorOrthogonal") or
-        std.mem.eql(u8, command, "workbench.action.splitEditorLeft") or
-        std.mem.eql(u8, command, "workbench.action.splitEditorRight") or
-        std.mem.eql(u8, command, "workbench.action.splitEditorUp") or
-        std.mem.eql(u8, command, "workbench.action.splitEditorDown"))
-    {
-        const direction: GroupDirection = if (std.mem.eql(u8, command, "workbench.action.splitEditorLeft"))
-            .LEFT
-        else if (std.mem.eql(u8, command, "workbench.action.splitEditorUp"))
-            .UP
-        else if (std.mem.eql(u8, command, "workbench.action.splitEditorDown"))
-            .DOWN
-        else if (std.mem.eql(u8, command, "workbench.action.splitEditor"))
-            self.services.preferredSideBySideDirection()
-        else if (std.mem.eql(u8, command, "workbench.action.splitEditorOrthogonal"))
-            if (self.services.preferredSideBySideDirection() == .RIGHT) .DOWN else .RIGHT
-        else
-            .RIGHT;
-        self.services.split_active(self.services.common.context, direction) catch {};
-        self.requestRender();
-        return null;
-    }
-    if (std.mem.eql(u8, command, "workbench.action.closeActiveEditor")) {
-        _ = self.services.close_active(self.services.common.context) catch false;
-        self.requestRender();
-        return null;
-    }
     if (std.mem.eql(u8, command, "moveActiveEditor")) {
         if (args.len > 0 and args[0] == .object) {
             const object = args[0].object;
@@ -3210,16 +3181,6 @@ fn executeHostCommand(context: *anyopaque, command: []const u8, command_args: st
     }
     if (std.mem.eql(u8, command, "workbench.action.files.save")) {
         if (self.active) |active| active.editor.requestSave(null) catch {};
-        self.requestRender();
-        return null;
-    }
-    if (std.mem.eql(u8, command, "workbench.action.nextEditorInGroup")) {
-        self.services.common.switch_tab(self.services.common.context, 1) catch {};
-        self.requestRender();
-        return null;
-    }
-    if (std.mem.eql(u8, command, "workbench.action.previousEditorInGroup")) {
-        self.services.common.switch_tab(self.services.common.context, -1) catch {};
         self.requestRender();
         return null;
     }
