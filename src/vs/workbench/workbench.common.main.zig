@@ -53,6 +53,7 @@ pub fn createServices(allocator: std.mem.Allocator) !ServiceCollection {
     try @import("../editor/common/services/markerDecorationsService.zig").registerSingleton(&singletons);
     try @import("services/outline/browser/outlineService.zig").registerSingleton(&singletons);
     try @import("contrib/git/browser/git.contributions.zig").registerSingleton(&singletons);
+    try @import("contrib/search/common/search.zig").registerSingleton(&singletons);
     try snippet_contribution.registerSingleton(&singletons);
     try singletons.apply(&services);
     return services;

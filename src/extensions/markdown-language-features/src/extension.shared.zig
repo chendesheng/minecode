@@ -24,7 +24,6 @@ pub const Activation = struct {
     language: *@import("../../../vs/editor/common/services/languageFeaturesService.zig").LanguageFeaturesService,
     resolver: *@import("../../../vs/workbench/services/textmodelResolver/common/textModelResolverService.zig").TextModelResolverService,
     commands: *Commands,
-    symbols: *Symbols,
 };
 
 pub const Extension = struct {
@@ -51,7 +50,7 @@ pub const Extension = struct {
         self.registration = @as(Registration, undefined);
         try self.registration.?.registerMarkdownLanguageFeatures(&self.adapter, .{
             .commands = options.commands,
-            .symbols = options.symbols,
+            .symbols = try accessor.get(@import("../../../vs/workbench/contrib/search/common/search.zig").workspace_symbol_registry_id),
             .instantiation = try accessor.get(@import("../../../vs/platform/instantiation/common/instantiationService.zig").instantiation_service_id),
             .notifications = (try accessor.get(@import("../../../vs/platform/notification/common/notification.zig").notification_service_id)).*,
             .working_copy_file = (try accessor.get(@import("../../../vs/workbench/services/workingCopy/common/workingCopyFileService.zig").working_copy_file_service_id)).*,

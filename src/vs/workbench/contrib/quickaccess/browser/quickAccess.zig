@@ -146,6 +146,7 @@ fn keycaps(arena: Allocator, binding: @import("../../../../base/common/keybindin
 const dispatch = @import("../../../../base/common/windowDispatch.zig");
 
 pub const Host = struct {
+    workspace_symbols: ?@import("../../search/common/search.zig").WorkspaceSymbolRegistryRef = null,
     window: ?*dispatch.Queue = null,
     configuration: ?*const @import("../../../../platform/configuration/common/configuration.zig").IConfigurationService = null,
     editor_service: ?*const @import("../../../services/editor/common/editorService.zig").IEditorService = null,
@@ -180,7 +181,6 @@ pub const QuickAccessService = struct {
     widget: *QuickPickWidget,
     command_bindings: @import("quickAccess.contribution.zig").Commands,
     search_bindings: @import("../../search/browser/searchQuickAccess.contribution.zig").Search,
-    workspace_symbols: @import("../../search/common/search.zig").WorkspaceSymbolProviderRegistry,
     input: *QuickInputService,
     quick_input_context: ?@import("../../../services/quickinput/browser/quickInputService.zig").QuickInputContext,
     on_show: @import("../../../../base/common/event.zig").Emitter(void),
@@ -240,9 +240,7 @@ pub const QuickAccessService = struct {
         self.registry = Registry.init(allocator);
         errdefer self.registry.deinit();
 
-        self.workspace_symbols = .init(allocator);
-        errdefer self.workspace_symbols.deinit();
-        self.search_bindings = .{ .window = host.window, .editors = host.editor_service, .symbols = &self.workspace_symbols, .source = .{
+        self.search_bindings = .{ .window = host.window, .editors = host.editor_service, .symbols = host.workspace_symbols, .source = .{
             .context = self,
             .start = sourceStart,
             .request = sourceRequest,
@@ -391,7 +389,6 @@ pub const QuickAccessService = struct {
         if (self.quick_input_context) |*context| context.dispose();
         self.input.deinit();
         self.controller.deinit();
-        self.workspace_symbols.deinit();
         self.on_show.deinit();
         self.on_hide.deinit();
         self.registry.deinit();

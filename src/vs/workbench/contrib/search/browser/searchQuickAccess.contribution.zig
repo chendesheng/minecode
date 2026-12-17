@@ -10,11 +10,11 @@ pub const Search = struct {
     open_file: anything.OpenFile,
     window: ?*@import("../../../../base/common/windowDispatch.zig").Queue,
     editors: ?*const @import("../../../services/editor/common/editorService.zig").IEditorService,
-    symbols: *@import("../common/search.zig").WorkspaceSymbolProviderRegistry,
+    symbols: ?@import("../common/search.zig").WorkspaceSymbolRegistryRef,
 
     pub fn register(self: *Search, registry: *quick.Registry) !void {
         _ = try registry.registerQuickAccessProvider(.{ .context = self, .prefix = anything.AnythingQuickAccessProvider.PREFIX, .context_key = "inFilesPicker", .ctor = createAnything });
-        _ = try registry.registerQuickAccessProvider(.{ .context = self, .prefix = SymbolsQuickAccessProvider.PREFIX, .ctor = createSymbols });
+        if (self.symbols != null) _ = try registry.registerQuickAccessProvider(.{ .context = self, .prefix = SymbolsQuickAccessProvider.PREFIX, .ctor = createSymbols });
     }
 
     fn createAnything(context: *anyopaque, allocator: std.mem.Allocator) !quick.Provider {
@@ -24,6 +24,6 @@ pub const Search = struct {
 
     fn createSymbols(context: *anyopaque, allocator: std.mem.Allocator) !quick.Provider {
         const self: *Search = @ptrCast(@alignCast(context));
-        return (try SymbolsQuickAccessProvider.create(allocator, self.window, self.editors, self.symbols)).interface();
+        return (try SymbolsQuickAccessProvider.create(allocator, self.window, self.editors, try self.symbols.?.get())).interface();
     }
 };

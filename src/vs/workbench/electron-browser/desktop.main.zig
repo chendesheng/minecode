@@ -153,7 +153,6 @@ pub const DesktopMain = struct {
                 .io = window.io,
                 .worker_io = window.worker_io,
                 .resolver = &window.text_model_resolver,
-                .symbols = &window.quick_access.workspace_symbols,
                 .configuration = &window.configuration_binding,
             },
         });

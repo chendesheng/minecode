@@ -58,14 +58,12 @@ pub const LanguageExtensions = struct {
     owner: ?*InstantiationService = null,
 
     const Resolver = @import("services/textmodelResolver/common/textModelResolverService.zig").TextModelResolverService;
-    const Symbols = @import("contrib/search/common/search.zig").WorkspaceSymbolProviderRegistry;
     const Accessor = @import("../platform/instantiation/common/instantiation.zig").ServicesAccessor;
 
     pub const Options = struct {
         io: std.Io,
         worker_io: std.Io,
         resolver: *Resolver,
-        symbols: *Symbols,
         configuration: *@import("services/configuration/browser/configurationService.zig").ConfigurationServiceBinding,
     };
 
@@ -91,7 +89,6 @@ pub const LanguageExtensions = struct {
         const io = self.options.io;
         const worker_io = self.options.worker_io;
         const resolver = self.options.resolver;
-        const symbols = self.options.symbols;
         const window = instantiation.idle_queue orelse return error.MissingWindowQueue;
         const providers = try common.createEditorFeatures(accessor, instantiation.allocator, io);
         errdefer providers.deinit();
@@ -108,7 +105,6 @@ pub const LanguageExtensions = struct {
             .language = providers.features,
             .resolver = resolver,
             .commands = try accessor.get(@import("browser/commands.zig").commands_id),
-            .symbols = symbols,
         });
         errdefer self.markdown_extension.?.deinit();
         try common.EditorFeatures.registerServices(accessor, providers);

@@ -155,6 +155,20 @@ pub const WorkspaceSymbolItem = struct {
     provider: IWorkspaceSymbolProvider,
 };
 
+// The browser module has one registry per renderer. A delayed service
+// gives each native window that lifetime without process-global state.
+const singletons = @import("../../../../platform/instantiation/common/extensions.zig");
+pub const workspace_symbol_registry_id = @import("../../../../platform/instantiation/common/instantiation.zig").ServiceIdentifier(WorkspaceSymbolProviderRegistry, "workspaceSymbolProviderRegistry");
+pub const WorkspaceSymbolRegistryRef = @import("../../../../platform/instantiation/common/instantiationService.zig").DelayedService(workspace_symbol_registry_id);
+
+pub fn registerSingleton(registry: *singletons.SingletonRegistry) !void {
+    try singletons.registerSingleton(registry, workspace_symbol_registry_id, .{
+        .create = WorkspaceSymbolProviderRegistry.create,
+        .dispose = WorkspaceSymbolProviderRegistry.dispose,
+        .supports_delayed_instantiation = true,
+    });
+}
+
 /// Window-owned counterpart of upstream's WorkspaceSymbolProviderRegistry.
 pub const WorkspaceSymbolProviderRegistry = struct {
     allocator: Allocator,
@@ -179,6 +193,17 @@ pub const WorkspaceSymbolProviderRegistry = struct {
             owner.allocator.destroy(self);
         }
     };
+
+    fn create(allocator: Allocator, _: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor) !*WorkspaceSymbolProviderRegistry {
+        const registry = try allocator.create(WorkspaceSymbolProviderRegistry);
+        registry.* = .init(allocator);
+        return registry;
+    }
+
+    fn dispose(allocator: Allocator, registry: *WorkspaceSymbolProviderRegistry) void {
+        registry.deinit();
+        allocator.destroy(registry);
+    }
 
     pub fn init(allocator: Allocator) WorkspaceSymbolProviderRegistry {
         return .{ .allocator = allocator, .on_did_change = .init(allocator) };

@@ -40,6 +40,7 @@ pub const Services = struct {
     language_status: @import("../../services/languageStatus/common/languageStatusService.zig").ILanguageStatusService,
     text_files: *@import("../../services/textfile/common/textFileService.zig").TextFileService,
     quick_access: *QuickAccessService,
+    workspace_symbols: @import("../../contrib/search/common/search.zig").WorkspaceSymbolRegistryRef,
     notification: INotificationService,
     dialog: @import("../../../platform/dialogs/common/dialogs.zig").IDialogService,
     views: IViewsService,

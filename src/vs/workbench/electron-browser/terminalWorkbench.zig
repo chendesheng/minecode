@@ -1504,6 +1504,7 @@ pub const TerminalWorkbench = struct {
             &self.commands,
             .{
                 .context = self.part,
+                .workspace_symbols = .{ .owner = self.instantiation },
                 .window = &self.window_events,
                 .configuration = &self.configuration_api,
                 .editor_service = &self.editor_api,
@@ -1582,6 +1583,7 @@ pub const TerminalWorkbench = struct {
             .language_status = self.language_status_api,
             .text_files = &self.text_file_service,
             .quick_access = self.quick_access,
+            .workspace_symbols = .{ .owner = self.instantiation },
             .notification = self.notification_api,
             .dialog = self.dialog_api,
             .views = self.views_api,
