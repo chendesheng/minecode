@@ -238,10 +238,11 @@ pub fn Tests(comptime Host: type, comptime createView: anytype) type {
             const click = ui.MouseEvent{ .kind = .down, .button = .left, .x = view.rect.x.snap() + 4, .y = view.rect.y.snap() };
             try dispatchWindowPointer(wb, click);
             try std.testing.expectEqual(view, wb.part.modal.view.?);
-            const routed = view.paneMouseEvent(click) orelse return error.MissingEditor;
-            try std.testing.expectEqual(wb.activeTab().?, routed.tab);
-            try std.testing.expectEqual(4, routed.event.x);
-            try std.testing.expectEqual(0, routed.event.y);
+            const input = settings.search_box.currentNode() orelse return error.MissingSearchInput;
+            try std.testing.expectEqual(input, wb.ui_window.document().focusedElement() orelse return error.MissingSearchFocus);
+            const bounds = view.dom.?.editor_container.boundingRect();
+            try std.testing.expectEqual(4, click.x - bounds.x.snap());
+            try std.testing.expectEqual(0, click.y - bounds.y.snap());
             const before = view.rect.w.snap();
             try dispatchWindowPointer(wb, .{ .kind = .dblclick, .button = .left, .x = title.x + 4, .y = title.y });
             try std.testing.expect(view.rect.w.snap() > before);

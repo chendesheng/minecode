@@ -530,8 +530,9 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             try renderFrame(wb, &frame.writer);
             const GlyphHoverController = @import("../../browser/glyphHoverController.zig").GlyphHoverController;
             try std.testing.expect(diff.original_editor.getInstantiatedContribution(GlyphHoverController) == null);
-            var mouse: ui.MouseEvent = .{ .kind = .move, .x = 0, .y = 0 };
-            _ = try tab.handleDiffMouse(&mouse);
+            const bounds = tab.element.?.boundingRect();
+            var mouse: ui.MouseEvent = .{ .kind = .move, .x = bounds.x.snap(), .y = bounds.y.snap() };
+            try dispatchWindowPointer(wb, mouse);
             const original = diff.original_editor.getInstantiatedContribution(GlyphHoverController).?;
             try std.testing.expectEqual(@as(u64, 10), original.settings.delay);
             const original_widget = original.widget.?;
@@ -541,8 +542,8 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             const rendered = try frameText(a, wb.ui_window.grid());
             defer a.free(rendered);
             try std.testing.expect(std.mem.indexOf(u8, rendered, "Original glyph hover") != null);
-            mouse.x = diff.paneWidths().modifiedLeft();
-            _ = try tab.handleDiffMouse(&mouse);
+            mouse.x = bounds.x.snap() + diff.paneWidths().modifiedLeft();
+            try dispatchWindowPointer(wb, mouse);
             try std.testing.expect(!original_widget.visible);
             const modified = diff.modified_editor.getInstantiatedContribution(GlyphHoverController).?;
             const modified_widget = modified.widget.?;
@@ -550,10 +551,10 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             try wb.setUserConfigurationValue("editor.hover.enabled", .{ .string = "off" });
             try std.testing.expect(!modified_widget.visible);
             try std.testing.expectEqual(@as(@import("../../browser/hoverUtils.zig").HoverEnabled, .off), modified.settings.enabled);
-            _ = try tab.handleDiffMouse(&mouse);
+            try dispatchWindowPointer(wb, mouse);
             try std.testing.expect(modified_widget.timer.pending == null);
             try wb.setUserConfigurationValue("editor.hover.enabled", .{ .string = "on" });
-            _ = try tab.handleDiffMouse(&mouse);
+            try dispatchWindowPointer(wb, mouse);
             try expectGlyphHoverVisible(wb, modified_widget);
             // Leave the editor through the real document event path.
             var outside = ui.MouseEvent{ .kind = .move, .x = 1, .y = wb.rows - 1 };
@@ -562,8 +563,8 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
 
             // The glyph hover uses the same selectable Markdown rows as content
             // hover, and keeps the range active while it owns focus.
-            mouse.x = 0;
-            _ = try tab.handleDiffMouse(&mouse);
+            mouse.x = bounds.x.snap();
+            try dispatchWindowPointer(wb, mouse);
             try expectGlyphHoverVisible(wb, original_widget);
             try renderFrame(wb, &frame.writer);
             const FindRow = struct {
