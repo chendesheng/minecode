@@ -443,7 +443,7 @@ pub const EditorService = struct {
             if (resources.modified) |resource| if (!resource.is_working_file) if (resource.encoding) |name| tab.diff.?.modified_input.resolve().setEncoding(name);
             if (self.opening) |opening| {
                 try opening.configureSingleDiff(tab.diff.?.widget);
-                opening.host.configure_tab(opening.host.context, tab);
+                opening.configureTab(tab);
             }
             tab.syncDiffViews();
             try existing.pane.activateTab(tab);
@@ -772,11 +772,11 @@ pub const EditorOpening = struct {
     statusbar: *const @import("../../statusbar/browser/statusbar.zig").IStatusbarService,
     history: *HistoryService,
     code_editor: @import("../../../browser/parts/editor/textCodeEditor.zig").CodeEditorServices,
+    editor_configuration: *@import("../../../browser/parts/editor/textEditor.zig").TextEditorConfiguration,
+    diff_editor_registry: editor_pane.DiffWidget.ContributionRegistry,
     language_features: *const ?*LanguageFeaturesService,
     host: struct {
         context: *anyopaque,
-        configure_tab: *const fn (*anyopaque, *Tab) void,
-        configure_diff_widget: ?*const fn (*anyopaque, *editor_pane.DiffWidget) anyerror!void = null,
         focus_editor: *const fn (*anyopaque) void,
         request_frame: *const fn (*anyopaque) void,
     },
@@ -982,10 +982,19 @@ pub const EditorOpening = struct {
         _ = self.working_copies.releaseWorkingCopy(text_file_model.workingCopyInterface(document));
     }
 
+    pub fn attachDiffServices(self: *EditorOpening, widget: *editor_pane.DiffWidget) !void {
+        try self.code_editor.instantiation.invokeFunction(editor_pane.DiffWidget.attachServices, .{ widget, self.diff_editor_registry });
+    }
+
+    fn configureTab(self: *EditorOpening, tab: *Tab) void {
+        self.editor_configuration.applyToTab(tab);
+        if (tab.diff) |diff| self.attachDiffServices(diff.widget) catch {};
+    }
+
     /// A new mounted pane takes one reference to each writable document.
     /// Updating a comparison in place only refreshes its contribution bindings.
     pub fn configureNewTab(self: *EditorOpening, tab: *Tab) void {
-        self.host.configure_tab(self.host.context, tab);
+        self.configureTab(tab);
         self.registerWorkingCopy(tab);
     }
 
@@ -1487,7 +1496,7 @@ pub const EditorOpening = struct {
         try pane.addTab(tab);
         owned_tab = null;
         mounted = true;
-        self.host.configure_tab(self.host.context, tab);
+        self.configureTab(tab);
         try pane.activateTab(tab);
         if (!options.preserve_focus) {
             self.host.focus_editor(self.host.context);

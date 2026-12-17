@@ -431,6 +431,22 @@ pub const DiffEditorWidget = struct {
         return .{ .editor = self.modified_editor.interface(), .overlays = .{ .context = self.modified_view, .add = Adapter.add, .remove = Adapter.remove, .color = Adapter.color, .invalidate = Adapter.invalidate } };
     }
 
+    const Accessor = @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
+
+    /// The workbench supplies the registered descriptors at composition.
+    /// Resolve each instance in the pane scope, including recycled templates.
+    pub const ContributionRegistry = struct {
+        registrations: []const @import("../../editorExtensions.zig").DiffEditorContributionRegistration,
+        attach_breadcrumbs: *const fn (Accessor, *Self) anyerror!void,
+    };
+
+    pub fn attachServices(accessor: Accessor, widget: *Self, registry: ContributionRegistry) !void {
+        try widget.attachCodeEditorService((try accessor.get(@import("../../services/codeEditorService.zig").code_editor_service_id)).*);
+        try widget.attachContributions(registry.registrations, accessor);
+        try registry.attach_breadcrumbs(accessor, widget);
+        try widget.attachMenuServices(accessor);
+    }
+
     pub fn attachContributions(self: *Self, registrations: []const @import("../../editorExtensions.zig").DiffEditorContributionRegistration, accessor: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor) !void {
         for (registrations) |registration| {
             for (self.contributions.items) |existing| {
@@ -1672,7 +1688,7 @@ pub const DiffEditorWidget = struct {
 
     /// Both the standalone diff pane and embedded Multi Diff templates use
     /// the widget's instantiation scope for clipboard and gutter actions.
-    pub fn attachMenuServices(self: *Self, accessor: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor) !void {
+    fn attachMenuServices(self: *Self, accessor: Accessor) !void {
         const clipboard = try accessor.get(@import("../../../../platform/clipboard/common/clipboardService.zig").clipboard_service_id);
         const menu = try accessor.get(@import("../../../../platform/contextview/browser/contextMenuService.zig").context_menu_service_id);
         const menus = try accessor.get(@import("../../../../platform/actions/common/menuService.zig").menu_service_id);

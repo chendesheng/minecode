@@ -175,16 +175,10 @@ fn installEditorContributions(editor: *Editor) !void {
     try editor.registerEditorContribution(@import("contrib/scm/browser/quickDiffWidget.zig").QuickDiffEditorController, .after_first_render);
 }
 
-pub fn attachDiffEditorContributions(accessor: @import("../platform/instantiation/common/instantiation.zig").ServicesAccessor, tab: *@import("browser/parts/editor/editorPane.zig").Tab) !void {
-    if (tab.diff) |diff| try attachDiffWidgetContributions(accessor, diff.widget);
-}
-
-pub fn attachDiffWidgetContributions(accessor: @import("../platform/instantiation/common/instantiation.zig").ServicesAccessor, widget: *@import("browser/parts/editor/editorPane.zig").DiffWidget) !void {
-    try widget.attachCodeEditorService((try accessor.get(@import("../editor/browser/services/codeEditorService.zig").code_editor_service_id)).*);
-    try widget.attachContributions(&diff_editor_contributions, accessor);
-    try editor_all.attachDiffBreadcrumbs(accessor, widget);
-    try widget.attachMenuServices(accessor);
-}
+pub const diff_editor_registry = @import("../editor/browser/widget/diffEditor/diffEditorWidget.zig").DiffEditorWidget.ContributionRegistry{
+    .registrations = &diff_editor_contributions,
+    .attach_breadcrumbs = editor_all.attachDiffBreadcrumbs,
+};
 
 pub fn registerViewContainers(registry: *@import("common/views.zig").ViewContainersRegistry, keys: @import("../platform/contextkey/common/contextkey.zig").IContextKeyService, icons: *@import("../platform/theme/common/iconRegistry.zig").IconRegistry) !void {
     try @import("contrib/files/browser/explorerViewlet.zig").registerViewContainer(registry, keys);

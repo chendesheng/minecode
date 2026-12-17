@@ -193,7 +193,11 @@ pub const MultiDiffEditorOpening = struct {
         const self: *MultiDiffEditorOpening = @ptrCast(@alignCast(context));
         try self.opening.code_editor.attach(widget.original_editor);
         try self.opening.code_editor.attach(widget.modified_editor);
-        if (self.opening.host.configure_diff_widget) |configure| try configure(self.opening.host.context, widget);
+        self.opening.editor_configuration.applyToDiffWidget(widget);
+        if (widget.native_input_services == null) {
+            widget.attachNativeInputServices(try editor_pane.MultiDiffBindingServices.create(self.opening.allocator, widget, self.opening.window_events));
+        }
+        try self.opening.attachDiffServices(widget);
     }
 
     fn openMultiDiffFile(context: *anyopaque, uri: std.Uri) !void {

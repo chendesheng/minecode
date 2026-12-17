@@ -892,6 +892,8 @@ pub const TerminalWorkbench = struct {
             .text_model_resolver = &self.text_model_resolver,
             .working_copies = &self.working_copy_service,
             .history = &self.history,
+            .editor_configuration = &self.editor_configuration,
+            .diff_editor_registry = @import("../workbench.common.main.zig").diff_editor_registry,
             .code_editor = .{
                 .labels = self.label_api,
                 .editors = self.code_editor_api,
@@ -905,23 +907,6 @@ pub const TerminalWorkbench = struct {
             .reload_jobs = .init(allocator),
             .host = .{
                 .context = self,
-                .configure_tab = struct {
-                    fn configure(context: *anyopaque, tab: *Tab) void {
-                        const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        host.editor_configuration.applyToTab(tab);
-                        host.instantiation.invokeFunction(@import("../workbench.common.main.zig").attachDiffEditorContributions, .{tab}) catch {};
-                    }
-                }.configure,
-                .configure_diff_widget = struct {
-                    fn configure(context: *anyopaque, widget: *@import("../browser/parts/editor/editorPane.zig").DiffWidget) !void {
-                        const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        host.editor_configuration.applyToDiffWidget(widget);
-                        if (widget.native_input_services == null) {
-                            widget.attachNativeInputServices(try @import("../browser/parts/editor/editorPane.zig").MultiDiffBindingServices.create(host.allocator, widget, &host.window_events));
-                        }
-                        try host.instantiation.invokeFunction(@import("../workbench.common.main.zig").attachDiffWidgetContributions, .{widget});
-                    }
-                }.configure,
                 .focus_editor = focusWindowEditor,
                 .request_frame = requestWorkbenchFrame,
             },
