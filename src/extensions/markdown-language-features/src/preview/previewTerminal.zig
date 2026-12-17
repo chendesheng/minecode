@@ -267,6 +267,7 @@ pub const MarkdownPreview = struct {
         };
         return .{
             .delegate = delegate,
+            .custom_editor_view_type = if (owner.file_input != null) Manager.custom_editor_view_type else null,
             .body = &self.body,
             .listener = .{ .context = owner, .key_down = Surface.onKeyDown },
             .mouse = Surface.mouse,
@@ -1488,7 +1489,7 @@ pub fn toggleMarkdownEditor(manager: *Manager, self: *Tab, config: MarkdownPrevi
         const surface = preview.surfaceInterface(manager, self);
         if (self.element) |parent| try surface.body.mountWithListener(parent, surface.listener);
         self.markdown_preview = surface;
-        if (self.file_input != null) self.input.editor_id = "vscode.markdown.preview.editor";
+        if (self.file_input != null) self.input.editor_id = Manager.custom_editor_view_type;
         self.view.detach();
     }
     self.layoutCells(self.last_width, self.last_height);

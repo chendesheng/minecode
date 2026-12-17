@@ -115,6 +115,8 @@ pub const IMergeEditor = struct {
 };
 
 pub const IVisibleEditorPane = struct {
+    /// A retained file pane can show a custom editor in just one group.
+    custom_editor_view_type: ?[]const u8 = null,
     merge_editor: ?IMergeEditor = null,
     on_will_dispose: ?*@import("../../base/common/event.zig").Emitter(void) = null,
     on_did_change_control: ?*@import("../../base/common/event.zig").Emitter(void) = null,

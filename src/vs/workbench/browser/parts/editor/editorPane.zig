@@ -161,6 +161,7 @@ pub const ResourceInput = @import("editor.zig").ResourceInput;
 
 /// Native rendering hooks for the Markdown preview.
 pub const PreviewSurface = struct {
+    custom_editor_view_type: ?[]const u8 = null,
     /// The webview's input delegate stays bound when a panel changes source.
     delegate: *anyopaque,
     body: *@import("../../../../base/browser/ui/viewBody.zig").ViewBody,
@@ -451,6 +452,10 @@ pub const Tab = struct {
     }
 
     fn onMultiDiffChanged(_: void, self: *Tab) !void {
+        try self.fireDidChangeControl();
+    }
+
+    pub fn fireDidChangeControl(self: *Tab) !void {
         if (self.on_did_change_control) |*changed| try changed.fire({});
         if (self.control_change_service) |service| try service.on_did_visible_editors_change.fire({});
     }
@@ -690,8 +695,7 @@ pub const Tab = struct {
     }
 
     fn onDiffFocusedSideChanged(_: @import("../../../../editor/browser/widget/diffEditor/diffEditorWidget.zig").Side, self: *Tab) !void {
-        if (self.on_did_change_control) |*changed| try changed.fire({});
-        if (self.control_change_service) |service| try service.on_did_visible_editors_change.fire({});
+        try self.fireDidChangeControl();
     }
 
     fn onDiffControlChanged(context: *anyopaque) void {
@@ -1012,6 +1016,7 @@ pub const Tab = struct {
         if (self.on_will_dispose == null) self.on_will_dispose = .init(self.allocator);
         if (self.on_did_change_control == null) self.on_did_change_control = .init(self.allocator);
         return .{
+            .custom_editor_view_type = if (self.markdown_preview) |surface| surface.custom_editor_view_type else null,
             .on_will_dispose = &self.on_will_dispose.?,
             .on_did_change_control = &self.on_did_change_control.?,
             .context = self,

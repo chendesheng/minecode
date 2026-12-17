@@ -68,6 +68,7 @@ pub const EditorTitleControl = struct {
     menu: ?*menus.Menu = null,
     text: ?struct { model: *TextModel, listener: usize, custom_id: ?[]const u8 } = null,
     webview_id: ?[]const u8 = null,
+    custom_editor_id: ?[]const u8 = null,
     pane_id: ?[]const u8 = null,
     resource_scheme: ?[]const u8 = null,
     widget: ?*DiffWidget = null,
@@ -105,6 +106,7 @@ pub const EditorTitleControl = struct {
         if (self.text) |text| text.model.removeDidChangeLanguageListener(text.listener);
         self.text = null;
         self.webview_id = null;
+        self.custom_editor_id = null;
         self.pane_id = null;
         self.resource_scheme = null;
         if (self.widget_listener) |listener| listener.dispose();
@@ -133,10 +135,11 @@ pub const EditorTitleControl = struct {
         try self.refresh();
     }
 
-    pub fn setActiveEditor(self: *EditorTitleControl, widget: ?*DiffWidget, pane_id: ?[]const u8, resource: ?[]const u8) !void {
+    pub fn setActiveEditor(self: *EditorTitleControl, widget: ?*DiffWidget, pane_id: ?[]const u8, resource: ?[]const u8, custom_editor_id: ?[]const u8) !void {
         if (self.menu == null) return;
         self.detachWidget();
         self.pane_id = pane_id;
+        self.custom_editor_id = if (resource != null) custom_editor_id else null;
         if (resource) |uri| {
             if (std.Uri.parse(uri)) |parsed| self.resource_scheme = parsed.scheme else |_| {}
         }
@@ -186,7 +189,7 @@ pub const EditorTitleControl = struct {
             if (std.mem.eql(u8, key, name)) return .{ .boolean = self.widget != null };
         }
         if (std.mem.eql(u8, key, "activeWebviewPanelId")) return .{ .string = self.webview_id orelse "" };
-        if (std.mem.eql(u8, key, "activeCustomEditorId")) return .{ .string = if (self.text) |text| text.custom_id orelse "" else "" };
+        if (std.mem.eql(u8, key, "activeCustomEditorId")) return .{ .string = if (self.text) |text| text.custom_id orelse "" else self.custom_editor_id orelse "" };
         if (std.mem.eql(u8, key, "resourceScheme")) return .{ .string = self.resource_scheme orelse if (self.text != null) "file" else "" };
         if (std.mem.eql(u8, key, "resourceLangId")) return .{ .string = if (self.text) |text| text.model.getLanguageId() else "" };
         if (std.mem.eql(u8, key, "editorLangId")) {

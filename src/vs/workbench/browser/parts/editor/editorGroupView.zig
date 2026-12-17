@@ -250,11 +250,11 @@ pub fn EditorGroupView(comptime View: type) type {
             if (comptime @hasField(@typeInfo(View).pointer.child, "markdown_panel")) {
                 if (tab.markdown_panel != null) return self.title_control.setActiveWebview(tab.input.editor_id);
                 if (tab.file_input != null and tab.diff == null) {
-                    return self.title_control.setActiveText(tab.editor.model, if (tab.markdown_preview != null) tab.input.editor_id else null);
+                    return self.title_control.setActiveText(tab.editor.model, tab.interface().custom_editor_view_type);
                 }
             }
             if (comptime @hasField(@typeInfo(View).pointer.child, "diff")) {
-                try self.title_control.setActiveEditor(if (tab.diff) |diff| diff.widget else null, tab.pane_id, tab.input.resource);
+                try self.title_control.setActiveEditor(if (tab.diff) |diff| diff.widget else null, tab.pane_id, tab.input.resource, tab.input.custom_editor_view_type);
             }
         }
 
@@ -262,6 +262,7 @@ pub fn EditorGroupView(comptime View: type) type {
         pub fn onDidChangePaneControl(self: *Self, tab: View) !void {
             if (self.panes.activePane() != tab) return;
             try self.createEditorActions();
+            try tab.fireDidChangeControl();
             try self.on_did_change_active_editor_pane.fire(tab);
         }
 
