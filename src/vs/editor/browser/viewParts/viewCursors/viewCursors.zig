@@ -275,7 +275,7 @@ pub const ViewCursors = struct {
         self.prepareRender(context);
     }
 
-    pub fn renderCallback(part: *ViewPart, restricted: *RestrictedRenderingContext) void {
+    pub fn renderCallback(part: *ViewPart, restricted: *RestrictedRenderingContext) anyerror!void {
         const self: *ViewCursors = @alignCast(@fieldParentPtr("base", part));
         self.render(restricted);
     }

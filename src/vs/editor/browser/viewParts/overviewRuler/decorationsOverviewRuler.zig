@@ -35,7 +35,6 @@ pub const DecorationsOverviewRuler = struct {
     attached: bool = false,
     allocator: Allocator = undefined,
     height: usize = 0,
-    render_error: ?anyerror = null,
     rows: []?Marker = &.{},
     decorations: []Decoration = &.{},
     cursors: []Cursor = &.{},
@@ -112,11 +111,9 @@ pub const DecorationsOverviewRuler = struct {
 
     fn prepareRender(_: *ViewPart, _: *rendering.RenderingContext) void {}
 
-    fn renderPart(part: *ViewPart, ctx: *rendering.RestrictedRenderingContext) void {
+    fn renderPart(part: *ViewPart, ctx: *rendering.RestrictedRenderingContext) anyerror!void {
         const self: *DecorationsOverviewRuler = @fieldParentPtr("base", part);
-        self.renderOverview(ctx) catch |err| {
-            self.render_error = err;
-        };
+        try self.renderOverview(ctx);
     }
 
     fn renderOverview(self: *DecorationsOverviewRuler, ctx: *rendering.RestrictedRenderingContext) !void {

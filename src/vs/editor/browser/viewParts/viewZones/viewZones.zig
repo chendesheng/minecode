@@ -267,7 +267,7 @@ pub const ViewZones = struct {
 
     fn prepareRender(_: *ViewPart, _: *rendering.RenderingContext) void {}
 
-    fn render(part: *ViewPart, ctx: *rendering.RestrictedRenderingContext) void {
+    fn render(part: *ViewPart, ctx: *rendering.RestrictedRenderingContext) anyerror!void {
         const self: *ViewZones = @fieldParentPtr("base", part);
         for (self.zones.values()) |*zone| zone.visible = false;
         for (ctx.viewportData.whitespaceViewportData) |whitespace| {

@@ -97,7 +97,7 @@ pub const BlockDecorations = struct {
 
     fn prepareRenderCallback(_: *ViewPart, _: *RenderingContext) void {}
 
-    fn renderCallback(part: *ViewPart, restricted: *RestrictedRenderingContext) void {
+    fn renderCallback(part: *ViewPart, restricted: *RestrictedRenderingContext) anyerror!void {
         const self: *BlockDecorations = @fieldParentPtr("base", part);
         self.render(restricted);
     }

@@ -475,7 +475,7 @@ pub const ViewLines = struct {
         _ = part;
     }
 
-    fn renderCallback(part: *ViewPart, _: *RestrictedRenderingContext) void {
+    fn renderCallback(part: *ViewPart, _: *RestrictedRenderingContext) anyerror!void {
         _ = part;
     }
 

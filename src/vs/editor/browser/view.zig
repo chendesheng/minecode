@@ -387,10 +387,13 @@ pub const View = struct {
 
     /// Upstream coordinated-rendering stage 4: paint the collected parts and
     /// clear their dirty bits.
-    pub fn renderParts(self: *View, viewport: *const ViewportData) void {
+    pub fn renderParts(self: *View, viewport: *const ViewportData) !void {
+        // A terminal DOM write can fail. A retry must include any earlier
+        // parts whose shared cells were only partially projected.
+        errdefer self.forceShouldRender();
         var restricted = RestrictedRenderingContext.init(self.context.view_layout, viewport);
         for (self.pending_parts.items) |part| {
-            part.render(&restricted);
+            try part.render(&restricted);
             part.handler.onDidRender();
         }
         self.pending_parts.clearRetainingCapacity();
@@ -401,7 +404,7 @@ pub const View = struct {
         if (!self.prepareRenderText(viewport)) return;
         try self.renderTextLines(viewport, sb);
         self.prepareRender(viewport);
-        self.renderParts(viewport);
+        try self.renderParts(viewport);
     }
 
     /// View event callbacks. Upstream `View` extends `ViewEventHandler`; the Zig
@@ -601,14 +604,16 @@ const FakePart = struct {
     configurations: usize = 0,
     focus_events: usize = 0,
     render_wanted: bool = true,
+    fail_render: bool = false,
 
     fn prepare(part: *ViewPart, _: *RenderingContext) void {
         const self: *FakePart = @fieldParentPtr("base", part);
         self.prepared += 1;
     }
 
-    fn render(part: *ViewPart, _: *RestrictedRenderingContext) void {
+    fn render(part: *ViewPart, _: *RestrictedRenderingContext) anyerror!void {
         const self: *FakePart = @fieldParentPtr("base", part);
+        if (self.fail_render) return error.PartRenderFailed;
         self.rendered += 1;
     }
 
@@ -685,6 +690,16 @@ test "view renders lines and drives view parts" {
     try testing.expectEqual(2, part.prepared);
     try testing.expectEqual(2, part.rendered);
     try testing.expect(!view.shouldRender());
+
+    part.fail_render = true;
+    part.base.handler.forceShouldRender();
+    try testing.expectError(error.PartRenderFailed, view.flushAccumulatedAndRenderNow(&fixture.viewport, null));
+    try testing.expect(view.shouldRender());
+    try testing.expect(part.base.shouldRender());
+    part.fail_render = false;
+    try view.flushAccumulatedAndRenderNow(&fixture.viewport, null);
+    try testing.expectEqual(3, part.rendered);
+    try testing.expect(!part.base.shouldRender());
 }
 
 test "view fans configuration and focus events out to parts and overlays" {
@@ -816,7 +831,7 @@ test "view keeps an event raised during rendering for the next frame" {
         .{ .ViewCompositionStart = .{} },
     });
     view.prepareRender(&fixture.viewport);
-    view.renderParts(&fixture.viewport);
+    try view.renderParts(&fixture.viewport);
     try testing.expect(view.shouldRender());
 
     // A composition event schedules a frame without dirtying a part.

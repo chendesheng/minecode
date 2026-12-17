@@ -48,7 +48,6 @@ pub const TerminalScrollbar = struct {
     base: ViewPart = undefined,
     attached: bool = false,
     target: ?RenderTarget = null,
-    render_error: ?anyerror = null,
     allocator: Allocator,
     width: usize,
     drag: ?DragState = null,
@@ -124,12 +123,10 @@ pub const TerminalScrollbar = struct {
 
     fn prepareRender(_: *ViewPart, _: *rendering.RenderingContext) void {}
 
-    fn renderPart(part: *ViewPart, _: *rendering.RestrictedRenderingContext) void {
+    fn renderPart(part: *ViewPart, _: *rendering.RestrictedRenderingContext) anyerror!void {
         const self: *TerminalScrollbar = @fieldParentPtr("base", part);
         const target = self.target orelse return;
-        self.renderNow(target) catch |err| {
-            self.render_error = err;
-        };
+        try self.renderNow(target);
     }
 
     fn renderNow(self: *TerminalScrollbar, target: RenderTarget) !void {

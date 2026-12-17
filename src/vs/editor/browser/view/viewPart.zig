@@ -20,7 +20,7 @@ pub const ViewPart = struct {
     handler: ViewEventHandler,
     should_render_children: ?*const fn (*const ViewPart) bool = null,
     prepare_render_fn: *const fn (part: *ViewPart, rendering: *RenderingContext) void,
-    render_fn: *const fn (part: *ViewPart, restricted: *RestrictedRenderingContext) void,
+    render_fn: *const fn (part: *ViewPart, restricted: *RestrictedRenderingContext) anyerror!void,
 
     /// Initializes the part in place and registers its handler. The part must
     /// already live in its final location because the handler points at
@@ -30,7 +30,7 @@ pub const ViewPart = struct {
         context: *ViewContext,
         callbacks: EventHandlerCallbacks,
         prepare_render_fn: *const fn (part: *ViewPart, rendering: *RenderingContext) void,
-        render_fn: *const fn (part: *ViewPart, restricted: *RestrictedRenderingContext) void,
+        render_fn: *const fn (part: *ViewPart, restricted: *RestrictedRenderingContext) anyerror!void,
     ) void {
         self.initWithHandlerContext(context, context, callbacks, prepare_render_fn, render_fn);
     }
@@ -43,7 +43,7 @@ pub const ViewPart = struct {
         handler_context: *anyopaque,
         callbacks: EventHandlerCallbacks,
         prepare_render_fn: *const fn (part: *ViewPart, rendering: *RenderingContext) void,
-        render_fn: *const fn (part: *ViewPart, restricted: *RestrictedRenderingContext) void,
+        render_fn: *const fn (part: *ViewPart, restricted: *RestrictedRenderingContext) anyerror!void,
     ) void {
         self.* = .{
             .context = context,
@@ -74,8 +74,8 @@ pub const ViewPart = struct {
         self.prepare_render_fn(self, rendering);
     }
 
-    pub fn render(self: *ViewPart, restricted: *RestrictedRenderingContext) void {
-        self.render_fn(self, restricted);
+    pub fn render(self: *ViewPart, restricted: *RestrictedRenderingContext) anyerror!void {
+        try self.render_fn(self, restricted);
     }
 };
 
@@ -232,7 +232,7 @@ test "view part registers renders and unregisters" {
             const state_value: *State = @ptrCast(@alignCast(part.context.view_model.context));
             state_value.prepared += 1;
         }
-        fn render(part: *ViewPart, _: *RestrictedRenderingContext) void {
+        fn render(part: *ViewPart, _: *RestrictedRenderingContext) anyerror!void {
             const state_value: *State = @ptrCast(@alignCast(part.context.view_model.context));
             state_value.rendered += 1;
         }
@@ -242,7 +242,7 @@ test "view part registers renders and unregisters" {
     part.init(&context, .{}, Render.prepare, Render.render);
     try std.testing.expectEqual(@as(usize, 1), state.added);
     part.prepareRender(undefined);
-    part.render(undefined);
+    try part.render(undefined);
     try std.testing.expectEqual(@as(usize, 1), state.prepared);
     try std.testing.expectEqual(@as(usize, 1), state.rendered);
     part.deinit();

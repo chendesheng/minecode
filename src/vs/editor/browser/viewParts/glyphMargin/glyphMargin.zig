@@ -302,7 +302,7 @@ pub const GlyphMarginWidgets = struct {
         self.prepareRender(context);
     }
 
-    fn renderCallback(_: *ViewPart, _: *rendering_context.RestrictedRenderingContext) void {}
+    fn renderCallback(_: *ViewPart, _: *rendering_context.RestrictedRenderingContext) anyerror!void {}
 
     pub fn prepareRender(self: *GlyphMarginWidgets, context: *const RenderingContext) void {
         self.clearRenderResult();

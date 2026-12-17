@@ -129,7 +129,6 @@ pub const TerminalMargin = struct {
     overlays: ?*const std.array_list.Managed(*DynamicViewOverlay) = null,
     glyphs: *const GlyphMarginWidgets = undefined,
     target: ?RenderTarget = null,
-    render_error: ?anyerror = null,
     allocator: std.mem.Allocator,
     rows: std.array_list.Managed(*Row),
     next_rows: std.array_list.Managed(*Row),
@@ -258,13 +257,11 @@ pub const TerminalMargin = struct {
         ViewOverlays.prepareChildren(self.overlays.?.items, ctx);
     }
 
-    fn renderPart(part: *ViewPart, _: *rendering.RestrictedRenderingContext) void {
+    fn renderPart(part: *ViewPart, _: *rendering.RestrictedRenderingContext) anyerror!void {
         const self: *TerminalMargin = @fieldParentPtr("base", part);
         const target = self.target orelse return;
         const height = @max(1, target.area_height -| target.context.layout.horizontal_scrollbar_height);
-        self.render(target.doc, target.root, target.context, target.line_numbers, target.line_decorations, self.glyphs, target.line_highlight, target.margin_decorations, target.folding, target.gutter, height, target.host) catch |err| {
-            self.render_error = err;
-        };
+        try self.render(target.doc, target.root, target.context, target.line_numbers, target.line_decorations, self.glyphs, target.line_highlight, target.margin_decorations, target.folding, target.gutter, height, target.host);
     }
 
     pub fn forceShouldRender(self: *TerminalMargin) void {

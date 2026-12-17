@@ -714,23 +714,7 @@ pub const TerminalViewHost = struct {
         // data, so no text buffer is accumulated here.
         const ruler = &self.view.scrollbar.overview;
         ruler.setHeight(if (self.editor.scrollbar_width > 0) self.editor.textHeight() else 0);
-        const scrollbar = &self.view.scrollbar;
         try self.view.flushAccumulatedAndRenderNow(&viewport, null);
-        if (self.view.margin.render_error) |err| {
-            self.view.margin.render_error = null;
-            self.view.margin.forceShouldRender();
-            return err;
-        }
-        if (scrollbar.render_error) |err| {
-            scrollbar.render_error = null;
-            scrollbar.forceShouldRender();
-            return err;
-        }
-        if (ruler.render_error) |err| {
-            ruler.render_error = null;
-            ruler.base.handler.forceShouldRender();
-            return err;
-        }
     }
 
     pub fn getRenderedLine(self: *const TerminalViewHost, line_number: usize) ?*const @import("../../viewParts/viewLines/viewLine.zig").ViewLine.RenderedViewLine {
