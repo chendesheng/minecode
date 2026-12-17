@@ -521,7 +521,7 @@ pub const Layout = struct {
         self.terminal_geometry = geometry;
         if (self.workbench_grid.activeSash()) |sash| {
             const visible = switch (sash) {
-                .sidebar => geometry.sidebar_available, // snapped sash retains pointer capture
+                .sidebar => geometry.sidebar_part.activity_bar != null, // snapped sash retains pointer capture
                 .panel => geometry.panelShown(),
             };
             if (!visible) self.workbench_grid.onSashEnd();
@@ -550,7 +550,7 @@ pub const Layout = struct {
         defer handles.endLayout();
         const rects = g.workbenchGridLayout();
         const borders = g.part.cell_borders or g.part.glyphFrame();
-        if (g.sidebar_available and g.cols > g.activityBarWidth() + g.sidebarMinimum() and
+        if (g.sidebar_part.activity_bar != null and g.cols > g.activityBarWidth() + g.sidebarMinimum() and
             (if (g.sidebarShown()) g.clampSidebarWidth(g.sidebar_part.maximum_width) != g.sidebar_part.minimum_width else !self.isZenModeActive()))
         {
             const limits: WorkbenchGrid.Limits = .{ .minimum = g.sidebarMinimum(), .maximum = g.sidebar_part.maximum_width +| g.sidebarFrameInset() };
@@ -1334,7 +1334,6 @@ const GroupView = @import("parts/editor/editorGroupView.zig").EditorGroupView(*T
 const editor_part_mod = @import("parts/editor/editorPart.zig");
 const EditorPart = editor_part_mod.EditorPart(GroupView);
 const SidebarPart = @import("parts/sidebar/sidebarPart.zig").SidebarPart;
-const ActivityBarPart = @import("parts/activitybar/activitybarPart.zig").ActivityBarPart;
 const panel_part_mod = @import("parts/panel/panelPart.zig");
 const PanelPart = panel_part_mod.PanelPart;
 
@@ -1348,9 +1347,7 @@ pub const TerminalGeometry = struct {
     rows: usize,
     part: *EditorPart,
     sidebar_part: *const SidebarPart,
-    activity_bar_part: *const ActivityBarPart,
     panel_part: *const PanelPart,
-    sidebar_available: bool,
     io: ?std.Io = null,
     optimal_width: ?struct { context: *const anyopaque, get: *const fn (*const anyopaque) usize } = null,
 
@@ -1476,17 +1473,15 @@ pub const TerminalGeometry = struct {
     }
 
     pub fn activityBarWidth(self: *const TerminalGeometry) usize {
-        // The activity bar takes no cells when it is hidden or when it moved
-        // into the side bar composite bar (top/bottom positions). Without a
-        // side bar model there is no side bar area for the rail either; the
-        // terminal app always initializes the side bar.
-        if (!self.activity_bar_part.visible) return 0;
-        if (!self.sidebar_available) return 0;
-        return self.activity_bar_part.width();
+        // The rail is attached with the sidebar, before Layout restores
+        // any view. A hidden sidebar can still expose the rail.
+        const bar = self.sidebar_part.activity_bar orelse return 0;
+        if (!bar.visible) return 0;
+        return bar.width();
     }
 
     pub fn sidebarShown(self: *const TerminalGeometry) bool {
-        return self.layout.isVisible(.sidebar) and self.sidebar_available and
+        return self.layout.isVisible(.sidebar) and self.sidebar_part.activity_bar != null and
             self.cols > self.activityBarWidth() + self.sidebarMinimum();
     }
 

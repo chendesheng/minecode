@@ -1746,7 +1746,6 @@ pub const TerminalWorkbench = struct {
             .palette = &self.theme_controller.theme_palette,
             .list_search = &self.list_search_controller,
         });
-        self.sidebar_part.attachActivityBar(&self.activity_bar_part);
         self.view_containers_registry = views_mod.ViewContainersRegistry.init(self.allocator);
         errdefer self.view_containers_registry.deinit();
         self.views_registry = .init(self.allocator);
@@ -2430,7 +2429,8 @@ pub const TerminalWorkbench = struct {
             optimal = @import("../services/layout/browser/layoutService.zig").widthInCells(400);
         } else if (self.activeSidebarViewContainer()) |container| {
             if (container.bodyRect("explorer")) |body| {
-                optimal = self.explorer.view.?.getOptimalWidth(ui.cell.snap(body.h)) + @import("../services/layout/browser/layoutService.zig").widthInCells(16);
+                const explorer = self.explorer.view orelse return 0;
+                optimal = explorer.getOptimalWidth(ui.cell.snap(body.h)) + @import("../services/layout/browser/layoutService.zig").widthInCells(16);
             }
         }
         return optimal;
@@ -2439,7 +2439,7 @@ pub const TerminalWorkbench = struct {
     /// The terminal supplies only its cell dimensions and a view of the
     /// registered parts. Layout owns the grid and size constraints.
     pub fn geometry(self: *const TerminalWorkbench) workbench_layout.TerminalGeometry {
-        return .{ .layout = self.layout, .io = self.async_io, .optimal_width = .{ .context = self, .get = optimalSidebarWidth }, .cols = self.cols, .rows = self.rows, .part = self.part, .sidebar_part = &self.sidebar_part, .activity_bar_part = &self.activity_bar_part, .panel_part = &self.panel_part, .sidebar_available = self.explorer.view != null };
+        return .{ .layout = self.layout, .io = self.async_io, .optimal_width = .{ .context = self, .get = optimalSidebarWidth }, .cols = self.cols, .rows = self.rows, .part = self.part, .sidebar_part = &self.sidebar_part, .panel_part = &self.panel_part };
     }
 
     /// The Terminal container is active and has at least one instance.
@@ -2744,6 +2744,7 @@ pub const TerminalWorkbench = struct {
     /// Layout restores the active pane and visibility after storage is loaded.
     pub fn prepareSidebarFromWorkspace(self: *TerminalWorkbench) !void {
         try self.ensureConfiguration();
+        self.sidebar_part.attachActivityBar(&self.activity_bar_part);
         try self.explorer.createView(.{
             .io = self.io,
             .async_io = self.async_io,
