@@ -862,7 +862,7 @@ pub fn EditorPart(comptime GroupView: type) type {
             }
 
             pub fn restoreFocus(ctx: CloseContext, tab: ?View) void {
-                ctx.transfer.focus_editor(ctx.transfer.copy.context);
+                ctx.transfer.focus_editor(ctx.transfer.move.context);
                 const target = tab orelse ctx.activePaneTab() orelse return;
                 target.focusEditor();
             }
@@ -920,7 +920,7 @@ pub fn EditorPart(comptime GroupView: type) type {
                 .pinned = pinned,
                 .context = result.context,
             }) catch {};
-            host.copy.discard(host.copy.context, tab);
+            host.copy.lifecycle.discard(tab);
 
             if (self.modal.view == pane and pane.tabs.items.len == 0) {
                 const main = self.service.mainGroup();
@@ -955,7 +955,7 @@ pub fn EditorPart(comptime GroupView: type) type {
                 const tab = pane.tabs.items[0];
                 _ = pane.group.model.closeEditor(tab.input, .UNKNOWN, true) catch {};
                 _ = pane.removeTab(tab);
-                host.copy.discard(host.copy.context, tab);
+                host.copy.lifecycle.discard(tab);
             }
             _ = self.removeView(pane);
         }
@@ -1000,7 +1000,7 @@ pub fn EditorPart(comptime GroupView: type) type {
                     if (!opened.is_new) {
                         // Target already shows this document (a split copy has a
                         // distinct input over the shared model); drop the moved view.
-                        host.copy.discard(host.copy.context, tab);
+                        host.copy.lifecycle.discard(tab);
                         continue;
                     }
                     try target.addTab(tab);
@@ -1045,7 +1045,7 @@ pub fn EditorPart(comptime GroupView: type) type {
                 try active.refresh();
                 active.focusEditor();
             }
-            host.focus_editor(host.copy.context);
+            host.focus_editor(host.move.context);
             _ = copied;
         }
 

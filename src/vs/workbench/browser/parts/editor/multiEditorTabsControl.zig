@@ -302,6 +302,19 @@ pub const MultiEditorTabsControl = struct {
         });
     }
 
+    pub fn paneLifecycle(self: *MultiEditorTabsControl) GroupView.PaneLifecycle.Tabs {
+        return .{ .context = self, .closed = handleClosedEditor };
+    }
+
+    /// handleClosedEditors: the terminal retains the hovered tab by identity
+    /// and stores the context menu selection until the popup is dismissed.
+    fn handleClosedEditor(context: *anyopaque, tab: *Tab) void {
+        const self: *MultiEditorTabsControl = @ptrCast(@alignCast(context));
+        self.menus.invalidateTab(tab);
+        if (self.hovered_tab == tab) self.clearHover();
+        self.menus.window.requestPresentation();
+    }
+
     pub fn clearHover(self: *MultiEditorTabsControl) void {
         self.hovered_pane = null;
         self.hovered_tab = null;

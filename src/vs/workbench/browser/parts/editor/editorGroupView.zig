@@ -624,24 +624,46 @@ pub fn EditorGroupView(comptime View: type) type {
             if (@hasDecl(@typeInfo(View).pointer.child, "attachWindow")) for (self.tabs.items) |tab| tab.attachWindow(window);
         }
 
+        /// A terminal tab retains a mounted pane. The title control releases
+        /// its UI references and the opening service releases working copies
+        /// before the pane and its input are destroyed.
+        pub const PaneLifecycle = struct {
+            pub const Registration = struct {
+                context: *anyopaque,
+                configure: *const fn (*anyopaque, View) void,
+                release: *const fn (*anyopaque, View) void,
+            };
+
+            pub const Tabs = struct {
+                context: *anyopaque,
+                closed: *const fn (*anyopaque, View) void,
+            };
+
+            registration: Registration,
+            tabs: Tabs,
+
+            fn detach(self: PaneLifecycle, tab: View) void {
+                self.tabs.closed(self.tabs.context, tab);
+                self.registration.release(self.registration.context, tab);
+            }
+
+            pub fn discard(self: PaneLifecycle, tab: View) void {
+                self.detach(tab);
+                tab.deinit();
+            }
+        };
+
         pub const CopyEditorHost = struct {
             pub const Terminal = struct {
                 context: *anyopaque,
                 copy: *const fn (*anyopaque, *Self, *EditorInput) anyerror!View,
             };
 
-            pub const Configuration = struct {
-                context: *anyopaque,
-                configure: *const fn (*anyopaque, View) void,
-            };
-
-            context: *anyopaque,
+            lifecycle: PaneLifecycle,
             view_factory: @import("editorPane.zig").EditorViewFactory,
             async_io: std.Io,
             images: *ui.image.Runtime,
             window: *@import("../../../../base/common/windowDispatch.zig").Queue,
-            configuration: Configuration,
-            discard: *const fn (*anyopaque, View) void,
             terminal: Terminal,
         };
 
@@ -661,7 +683,7 @@ pub fn EditorGroupView(comptime View: type) type {
                 var input_owned = true;
                 errdefer if (input_owned) copied_input.deinit();
                 var tab_owned: ?View = null;
-                errdefer if (tab_owned) |owned| host.discard(host.context, owned);
+                errdefer if (tab_owned) |owned| owned.deinit();
 
                 const opened = try self.group.model.openEditor(
                     &copied_input.base,
@@ -696,7 +718,7 @@ pub fn EditorGroupView(comptime View: type) type {
                 var input_owned = true;
                 errdefer if (input_owned) copied_input.dispose(copied_input.context);
                 var tab_owned: ?View = null;
-                errdefer if (tab_owned) |owned| host.discard(host.context, owned);
+                errdefer if (tab_owned) |owned| owned.deinit();
 
                 const opened = try self.group.model.openEditor(
                     copied_input.base,
@@ -731,7 +753,9 @@ pub fn EditorGroupView(comptime View: type) type {
             try tab.view.setStatusBarVisible(false);
             try self.addTab(tab);
             errdefer _ = self.removeTab(tab);
-            host.configuration.configure(host.configuration.context, tab);
+            const registration = host.lifecycle.registration;
+            registration.configure(registration.context, tab);
+            errdefer host.lifecycle.detach(tab);
             try tab.ensureControllers();
             try self.activateTab(tab);
             try tab.refresh();
@@ -739,7 +763,7 @@ pub fn EditorGroupView(comptime View: type) type {
 
         pub const MoveEditorHost = struct {
             context: *anyopaque,
-            discard: *const fn (*anyopaque, View) void,
+            lifecycle: PaneLifecycle,
             focus_editor: *const fn (*anyopaque) void,
         };
 
@@ -807,7 +831,7 @@ pub fn EditorGroupView(comptime View: type) type {
                 if (!options.preserve_focus) existing.focusEditor();
                 // The moved view loses to the already-open tab; detach every
                 // workbench registration before destroying it.
-                host.discard(host.context, tab);
+                host.lifecycle.discard(tab);
                 if (!options.preserve_focus) {
                     self.group.service.activateGroup(dest.group);
                     host.focus_editor(host.context);

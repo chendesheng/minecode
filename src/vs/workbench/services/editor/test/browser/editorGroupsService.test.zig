@@ -7,6 +7,47 @@ const Move = @import("../../../../common/editor.zig").IEditorWillMoveEvent;
 pub fn Tests(comptime Window: type, comptime factory: anytype) type {
     const TestWindow = fixture.TestWindow(Window, factory);
     return struct {
+        test "copyEditor preserves the source working copy when the target group cannot add a tab" {
+            const allocator = std.testing.allocator;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try fixture.seedFile(allocator, std.testing.io, &tmp, "source.txt", "alpha");
+            defer allocator.free(path);
+            const window = try TestWindow.init(allocator, std.testing.io, &.{path}, 120, 30);
+            defer window.deinit();
+            const wb = window.workbench;
+            const source = wb.activeTab().?;
+            const target = try wb.part.addGroup(wb.activePane().?, .RIGHT);
+            const service = wb.editor_opening.working_copies;
+            try std.testing.expectEqual(1, service.registrations.items.len);
+            const before = service.registrations.items[0].references;
+
+            const FailAfterView = struct {
+                const Editor = @import("../../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
+                const View = @import("../../../../../editor/browser/widget/codeEditor/terminalEditorView.zig").IEditorView;
+
+                fn create(a: std.mem.Allocator, editor: *Editor) !*View {
+                    const view = try factory(a, editor);
+                    // Only the target group uses this allocator. Its next
+                    // allocation is the first slot in the mounted tab list.
+                    const failing: *std.testing.FailingAllocator = @ptrCast(@alignCast(a.ptr));
+                    failing.fail_index = failing.alloc_index;
+                    return view;
+                }
+            };
+            var transfer = wb.group_actions.transfer.copy;
+            transfer.view_factory = FailAfterView.create;
+            var failing = std.testing.FailingAllocator.init(target.allocator, .{});
+            target.allocator = failing.allocator();
+            defer target.allocator = failing.internal_allocator;
+            try std.testing.expectError(error.OutOfMemory, target.copyEditor(source, .{}, transfer));
+            try std.testing.expect(failing.has_induced_failure);
+            try std.testing.expectEqual(0, target.tabs.items.len);
+            try std.testing.expectEqual(0, target.group.model.count());
+            try std.testing.expectEqual(1, service.registrations.items.len);
+            try std.testing.expectEqual(before, service.registrations.items[0].references);
+        }
+
         test "moveEditor with context (across groups) and copyEditor" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;

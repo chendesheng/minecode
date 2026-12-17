@@ -990,13 +990,19 @@ pub const EditorOpening = struct {
         self.registerWorkingCopy(tab);
     }
 
-    pub fn copiedEditorConfiguration(self: *EditorOpening) GroupView.CopyEditorHost.Configuration {
-        return .{ .context = self, .configure = struct {
-            fn run(context: *anyopaque, tab: *Tab) void {
+    pub fn paneRegistration(self: *EditorOpening) GroupView.PaneLifecycle.Registration {
+        const Registration = struct {
+            fn configure(context: *anyopaque, tab: *Tab) void {
                 const opening: *EditorOpening = @ptrCast(@alignCast(context));
                 opening.configureNewTab(tab);
             }
-        }.run };
+
+            fn release(context: *anyopaque, tab: *Tab) void {
+                const opening: *EditorOpening = @ptrCast(@alignCast(context));
+                opening.unregisterWorkingCopy(tab);
+            }
+        };
+        return .{ .context = self, .configure = Registration.configure, .release = Registration.release };
     }
 
     pub fn registerWorkingCopy(self: *EditorOpening, tab: *Tab) void {
@@ -2076,8 +2082,7 @@ pub const EditorOpening = struct {
                 const active = view.activeTab() == tab;
                 _ = view.removeTab(tab);
                 if (active) view.syncActivePane();
-                const move = self.group_actions.transfer.move;
-                move.discard(move.context, tab);
+                self.group_actions.transfer.move.lifecycle.discard(tab);
                 break;
             } else return;
         }

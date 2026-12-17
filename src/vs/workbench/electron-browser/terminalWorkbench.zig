@@ -2496,21 +2496,26 @@ pub const TerminalWorkbench = struct {
     fn groupTransferHost(self: *TerminalWorkbench) @import("../browser/parts/editor/editorPart.zig").EditorPart(GroupPane).TransferHost {
         return .{
             .copy = self.copyEditorHost(),
-            .move = .{ .context = self, .discard = discardTransferPane, .focus_editor = focusEditorAfterTransfer },
+            .move = .{ .context = self, .lifecycle = self.paneLifecycle(), .focus_editor = focusEditorAfterTransfer },
             .drop_target = self.editor_drop_target.interface(),
             .focus_editor = focusWindowEditor,
         };
     }
 
+    fn paneLifecycle(self: *TerminalWorkbench) GroupPane.PaneLifecycle {
+        return .{
+            .registration = self.editor_opening.paneRegistration(),
+            .tabs = self.tabs_input.paneLifecycle(),
+        };
+    }
+
     fn copyEditorHost(self: *TerminalWorkbench) GroupPane.CopyEditorHost {
         return .{
-            .context = self,
+            .lifecycle = self.paneLifecycle(),
             .view_factory = self.view_factory,
             .async_io = self.async_io,
             .images = &self.images,
             .window = &self.window_events,
-            .configuration = self.editor_opening.copiedEditorConfiguration(),
-            .discard = discardTransferPane,
             .terminal = self.terminal_controller.editorCopy(),
         };
     }
@@ -2590,21 +2595,6 @@ pub const TerminalWorkbench = struct {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         if (self.isDialogOpen()) return;
         self.lifecycle.shutdown(.quit);
-    }
-
-    /// Destroys a tab view that lost to an already-open editor, detaching the
-    /// workbench registrations that keep raw pointers into it.
-    fn discardTab(self: *TerminalWorkbench, tab: *Tab) void {
-        self.editor_tab_menus.invalidateTab(tab);
-        if (self.tabs_input.hovered_tab == tab) self.tabs_input.clearHover();
-        self.editor_opening.unregisterWorkingCopy(tab);
-        self.requestFrame();
-        tab.deinit();
-    }
-
-    fn discardTransferPane(context: *anyopaque, tab: *Tab) void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        self.discardTab(tab);
     }
 
     fn focusEditorAfterTransfer(context: *anyopaque) void {
