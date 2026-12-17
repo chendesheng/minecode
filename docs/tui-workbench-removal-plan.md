@@ -8,9 +8,11 @@ The [macOS release follow-up](#macos-release-follow-up-at-37ed11b92)
 covers the SCM and focus fixes, 86 installed scenarios and performance.
 The [later input checks](#registered-pane-input-at-5ed258d34) cover changes
 to the mounted panes. See the [native host](#native-host-and-resolver-checks-on-2026-12-17),
-[PTY transport](#pty-transport-checks-on-2026-12-17)
-and [editor navigation](#editor-navigation-checks-on-2026-12-17) checks for the
-latest desktop changes.
+[PTY transport](#pty-transport-checks-on-2026-12-17),
+[editor navigation](#editor-navigation-checks-on-2026-12-17),
+[extension runtime](#untitled-and-extension-runtime-checks-on-2026-12-17)
+and [Markdown settings](#markdown-preview-checks-on-2026-12-17) checks
+for later desktop changes.
 
 **How to read the checklist** — 54 of 56 boxes are checked. The
 [mounted test migration](#architecture-checks-and-test-migration)
@@ -3171,3 +3173,15 @@ reported zero production exceptions.
   Zig printed a `failed command` line after that stderr output despite
   the successful exit and eight passes. This check covers the runtime
   fixtures, including restart, without repeating the installed suite.
+
+### Markdown preview checks on 2026-12-17
+
+At `7f41f545e` on macOS arm64, `zig build check check-tests
+check-workbench test-workbench test-tui -Dtest-filter=markdown
+-Dtest-workers=4 -Dfast-dev -j2 --summary all` passed 138/138 steps
+with zero production exceptions. The run passed 233 TUI cases, 165
+workbench cases and 547 language server cases. Four were skipped.
+See [preview configuration](workbench-shell-inventory.md#markdown-preview-configuration)
+for the source-specific lookup and event lifetime. This covered
+resource overrides with a test service and live updates in a mounted
+preview. It did not exercise a multi-root workspace in the installed app.

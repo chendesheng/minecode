@@ -3618,7 +3618,9 @@ The preview view and renderer worker are owned by `src/extensions/markdown-langu
   invokes the preview manager’s text provider on the existing input. This
   keeps edits, selection and undo history on the same working copy. Dynamic
   previews use a separate panel input. `Markdown: Refresh Preview` refreshes
-  the rendered content.
+  the rendered content. Preview settings follow the source file’s workspace
+  folder when the panel switches documents. Configuration events update
+  open previews through the same resource lookup.
 - The preview shares the terminal Markdown renderer and keeps VS Code's
   bidirectional scroll sync: `markdown.preview.scrollPreviewWithEditor`
   (editor to preview) and `markdown.preview.scrollEditorWithPreview` (preview

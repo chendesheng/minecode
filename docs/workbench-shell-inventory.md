@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `8a22ea7f8`.
+This snapshot covers the 2026-12-17 working tree based on `7f41f545e`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -14,7 +14,7 @@ Paths are relative to `src/vs/workbench/`.
 | `electron-browser/desktop.main.zig` | 892 | DesktopMain.open, launch setup, restore and reload, initial editor requests | Finish separating launch-only service setup from the renderer |
 | `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
 | `electron-browser/terminalHost.zig` | 257 | Readiness, decoded input, suspend, resize, presentation and image reports | Keep terminal report normalization at the boundary |
-| `electron-browser/terminalWorkbench.zig` | 2564 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
+| `electron-browser/terminalWorkbench.zig` | 2563 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
 
 The production import graph has no `src/tui/` exceptions. The earlier
 `terminalServices.zig` adapter and `browser/workbenchHost.zig` have been
@@ -558,6 +558,24 @@ The window resolves the pointer from the rendered link or text box.
 The mounted preview cases send presses, motion, releases and wheel events
 through the window. Browser navigation and OS selection are represented
 by the opener service and virtual selection provider.
+
+### Markdown preview configuration
+
+Baseline `workbenchWindow.zig` stored the manager and registration at
+417 and 532. Profile changes detached and reattached the settings listener
+at 2887, 2949 and 3024. The pinned `extension.shared.ts` registers a
+workspace configuration listener with the preview provider. The pinned
+`previewManager.ts` updates the previews and `previewConfig.ts` reads
+settings for each source URI. This is extension behavior.
+
+The previous manager loaded window settings once for all tabs. Switching
+the source of an unlocked preview reused the last file’s options.
+`previewManager.zig` now subscribes through the shared configuration
+interface at provider registration and disposes the listener with the
+manager. Opening, switching and updating use the source document’s path.
+The resource test in `previewConfig.zig` uses two folders with the same
+filename. The mounted case in `preview.test.zig` changes and resets scroll
+sync. Webview font and style options remain outside the cell renderer.
 
 ### Registered pane pointer handlers
 
