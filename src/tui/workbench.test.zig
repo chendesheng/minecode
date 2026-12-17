@@ -15444,11 +15444,20 @@ test "Workbench: git scm integration, shared working files and read-only revisio
     try dispatchWindowPointer(workbench, body_move);
     try std.testing.expect(history_view.hoveredRow() != null);
     try std.testing.expect(history_view.hoverContent() != null);
-    history_view.clearHover();
+    const hover_deadline = history_view.delayed_hover.deadline.at orelse return error.MissingHoverDeadline;
+    try renderFrame(workbench, &hover_frame.writer);
+    try std.testing.expect(history_view.hover.element == null);
+    try std.testing.expect(history_view.hover_before_paint == null);
+    for (0..256) |_| {
+        if (history_view.delayed_hover.deadline.at == null) break;
+        _ = workbench.window_events.dispatch(hover_deadline);
+    }
+    try std.testing.expect(history_view.hover_before_paint != null);
 
     // The history hover keeps all four rounded corners and the same content
     // inset with either kind of border.
-    history_view.hovered_row = 0;
+    allocator.free(history_view.hover_content.?);
+    history_view.hover_content = null;
     history_view.hover_content = try allocator.dupe(u8, "7d272ae workbench: report Explorer open failures on click\nA single click opened a preview editor and discarded the change.\nthat Enter and the async open path use, and keep focus in the editor.");
     var hovered_frame: std.Io.Writer.Allocating = .init(allocator);
     defer hovered_frame.deinit();
@@ -15476,6 +15485,7 @@ test "Workbench: git scm integration, shared working files and read-only revisio
     }
     workbench.setCellBorderCapabilities(null);
     history_view.clearHover();
+    try std.testing.expect(history_view.hover_before_paint == null);
 
     // A press on Graph transfers focus from the Changes input. Right
     // expands the commit immediately, before another presentation.
@@ -15487,9 +15497,12 @@ test "Workbench: git scm integration, shared working files and read-only revisio
     const doc = workbench.ui_window.document();
     try std.testing.expect(message.contains(doc.focusedElement()));
     const graph_rect = scm_container.bodyRect("graph").?;
+    try dispatchWindowPointer(workbench, body_move);
+    try std.testing.expect(history_view.delayed_hover.deadline.at != null);
     try dispatchWindowPointer(workbench, .{ .kind = .down, .button = .left, .x = graph_rect.x.snap() + 5, .y = graph_rect.y.snap() });
     try dispatchWindowPointer(workbench, .{ .kind = .up, .button = .left, .x = graph_rect.x.snap() + 5, .y = graph_rect.y.snap() });
     try std.testing.expectEqualStrings("graph", scm_container.bodyForTarget(doc.focusedElement()) orelse return error.ExpectedGraphFocus);
+    try std.testing.expect(history_view.delayed_hover.deadline.at == null);
     const rows_before_expand = history_view.rows.items.len;
     try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .right }));
     try std.testing.expect(history_view.rows.items.len > rows_before_expand);

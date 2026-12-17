@@ -6,7 +6,8 @@
 // shape. The browser tree/quick-pick/menu layer is replaced by a `ui` DOM list:
 // rows are absolute 1-cell nodes, mouse/focus events go through the DOM, and the
 // result is composited through `ui.Window`. Terminal adaptations:
-// - hover is plain text (no markdown/avatars/commands);
+// - history items share the delayed pointer hover group. The terminal
+//   paints plain text next to the sidebar (no markdown/avatars/commands);
 // - one click selects and a second click on the selected commit toggles
 //   expansion. Open Changes passes a typed source to IEditorService in
 //   place of the browser's internal _workbench.openMultiDiffEditor command.
@@ -114,6 +115,7 @@ pub const Host = struct {
     editors: @import("../../../services/editor/common/editorService.zig").IEditorService,
     statusbar: ?@import("../../../services/statusbar/browser/statusbar.zig").IStatusbarService = null,
     window: ?*dispatch.Queue = null,
+    configuration: ?*const IConfigurationService = null,
 };
 
 /// SCMHistoryViewPane._onDidOpen. A single-sided change opens the
@@ -245,28 +247,28 @@ pub const SCMHistoryViewPane = struct {
     hover: ViewBody = .{},
     last_rect: ui.Rect = ui.Rect.fromFloats(0, 0, 0, 0),
     ui_window: ?*ui.Window = null,
+    delayed_hover: @import("../../../../platform/hover/browser/hoverService.zig").DelayedHover = .{},
     hover_before_paint: ?ui.Window.BeforePaintRegistration = null,
 
     pub fn attachHoverWindow(self: *SCMHistoryViewPane, win: ?*ui.Window) void {
-        if (self.hover_before_paint) |reg| {
-            self.hover_before_paint = null;
-            if (self.ui_window) |prev| prev.removeBeforePaint(reg);
-        }
+        self.clearHover();
         self.ui_window = win;
-        if (win) |target| {
-            if (self.host.layout != null) {
-                self.hover_before_paint = target.addBeforePaint(.{
-                    .context = self,
-                    .run = beforePaintHover,
-                    .order = 81,
-                }) catch null;
-            }
-        }
+    }
+
+    fn showHover(context: *anyopaque) void {
+        const self: *SCMHistoryViewPane = @ptrCast(@alignCast(context));
+        if (self.host.layout == null or self.hover_before_paint != null) return;
+        const target = self.ui_window orelse return;
+        self.hover_before_paint = target.addBeforePaint(.{
+            .context = self,
+            .run = beforePaintHover,
+            .order = 81,
+        }) catch return;
+        target.requestPresentation();
     }
 
     fn beforePaintHover(context: *anyopaque) anyerror!void {
         const self: *SCMHistoryViewPane = @ptrCast(@alignCast(context));
-        if (self.hoverContent() == null) return;
         const layout = self.host.layout orelse return;
         const container = layout.getContainer(null) orelse return;
         const sidebar = layout.getPartBounds(.sidebar) orelse return;
@@ -297,6 +299,7 @@ pub const SCMHistoryViewPane = struct {
             .collapsed_folders = std.StringHashMap(void).init(allocator),
             .changes = std.StringHashMap([]const history.ISCMHistoryItemChange).init(allocator),
         };
+        self.delayed_hover.bind(host.window, self, showHover);
         self.view_mode = self.loadViewMode();
         self.updateFilterLabel();
         return self;
@@ -316,7 +319,6 @@ pub const SCMHistoryViewPane = struct {
         self.changes.deinit();
         for (self.filter_ids.items) |id| self.allocator.free(id);
         self.filter_ids.deinit(self.allocator);
-        self.clearHover();
         if (self.row_host) |*host| {
             host.destroy();
             host.deinit();
@@ -1431,6 +1433,7 @@ pub const SCMHistoryViewPane = struct {
         if (event.x < x or event.x >= x + width) return false;
         if (event.y < y or event.y >= y + height) return false;
         if (event.kind == .wheel) {
+            self.clearHover();
             if (event.delta_y < 0) {
                 self.scroll = self.scroll -| @as(usize, @intCast(-event.delta_y));
             } else {
@@ -1464,6 +1467,8 @@ pub const SCMHistoryViewPane = struct {
             if (event.kind == .move) self.setHover(row_index, self.hitActionSlot(row_index, col, list_width));
             return false;
         }
+        // A click disposes a pending delayed hover before running the action.
+        self.clearHover();
         if (row_index >= self.rows.items.len or event.button != .left) return false;
         if (over_action) {
             const vm = self.rows.items[row_index].history_item;
@@ -1571,6 +1576,9 @@ pub const SCMHistoryViewPane = struct {
 
     fn setHover(self: *SCMHistoryViewPane, row_index: usize, over_action: bool) void {
         if (self.hovered_row == row_index and self.hovered_action == over_action) return;
+        // All sidebar history items have the upstream scm-history-item
+        // group id. Moving within an already shown group skips the delay.
+        const immediate = self.delayed_hover.visible;
         self.clearHover();
         self.hovered_row = row_index;
         self.hovered_action = over_action;
@@ -1581,6 +1589,9 @@ pub const SCMHistoryViewPane = struct {
                     self.allocator,
                     self.view_models[vm].history_item,
                 ) catch null;
+                if (self.hover_content != null) {
+                    if (immediate) self.delayed_hover.showInstantHover() else self.delayed_hover.showDelayedHover(self.host.configuration);
+                }
             },
             else => {},
         }
@@ -1596,6 +1607,7 @@ pub const SCMHistoryViewPane = struct {
         const index = self.focus_index orelse return;
         if (index >= self.rows.items.len) return;
         self.setHover(index, false);
+        if (self.hover_content != null and !self.delayed_hover.visible) self.delayed_hover.showInstantHover();
         self.revision += 1;
     }
 
@@ -1618,7 +1630,7 @@ pub const SCMHistoryViewPane = struct {
         sidebar_position: @import("../../../services/layout/browser/layoutService.zig").Position,
     ) !void {
         const content = self.hoverContent() orelse return;
-        const rect = self.hoverRect() orelse return;
+        const rect = self.hoverRect() orelse return self.hover.deinit();
         const y = rect.y.snap();
         const window = parent.ownerDocument().defaultView();
         const cell_borders = if (window) |value| value.cellBorders() else false;
@@ -1653,6 +1665,11 @@ pub const SCMHistoryViewPane = struct {
     }
 
     pub fn clearHover(self: *SCMHistoryViewPane) void {
+        self.delayed_hover.hideHover();
+        if (self.hover_before_paint) |reg| {
+            self.hover_before_paint = null;
+            self.ui_window.?.removeBeforePaint(reg);
+        }
         self.hover.deinit();
         self.hovered_row = null;
         self.hovered_action = false;

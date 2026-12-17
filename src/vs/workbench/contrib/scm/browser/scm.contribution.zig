@@ -239,6 +239,7 @@ pub const SCMContribution = struct {
             .editors = changes_host.editor_service.?,
             .statusbar = (try accessor.get(@import("../../../services/statusbar/browser/statusbar.zig").statusbar_service_id)).*,
             .window = options.window,
+            .configuration = try accessor.get(configuration.configuration_service_id),
         }, (try accessor.get(@import("../../../../platform/storage/common/storage.zig").storage_service_id)).*);
         self.history = history;
         history.scm_view_service = scm_views.*;
