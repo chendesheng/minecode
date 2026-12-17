@@ -198,6 +198,7 @@ pub const SCMHistoryViewPane = struct {
     storage: ?storage_mod.IStorageService = null,
     theme: ?*const theme_colors_mod.ThemeColors = null,
     file_icons: *const file_icon.FileIconThemeData = &.{},
+    file_icon_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
 
     arena: std.heap.ArenaAllocator,
     changes_arena: std.heap.ArenaAllocator,
@@ -306,6 +307,7 @@ pub const SCMHistoryViewPane = struct {
     }
 
     pub fn deinit(self: *SCMHistoryViewPane) void {
+        if (self.file_icon_listener) |listener| listener.dispose();
         self.attachHoverWindow(null);
         if (self.refs_reaction) |reaction| reaction.destroy();
         self.refs_reaction = null;
@@ -562,7 +564,7 @@ pub const SCMHistoryViewPane = struct {
         self.revision += 1;
     }
 
-    pub fn onFileIconThemeChanged(self: *SCMHistoryViewPane) void {
+    pub fn onFileIconThemeChanged(self: *SCMHistoryViewPane) !void {
         self.revision += 1;
     }
 

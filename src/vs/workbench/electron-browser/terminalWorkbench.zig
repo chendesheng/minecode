@@ -1164,6 +1164,9 @@ pub const TerminalWorkbench = struct {
         visible_editors: ?Subscription = null,
         quick_input_show: ?Subscription = null,
         quick_input_hide: ?Subscription = null,
+        editor_icons: ?Subscription = null,
+        picker_icons: ?Subscription = null,
+        breadcrumb_icons: ?Subscription = null,
         window_focus: ?Subscription = null,
         layout: ?Subscription = null,
 
@@ -1182,6 +1185,10 @@ pub const TerminalWorkbench = struct {
         try self.context_menu_service.attachWindow(self.ui_window, self.host_api.on_did_change_focus);
         try self.activity_bar_part.attachWindow(self.ui_window, &self.activity_service);
         try self.statusbar.main_part.bindWorkspace(self.workspace);
+        const icons = &(try self.theme_controller.ensureThemeService()).onDidFileIconThemeChange;
+        listeners.editor_icons = try icons.listenSignal(self.part, @TypeOf(self.part.*).onFileIconThemeChanged);
+        listeners.picker_icons = try icons.listenSignal(self.quick_access, QuickAccessService.onFileIconThemeChanged);
+        listeners.breadcrumb_icons = try icons.listenSignal(&self.breadcrumbs, breadcrumbs_control_mod.BreadcrumbsControlCollection.onFileIconThemeChanged);
         listeners.will_show_dialog = try self.dialog_api.on_will_show_dialog.listenSignal(self, onDialogStateChanged);
         listeners.did_show_dialog = try self.dialog_api.on_did_show_dialog.listenSignal(self, onDialogStateChanged);
         listeners.editor_focus = try self.part.on_did_focus.listenDisposable(self, onEditorPartFocus);
@@ -3234,14 +3241,6 @@ fn themeApplyToParts(context: *anyopaque, palette: ?*const theme_colors_mod.Them
     self.applyThemeToParts(palette);
 }
 
-fn themeOnFileIconThemeChanged(context: *anyopaque) anyerror!void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    self.part.handleChangedPartOptions();
-    self.quick_access.onFileIconThemeChanged();
-    if (self.scm.history) |view| view.onFileIconThemeChanged();
-    try self.breadcrumbs.onFileIconThemeChanged();
-}
-
 fn themeRequestFrame(context: *anyopaque) void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     self.requestFrame();
@@ -3259,7 +3258,6 @@ fn themeLifecycleHost(workbench: *TerminalWorkbench) theme_controller_mod.Host {
         .ensure_configuration = themeEnsureConfiguration,
         .refresh_icon_entries = themeRefreshIconEntries,
         .apply_theme_to_parts = themeApplyToParts,
-        .on_file_icon_theme_changed = themeOnFileIconThemeChanged,
         .request_frame = themeRequestFrame,
     };
 }

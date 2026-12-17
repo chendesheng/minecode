@@ -206,7 +206,8 @@ pub const SCMContribution = struct {
     fn attachViews(accessor: ServicesAccessor, self: *SCMContribution, options: Options) !void {
         const allocator = self.allocator;
         if (self.changes != null) return error.ProviderAlreadyExists;
-        const file_icons = &(try options.themes.ensureThemeService()).current_file_icon_theme;
+        const themes = try options.themes.ensureThemeService();
+        const file_icons = &themes.current_file_icon_theme;
         errdefer self.detachProvider();
         self.sidebar_menus = try accessor.get(sidebar_part.sidebar_view_menus_id);
         const api = try self.ensureService();
@@ -253,6 +254,7 @@ pub const SCMContribution = struct {
         view.file_icons = file_icons;
         try view.registerList(options.lists);
         history.file_icons = file_icons;
+        history.file_icon_listener = try themes.onDidFileIconThemeChange.listenSignal(history, scm_history.SCMHistoryViewPane.onFileIconThemeChanged);
         try history.registerList(options.lists);
         history.attachHoverWindow(options.surface);
         try self.attachContainer(options.sidebar, options.descriptors, history.provider != null);

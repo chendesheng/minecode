@@ -413,7 +413,7 @@ pub const QuickAccessService = struct {
     }
 
     /// Refresh the file-icon presentation used by the open picker.
-    pub fn onFileIconThemeChanged(self: *QuickAccessService) void {
+    pub fn onFileIconThemeChanged(self: *QuickAccessService) !void {
         self.widget.dom_dirty = true;
     }
 

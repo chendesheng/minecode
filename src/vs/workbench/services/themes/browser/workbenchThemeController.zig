@@ -53,7 +53,6 @@ pub const Host = struct {
     ensure_configuration: *const fn (*anyopaque) void,
     refresh_icon_entries: *const fn (*anyopaque) void,
     apply_theme_to_parts: *const fn (*anyopaque, ?*const ThemeColors) void,
-    on_file_icon_theme_changed: *const fn (*anyopaque) anyerror!void,
     request_frame: *const fn (*anyopaque) void,
 };
 
@@ -134,8 +133,7 @@ pub const Controller = struct {
     }
 
     fn onFileIconThemeChanged(self: *Controller) !void {
-        defer self.host.request_frame(self.host.context);
-        try self.host.on_file_icon_theme_changed(self.host.context);
+        self.host.request_frame(self.host.context);
     }
 
     // Minecode chooses glyphs in place of the browser font fallback. A new

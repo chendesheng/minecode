@@ -341,6 +341,10 @@ pub fn EditorPart(comptime GroupView: type) type {
             return Disposable.from(EnforcedPartOptions, entry, EnforcedPartOptions.dispose);
         }
 
+        pub fn onFileIconThemeChanged(self: *Self) !void {
+            self.handleChangedPartOptions();
+        }
+
         pub fn handleChangedPartOptions(self: *Self) void {
             const old = self.part_options;
             const config = if (self.part_configuration) |binding| binding.service else null;
