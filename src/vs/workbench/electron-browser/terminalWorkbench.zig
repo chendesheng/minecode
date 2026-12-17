@@ -82,6 +82,7 @@ const WorkspaceContextService = workspace_context.WorkspaceContextService;
 const configuration_mod = @import("../services/configuration/browser/configurationService.zig");
 
 const ConfigurationService = configuration_mod.ConfigurationService;
+const ConfigurationRegistry = @import("../../platform/configuration/common/configurationRegistry.zig").ConfigurationRegistry;
 const contributions_mod = @import("../common/contributions.zig");
 const working_copy_service_mod = @import("../services/workingCopy/common/workingCopyService.zig");
 const WorkingCopyService = working_copy_service_mod.WorkingCopyService;
@@ -992,7 +993,7 @@ pub const TerminalWorkbench = struct {
         try self.editors.watchVisibleEditors(self.file_service_api, self.workspace);
     }
 
-    pub fn registerNativeServices(self: *TerminalWorkbench) !void {
+    pub fn registerNativeServices(self: *TerminalWorkbench, registry: *ConfigurationRegistry) !void {
         const notifications = @import("../browser/parts/notifications/notificationsCommands.zig");
         self.notification_factory = .{
             .colors = &self.theme_controller.on_did_change_colors,
@@ -1007,7 +1008,7 @@ pub const TerminalWorkbench = struct {
         self.core.context_keys = self.context_keys.interface();
         _ = try self.context_keys.createKey("isDevelopment", .{ .boolean = @import("builtin").mode == .debug and !@import("builtin").is_test });
         _ = try self.services.set(context_key_mod.context_key_service_id, &self.core.context_keys);
-        try self.registerPartServices();
+        try self.registerPartServices(registry);
         try self.theme_controller.registerService(&self.services);
         if (self.previous_state) |previous| if (previous.data) |data| {
             self.restoration = .{ .data = data, .configuration = self.configuration_api, .panes = self.restorationPanes() };
@@ -1100,11 +1101,10 @@ pub const TerminalWorkbench = struct {
         if (self.editor_status) |status| try status.bindActiveEditor(editor_service);
     }
 
-    fn registerPartServices(self: *TerminalWorkbench) !void {
+    fn registerPartServices(self: *TerminalWorkbench, registry: *ConfigurationRegistry) !void {
         _ = try self.services.set(@import("../contrib/testing/common/testService.zig").test_service_id, &self.testing_contribution.service_api);
         self.editor_pane_api = self.editor_panes.pane_service.interface();
         _ = try self.services.set(@import("../services/editor/common/editorPaneService.zig").editor_pane_service_id, &self.editor_pane_api);
-        _ = try self.services.set(workspace_context.workspace_context_service_id, self.workspace);
         self.working_copy_api = self.working_copy_service.interface();
         _ = try self.services.set(working_copy_service_mod.working_copy_service_id, &self.working_copy_api);
         _ = try self.services.set(@import("../../editor/browser/config/tabFocus.zig").tab_focus_id, &self.tab_focus);
@@ -1223,7 +1223,7 @@ pub const TerminalWorkbench = struct {
         };
         self.diff_commands_api = self.diff_commands.interface();
         _ = try self.services.set(@import("../browser/parts/editor/diffEditorCommandsService.zig").diff_editor_commands_service_id, &self.diff_commands_api);
-        self.preferences = .{ .allocator = self.allocator, .editor_service = &self.editor_api, .text_file_service = &self.text_file_service, .settings_paths = &self.user_settings_paths, .keybindings_paths = &self.user_keybindings.paths, .configuration = if (self.configuration) |service| service.interface() else null, .registry = if (self.configuration) |service| service.registry else null, .workspace = self.workspace, .clipboard = self.clipboard_api, .context_menu = self.context_menu_api, .default_keybindings_content = .{ .context = &self.window_keybindings, .get = keybinding_service.WindowKeybindings.defaultKeybindingsContent }, .io = self.io };
+        self.preferences = .{ .allocator = self.allocator, .editor_service = &self.editor_api, .text_file_service = &self.text_file_service, .settings_paths = &self.user_settings_paths, .keybindings_paths = &self.user_keybindings.paths, .configuration = self.configuration_api, .registry = registry, .workspace = self.workspace, .clipboard = self.clipboard_api, .context_menu = self.context_menu_api, .default_keybindings_content = .{ .context = &self.window_keybindings, .get = keybinding_service.WindowKeybindings.defaultKeybindingsContent }, .io = self.io };
         self.preferences_api = self.preferences.interface();
         _ = try self.services.set(@import("../services/preferences/common/preferences.zig").preferences_service_id, &self.preferences_api);
         self.dialog_api = self.dialog_service.interface();
@@ -1236,10 +1236,8 @@ pub const TerminalWorkbench = struct {
         _ = try self.lifecycle.on_before_shutdown.listen(&self.text_model_resolver, @TypeOf(self.text_model_resolver).onBeforeShutdown);
 
         _ = try self.services.set(@import("../services/environment/common/environmentService.zig").workbench_environment_service_id, &self.environment_api);
-        self.configuration_api = self.configuration_binding.interface();
         self.text_model_resolver.undo_store.?.configuration_service = self.configuration_api;
         self.bulk_edit_service.file_services.?.configuration_service = self.configuration_api;
-        _ = try self.services.set(@import("../../platform/configuration/common/configuration.zig").configuration_service_id, &self.configuration_api);
         try self.scm.bindServices(self.core.context_keys, self.configuration_api);
         try self.accessible_view.bindServices(self.configuration_api, self.editor_api, self.clipboard_api);
         _ = try self.services.set(@import("../../platform/accessibility/browser/accessibleView.zig").accessible_view_service_id, &self.accessible_view_api);
@@ -2004,10 +2002,6 @@ pub const TerminalWorkbench = struct {
     }
 
     pub fn bindConfiguration(self: *TerminalWorkbench, configuration: *ConfigurationService) !void {
-        // The preferences service is constructed before the configuration
-        // service; attach the settings-editor dependencies once they exist.
-        self.preferences.configuration = self.configuration_api;
-        self.preferences.registry = configuration.registry;
         try self.configuration_binding.bind(configuration);
         const themes = try self.theme_controller.ensureThemeService();
         try themes.setConfiguration(configuration);

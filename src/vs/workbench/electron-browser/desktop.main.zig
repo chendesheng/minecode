@@ -100,7 +100,7 @@ pub const DesktopMain = struct {
     /// The context service is already stable when desktop services start.
     /// Keep one configuration registry and model service for its lifetime,
     /// including empty windows and subsequent workspace/profile changes.
-    fn createWorkspaceService(window: *Workbench) !void {
+    fn createWorkspaceService(window: *Workbench) !*@import("../services/configuration/browser/configurationService.zig").ConfigurationService {
         const extension_point = @import("../api/common/configurationExtensionPoint.zig");
         const ConfigurationService = @import("../services/configuration/browser/configurationService.zig").ConfigurationService;
         const configuration = try ConfigurationService.init(window.allocator, window.io, window.workspace, .{
@@ -115,22 +115,25 @@ pub const DesktopMain = struct {
         window.configuration = configuration;
         window.configuration_point_handlers = try extension_point.registerExtensionPoints(&window.extension_points, configuration.registry);
         configuration.attachWindow(&window.window_events);
-        try window.bindConfiguration(configuration);
-        configuration.watchSettings(window.file_service_api, window.async_io) catch {};
+        _ = try window.services.set(@import("../services/workspaces/common/workspaceContextService.zig").workspace_context_service_id, window.workspace);
+        _ = try window.services.set(@import("../../platform/configuration/common/configuration.zig").configuration_service_id, &window.configuration_api);
+        _ = try window.services.set(@import("../../platform/configuration/common/configurationRegistry.zig").configuration_registry_id, configuration.registry);
+        return configuration;
     }
 
     fn initServices(window: *Workbench) !void {
-        try window.registerNativeServices();
+        const configuration = try createWorkspaceService(window);
+        try window.registerNativeServices(configuration.registry);
         const factories = if (window.previous_state) |previous| previous.registry else &window.core.editor_factory_registry;
         _ = try window.services.set(portable_workbench.editor_factories_id, factories);
         _ = try window.services.set(portable_workbench.contributions_id, &window.contributions);
         _ = try window.services.set(@import("../browser/commands.zig").commands_id, &window.commands);
         try window.registerActions();
         try @import("../workbench.common.main.zig").registerMenus(&window.commands.menus);
-        // DesktopMain.createWorkspaceService initializes even an empty
-        // workspace. Publishing defaults during an editor binding would
-        // re-enter its layout through configuration change listeners.
-        try createWorkspaceService(window);
+        // Publish the initial model after commands and services are available.
+        // Configuration listeners can re-enter layout during this transition.
+        try window.bindConfiguration(configuration);
+        configuration.watchSettings(window.file_service_api, window.async_io) catch {};
         try window.part.bindPartOptions(&window.configuration_binding);
         try window.activity_bar_part.bindConfiguration(&window.configuration_binding);
         try window.panel_part.bindConfiguration(&window.configuration_binding);

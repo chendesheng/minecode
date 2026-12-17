@@ -16,6 +16,10 @@ const ConfigurationModel = configurationModels.ConfigurationModel;
 
 pub const ConfigurationScope = configuration.ConfigurationScope;
 
+/// Window-scoped counterpart of Registry.as(Extensions.Configuration).
+/// The workspace configuration service owns the registered instance.
+pub const configuration_registry_id = @import("../../instantiation/common/instantiation.zig").ServiceIdentifier(ConfigurationRegistry, "base.contributions.configuration");
+
 /// Upstream derives a default from the first schema type when the property
 /// does not declare one. An explicit JSON null remains an explicit default.
 pub fn getDefaultValue(allocator: Allocator, value_type: ?[]const u8) std.json.Value {
