@@ -29,6 +29,7 @@ pub fn registerViews(registry: *views.ViewsRegistry) !void {
 pub const TestingContribution = struct {
     allocator: std.mem.Allocator,
     service: *TestService,
+    service_api: @import("../common/testService.zig").ITestService,
     views_service: *ViewsService,
     view: *explorer.TestingExplorerView,
     results_view: *TestResultsView,
@@ -40,7 +41,7 @@ pub const TestingContribution = struct {
     pub fn create(a: std.mem.Allocator, service: *TestService, views_service: *ViewsService, window: *Window, host: explorer.Host) !*TestingContribution {
         const self = try a.create(TestingContribution);
         errdefer a.destroy(self);
-        self.* = .{ .allocator = a, .service = service, .views_service = views_service, .view = try explorer.TestingExplorerView.create(a, service, window, host), .results_view = undefined };
+        self.* = .{ .allocator = a, .service = service, .service_api = service.interface(), .views_service = views_service, .view = try explorer.TestingExplorerView.create(a, service, window, host), .results_view = undefined };
         errdefer self.view.deinit();
         self.results_view = try TestResultsView.create(a, &service.results, host.surface);
         errdefer self.results_view.deinit();
@@ -141,3 +142,61 @@ pub const view_actions = [_]Action2{
     .{ .command = .{ .id = "testing.showMostRecentOutput", .title = "Show Output", .category = "Test", .precondition = &has_results }, .f1 = true, .context = @constCast(&{}), .run_fn = showMostRecentOutput },
     action("testing.collapseAll", "Collapse All Tests", &has_provider),
 };
+
+const commands = @import("../../../../platform/commands/common/commands.zig");
+const InstantiationService = @import("../../../../platform/instantiation/common/instantiationService.zig").InstantiationService;
+const types = @import("../common/testTypes.zig");
+
+pub fn registerCommands(registry: *commands.CommandRegistry, instantiation: *InstantiationService) !void {
+    try registry.register(.{
+        .id = "vscode.revealTest",
+        .context = instantiation,
+        .run = noTest,
+        .run_with_argument = revealTestArgument,
+    });
+}
+
+fn noTest(_: *anyopaque) !void {}
+
+fn revealTestArgument(context: *anyopaque, argument: commands.CommandArgument) !void {
+    const args = argument.jsonArguments() orelse return;
+    if (args.len == 0 or args[0] != .string) return;
+    const instantiation: *InstantiationService = @ptrCast(@alignCast(context));
+    const options: std.json.Value = if (args.len > 1) args[1] else .null;
+    try instantiation.invokeFunction(revealTest, .{ args[0].string, options });
+}
+
+/// The terminal has no testing decoration tracker or error peek yet. Use
+/// the collection's original range start until those services are ported.
+fn revealTest(accessor: Accessor, id: []const u8, options: std.json.Value) !void {
+    const tests = try accessor.get(@import("../common/testService.zig").test_service_id);
+    const test_item = tests.collection.getItem(id) orelse return;
+    const item = test_item.item();
+    const uri = types.field(item, "uri");
+    if (uri == .null) return;
+    const registry = try accessor.get(@import("../../../browser/commands.zig").commands_id);
+    const files = @import("../../../../platform/files/common/files.zig");
+    const service = try accessor.get(files.file_service_id);
+    const opener = try accessor.get(@import("../../../../platform/opener/common/opener.zig").opener_service_id);
+    var scratch = std.heap.ArenaAllocator.init(registry.allocator);
+    defer scratch.deinit();
+    const arena = scratch.allocator();
+    const encoded = try @import("../../../../base/common/stdUri.zig").encodedResourceFromJson(arena, uri);
+    var resource = try std.Uri.parse(encoded);
+    const range = types.field(item, "range");
+    const line = types.integer(range, "startLineNumber") orelse 0;
+    const column = types.integer(range, "startColumn") orelse 0;
+    const preserve_focus = types.boolean(options, "preserveFocus") orelse false;
+    const side = types.boolean(options, "openToSide") orelse false;
+    if (service.stat(resource) catch null) |stat| {
+        if (!files.FileType.isFile(stat.type)) {
+            _ = try registry.platform.executeWithArgument("revealInExplorer", .from(std.Uri, &resource));
+            return;
+        }
+    }
+    if (line > 0 and column > 0) resource.fragment = .{ .raw = try std.fmt.allocPrint(arena, "L{d}:{d}", .{ line, column }) };
+    try opener.openUrl(try std.fmt.allocPrint(arena, "{f}", .{resource}), .{
+        .open_to_side = side,
+        .editor_options = .{ .preserve_focus = preserve_focus },
+    });
+}

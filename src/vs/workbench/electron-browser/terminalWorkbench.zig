@@ -1113,6 +1113,7 @@ pub const TerminalWorkbench = struct {
     }
 
     fn registerPartServices(self: *TerminalWorkbench) !void {
+        _ = try self.services.set(@import("../contrib/testing/common/testService.zig").test_service_id, &self.testing_contribution.service_api);
         self.editor_pane_api = self.editor_panes.pane_service.interface();
         _ = try self.services.set(@import("../services/editor/common/editorPaneService.zig").editor_pane_service_id, &self.editor_pane_api);
         _ = try self.services.set(workspace_context.workspace_context_service_id, self.workspace);

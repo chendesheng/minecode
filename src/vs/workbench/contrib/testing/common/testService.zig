@@ -4,6 +4,8 @@ const std = @import("std");
 const types = @import("testTypes.zig");
 const Collection = @import("mainThreadTestCollection.zig").MainThreadTestCollection;
 
+pub const test_service_id = @import("../../../../platform/instantiation/common/instantiation.zig").ServiceIdentifier(ITestService, "testService");
+
 pub const ITestService = struct {
     context: *anyopaque,
     collection: *Collection,
