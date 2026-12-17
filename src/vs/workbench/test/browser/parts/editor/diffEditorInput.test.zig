@@ -71,6 +71,9 @@ test "DiffEditorInput: forwards primary dirty state and rebinds when swapped" {
     };
     var counter: Counter = .{};
     _ = try input.base.on_did_change_dirty.listen(&counter, Counter.changed);
+    try original.setCapabilities(Capabilities.RequiresTrust);
+    try modified.setCapabilities(Capabilities.CanSplitInGroup);
+    try testing.expectEqual(Capabilities.MultipleEditors | Capabilities.RequiresTrust, input.base.capabilities);
     try original.setDirty(true);
     try testing.expect(!input.base.isDirty());
     try testing.expectEqual(@as(usize, 0), counter.count);
@@ -78,6 +81,7 @@ test "DiffEditorInput: forwards primary dirty state and rebinds when swapped" {
     try testing.expect(input.base.isDirty());
     try testing.expectEqual(@as(usize, 1), counter.count);
     try input.setSides(&modified, &original);
+    try testing.expectEqualStrings("Comparison (modified ↔ original)", input.base.getTitle(.SHORT));
     try modified.setDirty(false);
     try testing.expect(input.base.isDirty());
     try testing.expectEqual(@as(usize, 1), counter.count);

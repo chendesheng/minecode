@@ -15,6 +15,49 @@ const Capabilities = editor.EditorInputCapabilities;
 
 pub const ID = "workbench.editorinputs.sidebysideEditorInput";
 
+/// DiffEditorInput extends SideBySideEditorInput in the browser. Both
+/// composites share the subscriptions and override their label handling.
+pub const SideListeners = struct {
+    subscriptions: [7]?SignalSubscription = @splat(null),
+
+    pub fn registerListeners(
+        input: anytype,
+        primary: *EditorInput,
+        secondary: *EditorInput,
+        comptime onCapabilities: fn (@TypeOf(input)) anyerror!void,
+        comptime onLabel: fn (@TypeOf(input)) anyerror!void,
+    ) !SideListeners {
+        var listeners: SideListeners = .{};
+        errdefer listeners.dispose();
+        const slots = &listeners.subscriptions;
+        slots[0] = try primary.on_will_dispose.listenSignal(&input.base, onSideDisposed);
+        slots[1] = try secondary.on_will_dispose.listenSignal(&input.base, onSideDisposed);
+        slots[2] = try primary.on_did_change_dirty.listenSignal(&input.base, EditorInput.fireDirty);
+        slots[3] = try primary.on_did_change_capabilities.listenSignal(input, onCapabilities);
+        slots[4] = try secondary.on_did_change_capabilities.listenSignal(input, onCapabilities);
+        slots[5] = try primary.on_did_change_label.listenSignal(input, onLabel);
+        slots[6] = try secondary.on_did_change_label.listenSignal(input, onLabel);
+        return listeners;
+    }
+
+    fn onSideDisposed(base: *EditorInput) anyerror!void {
+        base.dispose();
+    }
+
+    pub fn dispose(self: *SideListeners) void {
+        for (&self.subscriptions) |*slot| {
+            if (slot.*) |subscription| subscription.dispose();
+            slot.* = null;
+        }
+    }
+};
+
+pub fn sideCapabilities(primary: *const EditorInput, secondary: *const EditorInput) u32 {
+    const shared = Capabilities.RequiresTrust | Capabilities.Singleton | Capabilities.ForceReveal;
+    return (primary.capabilities & ~Capabilities.CanSplitInGroup) |
+        (secondary.capabilities & shared) | Capabilities.MultipleEditors;
+}
+
 pub const SideBySideEditorInput = struct {
     allocator: Allocator,
     base: EditorInput,
@@ -23,7 +66,7 @@ pub const SideBySideEditorInput = struct {
     has_identical_sides: bool,
     preferred_name: ?[]u8 = null,
     joined_name: ?[]u8 = null,
-    subscriptions: [7]?SignalSubscription = @splat(null),
+    listeners: SideListeners = .{},
     owned_description: ?[]u8 = null,
 
     pub fn init(
@@ -53,43 +96,21 @@ pub const SideBySideEditorInput = struct {
         };
         errdefer self.destroy();
         self.base.resource = if (self.has_identical_sides) primary.resource else null;
-        self.base.capabilities = self.getCapabilities();
+        self.base.capabilities = sideCapabilities(self.primary, self.secondary);
         if (preferred_name) |name| self.preferred_name = try allocator.dupe(u8, name);
         if (preferred_description) |description| self.owned_description = try allocator.dupe(u8, description);
         try self.updateLabels();
-        try self.registerListeners();
+        self.listeners = try SideListeners.registerListeners(self, primary, secondary, onSideCapabilities, onSideLabel);
         return self;
-    }
-
-    fn registerListeners(self: *SideBySideEditorInput) !void {
-        self.subscriptions[0] = try self.primary.on_will_dispose.listenSignal(self, onSideDisposed);
-        self.subscriptions[1] = try self.secondary.on_will_dispose.listenSignal(self, onSideDisposed);
-        self.subscriptions[2] = try self.primary.on_did_change_dirty.listenSignal(&self.base, EditorInput.fireDirty);
-        self.subscriptions[3] = try self.primary.on_did_change_capabilities.listenSignal(self, onSideCapabilities);
-        self.subscriptions[4] = try self.secondary.on_did_change_capabilities.listenSignal(self, onSideCapabilities);
-        self.subscriptions[5] = try self.primary.on_did_change_label.listenSignal(self, onSideLabel);
-        self.subscriptions[6] = try self.secondary.on_did_change_label.listenSignal(self, onSideLabel);
-    }
-
-    fn detachListeners(self: *SideBySideEditorInput) void {
-        for (&self.subscriptions) |*slot| {
-            if (slot.*) |subscription| subscription.dispose();
-            slot.* = null;
-        }
-    }
-
-    fn onSideDisposed(self: *SideBySideEditorInput) anyerror!void {
-        self.detachListeners();
-        self.base.dispose();
     }
 
     fn dispose(base: *EditorInput) void {
         const self: *SideBySideEditorInput = @ptrCast(@alignCast(base.impl.?));
-        self.detachListeners();
+        self.listeners.dispose();
     }
 
     pub fn destroy(self: *SideBySideEditorInput) void {
-        self.detachListeners();
+        self.listeners.dispose();
         if (self.preferred_name) |name| self.allocator.free(name);
         if (self.joined_name) |name| self.allocator.free(name);
         if (self.owned_description) |description| self.allocator.free(description);
@@ -97,15 +118,9 @@ pub const SideBySideEditorInput = struct {
         self.allocator.destroy(self);
     }
 
-    fn getCapabilities(self: *const SideBySideEditorInput) u32 {
-        const shared = Capabilities.RequiresTrust | Capabilities.Singleton | Capabilities.ForceReveal;
-        return (self.primary.capabilities & ~Capabilities.CanSplitInGroup) |
-            (self.secondary.capabilities & shared) | Capabilities.MultipleEditors;
-    }
-
     fn onSideCapabilities(self: *SideBySideEditorInput) anyerror!void {
         // Both sides forward their event even when the combined bits agree.
-        self.base.capabilities = self.getCapabilities();
+        self.base.capabilities = sideCapabilities(self.primary, self.secondary);
         try self.base.on_did_change_capabilities.fire({});
     }
 

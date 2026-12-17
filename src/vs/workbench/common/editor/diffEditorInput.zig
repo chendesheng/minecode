@@ -8,7 +8,7 @@ const editor_input = @import("editorInput.zig");
 const editor = @import("../editor.zig");
 const factory_mod = @import("editorFactory.zig");
 const EditorInput = editor_input.EditorInput;
-const SignalSubscription = @import("../../../base/common/event.zig").SignalSubscription;
+const side_by_side = @import("sideBySideEditorInput.zig");
 
 const resolver = @import("../../../editor/common/services/resolverService.zig");
 
@@ -92,7 +92,7 @@ pub const DiffEditorInput = struct {
     original: *EditorInput,
     modified: *EditorInput,
     labels: Labels,
-    subscriptions: [7]?SignalSubscription = @splat(null),
+    listeners: side_by_side.SideListeners = .{},
 
     /// The owner keeps this join at a stable address until completion or
     /// cancellation. A null URI means the side already has a snapshot.
@@ -147,6 +147,7 @@ pub const DiffEditorInput = struct {
         base.matches_fn = matches;
         base.matches_untyped_fn = matchesUntyped;
         base.is_dirty_fn = isDirty;
+        base.dispose_fn = dispose;
         base.save_fn = saveHook;
         base.request_save_fn = requestSaveHook;
         base.revert_fn = revertHook;
@@ -163,7 +164,7 @@ pub const DiffEditorInput = struct {
         errdefer self.labels.storage.deinit();
         self.applyLabels();
         self.base.capabilities = self.getCapabilities();
-        try self.registerSideListeners();
+        self.listeners = try side_by_side.SideListeners.registerListeners(self, modified, original, onSideCapabilities, onSideLabel);
         return self;
     }
 
@@ -183,7 +184,7 @@ pub const DiffEditorInput = struct {
     }
 
     fn getCapabilities(self: *const DiffEditorInput) u32 {
-        return self.modified.capabilities | Capabilities.MultipleEditors |
+        return side_by_side.sideCapabilities(self.modified, self.original) |
             (if (self.labels.force_description) Capabilities.ForceDescription else @as(u32, 0));
     }
 
@@ -193,39 +194,18 @@ pub const DiffEditorInput = struct {
         return if (std.mem.eql(u8, original_id, modified_id)) modified_id else null;
     }
 
-    fn registerSideListeners(self: *DiffEditorInput) !void {
-        errdefer self.detachSideListeners();
-        self.subscriptions[0] = try self.modified.on_did_change_dirty.listenDisposable(self, onSideDirty);
-        self.subscriptions[1] = try self.original.on_did_change_capabilities.listenDisposable(self, onSideCapabilities);
-        self.subscriptions[2] = try self.modified.on_did_change_capabilities.listenDisposable(self, onSideCapabilities);
-        self.subscriptions[3] = try self.original.on_did_change_label.listenDisposable(self, onSideLabel);
-        self.subscriptions[4] = try self.modified.on_did_change_label.listenDisposable(self, onSideLabel);
-        self.subscriptions[5] = try self.original.on_will_dispose.listenDisposable(self, onSideDisposed);
-        self.subscriptions[6] = try self.modified.on_will_dispose.listenDisposable(self, onSideDisposed);
+    fn dispose(base: *EditorInput) void {
+        const self: *DiffEditorInput = @ptrCast(@alignCast(base.impl.?));
+        self.listeners.dispose();
     }
 
-    fn detachSideListeners(self: *DiffEditorInput) void {
-        for (&self.subscriptions) |*subscription| {
-            if (subscription.*) |value| value.dispose();
-            subscription.* = null;
-        }
+    fn onSideCapabilities(self: *DiffEditorInput) anyerror!void {
+        self.base.capabilities = self.getCapabilities();
+        try self.base.on_did_change_capabilities.fire({});
     }
 
-    fn onSideDirty(_: void, self: *DiffEditorInput) anyerror!void {
-        try self.base.fireDirty();
-    }
-
-    fn onSideCapabilities(_: void, self: *DiffEditorInput) anyerror!void {
-        try self.base.setCapabilities(self.getCapabilities());
-    }
-
-    fn onSideLabel(_: void, self: *DiffEditorInput) anyerror!void {
+    fn onSideLabel(self: *DiffEditorInput) anyerror!void {
         try self.base.fireLabel();
-    }
-
-    fn onSideDisposed(_: void, self: *DiffEditorInput) anyerror!void {
-        self.detachSideListeners();
-        self.base.dispose();
     }
 
     // The terminal swaps in-place rather than replacing the composite input.
@@ -235,24 +215,28 @@ pub const DiffEditorInput = struct {
     }
 
     pub fn setSidesWithName(self: *DiffEditorInput, original: *EditorInput, modified: *EditorInput, name: ?[]const u8) !void {
-        const next = try Labels.computeLabels(self.allocator, name, self.labels.preferred_description, original, modified);
+        var next = try Labels.computeLabels(self.allocator, name, self.labels.preferred_description, original, modified);
+        const listeners = side_by_side.SideListeners.registerListeners(self, modified, original, onSideCapabilities, onSideLabel) catch |err| {
+            next.storage.deinit();
+            return err;
+        };
         var previous = self.labels;
         defer previous.storage.deinit();
         self.labels = next;
         self.applyLabels();
         const previous_dirty = self.base.isDirty();
-        self.detachSideListeners();
+        self.listeners.dispose();
+        self.listeners = listeners;
         self.original = original;
         self.modified = modified;
         self.base.editor_id = commonEditorId(original, modified);
-        try self.registerSideListeners();
-        try onSideCapabilities({}, self);
+        try self.base.setCapabilities(self.getCapabilities());
         if (previous_dirty != self.base.isDirty()) try self.base.fireDirty();
         try self.base.fireLabel();
     }
 
     pub fn destroy(self: *DiffEditorInput) void {
-        self.detachSideListeners();
+        self.listeners.dispose();
         self.labels.storage.deinit();
         self.base.deinit();
         self.allocator.destroy(self);
