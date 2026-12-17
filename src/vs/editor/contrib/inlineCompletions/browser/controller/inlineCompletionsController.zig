@@ -129,13 +129,15 @@ pub const InlineCompletionsController = struct {
 
     fn eligible(self: *@This()) bool {
         const host = self.transport orelse return false;
-        if (!self.editor.hasTextFocus() or self.editor.read_only or !host.enabled(host.context) or self.editor.snippet_state.in_snippet_mode) return false;
+        if (!self.editor.hasModel() or self.editor.read_only or !host.enabled(host.context) or self.editor.snippet_state.in_snippet_mode) return false;
         if (self.editor.getInstantiatedContribution(SuggestController)) |suggest| if (suggest.isOpen()) return false;
         return true;
     }
 
     pub fn isCurrent(self: *@This()) bool {
-        return self.eligible() and self.editor.model.getVersionId() == self.version and self.editor.modelCursorPosition().equals(self.position);
+        // A command can explicitly target the writable editor while a
+        // picker has focus. Only automatic requests require text focus.
+        return (self.explicit or self.editor.hasTextFocus()) and self.eligible() and self.editor.model.getVersionId() == self.version and self.editor.modelCursorPosition().equals(self.position);
     }
 
     fn capture(self: *@This()) void {

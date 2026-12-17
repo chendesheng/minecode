@@ -2523,10 +2523,7 @@ test "CodeEditorWidget: inline completions debounce typing and paste and cancel 
     // Another control can hold focus even when the pane remains active.
     // A programmatic edit must not request a completion from that pane.
     try editor.insertText("background");
-    if (ctrl.edit_task.at) |background| {
-        _ = queue.dispatch(background);
-        _ = queue.dispatch(background + 200);
-    }
+    try std.testing.expect(ctrl.edit_task.at == null);
     try std.testing.expectEqual(@as(usize, 1), probe.calls);
     try std.testing.expect(!probe.pending);
     editor.setViewFocus(true);
