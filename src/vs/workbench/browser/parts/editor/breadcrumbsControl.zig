@@ -958,9 +958,7 @@ pub const BreadcrumbsControlCollection = struct {
     }
 
     pub fn onFileIconThemeChanged(self: *BreadcrumbsControlCollection) !void {
-        if (self.picker) |picker| if (picker.file) |file| {
-            file.dom.dirty = true;
-        };
+        if (self.picker) |picker| if (picker.file != null) picker.scheduleRender();
         var it = self.factories.valueIterator();
         while (it.next()) |entry| if (entry.*.control) |control| try control.rebuildItems();
     }
@@ -1096,6 +1094,7 @@ pub const BreadcrumbsControlCollection = struct {
             try service.showContextView(.{
                 .context = self,
                 .render = renderPicker,
+                .layout = renderPicker,
                 .on_hide = hidePicker,
                 .on_dom_event = .{
                     .context = self,
