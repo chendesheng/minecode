@@ -727,9 +727,9 @@ pub const Extensions = struct {
         self.visible_ranges_task = .{ .queue = services.window, .context = self, .run = updateVisibleRanges, .progress = true };
         errdefer self.models.deinit();
         self.inline_completions = .{
-            .keys = try .init((try services.context_keys(services.common.context)).interface()),
+            .keys = try .init(services.context_keys.interface()),
             .editors = services.common.editors,
-            .configuration = .{ .context = self, .get_value = configurationValue },
+            .configuration = services.common.configuration,
             .io = io,
             .window = services.window,
             .host_context = self,
@@ -752,7 +752,7 @@ pub const Extensions = struct {
         self.commands_actor = try MainThreadCommands.init(allocator, self.host, .{
             .context = self,
             .execute = executeHostCommand,
-        }, services.common.commands, self.descriptions, try services.context_keys(services.common.context));
+        }, services.common.commands, self.descriptions, services.context_keys);
         errdefer self.commands_actor.?.deinit();
         try self.commands_actor.?.attachDeclarations(services.window);
         try self.commands_actor.?.registerExtensionPoints(services.extension_points);
@@ -832,7 +832,7 @@ pub const Extensions = struct {
         errdefer self.file_events_actor.?.deinit();
         self.progress_actor = .init(allocator, services.progress_service, .{ .context = self, .cancel = cancelProgress });
         errdefer self.progress_actor.?.deinit();
-        self.views_extension_point = ViewsExtensionPoint.init(allocator, services.view_registration_service, try services.context_keys(services.common.context), services.common.commands, .{ .context = self, .activate = activateTreeView, .changed = requestTerminalFrame });
+        self.views_extension_point = ViewsExtensionPoint.init(allocator, services.view_registration_service, services.context_keys, services.common.commands, .{ .context = self, .activate = activateTreeView, .changed = requestTerminalFrame });
         errdefer self.views_extension_point.?.deinit();
         self.tree_views_actor = .{ .allocator = allocator, .extension_point = &self.views_extension_point.?, .views = services.views, .proxy = .{ .context = self, .request = treeViewsRequestAsync, .notify = treeViewsNotify, .execute = executeTreeCommand } };
         try self.views_extension_point.?.registerExtensionPoints(services.extension_points);
@@ -1332,11 +1332,6 @@ pub const Extensions = struct {
     fn hasEditorFocus(context: *anyopaque) bool {
         const self: *Extensions = @ptrCast(@alignCast(context));
         return self.services.has_editor_focus(self.services.common.context);
-    }
-
-    fn configurationValue(context: *anyopaque, key: []const u8) ?*const @import("../../../platform/configuration/common/configuration.zig").Value {
-        const self: *Extensions = @ptrCast(@alignCast(context));
-        return self.services.common.configuration.getValue(key);
     }
 
     fn diagnosticsModelFor(context: *anyopaque, resource: markers_mod.Resource) ?*TextModel {
@@ -3030,7 +3025,7 @@ fn executeHostCommand(context: *anyopaque, command: []const u8, command_args: st
     }
     if (std.mem.eql(u8, command, "_setContext") or std.mem.eql(u8, command, "setContext")) {
         if (args.len == 0 or args[0] != .string) return error.InvalidArguments;
-        const keys = try self.services.context_keys(self.services.common.context);
+        const keys = self.services.context_keys;
         try keys.setCustomContext(args[0].string, if (args.len > 1) args[1] else .null);
         self.requestRender();
         return null;
@@ -3767,7 +3762,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const project = point.getTreeView("python-projects") orelse return error.MissingPythonProjectsView;
             const managers = point.getTreeView("env-managers") orelse return error.MissingEnvironmentManagersView;
             const deadline = time_compat.milliTimestamp(io) + 30_000;
-            const context = try host.services.context_keys(host.services.common.context);
+            const context = host.services.context_keys;
             while (time_compat.milliTimestamp(io) < deadline) {
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
                 const has_python = context.getValue("python-envs.workspaceHasPython");
@@ -3975,7 +3970,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             for (views) |id| try std.testing.expect(point.getTreeView(id).?.provider != null);
             try host.host.executeContributedCommand("clangd.memoryUsage", &.{});
             const memory = point.getTreeView("clangd.memoryUsage").?;
-            const context_keys = try host.services.context_keys(host.services.common.context);
+            const context_keys = host.services.context_keys;
             const context_deadline = time_compat.milliTimestamp(std.testing.io) + 15_000;
             while (time_compat.milliTimestamp(std.testing.io) < context_deadline) {
                 _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
@@ -4128,7 +4123,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }
             try std.testing.expect(imports_fixed);
             const point = &host.views_extension_point.?;
-            const context = try host.services.context_keys(host.services.common.context);
+            const context = host.services.context_keys;
             for ([_]struct { id: []const u8, key: []const u8 }{ .{ .id = "go.explorer", .key = "go.showExplorer" }, .{ .id = "go.package.outline", .key = "go.showPackageOutline" } }) |entry| {
                 const deadline = time_compat.milliTimestamp(io) + 30_000;
                 while (time_compat.milliTimestamp(io) < deadline) {
@@ -4291,7 +4286,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const profile_run = service.results.runs.values()[service.results.runs.count() - 1];
             try std.testing.expect(profile_run.completed_at != null);
             try std.testing.expectEqual(State.passed, profile_run.items.get(pass_id.?).?.computed);
-            const context = try host.services.context_keys(host.services.common.context);
+            const context = host.services.context_keys;
             const profile_view_deadline = time_compat.milliTimestamp(io) + 20_000;
             while (time_compat.milliTimestamp(io) < profile_view_deadline) {
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
@@ -4745,7 +4740,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 try std.testing.expect(installed);
             }
             const view = host.views_extension_point.?.getTreeView("javaProjectExplorer") orelse return error.MissingJavaProjectsView;
-            const context = try host.services.context_keys(host.services.common.context);
+            const context = host.services.context_keys;
             const deadline = time_compat.milliTimestamp(io) + 45_000;
             var opened = false;
             while (time_compat.milliTimestamp(io) < deadline) {
@@ -4776,7 +4771,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const point = &host.views_extension_point.?;
             const view_ids = [_][]const u8{ "gradleTasksView", "gradleDefaultProjectsView", "recentTasksView", "gradleDaemonsView" };
             const deadline = time_compat.milliTimestamp(io) + 60_000;
-            const context = try host.services.context_keys(host.services.common.context);
+            const context = host.services.context_keys;
             var focus_id: ?[]const u8 = null;
             while (time_compat.milliTimestamp(io) < deadline) {
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
@@ -5889,7 +5884,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqualStrings("Lazy Caller", wb.commands.getRegistration("fixture.lazy.call").?.descriptor.title);
             try std.testing.expect(wb.commands.getRegistration("fixture.lazy.call").?.isInPalette());
             try wb.commands.execute("fixture.lazy.call");
-            const keys = try host.services.context_keys(host.services.common.context);
+            const keys = host.services.context_keys;
             const deadline = time_compat.milliTimestamp(io) + 10_000;
             while (time_compat.milliTimestamp(io) < deadline) {
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
@@ -6110,7 +6105,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(workbench.theme_controller.theme_service.?.findThemeSettingsId("fixture-live-theme") == null);
             try std.testing.expect(workbench.theme_controller.theme_service.?.file_icon_registry.?.icon_themes.len == 0);
             try std.testing.expect(@import("../../../editor/common/tokenizationRegistry.zig").TokenizationRegistry.instance.get("fixture-live") == null);
-            const keys = try host.services.context_keys(host.services.common.context);
+            const keys = host.services.context_keys;
             try std.testing.expectEqualStrings("from installed defaults", keys.getValue("fixture.delta.greeting").string);
             try std.testing.expect(host.activation_started.contains("fixture.new"));
             try std.testing.expectEqual(Extensions.DeltaResult.restart_required, try host.applyDescriptionDelta(&.{}, completion));
@@ -10116,7 +10111,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqual(@as(usize, 4), testing_view.tree.count());
             try std.testing.expect(try wb.showActivityById("workbench.view.extension.test"));
             try std.testing.expect(wb.window_views.interface().isViewVisible("workbench.view.testing"));
-            const context = try ext.services.context_keys(ext.services.common.context);
+            const context = ext.services.context_keys;
             try wb.commands.execute("testing.refreshTests");
             try std.testing.expect(testing_service.refreshing_count > 0);
             const refresh_deadline = time_compat.milliTimestamp(io) + 5000;

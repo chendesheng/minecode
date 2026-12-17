@@ -1596,9 +1596,6 @@ pub const TerminalWorkbench = struct {
             fn get(context: *anyopaque) *TerminalWorkbench {
                 return @ptrCast(@alignCast(context));
             }
-            fn contextKeys(context: *anyopaque) !*context_key_mod.ContextKeyService {
-                return &get(context).context_keys;
-            }
             fn hasEditorFocus(context: *anyopaque) bool {
                 return get(context).focus == .editor;
             }
@@ -1636,7 +1633,7 @@ pub const TerminalWorkbench = struct {
             .model_service = self.model_service_api,
             .simple_browser = &self.simple_browser,
             .extension_points = &self.extension_points,
-            .context_keys = Adapter.contextKeys,
+            .context_keys = &self.context_keys,
             .workspace = self.workspace,
             .trust_requests = self.trust_request_api,
             .terminal_completions = &self.terminal_controller.suggest.service,

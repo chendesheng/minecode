@@ -53,7 +53,7 @@ pub const Services = struct {
     model_service: @import("../../../editor/common/services/modelService.zig").IModelService,
     simple_browser: *SimpleBrowserManager,
     extension_points: *@import("../../services/extensions/common/extensionsRegistry.zig").ExtensionsRegistry,
-    context_keys: *const fn (*anyopaque) anyerror!*ContextKeyService,
+    context_keys: *ContextKeyService,
     workspace: *@import("../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService,
     trust_requests: @import("../../../platform/workspace/common/workspaceTrust.zig").IWorkspaceTrustRequestService,
     terminal_completions: *@import("../../contrib/terminalContrib/suggest/browser/terminalCompletionService.zig").TerminalCompletionService,
