@@ -1014,15 +1014,17 @@ pub const View = struct {
     /// default actions: a press places the caret, a drag selects, and the wheel
     /// scrolls the viewport. Returns true when the caret or selection changed.
     pub fn dispatchMouse(self: *View, event: *ui.MouseEvent) !bool {
+        const surface = self.renderSurface();
+        const delivered = event.current_target != null and event.document == surface.document();
         const widget = mouse_target.widgetFromEvent(self, event);
-        if (widget == null) try self.ensureRendered();
+        if (!delivered and widget == null) try self.ensureRendered();
         if (event.kind != .wheel) {
             const horizontal_hovered = self.isHorizontalScrollbarHit(event.x, event.y);
             const scrollbar = self.terminal_view_host.viewRef().scrollbarPart();
             if (scrollbar.setHorizontalHovered(horizontal_hovered)) self.invalidate();
             if (scrollbar.setHovered(!horizontal_hovered and mouseIsScrollbarHit(self, event.x, event.y))) self.invalidate();
         }
-        const mouse_target_data = widget orelse try self.mouseTargetAt(event.x, event.y);
+        const mouse_target_data = widget orelse try self.createMouseTarget(event.x, event.y, if (delivered) event.target else null);
         if (self.editor.on_did_mouse_event.hasListeners()) {
             try self.editor.on_did_mouse_event.fire(.{ .target = mouse_target_data, .event = event });
             if (event.default_prevented or event.propagation_stopped) return true;
@@ -1035,21 +1037,19 @@ pub const View = struct {
         }
         const glyph_line = if (widget == null and event.y >= self.top_inset_rows and event.x < self.editor.gutterGlyphWidth()) self.editor.viewLineAtViewportRow(event.y - self.top_inset_rows) else null;
         if (widget == null and try self.terminal_view_host.dispatchGlyphMarginMouse(glyph_line, event.x, event)) return true;
-        const surface = self.renderSurface();
-        const hit = if (event.kind == .move) hit: {
-            const mount_x = if (self.mount) |mount| mount.x else 0;
-            const mount_y = if (self.mount) |mount| mount.y else 0;
-            const node = try surface.motionTargetAt(event.x + mount_x, event.y + mount_y) orelse break :hit null;
-            if (self.ownsNode(node) and !self.nodeWithin(node, self.chrome_root)) {
-                if (self.zoneAt(event.x + mount_x, event.y + mount_y)) |zone_node| break :hit zone_node;
-            }
-            break :hit if (self.ownsNode(node)) node else null;
-        } else try self.elementAt(event.x, event.y);
-        const target = hit orelse (self.root_node orelse return false);
-        // A mounted editor can receive the bubbling DOM event directly.
-        // Keep mouse target and selection processing, without dispatching
-        // that same sample recursively into its containing control.
-        if (event.current_target == null or event.document != surface.document()) self.dispatchAt(target, event);
+        if (!delivered) {
+            const hit = if (event.kind == .move) hit: {
+                const mount_x = if (self.mount) |mount| mount.x else 0;
+                const mount_y = if (self.mount) |mount| mount.y else 0;
+                const node = try surface.motionTargetAt(event.x + mount_x, event.y + mount_y) orelse break :hit null;
+                if (self.ownsNode(node) and !self.nodeWithin(node, self.chrome_root)) {
+                    if (self.zoneAt(event.x + mount_x, event.y + mount_y)) |zone_node| break :hit zone_node;
+                }
+                break :hit if (self.ownsNode(node)) node else null;
+            } else try self.elementAt(event.x, event.y);
+            const target = hit orelse (self.root_node orelse return false);
+            self.dispatchAt(target, event);
+        }
         if (event.kind == .down and event.y >= self.top_inset_rows and event.x < self.editor.textAreaRight() and !self.pointInWidget(event.x, event.y)) {
             const row = event.y - self.top_inset_rows;
             if (row < self.editor.textHeight()) {
@@ -1243,9 +1243,16 @@ pub const View = struct {
     /// The mouse target for a cell, classified by the ported
     /// `MouseTargetFactory` subset.
     pub fn mouseTargetAt(self: *View, x: usize, y: usize) !editorBrowser.MouseTarget {
-        try self.ensureRendered();
+        if (self.mount == null) try self.ensureRendered();
+        return self.createMouseTarget(x, y, null);
+    }
+
+    // MouseHandler._createMouseTarget uses the last rendered geometry
+    // and the original target. Repainting can revoke hover during dispatch.
+    fn createMouseTarget(self: *View, x: usize, y: usize, target: ?*ui.Node) !editorBrowser.MouseTarget {
         return mouse_target.createMouseTarget(.{
             .context = self,
+            .event_target = target,
             .element_at = mouseElementAt,
             .content_widget_contains = mouseContentWidgetContains,
             .overlay_widget_contains = mouseOverlayWidgetContains,

@@ -55,6 +55,8 @@ pub const Geometry = struct {
 /// The terminal host surface the factory needs. All coordinates are cells.
 pub const TerminalMouseHost = struct {
     context: *anyopaque,
+    /// MouseHandler passes the DOM event target for a mounted editor.
+    event_target: ?*ui.Node = null,
     /// Returns the composed element under the pointer, if any.
     element_at: *const fn (context: *anyopaque, x: usize, y: usize) ?*ui.Node,
     content_widget_contains: *const fn (context: *anyopaque, x: usize, y: usize) bool,
@@ -76,7 +78,7 @@ pub const TerminalMouseHost = struct {
 /// Port of `MouseTargetFactory.createMouseTarget` for the terminal document.
 pub fn createMouseTarget(host: TerminalMouseHost, x: usize, y: usize) !MouseTarget {
     const geometry = host.geometry(host.context);
-    const element = host.element_at(host.context, x, y);
+    const element = host.event_target orelse host.element_at(host.context, x, y);
     const mouse_column = (x +| geometry.scroll_left) -| geometry.gutter_width +| 1;
 
     if (host.content_widget_contains(host.context, x, y)) {
