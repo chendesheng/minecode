@@ -80,6 +80,26 @@ to the editor label event. The terminal instance emits this event when
 either computed string changes. Icon and primary status events from the
 browser instance remain separate gaps.
 
+### Editor input label events
+
+The pinned `common/editor/editorGroupModel.ts` forwards an input label
+change as `EDITOR_LABEL`. Invalidating just the renamed tab misses sibling
+descriptions when a duplicate appears or disappears. The group invalidation
+above covers inactive inputs too. The following checks concern the label
+producers. Paths are relative to `src/vs/workbench/` in the pin.
+
+| Owner | Event contract and remaining differences |
+|---|---|
+| `common/editor/sideBySideEditorInput.ts` | Both children forward labels and capabilities. Dirty changes come from the primary. Disposing either closes the pair. The port rebuilds its owned display name before notifying observers and persists only explicit names. |
+| `common/editor/diffEditorInput.ts` | The pin computes labels on construction. The port now separates short, medium and long descriptions and titles, shortens medium paths and respects explicit names. An explicit name suppresses automatic descriptions. The terminal swap action also renews labels and subscriptions in place. Forced binary reopening remains absent. |
+| `contrib/searchEditor/browser/searchEditorInput.ts` and `searchEditor.ts` | Previously the label followed results. Configuration now changes after building a query and before starting it. The tab uses a trimmed query under 12 UTF-16 units or the first nine followed by three dots. A split surrogate becomes U+FFFD at the UTF-8 boundary. Backing search files, external configuration updates, workspace persistence and notebook search remain gaps. |
+| `contrib/files/browser/editors/fileEditorInput.ts` and `common/editor/textResourceEditorInput.ts` | Local file labels derive from the document. A move replaces the input through EditorService. The pin restricts overrides on the default file scheme. Preferred URI and custom label updates are incomplete. Text resource renames suppress equal visible names and descriptions remain fixed at construction. |
+| `contrib/webviewPanel/browser/webviewEditorInput.ts` | Setting a webview title emits a label event. Icon changes are missing. |
+| `contrib/multiDiffEditor/browser/multiDiffEditorInput.ts` | The pin observes source labels and resources together. The port forwards resolved source names but suppresses resource refresh events when the formatted name is unchanged. |
+| Extensions, image preview, preferences and untitled inputs | The mounted inputs use construction-time labels. Dynamic untitled names remain a gap. |
+
+### Search result model binding
+
 In the pin, `SearchResult.onModelAdded` subscribes to the model service
 and `FileMatch.createMatches` looks up the live model. The terminal tree
 uses those paths even when no editor has focus. A relative result keeps

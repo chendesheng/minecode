@@ -692,7 +692,9 @@ on allocations and input latency at the next release checkpoint.
 - [x] Deliver EDITOR_LABEL through EditorGroupView and EditorTitleControl.
   Inactive editor renames can disambiguate every tab. Multiple notifications
   in the same turn share one window presentation request.
-- [ ] Finish checking label changes against their upstream events.
+- [x] Finish checking label changes against their upstream events.
+  The [producer audit](workbench-audit.md#editor-input-label-events)
+  distinguishes implemented notifications from missing input capabilities.
 - [x] Move sidebar and panel placeholder updates out of paint.
   `PaneCompositePart.layoutComposite` receives placement and colors
   on layout and theme changes. The active body updates visibility when
@@ -1001,6 +1003,10 @@ Make each checker change in the same change as the corresponding migration.
 - [ ] Move owner-specific cases into their matching upstream test paths and
   register them in the owning layer roots. Preserve terminal integration
   scenarios and all existing behavior assertions.
+  Mounted query controls, independent Search Editor startup and the
+  submission label event run in `searchEditorModel.test.zig` through the
+  TUI root. Side-by-side and diff input lifetimes run in their respective
+  `test/browser/parts/editor/` suites through the workbench root.
   The composite bar and pane composite lifecycle cases now run from
   `compositeBar.test.zig` and `paneCompositePart.test.zig` in the
   workbench root. The mounted focus, visibility and Outline lookup
@@ -2537,3 +2543,15 @@ passed 123/123 steps and 1,010 tests. The fixed view filters selected
 984 tests. The TUI filter selected 26 preferences cases. These runs
 cover the new overlay parts and per-line projection. The installed
 checks and latency measurements above predate these changes.
+
+### Editor label batches on 2026-12-17
+
+On macOS arm64 with Zig 0.17.1 the first input batch exposed a compile
+error for an absent description. At `120057d07`,
+`zig build check test-workbench -Dtest-filter=EditorInput -Dfast-dev -j3 --summary all`
+passed 100/100 steps and 34 tests. The first Search Editor batch passed
+the architecture and compilation checks but assumed one queue dispatch
+would start the search. The regression now drives the window until
+completion and inspects the model inside the label listener. At
+`a2658c088`, `zig build test-tui -Dtest-filter=searchEditorModel -Dfast-dev -j3 --summary all`
+passed 93/93 steps and four tests.

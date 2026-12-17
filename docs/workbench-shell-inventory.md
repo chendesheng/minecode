@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `c66d6ece7`.
+This snapshot covers the 2026-12-17 working tree based on `95bd9a92b`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -290,7 +290,7 @@ entry and the generic workbench test fixture.
 
 | Previous entry point | Current owner and lifetime | Verification |
 | --- | --- | --- |
-| Tab label computation | EditorGroupView delivers model events to the title control. MultiEditorTabsControl retains names and shortened descriptions for the group. EditorPart delivers label format changes. TerminalEditorInput removes the instance listener before disposal. | Mounted duplicate rename, format update and terminal rename after panel transfer. |
+| Tab label computation | EditorGroupView delivers model events to the title control. MultiEditorTabsControl retains names and shortened descriptions for the group. EditorPart delivers label format changes. TerminalEditorInput removes the instance listener before disposal. | Mounted duplicate rename, format update, terminal rename after panel transfer and Search Editor submission. See the [input label audit](workbench-audit.md#editor-input-label-events) for per-input differences. |
 | Delayed services | InstantiationService queues activation in the descriptor owner and hands off early subscriptions. The CodeLens controller requests its cache after the model and option guards. | Child scope disposal, idle and explicit activation, early cancellation, diff pane enablement |
 | Desktop storage | DesktopMain initializes storage before Workbench construction. The window releases storage after the root service collection. | Failure before adoption, disposal before startup, profile and workspace reload |
 | Host startup callbacks | DesktopMain supplies window-scoped registries. Workbench.startup starts contributions and serializers before WorkbenchContextKeysHandler and parts. BlockRestore can use the root context service. NativeWindow is created after startup returns. | Startup ordering, duplicate startup, disposal before startup, restore and reload tests |

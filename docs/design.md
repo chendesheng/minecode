@@ -2952,7 +2952,11 @@ implementation and records remaining differences.
   a pinned Search Editor with its own query, case/word/regex options, context
   line count, and include/exclude filters. Its query form mounts in the pane's
   document above the results. Enter or the title action runs the
-  query in place. The generated results show source syntax and match
+  query in place. Submitting a nonempty query updates the in-memory
+  Search Editor configuration and tab name before the search starts.
+  An empty submission leaves the previous results and name in place.
+  Tab names use the trimmed query and the upstream UTF-16 length limit.
+  The generated results show source syntax and match
   highlights. Enter or double-click opens a result at its source location.
   `Enter` opens a match or toggles a folder/file. `Left` / `Right`
   collapse or expand, `Delete` dismisses, and `Alt-Enter` replaces the
