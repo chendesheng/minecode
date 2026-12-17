@@ -148,7 +148,7 @@ pub const Extensions = struct {
     editor_service: EditorService,
     active_editor_listener: ?usize = null,
     workspace_listener: ?usize = null,
-    model_added_listener: ?usize = null,
+    model_added_listener: ?@import("../../../base/common/event.zig").SignalSubscription = null,
     model_removed_listener: ?usize = null,
     visible_editors_listener: ?usize = null,
     group_model_listener: ?usize = null,
@@ -1884,7 +1884,7 @@ pub const Extensions = struct {
 
     fn documentsSynchronizeHost(context: *anyopaque, resolved: @import("../../../editor/common/services/resolverService.zig").IResolvedTextEditorModel) !void {
         const self: *Extensions = @ptrCast(@alignCast(context));
-        const document: *EditorDocument = @ptrCast(@alignCast(resolved.context));
+        const document = resolved.document orelse return error.UnableToResolveResource;
         try self.models.addTrackedDocument(document);
     }
 
@@ -2256,11 +2256,8 @@ pub const Extensions = struct {
     fn registerEditorListeners(self: *Extensions) !void {
         errdefer self.unregisterEditorListeners();
         const model_service = self.services.model_service;
-        self.model_added_listener = try model_service.on_model_added.listen(self, onModelAdded);
         self.model_removed_listener = try model_service.on_model_removed.listen(self, onModelRemoved);
-        const existing = try model_service.getModels(self.allocator);
-        defer self.allocator.free(existing);
-        for (existing) |model| try onModelAdded(model, self);
+        self.model_added_listener = try documents_and_editors.observeDocuments(model_service, self.allocator, &self.models, documents_and_editors.ModelCollection.addTrackedDocument);
         self.active_editor_listener = try self.editor_service.onDidActiveEditorChange().listen(self, onActiveEditorChanged);
         self.visible_editors_listener = try self.editor_service.onDidVisibleEditorsChange().listen(self, onVisibleEditorsChanged);
         const part = self.editor_service.part;
@@ -2270,17 +2267,12 @@ pub const Extensions = struct {
         self.remove_group_listener = try part.on_did_remove_group.listen(self, onGroupChanged);
         self.move_group_listener = try part.on_did_move_group.listen(self, onGroupChanged);
     }
-    fn onModelAdded(model: @import("../../../editor/common/services/resolverService.zig").IResolvedTextEditorModel, self: *Extensions) !void {
-        const document: *EditorDocument = @ptrCast(@alignCast(model.context));
-        try self.models.addTrackedDocument(document);
-    }
-
     fn onModelRemoved(model: @import("../../../editor/common/services/resolverService.zig").IResolvedTextEditorModel, self: *Extensions) !void {
         self.models.removeTrackedModel(model.textEditorModel);
     }
 
     fn unregisterEditorListeners(self: *Extensions) void {
-        if (self.model_added_listener) |id| self.services.model_service.on_model_added.unlisten(id);
+        if (self.model_added_listener) |listener| listener.dispose();
         if (self.model_removed_listener) |id| self.services.model_service.on_model_removed.unlisten(id);
         self.model_added_listener = null;
         self.model_removed_listener = null;

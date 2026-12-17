@@ -120,7 +120,7 @@ test "markerDecorationsService: initialize existing models and clear transient d
     defer added.deinit();
     var removed = Emitter(Model).init(a);
     defer removed.deinit();
-    var fixture = Fixture{ .model = .{ .context = model.model, .textEditorModel = model.model, .onWillDispose = &model.model._onWillDispose, .readonly = false } };
+    var fixture = Fixture{ .model = .{ .textEditorModel = model.model, .onWillDispose = &model.model._onWillDispose, .readonly = false } };
     {
         const service = try MarkerDecorationsService.init(a, &marker_service);
         defer service.deinit();

@@ -11,9 +11,9 @@ const instantiation = @import("../../../platform/instantiation/common/instantiat
 pub const text_model_service_id = instantiation.ServiceIdentifier(ITextModelService, "textModelService");
 
 pub const IResolvedTextEditorModel = struct {
-    /// The native model owner. The concrete service, not clients of this
-    /// interface, unwraps the editor document at the platform boundary.
-    context: *anyopaque,
+    /// Borrowed for the lifetime of the resolved model. Standalone editor
+    /// models can participate in editor services without a native document.
+    document: ?*@import("editorDocument.zig").EditorDocument = null,
     textEditorModel: *TextModel,
     onWillDispose: *Emitter(void),
     readonly: bool,

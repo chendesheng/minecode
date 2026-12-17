@@ -104,7 +104,7 @@ test "DocumentSemanticTokensFeature: theme changes clear semantic tokens and ref
     }, &registry, &window, null, null, themes.interface());
     defer feature.dispose();
     const model = fixture.model;
-    try added.fire(.{ .context = &fixture, .textEditorModel = model, .onWillDispose = &disposing, .readonly = false });
+    try added.fire(.{ .textEditorModel = model, .onWillDispose = &disposing, .readonly = false });
     for (1..3) |id| {
         if (id == 2) {
             themes.foreground = 2;

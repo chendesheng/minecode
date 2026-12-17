@@ -821,7 +821,7 @@ pub const TextModelResolverService = struct {
     pub fn observeDocuments(self: *TextModelResolverService, owner: anytype, comptime attach: fn (@TypeOf(owner), *EditorDocument) void) !event_mod.SignalSubscription {
         const Observer = struct {
             fn added(model: resolver.IResolvedTextEditorModel, client: @TypeOf(owner)) !void {
-                if (model.textEditorModel.shouldSynchronizeModel()) attach(client, @ptrCast(@alignCast(model.context)));
+                if (model.textEditorModel.shouldSynchronizeModel()) attach(client, model.document orelse return);
             }
         };
         const models = self.modelService();
@@ -900,7 +900,7 @@ pub const TextModelResolverService = struct {
     };
 
     pub fn documentOf(reference: resolver.ModelReference) *EditorDocument {
-        return @ptrCast(@alignCast(reference.object.context));
+        return reference.object.document.?;
     }
 };
 
@@ -1049,7 +1049,7 @@ const ResourceModelCollection = struct {
         }
 
         fn modelInterface(self: *Entry) resolver.IResolvedTextEditorModel {
-            return .{ .context = self.document, .textEditorModel = self.document.model, .onWillDispose = &self.document.on_will_dispose, .readonly = self.readonly };
+            return .{ .document = self.document, .textEditorModel = self.document.model, .onWillDispose = &self.document.on_will_dispose, .readonly = self.readonly };
         }
 
         fn acquire(self: *Entry) resolver.ModelReference {

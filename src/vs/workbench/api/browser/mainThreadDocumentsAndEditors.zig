@@ -277,6 +277,32 @@ const model_events = @import("../../../editor/common/textModelEvents.zig");
 const EOL = @import("../../../editor/common/core/misc/eolCounter.zig").EOL;
 const rpc = @import("../../services/extensions/common/rpcProtocol.zig");
 
+/// MainThreadDocumentAndEditorStateComputer subscribes before computing
+/// the initial state. The native clients borrow the same document the RPC
+/// mirror tracks. Each client owns its per-document disposal listeners.
+pub fn observeDocuments(
+    models: @import("../../../editor/common/services/modelService.zig").IModelService,
+    allocator: Allocator,
+    owner: anytype,
+    comptime attach: anytype,
+) !@import("../../../base/common/event.zig").SignalSubscription {
+    const Observer = struct {
+        fn added(model: @import("../../../editor/common/services/resolverService.zig").IResolvedTextEditorModel, client: @TypeOf(owner)) !void {
+            if (!model.textEditorModel.shouldSynchronizeModel()) return;
+            const document = model.document orelse return;
+            if (@TypeOf(attach(client, document)) == void) {
+                attach(client, document);
+            } else try attach(client, document);
+        }
+    };
+    const listener = try models.on_model_added.listenDisposable(owner, Observer.added);
+    errdefer listener.dispose();
+    const existing = try models.getModels(allocator);
+    defer allocator.free(existing);
+    for (existing) |model| try Observer.added(model, owner);
+    return listener;
+}
+
 pub const ModelCollection = struct {
     allocator: Allocator,
     host: Host,

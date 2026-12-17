@@ -34,7 +34,7 @@ pub const TextResourceEditorInput = struct {
     pub fn initFromReference(allocator: std.mem.Allocator, reference: ModelReference, description: []const u8) !*TextResourceEditorInput {
         var owned = reference;
         errdefer owned.dispose();
-        const document: *EditorDocument = @ptrCast(@alignCast(reference.object.context));
+        const document = reference.object.document orelse return error.UnableToResolveResource;
         return initResolved(allocator, document, description, owned);
     }
 
