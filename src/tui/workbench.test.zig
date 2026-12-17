@@ -25132,6 +25132,7 @@ test "Workbench: breadcrumbs editor-type dropdown switches between Text Editor a
     const md_tab = pane.tabs.items[0];
     try std.testing.expect(md_tab.markdown_preview != null);
     try std.testing.expectEqualStrings("vscode.markdown.preview.editor", md_tab.input.editor_id.?);
+    try std.testing.expectEqualStrings("vscode.markdown.preview.editor", wb.context_keys.getValue("activeCustomEditorId").string);
     try std.testing.expectEqualStrings("Markdown Preview", control.editor_type_label.?);
 
     try renderFrame(wb, &out.writer);
@@ -25151,6 +25152,7 @@ test "Workbench: breadcrumbs editor-type dropdown switches between Text Editor a
     try chooseContextMenuItem(wb, "Text Editor");
     try std.testing.expect(md_tab.markdown_preview == null);
     try std.testing.expectEqualStrings("default", md_tab.input.editor_id.?);
+    try std.testing.expectEqualStrings("", wb.context_keys.getValue("activeCustomEditorId").string);
     try std.testing.expectEqualStrings("Text Editor", control.editor_type_label.?);
 
     // Ctrl+Shift+V (markdown.togglePreview) also updates the dropdown label.

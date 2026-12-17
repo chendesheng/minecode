@@ -61,6 +61,9 @@ const SignalSubscription = @import("../../../../base/common/event.zig").SignalSu
 /// and per-group title overlays. Project the active group's pane into that
 /// scope, and update cross-group visibility only when visible editors change.
 pub const EditorGroupContextKeys = struct {
+    allocator: Allocator,
+    providers: []const editor_groups.IEditorGroupContextKeyProvider,
+    registered: []contextkeys.IContextKey,
     editors: @import("../../../services/editor/common/editorService.zig").IEditorService,
     active_listener: SignalSubscription = undefined,
     visible_listener: SignalSubscription = undefined,
@@ -73,8 +76,19 @@ pub const EditorGroupContextKeys = struct {
     is_in_diff_editor: contextkeys.IContextKey,
     diff_keys: @import("../../../../editor/browser/widget/diffEditor/diffEditorWidget.zig").DiffEditorContextKeys,
 
-    pub fn bind(self: *@This(), keys: contextkeys.IContextKeyService, editors: @import("../../../services/editor/common/editorService.zig").IEditorService) !void {
+    pub fn bind(self: *@This(), allocator: Allocator, keys: contextkeys.IContextKeyService, editors: @import("../../../services/editor/common/editorService.zig").IEditorService, providers: []const editor_groups.IEditorGroupContextKeyProvider) !void {
+        const registered = try allocator.alloc(contextkeys.IContextKey, providers.len);
+        errdefer allocator.free(registered);
+        for (providers, registered, 0..) |provider, *key, index| {
+            for (providers[0..index]) |previous| {
+                if (std.mem.eql(u8, previous.context_key, provider.context_key)) return error.DuplicateContextKeyProvider;
+            }
+            key.* = try keys.createKey(provider.context_key, provider.default);
+        }
         self.* = .{
+            .allocator = allocator,
+            .providers = providers,
+            .registered = registered,
             .editors = editors,
             .diff_keys = try .init(keys),
             .can_toggle_readonly = try keys.createKey("activeEditorCanToggleReadonly", .{ .boolean = false }),
@@ -88,7 +102,7 @@ pub const EditorGroupContextKeys = struct {
         self.active_listener = try editors.on_did_active_editor_change.listenSignal(self, observeActiveEditor);
         errdefer self.active_listener.dispose();
         self.visible_listener = try editors.on_did_visible_editors_change.listenSignal(self, updateVisibleEditors);
-        try self.observeActiveEditor();
+        errdefer self.visible_listener.dispose();
         try self.updateVisibleEditors();
     }
 
@@ -96,12 +110,14 @@ pub const EditorGroupContextKeys = struct {
         self.active_listener.dispose();
         self.visible_listener.dispose();
         self.diff_keys.activate(null);
+        self.allocator.free(self.registered);
     }
 
     fn observeActiveEditor(self: *@This()) !void {
         const pane = self.editors.activeEditorPane();
         const tab = if (pane) |p| @import("editorPane.zig").Tab.fromInterface(p) else null;
         self.diff_keys.activate(if (tab) |t| t.activeDiffWidget() else null);
+        for (self.providers, self.registered) |provider, key| key.set(provider.get_group_context_key_value(pane));
         const diff = if (tab) |t| t.diff else null;
         const multi = if (tab) |t| t.isMultiDiff() else false;
         self.active_editor_pane.set(.{ .string = if (pane) |p| p.getId() else "" });
@@ -115,11 +131,8 @@ pub const EditorGroupContextKeys = struct {
     }
 
     fn updateVisibleEditors(self: *@This()) !void {
-        // A virtualized multi-diff can change its active control without
-        // changing the active editor input.
-        const pane = self.editors.activeEditorPane();
-        const tab = if (pane) |p| @import("editorPane.zig").Tab.fromInterface(p) else null;
-        self.diff_keys.activate(if (tab) |t| t.activeDiffWidget() else null);
+        // A retained pane can switch controls without changing its input.
+        try self.observeActiveEditor();
         var inputs = self.editors.visibleEditors();
         while (inputs.next()) |input| {
             if (@import("../../../common/editor/diffEditorInput.zig").is(input) != null) {

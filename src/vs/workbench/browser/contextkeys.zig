@@ -1,6 +1,7 @@
 // Port of the layout, working-copy and window context bindings in
 // `src/vs/workbench/browser/contextkeys.ts`. A terminal has one main window.
 const contextkeys = @import("../../platform/contextkey/common/contextkey.zig");
+const groups = @import("../services/editor/common/editorGroupsService.zig");
 const editor_service = @import("../services/editor/common/editorService.zig");
 const workspace = @import("../services/workspaces/common/workspaceContextService.zig");
 const SignalSubscription = @import("../../base/common/event.zig").SignalSubscription;
@@ -19,7 +20,6 @@ const Editor = @import("../../editor/browser/widget/codeEditor/codeEditorWidgetT
 pub const WindowContextState = struct {
     active_editor: ?*Editor,
     editor_part_modal: bool = false,
-    custom_editor_id: []const u8,
     editor_focused: bool,
     sidebar_focused: bool,
     sidebar_visible: bool,
@@ -66,7 +66,6 @@ const WindowContextKeys = struct {
     parameter_hints_multiple: contextkeys.IContextKey,
     quick_diff_decoration_count: contextkeys.IContextKey,
     dirty_diff_visible: contextkeys.IContextKey,
-    active_custom_editor_id: contextkeys.IContextKey,
     side_bar_focus: contextkeys.IContextKey,
     status_bar_focus: contextkeys.IContextKey,
     legacy_status_bar_focus: contextkeys.IContextKey,
@@ -119,7 +118,6 @@ const WindowContextKeys = struct {
             .quick_diff_decoration_count = try service.createKey("quickDiffDecorationCount", .{ .number = 0 }),
             .dirty_diff_visible = try service.createKey("dirtyDiffVisible", .{ .boolean = false }),
             .editor_lang_id = try service.createKey("editorLangId", .{ .string = "" }),
-            .active_custom_editor_id = try service.createKey("activeCustomEditorId", .{ .string = "" }),
             .editor_text_focus = try service.createKey("editorTextFocus", .{ .boolean = false }),
             .text_input_focus = try service.createKey("textInputFocus", .{ .boolean = false }),
             .editor_tab_moves_focus = try service.createKey("editorTabMovesFocus", .{ .boolean = false }),
@@ -203,6 +201,7 @@ pub const WorkbenchContextKeysHandler = struct {
             descriptors.dependency(tab_focus.tab_focus_id),
             descriptors.dependency(workspace.workspace_context_service_id),
             descriptors.dependency(editor_service.editor_service_id),
+            descriptors.dependency(groups.editor_groups_service_id),
             descriptors.dependency(working_copy.working_copy_service_id),
         },
     };
@@ -252,7 +251,8 @@ pub const WorkbenchContextKeysHandler = struct {
         errdefer layout.on_did_change_panel_position.unlisten(self.position_listener);
         self.alignment_listener = try layout.on_did_change_panel_alignment.listen(self, onPanelAlignment);
         errdefer layout.on_did_change_panel_alignment.unlisten(self.alignment_listener);
-        try self.group_keys.bind(keys, (try accessor.get(editor_service.editor_service_id)).*);
+        const providers = (try accessor.get(groups.editor_groups_service_id)).context_key_providers;
+        try self.group_keys.bind(allocator, keys, (try accessor.get(editor_service.editor_service_id)).*, providers);
         errdefer self.group_keys.dispose();
         self.tab_listener = try self.tab_mode.on_did_change_tab_focus.listenSignal(self, updateTabFocus);
         errdefer self.tab_listener.dispose();
@@ -294,7 +294,6 @@ pub const WorkbenchContextKeysHandler = struct {
         const scm_active = std.mem.eql(u8, state.active_activity, "scm");
         keys.editor_focus.set(.{ .boolean = state.editor_focused });
         keys.editor_part_modal.set(.{ .boolean = state.editor_part_modal });
-        keys.active_custom_editor_id.set(.{ .string = state.custom_editor_id });
         keys.side_bar_focus.set(.{ .boolean = state.sidebar_focused });
         keys.status_bar_focus.set(.{ .boolean = state.statusbar_focused });
         keys.legacy_status_bar_focus.set(.{ .boolean = state.statusbar_focused });

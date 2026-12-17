@@ -1335,6 +1335,7 @@ pub const TerminalWorkbench = struct {
         _ = try self.services.set(@import("../services/output/common/output.zig").output_service_id, &self.output_api);
         _ = try self.services.set(views_service.views_service_id, &self.views_api);
         self.editor_groups_api = self.part.interface();
+        self.editor_groups_api.context_key_providers = &@import("../workbench.common.main.zig").editor_group_context_key_providers;
         _ = try self.services.set(editor_groups.editor_groups_service_id, &self.editor_groups_api);
         _ = try self.services.set(code_editor_service.code_editor_service_id, &self.code_editor_api);
         self.code_editors.opening = .{ .context = &self.editor_opening, .open = editor_service_mod.EditorOpening.requestOpenCodeEditor };
@@ -3091,13 +3092,11 @@ pub const TerminalWorkbench = struct {
         const handler = self.core.context_handler orelse return;
         const active = self.activeTab();
         const terminal_editor = if (active) |tab| tab.terminal_control != null else false;
-        const markdown_preview = if (active) |tab| tab.markdown_preview != null else false;
         const target = Editor.fromInterface(self.code_editor_api.getFocusedCodeEditor() orelse self.code_editor_api.getActiveCodeEditor());
         const geometry_value = self.geometry();
         handler.updateWindowContext(.{
             .active_editor = target,
             .editor_part_modal = self.part.modal.view != null and self.focus == .editor,
-            .custom_editor_id = if (markdown_preview and active.?.file_input != null) "vscode.markdown.preview.editor" else "",
             .editor_focused = self.focus == .editor,
             .sidebar_focused = self.focus == .sidebar and geometry_value.sidebarShown(),
             .sidebar_visible = geometry_value.sidebarShown(),

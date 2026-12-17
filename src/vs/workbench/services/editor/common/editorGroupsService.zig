@@ -87,7 +87,17 @@ pub const editor_groups_service_id = instantiation.ServiceIdentifier(IEditorGrou
 /// Portable arrangement currently supported by the binary terminal grid.
 pub const GroupsArrangement = enum { EVEN, MAXIMIZE };
 
+/// Static providers are registered at composition and live for the window.
+/// The terminal exposes the active pane of the group to each provider.
+pub const IEditorGroupContextKeyProvider = struct {
+    const Value = @import("../../../../platform/contextkey/common/contextkey.zig").ContextKeyValue;
+    context_key: []const u8,
+    default: Value,
+    get_group_context_key_value: *const fn (?editor_mod.IVisibleEditorPane) Value,
+};
+
 pub const IEditorGroupsService = struct {
+    context_key_providers: []const IEditorGroupContextKeyProvider = &.{},
     context: *anyopaque,
     active_group: *const fn (*anyopaque) ?IEditorGroup,
     get_group: *const fn (*anyopaque, GroupIdentifier) ?IEditorGroup,

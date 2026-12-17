@@ -30,6 +30,10 @@ pub fn registerEditorStylesheets(document: *@import("ui").Document) !void {
 
 pub const registerEditorShortcutKeybindings = editor_all.registerShortcutKeybindings;
 
+pub const editor_group_context_key_providers = [_]@import("services/editor/common/editorGroupsService.zig").IEditorGroupContextKeyProvider{
+    @import("contrib/customEditor/browser/customEditors.zig").active_custom_editor_context_key_provider,
+};
+
 pub fn createServices(allocator: std.mem.Allocator) !ServiceCollection {
     var services = ServiceCollection.init(allocator);
     errdefer services.deinit();
