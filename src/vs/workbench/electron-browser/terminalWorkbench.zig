@@ -1574,8 +1574,6 @@ pub const TerminalWorkbench = struct {
         errdefer self.multi_diff_sources.deinit();
         self.multi_diff_sources_api = self.multi_diff_sources.interface();
 
-        try self.layout.setSize(.sidebar, 28);
-
         for (activity_bar_mod.default_activities) |activity| {
             try self.activity_bar_part.addActivity(activity);
         }
@@ -2155,7 +2153,6 @@ pub const TerminalWorkbench = struct {
     }
 
     fn onGridChanged(_: void, self: *TerminalWorkbench) !void {
-        self.layout.layout();
         self.updatePartFocus() catch {};
         self.requestFrame();
     }

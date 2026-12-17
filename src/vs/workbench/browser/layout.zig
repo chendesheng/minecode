@@ -1,7 +1,9 @@
 // Portable part of `src/vs/workbench/browser/layout.ts`.
 //
 // The workbench grid lays out the parts and delegates sash resizing to
-// SplitView. The terminal shell supplies cell sizes and paints the parts.
+// SplitView. The terminal shell supplies the client dimensions. The grid
+// starts at SidebarPart's 28-column width, in place of the browser's
+// min(300px, width / 4). Restored profile sizes take precedence.
 // The browser DOM grid, CSS pixel offsets, floating panels and auxiliary
 // windows have no single-terminal equivalent; portable part state remains.
 
@@ -299,6 +301,11 @@ pub const Layout = struct {
     /// listener waits for restored groups, as in Layout.initLayout.
     pub fn initLayout(self: *Layout, part: anytype, context_service: *const WorkspaceContextService) !void {
         self.workspace_context_service = context_service;
+        if (self.terminal_geometry) |geometry| {
+            if (self.size(.sidebar) == 0) {
+                self.states[@backingInt(Parts.sidebar)].size = try self.applyPrimarySize(.sidebar, geometry.sidebar_part.width);
+            }
+        }
         self.editor_listeners = .{ .restored = &part.when_restored, .active_editor_event = &part.service.on_did_active_editor_change };
         const listeners = &self.editor_listeners.?;
         errdefer {
@@ -866,12 +873,19 @@ pub const Layout = struct {
         }
     }
 
+    // The grid owns geometry. Listeners see the completed layout and
+    // can update focus or request presentation without arranging parts.
+    fn layoutChanged(self: *Layout) !void {
+        if (self.grid_ready) self.layout();
+        try self.on_did_change.fire({});
+    }
+
     fn visibilityChanged(self: *Layout, part: Parts, visible: bool) !void {
         const state = &self.states[@backingInt(part)];
         if (state.visible == visible) return;
         state.visible = visible;
         try self.on_did_change_part_visibility.fire(.{ .part_id = part, .visible = visible });
-        try self.on_did_change.fire({});
+        try self.layoutChanged();
     }
 
     pub fn isVisible(self: *const Layout, part: Parts) bool {
@@ -984,7 +998,7 @@ pub const Layout = struct {
         }
         // Group resize also needs the normal layout event when no outer part
         // size changed (or a constrained value was already at its limit).
-        try self.on_did_change.fire({});
+        try self.layoutChanged();
     }
 
     fn applyPrimarySize(self: *Layout, part: Parts, value: usize) !usize {
@@ -1003,7 +1017,7 @@ pub const Layout = struct {
         const constrained = try self.applyPrimarySize(part, value);
         if (self.states[index].size == constrained) return;
         self.states[index].size = constrained;
-        try self.on_did_change.fire({});
+        try self.layoutChanged();
     }
 
     pub fn size(self: *const Layout, part: Parts) usize {
@@ -1024,7 +1038,7 @@ pub const Layout = struct {
         self.workbench_grid.onSashEnd();
         self.workbench_grid.last_sidebar_click = null;
         self.sidebar_position = position;
-        try self.on_did_change.fire({});
+        try self.layoutChanged();
     }
 
     pub fn getSideBarPosition(self: *const Layout) Position {
@@ -1075,7 +1089,7 @@ pub const Layout = struct {
         }
         const wanted = if (isHorizontal(position)) self.panel_last_non_maximized_height else self.panel_last_non_maximized_width;
         self.states[@backingInt(Parts.panel)].size = try self.applyPrimarySize(.panel, wanted);
-        try self.on_did_change.fire({});
+        try self.layoutChanged();
         if (had_focus) focusPartContext(self, .panel);
         try self.on_did_change_panel_position.fire(position);
     }
@@ -1086,7 +1100,7 @@ pub const Layout = struct {
         if (self.panel_alignment == alignment) return;
         self.panel_alignment = alignment;
         self.workbench_grid.onSashEnd();
-        try self.on_did_change.fire({});
+        try self.layoutChanged();
         try self.on_did_change_panel_alignment.fire(alignment);
     }
 
@@ -1233,7 +1247,7 @@ pub const Layout = struct {
         if (state.@"panel.alignment") |alignment| {
             if (alignment != .center and isHorizontal(self.panel_position) and self.isPanelMaximized()) try self.setEditorHidden(false);
             self.panel_alignment = alignment;
-            try self.on_did_change.fire({});
+            try self.layoutChanged();
             try self.on_did_change_panel_alignment.fire(alignment);
         }
     }
@@ -1361,7 +1375,7 @@ pub const Layout = struct {
             }
             self.setZenLineNumbers(false);
         }
-        if (!skip_layout) try self.on_did_change.fire({});
+        if (!skip_layout) try self.layoutChanged();
         host.focus_part(host.context, if (self.isVisible(focused)) focused else .editor);
         try self.fireZenModeChanged();
     }
@@ -1393,7 +1407,7 @@ pub const Layout = struct {
                 self.zen_tabs = override;
             }
         }
-        try self.on_did_change.fire({});
+        try self.layoutChanged();
     }
 
     fn affects(change: ?config_keys.Change, key: []const u8) bool {
@@ -1439,7 +1453,7 @@ pub const Layout = struct {
         const effective = active and !disable;
         if (self.main_editor_centered_effective != effective) {
             self.main_editor_centered_effective = effective;
-            if (!skip_layout) try self.on_did_change.fire({});
+            if (!skip_layout) try self.layoutChanged();
         }
         try self.on_did_change_main_editor_centered.fire(active);
     }
