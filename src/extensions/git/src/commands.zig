@@ -314,7 +314,6 @@ pub const CommandContribution = struct {
         focus_editor: *const fn (*anyopaque) void,
         files_changed: *const fn (*anyopaque, []const FileChange) void,
         request_frame: *const fn (*anyopaque) void,
-        refresh: *const fn (*anyopaque) void,
     };
 
     pub const Services = struct {
@@ -2105,7 +2104,8 @@ pub const CommandContribution = struct {
     }
 
     fn refresh(self: *CommandContribution) !void {
-        self.host.refresh(self.host.context);
+        const repository = self.model.repository orelse return;
+        try repository.runRefresh();
     }
 
     fn commit(self: *CommandContribution) !void {

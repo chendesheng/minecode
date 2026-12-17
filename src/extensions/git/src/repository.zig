@@ -1351,6 +1351,22 @@ pub const Repository = struct {
         self.updateModelState();
     }
 
+    /// CommandCenter.refresh targets the selected repository. Publish even
+    /// an empty ref delta so a scrolled Graph can leave the outdated state.
+    pub fn runRefresh(self: *Repository) !void {
+        const operation = operation_mod.refresh;
+        try self.operations.start(operation);
+        self.updateOperationUi();
+        defer self.updateOperationUi();
+        const result = self.refresh();
+        self.operations.end(operation);
+        self.on_did_run_operation.fire(.{
+            .operation = operation,
+            .failure = if (result) |_| null else |err| err,
+        }) catch {};
+        return result;
+    }
+
     pub fn updateModelState(self: *Repository) void {
         self.refresh() catch {};
         _ = self.refreshHistoryRefs(true);

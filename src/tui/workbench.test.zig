@@ -14983,9 +14983,12 @@ test "Workbench: git scm integration, shared working files and read-only revisio
     try std.testing.expectEqualStrings("changes", visible_views[0].id);
     try std.testing.expectEqualStrings("graph", visible_views[1].id);
 
-    workbench.refreshGitStatus();
     const history_view = workbench.scm.history.?;
-    try history_view.refresh(.reload);
+    history_view.scroll = 1;
+    history_view.onHistoryItemRefsChanged(true);
+    try std.testing.expect(history_view.isOutdated());
+    try workbench.commands.execute("git.refresh");
+    try std.testing.expect(!history_view.isOutdated());
     try pumpHistoryForTests(workbench);
     try std.testing.expect(history_view.view_models.len > 0);
     try std.testing.expect(history_view.rows.items.len > 0);
@@ -15248,7 +15251,7 @@ test "Workbench: git scm integration, shared working files and read-only revisio
     try std.testing.expectEqual(initial_tabs + 4, workbench.tabCount());
 
     // Reopening from the rebuilt SCM rows refreshes and activates the same tab.
-    workbench.refreshGitStatus();
+    workbench.scm.refreshActiveRepository();
     const refreshed_resource = provider.groups[2].resources.items[0];
     try std.testing.expectEqualStrings("a.txt", refreshed_resource.relative_path);
     try workbench.scm.changes.?.openResource(&refreshed_resource.iface);
@@ -19844,7 +19847,7 @@ test "Workbench: git scm integration resolves a Git revision and an outside work
     try repo.dir.writeFile(io, .{ .sub_path = "tracked.txt", .data = "new revision\n" });
     try std.testing.expect(try runGitTest(a, root, &.{ "add", "tracked.txt" }));
     try std.testing.expect(try runGitTest(a, root, &.{ "-c", "commit.gpgsign=false", "commit", "-m", "second" }));
-    wb.refreshGitStatus();
+    wb.scm.refreshActiveRepository();
     const deadline = wb.git_extension.provider.change_deadline.at orelse return error.MissingProviderDeadline;
     try expectLine(original.model, 1, "revision");
     for (0..1000) |_| {
@@ -20168,7 +20171,7 @@ test "Workbench: git scm integration stays empty without the Git extension" {
     try std.testing.expect(!wb.file_service_api.hasProvider(revision));
     try wb.setWorkspaceFolders(&.{root});
     try wb.openPath(path);
-    wb.refreshGitStatus();
+    wb.scm.refreshActiveRepository();
     _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
     try std.testing.expect(wb.scm.changes != null);
     try std.testing.expectEqual(0, wb.scm.service_api.?.repositoryCount());
@@ -22729,7 +22732,7 @@ test "Workbench: git sync pushes commits created outside the workbench from both
     try tmp.dir.writeFile(io, .{ .sub_path = "local/a.txt", .data = "one\ntwo\n" });
     if (!try runGitTest(allocator, local_root, &.{ "add", "a.txt" })) return error.SkipZigTest;
     if (!try runGitTest(allocator, local_root, &.{ "-c", "commit.gpgsign=false", "commit", "-m", "external" })) return error.SkipZigTest;
-    workbench.refreshGitStatus();
+    workbench.scm.refreshActiveRepository();
     try std.testing.expectEqual(@as(usize, 1), provider.repository.stateRef().head.?.ahead.?);
 
     const sync_entry = workbench.statusbar.main_part.model.findEntry("status.scm.1") orelse return error.TestExpectedStatusEntry;
@@ -22754,7 +22757,7 @@ test "Workbench: git sync pushes commits created outside the workbench from both
     try tmp.dir.writeFile(io, .{ .sub_path = "local/a.txt", .data = "one\ntwo\nthree\n" });
     if (!try runGitTest(allocator, local_root, &.{ "add", "a.txt" })) return error.SkipZigTest;
     if (!try runGitTest(allocator, local_root, &.{ "-c", "commit.gpgsign=false", "commit", "-m", "external again" })) return error.SkipZigTest;
-    workbench.refreshGitStatus();
+    workbench.scm.refreshActiveRepository();
     try std.testing.expectEqual(@as(usize, 1), provider.repository.stateRef().head.?.ahead.?);
 
     try std.testing.expect(try workbench.showActivityById("scm"));
@@ -22851,7 +22854,7 @@ test "Workbench: git sync waits for a silent slow push" {
     try tmp.dir.writeFile(io, .{ .sub_path = "local/a.txt", .data = "one\ntwo\n" });
     if (!try runGitTest(allocator, local_root, &.{ "add", "a.txt" })) return error.SkipZigTest;
     if (!try runGitTest(allocator, local_root, &.{ "-c", "commit.gpgsign=false", "commit", "-m", "external" })) return error.SkipZigTest;
-    workbench.refreshGitStatus();
+    workbench.scm.refreshActiveRepository();
     try std.testing.expectEqual(@as(usize, 1), provider.repository.stateRef().head.?.ahead.?);
 
     var frame: std.Io.Writer.Allocating = .init(allocator);
@@ -22997,7 +23000,7 @@ test "Workbench: git commit dialogs cover smart commit, empty commit and signoff
     try std.testing.expect(scm_repository.provider.execute_command != null);
     // An unstaged change with no staged changes asks for smart commit.
     try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = "changed\n" });
-    workbench.refreshGitStatus();
+    workbench.scm.refreshActiveRepository();
     scm_repository.input.setValue("smart", false);
     try std.testing.expect(workbench.scm.changes.?.commitInput());
     try std.testing.expect(workbench.isDialogOpen());
@@ -23019,7 +23022,7 @@ test "Workbench: git commit dialogs cover smart commit, empty commit and signoff
     try std.testing.expectEqualStrings("", std.mem.trim(u8, smart_status.?, " \t\r\n"));
 
     // A clean worktree offers the Create Empty Commit prompt.
-    workbench.refreshGitStatus();
+    workbench.scm.refreshActiveRepository();
     scm_repository.input.setValue("empty", false);
     try std.testing.expect(workbench.scm.changes.?.commitInput());
     try std.testing.expect(workbench.isDialogOpen());
@@ -23038,7 +23041,7 @@ test "Workbench: git commit dialogs cover smart commit, empty commit and signoff
     try workbench.setUserConfigurationValue("git.enableSmartCommit", .{ .bool = true });
     try workbench.setUserConfigurationValue("git.alwaysSignOff", .{ .bool = true });
     try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = "signed\n" });
-    workbench.refreshGitStatus();
+    workbench.scm.refreshActiveRepository();
     scm_repository.input.setValue("signed", false);
     try std.testing.expect(workbench.scm.changes.?.commitInput());
     try pumpGitOperations(workbench);

@@ -1045,16 +1045,6 @@ pub const TerminalWorkbench = struct {
                             host.disk_resource_provider.emitFileChanges(changes);
                         }
                     }.run,
-                    .refresh = struct {
-                        fn refresh(context: *anyopaque) void {
-                            const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                            host.refreshGitStatus();
-                            if (host.scm.history) |view| {
-                                view.outdated = false;
-                                view.refresh(.reload) catch {};
-                            }
-                        }
-                    }.refresh,
                 },
             },
         });
@@ -3236,10 +3226,6 @@ pub const TerminalWorkbench = struct {
             .quick_input = self.quick_access.inputService(),
         } });
         self.requestFrame();
-    }
-
-    pub fn refreshGitStatus(self: *TerminalWorkbench) void {
-        self.scm.refreshActiveRepository();
     }
 
     /// Opens a diff between two refs of `path`. `working` uses the open buffer

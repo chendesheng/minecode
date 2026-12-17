@@ -94,6 +94,7 @@ pub fn checkoutTracking(ref_label: ?[]const u8) Operation {
     return .{ .kind = .checkout_tracking, .blocking = true, .show_progress = true, .ref_label = ref_label };
 }
 
+pub const refresh: Operation = .{ .kind = .refresh, .show_progress = true };
 pub const merge: Operation = .{ .kind = .merge, .blocking = true, .show_progress = true };
 pub const merge_abort: Operation = .{ .kind = .merge_abort, .blocking = true, .show_progress = true };
 pub const rebase: Operation = .{ .kind = .rebase, .blocking = true, .show_progress = true };
