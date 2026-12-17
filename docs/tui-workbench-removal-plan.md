@@ -373,7 +373,9 @@ owned there through a small host interface. The `/` list type-navigation and
 tree find inputs, automatic type-ahead acceptance and context-key/frame
 notifications now live in a `listSearch.Controller` in the platform list
 owner. The controller supplies the command interface and handles printable
-keys. The window still supplies key resolution and context updates. Theme service lifetime,
+keys. The keybinding service resolves shortcuts. InputContextKeys observes
+focused fields and ListService applies the focused registration's scope.
+Theme service lifetime,
 palette/syntax-theme state, color/file/product icon theme listeners and
 palette change notifications moved to a theme controller in the themes service
 owner (`services/themes/browser/workbenchThemeController.zig`); the window
@@ -567,9 +569,33 @@ zig build check check-workbench test-tui test-platform -Dfast-dev -j4 -Dtest-wor
 zig build test-tui -Dtest-filter='Diff Editor settings category' -Dfast-dev -j4 -Dtest-workers=1 --summary all
 ```
 
-The scoped tree test added after the combined run and the direct diff
-widget model-replacement assertions still need a runtime pass. The full
-release, installed application, pager and performance results below cover
+**Window context removal** — The window no longer constructs a state
+object or selects a code editor for command keys. WorkbenchContextKeysHandler
+observes editor-service changes and document focus. EditorStatus follows
+pane control changes and releases its subscriptions when a pooled editor
+loses its model. EditorPart keeps the invoking group's command context
+while Quick Input takes text focus. The group projects static provider
+keys. Dynamic providers and full per-group scopes remain open.
+
+At `a41314759` the combined macOS TUI, workbench and platform check
+passed 131/131 steps with 6,090 tests passed and 107 skipped. At
+`769cc4054` compile and architecture checks passed 127/127 steps.
+Runtime checks at that revision passed the editor (2,247), platform
+(890) and workbench (2,785) suites with 21 skips across those layers.
+The TUI run reported 525 failures. EditorPart bound focus keys during
+presentation setup before the context service existed. At `583039d8d`
+the binding runs during service registration. The focused run passed
+2/2 and the TUI rerun passed 2,415 with 96 skipped.
+
+```sh
+zig build check check-workbench test-tui test-platform test-workbench -Dfast-dev -j4 -Dtest-workers=4 --summary all
+zig build check check-tests check-workbench -Dfast-dev -j4 --summary all
+zig build test-tui test-workbench test-platform test-editor -Dfast-dev -j4 -Dtest-workers=4 --summary all
+zig build test-tui -Dtest-filter='context keys follow language' -Dfast-dev -j4 -Dtest-workers=1 --summary all
+zig build test-tui -Dfast-dev -j4 -Dtest-workers=4 --summary all
+```
+
+The full release, installed application, pager and performance results below cover
 earlier revisions. In particular, the root context now retains string
 values and suppresses notifications for equal writes. Measure the effect
 on allocations and input latency at the next release checkpoint.

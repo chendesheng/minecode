@@ -2236,7 +2236,7 @@ remains separate from the service's optional delegate.
   mode entry mounts the engine's `ui.InputBox` after a fixed prompt label.
   The native extension API lends the widget to `StatusbarPart` for layout
   and focus. When an extension adds a view to the Activity Bar, the
-  workbench updates context keys and requests a frame without taking
+  workbench requests a frame without taking
   focus from the prompt. The engine handles submit and cancel and reads the
   same input value used by headless replay. The status bar releases the
   widget and returns focus to the invoking element if it still owns focus.
@@ -2447,6 +2447,14 @@ remains separate from the service's optional delegate.
   and shared containers. It sets `view.<id>.visible` before the public
   event and clears `focusedView` only when the corresponding view blurs.
   The context service retains generated names for the window lifetime.
+  Container visibility follows pane open, hide and close. The focused
+  list supplies its own Explorer, Search or SCM bindings. A Search field
+  can therefore keep the container visible without enabling list actions.
+  The active editor group and tab menus resolve resource schemes from
+  the primary input. A static Markdown preview reports its view type on
+  the retained file pane. Image previews report the built-in editor's
+  compatible view type. Dynamic custom editor registration and the full
+  per-group browser context hierarchy remain open.
   Search registers a merged single-view body. Explorer and Extensions
   create their trees and lists on first reveal. The Extensions search
   header supplies the container-level lookup. Shared panes resolve the

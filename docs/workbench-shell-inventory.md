@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `298c3a2f8`.
+This snapshot covers the 2026-12-17 working tree based on `583039d8d`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -10,11 +10,11 @@ Paths are relative to `src/vs/workbench/`.
 
 | File | Lines | Responsibility | Remaining work |
 | --- | ---: | --- | --- |
-| `browser/workbench.zig` | 332 | Strict instantiation, registry startup, context-key handler, lifecycle listeners, part construction, notifications, layout and restore | Separate the cell geometry and editor listener dependencies still reached through Layout |
+| `browser/workbench.zig` | 333 | Strict instantiation, registry startup, context-key handler, lifecycle listeners, part construction, notifications, layout and restore | Separate the cell geometry and editor listener dependencies still reached through Layout |
 | `electron-browser/desktop.main.zig` | 1054 | DesktopMain.open, launch setup, restore and reload, launch options, input delivery | Finish separating launch-only service setup from the renderer |
 | `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
 | `electron-browser/terminalHost.zig` | 243 | Readiness, decoding, resize, presentation and image reports | Keep terminal report normalization at the boundary |
-| `electron-browser/terminalWorkbench.zig` | 3896 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
+| `electron-browser/terminalWorkbench.zig` | 3825 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
 
 The production import graph has no `src/tui/` exceptions. The earlier
 `terminalServices.zig` adapter and `browser/workbenchHost.zig` have been
@@ -109,6 +109,9 @@ entry and the generic workbench test fixture.
 | Task lifetime | The delayed `ITaskService` descriptor owns construction. The terminal controller unregisters commands and releases the instance before the context service goes away. `TaskStatusBar` and `RunAutomaticTasks` consume the interface. The extension host still needs concrete attachment and cancellation hooks. | First command before Restored, shared status events, running and finished tasks, build progress, trust change, explicit opt-out, command replacement and shutdown |
 | Snippet completion | Shared composition registers the extension point and delayed service. The service consumes catalog changes and Restored manifests. Desktop composition supplies the local resource loader. EditorFeatures releases the registration before root disposal. | Late lookup, replacement, disposal before Restored, scoped prefixes and live extension updates |
 | Workspace and comparison context | WorkbenchContextKeysHandler listens to folder changes. EditorGroupView follows active panes and visible inputs. DiffEditorWidget publishes both model URIs and comparison state. MultiDiffEditor listens to layout, control, preference and list changes. | Active versus visible across modal open and close, retained model replacement, swap and focused file list |
+| Input and picker contexts | InputContextKeys observes focused inputs. The workbench quick-input service binds Quick Open. The active provider supplies its own key. BreadcrumbsControl owns picker focus. | Switch file and command pickers, dismiss, focus a search field, move to results |
+| Editor command scope | WorkbenchContextKeysHandler listens to editor-service and document focus events. Widget subscriptions follow language, model, read-only and tab-mode changes. EditorStatus removes document encoding listeners before a model swap. | Inactive editor edits, pooled Multi Diff control release, switching preview in place, terminal resource menus |
+| Part and list contexts | EditorPart and ModalEditorPart supply command focus. PaneCompositePart binds the active panel and viewlet, visibility and focus. ListService activates a list's own keys. StatusbarPart and the terminal controller bind their focus keys. | Hidden and reopened panel, preserved focus, Search input versus results, terminal transfer, status entry navigation |
 | Settings context | The pane publishes query, search focus, suggestions and defaults through its factory. The active editor event selects the pane for the shared command scope. | Query edits, opening Settings over a comparison, clearing keys on close |
 | Window link and symbol callbacks | LinkDetector uses IOpenerService. The Markdown adapter supplies the column preference. SymbolNavigationAction resolves target models and owns cancellation. ReferencesController is lazy per editor. Inlay and sticky-scroll actions use the shared navigation path. The symbol picker observes IEditorService. The extension adapter runs registered commands. | Cross-document UTF-16 offsets, canceled resolution, closing a split, command URI opt-in and ordered multi-cursor links |
 | Window-owned language registrations | `vs/editor/editor.all.zig` owns provider registrations, marker navigation and semantic tokens. CodeEditorService announces changes after updating its lists. EditorFeatures resolves typed marker, configuration, model, outline and theme services. It binds PasteDropHost per control through CodeEditorService. The JSON and Markdown extensions own their clients and subscribe to file and settings changes. LanguageActivation follows rich language requests from shared models. DesktopMain starts the compiled language extensions through the service accessor. Their native inputs include the resolver, configuration binding, worker I/O and workspace symbol registry. Theme bindings and the preview activation callback remain in the window. | Late activation on file and diff, split paste, close, unshown models and last reference |
