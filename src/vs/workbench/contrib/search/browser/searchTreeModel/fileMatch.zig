@@ -216,8 +216,8 @@ pub const FileMatch = struct {
                     }
                     slot.value_ptr.* = self;
                 }
-                const resource: std.Uri = .{ .scheme = "file", .path = .{ .raw = self.absolute_path orelse self.path } };
-                if (models.getModel(resource)) |model| try self.bindModel(model.textEditorModel);
+                const model_uri: std.Uri = .{ .scheme = "file", .path = .{ .raw = self.absolute_path orelse self.path } };
+                if (models.getModel(model_uri)) |model| try self.bindModel(model.textEditorModel);
             }
         }
         if (self.model != null) {
