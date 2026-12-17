@@ -64,8 +64,6 @@ pub const Host = struct {
     dialogs: *const dialogs_mod.IDialogService,
     context_menu: *const context_menus.IContextMenuService,
     tab_focus: *const @import("../../../../editor/browser/config/tabFocus.zig").TabFocus,
-    close_editor_host: *const fn (*anyopaque) CloseEditorHost,
-    close_tab: *const fn (*anyopaque, *GroupPane, *Tab) anyerror!void,
     views: *const @import("../../../services/views/common/viewsService.zig").IViewsService,
     layout_all: *const fn (*anyopaque) void,
     update_part_focus: *const fn (*anyopaque) anyerror!void,
@@ -109,8 +107,8 @@ pub const Controller = struct {
         };
     }
 
-    pub fn initServices(self: *Controller) void {
-        self.action_services = self.buildActionServices();
+    pub fn initServices(self: *Controller, close_host: CloseEditorHost) void {
+        self.action_services = self.buildActionServices(close_host);
         self.tabbed_view.host = self.mouseHost();
     }
 
@@ -378,7 +376,7 @@ pub const Controller = struct {
     pub fn moveToPanel(self: *Controller, pane: *GroupPane, tab: *Tab) !void {
         if (tab.terminal_control == null) return;
         const service = self.service orelse return;
-        try service.moveToTerminalView(pane, tab, self.host.close_editor_host(self.host.context));
+        try service.moveToTerminalView(pane, tab, self.action_services.close_host);
         try self.showTerminal();
     }
 
@@ -418,7 +416,7 @@ pub const Controller = struct {
                 const instance = TerminalEditorInput.instanceOf(tab.input) orelse continue;
                 if (instance.id != id) continue;
                 instance.exit_reason = reason;
-                return self.host.close_tab(self.host.context, pane, tab);
+                return self.action_services.close_host.close_tab(self.action_services.close_host.context, pane, tab);
             }
         }
     }
@@ -464,7 +462,7 @@ pub const Controller = struct {
         for (self.host.part.*.group_views.items) |pane| {
             for (pane.tabs.items) |tab| {
                 if (TerminalEditorInput.instanceOf(tab.input) == instance) {
-                    return self.host.close_tab(self.host.context, pane, tab);
+                    return self.action_services.close_host.close_tab(self.action_services.close_host.context, pane, tab);
                 }
             }
         }
@@ -571,7 +569,7 @@ pub const Controller = struct {
         };
     }
 
-    fn buildActionServices(self: *Controller) terminal_actions.TerminalActionServices {
+    fn buildActionServices(self: *Controller, close_host: CloseEditorHost) terminal_actions.TerminalActionServices {
         const Adapter = struct {
             fn get(context: *anyopaque) *Controller {
                 return @ptrCast(@alignCast(context));
@@ -628,7 +626,7 @@ pub const Controller = struct {
             .tabbed_view = &self.tabbed_view,
             .input = self.quick_input,
             .dialogs = self.host.dialogs.*,
-            .close_host = self.host.close_editor_host(self.host.context),
+            .close_host = close_host,
             .ensure_service = Adapter.ensureServiceFn,
             .reveal_panel = Adapter.revealPanel,
             .reveal_editor = Adapter.revealEditorFn,

@@ -1617,7 +1617,7 @@ pub const TerminalWorkbench = struct {
             .highlight_host = range_highlight_mod.Host.forEditorPart(self.part, self.io),
         });
         try self.panel_part.pane.registerBody(terminal_window_controller.Controller.ID, self.terminal_controller.compositeBody());
-        self.terminal_controller.initServices();
+        self.terminal_controller.initServices(self.group_actions.close_host);
         try self.terminal_controller.initContextKeys(self.core.context_keys);
         self.github_publish = .{
             .allocator = self.allocator,
@@ -4611,12 +4611,6 @@ fn terminalWindowHost(workbench: *TerminalWorkbench) terminal_window_controller.
         fn get(context: *anyopaque) *TerminalWorkbench {
             return @ptrCast(@alignCast(context));
         }
-        fn closeEditorHost(context: *anyopaque) GroupPane.CloseHost {
-            return get(context).closeEditorHost();
-        }
-        fn closeTab(context: *anyopaque, pane: *GroupPane, tab: *Tab) anyerror!void {
-            try get(context).performCloseTab(pane, tab);
-        }
         fn layoutAll(context: *anyopaque) void {
             get(context).layoutAll();
         }
@@ -4641,8 +4635,6 @@ fn terminalWindowHost(workbench: *TerminalWorkbench) terminal_window_controller.
         .dialogs = &workbench.dialog_api,
         .context_menu = &workbench.context_menu_api,
         .tab_focus = &workbench.tab_focus,
-        .close_editor_host = Adapter.closeEditorHost,
-        .close_tab = Adapter.closeTab,
         .views = &workbench.views_api,
         .layout_all = Adapter.layoutAll,
         .update_part_focus = Adapter.updatePartFocus,
