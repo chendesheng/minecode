@@ -2721,9 +2721,13 @@ test "CodeEditorWidget: a mounted view paints the owning window and reuses its d
     const first = try window.grid().rowText(a, mount_y);
     defer a.free(first);
     try std.testing.expect(std.mem.indexOf(u8, first, "alpha") != null);
-    try std.testing.expect(window.textCursor() == null);
-    try std.testing.expect(view.cursorCell() != null);
-    try std.testing.expect(native.cursorPresentation() != null);
+    const presentation = native.cursorPresentation() orelse return error.MissingEditorCaret;
+    const caret = window.textCursor() orelse return error.MissingWindowCaret;
+    try std.testing.expectEqual(native.root_node.?, doc.text_cursor.?.owner);
+    try std.testing.expectEqual(presentation.cell.row + mount_y, caret.row);
+    try std.testing.expectEqual(presentation.cell.col + mount_x, caret.col);
+    try std.testing.expectEqual(presentation.shape, caret.shape);
+    try std.testing.expectEqual(presentation.blinking, caret.blinking);
 
     try editor.insertText("changed ");
     try view.refresh();
@@ -2731,6 +2735,11 @@ test "CodeEditorWidget: a mounted view paints the owning window and reuses its d
     const later = try window.grid().rowText(a, mount_y);
     defer a.free(later);
     try std.testing.expect(std.mem.indexOf(u8, later, "changed alpha") != null);
+    try std.testing.expectEqual(caret.col + "changed ".len, window.textCursor().?.col);
+    _ = view.setFocused(false);
+    try std.testing.expect(doc.text_cursor == null);
+    try window.paintFrame();
+    try std.testing.expect(window.textCursor() == null);
     try std.testing.expectEqual(&window, view.surfaceContext().surface);
     try std.testing.expect(!native.owns_surface);
 }

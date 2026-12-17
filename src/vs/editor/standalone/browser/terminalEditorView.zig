@@ -1951,6 +1951,9 @@ pub const View = struct {
     }
 
     fn textFocusChanged(self: *View, focused: bool) void {
+        if (!focused) {
+            if (self.root_node) |root| root.ownerDocument().clearTextCursor(root);
+        }
         if (self.isFocused() == focused) return;
         _ = self.terminal_view_host.viewRef().setFocused(focused);
         self.editor.emitViewEvent(.{ .ViewFocusChanged = .{ .isFocused = focused } });
@@ -2179,6 +2182,25 @@ pub const View = struct {
         }
         // A focused widget supplies its own cursor through the composed surface.
         if (self.focusedElement()) |node| if (node != self.root_node) return null;
+        return self.localCursorCell();
+    }
+
+    /// The primary ViewCursor's last render data is relative to the editor
+    /// root. Let window paint apply all enclosing offsets and clips.
+    fn publishCursor(self: *View, doc: *ui.Document) void {
+        const root = self.root_node orelse return;
+        if (doc.focusedElement() != root or !self.cursor_visible) return doc.clearTextCursor(root);
+        const cell = self.localCursorCell() orelse return doc.clearTextCursor(root);
+        doc.text_cursor = .{
+            .owner = root,
+            .row = cell.row,
+            .column = cell.col,
+            .shape = self.cursor_shape,
+            .blinking = self.cursor_blinking,
+        };
+    }
+
+    fn localCursorCell(self: *View) ?Cell {
         const row = self.cursor_row orelse return null;
         const rows = self.editor.screen_height;
         const cols = self.editor.screen_width;
@@ -2740,6 +2762,7 @@ pub const View = struct {
         if (chrome_host.ops.total() > 0) self.perf.chrome_rebuilds += 1;
         if (chrome_host.failed) self.needs_full_box_rebuild = true;
         try self.syncBoxes(doc);
+        self.publishCursor(doc);
         self.terminal_view_host.viewRef().onDidRender();
     }
 
