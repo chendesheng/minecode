@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `887827742`.
+This snapshot covers the 2026-12-17 working tree based on `d0d0666aa`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -11,7 +11,7 @@ Paths are relative to `src/vs/workbench/`.
 | File | Lines | Responsibility | Remaining work |
 | --- | ---: | --- | --- |
 | `browser/workbench.zig` | 333 | Strict instantiation, registry startup, context-key handler, lifecycle listeners, part construction, notifications, layout and restore | Separate the cell geometry and editor listener dependencies still reached through Layout |
-| `electron-browser/desktop.main.zig` | 1083 | DesktopMain.open, launch setup, restore and reload, launch options, input delivery | Finish separating launch-only service setup from the renderer |
+| `electron-browser/desktop.main.zig` | 974 | DesktopMain.open, launch setup, restore and reload, launch options, input delivery | Finish separating launch-only service setup from the renderer |
 | `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
 | `electron-browser/terminalHost.zig` | 243 | Readiness, decoding, resize, presentation and image reports | Keep terminal report normalization at the boundary |
 | `electron-browser/terminalWorkbench.zig` | 2815 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
@@ -64,12 +64,12 @@ their presentation and hit targets.
 | --- | --- | --- | --- |
 | 67, 111–123 | Native | `CodeApplication.startup` uses a log service. The Zig process hook and report helpers in `platform/log/common/processLog.zig` suppress writes to the interactive screen while file logging owns diagnostics. | `platform/log/test/common/log.test.zig` processLog case |
 | 97–101 | Application | `DesktopMain.open` awaits services and DOM readiness in the pin. The terminal already owns a document. Both factories transfer the service collection, register listeners, run startup and instantiate NativeWindow before opening paths. | Desktop storage, host startup callbacks |
-| 133 | Application | The CLI supplies a goto argument instead of renderer IPC. `desktop.main.openGotoPath` parses the trailing position and passes the selection on the open request. | CLI goto cases |
+| 133 | Application | `WindowsMainService.doResolveFilePath` splits the position before stat. The old renderer parsed it after classification and treated the column as a model offset. The launch request now carries a UTF-16 position for the editor service to resolve against the model. | `windowsMainService.zig` local launch goto, extpath cases |
 | 157 | Native | The process launcher calls `code/electron-main/app.main` and enters the renderer in process. No Electron application, OS tab group or separate renderer process is created. | Installed CLI and reload checks |
 | 315 | Application | `finishWindow` consumes shutdown state and retains the serialized reload data in the caller. The next window receives it through normal startup. | Shutdown, storage and reload cases |
 | 331–339 | Native | `terminalHost.suspendToBackground` releases the TTY before job control suspension and invalidates the shared window on resume. Windows has no SIGTSTP operation. | Suspend command registration and terminal lifecycle |
 | 349 | Native | The renderer launcher `desktop.main.runWindow` owns profile, streams, terminal session and deferred teardown. It invokes the same `DesktopMain` as tests. Native service setup and application composition still share a process. | Host startup callbacks, first frame and input batches |
-| 375, 732 | Application | CLI merge and diff arguments become editor resources inside the launch call. No separate IPC round trip. | Installed merge choices and diff opening |
+| 375, 732 | Application | `WindowsMainService.getPathsToOpen` resolves local operands before launching the renderer. Minecode requires the exact operand count and no folders. The renderer consumes each comparison once. It creates a missing merge output exclusively on open because the terminal session needs a file-backed document. | Local launch comparison, reload and merge output tests |
 | 847–852, 862 | Native | `WindowExtensionHost.start` handles the native catalog and process completions through `onStatus` and `onCatalogStart`. Detach precedes window destruction. | Extension transport, local extension host |
 | 952, 1041 | Browser | A window clock and scheduled presentation replace browser frame timing. The first frame uses `TerminalHostLoop.render` without forcing the active tab. | First frame and input batches |
 | 1049, 1055, 1057–1058, 1070–1078 | Native | `InputDelivery.dispatch` owns queued text until delivery. `handle` stamps clicks, installs the event context and sends focus, keyboard or mouse input to the window. | Window pointer input, decoded key cancellation |

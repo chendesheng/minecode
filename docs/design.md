@@ -4895,11 +4895,18 @@ hand-written in the terminal shell:
   callback for the native window; `electron-main/main.zig` is the executable
   wrapper and `src/vs/workbench/electron-browser/desktop.main.zig` supplies the
   terminal window launcher.
-- `--goto` uses `parseLineAndColumnAware` with upstream segment semantics and
-  routes the caret through the editor service's selection options. `--diff`
+- `platform/windows/electron-main/windowsMainService.zig` resolves local
+  CLI paths before window creation. The terminal keeps its folderless storage
+  identity from the original invocation. Reload replaces the folders and
+  clears file requests. The launch arena outlives every window in the loop.
+  `--goto` uses `parseLineAndColumnAware` before stat and passes a one-based
+  UTF-16 selection to the editor service. The terminal accepts comparisons
+  with exactly two or four files and no folder operands. `--diff`
   reads both operands into the existing diff pane (`DiffEditorInput`), keeping
   original/modified order. `--merge` opens the result operand and attaches the
-  ported `MergeEditorModel` through `mergeEditorSession.zig`.
+  ported `MergeEditorModel` through `mergeEditorSession.zig`. A missing
+  result needs a file-backed model here. Exclusive creation happens on open,
+  so restoring a session without opening the merge leaves it untouched.
 - The terminal-only `--zen` switch enters Zen
   Mode through the layout service after restoration and before first paint,
   unless already active. Reload respects the current layout.

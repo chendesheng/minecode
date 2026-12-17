@@ -47,6 +47,11 @@ below remain tied to `7c1892da9`.
   `test-editor -Dtest-filter='inline completions debounce'` and
   `test-tui -Dtest-filter='quick input owns keyboard focus'`.
   The combined layer suite was not repeated after this correction.
+* At `d0d0666aa`, one batched `zig build check check-workbench test-platform
+  -Dtest-filter=windowsMainService -Dfast-dev -j3` passed 117 steps and
+  six filtered tests with zero production exceptions. This covers local
+  path selection, reload, goto and merge file creation at the platform
+  boundary. The installed checks below predate these changes.
 
 ## End state
 

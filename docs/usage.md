@@ -172,10 +172,11 @@ produce the upstream warning on stderr. Malformed `--goto` operands print the
 upstream validation message and exit like the pinned CLI.
 
 `-g`/`--goto` splits a trailing `:line[:character]` (Windows drive letters are
-preserved), opens the file, and reveals the one-based caret position. `-d`/
+preserved), opens the file, and reveals the one-based caret position. The
+character counts UTF-16 code units. `-d`/
 `--diff` opens one diff editor with the original operand on the left and the
-modified operand on the right. With an operand count other than two it falls
-back to opening the operands normally, matching the desktop CLI.
+modified operand on the right. Minecode opens the operands normally if
+there are folders or the file count differs from two.
 
 `-m`/`--merge` takes two modified inputs, the common base and the result file,
 then opens the result in the workbench with the ported merge model attached.
