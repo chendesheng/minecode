@@ -1103,9 +1103,8 @@ pub const ConfigurationService = struct {
     }
 };
 
-/// The terminal can replace the workspace/profile settings source while a
-/// window is open. Keep the IConfigurationService identity and event stable
-/// for contributed commands and context consumers, as in VS Code.
+/// Services can subscribe before the initial settings model is loaded.
+/// Profile and workspace changes subsequently use the same live service.
 pub const ConfigurationServiceBinding = struct {
     service: ?*ConfigurationService = null,
     listener: ?event.SignalSubscription = null,
@@ -1122,13 +1121,19 @@ pub const ConfigurationServiceBinding = struct {
 
     pub fn bind(self: *ConfigurationServiceBinding, service: ?*ConfigurationService) !void {
         if (self.service == service) return;
+        const owner = service orelse self.service orelse return;
+        // Observables may have read their fallback before the first model
+        // was ready. Supply actual affected keys, including removed values
+        // on detach, so key-filtered listeners update on the first bind.
+        var arena = std.heap.ArenaAllocator.init(owner.allocator);
+        defer arena.deinit();
+        var change = configurationModels.ConfigurationChange.init(arena.allocator());
+        try change.compare(if (self.service) |old| &old.workspace_consolidated else null, if (service) |current| &current.workspace_consolidated else null);
+        const next = if (service) |current| try current.change_emitter.listenDisposable(self, forwardChange) else null;
         if (self.listener) |listener| listener.dispose();
-        self.listener = null;
+        self.listener = next;
         self.service = service;
-        if (service) |current| self.listener = try current.change_emitter.listenDisposable(self, forwardChange);
-        // Replacing the full settings model invalidates config context values
-        // the same way an upstream default-configuration reset does.
-        self.on_did_change_configuration.fire(.{ .source = .DEFAULT, .keys = &.{} }) catch {};
+        self.on_did_change_configuration.fire(change.event(.DEFAULT)) catch {};
     }
 
     pub fn interface(self: *ConfigurationServiceBinding) configuration.IConfigurationService {

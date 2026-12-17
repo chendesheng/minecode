@@ -80,7 +80,15 @@ test "ConfigurationService: workspace settings override user settings" {
     defer allocator.free(file_path);
     var binding = service_mod.ConfigurationServiceBinding.init(allocator);
     defer binding.deinit();
+    var received = false;
+    const initial = try binding.on_did_change_configuration.listenDisposable(&received, struct {
+        fn changed(change: service_mod.Change, seen: *bool) !void {
+            seen.* = @import("../../../../../platform/configuration/common/configuration.zig").affectsConfiguration(change, "editor.tabSize");
+        }
+    }.changed);
+    defer initial.dispose();
     try binding.bind(service);
+    try std.testing.expect(received);
     try std.testing.expectEqual(@as(i64, 4), binding.interface().getValue("editor.tabSize").?.integer);
     try std.testing.expectEqual(@as(i64, 4), binding.interface().getValueWithOverrides("editor.tabSize", .{ .resource = file_path }).?.integer);
     const inspected = service.inspect("editor.tabSize", .{ .resource = file_path });
