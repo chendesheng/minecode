@@ -266,3 +266,40 @@ test "working copy service: multiple copies on same resource require different t
     defer allocator.free(copies);
     try testing.expectEqual(@as(usize, 2), copies.len);
 }
+
+const seedFile = window_fixture.seedFile;
+const window_fixture = @import("../../../../test/browser/workbenchTestServices.zig");
+
+pub fn MountedTests(comptime Desktop: type, comptime createView: anytype) type {
+    const TestWindow = window_fixture.TestWindow(Desktop.TerminalWorkbench, createView);
+    return struct {
+        test "Workbench: working copy service tracks dirty editors" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+
+            const path = try seedFile(allocator, io, &tmp, "working-copy.txt", "content");
+            defer allocator.free(path);
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{path}, 40, 9);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+            const service = workbench.workingCopyService();
+            try std.testing.expectEqual(@as(usize, 0), service.dirtyCount());
+            try std.testing.expect(service.hasResource(path));
+
+            const tab = workbench.activeTab().?;
+            try tab.editor.insertText("X");
+            try std.testing.expectEqual(@as(usize, 1), service.dirtyCount());
+            try std.testing.expect(service.isDirty(path, null));
+
+            try tab.editor.save();
+            try std.testing.expectEqual(@as(usize, 0), service.dirtyCount());
+            try std.testing.expect(!service.isDirty(path, null));
+
+            _ = try workbench.closeActive();
+            try std.testing.expect(!service.hasResource(path));
+        }
+    };
+}

@@ -297,3 +297,118 @@ test "historyService: last active root for single and empty workspaces" {
     service.setWorkspaceContext(empty);
     try std.testing.expect(service.getLastActiveWorkspaceRoot(null, null) == null);
 }
+
+const seedFile = window_fixture.seedFile;
+const window_fixture = @import("../../../../test/browser/workbenchTestServices.zig");
+
+pub fn MountedTests(comptime Desktop: type, comptime createView: anytype) type {
+    const TestWindow = window_fixture.TestWindow(Desktop.TerminalWorkbench, createView);
+    return struct {
+        test "HistoryService records active editor changes before a frame and detaches old pane listeners" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path_a = try seedFile(allocator, io, &tmp, "history-event-a.txt", "a");
+            defer allocator.free(path_a);
+            const path_b = try seedFile(allocator, io, &tmp, "history-event-b.txt", "b");
+            defer allocator.free(path_b);
+            const window = try TestWindow.init(allocator, io, &.{ path_a, path_b }, 60, 15);
+            defer window.deinit();
+            const workbench = window.workbench;
+            try workbench.group_actions.activateIndex(0);
+            const first = workbench.activeTab().?;
+            try first.editor.insertText("x");
+            try std.testing.expectEqualStrings(first.editor.path, workbench.history.default_stacks.edits.current().?.path);
+            try workbench.group_actions.activateIndex(1);
+            const second = workbench.activeTab().?;
+            try second.editor.insertText("y");
+            try std.testing.expectEqualStrings(second.editor.path, workbench.history.default_stacks.edits.current().?.path);
+            try first.editor.insertText("z");
+            try std.testing.expectEqualStrings(second.editor.path, workbench.history.default_stacks.edits.current().?.path);
+        }
+
+        test "Workbench: history receives public disk deletes and ignores private watches" {
+            const a = std.testing.allocator;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try seedFile(a, std.testing.io, &tmp, "folder with space/notes.md", "notes");
+            defer a.free(path);
+            const window = try TestWindow.init(a, std.testing.io, &.{}, 80, 20);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.history.add(path);
+            const folder = try tmp.dir.realPathFileAlloc(std.testing.io, "folder with space", a);
+            defer a.free(folder);
+            wb.disk_resource_provider.emitFileChanges(&.{.{ .type = .DELETED, .resource = folder, .cId = 3 }});
+            try std.testing.expectEqual(1, wb.history.getHistory().len);
+            wb.disk_resource_provider.emitFileChanges(&.{.{ .type = .DELETED, .resource = folder }});
+            try std.testing.expectEqual(0, wb.history.getHistory().len);
+        }
+
+        test "Workbench: workbench.editor.navigationScope selects the history stack" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            const GoScope = @import("../../common/history.zig").GoScope;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const settings = try seedFile(allocator, io, &tmp, "settings.json", "{}");
+            defer allocator.free(settings);
+            const wb_window = try TestWindow.init(allocator, io, &.{}, 80, 24);
+            const wb = wb_window.workbench;
+            defer wb_window.deinit();
+            try wb.setUserSettingsPaths(&.{settings});
+
+            try wb.setUserConfigurationValue("workbench.editor.navigationScope", .{ .string = "editorGroup" });
+            try wb.configuration.?.reload();
+            try std.testing.expectEqual(GoScope.EDITOR_GROUP, wb.history.navigation_scope);
+            try wb.setUserConfigurationValue("workbench.editor.navigationScope", .{ .string = "editor" });
+            try wb.configuration.?.reload();
+            try std.testing.expectEqual(GoScope.EDITOR, wb.history.navigation_scope);
+            try wb.setUserConfigurationValue("workbench.editor.navigationScope", .{ .string = "default" });
+            try wb.configuration.?.reload();
+            try std.testing.expectEqual(GoScope.DEFAULT, wb.history.navigation_scope);
+
+            const other = try seedFile(allocator, io, &tmp, "other.json", "{\"workbench.editor.navigationScope\":\"editorGroup\"}");
+            defer allocator.free(other);
+            try wb.setUserSettingsPaths(&.{other});
+            try std.testing.expectEqual(GoScope.EDITOR_GROUP, wb.history.navigation_scope);
+            try wb.setUserSettingsPaths(&.{settings});
+            try std.testing.expectEqual(GoScope.DEFAULT, wb.history.navigation_scope);
+        }
+
+        test "Remaining commands: history traverses filtered stops and previous index" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try seedFile(allocator, io, &tmp, "history.txt", "one\ntwo\nthree\nfour");
+            defer allocator.free(path);
+            const window = try TestWindow.init(allocator, io, &.{path}, 80, 20);
+            defer window.deinit();
+            const wb = window.workbench;
+            const active_editor = wb.activeTab().?.editor;
+            try active_editor.setCursorPosition(.{ .lineNumber = 1, .column = 2 });
+            wb.history.recordActiveNavigation(.EDIT);
+            try active_editor.setCursorPosition(.{ .lineNumber = 2, .column = 2 });
+            wb.history.recordActiveNavigation(.EDIT);
+            try active_editor.setCursorPosition(.{ .lineNumber = 3, .column = 2 });
+            wb.history.recordActiveNavigation(.NAVIGATION);
+            try wb.commands.execute("workbench.action.navigateToLastEditLocation");
+            try std.testing.expectEqual(@as(usize, 2), active_editor.getSelection().positionLineNumber);
+            try wb.commands.execute("workbench.action.navigateBackInEditLocations");
+            try std.testing.expectEqual(@as(usize, 1), active_editor.getSelection().positionLineNumber);
+            try wb.commands.execute("workbench.action.navigatePreviousInEditLocations");
+            try std.testing.expectEqual(@as(usize, 2), active_editor.getSelection().positionLineNumber);
+            try wb.commands.execute("workbench.action.navigateForwardInNavigationLocations");
+            try std.testing.expectEqual(@as(usize, 3), active_editor.getSelection().positionLineNumber);
+            const keys = &wb.context_keys;
+            try std.testing.expect(keys.getValue("canNavigateBack").boolean);
+            try wb.commands.execute("workbench.action.navigateBack");
+            try std.testing.expectEqual(@as(usize, 2), active_editor.getSelection().positionLineNumber);
+            try std.testing.expect(keys.getValue("canNavigateForward").boolean);
+            try wb.commands.execute("workbench.action.navigateForward");
+            try std.testing.expectEqual(@as(usize, 3), active_editor.getSelection().positionLineNumber);
+        }
+    };
+}

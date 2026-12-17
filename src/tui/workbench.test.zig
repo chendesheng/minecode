@@ -3576,35 +3576,6 @@ test "Workbench: revert command discards edits and clears conflicts" {
     try std.testing.expect(!tab.editor.hasConflict());
 }
 
-test "Workbench: working copy service tracks dirty editors" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const path = try seedFile(allocator, io, &tmp, "working-copy.txt", "content");
-    defer allocator.free(path);
-
-    const workbench_window = try TestWindow.init(allocator, io, &.{path}, 40, 9);
-    const workbench = workbench_window.workbench;
-    defer workbench_window.deinit();
-    const service = workbench.workingCopyService();
-    try std.testing.expectEqual(@as(usize, 0), service.dirtyCount());
-    try std.testing.expect(service.hasResource(path));
-
-    const tab = workbench.activeTab().?;
-    try tab.editor.insertText("X");
-    try std.testing.expectEqual(@as(usize, 1), service.dirtyCount());
-    try std.testing.expect(service.isDirty(path, null));
-
-    try tab.editor.save();
-    try std.testing.expectEqual(@as(usize, 0), service.dirtyCount());
-    try std.testing.expect(!service.isDirty(path, null));
-
-    _ = try workbench.closeActive();
-    try std.testing.expect(!service.hasResource(path));
-}
-
 test "Workbench: decoded divider drag resizes the split" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
@@ -8175,30 +8146,6 @@ test "Quick Input falls back to the primary component when the invoking element 
     }
 }
 
-test "HistoryService records active editor changes before a frame and detaches old pane listeners" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const path_a = try seedFile(allocator, io, &tmp, "history-event-a.txt", "a");
-    defer allocator.free(path_a);
-    const path_b = try seedFile(allocator, io, &tmp, "history-event-b.txt", "b");
-    defer allocator.free(path_b);
-    const window = try TestWindow.init(allocator, io, &.{ path_a, path_b }, 60, 15);
-    defer window.deinit();
-    const workbench = window.workbench;
-    try workbench.group_actions.activateIndex(0);
-    const first = workbench.activeTab().?;
-    try first.editor.insertText("x");
-    try std.testing.expectEqualStrings(first.editor.path, workbench.history.default_stacks.edits.current().?.path);
-    try workbench.group_actions.activateIndex(1);
-    const second = workbench.activeTab().?;
-    try second.editor.insertText("y");
-    try std.testing.expectEqualStrings(second.editor.path, workbench.history.default_stacks.edits.current().?.path);
-    try first.editor.insertText("z");
-    try std.testing.expectEqualStrings(second.editor.path, workbench.history.default_stacks.edits.current().?.path);
-}
-
 test "Layout resizePart changes the active group before resizing the editor part" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
@@ -8445,24 +8392,6 @@ test "Zen tab actions derive palette preconditions from configuration context ev
     try wb.setUserSettingsPaths(&.{replacement});
     try std.testing.expectEqualStrings("single", keys.getValue(config_key).string);
     try std.testing.expect(keys.contextMatchesRules(hide.command.precondition));
-}
-
-test "Workbench: history receives public disk deletes and ignores private watches" {
-    const a = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const path = try seedFile(a, std.testing.io, &tmp, "folder with space/notes.md", "notes");
-    defer a.free(path);
-    const window = try TestWindow.init(a, std.testing.io, &.{}, 80, 20);
-    defer window.deinit();
-    const wb = window.workbench;
-    try wb.history.add(path);
-    const folder = try tmp.dir.realPathFileAlloc(std.testing.io, "folder with space", a);
-    defer a.free(folder);
-    wb.disk_resource_provider.emitFileChanges(&.{.{ .type = .DELETED, .resource = folder, .cId = 3 }});
-    try std.testing.expectEqual(1, wb.history.getHistory().len);
-    wb.disk_resource_provider.emitFileChanges(&.{.{ .type = .DELETED, .resource = folder }});
-    try std.testing.expectEqual(0, wb.history.getHistory().len);
 }
 
 test "Markdown client follows workspace and configuration events without an editor" {
@@ -9491,46 +9420,6 @@ test "Diff editor commands: renaming a dirty file preserves contents and view st
 }
 
 const chooseContextMenuItem = TestWindow.chooseContextMenuItem;
-
-test "Workbench: editor title context uses picked tab keys and sticky pinning" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const a = try seedFile(allocator, io, &tmp, "pin_a.txt", "a");
-    defer allocator.free(a);
-    const b = try seedFile(allocator, io, &tmp, "pin_b.txt", "b");
-    defer allocator.free(b);
-    const window = try TestWindow.init(allocator, io, &.{ a, b }, 60, 12);
-    defer window.deinit();
-    const wb = window.workbench;
-    try wb.group_actions.activateIndex(1);
-    const pane = wb.activePane().?;
-    const first = pane.tabAtIndex(allocator, 0).?;
-    const second = pane.tabAtIndex(allocator, 1).?;
-    const anchor = @import("../vs/platform/contextview/browser/contextMenuService.zig").Anchor{ .x = 1, .y = 1 };
-    try wb.editor_tab_menus.onTabContextMenu(pane, first, anchor);
-    try chooseContextMenuItem(wb, "Pin");
-    try std.testing.expect(pane.group.model.isSticky(.{ .editor = first.input }));
-    try std.testing.expect(!pane.group.model.isSticky(.{ .editor = second.input }));
-    try wb.editor_tab_menus.onTabContextMenu(pane, second, anchor);
-    const rows = wb.context_menu_service.current.?.items.items;
-    var found = false;
-    for (rows) |row| {
-        if (std.mem.eql(u8, row.label, "Close to the Right")) {
-            try std.testing.expect(!row.enabled);
-            found = true;
-        }
-    }
-    try std.testing.expect(found);
-    try chooseContextMenuItem(wb, "Close All");
-    try std.testing.expectEqual(@as(usize, 1), wb.tabCount());
-    try std.testing.expectEqual(first, wb.activeTab().?);
-    try wb.editor_tab_menus.onTabContextMenu(pane, first, anchor);
-    try chooseContextMenuItem(wb, "Unpin");
-    try std.testing.expect(!pane.group.model.isSticky(.{ .editor = first.input }));
-    try std.testing.expect(pane.group.model.isPinned(.{ .editor = first.input }));
-}
 
 test "Workbench: restore remembers hidden composites without opening their views" {
     const allocator = std.testing.allocator;
@@ -10965,37 +10854,6 @@ test "Workbench: ExtensionHostRuntime.startAsync fails fast when extensionHost.m
     try std.testing.expect(runtime.pending_start == null);
 }
 
-test "Workbench: workbench.editor.navigationScope selects the history stack" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    const GoScope = @import("../vs/workbench/services/history/common/history.zig").GoScope;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const settings = try seedFile(allocator, io, &tmp, "settings.json", "{}");
-    defer allocator.free(settings);
-    const wb_window = try TestWindow.init(allocator, io, &.{}, 80, 24);
-    const wb = wb_window.workbench;
-    defer wb_window.deinit();
-    try wb.setUserSettingsPaths(&.{settings});
-
-    try wb.setUserConfigurationValue("workbench.editor.navigationScope", .{ .string = "editorGroup" });
-    try wb.configuration.?.reload();
-    try std.testing.expectEqual(GoScope.EDITOR_GROUP, wb.history.navigation_scope);
-    try wb.setUserConfigurationValue("workbench.editor.navigationScope", .{ .string = "editor" });
-    try wb.configuration.?.reload();
-    try std.testing.expectEqual(GoScope.EDITOR, wb.history.navigation_scope);
-    try wb.setUserConfigurationValue("workbench.editor.navigationScope", .{ .string = "default" });
-    try wb.configuration.?.reload();
-    try std.testing.expectEqual(GoScope.DEFAULT, wb.history.navigation_scope);
-
-    const other = try seedFile(allocator, io, &tmp, "other.json", "{\"workbench.editor.navigationScope\":\"editorGroup\"}");
-    defer allocator.free(other);
-    try wb.setUserSettingsPaths(&.{other});
-    try std.testing.expectEqual(GoScope.EDITOR_GROUP, wb.history.navigation_scope);
-    try wb.setUserSettingsPaths(&.{settings});
-    try std.testing.expectEqual(GoScope.DEFAULT, wb.history.navigation_scope);
-}
-
 test "workbench paints ordinary DOM children and hit-tests the same stacking order" {
     const allocator = std.testing.allocator;
     const fixture = try TestWindow.init(allocator, std.testing.io, &.{}, 40, 10);
@@ -11998,40 +11856,6 @@ test "Remaining commands: view toggles use configuration and layout services" {
     try std.testing.expect(wb.layout_api.isPanelMaximized());
     try wb.commands.execute("workbench.action.toggleEditorVisibility");
     try std.testing.expect(wb.layout_api.isVisible(.editor));
-}
-
-test "Remaining commands: history traverses filtered stops and previous index" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const path = try seedFile(allocator, io, &tmp, "history.txt", "one\ntwo\nthree\nfour");
-    defer allocator.free(path);
-    const window = try TestWindow.init(allocator, io, &.{path}, 80, 20);
-    defer window.deinit();
-    const wb = window.workbench;
-    const editor = wb.activeTab().?.editor;
-    try editor.setCursorPosition(.{ .lineNumber = 1, .column = 2 });
-    wb.history.recordActiveNavigation(.EDIT);
-    try editor.setCursorPosition(.{ .lineNumber = 2, .column = 2 });
-    wb.history.recordActiveNavigation(.EDIT);
-    try editor.setCursorPosition(.{ .lineNumber = 3, .column = 2 });
-    wb.history.recordActiveNavigation(.NAVIGATION);
-    try wb.commands.execute("workbench.action.navigateToLastEditLocation");
-    try std.testing.expectEqual(@as(usize, 2), editor.getSelection().positionLineNumber);
-    try wb.commands.execute("workbench.action.navigateBackInEditLocations");
-    try std.testing.expectEqual(@as(usize, 1), editor.getSelection().positionLineNumber);
-    try wb.commands.execute("workbench.action.navigatePreviousInEditLocations");
-    try std.testing.expectEqual(@as(usize, 2), editor.getSelection().positionLineNumber);
-    try wb.commands.execute("workbench.action.navigateForwardInNavigationLocations");
-    try std.testing.expectEqual(@as(usize, 3), editor.getSelection().positionLineNumber);
-    const keys = &wb.context_keys;
-    try std.testing.expect(keys.getValue("canNavigateBack").boolean);
-    try wb.commands.execute("workbench.action.navigateBack");
-    try std.testing.expectEqual(@as(usize, 2), editor.getSelection().positionLineNumber);
-    try std.testing.expect(keys.getValue("canNavigateForward").boolean);
-    try wb.commands.execute("workbench.action.navigateForward");
-    try std.testing.expectEqual(@as(usize, 3), editor.getSelection().positionLineNumber);
 }
 
 test "Remaining commands: indentation pick changes model settings" {
@@ -13415,34 +13239,6 @@ test "Workbench: terminal suggest requests belong to each terminal and detach on
     try std.testing.expect(provider.requests[1].disposed);
     try std.testing.expect(!provider.requests[1].reply());
     try std.testing.expectEqual(second, b.getContribution(Suggest).?);
-}
-
-test "Workbench: reopening an editor stores pane options and visibility follows the part" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const path = try seedFile(allocator, io, &tmp, "pane_lifecycle_options.txt", "one\ntwo\nthree\n");
-    defer allocator.free(path);
-    const window = try TestWindow.init(allocator, io, &.{path}, 80, 12);
-    defer window.deinit();
-    const wb = window.workbench;
-    const tab = wb.activeTab().?;
-    try std.testing.expect(tab.visible);
-    try std.testing.expect(tab.options != null);
-    try std.testing.expectEqual(true, tab.options.?.pinned.?);
-
-    try wb.openPathWithOptions(path, .{ .selection_model = Range.init(2, 1, 2, 3) });
-    try std.testing.expectEqual(tab, wb.activeTab().?);
-    try std.testing.expect(tab.options.?.selection != null);
-    try std.testing.expectEqual(@as(usize, 2), tab.options.?.selection.?.startLineNumber);
-    try std.testing.expectEqual(@as(usize, 1), tab.options.?.selection.?.startColumn);
-    try std.testing.expectEqual(@as(usize, 3), tab.options.?.selection.?.endColumn);
-
-    try wb.part.setVisible(false);
-    try std.testing.expect(!tab.visible);
-    try wb.part.setVisible(true);
-    try std.testing.expect(tab.visible);
 }
 
 test "Workbench: interactive tree find input drives pattern, navigation and highlight decoration" {
