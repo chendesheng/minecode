@@ -2610,3 +2610,50 @@ count executed tests and skips in this invocation.
 
 This run covers the local offline suite. Linux, Windows including
 ConPTY, and online runs have no new results at this revision.
+
+### Performance at `938edf9fc` on 2026-12-17
+
+On the same macOS arm64 host with Zig 0.17.1, both Debug startup
+binaries used the same fixed 1,507-line copy of the baseline
+`src/tui/app.zig`. The command was
+`zig build bench-open -Dbench-filter='benchmark: startup' -Dbench-file="$fixture" -j2 --summary all`.
+The table compares six interleaved invocations per binary with seed
+`0x42`. The startup time range includes the slow first baseline run.
+
+| Measure | `77bfe5bd2` | `938edf9fc` |
+| --- | ---: | ---: |
+| Median through first frame | 111.29 ms | 89.51 ms |
+| Range through first frame | 110.70–200.99 ms | 87.76–91.20 ms |
+| Median first frame alone | 29.51 ms | 27.55 ms |
+| Allocations through first frame | 28,767 | 15,212 |
+| Bytes requested through first frame | 25,429,916 | 22,932,693 |
+| First frame allocations alone | 2,275 | 1,447 |
+| First frame bytes requested alone | 3,112,319 | 2,874,149 |
+| Live bytes after first frame | 15,221,337 | 15,445,611 |
+| Live bytes after disposal | 0 | 0 |
+
+The live total after extension and declaration scanning was 5,452,171
+bytes in both builds. Workbench creation and file opening retained
+279,402 additional bytes. SCM retained 2,032 fewer bytes and the frame
+retained 53,096 fewer. The net increase at first presentation was
+224,274 bytes. The benchmark locates the phase of the increase but
+does not attribute it to a particular service.
+
+The installed builds used byte-identical `share` and `lib` trees.
+Each ran eight times in interleaved order with a fresh profile and
+extension directory in a 120×28 PTY. Startup ends when fixture text
+becomes visible. Each run measured 64 paced left and right arrows
+through cursor presentation. Timings include terminal I/O.
+
+| Installed measure | `77bfe5bd2` | `938edf9fc` |
+| --- | ---: | ---: |
+| Median launch | 429.44 ms | 387.78 ms |
+| Launch range | 389.28–568.92 ms | 364.21–471.28 ms |
+| Median arrow response, 512 samples | 15.99 ms | 12.65 ms |
+| p95 arrow response | 19.54 ms | 18.31 ms |
+| Slowest arrow response | 23.83 ms | 24.37 ms |
+| Four seconds idle after settling | 0.00 CPU seconds, 0 bytes emitted | 0.00 CPU seconds, 0 bytes emitted |
+
+Launch ranges overlap. Median and p95 input latency improved in these
+samples while the slowest response increased by 0.55 ms. CPU time
+is reported at the precision of the process timer.
