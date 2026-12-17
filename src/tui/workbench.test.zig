@@ -22190,6 +22190,13 @@ test "Workbench: workbench.editor.navigationScope selects the history stack" {
     try wb.setUserConfigurationValue("workbench.editor.navigationScope", .{ .string = "default" });
     try wb.configuration.?.reload();
     try std.testing.expectEqual(GoScope.DEFAULT, wb.history.navigation_scope);
+
+    const other = try seedFile(allocator, io, &tmp, "other.json", "{\"workbench.editor.navigationScope\":\"editorGroup\"}");
+    defer allocator.free(other);
+    try wb.setUserSettingsPaths(&.{other});
+    try std.testing.expectEqual(GoScope.EDITOR_GROUP, wb.history.navigation_scope);
+    try wb.setUserSettingsPaths(&.{settings});
+    try std.testing.expectEqual(GoScope.DEFAULT, wb.history.navigation_scope);
 }
 
 test "workbench paints ordinary DOM children and hit-tests the same stacking order" {

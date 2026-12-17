@@ -9,6 +9,7 @@ const editor_common = @import("../../../common/editor.zig");
 const storage_mod = @import("../../../../platform/storage/common/storage.zig");
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
 const glob = @import("../../../../base/common/glob.zig");
+const configuration = @import("../../../../platform/configuration/common/configuration.zig");
 const files = @import("../../../../platform/files/common/files.zig");
 const WorkspaceContextService = @import("../../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService;
 
@@ -239,6 +240,8 @@ pub const HistoryService = struct {
     workspace: ?*WorkspaceContextService = null,
     /// Upstream `workbench.editor.navigationScope`.
     navigation_scope: GoScope = .DEFAULT,
+    configuration_service: ?configuration.IConfigurationService = null,
+    configuration_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     exclude_provider: ?ExcludeProvider = null,
     exclude_matcher: ?glob.ParsedExcludeExpression = null,
     history_loaded: bool = false,
@@ -547,6 +550,9 @@ pub const HistoryService = struct {
         if (self.save_listener) |listener| listener.dispose();
         self.save_listener = null;
         self.storage = null;
+        if (self.configuration_listener) |listener| listener.dispose();
+        self.configuration_listener = null;
+        self.configuration_service = null;
         self.exclude_provider = null;
         if (self.exclude_matcher) |*matcher| matcher.deinit();
         self.exclude_matcher = null;
@@ -588,6 +594,29 @@ pub const HistoryService = struct {
         self.saveState();
     }
 
+    const navigation_scope_setting = "workbench.editor.navigationScope";
+
+    pub fn bindConfiguration(self: *HistoryService, service: configuration.IConfigurationService) !void {
+        const subscription = if (service.on_did_change_configuration) |changes|
+            try changes.listenDisposable(self, onConfigurationChanged)
+        else
+            null;
+        if (self.configuration_listener) |old| old.dispose();
+        self.configuration_listener = subscription;
+        self.configuration_service = service;
+        try onConfigurationChanged(.{ .keys = &.{}, .source = .DEFAULT }, self);
+    }
+
+    fn onConfigurationChanged(change: configuration.Change, self: *HistoryService) !void {
+        const reset = change.keys.len == 0;
+        if (reset or configuration.affectsConfiguration(change, navigation_scope_setting)) {
+            const scope = self.configuration_service.?.getString(navigation_scope_setting) orelse "";
+            self.setNavigationScope(if (std.mem.eql(u8, scope, "editorGroup")) .EDITOR_GROUP else if (std.mem.eql(u8, scope, "editor")) .EDITOR else .DEFAULT);
+        }
+        if (reset or configuration.affectsConfiguration(change, "files.exclude") or configuration.affectsConfiguration(change, "search.exclude"))
+            self.refreshExcludes();
+    }
+
     pub const ExcludeProvider = struct {
         context: *anyopaque,
         get: *const fn (*anyopaque, Allocator) anyerror![]glob.ExcludeEntry,
@@ -604,14 +633,17 @@ pub const HistoryService = struct {
     pub fn refreshExcludes(self: *HistoryService) void {
         if (self.exclude_matcher) |*matcher| matcher.deinit();
         self.exclude_matcher = null;
-        self.ensureExcludeMatcher();
         self.removeExcludedFromHistory();
     }
 
     fn ensureExcludeMatcher(self: *HistoryService) void {
         if (self.exclude_matcher != null) return;
-        const provider = self.exclude_provider orelse return;
-        const entries = provider.get(provider.context, self.allocator) catch return;
+        const entries = if (self.exclude_provider) |provider|
+            provider.get(provider.context, self.allocator) catch return
+        else if (self.configuration_service) |service|
+            @import("../../search/common/search.zig").getExcludes(self.allocator, service.getValue("files.exclude"), service.getValue("search.exclude")) catch return
+        else
+            return;
         defer freeExcludeEntries(self.allocator, entries);
         self.exclude_matcher = glob.parseExcludeExpression(self.allocator, entries, .{}) catch null;
     }

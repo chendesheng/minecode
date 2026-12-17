@@ -79,7 +79,6 @@ const statusbar_types = @import("../services/statusbar/browser/statusbar.zig");
 const ActivityService = @import("../services/activity/browser/activityService.zig").ActivityService;
 const history_mod = @import("../services/history/browser/historyService.zig");
 const HistoryService = history_mod.HistoryService;
-const history_common = @import("../services/history/common/history.zig");
 const commands_mod = @import("../browser/commands.zig");
 const CommandRegistry = commands_mod.CommandRegistry;
 const SimpleBrowserManager = @import("../../../extensions/simple-browser/src/simpleBrowserManager.zig").SimpleBrowserManager;
@@ -315,7 +314,6 @@ pub const TerminalWorkbench = struct {
     workspaces_api: @import("../../platform/workspaces/common/workspaces.zig").IWorkspacesService,
     secrets_service: *secrets_mod.SecretStorageService,
     secret_backend: ?secret_backend_mod.FileSecretBackend = null,
-    history_initialized: bool = false,
     notification_service: *@import("../services/notification/common/notificationService.zig").NotificationService,
     notification_api: @import("../../platform/notification/common/notification.zig").INotificationService,
     images: ui.image.Runtime,
@@ -498,7 +496,6 @@ pub const TerminalWorkbench = struct {
         self.context_keys = .init(allocator);
         errdefer self.context_keys.deinit();
         self.secret_backend = null;
-        self.history_initialized = false;
         self.editor_status = null;
         self.tunnel_view = null;
         self.tab_focus = .init(allocator);
@@ -1826,9 +1823,8 @@ pub const TerminalWorkbench = struct {
     fn initQuickAccess(self: *TerminalWorkbench) !void {
         self.history = HistoryService.init(self.allocator);
         errdefer self.history.deinit();
-        self.history.setExcludeProvider(.{ .context = self, .get = historyGetExcludes });
+        try self.history.bindConfiguration(self.configuration_api);
         self.history.setWorkspaceContext(self.workspace);
-        self.history_initialized = true;
 
         self.commands = CommandRegistry.init(self.allocator);
         self.commands.context_keys = self.context_keys.interface();
@@ -2556,10 +2552,6 @@ pub const TerminalWorkbench = struct {
         // service; attach the settings-editor dependencies once they exist.
         self.preferences.configuration = self.configuration_api;
         self.preferences.registry = self.configuration.?.registry;
-        if (self.history_initialized) {
-            self.history.setNavigationScope(historyNavigationScope(self.configuration.?));
-            self.history.refreshExcludes();
-        }
         try self.configuration_binding.bind(self.configuration);
         const themes = try self.ensureThemeService();
         try themes.setConfiguration(self.configuration.?);
@@ -2600,14 +2592,6 @@ pub const TerminalWorkbench = struct {
         }
         if (config.affectsConfiguration(change, "tasks")) {
             self.output_service.clearChannel(@import("../services/output/common/output.zig").TASKS_OUTPUT_CHANNEL_ID) catch {};
-        }
-        if (config.affectsConfiguration(change, "files.exclude") or
-            config.affectsConfiguration(change, "search.exclude"))
-        {
-            self.history.refreshExcludes();
-        }
-        if (config.affectsConfiguration(change, "workbench.editor.navigationScope")) {
-            self.history.setNavigationScope(historyNavigationScope(self.configuration.?));
         }
     }
 
@@ -4158,27 +4142,6 @@ fn accessibilityKeybindingLabel(context: *anyopaque, arena: Allocator, id: []con
 fn accessibilityVisibilityChanged(context: *anyopaque) void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     self.updatePartFocus() catch {};
-}
-
-fn historyNavigationScope(configuration: *configuration_mod.ConfigurationService) history_common.GoScope {
-    const value = configuration.getValue("workbench.editor.navigationScope", .{}) orelse return .DEFAULT;
-    const raw = switch (value.*) {
-        .string => |text| text,
-        else => return .DEFAULT,
-    };
-    if (std.mem.eql(u8, raw, "editorGroup")) return .EDITOR_GROUP;
-    if (std.mem.eql(u8, raw, "editor")) return .EDITOR;
-    return .DEFAULT;
-}
-
-fn historyGetExcludes(context: *anyopaque, allocator: Allocator) anyerror![]glob.ExcludeEntry {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    const configuration = self.configuration orelse return allocator.alloc(glob.ExcludeEntry, 0);
-    return search_types.getExcludes(
-        allocator,
-        configuration.getValue("files.exclude", .{}),
-        configuration.getValue("search.exclude", .{}),
-    );
 }
 
 fn quickGetExcludes(context: *anyopaque, allocator: Allocator) anyerror![]glob.ExcludeEntry {
