@@ -325,6 +325,8 @@ pub const TerminalViewHost = struct {
         try self.view.addViewPart(&self.view.view_zones.base);
         self.view.scrollbar.overview.attach(allocator, &self.context);
         try self.view.addViewPart(&self.view.scrollbar.overview.base);
+        self.view.scrollbar.attach(&self.context);
+        try self.view.addViewPart(&self.view.scrollbar.base);
         self.line_numbers.init(allocator, &self.context);
         self.word_wrap_indicator.init(allocator, &self.context);
         self.indent_guides.init(allocator, &self.context);
@@ -710,7 +712,16 @@ pub const TerminalViewHost = struct {
         // data, so no text buffer is accumulated here.
         const ruler = &self.view.scrollbar.overview;
         ruler.setHeight(if (self.editor.scrollbar_width > 0) self.editor.textHeight() else 0);
+        // The terminal paints the ruler and thumb into the same cells.
+        // Collect the scrollbar after the ruler whenever the markers change.
+        const scrollbar = &self.view.scrollbar;
+        if (ruler.base.handler.shouldRender()) scrollbar.forceShouldRender();
         try self.view.flushAccumulatedAndRenderNow(&viewport, null);
+        if (scrollbar.render_error) |err| {
+            scrollbar.render_error = null;
+            scrollbar.forceShouldRender();
+            return err;
+        }
         if (ruler.render_error) |err| {
             ruler.render_error = null;
             ruler.base.handler.forceShouldRender();
@@ -1976,8 +1987,13 @@ pub fn EditorTests(comptime editor_factory: type) type {
             defer host.deinit();
             try host.renderViewport();
             const ruler = &host.view.scrollbar.overview;
+            const scrollbar = &host.view.scrollbar.base.handler;
+            try std.testing.expect(!scrollbar.shouldRender());
             try std.testing.expect(!ruler.base.handler.shouldRender());
             _ = editor.scrollViewLines(1);
+            try std.testing.expect(scrollbar.shouldRender());
+            try host.renderViewport();
+            try std.testing.expect(!scrollbar.shouldRender());
             try std.testing.expect(!ruler.base.handler.shouldRender());
 
             const model = @import("../../../common/model.zig");
@@ -1985,6 +2001,7 @@ pub fn EditorTests(comptime editor_factory: type) type {
             plain.inlineClassName = "test";
             const plain_ids = try editor.model.deltaDecorations(&.{}, &.{.{ .range = Range.init(1, 1, 1, 2), .options = &plain }}, 0);
             defer allocator.free(plain_ids);
+            try std.testing.expect(!scrollbar.shouldRender());
             try std.testing.expect(!ruler.base.handler.shouldRender());
             var highlighted = model.ModelDecorationOptions.init("ruler", .AlwaysGrowsWhenTypingAtEdges);
             highlighted.overviewRuler = .{ .position = .Right, .color = .{ 25, 40, 80 } };

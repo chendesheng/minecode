@@ -22,6 +22,10 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const events = @import("../../../common/viewEvents.zig");
+const ViewContext = @import("../../../common/viewModel/viewContext.zig").ViewContext;
+const ViewPart = @import("../../view/viewPart.zig").ViewPart;
+const rendering = @import("../../view/renderingContext.zig");
 const ui = @import("ui");
 
 const editorBrowser = @import("../../editorBrowser.zig");
@@ -41,6 +45,10 @@ pub const Theme = struct {
 };
 
 pub const TerminalScrollbar = struct {
+    base: ViewPart = undefined,
+    attached: bool = false,
+    target: ?RenderTarget = null,
+    render_error: ?anyerror = null,
     allocator: Allocator,
     width: usize,
     drag: ?DragState = null,
@@ -74,6 +82,58 @@ pub const TerminalScrollbar = struct {
         color: ui.Color = .{ .r = 0, .g = 0, .b = 0 },
     };
 
+    /// Borrowed only during the synchronous View flush. ViewLines can
+    /// change the horizontal bar reservation before our render callback.
+    pub const RenderTarget = struct {
+        doc: *ui.Document,
+        root: *ui.Node,
+        layout: *ViewLayout,
+        area_height: usize,
+        cols: usize,
+        gutter: usize,
+        width: usize,
+        host: ?*RetainedViewPartHost,
+    };
+
+    pub fn attach(self: *TerminalScrollbar, context: *ViewContext) void {
+        self.base.init(context, .{
+            .onConfigurationChanged = onConfiguration,
+            .onScrollChanged = onScroll,
+            .onThemeChanged = onTheme,
+        }, prepareRender, renderPart);
+        self.attached = true;
+    }
+
+    fn onConfiguration(_: *anyopaque, _: *const events.ViewConfigurationChangedEvent) bool {
+        return true;
+    }
+    fn onScroll(_: *anyopaque, _: *const events.ViewScrollChangedEvent) bool {
+        return true;
+    }
+    fn onTheme(_: *anyopaque, _: *const events.ViewThemeChangedEvent) bool {
+        return true;
+    }
+
+    fn prepareRender(_: *ViewPart, _: *rendering.RenderingContext) void {}
+
+    fn renderPart(part: *ViewPart, _: *rendering.RestrictedRenderingContext) void {
+        const self: *TerminalScrollbar = @fieldParentPtr("base", part);
+        const target = self.target orelse return;
+        self.renderNow(target) catch |err| {
+            self.render_error = err;
+        };
+    }
+
+    fn renderNow(self: *TerminalScrollbar, target: RenderTarget) !void {
+        const height = @max(1, target.area_height -| target.layout.horizontal_scrollbar_height);
+        try self.render(target.doc, target.root, target.layout, height, target.cols, target.width, target.host);
+        try self.renderHorizontal(target.doc, target.root, target.layout, target.gutter, target.host);
+    }
+
+    pub fn forceShouldRender(self: *TerminalScrollbar) void {
+        if (self.attached) self.base.handler.forceShouldRender();
+    }
+
     pub fn init(allocator: Allocator) TerminalScrollbar {
         return .{
             .allocator = allocator,
@@ -83,6 +143,7 @@ pub const TerminalScrollbar = struct {
     }
 
     pub fn deinit(self: *TerminalScrollbar) void {
+        if (self.attached) self.base.deinit();
         self.drag = null;
         self.overview.deinit(self.allocator);
         self.cells.deinit();
@@ -91,6 +152,7 @@ pub const TerminalScrollbar = struct {
     /// Drops the retained node pointers when the document that owns them is
     /// being cleared or replaced. The nodes are not touched.
     pub fn resetNodes(self: *TerminalScrollbar) void {
+        self.forceShouldRender();
         self.horizontal_track = null;
         self.horizontal_thumb = null;
         self.cells.clearRetainingCapacity();
@@ -110,6 +172,7 @@ pub const TerminalScrollbar = struct {
     pub fn setHovered(self: *TerminalScrollbar, hovered: bool) bool {
         if (self.hovered == hovered) return false;
         self.hovered = hovered;
+        self.forceShouldRender();
         return true;
     }
 
@@ -119,9 +182,11 @@ pub const TerminalScrollbar = struct {
 
     pub fn setTheme(self: *TerminalScrollbar, theme: Theme) void {
         self.theme = theme;
+        self.forceShouldRender();
     }
 
     pub fn endDrag(self: *TerminalScrollbar) void {
+        self.forceShouldRender();
         self.drag = null;
         self.horizontal.drag = null;
     }
@@ -129,6 +194,7 @@ pub const TerminalScrollbar = struct {
     pub fn setHorizontalHovered(self: *TerminalScrollbar, hovered: bool) bool {
         if (self.horizontal.hovered == hovered) return false;
         self.horizontal.hovered = hovered;
+        self.forceShouldRender();
         return true;
     }
 
@@ -254,6 +320,7 @@ pub const TerminalScrollbar = struct {
             _ = scroll_state.setScrollPosition(@floatFromInt(applied));
         }
         self.drag = .{ .start_row = row, .initial_state = scroll_state };
+        self.forceShouldRender();
     }
 
     /// Port of ScrollableElement._onMouseWheel: normalize both axes,

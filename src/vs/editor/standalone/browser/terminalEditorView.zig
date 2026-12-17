@@ -2514,7 +2514,25 @@ pub const View = struct {
         const top = editor.topViewLine();
         const tab_size = editor.tabSize();
 
+        // A full box solve rebuilds every box from the DOM; only incremental
+        // frames need the explicit retained-part operations.
+        var chrome_host = editorBrowser.RetainedViewPartHost{
+            .tree = tree,
+            .doc = doc,
+        };
         if (top <= total) {
+            const scrollbar = self.terminal_view_host.viewRef().scrollbarPart();
+            scrollbar.target = .{
+                .doc = doc,
+                .root = self.scrollbar_root orelse return error.DocumentRootMissing,
+                .layout = editor.viewLayout(),
+                .area_height = editor.scrollableAreaHeight(),
+                .cols = cols,
+                .gutter = gutter,
+                .width = scrollbar_width,
+                .host = if (self.needs_full_box_rebuild) null else &chrome_host,
+            };
+            defer scrollbar.target = null;
             try self.terminal_view_host.renderViewport();
         } else {
             self.terminal_view_host.viewRef().finishPreparingText();
@@ -2603,16 +2621,9 @@ pub const View = struct {
         _ = self.content_root orelse return error.DocumentRootMissing;
         const block_root = self.block_root orelse return error.DocumentRootMissing;
         const gutter_root = self.gutter_root orelse return error.DocumentRootMissing;
-        const scrollbar_root = self.scrollbar_root orelse return error.DocumentRootMissing;
         const overlay_widgets_root = self.overlay_widgets_root orelse return error.DocumentRootMissing;
         const content_widgets_root = self.content_widgets_root orelse return error.DocumentRootMissing;
         const status_root = self.status_root orelse return error.DocumentRootMissing;
-        // A full box solve rebuilds every box from the DOM; only incremental
-        // frames need the explicit retained-part operations.
-        var chrome_host = editorBrowser.RetainedViewPartHost{
-            .tree = tree,
-            .doc = doc,
-        };
         const chrome_host_ptr: ?*editorBrowser.RetainedViewPartHost =
             if (self.needs_full_box_rebuild) null else &chrome_host;
         const cursor = editor.viewCursorPosition();
@@ -2689,7 +2700,6 @@ pub const View = struct {
             .gutter_root = gutter_root,
             .zone_content_root = self.zone_content_root orelse return error.DocumentRootMissing,
             .zone_margin_root = self.zone_margin_root orelse return error.DocumentRootMissing,
-            .scrollbar_root = scrollbar_root,
             .overlay_widgets_root = overlay_widgets_root,
             .content_widgets_root = content_widgets_root,
             .overflowing_content_widgets_root = self.overflowing_content_widgets_root,
@@ -2703,7 +2713,6 @@ pub const View = struct {
             .gutter = gutter,
             .tab_size = tab_size,
             .scroll_left = scroll_left,
-            .scrollbar_width = self.scrollbar_width,
             .line_numbers = &self.terminal_view_host.line_numbers,
             .line_decorations = &self.terminal_view_host.line_decorations,
             .glyph_margin = self.terminal_view_host.glyphMargin(),

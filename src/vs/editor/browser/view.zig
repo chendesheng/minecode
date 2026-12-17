@@ -165,7 +165,7 @@ pub const View = struct {
         return &self.scrollbar;
     }
 
-    /// Terminal paint-boundary assembly: paints the margin, scrollbar,
+    /// Terminal paint-boundary assembly: paints the margin,
     /// overlay widgets and content widgets into the document. The line pass is
     /// driven separately through `ViewLines.paintViewport`.
     ///
@@ -179,7 +179,6 @@ pub const View = struct {
         gutter_root: *ui.Node,
         zone_content_root: *ui.Node,
         zone_margin_root: *ui.Node,
-        scrollbar_root: *ui.Node,
         overlay_widgets_root: *ui.Node,
         content_widgets_root: *ui.Node,
         /// Upstream overflowing hosts; null keeps overflow widgets in the
@@ -197,7 +196,6 @@ pub const View = struct {
         gutter: usize,
         tab_size: usize,
         scroll_left: usize = 0,
-        scrollbar_width: usize,
         line_numbers: *const LineNumbersOverlay,
         line_decorations: *const LinesDecorationsOverlay,
         glyph_margin: *const glyph_margin_mod.GlyphMarginWidgets,
@@ -233,18 +231,6 @@ pub const View = struct {
             options.text_height,
             host,
         );
-        try self.scrollbar.render(
-            options.doc,
-            options.scrollbar_root,
-            options.margin_context.layout,
-            options.text_height,
-            options.cols,
-            options.scrollbar_width,
-            host,
-        );
-
-        try self.scrollbar.renderHorizontal(options.doc, options.scrollbar_root, options.margin_context.layout, options.gutter, host);
-
         try self.content_widgets.render(
             options.doc,
             options.tree,
