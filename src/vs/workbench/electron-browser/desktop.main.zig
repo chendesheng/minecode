@@ -618,7 +618,7 @@ fn openInitialEditors(
                 .result = merge_request.result,
             }, &workbench.editor_opening, workbench.editor_api, workbench.core.context_keys);
         } else if (request.diff) |diff_request| {
-            try workbench.openFileDiff(diff_request.original, diff_request.modified);
+            try workbench.editor_opening.openFileDiff(diff_request.original, diff_request.modified);
         } else {
             for (request.files) |file| {
                 try workbench.editor_opening.openPathWithOptions(file.path, .{

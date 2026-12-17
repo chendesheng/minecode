@@ -1128,7 +1128,7 @@ pub const EditorOpening = struct {
     /// order (`code --diff original modified`). The snapshot source reads both
     /// files and marks them as working-file resources; the existing diff pane
     /// owns the side order and labels.
-    pub fn openFileDiff(self: *EditorOpening, configuration: ?IConfigurationService, original_path: []const u8, modified_path: []const u8) !void {
+    pub fn openFileDiff(self: *EditorOpening, original_path: []const u8, modified_path: []const u8) !void {
         const DiffSource = struct {
             allocator: Allocator,
             io: std.Io,
@@ -1181,7 +1181,7 @@ pub const EditorOpening = struct {
             .modified_path = modified_copy,
         };
         try self.requestOpenSnapshotDiff(
-            configuration,
+            if (self.configuration) |config| config.* else null,
             modified_copy,
             .{ .context = source, .read = DiffSource.read, .destroy = DiffSource.destroy },
             std.fs.path.basename(original_copy),

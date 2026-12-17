@@ -2261,10 +2261,6 @@ pub const TerminalWorkbench = struct {
         try self.git_extension.commands.openDiff(path, left_ref, right_ref);
     }
 
-    pub fn openFileDiff(self: *TerminalWorkbench, original_path: []const u8, modified_path: []const u8) !void {
-        try self.editor_opening.openFileDiff(if (self.configuration) |config| config.interface() else null, original_path, modified_path);
-    }
-
     const ShowTabs = layout_service_mod.EditorTabsMode;
 
     fn boolSetting(self: *TerminalWorkbench, key: []const u8, default: bool) bool {
