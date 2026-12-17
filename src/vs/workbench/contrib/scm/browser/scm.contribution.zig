@@ -249,7 +249,10 @@ pub const SCMContribution = struct {
         self.active_autorun = try autorunModule.autorun(allocator, self, activeRun, null);
         try self.setViewConfiguration(options.configuration.*);
         self.view_service.?.attachWindow(options.window);
-        self.setThemeColors(options.themes.theme_palette);
+        const colors = @import("../../../browser/themeColors.zig");
+        const changes = &options.themes.on_did_change_colors;
+        view.color_listener = try colors.bind(changes, options.themes.theme_palette, view);
+        history.color_listener = try colors.bind(changes, options.themes.theme_palette, history);
         view.input_box.copy_support = options.copy_support;
         view.file_icons = file_icons;
         try view.registerList(options.lists);
@@ -258,11 +261,6 @@ pub const SCMContribution = struct {
         try history.registerList(options.lists);
         history.attachHoverWindow(options.surface);
         try self.attachContainer(options.sidebar, options.descriptors, history.provider != null);
-    }
-
-    pub fn setThemeColors(self: *SCMContribution, palette: ?*const ThemeColors) void {
-        if (self.changes) |view| view.setThemeColors(palette);
-        if (self.history) |view| view.setThemeColors(palette);
     }
 
     /// All repositories share the same views and Quick Diff model collection,

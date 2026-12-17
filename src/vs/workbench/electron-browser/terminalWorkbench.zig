@@ -694,6 +694,7 @@ pub const TerminalWorkbench = struct {
             .editors = &self.editor_api,
             .lists = &self.lists,
             .palette = &self.theme_controller.theme_palette,
+            .color_changes = &self.theme_controller.on_did_change_colors,
             .cell_borders = &self.part.cell_borders,
             .services = .{
                 .menus = &self.sidebar_menus,
@@ -716,6 +717,7 @@ pub const TerminalWorkbench = struct {
                 .editors = &self.editor_api,
                 .settings = self.configuration_api,
                 .palette = &self.theme_controller.theme_palette,
+                .color_changes = &self.theme_controller.on_did_change_colors,
                 .theme_service = &self.theme_controller.theme_service,
             },
         };
@@ -2819,10 +2821,7 @@ pub const TerminalWorkbench = struct {
         self.copy_support.feedback = theme_colors_mod.ThemeColors.flashFeedback(palette, &self.window_events);
         editor_contrib_css.registerTheme(self.ui_window.document(), if (palette) |colors| colors.interface() else null) catch {};
         self.applyContextMenuTheme(palette);
-        if (self.explorer.view) |sidebar| sidebar.setThemeColors(palette);
         self.search_window.setThemeColors(palette);
-        self.scm.setThemeColors(palette);
-        if (self.outline_pane.view) |view| view.setThemeColors(palette);
         self.breadcrumbs.setThemeColors(palette);
         self.dialog_handler.setThemeColors(palette);
         self.accessible_view.setThemeColors(palette);

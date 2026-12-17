@@ -197,6 +197,7 @@ pub const SCMHistoryViewPane = struct {
     config: Config = .{},
     storage: ?storage_mod.IStorageService = null,
     theme: ?*const theme_colors_mod.ThemeColors = null,
+    color_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     file_icons: *const file_icon.FileIconThemeData = &.{},
     file_icon_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
 
@@ -307,6 +308,7 @@ pub const SCMHistoryViewPane = struct {
     }
 
     pub fn deinit(self: *SCMHistoryViewPane) void {
+        if (self.color_listener) |listener| listener.dispose();
         if (self.file_icon_listener) |listener| listener.dispose();
         self.attachHoverWindow(null);
         if (self.refs_reaction) |reaction| reaction.destroy();

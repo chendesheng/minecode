@@ -107,6 +107,7 @@ pub const ExplorerViewPaneContainer = struct {
         editors: *const @import("../../../services/editor/common/editorService.zig").IEditorService,
         settings: @import("../../../../platform/configuration/common/configuration.zig").IConfigurationService,
         palette: *const ?*@import("../../../browser/themeColors.zig").ThemeColors,
+        color_changes: *@import("../../../browser/themeColors.zig").ColorChanges,
         theme_service: *const ?*@import("../../../services/themes/browser/workbenchThemeService.zig").ThemeService,
     };
 
@@ -119,7 +120,7 @@ pub const ExplorerViewPaneContainer = struct {
         try view.registerList(services.lists, services.editors);
         try view.attachEditorService(services.editors, services.settings);
         view.theme_service = services.theme_service.*;
-        view.setThemeColors(services.palette.*);
+        view.color_listener = try @import("../../../browser/themeColors.zig").bind(services.color_changes, services.palette.*, view);
         self.view = view;
     }
 

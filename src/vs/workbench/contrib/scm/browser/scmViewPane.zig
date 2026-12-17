@@ -265,6 +265,7 @@ pub const SCMViewPane = struct {
     header_rows: usize = 0,
 
     theme: ?*const theme_colors_mod.ThemeColors = null,
+    color_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     file_icons: *const file_icon.FileIconThemeData = &.{},
     arena: std.heap.ArenaAllocator,
     /// The terminal projection of `SCMInputWidget` for the active repository.
@@ -308,6 +309,7 @@ pub const SCMViewPane = struct {
     }
 
     pub fn deinit(self: *SCMViewPane) void {
+        if (self.color_listener) |listener| listener.dispose();
         if (self.visible_listener) |listener| listener.dispose();
         if (self.added_listener) |listener| listener.dispose();
         if (self.removed_listener) |listener| listener.dispose();

@@ -157,6 +157,7 @@ pub const Sidebar = struct {
     /// zero when the side bar part paints the title.
     header_rows: usize = 1,
     theme: ?*const theme_colors_mod.ThemeColors = null,
+    color_listener: ?@import("../../../../../base/common/event.zig").SignalSubscription = null,
     /// Cells per tree depth. Terminal unit for upstream's `workbench.tree.indent`
     /// pixels setting.
     indent_cells: usize = 2,
@@ -264,6 +265,7 @@ pub const Sidebar = struct {
     }
 
     pub fn deinit(self: *Sidebar) void {
+        if (self.color_listener) |listener| listener.dispose();
         if (self.editor_listener) |listener| listener.dispose();
         if (self.resource_navigator) |navigator| navigator.dispose();
         self.resource_navigator = null;

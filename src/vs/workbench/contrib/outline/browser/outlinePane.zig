@@ -99,6 +99,7 @@ pub const OutlinePane = struct {
     filter_text: std.ArrayList(u8),
     message: ?[]const u8 = null,
     theme: ?*const theme_colors_mod.ThemeColors = null,
+    color_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     focused: bool = false,
     list_focus: list_service.ListFocus,
     border: bool = false,
@@ -157,6 +158,7 @@ pub const OutlinePane = struct {
     }
 
     pub fn deinit(self: *OutlinePane) void {
+        if (self.color_listener) |listener| listener.dispose();
         self.detachBodyListeners();
         self.list_focus.deinit();
         self.detachEditor();
@@ -1489,6 +1491,7 @@ pub const OutlineView = struct {
     editors: *const editor_service.IEditorService,
     lists: *list_service.ListService,
     palette: *const ?*theme_colors_mod.ThemeColors,
+    color_changes: *theme_colors_mod.ColorChanges,
     cell_borders: *const bool,
 
     fn ensureView(self: *@This()) !*OutlinePane {
@@ -1496,7 +1499,7 @@ pub const OutlineView = struct {
         const view = try OutlinePane.init(self.allocator, self.services, (try self.outlines.get()).*);
         errdefer view.deinit();
         try view.registerList(self.lists);
-        view.setThemeColors(self.palette.*);
+        view.color_listener = try theme_colors_mod.bind(self.color_changes, self.palette.*, view);
         view.setBorderRendering(self.cell_borders.*);
         self.view = view;
         return view;
