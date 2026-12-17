@@ -1023,6 +1023,9 @@ Make each checker change in the same change as the corresponding migration.
   toast and link cases run in `notificationsList.test.zig` from the TUI
   root. The Settings modal's restoration, group selection, tabs and
   transfer cases use `services/editor/test/browser/modalEditorGroup.test.zig`.
+  The mounted move event case in `editorGroupsService.test.zig`
+  checks source and destination membership before opening, including
+  the reverse move and the absence of move events on copies and reorders.
   The mounted file-open and side-group cases use
   `services/editor/test/browser/editorService.test.zig`. They cover
   pending target identity and focus preservation through completion.
@@ -2670,3 +2673,19 @@ changed in this batch. On macOS arm64,
 passed all 124 steps. This checked compilation and architecture. The
 runtime results above apply to the unchanged production code at
 `938edf9fc`.
+
+### Group transfers and confirmation follow-up at `aefc90d15`
+
+On macOS arm64 with Zig 0.17.1, the editor-filtered batch at
+`536b026ae` passed 1,010 tests and skipped six. Its architecture
+check rejected import cycles between EditorGroupView, EditorPart and
+EditorDropTarget. The part now supplies the group's close operations
+and consumes a narrow drag cancellation interface. The checker passed
+without an exception. See the [transfer audit](workbench-audit.md#editor-transfers-and-close-requests).
+
+At `aefc90d15`,
+`zig build check check-workbench check-tests test-tui -Dtest-filter=group -Dfast-dev -j3 --summary all`
+passed 133/133 steps and 81/81 tests. The batch includes the group
+event ordering and independent terminal session cases. The full local
+suite, installed application and timing evidence above predate these
+production changes.

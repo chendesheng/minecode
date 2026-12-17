@@ -1599,7 +1599,14 @@ Selecting tabs in another split leaves the first group's anchor intact.
 Closing the anchor releases it. Group-relative tab switching and the
 modal extensions' explicit force-close operations use GroupActions.
 Editor and panel tab drags use window pointer capture in place of browser
-drag events. The [shell inventory](workbench-shell-inventory.md) identifies
+drag events. The editor drop target listens to each source group's
+`onWillMoveEditor` before the destination opens. Copies and same-group
+reorders skip that event. Closing or replacing a tab releases its drag
+before disposal. Copied terminal editors get independent instances.
+The terminal service uses the default profile and split working
+directory setting. The one-shot
+copy launch configuration from `TerminalEditorInput.copy` is still
+unported. The [shell inventory](workbench-shell-inventory.md) identifies
 the remaining native pointer and view callbacks. The window queue
 delivers Escape cancellation to the captured drag owner and releases
 pointer capture on blur. An open context menu installs its own window

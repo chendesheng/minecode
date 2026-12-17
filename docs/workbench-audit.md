@@ -125,6 +125,26 @@ applies changes in reference counts after publishing new resources.
 The resolver separately retains its own reference. Startup, final pane
 disposal and configuration still involve desktop bindings.
 
+The pin's `EditorGroupView.doMoveOrCopyEditorAcrossGroups` fires
+`onWillMoveEditor` on the source before opening the destination. A
+desktop callback previously cleared drag state in its place, even on
+replacement. The port emits the source group, input and target group
+only for a cross-group move. EditorDropTarget subscribes for existing
+and added groups and unsubscribes on removal and disposal. The
+`editorGroupsService.test.zig` case checks both directions, copy and
+same-group reorder, including membership at event time.
+
+Group confirmations retain the part's close context through save or
+veto. It checks group membership before accessing a captured pane.
+EditorPart uses a narrow drop target interface to end capture before
+closing or replacing a tab. EditorGroupView has no import of EditorPart.
+The terminal controller resolves the source TerminalEditorInput when
+copying, creates an independent instance and opens the destination.
+The pinned `TerminalEditorInput.copy` supports a one-shot launch
+configuration. The port uses the default profile and resolves the working
+directory with the split terminal setting and source instance. The mounted copy test checks instance identity and
+lifetime when closing the destination.
+
 ### Editor input label events
 
 The pinned `common/editor/editorGroupModel.ts` forwards an input label
@@ -833,7 +853,7 @@ Show All Commands resolves the quick input service through its Action2 handler.
 * All 19 terminal command IDs now register through TerminalActions Action2 and explicit terminal service/view dependencies. Their existing palette order, label, category and native availability semantics are retained. TerminalContextKeys binds terminal counts, editor location, panel visibility and split state directly to instance/group and editor/view events. The palette snapshot now includes Action2 context expressions, including 22 previously unrecorded conditions. All 272 IDs, order, labels, categories and visibility were compared unchanged. The terminal split and move regressions check availability changes before rendering.
 * TerminalEditorService opens terminal inputs in the chosen editor group. TerminalService owns side-by-side placement, error-safe instance transfers between panel and editor, and selected-tab split/join/kill operations. TerminalActions resolves native menu IDs and rename-picker lifetimes; the shell supplies cell layout, focus and panel visibility.
 * EditorGroupView owns dirty-close detection, duplicate-group checks, reveal and save/revert veto decisions through EditorInput and the file dialog service. The window-close action uses the same file confirmation, reveals the first dirty editor per group, and saves/reverts before disposing the groups. The async custom-close callback, autosave confirmation buckets and progress service remain unported.
-* EditorGroupView owns persistent editor copying and opening the destination before closing the source for cross-group moves. Only terminal creation, external registration cleanup, drag cancellation and focus are supplied by the host.
+* EditorGroupView owns persistent editor copying and opening the destination before closing the source for cross-group moves. The terminal controller creates independent terminal sessions. The desktop still supplies external registration cleanup and focus.
 * EditorPart owns the group grid layout, maximized geometry and group chrome settings. Each EditorGroupView updates breadcrumb visibility with its active pane.
 * Creating and moving groups now use Action2 through IEditorGroupsService, with the upstream directional fallback and focus-preserving behavior when creating an empty group from a sidebar. Focus Status Bar resolves IWorkbenchLayoutService.focusPart.
 * Centered layout, group cycling and resetting group sizes use Action2 and their layout/editor-group services.

@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `31d0ef186`.
+This snapshot covers the 2026-12-17 working tree based on `aefc90d15`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -14,7 +14,7 @@ Paths are relative to `src/vs/workbench/`.
 | `electron-browser/desktop.main.zig` | 1061 | DesktopMain.open, launch setup, restore and reload, launch options, input delivery | Finish separating launch-only service setup from the renderer |
 | `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
 | `electron-browser/terminalHost.zig` | 243 | Readiness, decoding, resize, presentation and image reports | Keep terminal report normalization at the boundary |
-| `electron-browser/terminalWorkbench.zig` | 3210 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
+| `electron-browser/terminalWorkbench.zig` | 3113 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
 
 The production import graph has no `src/tui/` exceptions. The earlier
 `terminalServices.zig` adapter and `browser/workbenchHost.zig` have been
@@ -277,9 +277,9 @@ that a window owns the corresponding feature.
 | --- | --- | --- |
 | 5646, 6316–6321, 6627 | Application | Explorer reveal and active container lookup use sidebar and workspace services. Desktop helpers still expose container and folder lookup. |
 | 5653–5670, 5849, 6282–6286 | Application | Split, copy, move and expand use GroupActions and EditorPart. Group geometry is available before the active group event. |
-| 5674–5731, 5836–5844, 6272, 6290–6300 | Application | Transfer and tab disposal used window callbacks for drag cleanup, layout, copied pane setup and focus. EditorPart owns removal and transfer. EditorDropTarget uses the same group transfer bindings as actions. Concrete copy setup, tab disposal and drag invalidation adapters remain. |
-| 5737, 5768–5823 | Application | GroupView coordinates dirty confirmation. The window still supplies dialog preparation, liveness checks, focus, error reporting and final tab disposal. |
-| 5743–5754 | Product | Modal extension force-close bypasses dirty confirmation. GroupActions cancels drags and closes within the captured group through the same final removal callback. |
+| 5674–5731, 5836–5844, 6272, 6290–6300 | Application | Transfer and tab disposal used window callbacks for drag cleanup, layout, copied pane setup and focus. EditorPart owns removal and transfer. EditorDropTarget uses the same group transfer bindings as actions. EditorOpening configures copied files and the terminal controller copies terminal inputs. Source group move events cancel drags. The part has a narrow capture cancellation interface for closes and group removal. Final tab disposal and focus still cross the desktop boundary. |
+| 5737, 5768–5823 | Application | EditorGroupView coordinates dirty confirmation. EditorPart supplies group membership, drag cancellation, focus restoration and error reporting to the pending operation. Final tab disposal and native focus still use the transfer bindings. |
+| 5743–5754 | Product | Modal extension force-close bypasses dirty confirmation. GroupActions cancels drags and closes within the captured group through the same EditorPart close path. |
 | 5828 | Application | Reopening closed editors resolves the history service in the registered action. |
 | 5853–5910, 6582–6613 | Application | The old window refreshed unrelated context keys on focus, list, scroll and activity events. Scoped services, parts, lists and tree controls now update their keys. Desktop dialog and part focus bindings remain. |
 | 6005–6009, 6056–6195, 7110 | Application | The shell used to refresh all open views on a theme change. WorkbenchThemeController and the icon presenter deliver theme changes to consumers. The window installs document colors and theme sources. |
