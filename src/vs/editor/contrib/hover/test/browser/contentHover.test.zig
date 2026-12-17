@@ -680,7 +680,8 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
                 try std.testing.expect(controller.isVisible());
                 try wb.quick_access.showFilePicker();
                 try std.testing.expect(!controller.isVisible());
-                try std.testing.expectEqual(wb.quick_access.widget.input.currentNode().?, wb.ui_window.document().focusedElement().?);
+                const query = wb.quick_access.widget.input.currentNode() orelse return error.MissingQuickInput;
+                try std.testing.expectEqual(query, wb.ui_window.document().focusedElement() orelse return error.MissingQuickInputFocus);
                 try std.testing.expect(ui.event.dispatchEventInFocusScope(wb.ui_window.document(), &escape, null));
                 try std.testing.expect(!wb.quick_access.isOpen());
             }

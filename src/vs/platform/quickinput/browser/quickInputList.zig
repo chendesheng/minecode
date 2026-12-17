@@ -308,6 +308,16 @@ pub const QuickPickWidget = struct {
     }
 
     pub fn render(self: *QuickPickWidget, parent: *ui.Node, picker: *QuickPick, now: i64) !Layout {
+        return self.renderWidget(parent, picker, now, false);
+    }
+
+    /// QuickInputController.show fires onShow between mounting the UI and
+    /// focusing it. A listener can return focus to the invoking editor.
+    pub fn renderForShow(self: *QuickPickWidget, parent: *ui.Node, picker: *QuickPick, now: i64) !void {
+        _ = try self.renderWidget(parent, picker, now, true);
+    }
+
+    fn renderWidget(self: *QuickPickWidget, parent: *ui.Node, picker: *QuickPick, now: i64, defer_focus: bool) !Layout {
         const previous_scroll = picker.scroll_top;
         const previous_row_count = picker.rows.items.len;
         const previous_list_rows = self.layout.list_rows;
@@ -340,21 +350,27 @@ pub const QuickPickWidget = struct {
                 if (node != self.input_row) node.remove();
             }
             try self.buildDom(doc, root, picker, layout);
-            // The terminal list uses the widget root as its focus target.
-            // A disabled or absent query must still take focus on open.
-            const input = self.input.currentNode();
-            const active = doc.focusedElement();
-            const focus_input = picker.enabled and input != null and self.focused_action == null and
-                self.focused_button == null and !self.ok_focused and !self.list_focused;
-            if (focus_input and (opening or active == root or active == input)) {
-                if (!doc.focus(input.?)) _ = doc.focus(root);
-            } else if (!focus_input and (opening or (input != null and active == input))) {
-                _ = doc.focus(root);
-            }
+            if (!defer_focus) self.updateFocus(picker, opening);
             self.dom_fingerprint = state_hash;
             self.dom_dirty = false;
         }
         return layout;
+    }
+
+    pub fn updateFocus(self: *QuickPickWidget, picker: *QuickPick, opening: bool) void {
+        const root = self.controller.container orelse return;
+        const doc = root.ownerDocument();
+        // The terminal list uses the widget root as its focus target.
+        // A disabled or absent query must still take focus on open.
+        const input = self.input.currentNode();
+        const active = doc.focusedElement();
+        const focus_input = picker.enabled and input != null and self.focused_action == null and
+            self.focused_button == null and !self.ok_focused and !self.list_focused;
+        if (focus_input and (opening or active == root or active == input)) {
+            if (!doc.focus(input.?)) _ = doc.focus(root);
+        } else if (!focus_input and (opening or (input != null and active == input))) {
+            _ = doc.focus(root);
+        }
     }
 
     fn buildDom(self: *QuickPickWidget, doc: *ui.Document, root: *ui.Node, picker: *QuickPick, layout: Layout) !void {

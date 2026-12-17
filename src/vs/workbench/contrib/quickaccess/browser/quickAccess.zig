@@ -622,7 +622,7 @@ pub const QuickAccessService = struct {
         self.applyWidgetOptions();
         if (self.host.layout_service) |layout| {
             if (layout.activeContainer()) |parent| {
-                _ = try self.widget.render(parent, picker, time_compat.milliTimestamp(self.io));
+                try self.widget.renderForShow(parent, picker, time_compat.milliTimestamp(self.io));
             }
         }
         // A terminal has no browser cursor update when the overlay appears.
@@ -633,6 +633,7 @@ pub const QuickAccessService = struct {
         }
         try self.input.setContextKey(picker.context_key);
         try self.on_show.fire({});
+        if (self.widget.controller.visible and self.visiblePicker() == picker) self.widget.updateFocus(picker, true);
     }
 
     fn didHide(self: *QuickAccessService) void {
