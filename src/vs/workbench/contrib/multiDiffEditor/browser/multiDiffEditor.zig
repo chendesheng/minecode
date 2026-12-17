@@ -169,30 +169,30 @@ pub const MultiDiffEditor = struct {
         return .{ .context = self, .capture = true, .mouse_down = onMouse, .mouse_move = onMouse, .mouse_up = onMouse, .click = onMouse, .dblclick = onMouse, .wheel = onMouse, .mouse_leave = onLeave };
     }
 
-    fn onLeave(context: ?*anyopaque, event: *ui.MouseEvent) void {
+    fn onLeave(context: ?*anyopaque, input: *ui.MouseEvent) void {
         const self: *Self = @ptrCast(@alignCast(context.?));
-        if (event.target == self.input_container) self.widget.impl.leaveEditorHover();
+        if (input.target == self.input_container) self.widget.impl.leaveEditorHover();
     }
 
     // The composite handles scrolling, the file list and activation before
-    // the target sees the event. Inner editor and header listeners own input.
-    fn onMouse(context: ?*anyopaque, event: *ui.MouseEvent) void {
+    // the event reaches the mounted editor or header control.
+    fn onMouse(context: ?*anyopaque, input: *ui.MouseEvent) void {
         const self: *Self = @ptrCast(@alignCast(context.?));
-        if (!event.is_trusted or event.default_prevented) return;
-        const container = event.current_target orelse return;
+        if (!input.is_trusted or input.default_prevented) return;
+        const container = input.current_target orelse return;
         const bounds = container.boundingRect();
-        var local = event.*;
+        var local = input.*;
         local.x -|= bounds.x.snap();
         local.y -|= bounds.y.snap();
-        if (event.kind == .move) if (container.ownerDocument().defaultView()) |window| {
+        if (input.kind == .move) if (container.ownerDocument().defaultView()) |window| {
             window.pointer = self.pointerAt(local.x, local.y) catch .default;
         };
         if (self.dispatchMouse(&local) catch |err| {
             std.log.warn("Multi Diff mouse input failed: {s}", .{@errorName(err)});
             return;
         }) {
-            event.preventDefault();
-            event.stopPropagation();
+            input.preventDefault();
+            input.stopPropagation();
         }
     }
 
