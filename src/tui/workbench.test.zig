@@ -106,41 +106,8 @@ fn clickActivity(workbench: *Workbench, y: usize) !void {
     try dispatchWindowPointer(workbench, event);
 }
 
-fn clickStatusEntry(workbench: *Workbench, id: []const u8) !bool {
-    const part = workbench.statusbar.main_part;
-    const handle = part.model.findHandle(id) orelse return false;
-    const y = ui.cell.snap(workbench.geometry().statusBarRect().y);
-    const width = ui.cell.snap(workbench.geometry().statusBarRect().w);
-    var x: usize = 0;
-    while (x < width) : (x += 1) {
-        const hit = part.hitAt(x, y) catch null;
-        if (hit) |value| {
-            switch (value) {
-                .entry => |candidate| if (candidate == handle) {
-                    var event = ui.MouseEvent{
-                        .kind = .down,
-                        .x = x,
-                        .y = y,
-                        .button = .left,
-                    };
-                    _ = try workbench.ui_window.dispatchMouseAt(&event);
-                    event.kind = .up;
-                    _ = try workbench.ui_window.dispatchMouseAt(&event);
-                    return true;
-                },
-                .part => {},
-            }
-        }
-    }
-    return false;
-}
-
-fn closeQuickAccess(workbench: *Workbench) !void {
-    var escape = ui.KeyEvent{ .key = .escape };
-    workbench.ui_window.document().dispatchEvent(&escape);
-    try std.testing.expect(!workbench.isQuickAccessOpen());
-}
-
+const clickStatusEntry = TestWindow.clickStatusEntry;
+const closeQuickAccess = TestWindow.closeQuickAccess;
 const frameText = @import("windowTestFixture.zig").frameText;
 
 fn paneTextAlloc(allocator: Allocator, pane: *@import("../vs/workbench/contrib/mediaPreview/browser/imagePreviewPane.zig").ImagePreviewPane) ![]u8 {

@@ -79,6 +79,41 @@ pub fn TestWindow(comptime Window: type, comptime factory: @import("../../browse
             return null;
         }
 
+        pub fn clickStatusEntry(workbench: *Window, id: []const u8) !bool {
+            const part = workbench.statusbar.main_part;
+            const handle = part.model.findHandle(id) orelse return false;
+            const y = ui.cell.snap(workbench.geometry().statusBarRect().y);
+            const width = ui.cell.snap(workbench.geometry().statusBarRect().w);
+            var x: usize = 0;
+            while (x < width) : (x += 1) {
+                const hit = part.hitAt(x, y) catch null;
+                if (hit) |value| {
+                    switch (value) {
+                        .entry => |candidate| if (candidate == handle) {
+                            var event = ui.MouseEvent{
+                                .kind = .down,
+                                .x = x,
+                                .y = y,
+                                .button = .left,
+                            };
+                            _ = try workbench.ui_window.dispatchMouseAt(&event);
+                            event.kind = .up;
+                            _ = try workbench.ui_window.dispatchMouseAt(&event);
+                            return true;
+                        },
+                        .part => {},
+                    }
+                }
+            }
+            return false;
+        }
+
+        pub fn closeQuickAccess(workbench: *Window) !void {
+            var escape = ui.KeyEvent{ .key = .escape };
+            workbench.ui_window.document().dispatchEvent(&escape);
+            try std.testing.expect(!workbench.isQuickAccessOpen());
+        }
+
         pub fn chooseContextMenuItem(wb: *Window, label: []const u8) !void {
             const service = &wb.context_menu_service;
             try std.testing.expect(service.handleKey(&.{ .key = .home }));
