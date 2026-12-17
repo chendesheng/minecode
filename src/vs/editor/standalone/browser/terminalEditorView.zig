@@ -2219,9 +2219,6 @@ pub const View = struct {
             fn get(context: *anyopaque) *View {
                 return @ptrCast(@alignCast(context));
             }
-            fn requestFrame(context: *anyopaque) void {
-                get(context).invalidate();
-            }
             fn focusEditor(context: *anyopaque) void {
                 get(context).focusEditor();
             }
@@ -2260,7 +2257,6 @@ pub const View = struct {
             .style_fn = self.lineStyleFunction(),
             .decoration_bits_fn = self.decorationBitsFunction(),
             .colors = Callbacks.colors,
-            .request_frame = Callbacks.requestFrame,
             .focus_editor = Callbacks.focusEditor,
         });
     }

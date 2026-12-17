@@ -19,7 +19,6 @@ pub const ViewCallbacks = struct {
     style_fn: ViewLine.PartStyleFn,
     decoration_bits_fn: ?*const fn ([]const u8) u32,
     colors: *const fn (*anyopaque) Colors,
-    request_frame: *const fn (*anyopaque) void,
     focus_editor: *const fn (*anyopaque) void,
 };
 
@@ -173,7 +172,8 @@ pub const StickyScrollHost = struct {
 
     fn requestFrame(context: *anyopaque) void {
         const self = selfFrom(context);
-        self.view_callbacks.request_frame(self.view_callbacks.context);
+        const controller = self.controller orelse return;
+        self.view_model.viewRef().layoutOverlayWidget(controller.widget.interface());
     }
 
     fn onStickyClick(context: *anyopaque, click: sticky_widget.StickyClick) void {
