@@ -236,6 +236,9 @@ pub const EditorTitleControl = struct {
         if (std.mem.eql(u8, icon, "diff-editor-next-change")) return icon_presentation.codicon(codicons.Codicon.arrowDown, "↓");
         if (std.mem.eql(u8, icon, "arrow-swap")) return icon_presentation.codicon(codicons.Codicon.arrowSwap, "↔");
         if (std.mem.eql(u8, icon, "diff-editor-toggle-whitespace")) return icon_presentation.codicon(codicons.Codicon.whitespace, "␣");
+        if (std.mem.eql(u8, icon, "open-preview")) return icon_presentation.codicon(codicons.Codicon.openPreview, "◫⌕");
+        if (std.mem.eql(u8, icon, "preview")) return icon_presentation.codicon(codicons.Codicon.preview, "◫");
+        if (std.mem.eql(u8, icon, "file-code")) return icon_presentation.codicon(codicons.Codicon.fileCode, "<>");
         if (std.mem.eql(u8, icon, "map")) return icon_presentation.codicon(codicons.Codicon.map, "▤");
         if (std.mem.eql(u8, icon, "arrow-up")) return icon_presentation.codicon(codicons.Codicon.arrowUp, "↑");
         if (std.mem.eql(u8, icon, "arrow-down")) return icon_presentation.codicon(codicons.Codicon.arrowDown, "↓");

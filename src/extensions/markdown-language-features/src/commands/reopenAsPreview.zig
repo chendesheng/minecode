@@ -11,11 +11,22 @@ const DEFAULT_EDITOR_ASSOCIATION = @import("../../../../vs/workbench/common/edit
 const Manager = @import("../preview/previewManager.zig").MarkdownPreviewManager;
 
 const language = Expr{ .Regex = .{ .key = "editorLangId", .source = "^(markdown|prompt|instructions|chatagent|skill)$", .flags = "" } };
+const resource_language = Expr{ .Regex = .{ .key = "resourceLangId", .source = "^(markdown|prompt|instructions|chatagent|skill)$", .flags = "" } };
 const preview = Expr{ .Equals = .{ .key = "activeCustomEditorId", .value = .{ .string = Manager.custom_editor_view_type } } };
 const source = Expr{ .And = @constCast(&[_]*const Expr{ &language, &.{ .Not = "activeCustomEditorId" } }) };
 pub const source_focus = Expr{ .And = @constCast(&[_]*const Expr{ &.{ .Defined = "editorFocus" }, &language, &.{ .Not = "notebookEditorFocused" } }) };
 const can_toggle = Expr{ .Or = @constCast(&[_]*const Expr{ &source_focus, &preview }) };
 const toggle_when = Expr{ .And = @constCast(&[_]*const Expr{ &.{ .Not = "terminalFocus" }, &can_toggle }) };
+pub const side_title = Expr{ .And = @constCast(&[_]*const Expr{ &language, &.{ .Not = "notebookEditorFocused" }, &.{ .Not = "hasCustomMarkdownPreview" } }) };
+const reopen_title = Expr{ .And = @constCast(&[_]*const Expr{
+    &.{ .Equals = .{ .key = "activeEditor", .value = .{ .string = "workbench.editors.files.textFileEditor" } } },
+    &resource_language,
+    &.{ .Not = "notebookEditorFocused" },
+    &.{ .Not = "hasCustomMarkdownPreview" },
+    &.{ .Not = "isSessionsWindow" },
+}) };
+const source_title = Expr{ .And = @constCast(&[_]*const Expr{ &preview, &.{ .Not = "activeCustomEditorTextDiff" }, &.{ .Not = "isSessionsWindow" } }) };
+pub const panel_title = Expr{ .Equals = .{ .key = "activeWebviewPanelId", .value = .{ .string = "markdown.preview" } } };
 const toggle_id = "markdown.togglePreview";
 
 pub fn descriptors(manager: *Manager) [3]actions.Action2 {
@@ -24,13 +35,19 @@ pub fn descriptors(manager: *Manager) [3]actions.Action2 {
             .context = manager,
             .run_fn = reopenAsPreview,
             .command = .{ .id = "markdown.reopenAsPreview", .title = "Open as Preview", .category = "Markdown", .icon = "preview" },
-            .menus = &.{.{ .id = actions.menu_ids.CommandPalette, .when = &source, .group = "navigation" }},
+            .menus = &.{
+                .{ .id = actions.menu_ids.CommandPalette, .when = &source, .group = "navigation" },
+                .{ .id = actions.menu_ids.EditorTitle, .when = &reopen_title, .group = "navigation", .order = 3 },
+            },
         },
         .{
             .context = manager,
             .run_fn = reopenAsSource,
             .command = .{ .id = "markdown.reopenAsSource", .title = "Reopen as source file", .category = "Markdown", .icon = "file-code" },
-            .menus = &.{.{ .id = actions.menu_ids.CommandPalette, .when = &preview, .group = "navigation" }},
+            .menus = &.{
+                .{ .id = actions.menu_ids.CommandPalette, .when = &preview, .group = "navigation" },
+                .{ .id = actions.menu_ids.EditorTitle, .when = &source_title, .group = "navigation", .order = 3 },
+            },
         },
         .{
             .context = manager,

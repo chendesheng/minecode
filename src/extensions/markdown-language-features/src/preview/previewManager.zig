@@ -96,11 +96,23 @@ pub const MarkdownPreviewManager = struct {
     }
 
     pub fn actionDescriptors(self: *MarkdownPreviewManager) [7]@import("../../../../vs/platform/actions/common/actions.zig").Action2 {
+        const menu_ids = @import("../../../../vs/platform/actions/common/actions.zig").menu_ids;
+        var source = self.action("markdown.showSource", "Show Source", commandShowMarkdownSource);
+        source.command.icon = "file-code";
+        source.menus = &.{.{ .id = menu_ids.EditorTitle, .when = &reopen.panel_title, .group = "navigation", .order = 3 }};
         var side = self.action("markdown.showPreviewToSide", "Open Preview to the Side", commandShowMarkdownPreview);
+        side.command.icon = "open-preview";
+        side.menus = &.{.{
+            .id = menu_ids.EditorTitle,
+            .when = &reopen.side_title,
+            .group = "navigation",
+            .order = 1,
+            .alt = .{ .id = "markdown.showPreview", .title = "Open Preview", .category = "Markdown" },
+        }};
         side.keybindings = &.{.{ .id = "markdown.showPreviewToSide", .weight = 200, .when = &reopen.source_focus, .bindings = .{ .primary = keys.KeyChord(keys.KeyMod.CtrlCmd | @backingInt(keys.KeyCode.KeyK), @backingInt(keys.KeyCode.KeyV)) } }};
         const editor_actions = reopen.descriptors(self);
         return .{
-            self.action("markdown.showSource", "Show Source", commandShowMarkdownSource),
+            source,
             self.action("markdown.showPreview", "Open Preview", commandOpenMarkdownPreview),
             side,
             editor_actions[0],

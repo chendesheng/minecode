@@ -1031,7 +1031,7 @@ pub const TabDom = struct {
                 try control.fill(start, 3, paint);
                 const action_icon = title_control.EditorTitleControl.glyphIcon(action);
                 const action_text = if (palette) |colors| colors.icon(action_icon) else action_icon.fallback;
-                _ = try control.label(start + 1, action_text, 1, paint);
+                _ = try control.label(start + 1, action_text, 2, paint);
                 if (options.toolbar_hits) |toolbar_hits| try toolbar_hits.append(.{ .start = self.x + start, .end = self.x + start + 3, .id = action.id(), .enabled = action.enabled() });
                 slot += 1;
             }
@@ -1292,15 +1292,7 @@ pub fn redraw(pane: TabStrip, doc: *ui.Document, options: RedrawOptions) !void {
             .glyphs = resolvedIconText(options.palette, icon_presentation.codicon(codicons.Codicon.refresh, "↻")),
             .hovered = options.title_hovered,
         };
-        if (tab.markdown_preview != null) break :blk .{
-            .glyphs = resolvedIconText(options.palette, icon_presentation.codicon(codicons.Codicon.code, "<>")),
-            .hovered = options.title_hovered,
-        };
-        if (!tab.isMarkdown()) break :blk null;
-        break :blk .{
-            .glyphs = resolvedIconText(options.palette, icon_presentation.codicon(codicons.Codicon.openPreview, "◫⌕")),
-            .hovered = options.title_hovered,
-        };
+        break :blk null;
     } else null;
 
     // The group's title node owns the tab row; the retained strip root sits at

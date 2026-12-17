@@ -924,15 +924,19 @@ test "Workbench: markdown preview toggle changes the current editor in place" {
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     try renderFrame(workbench, &out.writer);
-    const hit = pane.title_action_hit orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(2, pane.toolbar_hits.items.len);
+    const hit = pane.toolbar_hits.items[0];
+    try std.testing.expectEqualStrings("markdown.showPreviewToSide", hit.id);
+    try std.testing.expectEqualStrings("markdown.reopenAsPreview", pane.toolbar_hits.items[1].id);
     const row = pane.rect.y.snap();
     const grid = workbench.ui_window.grid();
-    try std.testing.expectEqual(@as(u32, 0x25EB), grid.cluster[grid.index(hit.start, row)]);
-    try std.testing.expectEqual(@as(u32, 0x2315), grid.cluster[grid.index(hit.start + 1, row)]);
+    try std.testing.expectEqual(@as(u32, 0x25EB), grid.cluster[grid.index(hit.start + 1, row)]);
+    try std.testing.expectEqual(@as(u32, 0x2315), grid.cluster[grid.index(hit.start + 2, row)]);
 
     try workbench.markdown_previews.togglePreview(pane);
     try std.testing.expect(tab.markdown_preview != null);
     try std.testing.expectEqual(@as(usize, 1), workbench.groupCount());
+    try std.testing.expectEqualStrings("markdown.reopenAsSource", pane.title_control.primaryActions()[0].id());
 
     var close_key = ui.KeyEvent{ .key = .{ .char = 'v' }, .mods = .{ .ctrl = true, .shift = true } };
     try std.testing.expect(dispatchWindowKey(workbench, &close_key));
@@ -1104,6 +1108,7 @@ test "Workbench: markdown preview title action is absent for plain text" {
     defer out.deinit();
     try renderFrame(workbench, &out.writer);
     try std.testing.expect(pane.title_action_hit == null);
+    try std.testing.expectEqual(0, pane.toolbar_hits.items.len);
     try workbench.markdown_previews.togglePreview(pane);
     try std.testing.expect(pane.activeTab().?.markdown_preview == null);
 }
@@ -11782,7 +11787,8 @@ test "Workbench: markdown preview to the side uses an ordinary editor group and 
         var out: std.Io.Writer.Allocating = .init(allocator);
         defer out.deinit();
         try renderFrame(wb, &out.writer);
-        const action = source_group.title_action_hit.?;
+        const action = source_group.toolbar_hits.items[0];
+        try std.testing.expectEqualStrings("markdown.showPreviewToSide", action.id);
         var click = ui.MouseEvent{ .kind = .down, .button = .left, .x = action.start, .y = source_group.rect.y.snap() };
         try std.testing.expect(dispatchDomPointer(wb, &click));
         try std.testing.expectEqual(@as(usize, 2), wb.groupCount());

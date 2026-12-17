@@ -3756,9 +3756,6 @@ pub const TerminalWorkbench = struct {
             } else {
                 _ = self.terminal_controller.createInEditor(pane, null) catch {};
             }
-        } else {
-            if (tab.markdown_preview != null) self.markdown_previews.showSource() catch {} else self.markdown_previews.openDynamicPreview(!event.mods.alt) catch {};
-            self.focusEditor();
         }
     }
 
