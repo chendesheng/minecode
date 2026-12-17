@@ -47,6 +47,14 @@ pub fn TestWindow(comptime Window: type, comptime factory: @import("../../browse
             return true;
         }
 
+        pub fn pumpOpenForTests(workbench: *Window) void {
+            var guard: usize = 0;
+            while (workbench.editor_opening.pending_opens.items.len != 0 and guard < 1000) : (guard += 1) {
+                _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
+                if (workbench.editor_opening.pending_opens.items.len != 0) std.Io.sleep(workbench.async_io, .fromMilliseconds(1), .awake) catch {};
+            }
+        }
+
         pub fn waitForContributions(wb: *Window) !void {
             const deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
             while (wb.contributions.idle_phase != null) {
