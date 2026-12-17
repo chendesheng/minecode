@@ -156,7 +156,6 @@ pub const Host = struct {
     open_file: ?*const fn (context: *anyopaque, path: []const u8) anyerror!void = null,
     report_error: *const fn (context: *anyopaque, message: []const u8) void,
     layout_service: ?@import("../../../../platform/layout/browser/layoutService.zig").ILayoutService = null,
-    cancel_popups: *const fn (context: *anyopaque) void,
 };
 
 pub const Options = struct {
@@ -621,7 +620,6 @@ pub const QuickAccessService = struct {
 
     fn showWidget(self: *QuickAccessService, picker: *QuickPick) !void {
         self.widget.resetInteraction();
-        self.host.cancel_popups(self.host.context);
         try self.startPresentation();
         errdefer self.stopPresentation();
         self.applyWidgetOptions();
@@ -943,14 +941,12 @@ test "QuickAccessService: file and command pickers share one controller" {
             self.opened += 1;
         }
         fn report(_: *anyopaque, _: []const u8) void {}
-        fn cancel(_: *anyopaque) void {}
     };
     var state = State{};
     const service = try QuickAccessService.init(allocator, io, context, &history, &commands, .{
         .context = &state,
         .open_file = State.openFile,
         .report_error = State.report,
-        .cancel_popups = State.cancel,
     });
     defer service.deinit();
 
@@ -1002,7 +998,6 @@ test "QuickAccessService: Ctrl-N/Ctrl-P select next/previous in every picker" {
     const State = struct {
         fn openFile(_: *anyopaque, _: []const u8) anyerror!void {}
         fn report(_: *anyopaque, _: []const u8) void {}
-        fn cancel(_: *anyopaque) void {}
         fn pick(_: *anyopaque, _: *QuickPick) anyerror!void {}
     };
     var state = State{};
@@ -1010,7 +1005,6 @@ test "QuickAccessService: Ctrl-N/Ctrl-P select next/previous in every picker" {
         .context = &state,
         .open_file = State.openFile,
         .report_error = State.report,
-        .cancel_popups = State.cancel,
     });
     defer service.deinit();
 
@@ -1119,7 +1113,6 @@ test "QuickAccessService: Ctrl-P stays responsive while rg lists files" {
     const State = struct {
         fn openFile(_: *anyopaque, _: []const u8) anyerror!void {}
         fn report(_: *anyopaque, _: []const u8) void {}
-        fn cancel(_: *anyopaque) void {}
     };
     var state = State{};
     var window = dispatch.Queue{ .io = std.testing.io };
@@ -1134,7 +1127,6 @@ test "QuickAccessService: Ctrl-P stays responsive while rg lists files" {
             .window = &window,
             .open_file = State.openFile,
             .report_error = State.report,
-            .cancel_popups = State.cancel,
         },
         .{ .rg_path = script },
     );
@@ -1205,7 +1197,6 @@ test "QuickAccessService: hiding during a running search joins cleanly" {
     const State = struct {
         fn openFile(_: *anyopaque, _: []const u8) anyerror!void {}
         fn report(_: *anyopaque, _: []const u8) void {}
-        fn cancel(_: *anyopaque) void {}
     };
     var state = State{};
     const service = try QuickAccessService.initWithOptions(
@@ -1218,7 +1209,6 @@ test "QuickAccessService: hiding during a running search joins cleanly" {
             .context = &state,
             .open_file = State.openFile,
             .report_error = State.report,
-            .cancel_popups = State.cancel,
         },
         .{ .rg_path = script },
     );
@@ -1264,14 +1254,12 @@ test "QuickAccessService: direct controller hide ends the file session" {
     const State = struct {
         fn openFile(_: *anyopaque, _: []const u8) anyerror!void {}
         fn report(_: *anyopaque, _: []const u8) void {}
-        fn cancel(_: *anyopaque) void {}
     };
     var state = State{};
     const service = try QuickAccessService.init(allocator, io, context, &history, &commands, .{
         .context = &state,
         .open_file = State.openFile,
         .report_error = State.report,
-        .cancel_popups = State.cancel,
     });
     defer service.deinit();
 
@@ -1307,7 +1295,6 @@ test "QuickAccessService: missing rg reports a picker error instead of hanging" 
             @memcpy(self.reported[0..length], message[0..length]);
             self.reported_len = length;
         }
-        fn cancel(_: *anyopaque) void {}
     };
     var state = State{};
     var window = dispatch.Queue{ .io = std.testing.io };
@@ -1322,7 +1309,6 @@ test "QuickAccessService: missing rg reports a picker error instead of hanging" 
             .window = &window,
             .open_file = State.openFile,
             .report_error = State.report,
-            .cancel_popups = State.cancel,
         },
         .{ .rg_path = "/nonexistent/ripgrep-for-quick-open-tests" },
     );

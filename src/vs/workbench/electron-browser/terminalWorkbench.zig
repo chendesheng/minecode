@@ -1503,7 +1503,7 @@ pub const TerminalWorkbench = struct {
             &self.history,
             &self.commands,
             .{
-                .context = self,
+                .context = self.part,
                 .window = &self.window_events,
                 .configuration = &self.configuration_api,
                 .editor_service = &self.editor_api,
@@ -1511,7 +1511,6 @@ pub const TerminalWorkbench = struct {
                 .code_editors = &self.code_editor_api,
                 .keybindings = &self.window_keybindings,
                 .report_error = quickReportError,
-                .cancel_popups = quickCancelPopups,
                 .layout_service = self.layout.interface().base,
             },
         );
@@ -2461,17 +2460,9 @@ fn accessibilityVisibilityChanged(context: *anyopaque) void {
 }
 
 fn quickReportError(context: *anyopaque, message: []const u8) void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    if (self.activeTab()) |tab| {
-        tab.editor.setMessage("Quick open: {s}", .{message});
-    }
-}
-
-fn quickCancelPopups(context: *anyopaque) void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    if (self.activeTab()) |tab| {
-        tab.cancelEditorPopups();
-    }
+    const part: *editor_part.EditorPart(GroupPane) = @ptrCast(@alignCast(context));
+    const pane = part.activeView() orelse return;
+    if (pane.activeTab()) |tab| tab.editor.setMessage("Quick open: {s}", .{message});
 }
 
 fn reportPortMessage(context: *anyopaque, message: []const u8) void {

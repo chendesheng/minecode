@@ -928,12 +928,6 @@ pub const Tab = struct {
         if (self.multi_diff) |multi| multi.widget.impl.leaveEditorHover();
     }
 
-    pub fn cancelEditorPopups(self: *Tab) void {
-        self.hideEditorHovers();
-        if (self.controllers) |controllers| if (ViewBinding.input(controllers.editor)) |input| input.cancel_suggestions(controllers.editor);
-        if (self.original_controllers) |controllers| if (ViewBinding.input(controllers.editor)) |input| input.cancel_suggestions(controllers.editor);
-    }
-
     pub fn focusTabEdge(self: *Tab, direction: ui.dom.FocusDirection) void {
         if (self.multi_diff) |multi| {
             _ = multi.vtable.focus_tab_edge(multi.context, direction) catch false;

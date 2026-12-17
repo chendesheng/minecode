@@ -396,8 +396,12 @@ pub fn EditorPart(comptime GroupView: type) type {
                     if (pane.watermark) |*watermark| watermark.blur();
                 }
                 for (pane.tabs.items) |tab| {
-                    const active_tab = group_focused and pane.activeTab() == tab;
-                    if (@hasDecl(@typeInfo(@TypeOf(tab)).pointer.child, "setEditorFocused")) tab.setEditorFocused(active_tab) else _ = tab.view.setFocused(active_tab);
+                    const Pane = @typeInfo(@TypeOf(tab)).pointer.child;
+                    const selected = active == pane and pane.activeTab() == tab;
+                    // A modal surface may cover a stationary pointer without
+                    // a mouseleave. Suggestions already observe editor blur.
+                    if (blocked and selected and @hasDecl(Pane, "hideEditorHovers")) tab.hideEditorHovers();
+                    if (@hasDecl(Pane, "setEditorFocused")) tab.setEditorFocused(focused and selected) else _ = tab.view.setFocused(focused and selected);
                 }
             }
             if (self.focus_key) |key| key.set(.{ .boolean = owns_focus });

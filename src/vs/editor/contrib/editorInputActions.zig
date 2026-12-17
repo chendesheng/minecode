@@ -111,10 +111,6 @@ pub fn handleMouseEvent(
     return view.dispatchMouse(event);
 }
 
-pub fn cancelSuggestions(editor: *Editor) void {
-    if (editor.getInstantiatedContribution(SuggestController)) |suggest| suggest.cancel();
-}
-
 pub fn hideHovers(editor: *Editor) void {
     if (editor.getInstantiatedContribution(ContentHoverController)) |hover| hover.hideContentHover();
     if (editor.getInstantiatedContribution(@import("hover/browser/glyphHoverController.zig").GlyphHoverController)) |glyph| glyph.hideGlyphHover();
@@ -125,7 +121,7 @@ fn beforeKey(editor: *Editor, event: *input.KeyEvent) void {
     if (editor.getInstantiatedContribution(ContentHoverController)) |hover| _ = hover.onKeyDown(event);
 }
 
-pub const view_input = ViewBinding.ContributionInput{ .before_key = beforeKey, .key = onKey, .mouse = onMouse, .hide_hovers = hideHovers, .cancel_suggestions = cancelSuggestions };
+pub const view_input = ViewBinding.ContributionInput{ .before_key = beforeKey, .key = onKey, .mouse = onMouse, .hide_hovers = hideHovers };
 fn onKey(view: *View, event: *input.KeyEvent, now_ms: i64, fallback: ?input.KeyEvent) !void {
     return handleKeyEvent(view.interface(), null, null, null, view.editor, event, now_ms, fallback);
 }

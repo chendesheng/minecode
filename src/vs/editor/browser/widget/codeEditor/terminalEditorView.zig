@@ -725,7 +725,6 @@ pub const ViewBinding = struct {
         key: *const fn (*IEditorView, *@import("ui").KeyEvent, i64, ?@import("ui").KeyEvent) anyerror!void,
         mouse: *const fn (*IEditorView, *@import("ui").MouseEvent) anyerror!bool,
         hide_hovers: *const fn (*Editor) void,
-        cancel_suggestions: *const fn (*Editor) void,
     };
 
     /// These four native events supply the view and services that a browser
