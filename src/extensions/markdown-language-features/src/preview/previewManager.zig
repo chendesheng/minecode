@@ -23,6 +23,13 @@ const IDisposable = @import("../../../../vs/base/common/lifecycle.zig").IDisposa
 const DEFAULT_EDITOR_ASSOCIATION = @import("../../../../vs/workbench/common/editor.zig").DEFAULT_EDITOR_ASSOCIATION;
 const resolver_common = @import("../../../../vs/workbench/services/editor/common/editorResolverService.zig");
 
+// Action descriptors borrow this rule until the workbench registers them.
+const preview_side_bindings = [_]@import("../../../../vs/platform/keybinding/common/keybindingsRegistry.zig").IKeybindingRule{.{
+    .weight = 200,
+    .when = &reopen.source_focus,
+    .bindings = .{ .primary = keys.KeyChord(keys.KeyMod.CtrlCmd | @backingInt(keys.KeyCode.KeyK), @backingInt(keys.KeyCode.KeyV)) },
+}};
+
 pub const MarkdownPreviewManager = struct {
     pub const custom_editor_view_type = "vscode.markdown.preview.editor";
     pub const custom_editor_display_name = "Markdown Preview";
@@ -109,7 +116,7 @@ pub const MarkdownPreviewManager = struct {
             .order = 1,
             .alt = .{ .id = "markdown.showPreview", .title = "Open Preview", .category = "Markdown" },
         }};
-        side.keybindings = &.{.{ .id = "markdown.showPreviewToSide", .weight = 200, .when = &reopen.source_focus, .bindings = .{ .primary = keys.KeyChord(keys.KeyMod.CtrlCmd | @backingInt(keys.KeyCode.KeyK), @backingInt(keys.KeyCode.KeyV)) } }};
+        side.keybindings = &preview_side_bindings;
         const editor_actions = reopen.descriptors(self);
         return .{
             source,

@@ -11868,7 +11868,9 @@ test "Workbench: markdown side preview reuses a group below and survives closing
     const ctrl_k = ui.KeyEvent{ .key = .{ .char = 'k' }, .mods = .{ .ctrl = true } };
     const v = ui.KeyEvent{ .key = .{ .char = 'v' } };
     try std.testing.expect(dispatchWindowKey(wb, &ctrl_k));
+    try std.testing.expect((try wb.ensureGlobalService()).inChordMode());
     try std.testing.expect(dispatchWindowKey(wb, &v));
+    try std.testing.expectEqualStrings("markdown.showPreviewToSide", (try wb.ensureGlobalService()).lastCommand() orelse "<none>");
     try std.testing.expectEqual(below, wb.activePane().?);
     try std.testing.expectEqual(@as(usize, 2), wb.groupCount());
     const preview = wb.activeTab().?;
