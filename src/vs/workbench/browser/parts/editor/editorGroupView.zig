@@ -186,6 +186,7 @@ pub fn EditorGroupView(comptime View: type) type {
         /// Upstream `EditorGroupView.onDidFocus`. The part listens to this to
         /// make a focused group the active group (`doSetGroupActive`).
         on_did_focus: Emitter(*Self),
+        on_will_move_editor: Emitter(editor_mod.IEditorWillMoveEvent),
         on_did_change_active_editor_pane: Emitter(?View),
         model_listener: ?usize = null,
         options_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
@@ -248,6 +249,7 @@ pub fn EditorGroupView(comptime View: type) type {
                 .title_control = .{ .allocator = allocator },
                 .toolbar_hits = .init(allocator),
                 .on_did_focus = Emitter(*Self).init(allocator),
+                .on_will_move_editor = .init(allocator),
                 .on_did_change_active_editor_pane = .init(allocator),
             };
         }
@@ -371,6 +373,7 @@ pub fn EditorGroupView(comptime View: type) type {
             for (self.tabs.items) |tab| tab.deinit();
             self.panes.clearActive();
             self.on_did_focus.deinit();
+            self.on_will_move_editor.deinit();
             self.on_did_change_active_editor_pane.deinit();
             self.hits.deinit();
             self.tabs.deinit(self.allocator);
@@ -747,6 +750,11 @@ pub fn EditorGroupView(comptime View: type) type {
             }
             try dest.tabs.ensureUnusedCapacity(dest.allocator, 1);
             try tab.ensureControllers();
+            try self.on_will_move_editor.fire(.{
+                .group_id = self.group.id,
+                .editor = tab.editorInput(),
+                .target = dest.group.id,
+            });
             host.will_move(host.context, self, tab);
             // Open first, like upstream `doMoveOrCopyEditorAcrossGroups`: when the
             // target already shows a matching input (split copies have distinct

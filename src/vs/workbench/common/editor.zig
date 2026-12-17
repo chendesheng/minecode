@@ -32,6 +32,12 @@ pub const IResourceMultiDiffEditorInput = struct {
 
 pub const GroupIdentifier = u32;
 
+pub const IEditorWillMoveEvent = struct {
+    group_id: GroupIdentifier,
+    editor: *@import("editor/editorInput.zig").EditorInput,
+    target: GroupIdentifier,
+};
+
 pub const DEFAULT_EDITOR_ASSOCIATION = struct {
     pub const id = "default";
     pub const display_name = "Text Editor";
