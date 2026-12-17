@@ -1101,3 +1101,24 @@ The part removes that callback before painting and detaches pending work
 and subscriptions on disposal. A mounted modal editing input keeps its own
 paint hook while it borrows the entry. An update still rebuilds the flex
 row. Per-item DOM retention across updates remains a difference from the pin.
+
+### Theme construction and consumers
+
+The constructor in `services/themes/browser/workbenchThemeService.ts`
+receives language and configuration services, registers theme listeners
+and uses extension registries. In Minecode the first divergence was
+`Controller.ensureThemeService` calling the desktop window to prepare the
+registry and attach consumers. Preferences imports
+`settingsEditorColorRegistry.ts` through its editors upstream. Minecode's
+shared contribution entry now supplies that registration for each window's
+color registry. The controller binds theme extension points and the language
+catalog during creation. A failed catalog subscription now fails construction
+and releases the service. Sidebar and panel bindings are installed alongside
+other window listeners before startup. Search and Multi Diff borrow the
+current file icon theme for the service's lifetime.
+
+The controller uses the UI window to request presentation after publishing
+palette and icon changes. It still needs the shared profile settings loader
+for lazy initialization. Syntax colors, the terminal color scheme and
+cell-based icon selection remain terminal adaptations. This does not provide
+a browser stylesheet or OS color scheme integration.

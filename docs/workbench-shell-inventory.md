@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `90daa84ff`.
+This snapshot covers the 2026-12-17 working tree based on `bf797a080`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -14,7 +14,7 @@ Paths are relative to `src/vs/workbench/`.
 | `electron-browser/desktop.main.zig` | 1061 | DesktopMain.open, launch setup, restore and reload, launch options, input delivery | Finish separating launch-only service setup from the renderer |
 | `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
 | `electron-browser/terminalHost.zig` | 243 | Readiness, decoding, resize, presentation and image reports | Keep terminal report normalization at the boundary |
-| `electron-browser/terminalWorkbench.zig` | 3055 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
+| `electron-browser/terminalWorkbench.zig` | 3029 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
 
 The production import graph has no `src/tui/` exceptions. The earlier
 `terminalServices.zig` adapter and `browser/workbenchHost.zig` have been
@@ -546,6 +546,7 @@ entry and the generic workbench test fixture.
 | Window link and symbol callbacks | LinkDetector uses IOpenerService. The Markdown adapter supplies the column preference. SymbolNavigationAction resolves target models and owns cancellation. ReferencesController is lazy per editor. Inlay and sticky-scroll actions use the shared navigation path. The symbol picker observes IEditorService. The extension adapter runs registered commands. | Cross-document UTF-16 offsets, canceled resolution, closing a split, command URI opt-in and ordered multi-cursor links |
 | Window-owned language registrations | `vs/editor/editor.all.zig` owns provider registrations, marker navigation and semantic tokens. CodeEditorService announces changes after updating its lists. EditorFeatures resolves typed marker, configuration, model, outline and theme services. It binds PasteDropHost per control through CodeEditorService. The JSON and Markdown extensions own their clients and subscribe to file and settings changes. LanguageActivation follows rich language requests from shared models. DesktopMain starts the compiled language extensions through the service accessor. Their native inputs include the resolver, configuration binding, worker I/O and workspace symbol registry. LanguageExtensions shares activation with the Markdown preview. Native settings and theme callbacks remain in the window. | Late activation on file and diff, split paste, close, unshown models and last reference |
 | Clipboard and edit options | The clipboard contribution registers actions. IClipboardService owns copy metadata. PostEditWidget owns the selector and its tracked range. ViewContentWidgets releases the layout subtree on removal. The shared ActionWidget lists alternatives. | Both diff sides, editor focus, split editors, provider failure, range exit, click, checkmark, dismissal and focus return |
+| Theme service creation | Shared preferences color registration and the extension and language registries replace the desktop preparation callback. Parts bind color changes at startup and release their own listeners. | Color picker preview and restore, file icon changes, product icon reset and workbench service identity |
 | Semantic token themes | DocumentSemanticTokensFeature subscribes to IThemeService and releases previous results before a full request. EditorFeatures disconnects editor listeners and stops requests before theme teardown. | Editor theme switch, foreground change, release IDs, scroll and shutdown |
 | Outline service creation | `workbench.common.main` registers the delayed `IOutlineService`. The Eventually creator resolves it alongside configuration and OutlineModelService. The latter binds timers through the owner’s window queue, removing startup and post-frame attachment. | Pre-start descriptor, caller override, exact deadline, cancel on root disposal |
 | Outline preferences | OutlineViewState restores workspace settings before OutlinePane observes changes. The pane updates the tree, requests presentation and uses layout for editor focus. | Invalid JSON, older settings, title commands and storage round trip |
