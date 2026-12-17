@@ -438,6 +438,7 @@ pub const SidebarPart = struct {
 
     pub fn setFocused(self: *SidebarPart, focused: bool) void {
         self.focused = focused;
+        self.pane.setFocusTarget(focused);
         self.focusActiveContainer(focused and self.visible);
     }
 
@@ -577,7 +578,10 @@ pub const SidebarPart = struct {
             try self.on_did_change.fire({});
         }
         self.setActiveContainerVisible(true);
-        if (self.focused) self.focusActiveContainer(true);
+        if (self.focused) {
+            self.pane.setFocusTarget(true);
+            self.focusActiveContainer(true);
+        }
         self.updateTitleArea();
         return true;
     }

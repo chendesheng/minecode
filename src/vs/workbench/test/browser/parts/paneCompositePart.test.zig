@@ -282,13 +282,24 @@ test "paneCompositePart: retained controls receive size on attach, resize and re
 }
 
 test "paneCompositePart: preserve focus across reveals until blur or deregistration" {
+    var keys = @import("../../../../platform/contextkey/common/contextkey.zig").ContextKeyService.init(std.testing.allocator);
+    defer keys.deinit();
     var part = PaneCompositePart.init(std.testing.allocator, "panel", "panel", .panel);
     defer part.deinit();
+    try part.bindContextKeys(keys.interface(), "activePanel", "panelFocus");
     try part.addPaneComposite(.{ .id = "one", .name = "One", .order = 0 });
     try part.addPaneComposite(.{ .id = "two", .name = "Two", .order = 1 });
     _ = try part.openPaneComposite("one", true);
+    try std.testing.expect(keys.getValue("panelFocus").boolean);
+    try part.setVisible(false);
+    try std.testing.expect(!keys.getValue("panelFocus").boolean);
+    try std.testing.expectEqualStrings("", keys.getValue("activePanel").string);
+    try part.setVisible(true);
+    try std.testing.expect(keys.getValue("panelFocus").boolean);
     try std.testing.expect(part.activeCompositeFocused());
     _ = try part.openPaneComposite("two", false);
+    try std.testing.expectEqualStrings("two", keys.getValue("activePanel").string);
+    try std.testing.expect(!keys.getValue("panelFocus").boolean);
     try std.testing.expect(!part.activeCompositeFocused());
     _ = try part.openPaneComposite("one", false);
     try std.testing.expect(part.activeCompositeFocused());

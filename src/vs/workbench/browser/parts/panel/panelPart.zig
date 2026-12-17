@@ -520,6 +520,7 @@ pub const PanelPart = struct {
         if (self.visible == visible) return;
         if (!visible) self.cancelDrag();
         self.visible = visible;
+        try self.pane.setVisible(visible);
         self.pane.setBodyFocused(self.focused and visible and self.pane.activeCompositeFocused());
         self.pane.setBodyVisible(visible);
         if (self.activeViewPaneContainer()) |container| {

@@ -1323,6 +1323,8 @@ pub const TerminalWorkbench = struct {
         self.activity_bar_part.panes = self.pane_composite_api;
         self.activity_bar_part.manage = self.manage_action;
         self.activity_bar_part.manage.?.in_activity_bar = true;
+        try self.panel_part.pane.bindContextKeys(self.core.context_keys, "activePanel", "panelFocus");
+        try self.sidebar_part.pane.bindContextKeys(self.core.context_keys, "activeViewlet", "sideBarFocus");
         try self.statusbar.main_part.bindContextKeys(self.core.context_keys);
         self.statusbar.main_part.menus = self.context_menu_api;
         self.statusbar.main_part.toggle_bar = .{ .layout_service = self.layout_api, .configuration_service = self.configuration_api };
@@ -3102,8 +3104,6 @@ pub const TerminalWorkbench = struct {
             .sidebar_focused = self.focus == .sidebar and geometry_value.sidebarShown(),
             .sidebar_visible = geometry_value.sidebarShown(),
             .active_activity = self.activity_bar_part.active_id orelse "",
-            .panel_focused = self.focus == .panel and geometry_value.panelShown(),
-            .active_panel = if (geometry_value.panelShown()) geometry_value.activePanelId() else "",
             .resource_scheme = if (terminal_editor) "vscode-terminal" else if (target) |editor| editor.model.uri().scheme else "file",
         });
     }

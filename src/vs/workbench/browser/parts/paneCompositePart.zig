@@ -198,7 +198,11 @@ pub const ContainerRegistration = struct {
     }
 };
 
+const contextkey = @import("../../../platform/contextkey/common/contextkey.zig");
+
 pub const PaneCompositePart = struct {
+    active_pane_context_key: ?contextkey.IContextKey = null,
+    pane_focus_context_key: ?contextkey.IContextKey = null,
     allocator: Allocator,
     registry_id: []const u8,
     part_id: []const u8,
@@ -427,8 +431,22 @@ pub const PaneCompositePart = struct {
         }
     }
 
+    /// AbstractPaneCompositePart.onDidOpen/onDidClose and trackFocus.
+    /// Hidden terminal composites retain their target for preserveFocus.
+    pub fn bindContextKeys(self: *PaneCompositePart, keys: contextkey.IContextKeyService, active: []const u8, focus: []const u8) !void {
+        self.active_pane_context_key = try keys.createKey(active, .{ .string = "" });
+        self.pane_focus_context_key = try keys.createKey(focus, .{ .boolean = false });
+        self.updatePaneContext();
+    }
+
+    fn updatePaneContext(self: *PaneCompositePart) void {
+        if (self.active_pane_context_key) |key| key.set(.{ .string = if (self.visible) self.active_id orelse "" else "" });
+        if (self.pane_focus_context_key) |key| key.set(.{ .boolean = self.visible and self.activeCompositeFocused() });
+    }
+
     pub fn setFocusTarget(self: *PaneCompositePart, focused: bool) void {
         self.focused_id = if (focused) self.active_id else null;
+        self.updatePaneContext();
     }
 
     pub fn activeCompositeFocused(self: *const PaneCompositePart) bool {
@@ -580,6 +598,7 @@ pub const PaneCompositePart = struct {
             _ = self.bar.remove(id);
             if (self.active_id != null and std.mem.eql(u8, self.active_id.?, id)) {
                 self.active_id = null;
+                self.updatePaneContext();
                 if (self.firstVisibleCompositeId()) |next| {
                     _ = try self.openPaneComposite(next, false);
                 } else {
@@ -667,6 +686,7 @@ pub const PaneCompositePart = struct {
                     }
                 }
                 self.visible = true;
+                self.updatePaneContext();
                 self.updateComposite();
                 if (focus) self.focusActiveComposite();
                 return descriptor;
@@ -681,6 +701,7 @@ pub const PaneCompositePart = struct {
         self.active_id = descriptor.id;
         self.last_active_id = descriptor.id;
         self.visible = true;
+        self.updatePaneContext();
         _ = self.bar.activate(descriptor.id);
         self.updateComposite();
         if (focus) self.focusActiveComposite();
@@ -697,6 +718,7 @@ pub const PaneCompositePart = struct {
         if (self.bodies.get(current)) |body| if (body.unmount) |unmount| unmount(body.context);
         if (self.activeContainer()) |node| node.remove();
         self.active_id = null;
+        self.updatePaneContext();
         self.last_active_id = current;
         _ = self.bar.deactivate();
         if (self.bodies.getPtr(current)) |body| self.changeViewVisibility(body, false);
@@ -842,6 +864,7 @@ pub const PaneCompositePart = struct {
     pub fn setVisible(self: *PaneCompositePart, visible: bool) !void {
         if (self.visible == visible) return;
         self.visible = visible;
+        self.updatePaneContext();
         self.updateComposite();
         try self.on_did_change.fire({});
     }

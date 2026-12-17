@@ -24,8 +24,6 @@ pub const WindowContextState = struct {
     sidebar_focused: bool,
     sidebar_visible: bool,
     active_activity: []const u8,
-    panel_focused: bool,
-    active_panel: []const u8,
     resource_scheme: []const u8,
 };
 
@@ -64,9 +62,6 @@ const WindowContextKeys = struct {
     parameter_hints_multiple: contextkeys.IContextKey,
     quick_diff_decoration_count: contextkeys.IContextKey,
     dirty_diff_visible: contextkeys.IContextKey,
-    side_bar_focus: contextkeys.IContextKey,
-    panel_focus: contextkeys.IContextKey,
-    active_panel: contextkeys.IContextKey,
     explorer_viewlet_visible: contextkeys.IContextKey,
     explorer_viewlet_focus: contextkeys.IContextKey,
     files_explorer_focus: contextkeys.IContextKey,
@@ -116,9 +111,6 @@ const WindowContextKeys = struct {
             .editor_text_focus = try service.createKey("editorTextFocus", .{ .boolean = false }),
             .text_input_focus = try service.createKey("textInputFocus", .{ .boolean = false }),
             .editor_tab_moves_focus = try service.createKey("editorTabMovesFocus", .{ .boolean = false }),
-            .side_bar_focus = try service.createKey("sideBarFocus", .{ .boolean = false }),
-            .panel_focus = try service.createKey("panelFocus", .{ .boolean = false }),
-            .active_panel = try service.createKey("activePanel", .{ .string = "" }),
             .explorer_viewlet_visible = try service.createKey("explorerViewletVisible", .{ .boolean = false }),
             .explorer_viewlet_focus = try service.createKey("explorerViewletFocus", .{ .boolean = false }),
             .files_explorer_focus = try service.createKey("filesExplorerFocus", .{ .boolean = false }),
@@ -286,9 +278,6 @@ pub const WorkbenchContextKeysHandler = struct {
         const scm_active = std.mem.eql(u8, state.active_activity, "scm");
         keys.editor_focus.set(.{ .boolean = state.editor_focused });
         keys.editor_part_modal.set(.{ .boolean = state.editor_part_modal });
-        keys.side_bar_focus.set(.{ .boolean = state.sidebar_focused });
-        keys.panel_focus.set(.{ .boolean = state.panel_focused });
-        keys.active_panel.set(.{ .string = state.active_panel });
         keys.explorer_viewlet_visible.set(.{ .boolean = state.sidebar_visible and explorer_active });
         keys.explorer_viewlet_focus.set(.{ .boolean = state.sidebar_focused and explorer_active });
         keys.files_explorer_focus.set(.{ .boolean = state.sidebar_focused and explorer_active });
