@@ -58,10 +58,10 @@ const not_editor_focus = contextkey.Expr{ .Not = "editorFocus" };
 
 fn decodeUri(allocator: std.mem.Allocator, argument: CommandArgument) !?std.Uri {
     if (argument.as(std.Uri)) |uri| return uri.*;
-    const args = argument.as([]const std.json.Value) orelse return error.InvalidCommandArgument;
-    if (args.len == 0 or args.*[0] == .null) return null;
-    if (args.*[0] != .object) return error.InvalidCommandArgument;
-    const encoded = try std_uri.encodedResourceFromJson(allocator, args.*[0]);
+    const args = argument.jsonArguments() orelse return error.InvalidCommandArgument;
+    if (args.len == 0 or args[0] == .null) return null;
+    if (args[0] != .object) return error.InvalidCommandArgument;
+    const encoded = try std_uri.encodedResourceFromJson(allocator, args[0]);
     return try std.Uri.parse(encoded);
 }
 
@@ -165,8 +165,8 @@ fn compareSavedArgument(_: *anyopaque, accessor: ServicesAccessor, arg: CommandA
 }
 
 fn newUntitledArgument(_: *anyopaque, accessor: ServicesAccessor, arg: CommandArgument) !void {
-    const args = arg.as([]const std.json.Value) orelse return error.InvalidCommandArgument;
-    const language = if (args.len > 0 and args.*[0] == .object) args.*[0].object.get("languageId") else null;
+    const args = arg.jsonArguments() orelse return error.InvalidCommandArgument;
+    const language = if (args.len > 0 and args[0] == .object) args[0].object.get("languageId") else null;
     try (try accessor.get(editor_service.editor_service_id)).newUntitled(if (language) |id| if (id == .string) id.string else null else null);
 }
 

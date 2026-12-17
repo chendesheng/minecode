@@ -22,6 +22,14 @@ pub const CommandArgument = struct {
         return .{ .type_name = @typeName(T), .value = value };
     }
 
+    /// Both the extension RPC array and native argument slice are
+    /// borrowed for the synchronous command invocation.
+    pub fn jsonArguments(self: CommandArgument) ?[]const std.json.Value {
+        if (self.as([]const std.json.Value)) |args| return args.*;
+        const value = self.as(std.json.Value) orelse return null;
+        return if (value.* == .array) value.array.items else null;
+    }
+
     pub fn as(self: CommandArgument, comptime T: type) ?*const T {
         if (!std.mem.eql(u8, self.type_name, @typeName(T))) return null;
         return @ptrCast(@alignCast(self.value));
@@ -150,6 +158,18 @@ test "commands: register, replace and execute" {
     try std.testing.expectEqual(@as(usize, 2), state.hits);
 
     try std.testing.expect(!try registry.execute("test.missing"));
+}
+
+test "commands: JSON arguments borrow the native slice or RPC array" {
+    const parsed = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, "[3,false]", .{});
+    defer parsed.deinit();
+    const items: []const std.json.Value = parsed.value.array.items;
+    const native = CommandArgument.from([]const std.json.Value, &items);
+    const rpc_args = CommandArgument.from(std.json.Value, &parsed.value);
+    try std.testing.expectEqual(items.ptr, native.jsonArguments().?.ptr);
+    try std.testing.expectEqual(items.ptr, rpc_args.jsonArguments().?.ptr);
+    try std.testing.expectEqual(items.len, rpc_args.jsonArguments().?.len);
+    try std.testing.expect(CommandArgument.from(std.json.Value, &items[0]).jsonArguments() == null);
 }
 
 test "commands: forwards borrowed typed argument to registered handler" {

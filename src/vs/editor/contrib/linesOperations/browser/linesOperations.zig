@@ -377,10 +377,10 @@ fn trimManual(_: *anyopaque, accessor: Accessor) !void {
 }
 
 fn trimWithArgument(_: *anyopaque, accessor: Accessor, argument: CommandArgument) !void {
-    const args = argument.as([]const std.json.Value) orelse return error.InvalidCommandArgument;
+    const args = argument.jsonArguments() orelse return error.InvalidCommandArgument;
     var auto_save = false;
-    if (args.len > 0 and args.*[0] == .object) {
-        if (args.*[0].object.get("reason")) |reason| {
+    if (args.len > 0 and args[0] == .object) {
+        if (args[0].object.get("reason")) |reason| {
             auto_save = reason == .string and std.mem.eql(u8, reason.string, "auto-save");
         }
     }

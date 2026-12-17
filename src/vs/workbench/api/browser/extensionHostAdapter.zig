@@ -3073,16 +3073,6 @@ fn executeHostCommand(context: *anyopaque, command: []const u8, command_args: st
         }
         return null;
     }
-    if (std.mem.eql(u8, command, "editor.actions.findWithArgs") or std.mem.eql(u8, command, "editor.action.trimTrailingWhitespace") or std.mem.eql(u8, command, "copyFilePath") or std.mem.eql(u8, command, "copyRelativeFilePath") or std.mem.eql(u8, command, "revealInExplorer")) {
-        // These actions use the same generic JSON argument contract as the
-        // core editor actions. Preserve the arguments from executeCommand.
-        const registered = self.services.common.commands.get(command) orelse return error.CommandNotFound;
-        try registered.executeWithArgument(.{ .type_name = @typeName([]const std.json.Value), .value = @ptrCast(&args) });
-        self.syncActiveDocument() catch {};
-        if (self.active) |active| try self.syncAfterEditorCommand(arena, active.editor);
-        self.requestRender();
-        return null;
-    }
     if (isFoldCommand(command)) {
         if (self.active) |active| {
             _ = try applyFoldCommand(active.editor, command, args);
@@ -3202,14 +3192,16 @@ fn executeHostCommand(context: *anyopaque, command: []const u8, command_args: st
         self.requestRender();
         return null;
     }
-    if (self.services.common.commands.get(command) != null) {
+    if (self.services.common.commands.get(command)) |registered| {
         // An extension can restart its own host. Finish this RPC before
         // the restart joins outstanding actor calls and disposes the host.
         if (std.mem.eql(u8, command, Extensions.restart_command)) {
             self.restart_command_task.post();
             return null;
         }
-        self.services.common.commands.execute(command) catch |err| {
+        if (args.len != 0) {
+            try registered.executeWithArgument(.from(std.json.Value, &command_args));
+        } else registered.execute() catch |err| {
             if (self.active) |active| active.editor.setMessage("{s}: {s}", .{ command, @errorName(err) });
         };
         self.syncActiveDocument() catch {};

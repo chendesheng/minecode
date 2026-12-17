@@ -398,13 +398,13 @@ fn argumentAction(comptime id: []const u8, comptime title: []const u8, comptime 
         }.run,
         .run_with_argument_fn = struct {
             fn run(_: *anyopaque, accessor: Accessor, argument: CommandArgument) !void {
-                const args = argument.as([]const std.json.Value) orelse return error.InvalidCommandArgument;
+                const args = argument.jsonArguments() orelse return error.InvalidCommandArgument;
                 const service = try accessor.get(@import("services/codeEditorService.zig").code_editor_service_id);
                 const editor = (service.getFocusedCodeEditor() orelse service.getActiveCodeEditor()) orelse return;
                 if (@typeInfo(@typeInfo(@TypeOf(operation)).@"fn".return_type.?) == .error_union) {
-                    _ = try operation(editor, args.*);
+                    _ = try operation(editor, args);
                 } else {
-                    _ = operation(editor, args.*);
+                    _ = operation(editor, args);
                 }
             }
         }.run,

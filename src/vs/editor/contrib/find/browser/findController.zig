@@ -576,11 +576,11 @@ const find_with_args_action: platform_actions.Action2 = .{
     }.run,
     .run_with_argument_fn = struct {
         fn run(_: *anyopaque, accessor: Accessor, argument: CommandArgument) !void {
-            const args = argument.as([]const std.json.Value) orelse return error.InvalidCommandArgument;
+            const args = argument.jsonArguments() orelse return error.InvalidCommandArgument;
             const controller = try getController(accessor) orelse return;
-            if (args.len == 0 or args.*[0] == .null) return controller.startFind();
-            if (args.*[0] != .object) return error.InvalidCommandArgument;
-            const object = args.*[0].object;
+            if (args.len == 0 or args[0] == .null) return controller.startFind();
+            if (args[0] != .object) return error.InvalidCommandArgument;
+            const object = args[0].object;
             const read = struct {
                 fn string(obj: std.json.ObjectMap, key: []const u8) ?[]const u8 {
                     const value = obj.get(key) orelse return null;
