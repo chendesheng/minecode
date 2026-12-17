@@ -2593,3 +2593,20 @@ At `938edf9fc` on macOS arm64 and Zig 0.17.1,
 passed 127/127 steps. The first pass identified an obsolete required
 disposal callback. EditorOpening now uses the existing group transfer
 binding for that path. See the [transfer and close audit](workbench-audit.md#editor-transfers-and-close-requests).
+
+### Release checkpoint at `938edf9fc` on 2026-12-17
+
+macOS arm64, Zig 0.17.1, Debug. No code changed between this revision
+and the installed checks. Build totals include cached steps. Test totals
+count executed tests and skips in this invocation.
+
+| Command or check | Observed result |
+| --- | --- |
+| `zig build check check-tests check-workbench ui-test test-e2e-runner test test-extension-host -Dtest-workers=4 -j2 --summary all` | 218/218 steps, 9,620 passes and 139 skips. The runner validated 178 scripts. No production import exceptions. |
+| Workbench and TUI layers in that batch | Workbench passed 2,796 and skipped eight. TUI passed 2,468 and skipped 96. The extension host passed 43 and skipped two. |
+| `zig build --summary all -j2` | 392/392 steps. The installed executable below compared byte for byte equal to this build. |
+| `zig build test-e2e-local -Dtest-workers=4 --prefix "$prefix" -- --suite offline --artifacts-dir "$artifacts"` | 86 passed, zero failed on a fresh prefix. Includes editor groups, immediate editing, Search Editor, SCM, file icons, sticky scroll, terminal input, Vim, Helix and Git pager. |
+| Separate installed PTYs and redirected input | Early stream display, subsequent writes, split UTF-8, cancellation during an outstanding read, EOF, empty input and byte-exact passthrough passed. Both conflict choices saved the expected content with the sources untouched. |
+
+This run covers the local offline suite. Linux, Windows including
+ConPTY, and online runs have no new results at this revision.
