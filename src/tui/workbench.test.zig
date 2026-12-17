@@ -4005,13 +4005,13 @@ test "Workbench: panel composite bar hosts Problems beside the Terminal" {
     // The Terminal container shares the panel title; upstream order puts
     // Problems (order 0) before Terminal (order 3).
     const terminal_service = try TerminalService.init(allocator, io, .{ .launch = launchTestTerminal });
-    try workbench.attachTerminalService(terminal_service);
-    workbench.newTerminal() catch |err| switch (err) {
+    try workbench.terminal_controller.attachService(terminal_service);
+    workbench.terminal_controller.newTerminal() catch |err| switch (err) {
         error.PtyOpenFailed => return error.SkipZigTest,
         else => return err,
     };
     try std.testing.expectEqualStrings(TERMINAL_CONTAINER_ID, workbench.geometry().activePanelId());
-    try std.testing.expect(workbench.terminalVisible());
+    try std.testing.expect(workbench.terminal_controller.terminalVisible());
     try workbench.commands.execute("workbench.action.previousPanelView");
     try std.testing.expectEqualStrings(DEBUG_CONTAINER_ID, workbench.geometry().activePanelId());
     try workbench.commands.execute("workbench.action.nextPanelView");
@@ -10042,13 +10042,13 @@ test "Workbench: new terminal creates one tab and hover does not act" {
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
     const service = try TerminalService.init(allocator, io, .{ .launch = launchTestTerminal });
-    try workbench.attachTerminalService(service);
+    try workbench.terminal_controller.attachService(service);
 
-    workbench.newTerminal() catch |err| switch (err) {
+    workbench.terminal_controller.newTerminal() catch |err| switch (err) {
         error.PtyOpenFailed => return error.SkipZigTest,
         else => return err,
     };
-    try std.testing.expectEqual(@as(usize, 1), workbench.terminalCount());
+    try std.testing.expectEqual(@as(usize, 1), workbench.terminal_controller.count());
 
     const TerminalView = @import("../vs/workbench/contrib/terminal/browser/terminalWindowController.zig").Controller;
     try std.testing.expect(workbench.views_api.getActiveViewWithId(TerminalView) == &workbench.terminal_controller);
@@ -10057,8 +10057,8 @@ test "Workbench: new terminal creates one tab and hover does not act" {
     try std.testing.expect(workbench.views_api.getViewWithId(TerminalView) == &workbench.terminal_controller);
 
     // Toggling the panel with a terminal present must not create another.
-    try workbench.showTerminal();
-    try std.testing.expectEqual(@as(usize, 1), workbench.terminalCount());
+    try workbench.terminal_controller.showTerminal();
+    try std.testing.expectEqual(@as(usize, 1), workbench.terminal_controller.count());
 
     try workbench.terminal_controller.action_services.showMenu(.switch_instance, workbench.context_menu_api, .{ .x = 1, .y = 1 });
     const switch_menu = workbench.context_menu_service.current.?;
@@ -10066,7 +10066,7 @@ test "Workbench: new terminal creates one tab and hover does not act" {
     try std.testing.expect(switch_menu.items.items[0].checked);
     try std.testing.expect(workbench.context_menu_service.handleKey(&.{ .key = .home }));
     try std.testing.expect(workbench.context_menu_service.handleKey(&.{ .key = .enter }));
-    try std.testing.expectEqual(@as(usize, 1), workbench.terminalCount());
+    try std.testing.expectEqual(@as(usize, 1), workbench.terminal_controller.count());
 
     const panel = workbench.geometry().panelRect();
     const view = &workbench.terminal_controller.tabbed_view;
@@ -10086,17 +10086,17 @@ test "Workbench: new terminal creates one tab and hover does not act" {
     var move = ui.MouseEvent{ .kind = .move, .x = plus_x, .y = title_y };
     _ = try workbench.ui_window.dispatchMouseAt(&move);
     try std.testing.expect(move.default_prevented);
-    try std.testing.expectEqual(@as(usize, 1), workbench.terminalCount());
+    try std.testing.expectEqual(@as(usize, 1), workbench.terminal_controller.count());
 
     var right = ui.MouseEvent{ .kind = .down, .button = .right, .x = plus_x, .y = title_y };
     _ = try workbench.ui_window.dispatchMouseAt(&right);
     try std.testing.expect(right.default_prevented);
-    try std.testing.expectEqual(@as(usize, 1), workbench.terminalCount());
+    try std.testing.expectEqual(@as(usize, 1), workbench.terminal_controller.count());
 
     var click = ui.MouseEvent{ .kind = .down, .button = .left, .x = plus_x, .y = title_y };
     _ = try workbench.ui_window.dispatchMouseAt(&click);
     try std.testing.expect(click.default_prevented);
-    try std.testing.expectEqual(@as(usize, 2), workbench.terminalCount());
+    try std.testing.expectEqual(@as(usize, 2), workbench.terminal_controller.count());
     // Both terminals resize when the second instance reveals the side list.
     const with_tabs = view.layoutForService(panel, service);
     try std.testing.expect(with_tabs.sash_x != null);
@@ -10134,8 +10134,8 @@ test "Workbench: wheel scrolls the terminal viewport without moving focus" {
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
     const service = try TerminalService.init(allocator, io, .{ .launch = launchTestTerminal });
-    try workbench.attachTerminalService(service);
-    workbench.newTerminal() catch |err| switch (err) {
+    try workbench.terminal_controller.attachService(service);
+    workbench.terminal_controller.newTerminal() catch |err| switch (err) {
         error.PtyOpenFailed => return error.SkipZigTest,
         else => return err,
     };
@@ -13440,7 +13440,7 @@ test "Workbench: terminal splits share one group and preserve panel geometry on 
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
     const service = try TerminalService.init(allocator, io, .{ .launch = launchTestTerminal });
-    try workbench.attachTerminalService(service);
+    try workbench.terminal_controller.attachService(service);
     const keys = &workbench.context_keys;
     try std.testing.expectEqual(@as(f64, 0), keys.getValue("terminalCount").number);
     workbench.commands.execute(terminal_ids.new) catch |err| switch (err) {
@@ -13536,12 +13536,12 @@ test "terminal host flushes final output and fires one exit before removing pane
     try host.attachReadiness();
     defer host.deinit();
     const script = "read line; printf '\\033]2;last-output\\007'; exit ";
-    const editor = workbench.launchTerminalProcess("editor", "/bin/sh", &.{ "-c", script ++ "17" }, null) catch |err| switch (err) {
+    const editor = workbench.terminal_controller.launchProcess("editor", "/bin/sh", &.{ "-c", script ++ "17" }, null) catch |err| switch (err) {
         error.PtyOpenFailed => return error.SkipZigTest,
         else => return err,
     };
     try workbench.commands.execute(terminal_ids.move_to_editor);
-    const panel = try workbench.launchTerminalProcess("panel", "/bin/sh", &.{ "-c", script ++ "0" }, null);
+    const panel = try workbench.terminal_controller.launchProcess("panel", "/bin/sh", &.{ "-c", script ++ "0" }, null);
     const service = workbench.terminal_controller.service.?;
     try std.testing.expectEqual(@as(usize, 1), service.editor.instances.items.len);
     var editor_exit = Observer{ .service = service, .instance = editor };
@@ -13551,8 +13551,8 @@ test "terminal host flushes final output and fires one exit before removing pane
     editor.writeInput("\n");
     panel.writeInput("\n");
     const deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
-    while (workbench.terminalCount() != 0 and time_compat.milliTimestamp(std.testing.io) < deadline) _ = try host.wait(1000);
-    try std.testing.expectEqual(@as(usize, 0), workbench.terminalCount());
+    while (workbench.terminal_controller.count() != 0 and time_compat.milliTimestamp(std.testing.io) < deadline) _ = try host.wait(1000);
+    try std.testing.expectEqual(@as(usize, 0), workbench.terminal_controller.count());
     try std.testing.expectEqual(@as(?i32, 17), editor_exit.code);
     try std.testing.expectEqual(@as(?i32, 0), panel_exit.code);
     for ([_]Observer{ editor_exit, panel_exit }) |observer| {
@@ -13599,7 +13599,7 @@ test "Workbench: terminal editor moves the live instance between hosts and close
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
     const service = try TerminalService.init(allocator, io, .{ .launch = launchTestTerminal });
-    try workbench.attachTerminalService(service);
+    try workbench.terminal_controller.attachService(service);
     workbench.commands.execute(terminal_ids.new) catch |err| switch (err) {
         error.PtyOpenFailed => return error.SkipZigTest,
         else => return err,
@@ -13626,7 +13626,7 @@ test "Workbench: terminal editor moves the live instance between hosts and close
     try std.testing.expectEqual(@as(usize, 2), inputs);
     try std.testing.expectEqual(instance, @import("../vs/workbench/contrib/terminal/browser/terminalEditorInput.zig").TerminalEditorInput.instanceOf(tab.input).?);
     try std.testing.expectEqual(@as(usize, 0), service.count());
-    try std.testing.expectEqual(@as(usize, 1), workbench.terminalCount());
+    try std.testing.expectEqual(@as(usize, 1), workbench.terminal_controller.count());
     const keys = &workbench.context_keys;
     try std.testing.expect(keys.getValue("terminalEditorActive").boolean);
     try std.testing.expectEqual(@as(f64, 1), keys.getValue("terminalCount").number);
@@ -13672,9 +13672,9 @@ test "Workbench: terminal editor moves the live instance between hosts and close
     try std.testing.expect(!detached.default_prevented);
     try std.testing.expectEqual(@as(usize, 0), service.editor.instances.items.len);
     try std.testing.expectEqual(instance, service.active().?);
-    try std.testing.expectEqual(@as(usize, 1), workbench.terminalCount());
-    try workbench.killTerminal();
-    try std.testing.expectEqual(@as(usize, 0), workbench.terminalCount());
+    try std.testing.expectEqual(@as(usize, 1), workbench.terminal_controller.count());
+    try workbench.terminal_controller.killTerminal();
+    try std.testing.expectEqual(@as(usize, 0), workbench.terminal_controller.count());
 }
 
 test "Workbench: sidebar and single editor have outlines with and without cell borders" {
@@ -15725,7 +15725,7 @@ test "Simple Browser command and API apply the same URL restrictions before term
     try picker.setValue("file:///etc/hosts");
     picker.accept();
     try std.testing.expectEqualStrings("Simple Browser requires an HTTP or HTTPS URL.", workbench.activeTab().?.editor.message());
-    try std.testing.expectEqual(@as(usize, 0), workbench.terminalCount());
+    try std.testing.expectEqual(@as(usize, 0), workbench.terminal_controller.count());
 }
 
 test "Ports commands use the registered workspace tunnel provider" {
@@ -23400,7 +23400,7 @@ test "Workbench: attaching the terminal service replaces the empty panel message
     try std.testing.expect(try wb.panel_part.openPaneCompositeWithFocus(TERMINAL_CONTAINER_ID, false));
     const message = wb.panel_part.base.placeholder.node orelse return error.MissingEmptyMessage;
     try std.testing.expect(message.style().display == null);
-    _ = try wb.ensureTerminalService();
+    _ = try wb.terminal_controller.ensureService();
     try std.testing.expect(message.style().display == .none);
 }
 
@@ -24233,7 +24233,7 @@ test "Remaining commands: terminal scroll extremes and persisted default profile
     const wb = window.workbench;
     try wb.setUserSettingsPaths(&.{settings});
     const service = try TerminalService.init(allocator, io, .{ .launch = launchTestTerminal });
-    try wb.attachTerminalService(service);
+    try wb.terminal_controller.attachService(service);
     if (service.profiles.items.len == 0) return error.SkipZigTest;
     try wb.commands.execute("workbench.action.terminal.selectDefaultProfile");
     const picker = wb.quick_access.inputService().pickerRef();
@@ -24245,7 +24245,7 @@ test "Remaining commands: terminal scroll extremes and persisted default profile
     try finishConfigurationUpdates(wb);
     try std.testing.expectEqualStrings(expected_name, service.defaultProfile().?.profile_name);
     try std.testing.expectEqual(@as(usize, 0), service.count());
-    wb.newTerminal() catch |err| switch (err) {
+    wb.terminal_controller.newTerminal() catch |err| switch (err) {
         error.PtyOpenFailed => return error.SkipZigTest,
         else => return err,
     };
@@ -25890,7 +25890,7 @@ test "Workbench: terminal suggest requests belong to each terminal and detach on
     const window = try TestWindow.init(std.testing.allocator, std.testing.io, &.{}, 80, 24);
     defer window.deinit();
     const wb = window.workbench;
-    const service = try wb.ensureTerminalService();
+    const service = try wb.terminal_controller.ensureService();
     const host = Proxy.Host{ .context = &provider, .request = Provider.process };
     const a = try service.createExtensionTerminal(.{ .extension_pty = host, .name = "A" });
     const b = try service.createExtensionTerminal(.{ .extension_pty = host, .name = "B" });

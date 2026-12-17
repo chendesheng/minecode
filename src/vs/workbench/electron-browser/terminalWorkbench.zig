@@ -837,13 +837,13 @@ pub const TerminalWorkbench = struct {
                 .move_terminal_to_panel = struct {
                     fn run(context: *anyopaque, pane: *GroupPane, tab: *Tab) !void {
                         const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        try host.moveTerminalToPanel(pane, tab);
+                        try host.terminal_controller.moveToPanel(pane, tab);
                     }
                 }.run,
                 .rename_terminal = struct {
                     fn run(context: *anyopaque, tab: *Tab) !void {
                         const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        if (@import("../contrib/terminal/browser/terminalEditorInput.zig").TerminalEditorInput.instanceOf(tab.input)) |instance| try host.showTerminalRename(instance);
+                        if (@import("../contrib/terminal/browser/terminalEditorInput.zig").TerminalEditorInput.instanceOf(tab.input)) |instance| try host.terminal_controller.showRename(instance);
                     }
                 }.run,
             },
@@ -953,7 +953,7 @@ pub const TerminalWorkbench = struct {
             .terminal_panel_rect = struct {
                 fn run(context: *anyopaque) ?ui.Rect {
                     const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    return if (host.terminalPanelActive()) host.geometry().panelRect() else null;
+                    return if (host.terminal_controller.panelActive()) host.geometry().panelRect() else null;
                 }
             }.run,
             .clear_hover = struct {
@@ -983,7 +983,7 @@ pub const TerminalWorkbench = struct {
             .move_terminal_to_panel = struct {
                 fn run(context: *anyopaque, pane: *GroupPane, tab: *Tab) !void {
                     const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    try host.moveTerminalToPanel(pane, tab);
+                    try host.terminal_controller.moveToPanel(pane, tab);
                 }
             }.run,
             .destroy_pane = struct {
@@ -2376,11 +2376,6 @@ pub const TerminalWorkbench = struct {
         return .{ .layout = self.layout, .io = self.async_io, .optimal_width = .{ .context = self, .get = optimalSidebarWidth }, .cols = self.cols, .rows = self.rows, .part = self.part, .sidebar_part = &self.sidebar_part, .panel_part = &self.panel_part };
     }
 
-    /// The Terminal container is active and has at least one instance.
-    pub fn terminalVisible(self: *const TerminalWorkbench) bool {
-        return self.terminal_controller.terminalVisible();
-    }
-
     /// Editor content height: the rows above the workbench status bar minus the
     /// group chrome (tab strip plus the optional breadcrumb row).
     fn editorContentHeight(self: *TerminalWorkbench) usize {
@@ -2790,23 +2785,15 @@ pub const TerminalWorkbench = struct {
         return true;
     }
 
-    pub fn terminalFocused(self: *const TerminalWorkbench) bool {
-        return self.terminal_controller.terminalFocused();
-    }
-
-    pub fn ensureTerminalService(self: *TerminalWorkbench) !*TerminalService {
-        return self.terminal_controller.ensureService();
-    }
-
     fn initTaskService(self: *TerminalWorkbench) !void {
         const Adapter = struct {
             fn ensureTerminal(context: *anyopaque) anyerror!*TerminalService {
                 const window: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                return window.ensureTerminalService();
+                return window.terminal_controller.ensureService();
             }
             fn showTerminal(context: *anyopaque, id: usize, preserve_focus: bool) anyerror!void {
                 const window: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                try window.showExtensionTerminal(id, preserve_focus);
+                try window.terminal_controller.showExtensionTerminal(id, preserve_focus);
             }
             fn requestFrame(context: *anyopaque) void {
                 const window: *TerminalWorkbench = @ptrCast(@alignCast(context));
@@ -2822,7 +2809,7 @@ pub const TerminalWorkbench = struct {
             }
             fn panelTerminalsRemoved(context: *anyopaque, service: *TerminalService) anyerror!void {
                 const window: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                try window.onPanelTerminalsRemoved(service);
+                try window.terminal_controller.onPanelTerminalsRemoved(service);
             }
             fn closeTab(context: *anyopaque, pane: *GroupPane, tab: *Tab) anyerror!void {
                 const window: *TerminalWorkbench = @ptrCast(@alignCast(context));
@@ -2874,104 +2861,15 @@ pub const TerminalWorkbench = struct {
         self.openPathWithOptions(full, .{ .force_text = true }) catch {};
     }
 
-    pub fn attachTerminalService(self: *TerminalWorkbench, service: *TerminalService) !void {
-        try self.terminal_controller.attachService(service);
-    }
-
-    pub fn showTerminal(self: *TerminalWorkbench) !void {
-        try self.terminal_controller.showTerminal();
-    }
-
-    pub fn toggleTerminal(self: *TerminalWorkbench) !void {
-        try self.terminal_controller.toggleTerminal();
-    }
-
-    pub fn focusedTerminal(self: *const TerminalWorkbench) ?*terminal_service_mod.TerminalInstance {
-        return self.terminal_controller.focusedTerminal();
-    }
-
-    pub fn newTerminal(self: *TerminalWorkbench) !void {
-        try self.terminal_controller.newTerminal();
-    }
-
-    pub fn launchTerminalProcess(self: *TerminalWorkbench, name: []const u8, executable: []const u8, args: []const []const u8, cwd: ?[]const u8) !*terminal_service_mod.TerminalInstance {
-        return self.terminal_controller.launchProcess(name, executable, args, cwd);
-    }
-
-    pub fn newPanelTerminal(self: *TerminalWorkbench) !void {
-        try self.terminal_controller.newPanelTerminal();
-    }
-
     fn openTerminalEditorWithProfile(context: *anyopaque, profile: terminal_platform.ITerminalProfile) !void {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         try self.terminal_controller.openEditorWithProfile(profile);
-    }
-
-    pub fn createTerminalInEditor(self: *TerminalWorkbench, pane: *GroupPane, parent: ?*terminal_service_mod.TerminalInstance) !*Tab {
-        return self.terminal_controller.createInEditor(pane, parent);
-    }
-
-    pub fn openTerminalEditorToSide(self: *TerminalWorkbench, parent: ?*terminal_service_mod.TerminalInstance) !void {
-        try self.terminal_controller.openEditorToSide(parent);
-    }
-
-    pub fn revealTerminalEditorMoved(self: *TerminalWorkbench, moved: bool) !void {
-        try self.terminal_controller.revealEditorMoved(moved);
-    }
-
-    fn moveTerminalToPanel(self: *TerminalWorkbench, pane: *GroupPane, tab: *Tab) !void {
-        try self.terminal_controller.moveToPanel(pane, tab);
-    }
-
-    /// Native presentation boundary for MainThreadTerminalService.
-    pub fn showExtensionTerminal(self: *TerminalWorkbench, id: usize, preserve_focus: bool) !void {
-        try self.terminal_controller.showExtensionTerminal(id, preserve_focus);
-    }
-
-    pub fn hideExtensionTerminal(self: *TerminalWorkbench, id: usize) void {
-        self.terminal_controller.hideExtensionTerminal(id);
-    }
-
-    pub fn disposeExtensionTerminal(self: *TerminalWorkbench, id: usize) !void {
-        try self.terminal_controller.disposeExtensionTerminal(id);
-    }
-
-    pub fn killTerminal(self: *TerminalWorkbench) !void {
-        try self.terminal_controller.killTerminal();
-    }
-
-    pub fn killPanelTerminal(self: *TerminalWorkbench, index: usize) !void {
-        try self.terminal_controller.killPanelTerminal(index);
-    }
-
-    pub fn onPanelTerminalsRemoved(self: *TerminalWorkbench, service: *TerminalService) !void {
-        try self.terminal_controller.onPanelTerminalsRemoved(service);
-    }
-
-    pub fn terminalPanelActive(self: *const TerminalWorkbench) bool {
-        return self.terminal_controller.panelActive();
-    }
-
-    fn showTerminalRename(self: *TerminalWorkbench, instance: *terminal_service_mod.TerminalInstance) !void {
-        try self.terminal_controller.showRename(instance);
-    }
-
-    pub fn terminalCount(self: *const TerminalWorkbench) usize {
-        return self.terminal_controller.count();
-    }
-
-    pub fn disposeExitedTerminal(self: *TerminalWorkbench, instance: *terminal_service_mod.TerminalInstance) !void {
-        try self.terminal_controller.disposeExitedTerminal(instance);
     }
 
     pub fn layoutAll(self: *TerminalWorkbench) void {
         const override = if (self.layout.isZenModeActive()) self.zenModeConfiguration().show_tabs else null;
         self.part.handleChangedPartOptions(self.configuration, override);
         self.layout.layoutTerminal(self.geometry());
-        self.syncTerminalSize();
-    }
-
-    pub fn syncTerminalSize(self: *TerminalWorkbench) void {
         self.terminal_controller.syncSize();
     }
 
@@ -3684,7 +3582,7 @@ pub const TerminalWorkbench = struct {
     fn copyTerminalPane(context: *anyopaque, target: *GroupPane, parent: *anyopaque) !*Tab {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         const instance: *terminal_service_mod.TerminalInstance = @ptrCast(@alignCast(parent));
-        return self.createTerminalInEditor(target, instance);
+        return self.terminal_controller.createInEditor(target, instance);
     }
 
     pub fn closeActive(self: *TerminalWorkbench) !bool {
@@ -3851,7 +3749,7 @@ pub const TerminalWorkbench = struct {
             .list_search_active = self.list_search_controller.list_search.active or self.list_search_controller.tree_find.active,
             .breadcrumbs_picker_focused = self.breadcrumbs.pickerVisible(),
             .statusbar_focused = self.focus == .statusbar,
-            .terminal_focused = self.terminalFocused(),
+            .terminal_focused = self.terminal_controller.terminalFocused(),
             .panel_focused = self.focus == .panel and geometry_value.panelShown(),
             .active_panel = if (geometry_value.panelShown()) geometry_value.activePanelId() else "",
             .quick_access_open = self.quick_access.isOpen(),
@@ -4049,9 +3947,9 @@ pub const TerminalWorkbench = struct {
             if (dropdown) {
                 self.terminal_controller.action_services.showMenu(.{ .profiles = pane.group.id }, self.context_menu_api, .mouse(event)) catch {};
             } else if (event.mods.alt) {
-                self.openTerminalEditorToSide(instance) catch {};
+                self.terminal_controller.openEditorToSide(instance) catch {};
             } else {
-                _ = self.createTerminalInEditor(pane, null) catch {};
+                _ = self.terminal_controller.createInEditor(pane, null) catch {};
             }
         } else {
             if (tab.markdown_preview != null) self.markdown_previews.showSource() catch {} else self.markdown_previews.openDynamicPreview(!event.mods.alt) catch {};

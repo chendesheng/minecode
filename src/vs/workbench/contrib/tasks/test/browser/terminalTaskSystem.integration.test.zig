@@ -108,7 +108,7 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
                         instance.flushInput();
                         if (instance.waitForExit(0)) {
                             instance.onProcessExit();
-                            try wb.disposeExitedTerminal(instance);
+                            try wb.terminal_controller.disposeExitedTerminal(instance);
                             first_disposed = true;
                         }
                     }
@@ -155,7 +155,7 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
                         instance.flushInput();
                         if (instance.waitForExit(0)) {
                             instance.onProcessExit();
-                            try wb.disposeExitedTerminal(instance);
+                            try wb.terminal_controller.disposeExitedTerminal(instance);
                             second_disposed = true;
                         }
                     }
@@ -329,7 +329,7 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
                         instance.flushInput();
                         if (instance.waitForExit(0)) {
                             instance.onProcessExit();
-                            try wb.disposeExitedTerminal(instance);
+                            try wb.terminal_controller.disposeExitedTerminal(instance);
                         }
                     }
                 }

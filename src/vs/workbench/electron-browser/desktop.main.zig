@@ -122,7 +122,7 @@ pub const DesktopMain = struct {
         try instantiation.invokeFunction(desktop_main.LanguageExtensions.start, .{
             &window.language_extensions, window.worker_io, &window.text_model_resolver, &window.configuration_binding,
         });
-        window.syncTerminalSize();
+        window.terminal_controller.syncSize();
         return instantiation;
     }
 };

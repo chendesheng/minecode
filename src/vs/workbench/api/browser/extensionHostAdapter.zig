@@ -4824,7 +4824,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                     instance.flushInput();
                     if (instance.waitForExit(0)) {
                         instance.onProcessExit();
-                        try wb.disposeExitedTerminal(instance);
+                        try wb.terminal_controller.disposeExitedTerminal(instance);
                     }
                 }
             };
@@ -10481,7 +10481,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                         instance.flushInput();
                         if (instance.waitForExit(0)) {
                             instance.onProcessExit();
-                            try wb.disposeExitedTerminal(instance);
+                            try wb.terminal_controller.disposeExitedTerminal(instance);
                             // Reusable task terminals can stay mounted after exit.
                             if (service.instanceAt(index) == instance) index += 1;
                             continue;
@@ -10501,7 +10501,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                         _ = try instance.feedOutput();
                         if (instance.waitForExit(0)) {
                             instance.onProcessExit();
-                            try wb.disposeExitedTerminal(instance);
+                            try wb.terminal_controller.disposeExitedTerminal(instance);
                             // Reusable task terminals can stay mounted after exit.
                             if (service.instanceAt(index) == instance) index += 1;
                             continue;
@@ -10533,7 +10533,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                         _ = try instance.feedOutput();
                         if (instance.waitForExit(0)) {
                             instance.onProcessExit();
-                            try wb.disposeExitedTerminal(instance);
+                            try wb.terminal_controller.disposeExitedTerminal(instance);
                             // Reusable task terminals can stay mounted after exit.
                             if (service.instanceAt(index) == instance) index += 1;
                             continue;
@@ -10586,7 +10586,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const pump_terminals = comptime builtin.os.tag != .windows;
             while ((!result.done or (pump_terminals and service.instanceCount() > 0)) and time_compat.milliTimestamp(io) < deadline) {
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
-                if (wb.terminalPanelActive()) saw_panel = true;
+                if (wb.terminal_controller.panelActive()) saw_panel = true;
                 // The application's descriptor-ready loop drives these same
                 // TerminalInstance events; no synthetic process or output.
                 if (comptime builtin.os.tag != .windows) {
@@ -10597,7 +10597,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                         instance.flushInput();
                         if (instance.waitForExit(0)) {
                             instance.onProcessExit();
-                            try wb.disposeExitedTerminal(instance);
+                            try wb.terminal_controller.disposeExitedTerminal(instance);
                             // Reusable task terminals can stay mounted after exit.
                             if (service.instanceAt(index) == instance) index += 1;
                             continue;
@@ -10617,7 +10617,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                         _ = try instance.feedOutput();
                         if (instance.waitForExit(0)) {
                             instance.onProcessExit();
-                            try wb.disposeExitedTerminal(instance);
+                            try wb.terminal_controller.disposeExitedTerminal(instance);
                             // Reusable task terminals can stay mounted after exit.
                             if (service.instanceAt(index) == instance) index += 1;
                             continue;
@@ -10653,7 +10653,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }
             const profile_instance = service.active() orelse return error.MissingContributedProfileTerminal;
             try std.testing.expectEqualStrings("Fixture contributed profile", profile_instance.displayTitle());
-            try wb.disposeExtensionTerminal(profile_instance.id);
+            try wb.terminal_controller.disposeExtensionTerminal(profile_instance.id);
         }
 
         test "Host integration: terminal collections restore into a replacement Node host" {
