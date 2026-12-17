@@ -38,7 +38,7 @@ pub const CodeEditorOpened = struct {
 
 pub const OpenCodeEditorOptions = struct {
     resource: std.Uri,
-    selection: Range,
+    selection: ?Range = null,
     selection_utf16: ?Range = null,
     pinned: bool = false,
     side_by_side: bool = false,

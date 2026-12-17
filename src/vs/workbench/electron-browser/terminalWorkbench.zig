@@ -259,6 +259,7 @@ pub const TerminalWorkbench = struct {
     text_model_resolver: @import("../services/textmodelResolver/common/textModelResolverService.zig").TextModelResolverService,
     text_model_api: @import("../../editor/common/services/resolverService.zig").ITextModelService,
     bulk_edit_service: @import("../contrib/bulkEdit/browser/bulkEditService.zig").BulkEditService,
+    opener: @import("../../editor/browser/services/openerService.zig").OpenerService = undefined,
     opener_api: @import("../../platform/opener/common/opener.zig").IOpenerService = undefined,
     keybinding_labels: @import("../../platform/keybinding/common/keybinding.zig").CommandKeybindingLabels = undefined,
     inlay_menu: @import("../../editor/contrib/inlayHints/browser/inlayHintsController.zig").LabelMenu = undefined,
@@ -1445,7 +1446,14 @@ pub const TerminalWorkbench = struct {
         _ = try self.services.set(@import("../../platform/files/common/files.zig").file_service_id, &self.file_service_api);
         _ = try self.services.set(@import("../services/workingCopy/common/workingCopyFileService.zig").working_copy_file_service_id, &self.working_copy_file_api);
         _ = try self.services.set(@import("../../editor/common/services/resolverService.zig").text_model_service_id, &self.text_model_api);
-        self.opener_api = (editor_service_mod.EditorOpening.OpenerAdapter{ .opening = &self.editor_opening }).interface();
+        self.opener = .{
+            .allocator = self.allocator,
+            .editors = &self.code_editor_api,
+            .commands = self.commands.commandHost(),
+            .external = &self.external_opener,
+            .resources = (editor_service_mod.EditorOpening.OpenerAdapter{ .opening = &self.editor_opening }).interface(),
+        };
+        self.opener_api = self.opener.interface();
         self.keybinding_labels = .{ .context = @ptrCast(&self.window_keybindings.current), .lookup = keybinding_service.lookupCommandLabel };
         self.inlay_menu = .{ .context = self, .show = inlayHintMenu };
         _ = try self.services.set(@import("../../platform/opener/common/opener.zig").opener_service_id, &self.opener_api);

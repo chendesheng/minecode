@@ -10,14 +10,26 @@ const ITextEditorSelection = @import("../../editor/common/editor.zig").ITextEdit
 
 pub const opener_service_id = @import("../../instantiation/common/instantiation.zig").ServiceIdentifier(IOpenerService, "openerService");
 
+pub const OpenOptions = struct {
+    open_to_side: bool = false,
+    allow_commands: bool = false,
+};
+
 /// URI and editor options subset of the upstream IOpenerService. The host
 /// owns URI resolution, dispatch and the external-browser boundary. Selection
 /// coordinates are those of the target URI (one-based UTF-16).
 pub const IOpenerService = struct {
     context: *anyopaque,
-    open_resource: *const fn (*anyopaque, components, ?ITextEditorSelection) void,
+    open_resource: ?*const fn (*anyopaque, components, ?ITextEditorSelection) void = null,
+    open_url: ?*const fn (*anyopaque, []const u8, OpenOptions) anyerror!void = null,
+
+    pub fn openUrl(self: IOpenerService, url: []const u8, options: OpenOptions) !void {
+        const handle = self.open_url orelse return error.OpenerUnavailable;
+        try handle(self.context, url, options);
+    }
+
     pub fn open(self: IOpenerService, resource: components, selection: ?ITextEditorSelection) void {
-        self.open_resource(self.context, resource, selection);
+        if (self.open_resource) |handle| handle(self.context, resource, selection);
     }
 };
 /// Port of upstream extractSelection: line and optional column/range
