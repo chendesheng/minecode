@@ -678,6 +678,9 @@ on allocations and input latency at the next release checkpoint.
   replacement. SCM configuration changes request presentation from the
   contribution. The status entries own their subscriptions. The window
   registers the document, layout and control listeners at startup.
+- [x] Deliver EDITOR_LABEL through EditorGroupView and EditorTitleControl.
+  Inactive editor renames can disambiguate every tab. Multiple notifications
+  in the same turn share one window presentation request.
 - [ ] Finish checking label changes against their upstream events.
 - [x] Move sidebar and panel placeholder updates out of paint.
   `PaneCompositePart.layoutComposite` receives placement and colors
@@ -2436,3 +2439,29 @@ the editor. `9f528cded` removes the suspending directory lookup during
 Search creation. The plain folding glyph failure was on the second
 launch. The two scenarios passed together on a diagnostic fast-dev
 build. The clean Debug run is recorded separately.
+
+### Delayed folding and installed Debug verification on 2026-12-17
+
+The Search change at `9f528cded` brought the fresh offline run to 85/86.
+Sticky scroll still failed at the plain folding glyph on line 64 and
+passed alone. In the pin, `FoldingModel.updatePost` updates decorations
+even if no line is hidden. The terminal projects folding controls in the
+margin. Indentation results arriving after the first frame skipped the
+decoration event for expanded ranges. `6a5a13c91` shares the syntax
+completion path and tests a paint before expanded ranges arrive.
+
+On macOS arm64 with Zig 0.17.1, the TUI layer at `751fa949c` passed
+2,427 with 96 skipped. The embedded editor test had a shadowed parameter.
+At `9a6cafa5b`, check-tests, test-workbench and the startup benchmark
+passed all 115 steps with 2,793 passes and eight skips. A fresh Debug
+install passed 86/86 offline scripts with four workers, including file
+icons, sticky scroll and Git pager. Separate PTYs passed streaming,
+split UTF-8, cancellation, EOF, empty and redirected input, both merge
+choices and untouched sources.
+
+Six alternating Debug startup samples per revision used the same 1,507-line
+fixture and seed 0x42. From `77bfe5bd2` to `9a6cafa5b`, median time
+through first frame went from 112.71 to 90.04 ms. The first frame alone
+went from 2,275 allocations to 1,447 and 3,112,319 requested bytes to
+2,873,945. Live bytes after that frame rose from 15,221,337 to 15,442,643
+(+221,306). Both reached zero after disposal.
