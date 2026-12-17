@@ -10,7 +10,7 @@ adapters, their direct importers and the tests covering each extraction.
 | Browser and services | UI queue, timers, capture, window listeners, presentation hooks, descriptors, singleton registry and strict startup | Remove application-specific native forwarding and finish extension transport readiness |
 | Desktop startup | DesktopMain.open, typed Workbench.startup, editor restoration and NativeWindow creation. IWorkbenchHost and workbenchHost.zig have been removed. | Split remaining service construction, feature callbacks and launch setup |
 | Feature owners | Editor and model subscriptions, Explorer and Outline construction, composite mounting, Git activation, merge actions | Client startup, native service bindings and other Phase 4 rows |
-| Rendering | Part-owned presentation hooks, registered overlays and cursor providers. The terminal frame entry delegates to ui.Window. | Finish event-driven updates to retained elements, editor hit testing and caret ownership |
+| Rendering | Part-owned presentation hooks, registered overlays and cursor providers. The terminal frame entry delegates to ui.Window. | Finish event-driven updates to retained elements and editor hit testing |
 | Input | Dialog, menu and Quick Input capture, window keybindings, tab drag cancellation, pane input and terminal reports | Remove remaining pane coordinate adapters |
 | Launch and pager | CLI, reload loop, TerminalHostLoop.run, native wait-file lifetime, separate streaming and Git patch owners | Cross-platform verification and repeat performance checks |
 
@@ -675,10 +675,11 @@ on allocations and input latency at the next release checkpoint.
 - [x] Remove feature checks from `cursorCell` and `resolveCursor`. The host
   reads the window cursor. The window consults registered overrides,
   the focused element and finally fallback providers.
-- [ ] Finish moving caret geometry into focused elements. The terminal
-  panel and terminal editors share a multiline DOM caret. EditorPart
-  owns the fallback for other native editor controls. Their caret
-  geometry and overlay suppression still need review.
+- [x] Publish hardware caret geometry from the focused control.
+  Code editors and terminal instances supply local DOM carets. Box
+  paint applies offsets and clipping, including in nested diff panes.
+  EditorPart and Tab no longer translate coordinates. Menus, dialogs,
+  breadcrumbs pickers and focused notifications retain suppression only.
 - [x] Menus, dialogs and drag previews own their window overlay
   registrations. The host calls `ui.Window.render` without frame-specific
   selectors. The UI window handles clipping, stacking, modal pointer

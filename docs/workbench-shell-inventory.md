@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `583039d8d`.
+This snapshot covers the 2026-12-17 working tree based on `32a94be9b`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -14,7 +14,7 @@ Paths are relative to `src/vs/workbench/`.
 | `electron-browser/desktop.main.zig` | 1054 | DesktopMain.open, launch setup, restore and reload, launch options, input delivery | Finish separating launch-only service setup from the renderer |
 | `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
 | `electron-browser/terminalHost.zig` | 243 | Readiness, decoding, resize, presentation and image reports | Keep terminal report normalization at the boundary |
-| `electron-browser/terminalWorkbench.zig` | 3825 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
+| `electron-browser/terminalWorkbench.zig` | 3824 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
 
 The production import graph has no `src/tui/` exceptions. The earlier
 `terminalServices.zig` adapter and `browser/workbenchHost.zig` have been
@@ -128,7 +128,7 @@ entry and the generic workbench test fixture.
 | Layout and tabs | Layout owns grid placement, Zen Mode and centered layout. The rail, panel and sidebar observe their settings independently. EditorPart listens to the configuration binding and applies disposable overrides. Groups own the resulting title height. | Zen Mode transitions, ordered disposal, startup settings and modal group layout |
 | Terminal panel | PanelPart provides inner bounds. TerminalTabbedView sizes the PTYs before paint, including after a split or join. | Mounted split sash, hidden-panel capture and glyph frame insets |
 | Sidebar view factories | Registered descriptors build the movable pane adapters. ViewDescriptorService saves models with registered sidebar storage IDs. | Moving a view, restoring saved placement and switching workspaces |
-| Editor and terminal caret | EditorPart owns the fallback. TerminalRenderer supplies a clipped caret for the active split or terminal editor through the focused DOM container. | UI clip and blur, terminal cursor position and hide, split editor placement |
+| Editor and terminal caret | The focused editor root publishes its primary ViewCursor. TerminalRenderer supplies the active split or terminal editor caret. UI box paint applies offsets and clipping. | UI clip and blur, terminal cursor position and hide, split editor placement |
 | Git activation dependencies | `extensions/git/src/main.zig` owns the model, commands and filesystem provider. Model tracks SCMViewService selection while enabled. Desktop supplies native options. | Git activation, SCM and Git pager scenarios |
 | Dialog and global keys | The window identifies modal layers. Dialog capture precedes focused controls and the window keybinding listener. WindowKeybindings keeps the subscription when the user file changes and rebuilds its resolver on demand. | Modal interception, bubbling and shortcut tests |
 | Editor bindings and watermark | Editor defaults and clipboard shortcuts register in `editor.all`. WindowKeybindings owns the editor target, both resolver lifetimes and the change event. EditorGroupWatermark owns its subscription. | Both diff sides, scoped soft dispatch, unchanged reload, invalidation order, watermark label and release |

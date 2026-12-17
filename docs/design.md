@@ -248,9 +248,11 @@ drags. The terminal toolbar, instance list, split handles and emulator panes
 are DOM targets. The terminal host supplies process I/O, sizing and mouse
 reporting to applications running inside the terminal. Terminal instances
 in the panel and editor share the same renderer. It places a block caret
-relative to the focused container. The active split supplies the offset. The painter clips
-it against the layout boxes. EditorPart owns fallback caret presentation
-for native editor controls and takes its focus from part focus events.
+relative to the focused container. The active split supplies the offset.
+Code editors publish their primary ViewCursor relative to the focused
+editor root after rendering. The same path handles a split, a nested
+diff, Multi Diff and the read-only Accessible View. The painter applies
+layout offsets and clips once. EditorPart owns group focus and layout.
 
 Keydown travels from the focused control through its composite to the
 window keybinding service. A view can consume the event before an enclosing
