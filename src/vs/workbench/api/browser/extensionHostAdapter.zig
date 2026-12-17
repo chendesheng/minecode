@@ -3052,27 +3052,6 @@ fn executeHostCommand(context: *anyopaque, command: []const u8, command_args: st
         self.requestRender();
         return null;
     }
-    if (std.mem.eql(u8, command, "editorScroll")) {
-        if (self.active) |active| {
-            _ = core_commands.applyEditorScroll(active.editor.interface(), args);
-            try self.syncAfterEditorCommand(arena, active.editor);
-        }
-        return null;
-    }
-    if (std.mem.eql(u8, command, "revealLine")) {
-        if (self.active) |active| {
-            _ = core_commands.applyRevealLine(active.editor.interface(), args);
-            self.requestRender();
-        }
-        return null;
-    }
-    if (std.mem.eql(u8, command, "cursorMove")) {
-        if (self.active) |active| {
-            _ = try core_commands.applyCursorMove(active.editor.interface(), args);
-            try self.syncAfterEditorCommand(arena, active.editor);
-        }
-        return null;
-    }
     if (isFoldCommand(command)) {
         if (self.active) |active| {
             _ = try applyFoldCommand(active.editor, command, args);
@@ -9746,11 +9725,15 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
         test "editorScroll, revealLine and cursorMove command arguments" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
-            var editor = try Editor.createFromText(allocator, io, "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight", "test.txt", 40, 6);
-            defer {
-                editor.deinit();
-                allocator.destroy(editor);
-            }
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            try tmp.dir.writeFile(io, .{ .sub_path = "test.txt", .data = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight" });
+            const path = try tmp.dir.realPathFileAlloc(io, "test.txt", allocator);
+            defer allocator.free(path);
+            const window = try TestWindow.init(allocator, io, &.{path}, 40, 8);
+            defer window.deinit();
+            const editor = window.workbench.activeTab().?.editor;
+            const host = window.workbench.commands.commandHost();
 
             var arena = std.heap.ArenaAllocator.init(allocator);
             defer arena.deinit();
@@ -9761,7 +9744,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 "[{\"to\":\"down\",\"by\":\"line\",\"value\":2}]",
                 .{},
             );
-            try std.testing.expect(core_commands.applyEditorScroll(editor.interface(), scroll_args.array.items));
+            try host.execute(host.context, .{ .id = "editorScroll", .arguments = scroll_args });
             try std.testing.expectEqual(@as(usize, 3), editor.topViewLine());
 
             const reveal_args = try std.json.parseFromSliceLeaky(
@@ -9770,7 +9753,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 "[{\"lineNumber\":0,\"at\":\"top\"}]",
                 .{},
             );
-            try std.testing.expect(core_commands.applyRevealLine(editor.interface(), reveal_args.array.items));
+            try host.execute(host.context, .{ .id = "revealLine", .arguments = reveal_args });
             try std.testing.expectEqual(@as(usize, 1), editor.topViewLine());
 
             try editor.setCursorPosition(Position.init(1, 1));
@@ -9780,7 +9763,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 "[{\"to\":\"down\",\"by\":\"line\",\"select\":false,\"value\":1}]",
                 .{},
             );
-            try std.testing.expect(try core_commands.applyCursorMove(editor.interface(), move_args.array.items));
+            try host.execute(host.context, .{ .id = "cursorMove", .arguments = move_args });
             try std.testing.expectEqual(@as(usize, 2), editor.modelCursorPosition().lineNumber);
         }
 
