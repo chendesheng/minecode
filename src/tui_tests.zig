@@ -17,7 +17,7 @@ comptime {
     _ = @import("./extensions/git/src/repository.zig");
     _ = @import("./extensions/git/src/quickDiffProvider.zig");
     _ = @import("./extensions/git/src/test/git.test.zig");
-    _ = @import("./extensions/git/src/test/smoke.test.zig").Tests(@import("./vs/workbench/electron-browser/terminalHost.zig").TerminalWorkbench, @import("./vs/editor/standalone/browser/terminalEditorView.zig").View.createWorkbenchHandle, @import("./tui/gitTestFixture.zig"));
+    _ = @import("./extensions/git/src/test/smoke.test.zig").Tests(@import("./vs/workbench/electron-browser/terminalHost.zig"), @import("./vs/editor/standalone/browser/terminalEditorView.zig").View.createWorkbenchHandle, @import("./tui/gitTestFixture.zig"), @import("./tui/windowTestFixture.zig"));
     _ = @import("./extensions/git/src/test/staging.test.zig");
     _ = @import("./extensions/git/src/test/util.test.zig");
     _ = @import("./tui/benchmark.zig");
