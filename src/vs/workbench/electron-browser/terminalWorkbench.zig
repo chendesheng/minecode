@@ -129,7 +129,6 @@ const ViewDescriptorService = view_descriptor_service_mod.ViewDescriptorService;
 const range_highlight_mod = @import("../browser/codeeditor.zig");
 
 const search_view_mod = @import("../contrib/search/browser/searchViewTerminal.zig");
-const group_mod = @import("../common/editor/editorGroupModel.zig");
 const editor_service_mod = @import("../services/editor/browser/editorService.zig");
 const editor_pane_registry = @import("../browser/parts/editor/editorPaneRegistry.zig");
 const editor_groups = @import("../services/editor/common/editorGroupsService.zig");
@@ -869,40 +868,11 @@ pub const TerminalWorkbench = struct {
                     host.clearTabHover();
                 }
             }.run,
-            .copy_editor = struct {
-                fn run(context: *anyopaque, pane: *GroupPane, tab: *Tab, open_options: group_mod.EditorOpenOptions) !*Tab {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    return host.copyTabIntoPaneWithOptions(pane, tab, open_options);
-                }
-            }.run,
-            .move_editor = struct {
-                fn run(context: *anyopaque, source: *GroupPane, target: *GroupPane, tab: *Tab, open_options: group_mod.EditorOpenOptions) !*Tab {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    return host.moveTabToPaneWithOptions(source, target, tab, open_options);
-                }
-            }.run,
+            .transfer = self.group_actions.transfer,
             .move_terminal_to_panel = struct {
                 fn run(context: *anyopaque, pane: *GroupPane, tab: *Tab) !void {
                     const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
                     try host.terminal_controller.moveToPanel(pane, tab);
-                }
-            }.run,
-            .destroy_pane = struct {
-                fn run(context: *anyopaque, pane: *GroupPane) void {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    host.destroyPane(pane);
-                }
-            }.run,
-            .collapse_empty_pane = struct {
-                fn run(context: *anyopaque, pane: *GroupPane) void {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    host.collapseEmptyPane(pane);
-                }
-            }.run,
-            .focus_pane = struct {
-                fn run(context: *anyopaque, pane: *GroupPane) !void {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    try host.focusPane(pane);
                 }
             }.run,
         });
@@ -2431,10 +2401,6 @@ pub const TerminalWorkbench = struct {
         return false;
     }
 
-    fn collapseEmptyPane(self: *TerminalWorkbench, pane: *GroupPane) void {
-        self.part.collapseGroup(pane, self.groupTransferHost());
-    }
-
     fn activeGroup(self: *TerminalWorkbench) *editor_groups.EditorGroup {
         return self.service.activeGroup();
     }
@@ -2606,11 +2572,6 @@ pub const TerminalWorkbench = struct {
         try self.group_actions.activateIndex(index);
     }
 
-    fn focusPane(_: *TerminalWorkbench, pane: *GroupPane) !void {
-        if (pane.activeTab()) |tab| try tab.ensureControllers();
-        pane.focus();
-    }
-
     fn onEditorPartFocus(_: void, self: *TerminalWorkbench) !void {
         const pane = self.activePane() orelse return;
         pane.syncActivePane();
@@ -2618,16 +2579,8 @@ pub const TerminalWorkbench = struct {
         self.focusEditor();
     }
 
-    fn destroyPane(self: *TerminalWorkbench, pane: *GroupPane) void {
-        self.part.destroyGroup(pane, self.groupTransferHost());
-    }
-
     pub fn showExplorer(self: *TerminalWorkbench) !void {
         if (try self.showActivityById("explorer")) self.focusSidebar();
-    }
-
-    fn copyTabIntoPaneWithOptions(self: *TerminalWorkbench, target: *GroupPane, tab: *Tab, options: group_mod.EditorOpenOptions) !*Tab {
-        return target.copyEditor(tab, options, self.copyEditorHost());
     }
 
     fn groupTransferHost(self: *TerminalWorkbench) @import("../browser/parts/editor/editorPart.zig").EditorPart(GroupPane).TransferHost {
@@ -2822,14 +2775,6 @@ pub const TerminalWorkbench = struct {
         self.unregisterWorkingCopy(tab);
         self.requestFrame();
         tab.deinit();
-    }
-
-    fn moveTabToPane(self: *TerminalWorkbench, source: *GroupPane, dest: *GroupPane, tab: *Tab, index: ?isize) !void {
-        _ = try self.moveTabToPaneWithOptions(source, dest, tab, .{ .pinned = true, .active = true, .index = index });
-    }
-
-    fn moveTabToPaneWithOptions(self: *TerminalWorkbench, source: *GroupPane, dest: *GroupPane, tab: *Tab, options: group_mod.EditorOpenOptions) !*Tab {
-        return source.moveEditor(dest, tab, options, .{ .context = self, .will_move = willMoveEditor, .discard = discardTransferPane, .focus_editor = focusEditorAfterTransfer });
     }
 
     fn willMoveEditor(context: *anyopaque, source: *GroupPane, tab: *Tab) void {

@@ -326,12 +326,8 @@ pub const EditorDropTarget = struct {
         file_icon_theme: *const fn (*anyopaque) file_icon.FileIconThemeData,
         terminal_panel_rect: *const fn (*anyopaque) ?ui.Rect,
         clear_hover: *const fn (*anyopaque) void,
-        copy_editor: *const fn (*anyopaque, *GroupPane, *Tab, group_mod.EditorOpenOptions) anyerror!*Tab,
-        move_editor: *const fn (*anyopaque, *GroupPane, *GroupPane, *Tab, group_mod.EditorOpenOptions) anyerror!*Tab,
+        transfer: EditorPart.TransferHost,
         move_terminal_to_panel: *const fn (*anyopaque, *GroupPane, *Tab) anyerror!void,
-        destroy_pane: *const fn (*anyopaque, *GroupPane) void,
-        collapse_empty_pane: *const fn (*anyopaque, *GroupPane) void,
-        focus_pane: *const fn (*anyopaque, *GroupPane) anyerror!void,
     };
 
     pub fn init(self: *EditorDropTarget, allocator: std.mem.Allocator, part: *EditorPart, queue: *window.Queue, configuration: *?*ConfigurationService, theme_palette: *?*ThemeColors, pointer: *ui.Pointer, host: Host) void {
@@ -752,15 +748,20 @@ pub const EditorDropTarget = struct {
                 {
                     if (source == overlay.pane) return;
                     try self.part.moveGroupView(source, overlay.pane, split_orientation, first);
-                    try self.host.focus_pane(self.host.context, source);
+                    try focusGroup(source);
                     return;
                 }
 
                 const pane = try self.part.splitGroup(overlay.pane, split_orientation, first);
-                errdefer if (copy or pane.tabs.items.len == 0) self.host.destroy_pane(self.host.context, pane);
+                errdefer if (copy or pane.tabs.items.len == 0) self.part.destroyGroup(pane, self.host.transfer);
                 try self.dropEditors(source, tabs, pane, null, copy, event.source.tab == null);
             },
         }
+    }
+
+    fn focusGroup(pane: *GroupPane) !void {
+        if (pane.activeTab()) |tab| try tab.ensureControllers();
+        pane.focus();
     }
 
     /// Port of MultiEditorTabsControl.onDrop and the local editor/group
@@ -797,16 +798,16 @@ pub const EditorDropTarget = struct {
                 .index = if (index) |i| @intCast(i) else null,
             };
             const result = if (copy)
-                try self.host.copy_editor(self.host.context, target, tab, options)
+                try target.copyEditor(tab, options, self.host.transfer.copy)
             else
-                try self.host.move_editor(self.host.context, source, target, tab, options);
+                try source.moveEditor(target, tab, options, self.host.transfer.move);
             if (preferred == null or (is_active and group_active == null)) preferred = result;
             if (index != null) index = (target.group.model.indexOf(.{ .input = result.input }) orelse index.?) + 1;
         }
         if (preferred) |active| try target.activateTab(active);
         if (!copy and source != target and
             (whole_group or self.boolSetting("workbench.editor.closeEmptyGroups", true)))
-            self.host.collapse_empty_pane(self.host.context, source);
-        try self.host.focus_pane(self.host.context, target);
+            self.part.collapseGroup(source, self.host.transfer);
+        try focusGroup(target);
     }
 };
