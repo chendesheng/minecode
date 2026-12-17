@@ -75,7 +75,6 @@ const code_editor_service = @import("../../editor/browser/services/codeEditorSer
 const CodeEditorService = @import("../services/editor/browser/codeEditorService.zig").CodeEditorService;
 const statusbar_mod = @import("../browser/parts/statusbar/statusbarPart.zig");
 const StatusbarService = statusbar_mod.StatusbarService;
-const EntryAccessor = statusbar_mod.EntryAccessor;
 const statusbar_types = @import("../services/statusbar/browser/statusbar.zig");
 const ActivityService = @import("../services/activity/browser/activityService.zig").ActivityService;
 const history_mod = @import("../services/history/browser/historyService.zig");
@@ -332,11 +331,6 @@ pub const TerminalWorkbench = struct {
     multi_diff_sources_api: @import("../contrib/multiDiffEditor/browser/multiDiffSourceResolverService.zig").IMultiDiffSourceResolverService,
     activity_service: ActivityService,
     editor_status: ?*EditorStatus = null,
-    status_hint_accessor: ?EntryAccessor = null,
-    /// Stable storage for the transient "Opening ..." status hint; the
-    /// status-bar entry keeps the slice.
-    status_hint_buf: [256]u8 = undefined,
-    /// Branch-aware placeholder for the Source Control commit input.
     markers_controller: markers_window_controller.Controller,
     workspace: *WorkspaceContextService,
     label_service: @import("../services/label/common/labelService.zig").LabelService,
@@ -513,7 +507,6 @@ pub const TerminalWorkbench = struct {
         self.secret_backend = null;
         self.history_initialized = false;
         self.editor_status = null;
-        self.status_hint_accessor = null;
         self.tunnel_view = null;
         self.sidebar_view_state = .{ .allocator = allocator, .io = io };
         self.tab_focus = .init(allocator);
@@ -774,7 +767,7 @@ pub const TerminalWorkbench = struct {
             .report_link_error = struct {
                 fn report(context: *anyopaque, err: anyerror) void {
                     const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    host.setStatusHint("Cannot open link: {s}", .{@errorName(err)});
+                    host.statusbar.setStatusHint("Cannot open link: {s}", .{@errorName(err)});
                 }
             }.report,
             .link_host = .{
@@ -816,7 +809,7 @@ pub const TerminalWorkbench = struct {
             .report_status = struct {
                 fn report(context: *anyopaque, message: []const u8) void {
                     const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    host.setStatusHint("{s}", .{message});
+                    host.statusbar.showHint(message);
                 }
             }.report,
         };
@@ -1201,7 +1194,7 @@ pub const TerminalWorkbench = struct {
                 .show_status = struct {
                     fn show(context: *anyopaque, message: []const u8) void {
                         const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        host.setStatusHint("{s}", .{message});
+                        host.statusbar.showHint(message);
                     }
                 }.show,
             },
@@ -1841,18 +1834,7 @@ pub const TerminalWorkbench = struct {
         errdefer self.testing_contribution.deinit();
         try self.testing_contribution.view.registerList(&self.lists);
         try self.sidebar_part.setWidth(28);
-        try self.initStatusHint();
-    }
-
-    fn initStatusHint(self: *TerminalWorkbench) !void {
-        // VS Code's status bar has no quit hint. The entry is kept for the
-        // Source Control messages set through `status_hint_accessor`, but it
-        // starts empty: the status bar and focus navigation skip empty
-        // entries, so it only appears once a message replaces the text.
-        self.status_hint_accessor = try self.statusbar.addEntry(.{
-            .name = "Source Control",
-            .text = "",
-        }, "workbench.hint", .right, .{ .number = 0 });
+        try self.statusbar.initStatusHint();
     }
 
     fn deinitShellModels(self: *TerminalWorkbench) void {
@@ -1975,7 +1957,7 @@ pub const TerminalWorkbench = struct {
                 get(context).ensureConfigurationReady();
             }
             fn statusHint(context: *anyopaque, message: []const u8) void {
-                get(context).setStatusHint("{s}", .{message});
+                get(context).statusbar.showHint(message);
             }
             fn closeActive(context: *anyopaque) !void {
                 try get(context).forceCloseActive();
@@ -3330,7 +3312,7 @@ pub const TerminalWorkbench = struct {
 
     fn scmViewStatus(context: *anyopaque, message: []const u8) void {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        self.setStatusHint("{s}", .{message});
+        self.statusbar.showHint(message);
     }
 
     const ShowTabs = layout_service_mod.EditorTabsMode;
@@ -3418,12 +3400,6 @@ pub const TerminalWorkbench = struct {
 
     pub fn requestOpenPathWithOptions(self: *TerminalWorkbench, path: []const u8, options: OpenOptions) void {
         self.editor_opening.requestOpenPathWithOptions(path, options);
-    }
-
-    pub fn setStatusHint(self: *TerminalWorkbench, comptime fmt: []const u8, args: anytype) void {
-        const accessor = self.status_hint_accessor orelse return;
-        const text = std.fmt.bufPrint(&self.status_hint_buf, fmt, args) catch return;
-        accessor.update(.{ .name = "Source Control", .text = text });
     }
 
     fn cancelAsyncJobs(self: *TerminalWorkbench) void {
@@ -4155,7 +4131,7 @@ pub const TerminalWorkbench = struct {
 
     fn reportTitleActionError(context: *anyopaque, err: anyerror) void {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        self.setStatusHint("Editor title action failed: {s}", .{@errorName(err)});
+        self.statusbar.setStatusHint("Editor title action failed: {s}", .{@errorName(err)});
     }
 
     // These contributions still expose native actions outside the title menu.
@@ -4659,7 +4635,7 @@ fn reportPortMessage(context: *anyopaque, message: []const u8) void {
     if (self.activeTab()) |tab| {
         if (tab.codeEditorControl()) |editor| return editor.setMessage("{s}", .{message});
     }
-    self.setStatusHint("{s}", .{message});
+    self.statusbar.showHint(message);
 }
 
 fn reportEditorMessage(context: *anyopaque, message: []const u8) bool {
@@ -4888,7 +4864,7 @@ fn reportInputFailure(context: *anyopaque, err: anyerror) void {
     const workbench: *TerminalWorkbench = @ptrCast(@alignCast(context));
     if (workbench.input_failure) |failure| {
         failure.* = err;
-    } else workbench.setStatusHint("Input failed: {s}", .{@errorName(err)});
+    } else workbench.statusbar.setStatusHint("Input failed: {s}", .{@errorName(err)});
 }
 
 fn focusHintsHost(workbench: *TerminalWorkbench) focus_hints_controller.Host {
@@ -4930,7 +4906,7 @@ fn extensionsWindowHost(workbench: *TerminalWorkbench) extensions_viewlet.Window
             return get(context).activeTab();
         }
         fn showStatus(context: *anyopaque, message: []const u8) void {
-            get(context).setStatusHint("{s}", .{message});
+            get(context).statusbar.showHint(message);
         }
     };
     return .{

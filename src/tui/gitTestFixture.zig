@@ -96,7 +96,7 @@ fn registerOpenedGitRepository(self: *TerminalWorkbench, provider: *repository_m
 fn gitDisabled(context: ?*anyopaque, reason: []const u8) void {
     const raw_context = context orelse return;
     const self: *TerminalWorkbench = @ptrCast(@alignCast(raw_context));
-    self.setStatusHint("Source Control disabled: {s}", .{reason});
+    self.statusbar.setStatusHint("Source Control disabled: {s}", .{reason});
 }
 
 fn providerOpenResource(context: *anyopaque, provider: *repository_mod.Repository, resource: *repository_mod.GitScmResource) anyerror!void {

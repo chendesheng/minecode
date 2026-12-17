@@ -673,7 +673,7 @@ fn openInitialEditors(
                     .show = struct {
                         fn show(context: *anyopaque, text: []const u8) void {
                             const host: *Workbench = @ptrCast(@alignCast(context));
-                            host.setStatusHint("{s}", .{text});
+                            host.statusbar.showHint(text);
                         }
                     }.show,
                 });

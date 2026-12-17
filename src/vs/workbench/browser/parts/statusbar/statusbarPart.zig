@@ -19,6 +19,8 @@
 // The hover tooltip mounts beside the status bar in the workbench document.
 // A terminal extension can lend its entry an InputBox. Mount the control
 // immediately so its focus does not depend on the next frame.
+// The persistent workbench hint is terminal-specific. It is independent
+// of the notification service's scheduled status messages.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -1003,6 +1005,8 @@ fn colorFromRgb(rgb: [3]u8) ui.Color {
 pub const StatusbarService = struct {
     allocator: Allocator,
     main_part: *StatusbarPart,
+    hint: ?EntryAccessor = null,
+    hint_buf: [256]u8 = undefined,
 
     pub fn init(allocator: Allocator) !StatusbarService {
         const part = try allocator.create(StatusbarPart);
@@ -1064,6 +1068,28 @@ pub const StatusbarService = struct {
         priority: PriorityInput,
     ) !EntryAccessor {
         return self.main_part.addEntry(entry, id, alignment, priority);
+    }
+
+    /// Reserve the terminal entry in registration order. Empty entries
+    /// are skipped by both layout and keyboard navigation.
+    pub fn initStatusHint(self: *StatusbarService) !void {
+        if (self.hint != null) return;
+        self.hint = try self.addEntry(.{ .name = "Source Control", .text = "" }, "workbench.hint", .right, .{ .number = 0 });
+    }
+
+    pub fn setStatusHint(self: *StatusbarService, comptime fmt: []const u8, args: anytype) void {
+        // The entry borrows its text. A failed format must leave it intact.
+        var buffer: [256]u8 = undefined;
+        const message = std.fmt.bufPrint(&buffer, fmt, args) catch return;
+        self.showHint(message);
+    }
+
+    pub fn showHint(self: *StatusbarService, message: []const u8) void {
+        const accessor = self.hint orelse return;
+        if (message.len > self.hint_buf.len) return;
+        const text = self.hint_buf[0..message.len];
+        std.mem.copyForwards(u8, text, message);
+        accessor.update(.{ .name = "Source Control", .text = text });
     }
 
     pub fn setCommandExecutor(self: *StatusbarService, executor: StatusbarCommandExecutor) void {

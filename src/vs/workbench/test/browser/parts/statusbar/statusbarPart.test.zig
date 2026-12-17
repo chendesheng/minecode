@@ -355,3 +355,25 @@ test "StatusbarPart: compact hover highlights hovered item brighter, partners su
     try std.testing.expectEqual(standard_hover, window.grid().bg[window.grid().index(prob_col + 2, 0)]);
     try std.testing.expectEqual(base_bg, window.grid().bg[window.grid().index(prob_col + 3, 0)]);
 }
+
+test "StatusbarService: terminal hint retains its last complete message" {
+    var service = try part_mod.StatusbarService.init(std.testing.allocator);
+    defer service.deinit();
+    try service.initStatusHint();
+    const hint = service.model().findEntry("workbench.hint").?;
+    try std.testing.expectEqual(.right, hint.alignment);
+    try std.testing.expectEqual(0, hint.priority.primary.number);
+    try std.testing.expectEqualStrings("", hint.item.text());
+
+    var message = "ready".*;
+    service.showHint(&message);
+    message[0] = 'X';
+    try std.testing.expectEqualStrings("ready", hint.item.text());
+    const long: [256]u8 = @splat('x');
+    service.setStatusHint("Opening {s}", .{&long});
+    try std.testing.expectEqualStrings("ready", hint.item.text());
+    service.setStatusHint("Opening {s}", .{"file"});
+    try std.testing.expectEqualStrings("Opening file", hint.item.text());
+    service.showHint("");
+    try std.testing.expectEqualStrings("", hint.item.text());
+}
