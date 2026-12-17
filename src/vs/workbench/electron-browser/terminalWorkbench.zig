@@ -543,6 +543,7 @@ pub const TerminalWorkbench = struct {
         surface.border_capabilities = .{};
         self.focus = .editor;
         self.list_search_controller = .{ .host = listSearchHost(self) };
+        self.explorer.folders_listener = null;
         self.explorer.container = null;
         self.explorer.view = null;
         self.extensions_controller = .{ .host = extensionsWindowHost(self) };
@@ -737,7 +738,23 @@ pub const TerminalWorkbench = struct {
                 .focus_editor = focusActiveEditorFromView,
             },
         };
-        self.explorer = .{ .menus = &self.sidebar_menus, .cell_borders = &self.part.cell_borders, .sidebar = &self.sidebar_part, .descriptors = &self.view_descriptor_service };
+        self.explorer = .{
+            .menus = &self.sidebar_menus,
+            .cell_borders = &self.part.cell_borders,
+            .sidebar = &self.sidebar_part,
+            .descriptors = &self.view_descriptor_service,
+            .services = .{
+                .io = self.io,
+                .async_io = self.async_io,
+                .workspace = self.workspace,
+                .window = &self.window_events,
+                .lists = &self.lists,
+                .editors = &self.editor_api,
+                .settings = self.configuration_api,
+                .palette = &self.theme_controller.theme_palette,
+                .theme_service = &self.theme_controller.theme_service,
+            },
+        };
         self.scm.title_action_host = .{ .context = self, .run = runPaneTitleAction };
         try self.explorer.create(.{ self.outline_pane.pane(), self.scm.changesPane(), self.scm.historyPane() });
         self.configured_languages = .{ .allocator = allocator, .part = self.part, .configuration = &self.configuration_binding };
@@ -2510,7 +2527,6 @@ pub const TerminalWorkbench = struct {
         }
         try replacement.setConfiguration(configuration_path);
         self.sidebar_part.setFocused(false);
-        self.explorer.disposeView();
         self.search_window.destroy();
         if (self.settings_watcher) |watcher| {
             watcher.deinit();
@@ -2745,17 +2761,6 @@ pub const TerminalWorkbench = struct {
     pub fn prepareSidebarFromWorkspace(self: *TerminalWorkbench) !void {
         try self.ensureConfiguration();
         self.sidebar_part.attachActivityBar(&self.activity_bar_part);
-        try self.explorer.createView(.{
-            .io = self.io,
-            .async_io = self.async_io,
-            .workspace = self.workspace,
-            .window = &self.window_events,
-            .lists = &self.lists,
-            .editors = &self.editor_api,
-            .settings = self.configuration_api,
-            .palette = self.theme_controller.theme_palette,
-            .theme_service = self.theme_controller.theme_service,
-        });
         self.layoutAll();
     }
 
@@ -2765,7 +2770,7 @@ pub const TerminalWorkbench = struct {
     }
 
     fn openActivity(self: *TerminalWorkbench, id: []const u8, focus: bool) !void {
-        if (self.explorer.view == null) try self.prepareSidebarFromWorkspace();
+        if (self.sidebar_part.activity_bar == null) try self.prepareSidebarFromWorkspace();
         // Switching the visible view container invalidates the hover state
         // painted by the previous one.
         self.clearSidebarViewHover();
@@ -2784,7 +2789,7 @@ pub const TerminalWorkbench = struct {
     }
 
     pub fn toggleSidebar(self: *TerminalWorkbench) !void {
-        if (self.explorer.view == null) try self.prepareSidebarFromWorkspace();
+        if (self.sidebar_part.activity_bar == null) try self.prepareSidebarFromWorkspace();
         const visible = !self.layout.isVisible(.sidebar);
         try self.setSidebarVisible(visible);
         self.setFocus(if (visible) .sidebar else .editor);

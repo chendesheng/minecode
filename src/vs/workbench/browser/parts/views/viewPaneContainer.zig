@@ -31,6 +31,7 @@ pub const Pane = struct {
     /// A contributed pane normally is the view. A lazy owner supplies
     /// the same resolver used by its input listeners.
     get_view: ?*const fn (*anyopaque) ?*anyopaque = null,
+    create_view: ?*const fn (*anyopaque) anyerror!void = null,
     mount: ?*const fn (*anyopaque, *ui.Node) anyerror!void = null,
     render_body: *const fn (context: *anyopaque, rect: ui.Rect, focused: bool) anyerror!void,
     set_icon_presenter: ?*const fn (*anyopaque, ?@import("../../../../platform/theme/common/iconPresentation.zig").IIconPresenter) void = null,
@@ -294,7 +295,17 @@ pub const ViewPaneContainer = struct {
         return self;
     }
 
+    /// Invoke the registered view constructor when its descriptor becomes
+    /// visible. Native body mounting can follow later, after layout.
+    fn createVisibleViews(self: *ViewPaneContainer) !void {
+        for (self.panes.items) |pane| {
+            const create_view = pane.create_view orelse continue;
+            if (self.model.isVisible(pane.id)) try create_view(pane.context);
+        }
+    }
+
     pub fn create(self: *ViewPaneContainer, parent: *ui.Node) !void {
+        try self.createVisibleViews();
         if (self.element) |element| {
             if (element.parent != parent) _ = try parent.appendChild(element);
             return;
@@ -442,6 +453,7 @@ pub const ViewPaneContainer = struct {
     }
 
     fn onModelVisibilityChanged(self: *ViewPaneContainer) !void {
+        if (self.visible) try self.createVisibleViews();
         // A changed section order invalidates the two adjacent pane indices.
         self.cancelSashDrag();
         self.sash_hovered = null;

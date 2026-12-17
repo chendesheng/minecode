@@ -11676,7 +11676,9 @@ test "startup sidebar visibility follows workspace state and stored layout" {
         defer window.deinit();
         const wb = window.workbench;
         try wb.prepareSidebarFromWorkspace();
-        // Native mounting must not open Explorer before Layout decides.
+        // Layout decides which view to create. Reserving the sidebar's
+        // width must not start a directory listing in a hidden Explorer.
+        try std.testing.expect(wb.explorer.view == null);
         try std.testing.expect(wb.pane_composite_api.getActivePaneComposite(.sidebar) == null);
         try wb.layout.initializeSidebarVisibility(case.saved);
         try std.testing.expectEqual(case.visible, wb.geometry().sidebarShown());
@@ -11686,8 +11688,10 @@ test "startup sidebar visibility follows workspace state and stored layout" {
         if (case.visible) {
             const expected = if (!case.reset and case.saved != null) case.saved.?.@"workbench.sidebar.activeviewletid" orelse "explorer" else "explorer";
             try std.testing.expectEqualStrings(expected, wb.pane_composite_api.getActivePaneComposite(.sidebar).?.id);
+            try std.testing.expectEqual(std.mem.eql(u8, expected, "explorer"), wb.explorer.view != null);
         } else {
             try std.testing.expect(wb.pane_composite_api.getActivePaneComposite(.sidebar) == null);
+            try std.testing.expect(wb.explorer.view == null);
         }
         try std.testing.expectEqualStrings("README.md", wb.activeTab().?.input.getName());
     }

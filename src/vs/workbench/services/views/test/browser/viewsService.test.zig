@@ -165,7 +165,7 @@ pub fn Tests(comptime Window: type, comptime factory: @import("../../../../brows
             try std.testing.expect(keys.getContextKeyValue("view." ++ SearchView.ID ++ ".visible").boolean);
             try std.testing.expect(service.getActiveViewWithId(OutlinePane) == null);
             try std.testing.expectEqual(view, service.getViewWithId(OutlinePane).?);
-            try window.workbench.setWorkspaceFolders(&.{});
+            try window.workbench.setWorkspaceFolders(&.{"."});
             try std.testing.expect(panes.getView("explorer") == null);
             try std.testing.expect(service.getViewWithId(SearchView) == null);
             try std.testing.expect(!keys.getContextKeyValue("view." ++ SearchView.ID ++ ".visible").boolean);

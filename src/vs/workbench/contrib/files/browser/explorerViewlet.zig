@@ -49,6 +49,8 @@ const Descriptors = @import("../../../services/views/browser/viewDescriptorServi
 /// containers. Their contributions retain ownership when the location changes.
 pub const ExplorerViewPaneContainer = struct {
     view: ?*Sidebar = null,
+    services: ViewServices,
+    folders_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     menus: *part.SidebarViewMenus,
     cell_borders: *const bool,
     sidebar: *part.SidebarPart,
@@ -61,16 +63,32 @@ pub const ExplorerViewPaneContainer = struct {
         self.model = Model.init(self.sidebar.allocator, .{ .id = "explorer", .title = "Explorer", .icon = "E" });
         errdefer self.model.deinit();
         self.panes = .{ self.pane(), others[0], others[1], others[2] };
+        self.folders_listener = try self.services.workspace.on_did_change_workspace_folders.listenSignal(self, onFoldersChanged);
+        errdefer {
+            self.folders_listener.?.dispose();
+            self.folders_listener = null;
+        }
         self.container = try self.sidebar.createViewPaneContainer(self.descriptors, &self.model, &self.panes);
     }
 
-    pub fn disposeView(self: *@This()) void {
+    // A workspace replacement invalidates the local directory jobs and
+    // roots. Only a visible Explorer should start a new tree immediately.
+    fn onFoldersChanged(self: *@This()) !void {
+        self.disposeView();
+        const owner = self.descriptors.getViewContainerByViewId(Sidebar.ID) orelse return;
+        const container = self.sidebar.getViewPaneContainer(owner.container.id) orelse return;
+        if (container.visible and owner.isVisible(Sidebar.ID)) try createView(self);
+    }
+
+    fn disposeView(self: *@This()) void {
         const view = self.view orelse return;
         self.view = null;
         view.deinit();
     }
 
     pub fn deinit(self: *@This()) void {
+        if (self.folders_listener) |listener| listener.dispose();
+        self.folders_listener = null;
         self.disposeView();
         if (self.container) |container| {
             self.sidebar.disposeViewPaneContainer(self.descriptors, container);
@@ -87,18 +105,20 @@ pub const ExplorerViewPaneContainer = struct {
         lists: *@import("../../../../platform/list/browser/listService.zig").ListService,
         editors: *const @import("../../../services/editor/common/editorService.zig").IEditorService,
         settings: @import("../../../../platform/configuration/common/configuration.zig").IConfigurationService,
-        palette: ?*const @import("../../../browser/themeColors.zig").ThemeColors,
-        theme_service: ?*@import("../../../services/themes/browser/workbenchThemeService.zig").ThemeService,
+        palette: *const ?*@import("../../../browser/themeColors.zig").ThemeColors,
+        theme_service: *const ?*@import("../../../services/themes/browser/workbenchThemeService.zig").ThemeService,
     };
 
-    pub fn createView(self: *@This(), services: ViewServices) !void {
+    fn createView(context: *anyopaque) !void {
+        const self = fromContext(context);
+        const services = self.services;
         if (self.view != null) return;
         const view = try Sidebar.initWithAsyncIo(self.sidebar.allocator, services.io, services.async_io, services.workspace, services.settings, services.window);
         errdefer view.deinit();
         try view.registerList(services.lists, services.editors);
         try view.attachEditorService(services.editors, services.settings);
-        view.theme_service = services.theme_service;
-        view.setThemeColors(services.palette);
+        view.theme_service = services.theme_service.*;
+        view.setThemeColors(services.palette.*);
         self.view = view;
     }
 
@@ -123,6 +143,7 @@ pub const ExplorerViewPaneContainer = struct {
             .context = self,
             .mount = explorerPaneMount,
             .render_body = explorerPaneRenderBody,
+            .create_view = createView,
             .get_view = Input.getView,
             .handle_key = Input.key,
             .set_focused = struct {
