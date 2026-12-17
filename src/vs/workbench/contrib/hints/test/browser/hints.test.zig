@@ -3,6 +3,7 @@
 // terminal workbench host so `src/vs/` does not import `src/tui/`.
 const std = @import("std");
 const ui = @import("ui");
+const seedFile = @import("../../../../test/browser/workbenchTestServices.zig").seedFile;
 const time_compat = @import("../../../../../base/common/timeCompat.zig");
 const HelixRuntime = @import("../../../../../../extensions/helix/src/helixRuntime.zig").HelixRuntime;
 const multi_diff = @import("../../../multiDiffEditor/browser/multiDiffEditor.zig");
@@ -172,6 +173,232 @@ pub fn Tests(comptime terminal: type, comptime createView: anytype) type {
                 try std.testing.expect(!overlay.active);
                 try std.testing.expect(control.view_model.unchangedRegions()[0].getHiddenModifiedRange().length() > 0);
             }
+        }
+
+        test "Workbench: hint overlay starts closed" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try seedFile(allocator, io, &tmp, "hints-idle.txt", "hello world");
+            defer allocator.free(path);
+            const workbench_window = try TestWindow.init(allocator, io, &.{path}, 80, 20);
+            defer workbench_window.deinit();
+            // Construction stores `undefined` before initializing fields. A missing
+            // null initialization leaves allocator poison here on x86_64, and deinit
+            // would then tear down an overlay that was never started.
+            try std.testing.expect(workbench_window.workbench.focus_hints.?.overlay == null);
+        }
+
+        test "Workbench: F4 hint overlay owns DOM focus and Tab exits" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try seedFile(allocator, io, &tmp, "hints.txt", "hello world");
+            defer allocator.free(path);
+            const workbench_window = try TestWindow.init(allocator, io, &.{path}, 80, 20);
+            defer workbench_window.deinit();
+            const workbench = workbench_window.workbench;
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try terminal.renderFrame(workbench, &out.writer);
+
+            _ = try workbench.commands.execute("minecode.action.focusHints");
+            try std.testing.expect(workbench.focus_hints.?.overlay != null);
+            const overlay = &workbench.focus_hints.?.overlay.?;
+            try std.testing.expect(overlay.active);
+            const doc = workbench.ui_window.document();
+            try std.testing.expectEqual(overlay.root.?, doc.focusedElement().?);
+            try terminal.renderFrame(workbench, &out.writer);
+            try std.testing.expect(terminal.cursorCell(workbench) == null);
+
+            var tab = ui.KeyEvent{ .key = .tab };
+            try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &tab, null));
+            try std.testing.expect(!overlay.active);
+            try std.testing.expect(doc.focusedElement() != null);
+            try std.testing.expect(workbench.activeTab().?.view.hasWidgetFocus());
+            try terminal.renderFrame(workbench, &out.writer);
+            try std.testing.expect(terminal.cursorCell(workbench) != null);
+        }
+
+        test "Workbench: gw word hints select an editor word" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try seedFile(allocator, io, &tmp, "words.txt", "hello world");
+            defer allocator.free(path);
+            const workbench_window = try TestWindow.init(allocator, io, &.{path}, 80, 20);
+            defer workbench_window.deinit();
+            const workbench = workbench_window.workbench;
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try terminal.renderFrame(workbench, &out.writer);
+
+            try workbench.focus_hints.?.startWordHints();
+            const overlay = &(workbench.focus_hints.?.overlay orelse return error.TestUnexpectedResult);
+            try std.testing.expect(overlay.active);
+            try std.testing.expect(overlay.level.len > 0);
+            const node = overlay.level[0];
+            try std.testing.expectEqual(@as(u8, 2), node.label_len);
+            const hint_pane = workbench.activePane().?;
+            const hint_view: *@import("../../../../../editor/standalone/browser/terminalEditorView.zig").View = @ptrCast(@alignCast(hint_pane.activeTab().?.view.context));
+            try std.testing.expect(node.rect.floatX() >= hint_pane.rect.floatX() + @as(f64, @floatFromInt(hint_view.editor.gutterWidth())));
+            const doc = workbench.ui_window.document();
+            var first_label_buffer = [1]u8{node.label[0]};
+            var first_key = ui.KeyEvent{ .key = .{ .text = first_label_buffer[0..] } };
+            doc.dispatchEvent(&first_key);
+            try std.testing.expect(overlay.active);
+            try std.testing.expectEqual(@as(u8, 1), node.matched_len);
+            var second_label_buffer = [1]u8{node.label[1]};
+            var second_key = ui.KeyEvent{ .key = .{ .text = second_label_buffer[0..] } };
+            doc.dispatchEvent(&second_key);
+            try std.testing.expect(!overlay.active);
+            try std.testing.expect(overlay.pending_action == null);
+            const pane = workbench.activePane().?;
+            const tab = pane.activeTab().?;
+            const selection = tab.editor.getSelection();
+            try std.testing.expectEqual(@as(usize, 1), selection.startLineNumber);
+            try std.testing.expectEqual(@as(usize, 1), selection.startColumn);
+            try std.testing.expectEqual(@as(usize, 1), selection.endLineNumber);
+            try std.testing.expectEqual(@as(usize, 5), selection.endColumn);
+        }
+
+        test "Workbench: focus hints respect shortcut removal and reassignment" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try seedFile(allocator, io, &tmp, "keybindings.json",
+                \\[
+                \\  { "key": "f4", "command": "-minecode.action.focusHints" },
+                \\  { "key": "shift+f4", "command": "minecode.action.focusHints" }
+                \\]
+            );
+            defer allocator.free(path);
+            const window = try TestWindow.init(allocator, io, &.{}, 80, 20);
+            defer window.deinit();
+            const workbench = window.workbench;
+            try workbench.setKeybindingsPaths(&.{path});
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try terminal.renderFrame(workbench, &out.writer);
+            try std.testing.expect(!TestWindow.dispatchWindowKey(workbench, &.{ .key = .f4 }));
+            try std.testing.expect(!workbench.focus_hints.?.isActive());
+            try std.testing.expect(TestWindow.dispatchWindowKey(workbench, &.{ .key = .f4, .mods = .{ .shift = true } }));
+            try std.testing.expect(workbench.focus_hints.?.isActive());
+            var dismiss = ui.KeyEvent{ .key = .f4 };
+            try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &dismiss, null));
+            try std.testing.expect(!workbench.focus_hints.?.isActive());
+        }
+
+        test "Workbench: F4 labels all visible focusable targets at once" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try seedFile(allocator, io, &tmp, "flat-hints.txt", "hello world");
+            defer allocator.free(path);
+            const workbench_window = try TestWindow.init(allocator, io, &.{path}, 100, 26);
+            defer workbench_window.deinit();
+            const workbench = workbench_window.workbench;
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try terminal.renderFrame(workbench, &out.writer);
+
+            _ = try workbench.commands.execute("minecode.action.focusHints");
+            const overlay = &(workbench.focus_hints.?.overlay orelse return error.TestUnexpectedResult);
+            try std.testing.expect(overlay.active);
+            try std.testing.expect(overlay.level.len > 1);
+            const doc = workbench.ui_window.document();
+            for (overlay.level) |node| try std.testing.expectEqual(@as(u8, 2), node.label_len);
+            const target = overlay.level[0];
+            for (target.label[0..target.label_len]) |label| {
+                var label_buffer = [1]u8{label};
+                var key = ui.KeyEvent{ .key = .{ .text = label_buffer[0..] } };
+                doc.dispatchEvent(&key);
+            }
+            try std.testing.expect(!overlay.active);
+            try std.testing.expect(overlay.pending_action == null);
+            workbench.focusHintArea(.editor);
+            try std.testing.expectEqual(.editor, workbench.focus);
+        }
+
+        test "Workbench: gw word hints handle non-ASCII text" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try seedFile(allocator, io, &tmp, "unicode-words.txt", "héllo 世界");
+            defer allocator.free(path);
+            const workbench_window = try TestWindow.init(allocator, io, &.{path}, 80, 20);
+            defer workbench_window.deinit();
+            const workbench = workbench_window.workbench;
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try terminal.renderFrame(workbench, &out.writer);
+
+            try workbench.focus_hints.?.startWordHints();
+            const overlay = &(workbench.focus_hints.?.overlay orelse return error.TestUnexpectedResult);
+            try std.testing.expect(overlay.active);
+            try std.testing.expectEqual(@as(usize, 2), overlay.level.len);
+            var tab = ui.KeyEvent{ .key = .tab };
+            _ = ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &tab, null);
+            try std.testing.expect(!overlay.active);
+        }
+
+        test "Workbench: Escape, scroll and resize close hints and restore the cursor" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try seedFile(allocator, io, &tmp, "hint-close.txt", "hello world");
+            defer allocator.free(path);
+            const workbench_window = try TestWindow.init(allocator, io, &.{path}, 80, 20);
+            defer workbench_window.deinit();
+            const workbench = workbench_window.workbench;
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try terminal.renderFrame(workbench, &out.writer);
+
+            _ = try workbench.commands.execute("minecode.action.focusHints");
+            var escape = ui.KeyEvent{ .key = .escape };
+            try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &escape, null));
+            try std.testing.expect(!workbench.focus_hints.?.isActive());
+            try std.testing.expect(workbench.ui_window.document().focusedElement() != null);
+            try std.testing.expect(workbench.activeTab().?.view.hasWidgetFocus());
+            try terminal.renderFrame(workbench, &out.writer);
+            try std.testing.expect(terminal.cursorCell(workbench) != null);
+
+            _ = try workbench.commands.execute("minecode.action.focusHints");
+            var scroll = ui.MouseEvent{ .kind = .wheel, .x = 5, .y = 4, .delta_y = 1 };
+            _ = try workbench.ui_window.dispatchMouseAt(&scroll);
+            try std.testing.expect(scroll.default_prevented);
+            try std.testing.expect(!workbench.focus_hints.?.isActive());
+            try std.testing.expect(workbench.ui_window.document().focusedElement() != null);
+            try std.testing.expect(workbench.activeTab().?.view.hasWidgetFocus());
+            try terminal.renderFrame(workbench, &out.writer);
+            try std.testing.expect(terminal.cursorCell(workbench) != null);
+
+            const listeners = workbench.window_events.window_events.?.listenerCount();
+            _ = try workbench.commands.execute("minecode.action.focusHints");
+            try std.testing.expect(workbench.focus_hints.?.isActive());
+            workbench.window_events.fireWindowEvent(.resize);
+            try std.testing.expect(!workbench.focus_hints.?.isActive());
+            try std.testing.expect(workbench.activeTab().?.view.hasWidgetFocus());
+            try terminal.renderFrame(workbench, &out.writer);
+            try std.testing.expect(terminal.cursorCell(workbench) != null);
+
+            try workbench.focus_hints.?.startWordHints();
+            try workbench.resize(80, 20);
+            try std.testing.expect(workbench.focus_hints.?.isActive());
+            try workbench.resize(82, 21);
+            try std.testing.expect(!workbench.focus_hints.?.isActive());
+            try std.testing.expectEqual(listeners, workbench.window_events.window_events.?.listenerCount());
+            try std.testing.expect(workbench.activeTab().?.view.hasWidgetFocus());
+            try terminal.renderFrame(workbench, &out.writer);
+            try std.testing.expect(terminal.cursorCell(workbench) != null);
         }
     };
 }
