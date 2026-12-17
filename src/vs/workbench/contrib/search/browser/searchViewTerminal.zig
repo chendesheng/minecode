@@ -2907,7 +2907,9 @@ pub const SearchWindow = struct {
 
     fn searchModelVersion(context: *anyopaque, path: []const u8) ?u32 {
         const self: *SearchWindow = @ptrCast(@alignCast(context));
-        const model = self.models.getModel(.{ .scheme = "file", .path = .{ .raw = path } }) orelse return null;
+        const absolute = if (std.fs.path.isAbsolute(path)) null else @import("../../../services/textfile/common/textFileService.zig").absolutePath(self.allocator, self.io, path) catch return null;
+        defer if (absolute) |owned| self.allocator.free(owned);
+        const model = self.models.getModel(.{ .scheme = "file", .path = .{ .raw = absolute orelse path } }) orelse return null;
         return model.textEditorModel.getVersionId();
     }
 };

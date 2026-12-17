@@ -71,14 +71,16 @@ test "SearchResult: surrounding contexts are attached to the file match" {
 }
 
 test "SearchResult: initial file match uses the live model rather than stale disk results" {
-    try checkModelBinding(true);
+    try checkModelBinding(true, false);
+    try checkModelBinding(true, true);
 }
 
 test "SearchResult: bind a model registered after a file match without an editor" {
-    try checkModelBinding(false);
+    try checkModelBinding(false, false);
+    try checkModelBinding(false, true);
 }
 
-fn checkModelBinding(existing: bool) !void {
+fn checkModelBinding(existing: bool, relative: bool) !void {
     const allocator = std.testing.allocator;
     const dispatch = @import("../../../../../base/common/windowDispatch.zig");
     const Resolver = @import("../../../../services/textmodelResolver/common/textModelResolverService.zig").TextModelResolverService;
@@ -90,6 +92,7 @@ fn checkModelBinding(existing: bool) !void {
     defer allocator.free(root);
     const path = try std.fs.path.join(allocator, &.{ root, "a.txt" });
     defer allocator.free(path);
+    const original = if (relative) "a.txt" else path;
     const uri: std.Uri = .{ .scheme = "file", .path = .{ .raw = path } };
     var ref: ?@import("../../../../../editor/common/services/resolverService.zig").ModelReference =
         if (existing) try resolver.createResolvedModelReference(uri, path, "unmatched", false) else null;
@@ -108,7 +111,7 @@ fn checkModelBinding(existing: bool) !void {
         defer raw.deinit();
         var files = [_]search.SearchFileResult{.{
             .allocator = allocator,
-            .resource = try allocator.dupe(u8, path),
+            .resource = try allocator.dupe(u8, original),
             .results = try allocator.alloc(search.TextSearchMatch, 1),
         }};
         defer allocator.free(files[0].resource);
@@ -122,8 +125,8 @@ fn checkModelBinding(existing: bool) !void {
             ref = try resolver.createResolvedModelReference(uri, path, "foo", false);
         }
         const model = ref.?.object.textEditorModel;
-        const folder = result.heading.getFolderMatch(path).?;
-        const file = folder.getDownstreamFileMatch(path).?;
+        const folder = result.heading.getFolderMatch(original).?;
+        const file = folder.getDownstreamFileMatch(original).?;
         try std.testing.expect(file.model == model);
         try updateModel(model, "foo foo");
         try std.testing.expect(queue.dispatch(file.scheduler.at.?));
@@ -132,7 +135,7 @@ fn checkModelBinding(existing: bool) !void {
         file.remove(file.matches()[0]);
         file.remove(file.matches()[0]);
         try std.testing.expectEqual(@as(usize, 0), result.count());
-        try std.testing.expect(folder.getDownstreamFileMatch(path) == file);
+        try std.testing.expect(folder.getDownstreamFileMatch(original) == file);
         try updateModel(model, "x foo foo");
         try std.testing.expect(queue.dispatch(file.scheduler.at.?));
         try std.testing.expectEqual(@as(usize, 2), result.count());

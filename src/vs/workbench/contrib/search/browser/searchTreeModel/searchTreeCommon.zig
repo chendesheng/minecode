@@ -2,7 +2,8 @@
 // `src/vs/workbench/contrib/search/browser/searchTreeModel/`.
 //
 // Terminal adaptation:
-// - resources are canonical path strings instead of URIs;
+// - result labels retain the original filesystem spelling. Relative resources
+//   also have the editor's absolute file identity for model events;
 // - the notebook/AI node variants are omitted because those providers are not
 //   ported;
 // - the node implementations live in this one module so the pointer cycle
@@ -751,6 +752,8 @@ pub const SearchResult = struct {
     heading: *TextSearchHeading,
     query: ?*const TextQuery = null,
     models: ?IModelService = null,
+    io: std.Io,
+    relative_files: std.StringHashMapUnmanaged(*FileMatch) = .empty,
     model_listener: ?@import("../../../../../base/common/event.zig").SignalSubscription = null,
     queue: ?*Queue = null,
     on_change: Emitter(ChangeEvent),
@@ -772,6 +775,7 @@ pub const SearchResult = struct {
         self.* = .{
             .allocator = allocator,
             .id = id,
+            .io = io,
             .heading = try TextSearchHeading.create(allocator, self),
             .on_change = Emitter(ChangeEvent).init(allocator),
         };
@@ -781,6 +785,7 @@ pub const SearchResult = struct {
     pub fn deinit(self: *SearchResult) void {
         if (self.model_listener) |listener| listener.dispose();
         self.heading.deinit();
+        self.relative_files.deinit(self.allocator);
         self.on_change.deinit();
         self.allocator.free(self.id);
         self.allocator.destroy(self);
@@ -806,6 +811,8 @@ pub const SearchResult = struct {
         var scratch = std.heap.ArenaAllocator.init(self.allocator);
         defer scratch.deinit();
         const path = try @import("../../../../../base/common/stdUri.zig").fsPath(uri, scratch.allocator());
+        var alias = self.relative_files.get(path);
+        while (alias) |file| : (alias = file.next_alias) try file.bindModel(model);
         const folder = self.heading.getFolderMatch(path) orelse return;
         if (folder.getDownstreamFileMatch(path)) |file| try file.bindModel(model);
     }

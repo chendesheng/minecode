@@ -29,6 +29,8 @@ pub const FileMatch = struct {
     selected: ?*Match = null,
     removed_matches: std.StringHashMap(void),
     model: ?*TextModel = null,
+    absolute_path: ?[]u8 = null,
+    next_alias: ?*FileMatch = null,
     content_listener: usize = 0,
     dispose_listener: usize = 0,
     scheduler: dispatch.Task = .{},
@@ -62,6 +64,27 @@ pub const FileMatch = struct {
 
     pub fn deinit(self: *FileMatch) void {
         self.unbindModel();
+        if (self.absolute_path) |path| {
+            const result = self.parent_folder.heading.parent_result;
+            if (result.relative_files.getEntry(path)) |entry| {
+                if (entry.value_ptr.* == self) {
+                    if (self.next_alias) |next| {
+                        entry.key_ptr.* = next.absolute_path.?;
+                        entry.value_ptr.* = next;
+                    } else _ = result.relative_files.remove(path);
+                } else {
+                    var previous = entry.value_ptr.*;
+                    while (previous.next_alias) |next| {
+                        if (next == self) {
+                            previous.next_alias = self.next_alias;
+                            break;
+                        }
+                        previous = next;
+                    }
+                }
+            }
+            self.allocator.free(path);
+        }
         var removed = self.removed_matches.keyIterator();
         while (removed.next()) |key| self.allocator.free(key.*);
         self.removed_matches.deinit();
@@ -181,8 +204,20 @@ pub const FileMatch = struct {
 
     pub fn createMatches(self: *FileMatch, results: []const TextSearchMatch) !void {
         if (self.model == null) {
-            if (self.parent_folder.heading.parent_result.models) |models| {
-                if (models.getModel(.{ .scheme = "file", .path = .{ .raw = self.path } })) |model| try self.bindModel(model.textEditorModel);
+            const result = self.parent_folder.heading.parent_result;
+            if (result.models) |models| {
+                if (self.absolute_path == null and !std.fs.path.isAbsolute(self.path)) {
+                    const path = try @import("../../../../services/textfile/common/textFileService.zig").absolutePath(self.allocator, result.io, self.path);
+                    self.absolute_path = path;
+                    const slot = try result.relative_files.getOrPut(result.allocator, path);
+                    if (slot.found_existing) {
+                        self.next_alias = slot.value_ptr.*;
+                        slot.key_ptr.* = path;
+                    }
+                    slot.value_ptr.* = self;
+                }
+                const resource: std.Uri = .{ .scheme = "file", .path = .{ .raw = self.absolute_path orelse self.path } };
+                if (models.getModel(resource)) |model| try self.bindModel(model.textEditorModel);
             }
         }
         if (self.model != null) {
