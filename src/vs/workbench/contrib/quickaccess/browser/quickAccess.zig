@@ -128,7 +128,7 @@ test "quick access: resolves picker styles and themed/fallback file icons" {
     try std.testing.expect(fileIconFor(.{ .disabled = true }, "Program.cs") == null);
 }
 
-pub fn keycaps(arena: Allocator, binding: @import("../../../../base/common/keybindings.zig").ResolvedKeybinding) ![]const []const u8 {
+fn keycaps(arena: Allocator, binding: @import("../../../../base/common/keybindings.zig").ResolvedKeybinding) ![]const []const u8 {
     const labels = @import("../../../../base/common/keybindingLabels.zig").UILabelProvider.labelsFor(@import("../../../services/keybinding/browser/keybindingService.zig").bindingOS());
     var keys: std.ArrayList([]const u8) = .empty;
     for (binding.getChords()) |chord| {
@@ -151,8 +151,7 @@ pub const Host = struct {
     editor_service: ?*const @import("../../../services/editor/common/editorService.zig").IEditorService = null,
     preferences: ?*const @import("../../../services/preferences/common/preferences.zig").IPreferencesService = null,
     code_editors: ?*const @import("../../../../editor/browser/services/codeEditorService.zig").ICodeEditorService = null,
-    lookup_keycaps: ?platform_commands_quick_access.LookupKeycaps = null,
-    keybindings: ?*const ?*@import("../../../services/keybinding/browser/keybindingService.zig").KeybindingService = null,
+    keybindings: ?*@import("../../../services/keybinding/browser/keybindingService.zig").WindowKeybindings = null,
     context: *anyopaque,
     open_file: ?*const fn (context: *anyopaque, path: []const u8) anyerror!void = null,
     report_error: *const fn (context: *anyopaque, message: []const u8) void,
@@ -321,7 +320,7 @@ pub const QuickAccessService = struct {
         // The terminal InputBox consumes unknown chords at target. Offer the
         // configured Quit binding to the resolver once during capture. Keep
         // Ctrl+P and other picker navigation local.
-        if (self.host.keybindings) |slot| if (slot.*) |bindings| {
+        if (self.host.keybindings) |owner| if (owner.current) |bindings| {
             if (bindings.softDispatch(event.*).commandId) |id| {
                 if (std.mem.eql(u8, id, "workbench.action.quit")) {
                     _ = bindings.dispatch(event.*);
@@ -750,8 +749,9 @@ pub const QuickAccessService = struct {
 
     fn lookupKeycaps(context: *anyopaque, arena: Allocator, id: []const u8) anyerror![]const []const u8 {
         const self: *QuickAccessService = @ptrCast(@alignCast(context));
-        const lookup = self.host.lookup_keycaps orelse return &.{};
-        return lookup(self.host.context, arena, id);
+        const bindings = self.host.keybindings orelse return &.{};
+        const binding = try bindings.lookupKeybinding(arena, id) orelse return &.{};
+        return keycaps(arena, binding);
     }
 
     fn triggerAction(context: *anyopaque, picker: *QuickPick, index: usize, action: widget_mod.ItemAction) void {

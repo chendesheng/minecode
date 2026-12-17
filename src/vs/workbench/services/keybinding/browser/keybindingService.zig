@@ -80,6 +80,7 @@ pub const WindowKeybindings = struct {
     context_keys: *contextkey.ContextKeyService,
     commands: *@import("../../../browser/commands.zig").CommandRegistry,
     editors: *const CodeEditors,
+    editor_service: ?*const @import("../../editor/browser/editorService.zig").EditorService = null,
     editor_defaults: registry_module.KeybindingsRegistry,
     editor_resolver: ?*KeybindingService = null,
     target: ?*Editor = null,
@@ -159,6 +160,25 @@ pub const WindowKeybindings = struct {
     fn lookupEditor(ctx: *anyopaque, allocator: Allocator, command_id: []const u8) !?key_bindings.ResolvedKeybinding {
         const self: *WindowKeybindings = @ptrCast(@alignCast(ctx));
         return (try self.getEditorResolver()).service.lookupKeybinding(allocator, command_id, false);
+    }
+
+    /// Both scopes are lazy. Labels borrow the resolved binding until the
+    /// next resolver update, including user overrides and removals.
+    pub fn lookupKeybinding(self: *WindowKeybindings, allocator: Allocator, id: []const u8) !?key_bindings.ResolvedKeybinding {
+        const bindings = try self.get();
+        if (try bindings.service.lookupKeybinding(allocator, id, false)) |binding| return binding;
+        const editors = self.editor_service orelse return null;
+        return editors.lookupShortcut(id);
+    }
+
+    pub fn commandLabels(self: *WindowKeybindings) keybinding_mod.CommandKeybindingLabels {
+        return .{ .context = self, .lookup = lookupCommandLabel };
+    }
+
+    fn lookupCommandLabel(context: ?*anyopaque, id: []const u8) ?[]const u8 {
+        const self: *WindowKeybindings = @ptrCast(@alignCast(context orelse return null));
+        const binding = (self.lookupKeybinding(self.allocator, id) catch return null) orelse return null;
+        return binding.getLabel();
     }
 
     fn softDispatchEditor(ctx: *anyopaque, event: input.KeyEvent) ?resolver_module.ResolutionResult {
@@ -382,18 +402,6 @@ pub const KeybindingService = struct {
         return keybinding_io.writeDefaultKeybindings(allocator, items);
     }
 
-    /// Label of the first resolved keybinding for a command, borrowed for the
-    /// service lifetime. Used by menu accelerators.
-    pub fn labelForCommand(self: *const KeybindingService, command_id: []const u8) ?[]const u8 {
-        for (self.items.items) |item| {
-            const command = item.command orelse continue;
-            if (!std.mem.eql(u8, command, command_id)) continue;
-            const keybinding = item.resolvedKeybinding orelse continue;
-            return keybinding.getLabel();
-        }
-        return null;
-    }
-
     pub fn lastCommand(self: *const KeybindingService) ?[]const u8 {
         return self.last_command;
     }
@@ -508,13 +516,4 @@ test "keybinding service dispatches single and multi-chord bindings" {
 
     const unmatched = input.KeyEvent{ .key = .{ .char = 'j' }, .mods = .{ .ctrl = true } };
     try std.testing.expect(!service.dispatch(unmatched));
-}
-
-/// Label lookup adapter for `CommandKeybindingLabels`. The context points to
-/// the option slot that holds the window's keybinding service, so the adapter
-/// does not need the terminal-window type while the slot is still unset.
-pub fn lookupCommandLabel(context: ?*anyopaque, command_id: []const u8) ?[]const u8 {
-    const slot: *?*KeybindingService = @ptrCast(@alignCast(context orelse return null));
-    const service = slot.* orelse return null;
-    return service.labelForCommand(command_id);
 }

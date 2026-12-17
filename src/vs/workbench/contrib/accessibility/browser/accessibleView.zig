@@ -259,7 +259,6 @@ pub const AccessibleViewService = struct {
         window: ?*@import("../../../../base/common/windowDispatch.zig").Queue = null,
         visibility_changed: *const fn (*anyopaque) void,
         keybindings: *@import("../../../services/keybinding/browser/keybindingService.zig").WindowKeybindings,
-        lookup_keybinding: *const fn (*anyopaque, std.mem.Allocator, []const u8) anyerror!?[]const u8,
     };
 
     pub fn init(allocator: std.mem.Allocator, io: std.Io, factory: views.EditorViewFactory, host: Host) AccessibleViewService {
@@ -341,7 +340,8 @@ pub const AccessibleViewService = struct {
 
     fn lookupKeybinding(context: *anyopaque, allocator: std.mem.Allocator, id: []const u8) !?[]const u8 {
         const self: *AccessibleViewService = @ptrCast(@alignCast(context));
-        return self.host.lookup_keybinding(self.host.context, allocator, id);
+        const binding = try self.host.keybindings.lookupKeybinding(allocator, id) orelse return null;
+        return binding.getAriaLabel();
     }
 
     fn open(context: *anyopaque, accessor: instantiation.ServicesAccessor, kind: api.AccessibleViewType) !void {
@@ -385,7 +385,7 @@ pub const AccessibleViewService = struct {
             try content.appendSlice(self.allocator, value);
         } else try content.appendSlice(self.allocator, provider.content);
         if (provider.kind == .Help and enabled) try content.appendSlice(self.allocator, "\nDisable accessibility verbosity for this feature<keybinding:editor.action.accessibleViewDisableHint>.\nExit this dialog (Escape).");
-        return resolver.resolveContent(self.allocator, content.items, .{ .context = self.host.context, .get = self.host.lookup_keybinding });
+        return resolver.resolveContent(self.allocator, content.items, .{ .context = self, .get = lookupKeybinding });
     }
 
     fn verbosityEnabled(self: *AccessibleViewService, provider: api.AccessibleContentProvider) bool {

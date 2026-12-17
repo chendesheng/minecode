@@ -586,7 +586,7 @@ pub const TerminalWorkbench = struct {
         self.action_widget_api = self.action_widget_service.interface();
         errdefer self.action_widget_service.deinit();
         try self.action_widget_service.bindContextKeys(self.context_keys.interface());
-        self.accessible_view = .init(allocator, io, view_factory, .{ .context = self, .request_frame = requestWorkbenchFrame, .lookup_keybinding = accessibilityKeybindingLabel, .visibility_changed = accessibilityVisibilityChanged, .keybindings = &self.window_keybindings, .window = &self.window_events });
+        self.accessible_view = .init(allocator, io, view_factory, .{ .context = self, .request_frame = requestWorkbenchFrame, .visibility_changed = accessibilityVisibilityChanged, .keybindings = &self.window_keybindings, .window = &self.window_events });
         errdefer self.accessible_view.deinit();
         try self.accessible_view.bindContextKeys(self.context_keys.interface());
         try @import("../workbench.common.main.zig").registerAccessibleViews(&self.accessible_view.registry);
@@ -954,6 +954,7 @@ pub const TerminalWorkbench = struct {
             .instantiation = self.instantiation,
         };
         self.editors = .{ .part = self.part, .opening = &self.editor_opening };
+        self.window_keybindings.editor_service = &self.editors;
         self.scm.view_options = .{
             .instantiation = self.instantiation,
             .sidebar = &self.sidebar_part,
@@ -1206,7 +1207,6 @@ pub const TerminalWorkbench = struct {
             .resources = (editor_service_mod.EditorOpening.OpenerAdapter{ .opening = &self.editor_opening }).interface(),
         };
         self.opener_api = self.opener.interface();
-        self.keybinding_labels = .{ .context = @ptrCast(&self.window_keybindings.current), .lookup = keybinding_service.lookupCommandLabel };
         _ = try self.services.set(@import("../../platform/opener/common/opener.zig").opener_service_id, &self.opener_api);
         _ = try self.services.set(@import("../../platform/actions/common/menuService.zig").menu_service_id, &self.menu_service);
         _ = try self.services.set(@import("../../platform/keybinding/common/keybinding.zig").command_labels_id, &self.keybinding_labels);
@@ -1504,7 +1504,8 @@ pub const TerminalWorkbench = struct {
         errdefer self.commands.deinit();
         self.working_copy_service = WorkingCopyService.init(self.allocator);
         errdefer self.working_copy_service.deinit();
-        self.menu_service = .initWithKeybindings(self.allocator, &self.commands.menus, &self.commands.platform, .{ .context = self, .lookup = menuKeybindingLabel });
+        self.keybinding_labels = self.window_keybindings.commandLabels();
+        self.menu_service = .initWithKeybindings(self.allocator, &self.commands.menus, &self.commands.platform, self.keybinding_labels);
         errdefer self.menu_service.deinit();
         self.commands.setEditorAvailability(self, hasActiveEditor);
 
@@ -1521,8 +1522,7 @@ pub const TerminalWorkbench = struct {
                 .editor_service = &self.editor_api,
                 .preferences = &self.preferences_api,
                 .code_editors = &self.code_editor_api,
-                .lookup_keycaps = quickLookupKeycaps,
-                .keybindings = &self.window_keybindings.current,
+                .keybindings = &self.window_keybindings,
                 .report_error = quickReportError,
                 .cancel_popups = quickCancelPopups,
                 .layout_service = self.layout.interface().base,
@@ -2512,33 +2512,6 @@ fn requestWorkbenchFrame(context: *anyopaque) void {
 fn hasActiveEditor(context: *anyopaque) bool {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     return self.activeTab() != null;
-}
-
-fn lookupCommandBinding(self: *TerminalWorkbench, arena: Allocator, id: []const u8) !?@import("../../base/common/keybindings.zig").ResolvedKeybinding {
-    const global = try self.window_keybindings.get();
-    return try global.service.lookupKeybinding(arena, id, false) orelse blk: {
-        const tab = self.activeTab() orelse return null;
-        if (tab.isDiff() or tab.isMultiDiff()) return null;
-        break :blk try tab.editor.lookupShortcut(id) orelse return null;
-    };
-}
-
-fn quickLookupKeycaps(context: *anyopaque, arena: Allocator, id: []const u8) anyerror![]const []const u8 {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    const binding = (try lookupCommandBinding(self, arena, id)) orelse return &.{};
-    return @import("../contrib/quickaccess/browser/quickAccess.zig").keycaps(arena, binding);
-}
-
-fn menuKeybindingLabel(context: ?*anyopaque, id: []const u8) ?[]const u8 {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context.?));
-    const binding = (lookupCommandBinding(self, self.allocator, id) catch return null) orelse return null;
-    return binding.getLabel();
-}
-
-fn accessibilityKeybindingLabel(context: *anyopaque, arena: Allocator, id: []const u8) !?[]const u8 {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    const binding = (try lookupCommandBinding(self, arena, id)) orelse return null;
-    return binding.getAriaLabel();
 }
 
 fn accessibilityVisibilityChanged(context: *anyopaque) void {

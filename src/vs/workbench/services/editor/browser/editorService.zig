@@ -682,6 +682,15 @@ pub const EditorService = struct {
         return count;
     }
 
+    /// Only a regular tab supplies the terminal editor shortcut scope.
+    /// Diff editors use the workbench bindings even with a focused child.
+    pub fn lookupShortcut(self: *const EditorService, id: []const u8) !?@import("../../../../base/common/keybindings.zig").ResolvedKeybinding {
+        const group = self.part.activeView() orelse return null;
+        const tab = group.activeTab() orelse return null;
+        if (tab.isDiff() or tab.isMultiDiff()) return null;
+        return tab.editor.lookupShortcut(id);
+    }
+
     pub fn activeEditorPane(self: EditorService) ?*Tab {
         const group = self.part.activeView() orelse return null;
         return group.panes.activePane();
