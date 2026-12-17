@@ -169,13 +169,21 @@ pub fn Tests(comptime Host: type, comptime createView: anytype, comptime native:
                 try std.testing.expectEqualStrings("beta", match_text.items);
             }
 
-            const toggle = query.form.controlRect(.toggle_context).?;
+            const toggle = query.form.controls[@backingInt(search_widget_mod.Control.toggle_context)].?;
+            const rect = toggle.boundingRect();
+            const hit = try workbench.ui_window.elementFromPoint(rect.x.snap(), rect.y.snap());
+            try std.testing.expect(toggle.contains(hit));
             try std.testing.expect(dispatchDomPointer(workbench, &.{
                 .kind = .down,
                 .button = .left,
-                .x = ui.cell.snap(pane.rect.floatX() + toggle.floatX()),
-                .y = ui.cell.snap(pane.rect.floatY() + toggle.floatY()) + pane.chromeHeight(),
+                .x = rect.x.snap(),
+                .y = rect.y.snap(),
             }));
+            // The press belongs to the form even if group focus causes a
+            // layout. It must not be redispatched as a results editor press.
+            try std.testing.expect(query.form.focused);
+            try std.testing.expectEqual(@as(usize, 0), query.form.contextLines());
+            try std.testing.expect(query.isSearchPending());
             try waitForSearch(workbench);
             var no_context = try tab.editor.model.getValue(null, false);
             defer no_context.deinit();
