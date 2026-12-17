@@ -27,6 +27,16 @@ pub const ViewZones = struct {
     retired_nodes: std.ArrayList(*ui.Node) = .empty,
     retired_generation: ui.Document.Generation = .{},
     render_error: ?anyerror = null,
+    target: ?RenderTarget = null,
+
+    pub const RenderTarget = struct {
+        doc: *ui.Document,
+        content: *ui.Node,
+        margin: *ui.Node,
+        gutter: usize,
+        text_width: usize,
+        host: ?*browser.RetainedViewPartHost,
+    };
 
     const Props = struct {
         after_view_line: usize,
@@ -280,6 +290,9 @@ pub const ViewZones = struct {
         for (self.zones.values()) |*zone| {
             if (zone.delegate.on_dom_node_top) |notify| notify(zone.delegate.context, if (zone.visible) zone.top else ctx.getScrolledTopFromAbsoluteTop(-1000000));
         }
+        if (self.target) |target| {
+            try self.renderDocument(target.doc, target.content, target.margin, target.gutter, target.text_width, @intFromFloat(ctx.scrollLeft), target.host);
+        }
     }
 
     pub fn getViewZone(self: *const ViewZones, id: []const u8) ?IViewZone {
@@ -304,6 +317,7 @@ pub const ViewZones = struct {
     }
 
     pub fn resetNodes(self: *ViewZones) void {
+        if (self.view_context != null) self.base.handler.forceShouldRender();
         for (self.zones.values()) |*zone| {
             zone.content = .{};
             zone.margin = .{};
@@ -321,7 +335,7 @@ pub const ViewZones = struct {
         }
     }
 
-    pub fn renderDocument(self: *ViewZones, doc: *ui.Document, content_root: *ui.Node, margin_root: *ui.Node, gutter: usize, text_width: usize, scroll_left: usize, host: ?*browser.RetainedViewPartHost) !void {
+    fn renderDocument(self: *ViewZones, doc: *ui.Document, content_root: *ui.Node, margin_root: *ui.Node, gutter: usize, text_width: usize, scroll_left: usize, host: ?*browser.RetainedViewPartHost) !void {
         if (self.render_error) |err| {
             self.render_error = null;
             return err;

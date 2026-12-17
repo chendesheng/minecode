@@ -25,7 +25,6 @@ const view_event_handler = @import("../common/viewEventHandler.zig");
 const ViewEventHandler = view_event_handler.ViewEventHandler;
 const ViewEvent = view_events.ViewEvent;
 const Position = @import("../common/core/position.zig").Position;
-const ui = @import("ui");
 
 const PositionAffinity = @import("../common/model.zig").PositionAffinity;
 
@@ -43,7 +42,6 @@ const TerminalMargin = margin_mod.TerminalMargin;
 const TerminalScrollbar = editor_scrollbar_mod.TerminalScrollbar;
 const IContentWidget = @import("./editorBrowser.zig").IContentWidget;
 const IOverlayWidget = @import("./editorBrowser.zig").IOverlayWidget;
-const RetainedViewPartHost = @import("./editorBrowser.zig").RetainedViewPartHost;
 
 /// Terminal `View`: owns the view lines, view parts and dynamic overlays, and
 /// fans view events out to them.
@@ -171,25 +169,6 @@ pub const View = struct {
 
     pub fn scrollbarPartConst(self: *const View) *const TerminalScrollbar {
         return &self.scrollbar;
-    }
-
-    /// Terminal projection of view zones and widget containers. The margin
-    /// and scrollbar update their own DOM in the coordinated ViewPart pass.
-    pub const DocumentPartsOptions = struct {
-        doc: *ui.Document,
-        zone_content_root: *ui.Node,
-        zone_margin_root: *ui.Node,
-        /// Explicit box-tree sync for retained parts; null while a full box
-        /// rebuild is pending and the boxes are rebuilt from the DOM instead.
-        host: ?*RetainedViewPartHost,
-        text_right: usize,
-        gutter: usize,
-        scroll_left: usize = 0,
-    };
-
-    pub fn renderDocumentParts(self: *View, options: DocumentPartsOptions) !void {
-        const host = options.host;
-        try self.view_zones.renderDocument(options.doc, options.zone_content_root, options.zone_margin_root, options.gutter, options.text_right -| options.gutter, options.scroll_left, host);
     }
 
     /// Port of upstream `View._getViewPartsToRender`. The coordinated

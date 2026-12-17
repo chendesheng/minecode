@@ -1973,6 +1973,10 @@ test "View: model-anchored view zones render retained content and recompute on h
     try std.testing.expectEqual(@as(usize, 1), state.builds);
     const initial_node = view.zone_content_root.?.firstChild();
     try std.testing.expect(initial_node != null);
+    try std.testing.expect(!zones.base.shouldRender());
+    try view.refresh();
+    try std.testing.expectEqual(initial_node, view.zone_content_root.?.firstChild());
+    try std.testing.expectEqual(@as(usize, 1), state.builds);
     try std.testing.expect(editor.scrollViewLines(1));
     try view.paint();
     try std.testing.expectEqual(@as(f64, 0), state.top);

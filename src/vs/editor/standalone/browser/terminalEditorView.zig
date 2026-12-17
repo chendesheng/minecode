@@ -2581,6 +2581,16 @@ pub const View = struct {
                 .host = if (self.needs_full_box_rebuild) null else &chrome_host,
             };
             defer overlays.target = null;
+            const zones = self.viewZones();
+            zones.target = .{
+                .doc = doc,
+                .content = self.zone_content_root orelse return error.DocumentRootMissing,
+                .margin = self.zone_margin_root orelse return error.DocumentRootMissing,
+                .gutter = gutter,
+                .text_width = text_right -| gutter,
+                .host = if (self.needs_full_box_rebuild) null else &chrome_host,
+            };
+            defer zones.target = null;
             try self.terminal_view_host.renderViewport();
         } else {
             self.terminal_view_host.viewRef().finishPreparingText();
@@ -2739,15 +2749,6 @@ pub const View = struct {
             .ellipsis_style = .{ .color = themedColor(self.theme_colors, "editor.foldPlaceholderForeground", continuation_color) },
         });
 
-        try self.terminal_view_host.viewRef().renderDocumentParts(.{
-            .doc = doc,
-            .zone_content_root = self.zone_content_root orelse return error.DocumentRootMissing,
-            .zone_margin_root = self.zone_margin_root orelse return error.DocumentRootMissing,
-            .host = chrome_host_ptr,
-            .text_right = text_right,
-            .gutter = gutter,
-            .scroll_left = scroll_left,
-        });
         try updateStatus(self, doc, chrome_host_ptr, status_root, rows, cols);
         self.perf.chrome_subtrees_added += chrome_host.ops.added;
         self.perf.chrome_subtrees_rebuilt += chrome_host.ops.rebuilt;
