@@ -1672,7 +1672,6 @@ pub const TerminalWorkbench = struct {
             .breadcrumbs = &self.breadcrumbs,
             .search_editor = &self.search_window.factory,
             .github_publish = self.github_publish.descriptor(),
-            .scm_set_active_provider = scm_contribution.setActiveProviderAction(&self.scm),
             .simple_browser = &self.simple_browser.actions(),
             .git_repository = &self.git_extension.commands.repositoryActions(),
             .git_remote = &self.git_extension.commands.remoteActions(),

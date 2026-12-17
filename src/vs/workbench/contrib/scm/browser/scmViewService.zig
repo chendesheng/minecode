@@ -40,6 +40,85 @@ const EditorRepositoryContext = struct {
     }
 };
 
+const quick_input = @import("../../../../platform/quickinput/common/quickInput.zig");
+const descriptors = @import("../../../../platform/instantiation/common/descriptors.zig");
+
+/// RepositoryPicker.pickRepository returns through a continuation in the
+/// terminal. Quick Input borrows the items until accept or cancellation, so
+/// their text must survive removal of any provider while the picker is open.
+pub const RepositoryPicker = struct {
+    const Selected = *const fn (scm.ISCMViewService, ?*scm.ISCMRepository) void;
+    pub const descriptor = descriptors.SyncDescriptor(RepositoryPicker){
+        .create = create,
+        .dispose = dispose,
+        .dependencies = &.{
+            descriptors.dependency(quick_input.quick_input_service_id),
+            descriptors.dependency(scm.scm_view_service_id),
+        },
+    };
+
+    arena: std.heap.ArenaAllocator,
+    input: quick_input.IQuickInputService,
+    views: scm.ISCMViewService,
+    selected: Selected = undefined,
+    choices: []const *scm.ISCMRepository = &.{},
+    items: []const quick_input.QuickPickItem = &.{},
+
+    fn create(allocator: std.mem.Allocator, accessor: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor) !*RepositoryPicker {
+        const input = try accessor.get(quick_input.quick_input_service_id);
+        const views = try accessor.get(scm.scm_view_service_id);
+        const self = try allocator.create(RepositoryPicker);
+        self.* = .{ .arena = .init(allocator), .input = input.*, .views = views.* };
+        return self;
+    }
+
+    fn dispose(allocator: std.mem.Allocator, self: *RepositoryPicker) void {
+        self.arena.deinit();
+        allocator.destroy(self);
+    }
+
+    /// Takes ownership of this one-shot picker, including on failure.
+    pub fn pickRepository(self: *RepositoryPicker, placeholder: []const u8, auto_description: []const u8, selected: Selected) !void {
+        errdefer dispose(self.arena.child_allocator, self);
+        self.selected = selected;
+        const allocator = self.arena.allocator();
+        self.choices = try self.views.repositories(allocator);
+        const items = try allocator.alloc(quick_input.QuickPickItem, self.choices.len + 2);
+        self.items = items;
+        items[0] = .{ .item = .{ .id = "auto", .label = "Auto", .description = auto_description } };
+        items[1] = .{ .separator = .{ .label = "" } };
+        const active = self.views.activeRepository();
+        const pinned = if (active) |value| if (value.pinned) value.repository else null else null;
+        var active_id: ?[]const u8 = if (pinned == null) "auto" else null;
+        for (self.choices, items[2..]) |repository, *item| {
+            const id = try allocator.dupe(u8, repository.id);
+            if (repository == pinned) active_id = id;
+            item.* = .{ .item = .{
+                .id = id,
+                .label = try allocator.dupe(u8, repository.provider.name),
+                .description = try allocator.dupe(u8, repository.provider.root_path orelse ""),
+            } };
+        }
+        try self.input.pick(items, .{ .placeholder = placeholder, .active_id = active_id }, finish, self);
+    }
+
+    fn finish(context: *anyopaque, picked: ?*const quick_input.Item) !void {
+        const self: *RepositoryPicker = @ptrCast(@alignCast(context));
+        defer dispose(self.arena.child_allocator, self);
+        const item = picked orelse return;
+        if (std.mem.eql(u8, item.id, "auto")) return self.selected(self.views, null);
+        // An unregistered repository no longer owns its borrowed pointer.
+        // Compare against live registrations before following the selection.
+        for (self.choices, self.items[2..]) |original, choice| {
+            if (!std.mem.eql(u8, choice.item.id, item.id)) continue;
+            for (try self.views.repositories(self.arena.allocator())) |live| {
+                if (live == original and std.mem.eql(u8, live.id, item.id)) return self.selected(self.views, live);
+            }
+            return;
+        }
+    }
+};
+
 pub const SCMViewService = struct {
     allocator: std.mem.Allocator,
     scm_service: scm.ISCMService,
