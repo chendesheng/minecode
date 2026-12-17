@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `a6b894560`.
+This snapshot covers the 2026-12-17 working tree based on `ad3d19272`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -14,7 +14,7 @@ Paths are relative to `src/vs/workbench/`.
 | `electron-browser/desktop.main.zig` | 1052 | DesktopMain.open, launch setup, restore and reload, launch options, input delivery | Finish separating launch-only service setup from the renderer |
 | `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
 | `electron-browser/terminalHost.zig` | 243 | Readiness, decoding, resize, presentation and image reports | Keep terminal report normalization at the boundary |
-| `electron-browser/terminalWorkbench.zig` | 3553 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
+| `electron-browser/terminalWorkbench.zig` | 3541 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
 
 The production import graph has no `src/tui/` exceptions. The earlier
 `terminalServices.zig` adapter and `browser/workbenchHost.zig` have been
@@ -153,7 +153,7 @@ These are explicit Zig imports. Paths here are relative to `src/`, with
 | Module | Production | Tests and benchmarks |
 | --- | --- | --- |
 | `desktop/terminalWorkbench.zig` | `desktop/terminalHost.zig`, `desktop/desktop.main.zig` | `tui/workbench.test.zig`, `tui/gitTestFixture.zig` |
-| `desktop/terminalHost.zig` | `desktop/desktop.main.zig` | `tui/app.test.zig`, `tui/benchmark.zig`, `tui/test/goldenFrame.zig`, `tui/workbench.test.zig`, `tui_tests.zig`, `extension_host_tests.zig`, `vs/workbench/test/browser/workbenchTestServices.zig` |
+| `desktop/terminalHost.zig` | `desktop/desktop.main.zig` | `tui/app.test.zig`, `tui/benchmark.zig`, `tui/test/goldenFrame.zig`, `tui/workbench.test.zig`, `tui_tests.zig`, `extension_host_tests.zig`, `vs/workbench/services/editor/test/browser/modalEditorGroup.test.zig`, `vs/workbench/test/browser/workbenchTestServices.zig` |
 | `desktop/desktop.main.zig` | `main.zig`, `vs/code/electron-main/app.zig`, `desktop/terminalWorkbench.zig` | `tui/app.test.zig`, `tui/benchmark.zig`, `tui/workbench.test.zig`, `vs/workbench/test/browser/workbenchTestServices.zig` |
 | `desktop/window.zig` | `vs/code/electron-main/app.zig`, `desktop/desktop.main.zig`, `desktop/terminalWorkbench.zig`, `vs/workbench/contrib/files/browser/pager.zig` | `tui/app.test.zig` |
 
@@ -169,6 +169,9 @@ entry and the generic workbench test fixture.
 | Delayed services | InstantiationService queues activation in the descriptor owner and hands off early subscriptions. The CodeLens controller requests its cache after the model and option guards. | Child scope disposal, idle and explicit activation, early cancellation, diff pane enablement |
 | Desktop storage | DesktopMain initializes storage before Workbench construction. The window releases storage after the root service collection. | Failure before adoption, disposal before startup, profile and workspace reload |
 | Host startup callbacks | DesktopMain supplies window-scoped registries. Workbench.startup starts contributions and serializers before WorkbenchContextKeysHandler and parts. BlockRestore can use the root context service. NativeWindow is created after startup returns. | Startup ordering, duplicate startup, disposal before startup, restore and reload tests |
+| Tab focus | In the baseline the window applied settings and requested presentation. Following `editorStatus.ts` TabFocusMode, EditorStatus now listens to the window configuration binding and TabFocus. StatusbarPart requests presentation on entry insertion or removal. | Resource override combined with global toggle, user configuration, status entry lifetime |
+| Tasks output | The old settings listener cleared the channel before task initialization. As in `AbstractTaskService`, the lazy service gates clearing on task use. Local workspace tasks are read on demand. A file-service notification substitutes for the tasks.json configuration event. | Unused and initialized channel, automatic task configuration and task log tests |
+| Editor widgets | ViewContentWidgets measures placements before widget callbacks. ViewOverlayWidgets keeps its node across updates, updates minimum width on registration and removes its DOM and box subtrees on unregister. The terminal places nodes during projection and uses cell coordinates. | Two content widgets with a mutating callback, optional stacking order, static node across resize, focused overlay removal |
 | Settings and listener order | DesktopMain.initServices applies user settings and editor options before Ready. The window retains native subscriptions before Workbench.startup. Workbench creates and releases WorkbenchContextKeysHandler. Menus subscribe to their own scopes. The context factory only supplies context keys. | Startup probe checks settings and listeners before the context service is resolved, plus disposal and partial startup tests |
 | Host notification and restore callbacks | Notifications factory in `browser/parts/notifications/notificationsCommands.zig` and one-shot Restoration in `browser/parts/editor/editorRestoration.zig` | Notification, session and workspace restoration tests |
 | Panel tab visibility | ViewContainerModel evaluates registered conditions. PaneCompositeBar observes active descriptors. Output and terminal changes no longer refresh every tab. | Hidden active views, direct opens, listener disposal, preview activation before input and reset after restore |
