@@ -383,6 +383,17 @@ pub const DiskFileSystemProvider = struct {
         }
     }
 
+    /// Native tools can modify files outside the provider. Publish those
+    /// changes through the same event as watcher notifications.
+    pub fn externalChanges(self: *DiskFileSystemProvider) IFileChangeListener {
+        return .{ .context = self, .callback = onExternalChanges };
+    }
+
+    fn onExternalChanges(context: *anyopaque, changes: []const IFileChange) void {
+        const self: *DiskFileSystemProvider = @ptrCast(@alignCast(context));
+        self.emitFileChanges(changes);
+    }
+
     /// Borrow native paths for the duration of the synchronous change event.
     pub fn emitFileChanges(self: *DiskFileSystemProvider, changes: []const IFileChange) void {
         for (self.listeners.items) |listener| listener.callback(listener.context, changes);

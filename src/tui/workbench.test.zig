@@ -16442,6 +16442,35 @@ test "Git resource actions stage unstage and resolve discard confirmation agains
     defer allocator.free(restored);
     try std.testing.expectEqualStrings("base\n", restored);
     try std.testing.expectEqual(@as(usize, 0), provider.groups[2].resources.items.len);
+
+    // Permanent discard is file-only and notifies the same listeners as
+    // a tracked restore without waiting for a native watcher round trip.
+    try tmp.dir.writeFile(io, .{ .sub_path = "loose.txt", .data = "temporary" });
+    try provider.runRefresh();
+    const group = &provider.groups[if (provider.untrackedMode() == .separate) @as(usize, 3) else 2];
+    try std.testing.expectEqual(1, group.resources.items.len);
+    const file_api = @import("../vs/platform/files/common/files.zig");
+    const Sink = struct {
+        deleted: bool = false,
+        fn notify(context: *anyopaque, changes: []const file_api.IFileChange) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            for (changes) |change| {
+                if (change.type == .DELETED and std.mem.eql(u8, std.fs.path.basename(change.resource), "loose.txt")) self.deleted = true;
+            }
+        }
+    };
+    var sink: Sink = .{};
+    const listener = file_api.IFileChangeListener{ .context = &sink, .callback = Sink.notify };
+    workbench.disk_resource_provider.addChangeListener(listener);
+    defer workbench.disk_resource_provider.removeChangeListener(listener);
+    try std.testing.expect(try workbench.commands.platform.executeWithArgument("git.clean", argument.from(resource, &group.resources.items[0].iface)));
+    left = .{ .key = .left };
+    workbench.ui_window.document().dispatchEvent(&left);
+    enter = .{ .key = .enter };
+    workbench.ui_window.document().dispatchEvent(&enter);
+    try std.testing.expect(sink.deleted);
+    try std.testing.expectError(error.FileNotFound, tmp.dir.access(io, "loose.txt", .{}));
+    try std.testing.expectEqual(0, group.resources.items.len);
 }
 
 test "Layout resizePart changes the active group before resizing the editor part" {

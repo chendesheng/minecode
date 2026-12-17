@@ -25,7 +25,7 @@ const operation_mod = @import("operation.zig");
 const scm = @import("../../../vs/workbench/contrib/scm/common/scm.zig");
 const CommitAction = enum { commit, amend, push, sync };
 const dialogs = @import("../../../vs/platform/dialogs/common/dialogs.zig");
-const FileChange = @import("../../../vs/platform/files/common/files.zig").FileChange;
+const IFileChangeListener = @import("../../../vs/platform/files/common/files.zig").IFileChangeListener;
 
 const platform_actions = @import("../../../vs/platform/actions/common/actions.zig");
 const ServicesAccessor = @import("../../../vs/platform/instantiation/common/instantiation.zig").ServicesAccessor;
@@ -78,13 +78,7 @@ pub const CommandContribution = struct {
     publish_root: ?[]const u8 = null,
     picking_fetch: bool = false,
     layout: *const @import("../../../vs/workbench/services/layout/browser/layoutService.zig").IWorkbenchLayoutService,
-    host: Host,
-
-    pub const Host = struct {
-        context: *anyopaque,
-        files_changed: *const fn (*anyopaque, []const FileChange) void,
-        request_frame: *const fn (*anyopaque) void,
-    };
+    file_changes: IFileChangeListener,
 
     pub const Services = struct {
         io: std.Io,
@@ -96,7 +90,7 @@ pub const CommandContribution = struct {
         statusbar: *const IStatusbarService,
         dialogs: *const dialogs.IDialogService,
         layout: *const @import("../../../vs/workbench/services/layout/browser/layoutService.zig").IWorkbenchLayoutService,
-        host: Host,
+        file_changes: IFileChangeListener,
     };
 
     pub fn init(allocator: Allocator, model: *Model, services: Services) CommandContribution {
@@ -113,7 +107,7 @@ pub const CommandContribution = struct {
             .dialogs = services.dialogs,
             .publish_arena = std.heap.ArenaAllocator.init(allocator),
             .layout = services.layout,
-            .host = services.host,
+            .file_changes = services.file_changes,
         };
     }
 
@@ -268,7 +262,7 @@ pub const CommandContribution = struct {
         }
 
         fn resolve(self: *DiscardConfirmation) !void {
-            const host = self.owner.host;
+            const changes = self.owner.file_changes;
             const provider = self.owner.model.repositoryForRoot(self.root) orelse return error.NoRepository;
             if (!std.mem.eql(u8, provider.root, self.root)) return error.RepositoryChanged;
             const git = provider.git orelse return error.NoGit;
@@ -287,18 +281,18 @@ pub const CommandContribution = struct {
             if (self.untracked) {
                 // Refuse a directory that replaced the confirmed file.
                 try std.Io.Dir.cwd().deleteFile(self.owner.io, absolute);
-                host.request_frame(host.context);
+                changes.callback(changes.context, &.{.{ .type = .DELETED, .resource = absolute }});
                 return;
             }
             if (change.status == 'R' and change.original_path != null) {
                 try git.runResourceAction(self.root, .restore, &.{ self.path, change.original_path.? });
                 const original = try std.fs.path.join(self.allocator, &.{ self.root, change.original_path.? });
                 defer self.allocator.free(original);
-                host.files_changed(host.context, &.{.{ .type = .UPDATED, .resource = original }});
+                changes.callback(changes.context, &.{.{ .type = .UPDATED, .resource = original }});
             } else {
                 try git.runResourceAction(self.root, .restore, &.{self.path});
             }
-            host.files_changed(host.context, &.{.{ .type = .UPDATED, .resource = absolute }});
+            changes.callback(changes.context, &.{.{ .type = .UPDATED, .resource = absolute }});
         }
     };
 

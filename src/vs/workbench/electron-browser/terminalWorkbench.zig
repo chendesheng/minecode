@@ -1035,16 +1035,7 @@ pub const TerminalWorkbench = struct {
                 .editors = &self.editor_api,
                 .dialogs = &self.dialog_api,
                 .layout = &self.layout_api,
-                .host = .{
-                    .context = self,
-                    .request_frame = requestWorkbenchFrame,
-                    .files_changed = struct {
-                        fn run(context: *anyopaque, changes: []const @import("../../platform/files/common/files.zig").FileChange) void {
-                            const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                            host.disk_resource_provider.emitFileChanges(changes);
-                        }
-                    }.run,
-                },
+                .file_changes = self.disk_resource_provider.externalChanges(),
             },
         });
         errdefer self.git_extension.deinit();
