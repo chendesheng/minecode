@@ -72,14 +72,17 @@ test "window queue: input, resize events, timers, worker wake, capture loss and 
     };
     var events = Events{};
     const emitter = if (queue.window_events) |*value| value else unreachable;
-    const subscription = try emitter.listenDisposable(&events, Events.onEvent);
-    defer subscription.dispose();
-    try window.resize(20, 6);
-    try std.testing.expectEqual(@as(usize, 20), doc.cols);
-    try std.testing.expectEqual(@as(usize, 6), doc.rows);
-    queue.fireWindowEvent(.resize);
-    try std.testing.expectEqual(@as(usize, 1), events.count);
-    try std.testing.expectEqual(@as(usize, 1), emitter.listenerCount());
+    {
+        const subscription = try emitter.listenDisposable(&events, Events.onEvent);
+        defer subscription.dispose();
+        try window.resize(20, 6);
+        try std.testing.expectEqual(@as(usize, 20), doc.cols);
+        try std.testing.expectEqual(@as(usize, 6), doc.rows);
+        queue.fireWindowEvent(.resize);
+        try std.testing.expectEqual(@as(usize, 1), events.count);
+        try std.testing.expectEqual(@as(usize, 1), emitter.listenerCount());
+    }
+    try std.testing.expectEqual(@as(usize, 0), emitter.listenerCount());
 
     // The same window paints through the retained document and its grid.
     try window.paintFrame();
