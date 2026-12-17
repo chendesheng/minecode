@@ -384,9 +384,29 @@ const ActionEditor = @import("../../../browser/widget/codeEditor/codeEditorWidge
 const ActionCommand = @import("../../../browser/editorExtensions.zig").EditorCommand;
 const action_registry = @import("../../../../platform/actions/common/actions.zig");
 
+// Fold and Unfold accept the optional FoldingArguments object. Other
+// folding actions use the editor selections even for RPC invocations.
+fn foldingAction(comptime collapse: bool) action_registry.Action2 {
+    var action = ActionCommand.action(.{
+        .id = if (collapse) "editor.fold" else "editor.unfold",
+        .title = if (collapse) "Fold" else "Unfold",
+        .category = "Editor",
+    }, false, editorAction(if (collapse) "foldAtCursor" else "unfoldAtCursor"));
+    action.run_with_argument_fn = struct {
+        fn run(_: *anyopaque, accessor: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor, argument: @import("../../../../platform/commands/common/commands.zig").CommandArgument) !void {
+            const args = argument.jsonArguments() orelse return error.InvalidCommandArgument;
+            const service = try accessor.get(@import("../../../browser/services/codeEditorService.zig").code_editor_service_id);
+            const editor = service.getFocusedCodeEditor() orelse service.getActiveCodeEditor() orelse return;
+            const controller = FoldingController.get(editor) orelse return;
+            try controller.runFoldingAction(collapse, args);
+        }
+    }.run;
+    return action;
+}
+
 pub const editor_actions = [_]action_registry.Action2{
-    ActionCommand.action(.{ .id = "editor.fold", .title = "Fold", .category = "Editor" }, false, editorAction("foldAtCursor")),
-    ActionCommand.action(.{ .id = "editor.unfold", .title = "Unfold", .category = "Editor" }, false, editorAction("unfoldAtCursor")),
+    foldingAction(true),
+    foldingAction(false),
     ActionCommand.action(.{ .id = "editor.toggleFold", .title = "Toggle Fold", .category = "Editor" }, false, editorAction("toggleFoldAtCursor")),
     ActionCommand.action(.{ .id = "editor.foldRecursively", .title = "Fold Recursively", .category = "Editor" }, false, editorAction("foldRecursivelyAtCursor")),
     ActionCommand.action(.{ .id = "editor.unfoldRecursively", .title = "Unfold Recursively", .category = "Editor" }, false, editorAction("unfoldRecursivelyAtCursor")),
@@ -768,24 +788,21 @@ pub const FoldingController = struct {
     }
 
     pub fn foldAtCursor(self: *FoldingController) !void {
-        self.refreshFoldingIfDirty();
-        try self.state.?.foldLevels(self.editor.modelCursorPosition().lineNumber, null, null);
-        try self.applyFoldingVisibility();
+        try self.runFoldingAction(true, &.{});
     }
 
     pub fn unfoldAtCursor(self: *FoldingController) !void {
-        self.refreshFoldingIfDirty();
-        try self.state.?.unfoldLevels(self.editor.modelCursorPosition().lineNumber, null, .down);
-        try self.applyFoldingVisibility();
+        try self.runFoldingAction(false, &.{});
     }
 
     pub fn toggleFoldAtCursor(self: *FoldingController) !void {
         self.refreshFoldingIfDirty();
-        try self.state.?.toggleLevels(self.editor.modelCursorPosition().lineNumber, 1);
+        const lines = try self.selectedFoldLines();
+        defer self.editor.allocator.free(lines);
+        try self.foldingModel().toggleCollapseStateLevels(1, lines);
         try self.applyFoldingVisibility();
     }
 
-    /// Port of the `editor.fold` command's `levels`/`direction` arguments.
     /// Adds collapsed user-defined folding ranges; used by the diff editor's
     /// hide-unchanged regions.
     pub fn addFoldingRanges(
@@ -797,32 +814,46 @@ pub const FoldingController = struct {
         try self.applyFoldingVisibility();
     }
 
-    pub fn foldLines(
-        self: *FoldingController,
-        lines: []const usize,
-        levels: ?usize,
-        direction: ?Direction,
-    ) !void {
+    fn runFoldingAction(self: *FoldingController, collapse: bool, args: []const std.json.Value) !void {
+        const core = @import("../../../browser/coreCommands.zig");
+        const object = if (args.len == 0) null else core.commandObject(args) orelse return error.InvalidCommandArgument;
+        var levels: ?usize = null;
+        var direction: ?Direction = null;
+        if (object) |options| {
+            if (options.contains("levels")) levels = core.objectUsize(options, "levels") orelse return error.InvalidCommandArgument;
+            if (options.contains("direction")) {
+                const name = core.objectString(options, "direction") orelse return error.InvalidCommandArgument;
+                direction = if (std.mem.eql(u8, name, "up")) .up else .down;
+            }
+        }
+        const lines = try self.getLineNumbers(if (object) |options| options.get("selectionLines") else null);
+        defer self.editor.allocator.free(lines);
         self.refreshFoldingIfDirty();
-        for (lines) |line| try self.state.?.foldLevels(line, levels, direction);
+        const model = self.foldingModel();
+        const count = @max(1, levels orelse 1);
+        if (collapse and levels == null and direction == null) {
+            try model.setCollapseStateUp(true, lines);
+        } else if (direction == .up) {
+            try model.setCollapseStateLevelsUp(collapse, count, lines);
+        } else {
+            try model.setCollapseStateLevelsDown(collapse, count, lines);
+        }
         try self.applyFoldingVisibility();
     }
 
-    pub fn unfoldLines(
-        self: *FoldingController,
-        lines: []const usize,
-        levels: ?usize,
-        direction: ?Direction,
-    ) !void {
-        self.refreshFoldingIfDirty();
-        for (lines) |line| try self.state.?.unfoldLevels(line, levels, direction);
-        try self.applyFoldingVisibility();
-    }
-
-    pub fn toggleFoldLines(self: *FoldingController, lines: []const usize, levels: usize) !void {
-        self.refreshFoldingIfDirty();
-        for (lines) |line| try self.state.?.toggleLevels(line, levels);
-        try self.applyFoldingVisibility();
+    // selectionLines are zero-based. An explicit empty array selects no
+    // regions. An omitted array uses all current selection starts.
+    fn getLineNumbers(self: *FoldingController, requested: ?std.json.Value) ![]usize {
+        const value = requested orelse return self.selectedFoldLines();
+        if (value != .array) return error.InvalidCommandArgument;
+        const lines = try self.editor.allocator.alloc(usize, value.array.items.len);
+        errdefer self.editor.allocator.free(lines);
+        for (value.array.items, lines) |item, *line| {
+            if (item != .integer) return error.InvalidCommandArgument;
+            const index = std.math.cast(usize, item.integer) orelse return error.InvalidCommandArgument;
+            line.* = index +| 1;
+        }
+        return lines;
     }
 
     pub fn createFoldingRangeFromSelection(self: *FoldingController) !void {
@@ -954,13 +985,17 @@ pub const FoldingController = struct {
 
     pub fn foldRecursivelyAtCursor(self: *FoldingController) !void {
         self.refreshFoldingIfDirty();
-        try self.state.?.foldRecursively(self.editor.modelCursorPosition().lineNumber);
+        const lines = try self.selectedFoldLines();
+        defer self.editor.allocator.free(lines);
+        try self.foldingModel().setCollapseStateLevelsDown(true, std.math.maxInt(usize), lines);
         try self.applyFoldingVisibility();
     }
 
     pub fn unfoldRecursivelyAtCursor(self: *FoldingController) !void {
         self.refreshFoldingIfDirty();
-        try self.state.?.unfoldRecursively(self.editor.modelCursorPosition().lineNumber);
+        const lines = try self.selectedFoldLines();
+        defer self.editor.allocator.free(lines);
+        try self.foldingModel().setCollapseStateLevelsDown(false, std.math.maxInt(usize), lines);
         try self.applyFoldingVisibility();
     }
 

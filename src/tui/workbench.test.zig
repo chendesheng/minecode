@@ -23859,6 +23859,18 @@ test "Missing commands: core editing, comment and folding dispatch through the r
 
     try wb.commands.execute("editor.gotoParentFold");
     try std.testing.expectEqual(@as(usize, 1), editor.modelCursorPosition().lineNumber);
+    const host = wb.commands.commandHost();
+    const empty = try std.json.parseFromSlice(std.json.Value, allocator, "[{\"selectionLines\":[]}]", .{});
+    defer empty.deinit();
+    try host.execute(host.context, .{ .id = "editor.fold", .arguments = empty.value });
+    try std.testing.expect(editor.isModelLineVisible(2));
+    const selected = try std.json.parseFromSlice(std.json.Value, allocator, "[{\"selectionLines\":[3],\"levels\":1}]", .{});
+    defer selected.deinit();
+    try host.execute(host.context, .{ .id = "editor.fold", .arguments = selected.value });
+    try std.testing.expect(editor.isModelLineVisible(2));
+    try std.testing.expect(!editor.isModelLineVisible(5));
+    try host.execute(host.context, .{ .id = "editor.unfold", .arguments = selected.value });
+    try std.testing.expect(editor.isModelLineVisible(5));
     try wb.commands.execute("editor.foldLevel1");
     try std.testing.expect(editor.isModelLineVisible(2));
     try std.testing.expect(!editor.isModelLineVisible(5));

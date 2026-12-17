@@ -2899,111 +2899,6 @@ fn currentVisibleRange(editor: *Editor) ?Range {
     return Range.init(start_line, 1, end_line, editor.model.getLineMaxColumn(end_line));
 }
 
-fn isFoldCommand(command: []const u8) bool {
-    return std.mem.eql(u8, command, "editor.fold") or
-        std.mem.eql(u8, command, "editor.unfold") or
-        std.mem.eql(u8, command, "editor.toggleFold") or
-        std.mem.eql(u8, command, "editor.foldRecursively") or
-        std.mem.eql(u8, command, "editor.unfoldRecursively") or
-        std.mem.eql(u8, command, "editor.foldAll") or
-        std.mem.eql(u8, command, "editor.unfoldAll") or
-        std.mem.eql(u8, command, "editor.createFoldingRangeFromSelection") or
-        std.mem.eql(u8, command, "editor.removeManualFoldingRanges");
-}
-
-const core_commands = @import("../../../editor/browser/coreCommands.zig");
-const commandObject = core_commands.commandObject;
-const objectString = core_commands.objectString;
-const objectUsize = core_commands.objectUsize;
-
-fn objectI64(object: std.json.ObjectMap, name: []const u8) ?i64 {
-    const value = object.get(name) orelse return null;
-    return switch (value) {
-        .integer => |number| number,
-        .float => |number| @intFromFloat(@floor(number)),
-        else => null,
-    };
-}
-
-fn selectionLines(editor: *Editor, object: ?std.json.ObjectMap) ![]usize {
-    if (object) |map| {
-        if (map.get("selectionLines")) |value| {
-            if (value == .array) {
-                var result: std.ArrayList(usize) = .empty;
-                errdefer result.deinit(editor.allocator);
-                for (value.array.items) |item| {
-                    if (item != .integer or item.integer < 0) continue;
-                    try result.append(editor.allocator, @min(@as(usize, @intCast(item.integer)) + 1, editor.model.getLineCount()));
-                }
-                if (result.items.len > 0) return try result.toOwnedSlice(editor.allocator);
-                result.deinit(editor.allocator);
-            }
-        }
-    }
-    const selections = try editor.getSelections();
-    defer editor.allocator.free(selections);
-    var result = try editor.allocator.alloc(usize, selections.len);
-    for (selections, 0..) |selection, index| {
-        result[index] = selection.startLineNumber;
-    }
-    return result;
-}
-
-fn applyFoldCommand(editor: *Editor, command: []const u8, args: []const std.json.Value) !bool {
-    const controller = folding.FoldingController.get(editor) orelse return false;
-    if (args.len == 0) {
-        if (std.mem.eql(u8, command, "editor.foldAll")) {
-            try controller.foldAll();
-            return true;
-        }
-        if (std.mem.eql(u8, command, "editor.unfoldAll")) {
-            try controller.unfoldAll();
-            return true;
-        }
-        if (std.mem.eql(u8, command, "editor.createFoldingRangeFromSelection")) {
-            try controller.createFoldingRangeFromSelection();
-            return true;
-        }
-        if (std.mem.eql(u8, command, "editor.removeManualFoldingRanges")) {
-            try controller.removeManualFoldingRanges();
-            return true;
-        }
-    }
-
-    const object = commandObject(args);
-    const levels = if (object) |map| objectUsize(map, "levels") else null;
-    const direction_name = if (object) |map| objectString(map, "direction") else null;
-    const direction: ?folding.Direction = if (direction_name) |name|
-        if (std.mem.eql(u8, name, "up")) .up else .down
-    else
-        null;
-    const lines = try selectionLines(editor, object);
-    defer editor.allocator.free(lines);
-
-    if (std.mem.eql(u8, command, "editor.fold")) {
-        try controller.foldLines(lines, levels, direction);
-    } else if (std.mem.eql(u8, command, "editor.unfold")) {
-        try controller.unfoldLines(lines, levels, direction);
-    } else if (std.mem.eql(u8, command, "editor.toggleFold")) {
-        try controller.toggleFoldLines(lines, levels orelse 1);
-    } else if (std.mem.eql(u8, command, "editor.foldRecursively")) {
-        try controller.foldLines(lines, std.math.maxInt(usize), .down);
-    } else if (std.mem.eql(u8, command, "editor.unfoldRecursively")) {
-        try controller.unfoldLines(lines, std.math.maxInt(usize), .down);
-    } else if (std.mem.eql(u8, command, "editor.foldAll")) {
-        try controller.foldAll();
-    } else if (std.mem.eql(u8, command, "editor.unfoldAll")) {
-        try controller.unfoldAll();
-    } else if (std.mem.eql(u8, command, "editor.createFoldingRangeFromSelection")) {
-        try controller.createFoldingRangeFromSelection();
-    } else if (std.mem.eql(u8, command, "editor.removeManualFoldingRanges")) {
-        try controller.removeManualFoldingRanges();
-    } else {
-        return false;
-    }
-    return true;
-}
-
 fn activateTaskType(context: *anyopaque, arena: Allocator, event: []const u8) !void {
     const self: *Extensions = @ptrCast(@alignCast(context));
     try self.host.rememberActivationEvent(event);
@@ -3050,13 +2945,6 @@ fn executeHostCommand(context: *anyopaque, command: []const u8, command_args: st
     if (std.mem.eql(u8, command, "workbench.action.browser.open") or std.mem.eql(u8, command, "simpleBrowser.show")) {
         try self.services.simple_browser.show(if (args.len > 0 and args[0] == .string) args[0].string else null);
         self.requestRender();
-        return null;
-    }
-    if (isFoldCommand(command)) {
-        if (self.active) |active| {
-            _ = try applyFoldCommand(active.editor, command, args);
-            try self.syncAfterEditorCommand(arena, active.editor);
-        }
         return null;
     }
     if (std.mem.eql(u8, command, "default:type")) {
