@@ -780,7 +780,6 @@ pub const EditorOpening = struct {
         configure_editor: *const fn (*anyopaque, *Editor) void,
         configure_tab: *const fn (*anyopaque, *Tab) void,
         configure_diff_widget: ?*const fn (*anyopaque, *editor_pane.DiffWidget) anyerror!void = null,
-        dispose_diff_widget: ?*const fn (*anyopaque, *editor_pane.DiffWidget) void = null,
         register_working_copy: *const fn (*anyopaque, *Tab) void,
         change_working_copy: ?*const fn (*anyopaque, *editor_mod.EditorDocument, bool) void = null,
         discard_tab: *const fn (*anyopaque, *Tab) void,

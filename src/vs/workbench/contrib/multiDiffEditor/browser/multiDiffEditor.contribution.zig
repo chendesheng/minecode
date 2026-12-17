@@ -158,7 +158,6 @@ pub const MultiDiffEditorOpening = struct {
             .view_factory = self.opening.view_factory,
             .resource_label = resourceLabel,
             .configure_diff = configureMultiDiffWidget,
-            .dispose_diff = disposeMultiDiffWidget,
             .open_file = openMultiDiffFile,
             .open_binary_diff = openMultiDiffBinary,
             .file_toolbar = blk: {
@@ -196,11 +195,6 @@ pub const MultiDiffEditorOpening = struct {
         self.opening.host.configure_editor(self.opening.host.context, widget.original_editor);
         self.opening.host.configure_editor(self.opening.host.context, widget.modified_editor);
         if (self.opening.host.configure_diff_widget) |configure| try configure(self.opening.host.context, widget);
-    }
-
-    fn disposeMultiDiffWidget(context: *anyopaque, widget: *editor_pane.DiffWidget) void {
-        const self: *MultiDiffEditorOpening = @ptrCast(@alignCast(context));
-        if (self.opening.host.dispose_diff_widget) |dispose| dispose(self.opening.host.context, widget);
     }
 
     fn openMultiDiffFile(context: *anyopaque, uri: std.Uri) !void {

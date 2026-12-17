@@ -99,7 +99,6 @@ pub const DiffEditorItemTemplate = struct {
         install_contributions: ?Editor.InstallContributions = null,
         view_factory: *const fn (Allocator, *Editor) anyerror!*View,
         configure_diff: ?*const fn (*anyopaque, *Widget) anyerror!void = null,
-        dispose_diff: ?*const fn (*anyopaque, *Widget) void = null,
         open_file: ?*const fn (*anyopaque, std.Uri) anyerror!void = null,
         open_binary_diff: ?*const fn (*anyopaque, std.Uri, std.Uri) anyerror!void = null,
         file_toolbar: ?FileToolbarHost = null,
@@ -604,7 +603,6 @@ pub const DiffEditorItemTemplate = struct {
             if (self.options_listener) |listener| listener.destroy();
             if (self.editor) |editor| {
                 if (self.size_listener) |listener| listener.dispose();
-                if (self.template.host.dispose_diff) |dispose| dispose(self.template.host.context, editor);
                 editor.setDiffModel(null) catch {};
                 self.editor = null;
             }

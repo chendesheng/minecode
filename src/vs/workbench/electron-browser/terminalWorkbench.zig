@@ -1025,15 +1025,6 @@ pub const TerminalWorkbench = struct {
                         try widget.attachGutterServices(&host.menu_service, host.core.context_keys.getContext(), host.context_menu_api);
                     }
                 }.configure,
-                .dispose_diff_widget = struct {
-                    fn dispose(context: *anyopaque, widget: *@import("../browser/parts/editor/editorPane.zig").DiffWidget) void {
-                        const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        if (host.editor_status) |status| {
-                            status.detachDisposedEditor(widget.original_editor);
-                            status.detachDisposedEditor(widget.modified_editor);
-                        }
-                    }
-                }.dispose,
                 .register_working_copy = struct {
                     fn register(context: *anyopaque, tab: *Tab) void {
                         const host: *TerminalWorkbench = @ptrCast(@alignCast(context));

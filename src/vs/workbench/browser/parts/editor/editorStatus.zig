@@ -6,10 +6,10 @@ const indentation_actions = @import("../../../../editor/contrib/indentation/brow
 // indentation, encoding, EOL and language labels, and registers the commands
 // that open the corresponding quick picks. The terminal port keeps the same
 // controller shape: It owns the status-bar entries and the picker actions, and
-// the TUI supplies a narrow `IEditorStatusTarget` adapter for its active
-// editor. DOM listeners, the editor service, notifications and language
-// detection are replaced by explicit `update()` calls from the workbench.
+// the active pane supplies an IEditorStatusTarget. A pooled Multi Diff
+// widget can release its model before the pane itself closes.
 
+const SignalSubscription = @import("../../../../base/common/event.zig").SignalSubscription;
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const StatusbarService = @import("../statusbar/statusbarPart.zig").StatusbarService;
@@ -27,7 +27,7 @@ const Position = @import("../../../../editor/common/core/position.zig").Position
 const Range = @import("../../../../editor/common/core/range.zig").Range;
 const CursorColumns = @import("../../../../editor/common/core/cursorColumns.zig").CursorColumns;
 const ICursorPositionChangedEvent = @import("../../../../editor/common/cursorEvents.zig").ICursorPositionChangedEvent;
-const InternalModelContentChangeEvent = @import("../../../../editor/common/textModelEvents.zig").InternalModelContentChangeEvent;
+const ModelContentChangedEvent = @import("../../../../editor/common/textModelEvents.zig").ModelContentChangedEvent;
 const ModelOptionsChangedEvent = @import("../../../../editor/common/textModelEvents.zig").ModelOptionsChangedEvent;
 const ModelLanguageChangedEvent = @import("../../../../editor/common/textModelEvents.zig").ModelLanguageChangedEvent;
 
@@ -50,6 +50,7 @@ pub const StatusChange = enum { selection, indentation, encoding, eol, language 
 pub const StatusListener = struct {
     context: *anyopaque,
     on_change: *const fn (*anyopaque, StatusChange) void,
+    on_dispose: *const fn (*anyopaque) void,
 };
 const TabFocus = @import("../../../../editor/browser/config/tabFocus.zig").TabFocus;
 const IDisposable = @import("../../../../base/common/lifecycle.zig").IDisposable;
@@ -57,8 +58,6 @@ const EditorService = @import("../../../services/editor/browser/editorService.zi
 const Tab = @import("editorPane.zig").Tab;
 const EditorInput = @import("../../../common/editor/editorInput.zig").EditorInput;
 
-/// The portable editor surface used by the status controller. `codeEditorWidgetTerminal.zig`
-/// implements this adapter; the controller never imports the terminal editor.
 pub const IEditorStatusTarget = struct {
     context: *anyopaque,
     selection: *const fn (context: *anyopaque) SelectionStatus,
@@ -94,6 +93,7 @@ pub const EditorStatus = struct {
     editor_service: ?EditorService = null,
     active_pane: ?*Tab = null,
     pane_dispose_listener: ?usize = null,
+    control_listener: ?SignalSubscription = null,
     active_listener: ?usize = null,
     visible_listener: ?usize = null,
     tab_focus: ?*TabFocus = null,
@@ -224,7 +224,7 @@ pub const EditorStatus = struct {
     }
 
     /// Mirrors EditorStatus.registerListeners and updateStatusBar. The
-    /// terminal's visible-pane event replaces onDidChangeControl.
+    /// terminal also signals visibility changes for virtualized controls.
     pub fn bindActiveEditor(self: *EditorStatus, service: EditorService) !void {
         self.editor_service = service;
         self.active_listener = try service.onDidActiveEditorChange().listen(self, onActiveEditorChanged);
@@ -242,6 +242,8 @@ pub const EditorStatus = struct {
         if (self.active_pane) |pane| {
             if (self.pane_dispose_listener) |id| pane.unlistenWillDispose(id);
         }
+        if (self.control_listener) |listener| listener.dispose();
+        self.control_listener = null;
         self.active_pane = null;
         self.pane_dispose_listener = null;
     }
@@ -259,16 +261,17 @@ pub const EditorStatus = struct {
             if (pane) |active| {
                 self.pane_dispose_listener = try active.listenWillDispose(self, onActivePaneDisposed);
                 self.active_pane = active;
+                errdefer self.detachActivePane();
+                self.control_listener = try active.interface().on_did_change_control.?.listenSignal(self, updateActiveEditor);
             }
         }
         const editor = if (pane) |active| active.codeEditorControl() else null;
-        try self.update(if (editor) |active| createTarget(active) else null);
+        try self.update(if (editor != null and editor.?.hasModel()) createTarget(editor.?) else null);
     }
 
-    /// A virtualized editor control can be disposed while its composite pane
-    /// remains active. Release the status-target event subscriptions first.
-    pub fn detachDisposedEditor(self: *EditorStatus, editor: *anyopaque) void {
-        if (self.target) |target| if (target.context == editor) self.update(null) catch {};
+    fn onTargetDisposed(context: *anyopaque) void {
+        const self: *EditorStatus = @ptrCast(@alignCast(context));
+        self.update(null) catch {};
     }
 
     fn onTargetChanged(context: *anyopaque, change: StatusChange) void {
@@ -290,6 +293,7 @@ pub const EditorStatus = struct {
                 if (value.subscribe) |subscribe| self.active_editor_listeners = try subscribe(value.context, self.allocator, .{
                     .context = self,
                     .on_change = onTargetChanged,
+                    .on_dispose = onTargetDisposed,
                 });
             }
         } else self.target = target;
@@ -732,15 +736,40 @@ const StatusSubscription = struct {
     content_id: usize = undefined,
     options_id: usize = undefined,
     language_id: usize = undefined,
-    encoding_id: usize = undefined,
+    encoding: ?SignalSubscription = null,
+    will_change: SignalSubscription = undefined,
+    changed: SignalSubscription = undefined,
+    will_dispose: SignalSubscription = undefined,
 
     fn dispose(self: *StatusSubscription) void {
+        self.will_dispose.dispose();
+        self.changed.dispose();
+        self.will_change.dispose();
+        self.detachEncoding();
         self.editor.on_did_change_cursor_position.unlisten(self.cursor_id);
-        self.editor.model.removeDidChangeContentListener(self.content_id);
-        self.editor.model.removeDidChangeOptionsListener(self.options_id);
-        self.editor.model.removeDidChangeLanguageListener(self.language_id);
-        self.editor.document.on_did_change_encoding.unlisten(self.encoding_id);
+        self.editor.on_did_change_model_content.unlisten(self.content_id);
+        self.editor.on_did_change_model_options.unlisten(self.options_id);
+        self.editor.on_did_change_model_language.unlisten(self.language_id);
         self.allocator.destroy(self);
+    }
+
+    fn onDispose(self: *StatusSubscription) !void {
+        self.listener.on_dispose(self.listener.context);
+    }
+
+    fn detachEncoding(self: *StatusSubscription) void {
+        if (self.encoding) |listener| listener.dispose();
+        self.encoding = null;
+    }
+
+    fn onWillChangeModel(self: *StatusSubscription) !void {
+        self.detachEncoding();
+    }
+
+    fn onModelChanged(self: *StatusSubscription) !void {
+        if (!self.editor.hasModel()) return self.onDispose();
+        self.encoding = try self.editor.document.on_did_change_encoding.listenDisposable(self, onEncoding);
+        inline for (std.meta.tags(StatusChange)) |change| self.notify(change);
     }
 
     fn notify(self: *StatusSubscription, change: StatusChange) void {
@@ -750,11 +779,11 @@ const StatusSubscription = struct {
     fn onCursor(_: ICursorPositionChangedEvent, self: *StatusSubscription) !void {
         self.notify(.selection);
     }
-    fn onContent(event: InternalModelContentChangeEvent, self: *StatusSubscription) !void {
+    fn onContent(event: ModelContentChangedEvent, self: *StatusSubscription) !void {
         self.notify(.eol);
         const selections = try self.editor.getSelections();
         defer self.editor.allocator.free(selections);
-        for (event.contentChangedEvent.changes.items) |change| {
+        for (event.changes.items) |change| {
             for (selections) |selection| {
                 const range = Range.init(selection.startLineNumber, selection.startColumn, selection.endLineNumber, selection.endColumn);
                 if (@import("../../../../editor/common/core/range.zig").areIntersecting(&range, &change.range)) {
@@ -782,13 +811,19 @@ fn statusSubscribe(context: *anyopaque, allocator: Allocator, listener: StatusLi
     subscription.* = .{ .allocator = allocator, .editor = editor, .listener = listener };
     subscription.cursor_id = try editor.on_did_change_cursor_position.listen(subscription, StatusSubscription.onCursor);
     errdefer editor.on_did_change_cursor_position.unlisten(subscription.cursor_id);
-    subscription.content_id = try editor.model.onDidChangeContentWithContextId(subscription, StatusSubscription.onContent);
-    errdefer editor.model.removeDidChangeContentListener(subscription.content_id);
-    subscription.options_id = try editor.model.listenDidChangeOptions(subscription, StatusSubscription.onOptions);
-    errdefer editor.model.removeDidChangeOptionsListener(subscription.options_id);
-    subscription.language_id = try editor.model.listenDidChangeLanguage(subscription, StatusSubscription.onLanguage);
-    errdefer editor.model.removeDidChangeLanguageListener(subscription.language_id);
-    subscription.encoding_id = try editor.document.on_did_change_encoding.listen(subscription, StatusSubscription.onEncoding);
+    subscription.content_id = try editor.on_did_change_model_content.listen(subscription, StatusSubscription.onContent);
+    errdefer editor.on_did_change_model_content.unlisten(subscription.content_id);
+    subscription.options_id = try editor.on_did_change_model_options.listen(subscription, StatusSubscription.onOptions);
+    errdefer editor.on_did_change_model_options.unlisten(subscription.options_id);
+    subscription.language_id = try editor.on_did_change_model_language.listen(subscription, StatusSubscription.onLanguage);
+    errdefer editor.on_did_change_model_language.unlisten(subscription.language_id);
+    subscription.will_change = try editor.on_will_change_model.listenSignal(subscription, StatusSubscription.onWillChangeModel);
+    errdefer subscription.will_change.dispose();
+    subscription.changed = try editor.on_did_change_model.listenSignal(subscription, StatusSubscription.onModelChanged);
+    errdefer subscription.changed.dispose();
+    subscription.will_dispose = try editor.on_will_dispose.listenSignal(subscription, StatusSubscription.onDispose);
+    errdefer subscription.will_dispose.dispose();
+    subscription.encoding = try editor.document.on_did_change_encoding.listenDisposable(subscription, StatusSubscription.onEncoding);
     return IDisposable.from(StatusSubscription, subscription, StatusSubscription.dispose);
 }
 
@@ -935,4 +970,45 @@ test "EditorStatus: active target reports the snapshot display line" {
     try std.testing.expectEqual(@as(usize, 10), target.selection(target.context).line);
     editor.clearLineNumberMap();
     try std.testing.expectEqual(@as(usize, 1), target.selection(target.context).line);
+}
+
+test "EditorStatus: retained widget follows its new model and releases the target on unbind" {
+    const a = std.testing.allocator;
+    const editor = try Editor.createFromText(a, std.testing.io, "first", "one.txt", 40, 6);
+    defer {
+        editor.deinit();
+        a.destroy(editor);
+    }
+    const old = editor.document;
+    old.retain();
+    defer old.release();
+    const next = try editor_mod.EditorDocument.createFromText(a, std.testing.io, "two.txt", "second", try std.Uri.parse("test:/two.txt"));
+    defer next.release();
+    const Observer = struct {
+        languages: usize = 0,
+        subscription: IDisposable = .none,
+        fn changed(ctx: *anyopaque, change: StatusChange) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            if (change == .language) self.languages += 1;
+        }
+        fn detach(ctx: *anyopaque) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.subscription.dispose();
+            self.subscription = .none;
+        }
+    };
+    var observer: Observer = .{};
+    observer.subscription = try statusSubscribe(editor, a, .{ .context = &observer, .on_change = Observer.changed, .on_dispose = Observer.detach });
+    defer observer.subscription.dispose();
+    try editor.setModel(next);
+    const after_swap = observer.languages;
+    try std.testing.expect(after_swap > 0);
+    old.model.setLanguage("markdown");
+    try std.testing.expectEqual(after_swap, observer.languages);
+    next.model.setLanguage("json");
+    try std.testing.expectEqual(after_swap + 1, observer.languages);
+    try editor.setModel(null);
+    try editor.setModel(old);
+    old.model.setLanguage("json");
+    try std.testing.expectEqual(after_swap + 1, observer.languages);
 }
