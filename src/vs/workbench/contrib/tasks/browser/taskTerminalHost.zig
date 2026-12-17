@@ -1,7 +1,6 @@
-// Terminal ownership for the local task service. The tasks owner keeps the
-// service instance, recent-task persistence, task-to-terminal reuse state and
-// all terminal callbacks that were previously fields of TerminalWorkbench.
-// The workbench supplies narrow terminal lifecycle callbacks in `Host`.
+// Terminal bindings for src/vs/workbench/contrib/tasks/browser/terminalTaskSystem.ts
+// and abstractTaskService.ts. The delayed service borrows the terminal,
+// workspace and editor services for the lifetime of the window.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Value = std.json.Value;
@@ -9,16 +8,13 @@ const Value = std.json.Value;
 const storage_mod = @import("../../../../platform/storage/common/storage.zig");
 const Window = @import("../../../../base/common/windowDispatch.zig");
 const CommandRegistry = @import("../../../browser/commands.zig").CommandRegistry;
-const QuickInputService = @import("../../../../platform/quickinput/browser/quickInputService.zig").QuickInputService;
+const QuickAccessService = @import("../../quickaccess/browser/quickAccess.zig").QuickAccessService;
 const WorkspaceContextService = @import("../../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService;
 const MarkerService = @import("../../../../platform/markers/common/markerService.zig").MarkerService;
 const files = @import("../../../../platform/files/common/files.zig");
 const OutputService = @import("../../output/browser/outputServices.zig").OutputService;
 const TextFileService = @import("../../../services/textfile/common/textFileService.zig").TextFileService;
 const editor_service_mod = @import("../../../services/editor/browser/editorService.zig");
-const editor_group_view = @import("../../../browser/parts/editor/editorGroupView.zig");
-const editor_part = @import("../../../browser/parts/editor/editorPart.zig");
-const editor_pane = @import("../../../browser/parts/editor/editorPane.zig");
 const terminal_service_mod = @import("../../terminal/browser/terminalService.zig");
 const TerminalController = @import("../../terminal/browser/terminalWindowController.zig").Controller;
 const TerminalInstance = terminal_service_mod.TerminalInstance;
@@ -36,16 +32,13 @@ const contextkey = @import("../../../../platform/contextkey/common/contextkey.zi
 
 const task_recent_storage_key = "workbench.tasks.recent";
 
-const GroupPane = editor_group_view.EditorGroupView(*editor_pane.Tab);
-
-/// Narrow terminal lifecycle surface supplied by the terminal workbench.
 pub const Host = struct {
-    context: *anyopaque,
+    surface: *@import("ui").Window,
     allocator: Allocator,
     io: std.Io,
     window: *Window.Queue,
     commands: *CommandRegistry,
-    quick_input: *QuickInputService,
+    quick_access: *QuickAccessService,
     workspace: *WorkspaceContextService,
     marker_service: ?*MarkerService,
     file_service: files.IFileService,
@@ -54,13 +47,8 @@ pub const Host = struct {
     configuration: configuration_mod.IConfigurationService,
     text_files: *TextFileService,
     editors: *editor_service_mod.EditorService,
-    part: *editor_part.EditorPart(GroupPane),
     user_settings_paths: []const []const u8,
     terminals: *TerminalController,
-    request_frame: *const fn (*anyopaque) void,
-    is_quick_input_visible: *const fn (*anyopaque) bool,
-    open_path_with_options: *const fn (*anyopaque, []const u8, editor_service_mod.OpenOptions) anyerror!void,
-    workspace_folder_path: *const fn (*anyopaque) ?[]const u8,
 };
 
 pub const Controller = struct {
@@ -104,7 +92,7 @@ pub const Controller = struct {
         }
         const service = try self.host.allocator.create(task_service_mod.AbstractTaskService);
         errdefer self.host.allocator.destroy(service);
-        try service.initService(self.host.allocator, self.host.commands, self.host.quick_input, &.{}, .{
+        try service.initService(self.host.allocator, self.host.commands, self.host.quick_access.inputService(), &.{}, .{
             .context = self,
             .window = self.host.window,
             .workspace = .{ .context = self.host.workspace, .io = self.host.io },
@@ -195,7 +183,7 @@ pub const Controller = struct {
 
     fn taskQuickInputVisibleHost(context: *anyopaque) bool {
         const self: *Controller = @ptrCast(@alignCast(context));
-        return self.host.is_quick_input_visible(self.host.context);
+        return self.host.quick_access.isOpen();
     }
 
     fn setTaskConfigurationHost(context: *anyopaque, key: []const u8, value: []const u8) anyerror!void {
@@ -208,21 +196,9 @@ pub const Controller = struct {
         if (!try self.host.editors.saveAll(self.host.window, false)) return error.SaveFailed;
     }
 
-    fn openOutputPathHost(context: *anyopaque, path: []const u8) void {
-        const self: *Controller = @ptrCast(@alignCast(context));
-        if (std.fs.path.isAbsolute(path)) {
-            self.host.open_path_with_options(self.host.context, path, .{ .force_text = true }) catch {};
-            return;
-        }
-        const root = self.host.workspace_folder_path(self.host.context) orelse return;
-        const full = std.fs.path.join(self.host.allocator, &.{ root, path }) catch return;
-        defer self.host.allocator.free(full);
-        self.host.open_path_with_options(self.host.context, full, .{ .force_text = true }) catch {};
-    }
-
     fn isTaskResourceOpen(context: ?*anyopaque, path: []const u8) bool {
         const self: *Controller = @ptrCast(@alignCast(context orelse return false));
-        return (editor_service_mod.EditorService{ .part = self.host.part }).findOpenFileTab(self.host.io, path) != null;
+        return self.host.editors.findOpenFileTab(self.host.io, path) != null;
     }
 
     fn resolveTaskConfigVariable(context: *anyopaque, a: std.mem.Allocator, key: []const u8) anyerror!?[]const u8 {
@@ -301,7 +277,7 @@ pub const Controller = struct {
         const reveal = task_types.field(presentation, "reveal");
         const focus = task_types.field(presentation, "focus");
         if (reveal != .integer or reveal.integer == 1) try self.host.terminals.revealTerminal(reused.id, !(focus == .bool and focus.bool));
-        self.host.request_frame(self.host.context);
+        self.host.surface.requestPresentation();
         return reused;
     }
 
@@ -326,7 +302,7 @@ pub const Controller = struct {
         const focus = task_types.field(presentation, "focus");
         const show = reveal != .integer or reveal.integer == 1;
         if (show) try self.host.terminals.revealTerminal(instance.id, !(focus == .bool and focus.bool));
-        self.host.request_frame(self.host.context);
+        self.host.surface.requestPresentation();
         return instance;
     }
 
@@ -343,7 +319,9 @@ pub const Controller = struct {
     fn tasksConfigPath(self: *Controller, file: task_service_mod.TaskConfigFile) !?[]u8 {
         switch (file) {
             .workspace => {
-                const folder = self.host.workspace_folder_path(self.host.context) orelse return null;
+                const folders = self.host.workspace.getWorkspace().folders.items;
+                if (folders.len == 0) return null;
+                const folder = folders[0].resource;
                 return try language_common.folderConfigPath(self.host.allocator, folder, "tasks.json");
             },
             .user => {
@@ -364,7 +342,7 @@ pub const Controller = struct {
         if (!self.host.text_files.exists(path)) {
             self.host.text_files.write(path, "{\n\t\"version\": \"2.0.0\",\n\t\"tasks\": []\n}\n") catch {};
         }
-        try self.host.open_path_with_options(self.host.context, path, .{});
+        try self.host.editors.interface().openEditor(path, .{});
     }
 
     fn userTasksPath(host: *const Host) !?[]u8 {

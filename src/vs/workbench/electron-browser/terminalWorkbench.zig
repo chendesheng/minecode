@@ -2785,31 +2785,13 @@ pub const TerminalWorkbench = struct {
     }
 
     fn initTaskService(self: *TerminalWorkbench) !void {
-        const Adapter = struct {
-            fn requestFrame(context: *anyopaque) void {
-                const window: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                window.requestFrame();
-            }
-            fn openPathWithOptions(context: *anyopaque, path: []const u8, options: editor_service_mod.OpenOptions) anyerror!void {
-                const window: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                try window.openPathWithOptions(path, options);
-            }
-            fn workspaceFolderPath(context: *anyopaque) ?[]const u8 {
-                const window: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                return window.workspaceFolderPath();
-            }
-            fn quickInputVisible(context: *anyopaque) bool {
-                const window: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                return window.quick_access.isOpen();
-            }
-        };
         self.task_host = .{ .instantiation_service = self.instantiation, .host = .{
-            .context = self,
+            .surface = self.ui_window,
             .allocator = self.allocator,
             .io = self.io,
             .window = &self.window_events,
             .commands = &self.commands,
-            .quick_input = self.quick_access.inputService(),
+            .quick_access = self.quick_access,
             .workspace = self.workspace,
             .marker_service = &self.marker_service,
             .file_service = self.file_service_api,
@@ -2818,13 +2800,8 @@ pub const TerminalWorkbench = struct {
             .configuration = self.configuration_api,
             .text_files = &self.text_file_service,
             .editors = &self.editors,
-            .part = self.part,
             .user_settings_paths = self.user_settings_paths,
             .terminals = &self.terminal_controller,
-            .request_frame = Adapter.requestFrame,
-            .is_quick_input_visible = Adapter.quickInputVisible,
-            .open_path_with_options = Adapter.openPathWithOptions,
-            .workspace_folder_path = Adapter.workspaceFolderPath,
         } };
         try self.task_host.?.init();
     }
