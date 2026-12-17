@@ -7,8 +7,7 @@ const api = @import("contextView.zig");
 pub const ContextViewService = struct {
     pub const before_paint_order: i32 = 86;
 
-    host: *anyopaque,
-    active_container: *const fn (*anyopaque) ?*ui.Node,
+    layout_service: @import("../../layout/browser/layoutService.zig").ILayoutService,
     element: ?*ui.Node = null,
     delegate: ?api.Delegate = null,
     ui_window: ?*ui.Window = null,
@@ -20,7 +19,7 @@ pub const ContextViewService = struct {
 
     fn show(context: *anyopaque, delegate: api.Delegate) !void {
         const self: *@This() = @ptrCast(@alignCast(context));
-        const parent = self.active_container(self.host) orelse return error.MissingContainer;
+        const parent = self.layout_service.activeContainer() orelse return error.MissingContainer;
         hide(self);
         const view = self.element orelse blk: {
             const view = try parent.ownerDocument().createElement(.div);

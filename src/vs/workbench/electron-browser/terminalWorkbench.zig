@@ -875,7 +875,7 @@ pub const TerminalWorkbench = struct {
         errdefer self.default_editor_registration.dispose();
         self.markdown_preview_registration = try MarkdownPreviewManager.registerCustomEditor(self.editor_resolver_api);
         errdefer self.markdown_preview_registration.dispose();
-        self.context_view_service = .{ .host = self, .active_container = quickActiveContainer };
+        self.context_view_service = .{ .layout_service = self.layout.interface().base };
         self.context_view_api = self.context_view_service.interface();
         errdefer self.context_view_service.deinit();
         try self.breadcrumbs.init(allocator, self.io, self.part, self.workspace, outlines, .{

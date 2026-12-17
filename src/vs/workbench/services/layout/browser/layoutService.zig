@@ -19,6 +19,8 @@ pub const layout_service_id = @import("../../../../platform/instantiation/common
 pub const Direction = @import("../../../../base/browser/ui/grid/grid.zig").Direction;
 
 pub const IWorkbenchLayoutService = struct {
+    /// Platform consumers receive this subset of the same layout instance.
+    base: @import("../../../../platform/layout/browser/layoutService.zig").ILayoutService,
     context: *anyopaque,
     layout_fn: *const fn (*anyopaque) void,
     get_side_bar_position: *const fn (*anyopaque) Position,
