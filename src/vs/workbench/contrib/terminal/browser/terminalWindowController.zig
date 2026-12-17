@@ -207,7 +207,11 @@ pub const Controller = struct {
 
     pub fn syncFocusedInstance(self: *Controller, blocked: bool) void {
         if (self.service) |service| {
-            _ = service.setFocusedInstance(if (blocked) null else self.focusedTerminal());
+            const focused = if (blocked) null else self.focusedTerminal();
+            _ = service.setFocusedInstance(focused);
+            // TerminalInstance._setFocus projects the scoped key of the
+            // instance receiving input. A modal surface blurs the terminal.
+            if (self.context_keys_initialized) self.context_keys.focus.set(.{ .boolean = focused != null });
             if (!blocked and self.host.panel_part.hasCompositeFocus(TERMINAL_CONTAINER_ID) and self.panelActive()) self.tabbed_view.focusActive();
         }
     }
@@ -224,10 +228,6 @@ pub const Controller = struct {
     pub fn panelActive(self: *const Controller) bool {
         const panel = self.host.panel_part;
         return panel.isVisible() and std.mem.eql(u8, panel.pane.active_id orelse return false, TERMINAL_CONTAINER_ID);
-    }
-
-    pub fn terminalFocused(self: *const Controller) bool {
-        return self.focusedTerminal() != null;
     }
 
     pub fn focusedTerminal(self: *const Controller) ?*TerminalInstance {

@@ -19,6 +19,7 @@ pub const TerminalContextKeysHandler = struct {
     panel: *PanelPart,
     layout: IWorkbenchLayoutService,
     service: ?*TerminalService = null,
+    focus: contextkey.IContextKey,
     is_open: contextkey.IContextKey,
     count: contextkey.IContextKey,
     group_count: contextkey.IContextKey,
@@ -35,6 +36,7 @@ pub const TerminalContextKeysHandler = struct {
             .part = part,
             .panel = panel,
             .layout = layout,
+            .focus = try keys.createKey(Keys.Focus, .{ .boolean = false }),
             .is_open = try keys.createKey(Keys.IsOpen, .{ .boolean = false }),
             .count = try keys.createKey(Keys.Count, .{ .number = 0 }),
             .group_count = try keys.createKey(Keys.GroupCount, .{ .number = 0 }),
@@ -79,6 +81,7 @@ pub const TerminalContextKeysHandler = struct {
     fn update(self: *TerminalContextKeysHandler) !void {
         const count = if (self.service) |service| service.instanceCount() else 0;
         const group_count = if (self.service) |service| service.group.groupCount() else 0;
+        if (count == 0) self.focus.reset();
         self.is_open.set(.{ .boolean = count > 0 });
         if (count > 0) self.has_been_created.set(.{ .boolean = true });
         self.count.set(.{ .number = @floatFromInt(count) });

@@ -496,7 +496,6 @@ pub fn registerEditorTitleContext(registry: *@import("../../../../platform/actio
 }
 
 const terminal_available = contextkey.Expr{ .Or = @constCast(&[_]*const contextkey.Expr{ &terminal_keys.process_supported, &terminal_keys.terminal_has_been_created }) };
-const terminal_focus = contextkey.Expr{ .Defined = "terminalFocus" };
 const key_codes = @import("../../../../base/common/keyCodes.zig");
 const bindings = @import("../../../../platform/keybinding/common/keybindingsRegistry.zig");
 
@@ -507,7 +506,7 @@ fn scrollAction(comptime top: bool) actions.Action2 {
     action.keybindings = comptime &.{.{
         .id = id,
         .weight = @backingInt(bindings.KeybindingWeight.WorkbenchContrib),
-        .when = &terminal_focus,
+        .when = &terminal_keys.focus,
         .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key), .linux = .{ .primary = key_codes.KeyMod.Shift | @backingInt(key) } },
     }};
     return action;

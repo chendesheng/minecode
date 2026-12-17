@@ -5,6 +5,7 @@
 const contextkey = @import("../../../../platform/contextkey/common/contextkey.zig");
 
 pub const TerminalContextKeyStrings = struct {
+    pub const Focus = "terminalFocus";
     pub const IsOpen = "terminalIsOpen";
     pub const Count = "terminalCount";
     pub const GroupCount = "terminalGroupCount";
@@ -16,6 +17,7 @@ pub const TerminalContextKeyStrings = struct {
 };
 
 pub const TerminalContextKeys = struct {
+    pub const focus: contextkey.Expr = .{ .Defined = TerminalContextKeyStrings.Focus };
     pub const is_open: contextkey.Expr = .{ .Defined = TerminalContextKeyStrings.IsOpen };
     pub const group_count: contextkey.Expr = .{ .Defined = TerminalContextKeyStrings.GroupCount };
     pub const process_supported: contextkey.Expr = .{ .Defined = TerminalContextKeyStrings.ProcessSupported };

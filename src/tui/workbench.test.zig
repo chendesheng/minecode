@@ -13809,6 +13809,7 @@ test "Workbench: terminal editor moves the live instance between hosts and close
     try std.testing.expectEqual(@as(usize, 1), workbench.terminal_controller.count());
     const keys = &workbench.context_keys;
     try std.testing.expect(keys.getValue("terminalEditorActive").boolean);
+    try std.testing.expect(keys.getValue("terminalFocus").boolean);
     try std.testing.expectEqual(@as(f64, 1), keys.getValue("terminalCount").number);
     try std.testing.expectEqual(@as(f64, 0), keys.getValue("terminalGroupCount").number);
     try std.testing.expectEqual(instance, workbench.terminal_controller.focusedTerminal().?);
@@ -13850,6 +13851,7 @@ test "Workbench: terminal editor moves the live instance between hosts and close
     try std.testing.expect(view.terminals.element != null and doc.focusedElement() == view.terminals.element);
     try std.testing.expect(dispatchWindowKey(workbench, &key));
     try std.testing.expectEqual(@as(usize, 5), inputs);
+    try std.testing.expect(keys.getValue("terminalFocus").boolean);
     listener.dispose();
     var detached = ui.MouseEvent{ .kind = .down, .button = .left, .x = press.x, .y = press.y };
     workbench.ui_window.document().dispatchMouse(element, &detached);
@@ -13859,6 +13861,7 @@ test "Workbench: terminal editor moves the live instance between hosts and close
     try std.testing.expectEqual(@as(usize, 1), workbench.terminal_controller.count());
     try workbench.terminal_controller.killTerminal();
     try std.testing.expectEqual(@as(usize, 0), workbench.terminal_controller.count());
+    try std.testing.expect(!keys.getValue("terminalFocus").boolean);
 }
 
 test "Workbench: sidebar and single editor have outlines with and without cell borders" {
