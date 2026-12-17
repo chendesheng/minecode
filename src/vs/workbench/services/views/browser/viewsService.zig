@@ -238,7 +238,13 @@ pub const ViewsService = struct {
             .sidebar => &self.sidebar.pane,
             .auxiliary_bar => return null,
         };
-        const body = part.bodies.get(container) orelse return null;
+        // openView resolves the active descriptor before opening its
+        // composite. A lazy container has no body until that first open.
+        const body = part.bodies.get(container) orelse {
+            const composite = part.getPaneComposite(container) orelse return null;
+            if (composite.factory == null) return null;
+            return .{ .container = container, .location = location, .pane_id = descriptor.id };
+        };
         if (body.single_view) |view| {
             if (!std.mem.eql(u8, view.id, id)) return null;
             return .{ .container = container, .location = location };
