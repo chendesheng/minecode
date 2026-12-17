@@ -3698,5 +3698,65 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             try std.testing.expectEqual(0, changes.items.count());
             try std.testing.expectEqual(0, workbench.scm.quick_diff_api.?.providers().len);
         }
+
+        test "Workbench: shutdown disposes Quick Diff while the decorated editor is alive" {
+            const a = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            var root_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            const root = root_buffer[0..try tmp.dir.realPath(io, &root_buffer)];
+            if (!try runGitTest(a, root, &.{"init"})) return error.SkipZigTest;
+            try tmp.dir.writeFile(io, .{ .sub_path = "main.zig", .data = "pub fn main() void {}\n" });
+            const path = try std.fs.path.join(a, &.{ root, "main.zig" });
+            defer a.free(path);
+            const window = try TestWindow.init(a, io, &.{path}, 80, 24);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.initSidebar(root);
+            const editor = wb.activeTab().?.editor;
+            try std.testing.expect(wb.quick_diff.instance == null);
+            try restoreContributions(wb);
+            try std.testing.expect(wb.quick_diff.instance != null);
+            try std.testing.expectEqual(@as(usize, 0), editor.lineDecorationsWidth());
+            try git_fixture.init(wb);
+            try std.testing.expect(editor.lineDecorationsWidth() > 0);
+            wb.lifecycle.shutdown(.quit);
+            try std.testing.expectEqual(@as(usize, 0), editor.lineDecorationsWidth());
+            try std.testing.expect(wb.quick_diff.instance == null);
+            try std.testing.expect(wb.core.instantiation_ready);
+        }
+
+        test "Workbench: Git diff reads the resolved working document without a file tab" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            var root_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            const root = root_buf[0..try tmp.dir.realPath(io, &root_buf)];
+            if (!try runGitTest(allocator, root, &.{"init"})) return error.SkipZigTest;
+            try tmp.dir.writeFile(io, .{ .sub_path = "working.txt", .data = "old\x00binary" });
+            const path = try std.fs.path.join(allocator, &.{ root, "working.txt" });
+            defer allocator.free(path);
+            const window = try TestWindow.init(allocator, io, &.{}, 100, 24);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.initSidebar(root);
+            pumpSidebarForTests(wb);
+            try git_fixture.init(wb);
+
+            // Only the resolver holds a text document. A disk read would encounter
+            // binary content and fail the comparison with the empty side.
+            const uri = std.Uri{ .scheme = "file", .path = .{ .raw = path } };
+            var reference = try wb.text_model_api.createModelFromText(uri, path, "live text\n", null, false);
+            defer reference.dispose();
+            try std.testing.expect(wb.findOpenInput(path) == null);
+            try wb.workspace_extensions.git.commands.openDiff(path, .empty, .working);
+            try pumpDiffForTests(wb);
+            const tab = wb.activeTab() orelse return error.MissingWorkingDiff;
+            const diff = tab.diff orelse return error.MissingWorkingDiff;
+            try std.testing.expectEqual(reference.object.textEditorModel, diff.widget.modified_editor.model);
+            try expectLine(diff.widget.modified_editor.model, 1, "live text");
+        }
     };
 }
