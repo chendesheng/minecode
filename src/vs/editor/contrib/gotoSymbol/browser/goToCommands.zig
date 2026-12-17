@@ -232,12 +232,16 @@ pub const SymbolNavigationActionHost = struct {
     workspace: *const @import("../../../../platform/workspace/common/workspace.zig").Workspace,
     host: struct {
         context: *anyopaque,
-        open_link: *const fn (*anyopaque, @import("../../../common/languages.zig").LocationLink) anyerror!void,
-        open_link_side: ?*const fn (*anyopaque, LocationLink) anyerror!void = null,
         show_peek: ?*const fn (*anyopaque, []const LocationLink, Position, []const u8) void = null,
         close_peek: ?*const fn (*anyopaque) void = null,
         open_peek: ?*const fn (*anyopaque) void = null,
     },
+    pending_locations: ?struct {
+        links: []LocationLink,
+        multiple: @FieldType(GenericLocationsArgs, "multiple"),
+        no_results_message: ?[]const u8,
+        open_in_peek: bool,
+    } = null,
     pending_references: ?*ReferencesModel = null,
     pending_open_side: bool = false,
     window: ?*window_dispatch.Queue = null,
@@ -335,16 +339,42 @@ pub const SymbolNavigationActionHost = struct {
         const arena = self.arena.allocator();
         const Range = @import("../../../common/core/range.zig").Range;
         const start = Range.fromPositions(args.position, args.position);
-        try self.host.open_link(self.host.context, .{ .uri = args.resource, .range = start, .target_selection_range = start, .range_utf16 = start, .target_selection_range_utf16 = start });
-        const editor = self.activeEditor() orelse return error.EditorUnavailable;
-        const current_uri = try std_uri.resourceKey(arena, editor.model.uri());
-        if (!std.mem.eql(u8, current_uri, args.resource)) return error.EditorUnavailable;
-        if (args.locations.len == 0) {
+        // Command arguments are borrowed until dispatch returns. Retain
+        // reference data before openCodeEditor can start an asynchronous read.
+        const links = try arena.dupe(LocationLink, args.locations);
+        for (links) |*link| link.uri = try arena.dupe(u8, link.uri);
+        self.pending_locations = .{
+            .links = links,
+            .multiple = args.multiple,
+            .no_results_message = if (args.no_results_message) |message| try arena.dupe(u8, message) else null,
+            .open_in_peek = args.open_in_peek,
+        };
+        errdefer self.pending_locations = null;
+        try self.editors.openCodeEditor(.{
+            .resource = try std.Uri.parse(args.resource),
+            .selection = start,
+            .selection_utf16 = start,
+            .on_opened = .{ .context = self, .run = onLocationEditorOpened },
+        });
+    }
+
+    fn onLocationEditorOpened(ctx: ?*anyopaque, control: @import("../../../browser/editorBrowser.zig").ICodeEditor) void {
+        const self: *SymbolNavigationActionHost = @ptrCast(@alignCast(ctx orelse return));
+        const editor = Editor.fromInterface(control) orelse return;
+        self.showLocationsInEditor(editor) catch |err| {
+            if (self.activeEditor()) |active| active.setMessage("Navigation failed: {s}", .{@errorName(err)});
+        };
+    }
+
+    fn showLocationsInEditor(self: *SymbolNavigationActionHost, editor: *Editor) !void {
+        const args = self.pending_locations orelse return;
+        self.pending_locations = null;
+        const arena = self.arena.allocator();
+        const links = args.links;
+        if (links.len == 0) {
             if (args.no_results_message) |message| editor.setMessage("{s}", .{message});
             return;
         }
-        const links = try arena.dupe(LocationLink, args.locations);
-        for (links) |*link| link.uri = try arena.dupe(u8, link.uri);
         const descriptor: ActionDescriptor = .{ .kind = .references, .id = "editor.action.goToLocation", .label = "Go to Any Symbol", .title = "Locations", .no_result_template = "No results for '{s}'", .no_result_generic = "No results", .always_show_list = args.open_in_peek };
         if (!args.open_in_peek and args.multiple != .peek) {
             const references = try arena.create(ReferencesModel);
@@ -513,6 +543,7 @@ pub const SymbolNavigationActionHost = struct {
     }
 
     fn cancelNavigation(self: *SymbolNavigationActionHost) void {
+        self.pending_locations = null;
         const request = self.pending_navigation orelse return;
         self.pending_navigation = null;
         request.completion.detach();
@@ -633,11 +664,15 @@ pub const SymbolNavigationActionHost = struct {
     }
 
     fn navigateToReference(self: *SymbolNavigationActionHost, reference: *const references_model.OneReference, side: bool) !void {
-        if (side) {
-            const open = self.host.open_link_side orelse return error.SideEditorUnavailable;
-            return open(self.host.context, reference.link);
-        }
-        try self.host.open_link(self.host.context, reference.link);
+        const link = reference.link;
+        const range = if (link.is_location_link) link.target_selection_range else link.range;
+        const utf16 = if (link.is_location_link) link.target_selection_range_utf16 else link.range_utf16;
+        try self.editors.openCodeEditor(.{
+            .resource = try std.Uri.parse(link.uri),
+            .selection = range.collapseToStart(),
+            .selection_utf16 = if (utf16) |selection| selection.collapseToStart() else null,
+            .side_by_side = side,
+        });
     }
 
     fn setNoResultMessage(self: *SymbolNavigationActionHost, editor: *Editor, kind: Kind, position: Position) void {

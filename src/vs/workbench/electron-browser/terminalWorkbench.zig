@@ -1165,24 +1165,6 @@ pub const TerminalWorkbench = struct {
             .workspace = self.workspace.getWorkspace(),
             .host = .{
                 .context = self,
-                .open_link = struct {
-                    fn open(context: *anyopaque, link: languages.LocationLink) !void {
-                        const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        try host.navigateToLink(link, .{});
-                    }
-                }.open,
-                .open_link_side = struct {
-                    fn open(context: *anyopaque, link: languages.LocationLink) !void {
-                        const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        try host.code_editor_api.openCodeEditor(.{
-                            .resource = try std.Uri.parse(link.uri),
-                            .selection = link.target_selection_range,
-                            .selection_utf16 = link.target_selection_range_utf16,
-                            .pinned = true,
-                            .side_by_side = true,
-                        });
-                    }
-                }.open,
                 .show_peek = struct {
                     fn show(context: *anyopaque, links: []const languages.LocationLink, anchor: @import("../../editor/common/core/position.zig").Position, title: []const u8) void {
                         const host: *TerminalWorkbench = @ptrCast(@alignCast(context));

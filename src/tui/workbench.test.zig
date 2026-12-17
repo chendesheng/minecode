@@ -9773,6 +9773,41 @@ test "Workbench: double click still pins after a jittery drag starts" {
     try std.testing.expect(pane.group.model.isPinned(.{ .editor = workbench.activeTab().?.input }));
 }
 
+test "Workbench: showReferences resumes after opening the requested file" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, io, &tmp, "unopened.txt", "first\\n😀 target");
+    defer allocator.free(path);
+    const window = try TestWindow.init(allocator, io, &.{}, 90, 24);
+    defer window.deinit();
+    const wb = window.workbench;
+    {
+        const Args = @import("../vs/editor/contrib/gotoSymbol/browser/goToCommands.zig").GenericLocationsArgs;
+        const uri = try std_uri.resourceKeyFromComponents(allocator, .{ .scheme = "file", .path = path });
+        defer allocator.free(uri);
+        const range = @import("../vs/editor/common/core/range.zig").Range.init(2, 4, 2, 10);
+        const args = Args{
+            .resource = uri,
+            .position = .init(2, 4),
+            .locations = &.{.{ .uri = uri, .range = range, .target_selection_range = range, .target_selection_range_utf16 = range }},
+        };
+        try std.testing.expect(try wb.commands.platform.executeWithArgument("editor.action.showReferences", @import("../vs/platform/commands/common/commands.zig").CommandArgument.from(Args, &args)));
+    }
+    const deadline = time_compat.milliTimestamp(io) + 5000;
+    while (wb.symbol_navigation.pending_references == null and time_compat.milliTimestamp(io) < deadline) {
+        _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+        time_compat.sleepMillis(io, 1);
+    }
+    const references = wb.symbol_navigation.pending_references orelse return error.TestExpectedReferences;
+    try std.testing.expectEqual(1, references.references.len);
+    try std.testing.expect(std.mem.endsWith(u8, references.references[0].uri(), "unopened.txt"));
+    const editor = wb.activeTab().?.editor;
+    try std.testing.expectEqual(2, editor.modelCursorPosition().lineNumber);
+    try std.testing.expectEqual("😀 ".len + 1, editor.modelCursorPosition().column);
+}
+
 test "Workbench: LSP navigation, references and symbol picker" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
