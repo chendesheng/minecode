@@ -2021,6 +2021,9 @@ pub const TerminalWorkbench = struct {
         self.configuration_context.deinit();
         self.input_context.deinit();
         self.context_keys.deinit();
+        // Unregister providers after editor disposal and before the root
+        // disposes the shared language registries.
+        self.language_extensions.disposeProviders();
         // Editor contributions borrow root singletons. CodeLensCache, in
         // turn, removes its storage subscription when that root is released.
         self.core.deinit();
@@ -2039,7 +2042,6 @@ pub const TerminalWorkbench = struct {
         self.workspace.deinit();
         self.preferences.deinit();
         if (self.configuration_registry) |registry| registry.deinit();
-        self.language_extensions.disposeTokens();
         self.tab_focus.deinit();
         self.text_model_resolver.deinit();
         if (self.language_catalog) |catalog| catalog.deinit();
@@ -2066,7 +2068,6 @@ pub const TerminalWorkbench = struct {
         self.ui_window.setImageRuntime(null);
         self.images.deinit();
         self.extension_points.deinit();
-        self.language_extensions.disposeProviders();
         self.marker_service.deinit();
         self.editor_opening.deinit();
         self.editor_panes.deinit();

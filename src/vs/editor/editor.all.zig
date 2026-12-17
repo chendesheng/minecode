@@ -356,7 +356,7 @@ pub const EditorFeatures = struct {
     const configuration = @import("../platform/configuration/common/configuration.zig");
 
     allocator: Allocator,
-    features: Features,
+    features: *Features,
     api: language.ILanguageFeaturesService,
     markers: *Markers,
     decorations: *Decorations,
@@ -379,7 +379,7 @@ pub const EditorFeatures = struct {
         errdefer allocator.destroy(self);
         self.* = .{
             .allocator = allocator,
-            .features = Features.init(allocator),
+            .features = try @import("common/services/languageFeaturesService.zig").getService(accessor),
             .api = undefined,
             .markers = markers,
             .decorations = undefined,
@@ -389,7 +389,6 @@ pub const EditorFeatures = struct {
             .highlights = undefined,
             .colors = undefined,
         };
-        errdefer self.features.deinit();
         self.api = self.features.interface();
         self.marker_api = self.marker_navigation.interface();
         self.highlights = try Highlights.create(allocator, self.api);
@@ -421,15 +420,14 @@ pub const EditorFeatures = struct {
         self.tokens = try semantic.DocumentSemanticTokensFeature.create(self.allocator, models.*, &self.features.document_semantic_tokens_provider, window, resources, config.on_did_change_configuration, themes.*);
         if (editors.on_code_editor_add) |added| self.code_added = try added.listenDisposable(self, onCodeEditorAdd);
         if (editors.on_diff_editor_add) |added| self.diff_added = try added.listenDisposable(self, onDiffEditorAdd);
-        // Publish the three borrowed instances together. A failed allocation
+        // Publish the two borrowed instances together. A failed allocation
         // must leave no reference to this owner in the service collection.
-        inline for (.{ language.language_features_service_id, semantic.document_semantic_tokens_id, navigation.marker_navigation_service_id }) |Id| {
+        inline for (.{ semantic.document_semantic_tokens_id, navigation.marker_navigation_service_id }) |Id| {
             if (services.get(Id)) |old| {
                 if (!std.mem.eql(u8, old.value_type, @typeName(Id.Value))) return error.ServiceTypeMismatch;
             }
         }
-        try services.entries.ensureUnusedCapacity(3);
-        _ = try services.set(language.language_features_service_id, &self.api);
+        try services.entries.ensureUnusedCapacity(2);
         _ = try services.set(semantic.document_semantic_tokens_id, self.tokens.?);
         _ = try services.set(navigation.marker_navigation_service_id, &self.marker_api);
 
@@ -448,7 +446,7 @@ pub const EditorFeatures = struct {
 
     fn attachEditor(self: *EditorFeatures, control: browser.ICodeEditor) void {
         const editor = Editor.fromInterface(control) orelse return;
-        editor.attachLanguageServices(&self.features, self.markers, self.decorations);
+        editor.attachLanguageServices(self.features, self.markers, self.decorations);
     }
 
     fn attachDiff(self: *EditorFeatures, diff: browser.IDiffEditor) void {
@@ -501,7 +499,6 @@ pub const EditorFeatures = struct {
         self.colors.dispose();
         self.decorations.deinit();
         self.marker_navigation.deinit();
-        self.features.deinit();
         self.allocator.destroy(self);
     }
 };

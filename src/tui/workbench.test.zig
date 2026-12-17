@@ -3387,7 +3387,10 @@ test "Workbench: diagnostics outlive language activation and populate restored P
     try std.testing.expect(std.mem.endsWith(u8, status.item.text(), " 1"));
     try wb.showProblems();
     try std.testing.expect(wb.markers_controller.view.?.service == service);
+    const before = wb.markers_controller.quickfix.services.language_features_api.?;
+    try std.testing.expect(wb.language_extensions.editor_features == null);
     try wb.enableLanguageFeatures();
+    try std.testing.expect(before.code_action_provider == &wb.language_extensions.features.?.code_action_provider);
     try std.testing.expect(wb.language_extensions.editor_features.?.markers == service);
     try std.testing.expectEqual(1, service.getStatistics().warnings);
     try service.changeOne("task", resource, &.{}, null);

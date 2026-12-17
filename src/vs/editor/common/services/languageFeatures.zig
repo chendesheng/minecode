@@ -1,8 +1,8 @@
 // Port of the registry subset of
 // `src/vs/editor/common/services/languageFeatures.ts`.
 //
-// The window owns the underlying registries and registers this interface
-// for contributions resolved through its instantiation service.
+// The root instantiation service owns the delayed registries shared by
+// editor contributions and language extensions in a window.
 //
 // Deferred registries from upstream (call/type hierarchy and the
 // remaining language-feature registries) are not present.
@@ -13,6 +13,7 @@ const completion = @import("../languages/completion.zig");
 const inline_completions = @import("../languages/inlineCompletions.zig");
 
 pub const ILanguageFeaturesService = struct {
+    context: ?*anyopaque = null,
     inlay_hints_provider: *registry.LanguageFeatureRegistry(languages.InlayHintsProvider),
     document_semantic_tokens_provider: *registry.LanguageFeatureRegistry(languages.DocumentSemanticTokensProvider),
     document_range_semantic_tokens_provider: *registry.LanguageFeatureRegistry(languages.DocumentRangeSemanticTokensProvider),

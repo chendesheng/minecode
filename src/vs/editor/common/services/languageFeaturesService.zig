@@ -13,6 +13,42 @@ const completion = @import("../languages/completion.zig");
 const features = @import("languageFeatures.zig");
 const inline_completions = @import("../languages/inlineCompletions.zig");
 
+const Accessor = @import("../../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
+const extensions = @import("../../../platform/instantiation/common/extensions.zig");
+
+pub fn registerSingleton(singletons: *extensions.SingletonRegistry) !void {
+    try extensions.registerSingleton(singletons, features.language_features_service_id, .{
+        .create = createService,
+        .dispose = disposeService,
+        .supports_delayed_instantiation = true,
+    });
+}
+
+// The API borrows registry pointers. Only the desktop provider composition
+// needs the concrete registry collection for the native editor adapters.
+const Instance = struct {
+    registries: LanguageFeaturesService,
+    api: features.ILanguageFeaturesService,
+};
+
+fn createService(allocator: Allocator, _: Accessor) !*features.ILanguageFeaturesService {
+    const owner = try allocator.create(Instance);
+    owner.registries = .init(allocator);
+    owner.api = owner.registries.interface();
+    return &owner.api;
+}
+
+fn disposeService(allocator: Allocator, api: *features.ILanguageFeaturesService) void {
+    const owner: *Instance = @fieldParentPtr("api", api);
+    owner.registries.deinit();
+    allocator.destroy(owner);
+}
+
+pub fn getService(accessor: Accessor) !*LanguageFeaturesService {
+    const api = try accessor.get(features.language_features_service_id);
+    return @ptrCast(@alignCast(api.context orelse return error.LanguageFeaturesUnavailable));
+}
+
 pub const LanguageFeaturesService = struct {
     allocator: Allocator,
     inlay_hints_provider: registry.LanguageFeatureRegistry(languages.InlayHintsProvider),
@@ -111,6 +147,7 @@ pub const LanguageFeaturesService = struct {
 
     pub fn interface(self: *LanguageFeaturesService) features.ILanguageFeaturesService {
         return .{
+            .context = self,
             .inlay_hints_provider = &self.inlay_hints_provider,
             .document_semantic_tokens_provider = &self.document_semantic_tokens_provider,
             .document_range_semantic_tokens_provider = &self.document_range_semantic_tokens_provider,

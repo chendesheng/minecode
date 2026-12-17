@@ -72,7 +72,7 @@ pub const LanguageExtensions = struct {
         const providers = try common.createEditorFeatures(accessor, instantiation.allocator, io);
         errdefer providers.deinit();
         const json = if (self.json) |*client| client else return error.LanguageFeaturesUnavailable;
-        try json.registerProviders(&providers.features, providers.markers, resolver);
+        try json.registerProviders(providers.features, providers.markers, resolver);
         errdefer json.unregisterProviders();
         self.markdown_extension = @as(markdown.Extension, undefined);
         errdefer self.markdown_extension = null;
@@ -81,7 +81,7 @@ pub const LanguageExtensions = struct {
             .io = io,
             .worker_io = worker_io,
             .window = window,
-            .language = &providers.features,
+            .language = providers.features,
             .resolver = resolver,
             .commands = try accessor.get(@import("browser/commands.zig").commands_id),
             .symbols = symbols,
@@ -89,7 +89,7 @@ pub const LanguageExtensions = struct {
         errdefer self.markdown_extension.?.deinit();
         try common.EditorFeatures.registerServices(accessor, providers);
         self.editor_features = providers;
-        self.features = &providers.features;
+        self.features = providers.features;
         quickfix.bindLanguageFeatures(providers.api);
         outlines.notifyOutlineChanged();
     }
@@ -105,10 +105,6 @@ pub const LanguageExtensions = struct {
 
     pub fn shutdown(self: *LanguageExtensions) void {
         if (self.editor_features) |providers| providers.shutdown();
-    }
-
-    pub fn disposeTokens(self: *LanguageExtensions) void {
-        if (self.editor_features) |providers| providers.disposeTokens();
     }
 
     pub fn deactivate(self: *LanguageExtensions) void {
