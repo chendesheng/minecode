@@ -64,6 +64,16 @@ pub const DesktopMain = struct {
         const allocator = self.services.allocator;
         const window = try allocator.create(Workbench);
         errdefer allocator.destroy(window);
+        // As in DesktopMain.initServices, publish both workspace services
+        // before building the workbench. The window adopts them on success.
+        try self.createWorkspaceService(window, options);
+        errdefer {
+            _ = self.services.entries.remove(@import("../../platform/configuration/common/configurationRegistry.zig").configuration_registry_id.id);
+            _ = self.services.entries.remove(@import("../../platform/configuration/common/configuration.zig").configuration_service_id.id);
+            _ = self.services.entries.remove(@import("../services/workspaces/common/workspaceContextService.zig").workspace_context_service_id.id);
+            window.configuration.?.deinit();
+            window.workspace.deinit();
+        }
         const has_previous_state = if (previous) |state| state.data != null else false;
         window.core = PortableWorkbench.init(allocator, parent, options, has_previous_state);
         errdefer window.core.deinit();
@@ -97,32 +107,45 @@ pub const DesktopMain = struct {
         return workbench;
     }
 
-    /// The context service is already stable when desktop services start.
-    /// Keep one configuration registry and model service for its lifetime,
-    /// including empty windows and subsequent workspace/profile changes.
-    fn createWorkspaceService(window: *Workbench) !*@import("../services/configuration/browser/configurationService.zig").ConfigurationService {
+    fn createWorkspaceService(self: *DesktopMain, window: *Workbench, options: IWorkbenchOptions) !void {
+        const allocator = self.services.allocator;
+        window.workspace = if (options.initial_workspace_folders.len > 0)
+            try WorkspaceContextService.initWithFolders(allocator, "workspace", options.initial_workspace_folders)
+        else
+            try WorkspaceContextService.initEmpty(allocator, "workspace");
+        errdefer window.workspace.deinit();
+        for (options.initial_workspace_names, 0..) |name, index| {
+            if (index >= window.workspace.workspace.folders.items.len) break;
+            const folder = &window.workspace.workspace.folders.items[index];
+            const replacement = try allocator.dupe(u8, name);
+            allocator.free(folder.name);
+            folder.name = replacement;
+        }
+        try window.workspace.setConfiguration(options.initial_workspace_configuration);
         const extension_point = @import("../api/common/configurationExtensionPoint.zig");
         const ConfigurationService = @import("../services/configuration/browser/configurationService.zig").ConfigurationService;
-        const configuration = try ConfigurationService.init(window.allocator, window.io, window.workspace, .{
-            .user_settings_paths = window.user_settings_paths,
+        const configuration = try ConfigurationService.init(allocator, self.io, window.workspace, .{
+            .user_settings_paths = options.initial_user_settings_paths,
             .register_configuration = @import("../workbench.desktop.main.zig").registerConfigurations,
             .defaults_json = @import("../workbench.common.main.zig").configuration_defaults,
-            .extra_register_context = if (window.extension_points.catalog) |catalog| catalog else null,
-            .extra_register = if (window.extension_points.catalog != null) extension_point.registerInitialDefaults else null,
+            .extra_register_context = if (options.initial_declarative) |catalog| catalog else null,
+            .extra_register = if (options.initial_declarative != null) extension_point.registerInitialDefaults else null,
         });
-        // Transfer ownership before any fallible registration. Partial startup
-        // tears down preferences and extension handlers before the registry.
+        errdefer configuration.deinit();
         window.configuration = configuration;
-        window.configuration_point_handlers = try extension_point.registerExtensionPoints(&window.extension_points, configuration.registry);
-        configuration.attachWindow(&window.window_events);
-        _ = try window.services.set(@import("../services/workspaces/common/workspaceContextService.zig").workspace_context_service_id, window.workspace);
-        _ = try window.services.set(@import("../../platform/configuration/common/configuration.zig").configuration_service_id, &window.configuration_api);
-        _ = try window.services.set(@import("../../platform/configuration/common/configurationRegistry.zig").configuration_registry_id, configuration.registry);
-        return configuration;
+        window.configuration_api = configuration.interface();
+        const workspace_id = @import("../services/workspaces/common/workspaceContextService.zig").workspace_context_service_id;
+        const configuration_id = @import("../../platform/configuration/common/configuration.zig").configuration_service_id;
+        _ = try self.services.set(workspace_id, window.workspace);
+        errdefer _ = self.services.entries.remove(workspace_id.id);
+        _ = try self.services.set(configuration_id, &window.configuration_api);
+        errdefer _ = self.services.entries.remove(configuration_id.id);
+        _ = try self.services.set(@import("../../platform/configuration/common/configurationRegistry.zig").configuration_registry_id, configuration.registry);
     }
 
     fn initServices(window: *Workbench) !void {
-        const configuration = try createWorkspaceService(window);
+        const configuration = window.configuration.?;
+        window.configuration_point_handlers = try @import("../api/common/configurationExtensionPoint.zig").registerExtensionPoints(&window.extension_points, configuration.registry);
         try window.registerNativeServices(configuration.registry);
         const factories = if (window.previous_state) |previous| previous.registry else &window.core.editor_factory_registry;
         _ = try window.services.set(portable_workbench.editor_factories_id, factories);

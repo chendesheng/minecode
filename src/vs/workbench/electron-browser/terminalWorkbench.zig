@@ -617,33 +617,19 @@ pub const TerminalWorkbench = struct {
         // Editors borrow the same store until their decorations are disposed.
         self.marker_service = .init(allocator);
         errdefer self.marker_service.deinit();
-        self.workspace = if (options.initial_workspace_folders.len > 0)
-            try WorkspaceContextService.initWithFolders(allocator, "workspace", options.initial_workspace_folders)
-        else
-            try WorkspaceContextService.initEmpty(allocator, "workspace");
-        errdefer self.workspace.deinit();
         self.trust_requests = .{ .allocator = self.allocator, .management = .{ .io = self.io, .workspace = self.workspace, .storage = self.storage_service.api }, .notifications = self.notification_api, .on_did_initiate_resources_trust_request = .init(self.allocator) };
         errdefer self.trust_requests.deinit();
         self.trust_management_api = self.trust_requests.management.interface();
         self.trust_request_api = self.trust_requests.interface();
-        for (options.initial_workspace_names, 0..) |name, index| {
-            if (index >= self.workspace.workspace.folders.items.len) break;
-            const folder = &self.workspace.workspace.folders.items[index];
-            const replacement = try allocator.dupe(u8, name);
-            allocator.free(folder.name);
-            folder.name = replacement;
-        }
-        try self.workspace.setConfiguration(options.initial_workspace_configuration);
         self.label_service = .{ .workspace = self.workspace };
         self.label_api = self.label_service.interface();
-        self.configuration = null;
         self.configuration_migrations = .init(allocator);
         errdefer self.configuration_migrations.deinit();
         try @import("../workbench.common.main.zig").registerConfigurationMigrations(&self.configuration_migrations.registry);
         self.configuration_binding = .init(allocator);
         errdefer self.configuration_binding.deinit();
         errdefer self.theme_controller.deinit();
-        self.configuration_api = self.configuration_binding.interface();
+        self.configuration.?.attachWindow(&self.window_events);
         try self.lists.bindConfiguration(self.configuration_api);
         self.configuration_context = .init(allocator, &self.context_keys, self.configuration_api);
         errdefer self.configuration_context.deinit();
