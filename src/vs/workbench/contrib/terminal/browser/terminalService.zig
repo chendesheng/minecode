@@ -93,13 +93,10 @@ pub const TerminalService = struct {
     contributions: @import("terminalExtensions.zig").TerminalContributionRegistry = .{},
     next_id: usize = 1,
     on_did_change_output: Emitter(void),
-    failure: ?anyerror = null,
-    readiness_loop: ?*ui.HostLoop = null,
+    readiness: ?@import("../../../../platform/terminal/node/ptyHostService.zig").Readiness = null,
     readiness_sources: std.ArrayList(*ReadinessSource) = .empty,
     readiness_group_subscription: ?SignalSubscription = null,
     readiness_editor_subscription: ?SignalSubscription = null,
-    readiness_pty_host_registration: ?ui.host_loop.FdRegistration = null,
-    readiness_pty_host_fd: ?i32 = null,
 
     pub fn init(allocator: Allocator, io: Io, options: Options) !*TerminalService {
         const self = try allocator.create(TerminalService);
@@ -488,32 +485,28 @@ pub const TerminalService = struct {
         return self.background.items[background_index];
     }
 
-    /// Registers the terminal transport's readiness with the owning host loop.
-    /// Only POSIX processes use descriptor readiness; Windows instances drive
-    /// their existing window-queue native-ready task instead.
-    pub fn attachReadiness(self: *TerminalService, loop: *ui.HostLoop) !void {
-        if (comptime builtin.os.tag == .windows) return;
-        if (self.readiness_loop == loop) return;
+    /// The shared IPC connection lives across tab moves. Only in-process
+    /// POSIX terminals need per-instance descriptor registrations.
+    pub fn attachReadiness(self: *TerminalService, target: @import("../../../../platform/terminal/node/ptyHostService.zig").Readiness) !void {
         self.detachReadiness();
-        self.readiness_loop = loop;
+        self.readiness = target;
+        errdefer self.detachReadiness();
+        if (self.options.pty_host) |host| try host.attachReadiness(target);
+        if (comptime builtin.os.tag == .windows) return;
         self.readiness_group_subscription = try self.group.on_did_change_instances.listenSignal(self, readinessInstancesChanged);
-        errdefer if (self.readiness_group_subscription) |subscription| subscription.dispose();
         self.readiness_editor_subscription = try self.editor.on_did_change_instances.listenSignal(self, readinessInstancesChanged);
         self.refreshReadiness();
     }
 
     pub fn detachReadiness(self: *TerminalService) void {
+        if (self.readiness == null) return;
+        if (self.options.pty_host) |host| host.detachReadiness();
         if (self.readiness_group_subscription) |subscription| subscription.dispose();
         self.readiness_group_subscription = null;
         if (self.readiness_editor_subscription) |subscription| subscription.dispose();
         self.readiness_editor_subscription = null;
         self.clearReadinessSources();
-        if (self.readiness_pty_host_registration) |registration| {
-            if (self.readiness_loop) |loop| loop.unregisterFd(registration);
-            self.readiness_pty_host_registration = null;
-            self.readiness_pty_host_fd = null;
-        }
-        self.readiness_loop = null;
+        self.readiness = null;
     }
 
     fn readinessInstancesChanged(self: *TerminalService) !void {
@@ -523,7 +516,7 @@ pub const TerminalService = struct {
     fn clearReadinessSources(self: *TerminalService) void {
         for (self.readiness_sources.items) |source| {
             if (source.input_subscription) |subscription| subscription.dispose();
-            if (self.readiness_loop) |loop| loop.unregisterFd(source.registration);
+            if (self.readiness) |target| target.loop.unregisterFd(source.registration);
             self.allocator.destroy(source);
         }
         self.readiness_sources.clearRetainingCapacity();
@@ -531,48 +524,18 @@ pub const TerminalService = struct {
 
     fn refreshReadiness(self: *TerminalService) void {
         if (comptime builtin.os.tag == .windows) return;
-        const loop = self.readiness_loop orelse return;
+        const target = self.readiness orelse return;
+        const loop = target.loop;
         self.clearReadinessSources();
         for (0..self.instanceCount()) |index| {
             const instance = self.instanceAt(index) orelse continue;
             if (instance.fd()) |fd| self.registerOutputSource(loop, instance, fd) catch |err| {
-                self.failure = err;
+                target.failure.* = err;
             };
             if (instance.nativeExitFd()) |exit_fd| self.registerExitSource(loop, instance, exit_fd) catch |err| {
-                self.failure = err;
+                target.failure.* = err;
             };
         }
-        if (self.options.pty_host) |host| {
-            const current_fd = host.fd();
-            if (current_fd != self.readiness_pty_host_fd) {
-                if (self.readiness_pty_host_registration) |registration| loop.unregisterFd(registration);
-                self.readiness_pty_host_registration = null;
-                self.readiness_pty_host_fd = current_fd;
-                if (current_fd) |fd| {
-                    self.readiness_pty_host_registration = loop.registerFd(@intCast(fd), std.posix.POLL.IN, self, readinessPtyHost) catch |err| blk: {
-                        self.failure = err;
-                        break :blk null;
-                    };
-                }
-            }
-        }
-    }
-
-    fn readinessPtyHost(context: *anyopaque, _: i16) void {
-        const self: *TerminalService = @ptrCast(@alignCast(context));
-        self.pollPtyHost();
-    }
-
-    /// The host routes each frame to the process id's window task. A read
-    /// during spawn uses the same dispatch path as a descriptor notification.
-    pub fn pollPtyHost(self: *TerminalService) void {
-        const host = self.options.pty_host orelse return;
-        if (!host.isStarted()) return;
-        const polled = host.poll() catch |err| {
-            self.failure = err;
-            return;
-        };
-        if (!polled) self.failure = error.PtyHostClosed;
     }
 
     fn registerOutputSource(self: *TerminalService, loop: *ui.HostLoop, instance: *TerminalInstance, fd: std.posix.fd_t) !void {
@@ -611,7 +574,7 @@ pub const TerminalService = struct {
     fn readinessInputData(context: *ReadinessSource) !void {
         const source = context;
         if (source.kind != .output) return;
-        const loop = source.service.readiness_loop orelse return;
+        const loop = (source.service.readiness orelse return).loop;
         var events: i16 = std.posix.POLL.IN;
         if (source.instance.hasPendingWrite()) events |= std.posix.POLL.OUT;
         loop.updateFd(source.registration, events);
@@ -624,7 +587,7 @@ pub const TerminalService = struct {
         if (revents & std.posix.POLL.OUT != 0) instance.flushInput();
         if (revents & (std.posix.POLL.IN | std.posix.POLL.HUP | std.posix.POLL.ERR) == 0) return;
         const changed = instance.feedOutput() catch |err| {
-            service.failure = err;
+            if (service.readiness) |target| target.failure.* = err;
             return;
         };
         if (changed) service.on_did_change_output.fire({}) catch {};

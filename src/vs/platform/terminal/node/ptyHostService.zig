@@ -6,18 +6,18 @@
 // The terminal transport also reads other process events while waiting for a
 // spawn response. Queue notification keeps the caller free of reentrant exits.
 //
-// Windows adaptation: a connected named-pipe handle is not a readable
-// `WaitForMultipleObjects` target (the client handle is reported signaled even
-// with no frame queued). The window loop therefore drives `poll` from its read
-// deadline and `poll` peeks with `PeekNamedPipe` before reading; see
-// `TerminalHostLoop.wait`.
+// Windows named pipes can signal with no frame queued. The transport owns
+// a window deadline and peeks before reading. POSIX connects the socket to
+// the native descriptor loop. Both registrations end with the client or loop.
 const std = @import("std");
 const builtin = @import("builtin");
 const pty = @import("pty.zig");
 const ipc = @import("../../../base/parts/ipc/node/ipc.net.zig");
 const protocol = @import("../common/ptyHostProtocol.zig");
 const Allocator = std.mem.Allocator;
-const Task = @import("../../../base/common/windowDispatch.zig").Task;
+const ui = @import("ui");
+const window_dispatch = @import("../../../base/common/windowDispatch.zig");
+const Task = window_dispatch.Task;
 const Io = std.Io;
 const time_compat = @import("../../../base/common/timeCompat.zig");
 
@@ -80,7 +80,16 @@ const ChildExitMonitor = struct {
     }
 };
 
+pub const Readiness = struct {
+    loop: *ui.HostLoop,
+    window: *window_dispatch.Queue,
+    failure: *?anyerror,
+};
+
 pub const PtyHostService = struct {
+    readiness: ?Readiness = null,
+    registration: ?ui.host_loop.FdRegistration = null,
+    pipe_timer: Task = .{},
     allocator: Allocator,
     io: Io,
     endpoint: ?[]u8 = null,
@@ -152,6 +161,9 @@ pub const PtyHostService = struct {
         self.endpoint = endpoint;
         self.child = child;
         self.connection = connection;
+        if (self.readiness) |target| self.arm(target) catch |err| {
+            target.failure.* = err;
+        };
     }
 
     /// Connects to an existing host endpoint. Used by tests and, later, the
@@ -174,6 +186,7 @@ pub const PtyHostService = struct {
     }
 
     pub fn deinit(self: *PtyHostService) void {
+        self.detachReadiness();
         var exit_monitor = if (self.child) |*child| ChildExitMonitor.arm(child) else ChildExitMonitor{};
         defer exit_monitor.deinit();
 
@@ -208,33 +221,85 @@ pub const PtyHostService = struct {
         self.allocator.destroy(self);
     }
 
-    /// Reads and dispatches one host frame. The terminal read loop calls this
-    /// from its deadline and after worker wakeups; on Windows it first peeks so
-    /// an idle host never blocks the window thread in `readValue`.
+    pub fn attachReadiness(self: *PtyHostService, target: Readiness) !void {
+        self.detachReadiness();
+        self.readiness = target;
+        errdefer self.detachReadiness();
+        if (self.connection != null) try self.arm(target);
+    }
+
+    fn arm(self: *PtyHostService, target: Readiness) !void {
+        if (comptime builtin.os.tag == .windows) {
+            self.pipe_timer = .{ .queue = target.window, .context = self, .run = onPipeDeadline };
+            self.pipe_timer.post();
+        } else {
+            self.registration = try target.loop.registerFd(self.fd().?, std.posix.POLL.IN, self, onReadable);
+        }
+    }
+
+    pub fn detachReadiness(self: *PtyHostService) void {
+        const target = self.readiness orelse return;
+        if (self.registration) |token| target.loop.unregisterFd(token);
+        self.registration = null;
+        self.pipe_timer.cancel();
+        self.pipe_timer = .{};
+        self.readiness = null;
+    }
+
+    fn onReadable(context: *anyopaque, _: i16) void {
+        const self: *PtyHostService = @ptrCast(@alignCast(context));
+        const target = self.readiness orelse return;
+        const open = self.poll() catch |err| {
+            target.failure.* = err;
+            return;
+        };
+        if (!open) target.failure.* = error.PtyHostClosed;
+    }
+
+    /// Give queued input a turn between frames. Only idle pipes wait 16 ms.
+    fn onPipeDeadline(context: *anyopaque, now: i64, _: bool) bool {
+        const self: *PtyHostService = @ptrCast(@alignCast(context));
+        const target = self.readiness orelse return false;
+        const result = self.readFrame() catch |err| {
+            target.failure.* = err;
+            return false;
+        };
+        switch (result) {
+            .closed => target.failure.* = error.PtyHostClosed,
+            .idle => self.pipe_timer.schedule(now +| 16),
+            .frame => self.pipe_timer.schedule(now),
+        }
+        return false;
+    }
+
     pub fn poll(self: *PtyHostService) !bool {
-        if (self.closed) return false;
-        const connection = self.connection orelse return true;
+        return try self.readFrame() != .closed;
+    }
+
+    const FrameResult = enum { closed, idle, frame };
+
+    fn readFrame(self: *PtyHostService) !FrameResult {
+        if (self.closed) return .closed;
+        const connection = self.connection orelse return .idle;
         if (comptime builtin.os.tag == .windows) {
             // A closed peer fails the peek immediately, which keeps the
             // previous "host died, stop the window" behavior.
             const pending = connection.pendingBytes() catch {
                 self.closed = true;
-                return false;
+                return .closed;
             };
-            if (pending == 0) return true;
+            if (pending == 0) return .idle;
         }
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
         const message = (try protocol.readValue(arena.allocator(), self.io, connection)) orelse {
             self.closed = true;
-            return false;
+            return .closed;
         };
         self.dispatch(message);
-        return true;
+        return .frame;
     }
 
-    /// Live child processes owned by the host. The window loop keeps a short
-    /// polling deadline while this is nonzero so terminal output stays timely.
     pub fn processCount(self: *const PtyHostService) usize {
         return self.processes.count();
     }

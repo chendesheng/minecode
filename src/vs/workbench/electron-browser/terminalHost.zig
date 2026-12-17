@@ -40,7 +40,11 @@ pub const TerminalHostLoop = struct {
     /// Attaches the positioned host loop to the terminal service so its
     /// instances register their own descriptor sources.
     pub fn attachReadiness(self: *TerminalHostLoop) !void {
-        try self.workbench.terminal_controller.attachReadiness(&self.loop);
+        try self.workbench.terminal_controller.attachReadiness(.{
+            .loop = &self.loop,
+            .window = &self.workbench.window_events,
+            .failure = &self.failure,
+        });
     }
 
     pub fn setKeyboard(self: *TerminalHostLoop, keyboard: std.Io.File) void {
@@ -165,52 +169,13 @@ pub const TerminalHostLoop = struct {
 
     const Readiness = struct { input: bool = false, redraw: bool = false };
 
-    /// While a terminal or pty host process is live, poll the host at this
-    /// cadence for output. Windows named-pipe handles are not readable wait
-    /// objects, so the loop peeks at the pipe instead of waiting on it.
-    const pty_host_poll_timeout_ms: i32 = 16;
-
     pub fn wait(self: *TerminalHostLoop, timeout: i32) !Readiness {
         const workbench = self.workbench;
-        var result = Readiness{};
-        if (builtin.os.tag == .windows) {
-            // `WaitForMultipleObjects` reports a connected named-pipe client
-            // handle as signaled even when the host has not queued a frame.
-            // Peek in `pumpPtyHost` instead, and keep a short deadline while
-            // terminal work is outstanding so output is picked up promptly.
-            const effective = if (self.hostPollingRequired()) @min(timeout, pty_host_poll_timeout_ms) else timeout;
-            const waited = try self.loop.wait(effective, &.{});
-            result.input = waited.input;
-            if (waited.worker) result.redraw = try workbench.window_events.dispatchChecked(time_compat.milliTimestamp(workbench.async_io));
-            self.pumpPtyHost();
-        } else {
-            try self.waitPosix(timeout, &result);
-        }
-        if (workbench.terminal_controller.service) |service| if (service.failure) |err| {
-            service.failure = null;
-            self.failure = err;
-        };
-        return result;
-    }
-
-    fn hostPollingRequired(self: *TerminalHostLoop) bool {
-        const service = self.workbench.terminal_controller.service orelse return false;
-        const host = service.options.pty_host orelse return false;
-        return host.isStarted();
-    }
-
-    fn waitPosix(self: *TerminalHostLoop, timeout: i32, result: *Readiness) !void {
-        const workbench = self.workbench;
         const waited = try self.loop.wait(timeout, &.{});
-        if (waited.input) result.input = true;
-        if (waited.worker) {
-            if (try workbench.window_events.dispatchChecked(time_compat.milliTimestamp(workbench.async_io))) result.redraw = true;
-        }
-    }
-
-    fn pumpPtyHost(self: *TerminalHostLoop) void {
-        const service = self.workbench.terminal_controller.service orelse return;
-        service.pollPtyHost();
+        return .{
+            .input = waited.input,
+            .redraw = waited.worker and try workbench.window_events.dispatchChecked(time_compat.milliTimestamp(workbench.async_io)),
+        };
     }
 
     pub fn resize(self: *TerminalHostLoop, size: tui.Size) void {

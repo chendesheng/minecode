@@ -5,7 +5,7 @@
 // readiness attachment, and terminal key/mouse/paste routing through a narrow
 // Host contract.
 const std = @import("std");
-const builtin = @import("builtin");
+const Readiness = @import("../../../../platform/terminal/node/ptyHostService.zig").Readiness;
 const ui = @import("ui");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -87,7 +87,7 @@ pub const Controller = struct {
     instances_subscription: ?SignalSubscription = null,
     focus_subscription: ?SignalSubscription = null,
     output_subscription: ?SignalSubscription = null,
-    readiness_loop: ?*ui.HostLoop = null,
+    readiness: ?Readiness = null,
 
     pub fn initInPlace(self: *Controller, host: Host, pty_host_enabled: bool) void {
         self.* = .{
@@ -164,19 +164,20 @@ pub const Controller = struct {
         }
     }
 
-    pub fn attachReadiness(self: *Controller, loop: *ui.HostLoop) !void {
-        if (comptime builtin.os.tag == .windows) return;
-        self.readiness_loop = loop;
-        if (self.service) |service| try service.attachReadiness(loop);
+    pub fn attachReadiness(self: *Controller, target: Readiness) !void {
+        self.detachReadiness();
+        if (self.service) |service| try service.attachReadiness(target);
+        self.readiness = target;
     }
 
     pub fn detachReadiness(self: *Controller) void {
         if (self.service) |service| service.detachReadiness();
-        self.readiness_loop = null;
+        self.readiness = null;
     }
 
     pub fn detachReadinessIf(self: *Controller, loop: *ui.HostLoop) void {
-        if (self.readiness_loop == loop) self.detachReadiness();
+        const target = self.readiness orelse return;
+        if (target.loop == loop) self.detachReadiness();
     }
 
     pub fn clearConfiguration(self: *Controller) void {
@@ -259,7 +260,7 @@ pub const Controller = struct {
             .pty_host = self.pty_host,
         });
         try self.attachService(service);
-        if (self.readiness_loop) |loop| try service.attachReadiness(loop);
+        if (self.readiness) |target| try service.attachReadiness(target);
         return service;
     }
 
