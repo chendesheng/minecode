@@ -2578,7 +2578,6 @@ pub const SearchWindow = struct {
     window: *@import("../../../../base/common/windowDispatch.zig").Queue,
     host: struct {
         context: *anyopaque,
-        ensure_configuration: *const fn (*anyopaque) anyerror!void,
         configure_tab: *const fn (*anyopaque, *NativeTab) void,
         focus_editor: *const fn (*anyopaque) void,
         focus_result: *const fn (*anyopaque) void,
@@ -2681,12 +2680,6 @@ pub const SearchWindow = struct {
                 .context = self,
                 .start_search = startSearchEditorJob,
                 .extra_files = searchExtraFiles,
-                .ensure_configuration = struct {
-                    fn run(context: *anyopaque) !void {
-                        const window: *SearchWindow = @ptrCast(@alignCast(context));
-                        try window.host.ensure_configuration(window.host.context);
-                    }
-                }.run,
                 .configure_tab = struct {
                     fn run(context: *anyopaque, tab: *NativeTab) void {
                         const window: *SearchWindow = @ptrCast(@alignCast(context));

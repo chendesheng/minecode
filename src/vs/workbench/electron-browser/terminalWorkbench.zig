@@ -973,7 +973,6 @@ pub const TerminalWorkbench = struct {
             .window = &self.window_events,
             .host = .{
                 .context = self,
-                .ensure_configuration = loadSettings,
                 .configure_tab = struct {
                     fn run(context: *anyopaque, tab: *Tab) void {
                         const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
@@ -2331,11 +2330,6 @@ pub const TerminalWorkbench = struct {
     }
 
     pub const OpenOptions = editor_service_mod.OpenOptions;
-
-    pub fn loadSettings(context: *anyopaque) !void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        try self.ensureConfiguration();
-    }
 
     /// Applies declarative language/grammar contributions to the open tabs and
     /// to tabs opened later.

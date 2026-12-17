@@ -127,7 +127,6 @@ pub const SearchEditorFactory = struct {
         context: *anyopaque,
         start_search: *const fn (*anyopaque, *const search_types.TextQuery) anyerror!search_types.ISearchJob,
         extra_files: *const fn (*anyopaque, Allocator) anyerror![][]u8,
-        ensure_configuration: *const fn (*anyopaque) anyerror!void,
         configure_tab: *const fn (*anyopaque, *Tab) void,
         focus_editor: *const fn (*anyopaque) void,
         open_match: *const fn (*anyopaque, []const u8, ?Range) anyerror!void,
@@ -187,8 +186,7 @@ pub const SearchEditorFactory = struct {
 
     pub fn openResults(self: *SearchEditorFactory, config: search_editor.Config, snapshot: search_editor_serialization.Snapshot) !void {
         const pane = self.part.activeView() orelse return error.GroupPaneMissing;
-        try self.host.ensure_configuration(self.host.context);
-        const configuration = self.configuration.*.?;
+        const configuration = self.configuration.* orelse return error.ConfigurationNotInitialized;
         const dims = pane.contentDimensions();
         const query = try search_editor.SearchEditor.init(self.allocator, self.window.io, .{ .context = self, .start_text_search = startSearchEditorJob }, config, configuration);
         const input = SearchEditorInput.init(self.allocator, self.io, query, snapshot.text, dims.width, dims.height) catch |err| {
