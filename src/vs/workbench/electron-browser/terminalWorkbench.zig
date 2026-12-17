@@ -944,22 +944,6 @@ pub const TerminalWorkbench = struct {
             .title_pane = &self.sidebar_part.pane,
             .dialog_service = &self.dialog_service,
             .window = &self.window_events,
-            .host = .{
-                .context = self,
-                .configure_tab = struct {
-                    fn run(context: *anyopaque, tab: *Tab) void {
-                        const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        host.editor_configuration.applyToTab(tab);
-                    }
-                }.run,
-                .focus_editor = focusWindowEditor,
-                .focus_result = struct {
-                    fn run(context: *anyopaque) void {
-                        const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        host.setFocus(.editor);
-                    }
-                }.run,
-            },
         };
         self.search_window.bindEditorFactory();
         self.symbol_navigation = .{

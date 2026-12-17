@@ -122,13 +122,12 @@ pub const SearchEditorFactory = struct {
     part: *EditorPart,
     workspace: *WorkspaceContextService,
     configuration: *const ?*ConfigurationService,
+    editor_configuration: *@import("../../../browser/parts/editor/textEditor.zig").TextEditorConfiguration,
     window: *@import("../../../../base/common/windowDispatch.zig").Queue,
     host: struct {
         context: *anyopaque,
         start_search: *const fn (*anyopaque, *const search_types.TextQuery) anyerror!search_types.ISearchJob,
         extra_files: *const fn (*anyopaque, Allocator) anyerror![][]u8,
-        configure_tab: *const fn (*anyopaque, *Tab) void,
-        focus_editor: *const fn (*anyopaque) void,
         open_match: *const fn (*anyopaque, []const u8, ?Range) anyerror!void,
     },
 
@@ -207,8 +206,8 @@ pub const SearchEditorFactory = struct {
         _ = try pane.group.model.openEditor(tab.input, .{ .pinned = true, .active = true });
         errdefer _ = pane.group.model.closeEditor(tab.input, .UNKNOWN, true) catch {};
         try pane.addTab(tab);
-        self.host.configure_tab(self.host.context, tab);
-        self.host.focus_editor(self.host.context);
+        self.editor_configuration.applyToTab(tab);
+        pane.focus();
         if (config.query.len > 0 and query.form.contextLines() > 0) query.triggerSearch(0, true);
     }
 };

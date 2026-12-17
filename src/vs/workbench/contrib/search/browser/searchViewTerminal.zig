@@ -2576,12 +2576,6 @@ pub const SearchWindow = struct {
     title_pane: *PaneCompositePart,
     dialog_service: *DialogService,
     window: *@import("../../../../base/common/windowDispatch.zig").Queue,
-    host: struct {
-        context: *anyopaque,
-        configure_tab: *const fn (*anyopaque, *NativeTab) void,
-        focus_editor: *const fn (*anyopaque) void,
-        focus_result: *const fn (*anyopaque) void,
-    },
     service: ?*NativeSearchService = null,
     view: ?*SearchView = null,
     theme: ?*const theme_colors_mod.ThemeColors = null,
@@ -2675,23 +2669,12 @@ pub const SearchWindow = struct {
             .part = self.part,
             .workspace = self.workspace,
             .configuration = self.configuration,
+            .editor_configuration = self.editor_opening.editor_configuration,
             .window = self.window,
             .host = .{
                 .context = self,
                 .start_search = startSearchEditorJob,
                 .extra_files = searchExtraFiles,
-                .configure_tab = struct {
-                    fn run(context: *anyopaque, tab: *NativeTab) void {
-                        const window: *SearchWindow = @ptrCast(@alignCast(context));
-                        window.host.configure_tab(window.host.context, tab);
-                    }
-                }.run,
-                .focus_editor = struct {
-                    fn run(context: *anyopaque) void {
-                        const window: *SearchWindow = @ptrCast(@alignCast(context));
-                        window.host.focus_editor(window.host.context);
-                    }
-                }.run,
                 .open_match = searchOpenMatch,
             },
         };
@@ -2781,11 +2764,11 @@ pub const SearchWindow = struct {
     fn searchOpenMatch(context: *anyopaque, path: []const u8, range: ?Range) anyerror!void {
         const self: *SearchWindow = @ptrCast(@alignCast(context));
         try self.editor_opening.openPathWithOptions(path, .{});
-        self.host.focus_result(self.host.context);
-        if (self.activeTab()) |tab| {
+        const pane = self.part.activeView() orelse return;
+        if (pane.activeTab()) |tab| {
             if (range) |value| try tab.editor.setSelection(value);
-            tab.focusEditor();
         }
+        pane.focus();
     }
 
     fn searchHighlightRange(context: *anyopaque, path: []const u8, range: ?Range) void {
