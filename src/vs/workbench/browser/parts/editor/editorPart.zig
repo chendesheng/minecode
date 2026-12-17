@@ -465,6 +465,7 @@ pub fn EditorPart(comptime GroupView: type) type {
             const view = try self.createView(group);
             self.modal.view = view;
             self.modal.layout();
+            if (self.base.ui_window) |window| window.requestPresentation();
             self.on_did_add_group.fire(view) catch {};
             return view;
         }
@@ -547,7 +548,7 @@ pub fn EditorPart(comptime GroupView: type) type {
                 .EVEN => {
                     if (self.count() < 2) return;
                     self.root.distributeViewSizes();
-                    self.layout(self.viewport);
+                    self.layoutGrid();
                 },
                 .MAXIMIZE => self.maximizeGroup(self.activeView() orelse return),
             }
@@ -705,6 +706,8 @@ pub fn EditorPart(comptime GroupView: type) type {
                 view,
                 new_first,
             );
+            // Grid.addView assigns the new bounds before onDidAddGroup.
+            self.layoutGrid();
             self.on_did_add_group.fire(view) catch {};
             self.notifyGroupIndexChange();
             return view;
@@ -715,13 +718,11 @@ pub fn EditorPart(comptime GroupView: type) type {
             self.service.activateGroup(view.group);
             view.syncActivePane();
             self.setMaximizedGroup(view);
-            self.layout(self.viewport);
         }
 
         pub fn restoreGroupSizes(self: *Self) void {
             if (self.maximized_group == null) return;
             self.setMaximizedGroup(null);
-            self.layout(self.viewport);
         }
 
         pub fn toggleExpandGroup(self: *Self, view: *GroupView) void {
@@ -729,9 +730,10 @@ pub fn EditorPart(comptime GroupView: type) type {
         }
 
         pub fn setMaximizedGroup(self: *Self, view: ?*GroupView) void {
+            if (self.maximized_group == view) return;
             const was_maximized = self.maximized_group != null;
             self.maximized_group = view;
-            self.syncGroupVisibility();
+            self.layoutGrid();
             if (was_maximized != (view != null)) self.on_did_change_group_maximized.fire(view != null) catch {};
         }
 
@@ -767,7 +769,7 @@ pub fn EditorPart(comptime GroupView: type) type {
             }
             // `removeGroup` unlistens the model from the group's inputs; run it
             // before the view (and its tabs) are disposed.
-            if (self.maximized_group == view) self.setMaximizedGroup(null);
+            if (self.maximized_group == view) self.setMaximizedGroup(null) else self.layoutGrid();
             self.notifyGroupIndexChange();
             self.on_did_remove_group.fire(view) catch {};
             self.service.on_did_visible_editors_change.fire({}) catch {};
@@ -782,9 +784,7 @@ pub fn EditorPart(comptime GroupView: type) type {
         /// the part always has a target for the next editor.
         pub fn collapseView(self: *Self, view: *GroupView) bool {
             if (view.group.model.count() != 0 or self.service.count() <= 1) return false;
-            if (!self.removeView(view)) return false;
-            self.layout(self.viewport);
-            return true;
+            return self.removeView(view);
         }
 
         /// Terminal adapter for the native editor-pane lifecycle. The group
@@ -1163,6 +1163,13 @@ pub fn EditorPart(comptime GroupView: type) type {
             self.layout(self.viewport);
         }
 
+        // Terminal grid mutations synchronously size the retained panes,
+        // as GridView does for a split, move, maximize or removal.
+        fn layoutGrid(self: *Self) void {
+            self.layout(self.viewport);
+            if (self.base.ui_window) |window| window.requestPresentation();
+        }
+
         /// Assigns rectangles to every group view and lays out its title
         /// control and active editor pane.
         pub fn layout(self: *Self, rect: ui.Rect) void {
@@ -1279,7 +1286,7 @@ pub fn EditorPart(comptime GroupView: type) type {
         ) !void {
             self.cancelSashDrag();
             try grid.moveRoot(*GroupView, self.allocator, &self.root, source, target, direction, new_first);
-            self.layout(self.viewport);
+            self.layoutGrid();
             self.on_did_move_group.fire(source) catch {};
             self.notifyGroupIndexChange();
         }
@@ -1540,11 +1547,11 @@ test "EditorPart: splitGroup inserts a view and removeView demotes the branch" {
     defer part.deinit();
 
     const first = part.group_views.items[0];
+    part.layout(ui.Rect.fromFloats(0, 0, 50, 10));
     const second = try part.splitGroup(first, .horizontal, false);
     try std.testing.expectEqual(@as(usize, 2), part.count());
     try std.testing.expectEqual(second, part.activeView().?);
 
-    part.layout(ui.Rect.fromFloats(0, 0, 50, 10));
     try std.testing.expectEqual(@as(usize, 24), first.rect.w.snap());
     try std.testing.expectEqual(first.rect.right().snap() + 1, second.rect.x.snap());
 

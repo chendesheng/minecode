@@ -1190,9 +1190,6 @@ pub const TerminalWorkbench = struct {
         will_show_dialog: ?Subscription = null,
         did_show_dialog: ?Subscription = null,
         editor_focus: ?Subscription = null,
-        add_group: ?Subscription = null,
-        move_group: ?Subscription = null,
-        maximize_group: ?Subscription = null,
         active_editor: ?Subscription = null,
         visible_editors: ?Subscription = null,
         quick_input_show: ?Subscription = null,
@@ -1220,9 +1217,6 @@ pub const TerminalWorkbench = struct {
         listeners.will_show_dialog = try self.dialog_api.on_will_show_dialog.listenSignal(self, onDialogStateChanged);
         listeners.did_show_dialog = try self.dialog_api.on_did_show_dialog.listenSignal(self, onDialogStateChanged);
         listeners.editor_focus = try self.part.on_did_focus.listenDisposable(self, onEditorPartFocus);
-        listeners.add_group = try self.part.on_did_add_group.listenSignal(self, onEditorGroupsChanged);
-        listeners.move_group = try self.part.on_did_move_group.listenSignal(self, onEditorGroupsChanged);
-        listeners.maximize_group = try self.part.on_did_change_group_maximized.listenSignal(self, onEditorGroupsChanged);
         try self.markdown_previews.registerListeners();
         listeners.active_editor = try self.service.on_did_active_editor_change.listenSignal(self, updatePartFocus);
         listeners.visible_editors = try self.service.on_did_visible_editors_change.listenSignal(self, updatePartFocus);
@@ -2783,11 +2777,6 @@ pub const TerminalWorkbench = struct {
     fn focusPane(_: *TerminalWorkbench, pane: *GroupPane) !void {
         if (pane.activeTab()) |tab| try tab.ensureControllers();
         pane.focus();
-    }
-
-    fn onEditorGroupsChanged(self: *TerminalWorkbench) !void {
-        self.layout.layout();
-        self.requestFrame();
     }
 
     fn onEditorPartFocus(_: void, self: *TerminalWorkbench) !void {
