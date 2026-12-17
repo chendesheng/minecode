@@ -24489,7 +24489,7 @@ test "Remaining commands: find with arguments and match picker navigate live" {
     const args = try std.json.parseFromSlice([]const std.json.Value, allocator, "[{\"searchString\":\"one\",\"replaceString\":\"two\",\"isCaseSensitive\":true}]", .{});
     defer args.deinit();
     const argument = @import("../vs/platform/commands/common/commands.zig").CommandArgument;
-    try std.testing.expect(try wb.commands.platform.executeWithArgument("editor.actions.findWithArgs", argument{ .type_name = @typeName([]const std.json.Value), .value = @ptrCast(&args.value) }));
+    try std.testing.expect(try wb.commands.platform.executeWithArgument("editor.actions.findWithArgs", argument.from([]const std.json.Value, &args.value)));
     const controller = editor.getContribution(FindController).?;
     try std.testing.expect(controller.isOpen());
     try std.testing.expect(controller.state.is_replace_revealed);

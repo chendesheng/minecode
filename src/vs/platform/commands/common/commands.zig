@@ -19,7 +19,7 @@ pub const CommandArgument = struct {
     value: *const anyopaque,
 
     pub fn from(comptime T: type, value: *const T) CommandArgument {
-        return .{ .type_name = @typeName(T), .value = value };
+        return .{ .type_name = @typeName(T), .value = @ptrCast(value) };
     }
 
     /// Both the extension RPC array and native argument slice are
