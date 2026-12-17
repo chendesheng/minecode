@@ -1772,7 +1772,10 @@ remains separate from the service's optional delegate.
   terminal tab strip (`src/vs/workbench/browser/parts/editor/multiEditorTabsControl.zig`) and a terminal breadcrumb bar
   (`src/vs/base/browser/ui/breadcrumbs/breadcrumbsWidget.zig`,
   `src/vs/workbench/browser/parts/editor/breadcrumbs{,Model,Control,Picker}.zig` with
-  the outline service under `src/vs/workbench/services/outline/`). Each tab keeps
+  the outline service under `src/vs/workbench/services/outline/`). Workspace
+  folder changes update the path on the existing model. Relative CLI paths
+  remain available for relative workspace roots. File pickers own their
+  path inputs until dismissal. Each tab keeps
   its own `Editor`, `View` and lazy editor contributions; only the active view is
   composited under the two chrome rows, so switching tabs preserves scroll
   position and decorations. Tabs show the active theme’s file icon, preview italics, a close glyph

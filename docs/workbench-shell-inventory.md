@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `a1d7022f0`.
+This snapshot covers the 2026-12-17 working tree based on `17d60f0d1`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -14,7 +14,7 @@ Paths are relative to `src/vs/workbench/`.
 | `electron-browser/desktop.main.zig` | 885 | DesktopMain.open, launch setup, restore and reload, initial editor requests | Finish separating launch-only service setup from the renderer |
 | `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
 | `electron-browser/terminalHost.zig` | 292 | Readiness, decoded input, suspend, resize, presentation and image reports | Keep terminal report normalization at the boundary |
-| `electron-browser/terminalWorkbench.zig` | 2688 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
+| `electron-browser/terminalWorkbench.zig` | 2684 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
 
 The production import graph has no `src/tui/` exceptions. The earlier
 `terminalServices.zig` adapter and `browser/workbenchHost.zig` have been
@@ -603,6 +603,19 @@ colors and glyphs. It has no browser font loader.
 | 6099 `onProductIconThemeChanged`, 6108 `syncIconPresentation`, 6120 `iconFontMode` | The pin applies product font CSS. Minecode also has a plain glyph preference. The window used to invalidate specific consumers directly. | The controller updates the presenter before publishing icons. Product icon picker and mounted iconMode tests cover separate changes. |
 | 6129 `onColorThemeChanged`, 6145 `applyThemeToParts` | The window walked tabs and views. The pin's `applyTheme` installs `updateDynamicCSSRules` before firing the color change. | The controller installs shared contribution styles once, then publishes colors. Copy feedback retains its queue. The palette test changes hover and copy colors without a frame. |
 | 6178 `refreshSyntaxTheme`, 6195 `refreshOpenViews` | Syntax theme replacement was followed by another full tab walk. The pin delivers a view theme event to affected editors. | The controller refreshes syntax before publication. Mounted panes own subscriptions. The themed-file and semantic-token cases exercise initial styling and editor updates. |
+
+## Workspace and profile changes
+
+The original `workbenchWindow.zig` replaced configuration consumers even
+when the document was unchanged. The pinned `DesktopMain.initServices`
+registers the workspace and configuration services together. Minecode
+keeps the window context stable and swaps the workspace data.
+
+| Baseline method | First difference and effect | Current owner and evidence |
+| --- | --- | --- |
+| `setWorkspaceFolders` (2850), `replaceWorkspace` (2865) | Reattaching services disposed the breadcrumb controls, picker and outline. In the pin, `BreadcrumbsModel._onDidChangeWorkspaceFolders` recomputes file info and calls the existing control through `onDidUpdate`. | Each model subscribes to the workspace service. The terminal resolves the relative CLI path against a relative root and keeps the canonical path for other roots. The picker owns its folder inputs. `breadcrumbModel.test.zig` checks the update count and disposal. `breadcrumbsControl.test.zig` changes and removes the root before presentation. |
+| `setUserConfigurationValue` (2933), `setUserSettingsPaths` (2938) | A settings path change tore down listeners, watchers and the service. Profile updates now replace the settings inputs on the existing service. | The controller reads the initial notification position through `IConfigurationService` and subscribes during construction. The layout test checks service identity, changes and reset for the shared center, status and toast position. |
+| `ensureConfiguration` (2976) | The window used to reattach existing consumers, including Search and notifications. At startup those objects do not yet exist. The pin constructs SearchView with configuration and creates notification handlers during Workbench rendering. | `SearchView.init` installs one listener on the same service passed into its controller. Disposal removes it. The notification factory resolves configuration through the accessor. Other initial bindings remain in `TerminalWorkbench.bindConfiguration`. |
 
 ## Mounted test classification
 

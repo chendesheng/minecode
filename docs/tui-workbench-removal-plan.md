@@ -356,7 +356,9 @@ the portable Workbench in place and attaches the terminal services.
 bindings. `Workbench.startup` resolves them through a strict instantiation
 service and starts the contribution and editor factory registries before
 creating WorkbenchContextKeysHandler. The notification factory and editor restoration data
-replace their former host callbacks. The returned instantiation service
+replace their former host callbacks. The factory resolves configuration
+through the accessor. Search subscribes at view creation. Breadcrumb
+models listen to the workspace folder event and retain their controls. The returned instantiation service
 creates `NativeWindow`. The portable Workbench no longer takes a host.
 DesktopMain initializes configuration even without a settings file,
 applies editor options before Ready and
@@ -3073,3 +3075,16 @@ passed 62 tests at `ab02998ad`. Replacing the filter with `iconMode`
 passed two tests at `b8f2ebbfc`. Both passed 117/117 build steps with
 zero production exceptions. These checks precede the file icon binding
 change at `a1d7022f0`.
+
+### Workspace and profile event checks on 2026-12-17
+
+On macOS arm64, `zig build check check-tests check-workbench test-tui -Dtest-workers=4 -Dfast-dev -j2 --summary all` at
+`8a44eaf5e` passed 133/133 steps and 2,728 TUI tests with 96 skipped.
+This includes the file icon picker, Search and notification changes.
+
+At `3f3cd376d`, the `readcrumb` filter passed all 25 workbench
+tests. The mounted test still compared a canonical path with a resource
+pair and failed compilation. After updating the comparison and adding
+the no-folder transition, `zig build test-tui -Dtest-filter=readcrumb
+-Dtest-workers=4 -Dfast-dev -j2 --summary all` passed all 18 tests at
+`17d60f0d1`. See [workspace and profile changes](workbench-shell-inventory.md#workspace-and-profile-changes).
