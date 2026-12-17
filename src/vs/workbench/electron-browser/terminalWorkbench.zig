@@ -33,7 +33,6 @@
 //! Explorer and Markdown workers still have separate completion paths.
 
 const ViewBinding = @import("../../editor/browser/widget/codeEditor/terminalEditorView.zig").ViewBinding;
-const multi_diff_editor_mod = @import("../contrib/multiDiffEditor/browser/multiDiffEditor.zig");
 const editor_contrib_css = @import("../../editor/contrib/editorContribCss.zig");
 const std = @import("std");
 const editor_resolver_common = @import("../services/editor/common/editorResolverService.zig");
@@ -1367,8 +1366,8 @@ pub const TerminalWorkbench = struct {
         self.code_editors.opening = .{ .context = &self.editor_opening, .open = editor_service_mod.EditorOpening.requestOpenCodeEditor };
         self.editor_opening.panes = &self.editor_panes;
         self.part.attachPaneRegistry(&self.editor_panes);
-        try self.editor_panes.registerEditorPane(self.multi_diff_opening.descriptor());
         self.editor_api = self.editors.interface();
+        try self.multi_diff_opening.register(&self.editor_panes, self.editor_api);
         self.image_editor_factory = .{ .opening = &self.editor_opening, .editors = self.editor_api };
         try self.editor_panes.registerEditorPane(self.image_editor_factory.descriptor());
         self.terminal_editor_factory = .{ .opening = &self.editor_opening, .actions = &self.terminal_controller.action_services };
@@ -2037,6 +2036,7 @@ pub const TerminalWorkbench = struct {
         self.detachSelectionDocument();
         // Direct teardown (including a failed startup) has no did-shutdown event.
         self.contributions.dispose();
+        self.multi_diff_opening.context.dispose();
         self.editors.disposeVisibleEditorWatches();
         self.language_extensions.stopListening();
         self.list_search_controller.deinit();
@@ -3135,20 +3135,11 @@ pub const TerminalWorkbench = struct {
         const target = Editor.fromInterface(self.code_editor_api.getFocusedCodeEditor() orelse self.code_editor_api.getActiveCodeEditor());
         const text_editor = target != null;
         const active_diff_widget = if (active) |tab| tab.activeDiffWidget() else null;
-        const multi_diff = if (active) |tab| multi_diff_editor_mod.fromTab(tab) else null;
         const geometry_value = self.geometry();
         const tree_element = self.lists.treeElementState();
         handler.updateWindowContext(.{
             .active_editor = target,
             .editor_part_modal = self.part.modal.view != null and self.focus == .editor,
-            .multi_diff_all_collapsed = if (multi_diff) |multi| multi.widget.impl.allCollapsed() else false,
-            .multi_diff_render_side_by_side = if (multi_diff) |multi| multi.widget.impl.config.render_side_by_side orelse true else true,
-            .multi_diff_file_list_available = if (multi_diff) |multi| multi.fileListAvailable() else false,
-            .multi_diff_file_list_enabled = if (multi_diff) |multi| multi.fileListEnabled() else false,
-            .multi_diff_file_list_visible = if (multi_diff) |multi| multi.fileListVisible() else false,
-            .multi_diff_file_list_focused = self.focus == .editor and if (multi_diff) |multi| multi.fileListFocused() else false,
-            .multi_diff_file_list_view_mode = if (multi_diff) |multi| @tagName(multi.fileListViewMode()) else "list",
-            .multi_diff_file_list_position = if (multi_diff) |multi| @tagName(multi.fileListPosition()) else "right",
             .diff_original_uri = if (active_diff_widget) |widget| widget.gutter_toolbar.original_uri else "",
             .diff_modified_uri = if (active_diff_widget) |widget| widget.gutter_toolbar.modified_uri else "",
             .comparing_moved_code = if (active_diff_widget) |widget| widget.view_model.movedTextToCompare() != null else false,

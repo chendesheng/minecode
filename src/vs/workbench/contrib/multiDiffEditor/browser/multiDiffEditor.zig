@@ -25,6 +25,83 @@ const ListService = @import("../../../../platform/list/browser/listService.zig")
 const runOnChangeModule = @import("../../../../base/common/observableInternal/utils/runOnChange.zig");
 
 pub const ID = common.MULTI_DIFF_EDITOR_ID;
+const contextkeys = @import("../../../../platform/contextkey/common/contextkey.zig");
+const IEditorService = @import("../../../services/editor/common/editorService.zig").IEditorService;
+
+/// Project the active pane's context into the terminal command scope. The
+/// pane emits changed for layout, active control, preferences and list focus.
+/// Inactive panes retain their own context for their title menus.
+pub const MultiDiffContext = struct {
+    editor_listener: ?event.SignalSubscription = null,
+    editors: IEditorService = undefined,
+    bindings: Bindings = undefined,
+
+    const Bindings = struct {
+        all_collapsed: contextkeys.IContextKey,
+        render_side_by_side: contextkeys.IContextKey,
+        file_list_available: contextkeys.IContextKey,
+        file_list_enabled: contextkeys.IContextKey,
+        file_list_visible: contextkeys.IContextKey,
+        file_list_focus: contextkeys.IContextKey,
+        file_list_view_mode: contextkeys.IContextKey,
+        file_list_position: contextkeys.IContextKey,
+    };
+
+    pub fn bind(self: *@This(), keys: contextkeys.IContextKeyService, editors: IEditorService) !void {
+        self.editors = editors;
+        self.bindings = .{
+            .all_collapsed = try keys.createKey("multiDiffEditorAllCollapsed", .{ .boolean = false }),
+            .render_side_by_side = try keys.createKey("multiDiffEditorRenderSideBySide", .{ .boolean = true }),
+            .file_list_available = try keys.createKey("multiDiffEditorFileListAvailable", .{ .boolean = false }),
+            .file_list_enabled = try keys.createKey("multiDiffEditorFileListEnabled", .{ .boolean = false }),
+            .file_list_visible = try keys.createKey("multiDiffEditorFileListVisible", .{ .boolean = false }),
+            .file_list_focus = try keys.createKey("multiDiffEditorFileListFocus", .{ .boolean = false }),
+            .file_list_view_mode = try keys.createKey("multiDiffEditorFileListViewMode", .{ .string = "list" }),
+            .file_list_position = try keys.createKey("multiDiffEditorFileListPosition", .{ .string = "right" }),
+        };
+        self.editor_listener = try editors.on_did_active_editor_change.listenSignal(self, update);
+    }
+
+    pub fn dispose(self: *@This()) void {
+        if (self.editor_listener) |listener| listener.dispose();
+        self.editor_listener = null;
+    }
+
+    fn active(self: *@This()) ?*MultiDiffEditor {
+        const pane = self.editors.activeEditorPane() orelse return null;
+        return fromTab(pane_mod.Tab.fromInterface(pane) orelse return null);
+    }
+
+    pub fn observe(self: *@This(), pane: *MultiDiffEditor) !void {
+        if (self.editor_listener == null) return;
+        pane.context_keys = self;
+        // Owned by this pane's emitter, which dies before the opening service.
+        _ = try pane.changed.listen(pane, onChanged);
+    }
+
+    fn onChanged(_: void, pane: *MultiDiffEditor) !void {
+        const self = pane.context_keys orelse return;
+        if (self.editor_listener != null and self.active() == pane) self.publish(pane);
+    }
+
+    fn update(self: *@This()) !void {
+        if (self.active()) |pane| return self.publish(pane);
+        inline for (@typeInfo(Bindings).@"struct".fields) |field| @field(self.bindings, field.name).reset();
+    }
+
+    fn publish(self: *@This(), pane: *MultiDiffEditor) void {
+        const keys = self.bindings;
+        keys.all_collapsed.set(.{ .boolean = pane.widget.impl.allCollapsed() });
+        keys.render_side_by_side.set(.{ .boolean = pane.widget.impl.config.render_side_by_side orelse true });
+        keys.file_list_available.set(.{ .boolean = pane.fileListAvailable() });
+        keys.file_list_enabled.set(.{ .boolean = pane.fileListEnabled() });
+        keys.file_list_visible.set(.{ .boolean = pane.fileListVisible() });
+        keys.file_list_focus.set(.{ .boolean = pane.fileListFocused() });
+        keys.file_list_view_mode.set(.{ .string = @tagName(pane.fileListViewMode()) });
+        keys.file_list_position.set(.{ .string = @tagName(pane.fileListPosition()) });
+    }
+};
+
 pub const MultiDiffEditor = struct {
     const Self = @This();
     pub const Widget = widget_mod.MultiDiffEditorWidget;
@@ -49,6 +126,7 @@ pub const MultiDiffEditor = struct {
     resolving_listener: ?*runOnChangeModule.RunOnChange(bool, void) = null,
     pending_reveal: ?PendingReveal = null,
     changed: event.Emitter(void),
+    context_keys: ?*MultiDiffContext = null,
 
     const PendingReveal = struct {
         arena: std.heap.ArenaAllocator,

@@ -20,14 +20,6 @@ pub const WindowContextState = struct {
     active_editor: ?*Editor,
     /// Upstream `activeEditorPane` context key; empty when no pane is active.
     editor_part_modal: bool = false,
-    multi_diff_all_collapsed: bool = false,
-    multi_diff_render_side_by_side: bool = true,
-    multi_diff_file_list_available: bool = false,
-    multi_diff_file_list_enabled: bool = false,
-    multi_diff_file_list_visible: bool = false,
-    multi_diff_file_list_focused: bool = false,
-    multi_diff_file_list_view_mode: []const u8 = "list",
-    multi_diff_file_list_position: []const u8 = "right",
     comparing_moved_code: bool = false,
     diff_original_uri: []const u8 = "",
     diff_modified_uri: []const u8 = "",
@@ -64,14 +56,6 @@ const WindowContextKeys = struct {
     workspace_folder_count: contextkeys.IContextKey,
     editor_focus: contextkeys.IContextKey,
     editor_part_modal: contextkeys.IContextKey,
-    multi_diff_editor_all_collapsed: contextkeys.IContextKey,
-    multi_diff_editor_render_side_by_side: contextkeys.IContextKey,
-    multi_diff_file_list_available: contextkeys.IContextKey,
-    multi_diff_file_list_enabled: contextkeys.IContextKey,
-    multi_diff_file_list_visible: contextkeys.IContextKey,
-    multi_diff_file_list_focus: contextkeys.IContextKey,
-    multi_diff_file_list_view_mode: contextkeys.IContextKey,
-    multi_diff_file_list_position: contextkeys.IContextKey,
     comparing_moved_code: contextkeys.IContextKey,
     diff_original_uri: contextkeys.IContextKey,
     diff_modified_uri: contextkeys.IContextKey,
@@ -139,14 +123,6 @@ const WindowContextKeys = struct {
             .editor_focus = try service.createKey("editorFocus", .{ .boolean = false }),
             .workspace_folder_count = try service.createKey("workspaceFolderCount", .{ .number = 0 }),
             .editor_part_modal = try service.createKey("editorPartModal", .{ .boolean = false }),
-            .multi_diff_editor_all_collapsed = try service.createKey("multiDiffEditorAllCollapsed", .{ .boolean = false }),
-            .multi_diff_editor_render_side_by_side = try service.createKey("multiDiffEditorRenderSideBySide", .{ .boolean = true }),
-            .multi_diff_file_list_available = try service.createKey("multiDiffEditorFileListAvailable", .{ .boolean = false }),
-            .multi_diff_file_list_enabled = try service.createKey("multiDiffEditorFileListEnabled", .{ .boolean = false }),
-            .multi_diff_file_list_visible = try service.createKey("multiDiffEditorFileListVisible", .{ .boolean = false }),
-            .multi_diff_file_list_focus = try service.createKey("multiDiffEditorFileListFocus", .{ .boolean = false }),
-            .multi_diff_file_list_view_mode = try service.createKey("multiDiffEditorFileListViewMode", .{ .string = "list" }),
-            .multi_diff_file_list_position = try service.createKey("multiDiffEditorFileListPosition", .{ .string = "right" }),
             .comparing_moved_code = try service.createKey("comparingMovedCode", .{ .boolean = false }),
             .diff_original_uri = try service.createKey("diffEditorOriginalUri", .{ .string = "" }),
             .diff_modified_uri = try service.createKey("diffEditorModifiedUri", .{ .string = "" }),
@@ -368,14 +344,6 @@ pub const WorkbenchContextKeysHandler = struct {
         const scm_active = std.mem.eql(u8, state.active_activity, "scm");
         keys.editor_focus.set(.{ .boolean = state.editor_focused });
         keys.editor_part_modal.set(.{ .boolean = state.editor_part_modal });
-        keys.multi_diff_editor_all_collapsed.set(.{ .boolean = state.multi_diff_all_collapsed });
-        keys.multi_diff_editor_render_side_by_side.set(.{ .boolean = state.multi_diff_render_side_by_side });
-        keys.multi_diff_file_list_available.set(.{ .boolean = state.multi_diff_file_list_available });
-        keys.multi_diff_file_list_enabled.set(.{ .boolean = state.multi_diff_file_list_enabled });
-        keys.multi_diff_file_list_visible.set(.{ .boolean = state.multi_diff_file_list_visible });
-        keys.multi_diff_file_list_focus.set(.{ .boolean = state.multi_diff_file_list_focused });
-        keys.multi_diff_file_list_view_mode.set(.{ .string = state.multi_diff_file_list_view_mode });
-        keys.multi_diff_file_list_position.set(.{ .string = state.multi_diff_file_list_position });
         keys.comparing_moved_code.set(.{ .boolean = state.comparing_moved_code });
         self.updateUriKey(keys.diff_original_uri, &self.diff_original_uri_owned, state.diff_original_uri);
         self.updateUriKey(keys.diff_modified_uri, &self.diff_modified_uri_owned, state.diff_modified_uri);

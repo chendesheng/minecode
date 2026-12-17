@@ -32,6 +32,7 @@ const BaseInput = @import("../../../common/editor/editorInput.zig").EditorInput;
 pub const MultiDiffEditorOpening = struct {
     opening: *service.EditorOpening,
     next_multi_diff_source: usize = 0,
+    context: multi_editor.MultiDiffContext = .{},
     services: struct {
         configuration: ?*const IConfigurationService,
         file_icons: *const FileIconThemeData = &.{},
@@ -64,6 +65,11 @@ pub const MultiDiffEditorOpening = struct {
         const services = self.services;
         const input = multi_diff_input.MultiDiffEditorInput.is(tab.input) orelse return error.InvalidEditorInput;
         try self.bindMultiDiffInput(input, if (services.configuration) |configuration| configuration.* else null, services.resolver);
+    }
+
+    pub fn register(self: *MultiDiffEditorOpening, panes: *registry.Registry, editors: @import("../../../services/editor/common/editorService.zig").IEditorService) !void {
+        try panes.registerEditorPane(self.descriptor());
+        if (self.services.context_keys) |keys| try self.context.bind(keys.*, editors);
     }
 
     pub fn descriptor(self: *MultiDiffEditorOpening) registry.Descriptor {
@@ -166,6 +172,7 @@ pub const MultiDiffEditorOpening = struct {
             break :blk .{ .configuration_service = config.*, .storage_service = store.*, .workspace = services.workspace, .lists = services.lists, .file_icons = services.file_icons };
         });
         errdefer multi.destroy();
+        try self.context.observe(multi);
         const tab = try Tab.initMultiDiff(self.opening.view_factory, self.opening.allocator, self.opening.io, input.interface(), multi_editor.control(multi), instance);
         return tab;
     }
