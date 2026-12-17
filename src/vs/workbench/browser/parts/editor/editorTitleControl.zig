@@ -65,6 +65,7 @@ pub const overflow_id = "editorTitle.overflow";
 pub const EditorTitleControl = struct {
     allocator: std.mem.Allocator,
     host: ?Host = null,
+    label_format: @import("editor.zig").LabelFormat = .default,
     menu: ?*menus.Menu = null,
     text: ?struct { model: *TextModel, listener: usize, custom_id: ?[]const u8 } = null,
     webview_id: ?[]const u8 = null,

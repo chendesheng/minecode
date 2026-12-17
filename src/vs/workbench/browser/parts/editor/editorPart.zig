@@ -351,9 +351,20 @@ pub fn EditorPart(comptime GroupView: type) type {
             const config = if (self.part_configuration) |binding| binding.service else null;
             const enforced = self.enforced_part_options.getLastOrNull();
             self.watermark_enabled = if (config) |service| service.getBool(@import("editorGroupWatermark.zig").settings_key, true) else true;
+            self.part_options.label_format = getLabelFormat(config);
             self.part_options.show_tabs = getTabsMode(config, if (enforced) |entry| entry.show_tabs else null);
             self.part_options.breadcrumbs_enabled = @import("breadcrumbs.zig").Settings.load(config).enabled;
             self.on_did_change_editor_part_options.fire(.{ .old = old, .new = self.part_options }) catch {};
+        }
+
+        fn getLabelFormat(config: ?*ConfigurationService) editor_options.LabelFormat {
+            const service = config orelse return .default;
+            const setting = service.getValue("workbench.editor.labelFormat", .{}) orelse return .default;
+            if (setting.* != .string) return .default;
+            inline for (std.meta.fields(editor_options.LabelFormat)) |field| {
+                if (std.mem.eql(u8, setting.string, field.name)) return @fromBackingInt(@intCast(field.value));
+            }
+            return .default;
         }
 
         fn getTabsMode(config: ?*ConfigurationService, enforced: ?layout_service.EditorTabsMode) layout_service.EditorTabsMode {

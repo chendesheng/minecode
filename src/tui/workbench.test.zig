@@ -8121,6 +8121,16 @@ test "Workbench: duplicate tab labels show their directories" {
     defer allocator.free(updated);
     try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, updated, "same.txt"));
     try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, updated, "renamed.txt"));
+
+    try workbench.setUserConfigurationValue("workbench.editor.labelFormat", .{ .string = "short" });
+    try std.testing.expectEqual(.short, pane.title_control.label_format);
+    try renderFrame(workbench, &out.writer);
+    const described = try workbench.ui_window.grid().rowText(allocator, pane.rect.y.snap());
+    defer allocator.free(described);
+    try std.testing.expect(std.mem.indexOf(u8, described, "same.txt ") != null);
+    try std.testing.expect(!std.mem.eql(u8, updated, described));
+    try workbench.setUserConfigurationValue("workbench.editor.labelFormat", .{ .string = "default" });
+    try std.testing.expectEqual(.default, pane.title_control.label_format);
 }
 
 test "Workbench: status bar spans the window and shows editor state" {

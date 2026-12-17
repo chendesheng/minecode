@@ -297,6 +297,7 @@ pub fn EditorGroupView(comptime View: type) type {
 
         pub fn registerPartOptions(self: *Self, changes: *Emitter(group_contract.EditorPartOptionsChange), options: group_contract.EditorPartOptions) !void {
             self.options_listener = try changes.listenDisposable(self, onDidChangeEditorPartOptions);
+            self.title_control.label_format = options.label_format;
             self.updatePartOptions(options.show_tabs, options.breadcrumbs_enabled);
         }
 
@@ -305,6 +306,10 @@ pub fn EditorGroupView(comptime View: type) type {
         }
 
         pub fn applyPartOptions(self: *Self, event: group_contract.EditorPartOptionsChange) void {
+            if (event.old.label_format != event.new.label_format) {
+                self.title_control.label_format = event.new.label_format;
+                if (self.title_control.host) |host| host.window.requestPresentation();
+            }
             self.updatePartOptions(event.new.show_tabs, event.new.breadcrumbs_enabled);
             if (event.old.show_tabs != event.new.show_tabs or event.old.breadcrumbs_enabled != event.new.breadcrumbs_enabled) {
                 if (self.panes.page_position != null) self.layout();

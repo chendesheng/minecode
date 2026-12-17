@@ -20,7 +20,10 @@ pub fn fillActiveEditorSelection(allocator: Allocator, group: anytype, expected:
     return selection.restore(options);
 }
 
+pub const LabelFormat = enum { default, short, medium, long };
+
 pub const EditorPartOptions = struct {
+    label_format: LabelFormat = .default,
     show_tabs: @import("../../../services/layout/browser/layoutService.zig").EditorTabsMode = .multiple,
     breadcrumbs_enabled: bool = false,
 };

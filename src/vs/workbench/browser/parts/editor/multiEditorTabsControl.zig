@@ -1326,9 +1326,13 @@ pub fn redraw(pane: TabStrip, doc: *ui.Document, options: RedrawOptions) !void {
 }
 
 fn computeTabLabels(scratch: std.mem.Allocator, pane: TabStrip, ordered: []const *Tab, options: RedrawOptions, close_visible: bool) ![]TabInfo {
-    const format = stringSetting(options.configuration, "workbench.editor.labelFormat", "default");
-    const verbosity: editor.Verbosity = if (std.mem.eql(u8, format, "short")) .SHORT else if (std.mem.eql(u8, format, "long")) .LONG else .MEDIUM;
-    const shorten_duplicates = verbosity == .MEDIUM and !std.mem.eql(u8, format, "medium");
+    const format = pane.title_control.label_format;
+    const verbosity: editor.Verbosity = switch (format) {
+        .short => .SHORT,
+        .long => .LONG,
+        .default, .medium => .MEDIUM,
+    };
+    const shorten_duplicates = format == .default;
     const infos = try scratch.alloc(TabInfo, ordered.len);
     var duplicates: std.StringArrayHashMapUnmanaged(std.ArrayList(usize)) = .empty;
     const icons: file_icon.FileIconThemeData = if (options.theme_service) |service| service.getFileIconTheme() else .{};
