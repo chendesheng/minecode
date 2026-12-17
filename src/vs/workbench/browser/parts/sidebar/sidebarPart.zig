@@ -410,6 +410,9 @@ pub const SidebarPart = struct {
     }
 
     fn focusActiveContainer(self: *SidebarPart, focused: bool) void {
+        if (!focused) {
+            if (self.list_search) |controller| controller.blur();
+        }
         self.pane.setBodyFocused(focused);
         const id = self.pane.active_id orelse return;
         if (self.getViewPaneContainer(id)) |container| container.setFocused(focused);

@@ -3878,10 +3878,6 @@ pub const TerminalWorkbench = struct {
     }
 
     pub fn setFocus(self: *TerminalWorkbench, focus: Focus) void {
-        if (focus != .sidebar) {
-            if (self.list_search_controller.listSearchActive()) self.list_search_controller.stopListSearch(false);
-            self.list_search_controller.list_search.in_chord = false;
-        }
         const document = self.ui_window.document();
         if (self.activity_bar_part.dom_root) |root| {
             if (root.contains(document.focusedElement())) document.blur();

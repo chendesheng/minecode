@@ -290,9 +290,20 @@ pub const Controller = struct {
         try self.onFindInputChanged();
     }
 
+    pub fn blur(self: *Controller) void {
+        self.list_search.in_chord = false;
+        self.stopListSearch(false);
+    }
+
     fn onFindInputChanged(self: *Controller) !void {
         const widget = self.host.lists.lastFocusedList();
-        const open = widget != null and widget.?.focus.focused and self.host.lists.treeFindOpen();
+        const focused = widget != null and widget.?.focus.focused;
+        const open = focused and self.host.lists.treeFindOpen();
+        // ListService also fires for focus changes and unregistration.
+        // Drop the borrowed navigation callbacks before the list goes away.
+        if (self.list_search.widget) |active| {
+            if (!focused or open or active.focus != widget.?.focus) self.blur();
+        }
         if (self.tree_find.widget) |current| {
             if (open and current.focus == widget.?.focus) {
                 const find = widget.?.tree_find orelse return;

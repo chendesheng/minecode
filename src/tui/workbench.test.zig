@@ -5183,6 +5183,12 @@ test "Workbench: slash search jumps through the focused Explorer" {
     try std.testing.expect(std.mem.indexOf(u8, title_text, "/zz") != null);
     try std.testing.expect(dispatchWindowKey(wb, &escape));
     try std.testing.expect(!wb.list_search_controller.listSearchActive());
+    try std.testing.expect(dispatchWindowKey(wb, &slash));
+    wb.list_search_controller.list_search.in_chord = true;
+    try wb.sidebar_part.setVisible(false);
+    try std.testing.expect(!wb.list_search_controller.list_search.in_chord);
+    try std.testing.expect(wb.list_search_controller.list_search.widget == null);
+    try std.testing.expect(!wb.list_search_controller.listSearchActive());
     try std.testing.expectEqualStrings("gamma.txt", wb.explorer.view.?.selectedNode().?.name);
 }
 
