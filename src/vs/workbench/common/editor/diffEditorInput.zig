@@ -14,14 +14,84 @@ const resolver = @import("../../../editor/common/services/resolverService.zig");
 
 pub const ID = "workbench.editors.diffEditorInput";
 
+const Verbosity = editor.Verbosity;
+const Capabilities = editor.EditorInputCapabilities;
+
+// The pin computes these strings once per input. Own their bytes even if
+// a side later replaces its name or description.
+const Labels = struct {
+    storage: std.heap.ArenaAllocator,
+    preferred_name: ?[]const u8,
+    preferred_description: ?[]const u8,
+    name: []const u8,
+    descriptions: [3]?[]const u8 = @splat(null),
+    titles: [3][]const u8 = undefined,
+    force_description: bool = false,
+
+    fn computeLabel(a: Allocator, left: ?[]const u8, right: ?[]const u8, separator: []const u8) !?[]const u8 {
+        const first = left orelse return null;
+        const second = right orelse return null;
+        if (first.len == 0 or second.len == 0) return null;
+        if (std.mem.eql(u8, first, second)) return try a.dupe(u8, second);
+        return try std.mem.concat(a, u8, &.{ first, separator, second });
+    }
+
+    fn computeLabels(allocator: Allocator, preferred_name: ?[]const u8, preferred_description: ?[]const u8, original: *EditorInput, modified: *EditorInput) !Labels {
+        var labels: Labels = .{ .storage = .init(allocator), .preferred_name = null, .preferred_description = null, .name = "" };
+        errdefer labels.storage.deinit();
+        const a = labels.storage.allocator();
+        if (preferred_name) |value| labels.preferred_name = try a.dupe(u8, value);
+        if (preferred_description) |value| labels.preferred_description = try a.dupe(u8, value);
+        const name = labels.preferred_name orelse "";
+        const description = labels.preferred_description orelse "";
+        if (name.len > 0) {
+            labels.name = name;
+        } else {
+            const left = original.getName();
+            const right = modified.getName();
+            labels.name = try std.mem.concat(a, u8, &.{ left, " ↔ ", right });
+            labels.force_description = std.mem.eql(u8, left, right);
+        }
+
+        if (description.len > 0) {
+            labels.descriptions = @splat(description);
+        } else {
+            inline for (.{ Verbosity.SHORT, Verbosity.LONG }) |verbosity| {
+                labels.descriptions[@backingInt(verbosity)] = try computeLabel(a, original.getDescription(verbosity), modified.getDescription(verbosity), " - ");
+            }
+            const left = original.getDescription(.MEDIUM);
+            const right = modified.getDescription(.MEDIUM);
+            labels.force_description = labels.force_description and (left orelse "").len != 0 and
+                (right orelse "").len != 0 and !std.mem.eql(u8, left.?, right.?);
+            if (left != null and right != null and (left.?.len > 0 or right.?.len > 0)) {
+                var scratch = std.heap.ArenaAllocator.init(allocator);
+                defer scratch.deinit();
+                const shortened = try @import("../../../base/common/labels.zig").shorten(scratch.allocator(), &.{ left, right }, std.fs.path.sep);
+                labels.descriptions[@backingInt(Verbosity.MEDIUM)] = try computeLabel(a, shortened[0], shortened[1], " - ");
+            }
+        }
+
+        const preferred_title = if (name.len > 0 and description.len > 0)
+            try std.mem.concat(a, u8, &.{ name, " ", description })
+        else
+            labels.preferred_name orelse description;
+        inline for (.{ Verbosity.SHORT, Verbosity.MEDIUM, Verbosity.LONG }) |verbosity| {
+            const title = try computeLabel(a, original.getTitle(verbosity), modified.getTitle(verbosity), " ↔ ") orelse labels.name;
+            labels.titles[@backingInt(verbosity)] = if (preferred_title.len > 0)
+                try std.mem.concat(a, u8, &.{ preferred_title, " (", title, ")" })
+            else
+                title;
+        }
+        return labels;
+    }
+};
+
 pub const DiffEditorInput = struct {
     allocator: Allocator,
     base: EditorInput,
     original: *EditorInput,
     modified: *EditorInput,
-    force_description: bool,
-    owned_name: ?[]u8 = null,
-    owned_description: ?[]u8 = null,
+    labels: Labels,
     subscriptions: [7]?SignalSubscription = @splat(null),
 
     /// The owner keeps this join at a stable address until completion or
@@ -71,8 +141,6 @@ pub const DiffEditorInput = struct {
     ) !*DiffEditorInput {
         const self = try allocator.create(DiffEditorInput);
         errdefer allocator.destroy(self);
-        const original_name = original.getName();
-        const modified_name = modified.getName();
         var base = EditorInput.init(allocator, ID);
         base.impl = self;
         base.editor_id = commonEditorId(original, modified);
@@ -82,34 +150,41 @@ pub const DiffEditorInput = struct {
         base.save_fn = saveHook;
         base.request_save_fn = requestSaveHook;
         base.revert_fn = revertHook;
-        base.capabilities = modified.capabilities | editor.EditorInputCapabilities.MultipleEditors;
+        base.get_description_fn = getDescription;
+        base.get_title_fn = getTitle;
         self.* = .{
             .allocator = allocator,
             .base = base,
             .original = original,
             .modified = modified,
-            .force_description = std.mem.eql(u8, original_name, modified_name),
+            .labels = try Labels.computeLabels(allocator, preferred_name, preferred_description, original, modified),
         };
         errdefer self.base.deinit();
-        errdefer if (self.owned_name) |name| allocator.free(name);
-        errdefer if (self.owned_description) |description| allocator.free(description);
-        if (self.force_description) self.base.capabilities |= editor.EditorInputCapabilities.ForceDescription;
-        if (preferred_description) |description| {
-            self.owned_description = try allocator.dupe(u8, description);
-            self.base.description = self.owned_description.?;
-        }
-        if (preferred_name) |name| {
-            self.owned_name = try allocator.dupe(u8, name);
-            self.base.name = self.owned_name.?;
-        } else {
-            self.owned_name = try std.fmt.allocPrint(allocator, "{s} ↔ {s}", .{ original_name, modified_name });
-            self.base.name = self.owned_name.?;
-        }
-        if (preferred_description == null and self.force_description) {
-            self.base.description = modified.getDescription(.LONG);
-        }
+        errdefer self.labels.storage.deinit();
+        self.applyLabels();
+        self.base.capabilities = self.getCapabilities();
         try self.registerSideListeners();
         return self;
+    }
+
+    fn getDescription(base: *const EditorInput, verbosity: Verbosity) ?[]const u8 {
+        const self: *const DiffEditorInput = @ptrCast(@alignCast(base.impl.?));
+        return self.labels.descriptions[@backingInt(verbosity)];
+    }
+
+    fn getTitle(base: *const EditorInput, verbosity: Verbosity) []const u8 {
+        const self: *const DiffEditorInput = @ptrCast(@alignCast(base.impl.?));
+        return self.labels.titles[@backingInt(verbosity)];
+    }
+
+    fn applyLabels(self: *DiffEditorInput) void {
+        self.base.name = self.labels.name;
+        self.base.description = self.base.getDescription(.MEDIUM);
+    }
+
+    fn getCapabilities(self: *const DiffEditorInput) u32 {
+        return self.modified.capabilities | Capabilities.MultipleEditors |
+            (if (self.labels.force_description) Capabilities.ForceDescription else @as(u32, 0));
     }
 
     fn commonEditorId(original: *EditorInput, modified: *EditorInput) ?[]const u8 {
@@ -141,8 +216,7 @@ pub const DiffEditorInput = struct {
     }
 
     fn onSideCapabilities(_: void, self: *DiffEditorInput) anyerror!void {
-        try self.base.setCapabilities(self.modified.capabilities | editor.EditorInputCapabilities.MultipleEditors |
-            (if (self.force_description) editor.EditorInputCapabilities.ForceDescription else @as(u32, 0)));
+        try self.base.setCapabilities(self.getCapabilities());
     }
 
     fn onSideLabel(_: void, self: *DiffEditorInput) anyerror!void {
@@ -157,6 +231,15 @@ pub const DiffEditorInput = struct {
     // The terminal swaps in-place rather than replacing the composite input.
     // Rebind the primary side's dirty event and capabilities with the models.
     pub fn setSides(self: *DiffEditorInput, original: *EditorInput, modified: *EditorInput) !void {
+        try self.setSidesWithName(original, modified, self.labels.preferred_name);
+    }
+
+    pub fn setSidesWithName(self: *DiffEditorInput, original: *EditorInput, modified: *EditorInput, name: ?[]const u8) !void {
+        const next = try Labels.computeLabels(self.allocator, name, self.labels.preferred_description, original, modified);
+        var previous = self.labels;
+        defer previous.storage.deinit();
+        self.labels = next;
+        self.applyLabels();
         const previous_dirty = self.base.isDirty();
         self.detachSideListeners();
         self.original = original;
@@ -165,12 +248,12 @@ pub const DiffEditorInput = struct {
         try self.registerSideListeners();
         try onSideCapabilities({}, self);
         if (previous_dirty != self.base.isDirty()) try self.base.fireDirty();
+        try self.base.fireLabel();
     }
 
     pub fn destroy(self: *DiffEditorInput) void {
         self.detachSideListeners();
-        if (self.owned_name) |name| self.allocator.free(name);
-        if (self.owned_description) |description| self.allocator.free(description);
+        self.labels.storage.deinit();
         self.base.deinit();
         self.allocator.destroy(self);
     }
@@ -208,7 +291,7 @@ pub const DiffEditorInput = struct {
         const other_diff = is(other) orelse return false;
         return self.modified.matches(.{ .input = other_diff.modified }) and
             self.original.matches(.{ .input = other_diff.original }) and
-            self.force_description == other_diff.force_description;
+            self.labels.force_description == other_diff.labels.force_description;
     }
 };
 
@@ -272,8 +355,8 @@ pub const DiffEditorSerializer = struct {
         try root.put(arena, "modifiedSerialized", .{ .string = modified_data });
         try root.put(arena, "originalTypeId", .{ .string = diff.original.type_id });
         try root.put(arena, "modifiedTypeId", .{ .string = diff.modified.type_id });
-        if (diff.owned_name) |name| try root.put(arena, "name", .{ .string = name });
-        if (diff.base.description) |description| try root.put(arena, "description", .{ .string = description });
+        if (diff.labels.preferred_name) |name| try root.put(arena, "name", .{ .string = name });
+        if (diff.labels.preferred_description) |description| try root.put(arena, "description", .{ .string = description });
         var out: std.Io.Writer.Allocating = .init(allocator);
         errdefer out.deinit();
         try std.json.Stringify.value(std.json.Value{ .object = root }, .{}, &out.writer);

@@ -459,13 +459,9 @@ pub const DiffView = struct {
         std.mem.swap([]const u8, &self.model.original_path, &self.model.modified_path);
         std.mem.swap([]const u8, &self.model.original_label, &self.model.modified_label);
         std.mem.swap(SideInput, &self.original_input, &self.modified_input);
-        self.diff_input.setSides(self.original_input.interface(), self.modified_input.interface()) catch {};
+        defer self.allocator.free(title);
+        self.diff_input.setSidesWithName(self.original_input.interface(), self.modified_input.interface(), title) catch {};
         _ = self.updateOptions(self.widget.currentOptions()) catch false;
-
-        self.diff_input.base.name = title;
-        if (self.diff_input.owned_name) |old| self.allocator.free(old);
-        self.diff_input.owned_name = title;
-        self.diff_input.base.fireLabel() catch {};
     }
 
     pub fn input(self: *Self) *editor_input.EditorInput {

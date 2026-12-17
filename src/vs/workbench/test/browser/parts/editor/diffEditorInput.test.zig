@@ -21,6 +21,7 @@ test "DiffEditorInput labels and forced descriptions" {
     defer preferred.destroy();
     try testing.expectEqualStrings("preferred", preferred.base.getName());
     try testing.expectEqualStrings("desc", preferred.base.getDescription(.MEDIUM).?);
+    try testing.expectEqualStrings("preferred desc (one)", preferred.base.getTitle(.LONG));
     try testing.expect(preferred.base.capabilities & Capabilities.ForceDescription == 0);
 }
 
