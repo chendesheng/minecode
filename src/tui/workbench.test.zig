@@ -8093,6 +8093,34 @@ test "Workbench: duplicate tab labels show their directories" {
     try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, row, "same.txt"));
     try std.testing.expect(std.mem.indexOf(u8, row, "a") != null);
     try std.testing.expect(std.mem.indexOf(u8, row, "b") != null);
+
+    // One inactive editor changing its label can disambiguate both tabs.
+    // The two model events in this turn share a single presentation.
+    var requests: usize = 0;
+    workbench.ui_window.setPresentationScheduler(.{ .context = &requests, .request = struct {
+        fn request(context: *anyopaque) void {
+            const count: *usize = @ptrCast(@alignCast(context));
+            count.* += 1;
+        }
+    }.request });
+    defer workbench.ui_window.setPresentationScheduler(null);
+    const inactive = if (pane.activeTab() == pane.tabs.items[0]) pane.tabs.items[1] else pane.tabs.items[0];
+    const input = inactive.input;
+    const original = input.get_name_fn;
+    defer input.get_name_fn = original;
+    input.get_name_fn = struct {
+        fn name(_: *const EditorInput) []const u8 {
+            return "renamed.txt";
+        }
+    }.name;
+    try input.fireLabel();
+    try pane.activeTab().?.input.fireLabel();
+    try std.testing.expectEqual(@as(usize, 1), requests);
+    try renderFrame(workbench, &out.writer);
+    const updated = try workbench.ui_window.grid().rowText(allocator, pane.rect.y.snap());
+    defer allocator.free(updated);
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, updated, "same.txt"));
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, updated, "renamed.txt"));
 }
 
 test "Workbench: status bar spans the window and shows editor state" {

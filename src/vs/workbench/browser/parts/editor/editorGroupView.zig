@@ -326,8 +326,13 @@ pub fn EditorGroupView(comptime View: type) type {
             switch (event) {
                 .EDITOR_OPEN, .EDITOR_CLOSE, .GROUP_INDEX => try self.updateContainer(),
                 .EDITOR_DIRTY => |change| try self.onDidChangeEditorDirty(change.editor),
+                .EDITOR_LABEL => |change| self.onDidChangeEditorLabel(change.editor),
                 else => {},
             }
+        }
+
+        fn onDidChangeEditorLabel(self: *Self, input: *EditorInput) void {
+            self.title_control.updateEditorLabel(input);
         }
 
         // Upstream always pins a dirty editor. The title control reads the

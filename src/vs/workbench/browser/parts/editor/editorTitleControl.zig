@@ -171,6 +171,14 @@ pub const EditorTitleControl = struct {
         try onMenuChanged(self);
     }
 
+    /// MultiEditorTabsControl.updateEditorLabel batches all labels because
+    /// duplicate descriptions depend on the whole group. The window's
+    /// presentation request coalesces the same-turn changes before
+    /// computeTabLabels and the active tab layout in renderGroup.
+    pub fn updateEditorLabel(self: *EditorTitleControl, _: *@import("../../../common/editor/editorInput.zig").EditorInput) void {
+        if (self.host) |host| host.window.requestPresentation();
+    }
+
     fn onMenuChanged(self: *EditorTitleControl) !void {
         if (self.host) |host| host.window.requestPresentation();
     }
