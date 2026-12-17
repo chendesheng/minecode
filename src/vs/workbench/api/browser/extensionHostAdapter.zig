@@ -3547,9 +3547,9 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             defer window.deinit();
             const workbench = window.workbench;
             workbench.setDeclarativeExtensions(&catalog);
-            try workbench.registerThemeSources(catalog.themes);
+            try workbench.theme_controller.registerThemeSources(catalog.themes);
             try workbench.setWorkspaceFolders(&.{workspace});
-            workbench.applyThemeSettings();
+            workbench.theme_controller.applyThemeSettings();
             try workbench.openPath(file);
             try workbench.language_extensions.enable();
             for (other_extensions) |extension| {
@@ -7020,9 +7020,9 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             defer allocator.free(theme_root);
             const semantic_settings = try std.fs.path.join(allocator, &.{ theme_root, "semantic-test-settings.json" });
             defer allocator.free(semantic_settings);
-            try workbench.registerThemeSources(&.{.{ .root = theme_root, .id = "Range Semantic Fixture", .settings_id = "Range Semantic Fixture", .label = "Range Semantic Fixture", .ui_theme = "vs-dark", .path = "semantic-test-theme.json" }});
+            try workbench.theme_controller.registerThemeSources(&.{.{ .root = theme_root, .id = "Range Semantic Fixture", .settings_id = "Range Semantic Fixture", .label = "Range Semantic Fixture", .ui_theme = "vs-dark", .path = "semantic-test-theme.json" }});
             try workbench.setUserSettingsPaths(&.{semantic_settings});
-            workbench.applyThemeSettings();
+            workbench.theme_controller.applyThemeSettings();
             model.setLanguage("plaintext");
             const viewport_deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
             while (!model.hasSomeSemanticTokens() and time_compat.milliTimestamp(std.testing.io) < viewport_deadline) {
@@ -7194,8 +7194,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try workbench.setWorkspaceFolders(&.{root});
             try workbench.openPath(path);
             try workbench.language_extensions.enable();
-            try workbench.registerThemeSources(&.{.{ .root = root, .id = "Mock LSP Semantic Theme", .settings_id = "Mock LSP Semantic Theme", .label = "Mock LSP Semantic Theme", .ui_theme = "vs-dark", .path = "theme.json" }});
-            workbench.applyThemeSettings();
+            try workbench.theme_controller.registerThemeSources(&.{.{ .root = root, .id = "Mock LSP Semantic Theme", .settings_id = "Mock LSP Semantic Theme", .label = "Mock LSP Semantic Theme", .ui_theme = "vs-dark", .path = "theme.json" }});
+            workbench.theme_controller.applyThemeSettings();
             // Start with the document already open, as on an interactive restart.
             // Registering editor listeners sends the existing model to the host.
             const Startup = struct {
@@ -8566,8 +8566,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             defer window.deinit();
             const workbench = window.workbench;
             workbench.setDeclarativeExtensions(&catalog);
-            try workbench.registerThemeSources(&.{.{ .root = theme_root, .id = "Dark 2026", .settings_id = "Dark 2026", .label = "Dark 2026", .ui_theme = "vs-dark", .path = "themes/2026-dark.json" }});
-            workbench.applyThemeSettings();
+            try workbench.theme_controller.registerThemeSources(&.{.{ .root = theme_root, .id = "Dark 2026", .settings_id = "Dark 2026", .label = "Dark 2026", .ui_theme = "vs-dark", .path = "themes/2026-dark.json" }});
+            workbench.theme_controller.applyThemeSettings();
             try workbench.setWorkspaceFolders(&.{repo});
             try workbench.openPath(source_path);
             try workbench.language_extensions.enable();
@@ -8891,8 +8891,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 try workbench.openPath(document_path);
             }
             try workbench.language_extensions.enable();
-            try workbench.registerThemeSources(&.{.{ .root = root, .id = "LSP Semantic Fixture", .settings_id = "LSP Semantic Fixture", .label = "LSP Semantic Fixture", .ui_theme = "vs-dark", .path = "theme.json" }});
-            workbench.applyThemeSettings();
+            try workbench.theme_controller.registerThemeSources(&.{.{ .root = root, .id = "LSP Semantic Fixture", .settings_id = "LSP Semantic Fixture", .label = "LSP Semantic Fixture", .ui_theme = "vs-dark", .path = "theme.json" }});
+            workbench.theme_controller.applyThemeSettings();
             var services = workbench.extensionHostServices();
             services.log_level = .trace;
             const extension_host = try Extensions.init(allocator, io, services, &.{.{ .path = extension_path }}, if (workspace_activation) ".cache-ext/data-zig-workspace-test" else ".cache-ext/data-zig-test", "host/dist");

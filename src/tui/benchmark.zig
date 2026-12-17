@@ -1446,8 +1446,8 @@ test "benchmark: startup" {
         try workbench.language_extensions.enable();
         try workbench.initSidebarFromWorkspace();
         try workbench.openPath(path);
-        if (declarative) |*d| workbench.registerThemeSources(d.themes) catch {};
-        workbench.applyThemeSettings();
+        if (declarative) |*d| workbench.theme_controller.registerThemeSources(d.themes) catch {};
+        workbench.theme_controller.applyThemeSettings();
         if (workbench.activeTab()) |active| try active.ensureControllers();
         counter.report("startup-workbench-and-open", t_wb);
 

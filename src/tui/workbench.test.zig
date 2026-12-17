@@ -1075,7 +1075,7 @@ test "Workbench: opening a themed file initializes the editor controllers" {
     const workbench_window = try TestWindow.init(allocator, io, &.{}, 60, 12);
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
-    try workbench.registerThemeSources(&.{
+    try workbench.theme_controller.registerThemeSources(&.{
         .{
             .root = root,
             .id = "Test Theme",
@@ -1086,7 +1086,7 @@ test "Workbench: opening a themed file initializes the editor controllers" {
         },
     });
     try workbench.setUserSettingsPaths(&.{settings_path});
-    workbench.applyThemeSettings();
+    workbench.theme_controller.applyThemeSettings();
     try std.testing.expect(workbench.theme_controller.theme_palette != null);
 
     // `openPath` applies the palette to the new view and then initializes its
@@ -4894,7 +4894,7 @@ test "Workbench: status bar renders Nerd Font codicons and updates on iconMode c
     try workbench.initSidebar(root);
     pumpSidebarForTests(workbench);
     try workbench.language_extensions.enable();
-    workbench.applyThemeSettings();
+    workbench.theme_controller.applyThemeSettings();
 
     // Entries added after applyThemeSettings() must inherit the active theme
     // and its IIconPresenter so inline codicons resolve to Nerd Font glyphs.

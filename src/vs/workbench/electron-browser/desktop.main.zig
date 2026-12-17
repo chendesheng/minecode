@@ -776,11 +776,11 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     }
     try workbench.layout.initializeSidebarVisibility(saved_layout);
     if (ext_bootstrap.declarative) |*decl_ext| {
-        workbench.registerThemeSources(decl_ext.themes) catch |err| {
+        workbench.theme_controller.registerThemeSources(decl_ext.themes) catch |err| {
             report(log_service, "extension themes unavailable: {s}", .{@errorName(err)});
         };
     }
-    workbench.applyThemeSettings();
+    workbench.theme_controller.applyThemeSettings();
     infoLog(log_service, "startup: themes={d}ms", .{
         std.Io.Timestamp.now(io, .awake).toMilliseconds() - startup_start_ms,
     });

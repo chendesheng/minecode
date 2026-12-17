@@ -91,7 +91,6 @@ const WorkingCopyBackupTracker = @import("../services/workingCopy/electron-brows
 const keybinding_service = @import("../services/keybinding/browser/keybindingService.zig");
 const context_key_mod = @import("../../platform/contextkey/common/contextkey.zig");
 const user_keybindings_mod = @import("../services/keybinding/browser/userKeybindings.zig");
-const theme_service_mod = @import("../services/themes/browser/workbenchThemeService.zig");
 const theme_controller_mod = @import("../services/themes/browser/workbenchThemeController.zig");
 const themes_contribution = @import("../contrib/themes/browser/themes.contribution.zig");
 const textmate_background_mod = @import("../services/textMate/browser/backgroundTokenization/threadedBackgroundTokenizerFactory.zig");
@@ -2044,7 +2043,7 @@ pub const TerminalWorkbench = struct {
         self.preferences.configuration = self.configuration_api;
         self.preferences.registry = configuration.registry;
         try self.configuration_binding.bind(configuration);
-        const themes = try self.ensureThemeService();
+        const themes = try self.theme_controller.ensureThemeService();
         try themes.setConfiguration(configuration);
         try self.workspace_extensions.git.model.setConfiguration(configuration);
         try self.markdown_previews.attachConfiguration(configuration);
@@ -2207,7 +2206,7 @@ pub const TerminalWorkbench = struct {
         if (self.extension_points.catalog == registry) return;
         self.extension_points.setCatalog(registry);
         if (self.language_catalog) |catalog| catalog.setDeclarative(registry) catch {};
-        if (self.ensureThemeService()) |service| service.setFileIconThemeRegistry(registry) else |_| {}
+        if (self.theme_controller.ensureThemeService()) |service| service.setFileIconThemeRegistry(registry) else |_| {}
         self.applyExtensionDefaults(registry) catch {};
     }
 
@@ -2344,24 +2343,6 @@ pub const TerminalWorkbench = struct {
 
     fn onDidUpdateKeybindings(_: void, self: *TerminalWorkbench) !void {
         self.requestFrame();
-    }
-
-    fn ensureThemeService(self: *TerminalWorkbench) !*theme_service_mod.ThemeService {
-        return self.theme_controller.ensureThemeService();
-    }
-
-    pub fn registerThemeSources(self: *TerminalWorkbench, themes: []const extensions_registry.Theme) !void {
-        try self.theme_controller.registerThemeSources(themes);
-    }
-
-    pub fn applyThemeSettings(self: *TerminalWorkbench) void {
-        self.theme_controller.applyThemeSettings();
-    }
-
-    /// Ensures the configuration service (and its attached theme service)
-    /// exists before a theme picker reads or writes theme settings.
-    pub fn ensureThemesForPicker(self: *TerminalWorkbench) !*theme_service_mod.ThemeService {
-        return self.theme_controller.ensureThemesForPicker();
     }
 
     pub fn ensureGlobalService(self: *TerminalWorkbench) !*keybinding_service.KeybindingService {

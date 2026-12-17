@@ -122,13 +122,9 @@ pub const Controller = struct {
         service.restoreColorTheme();
     }
 
-    pub fn ensureThemesForPicker(self: *Controller) !*ThemeService {
-        return self.ensureThemeService();
-    }
-
     pub fn ensureThemesForPickerErased(context: *anyopaque) anyerror!*ThemeService {
         const self: *Controller = @ptrCast(@alignCast(context));
-        return self.ensureThemesForPicker();
+        return self.ensureThemeService();
     }
 
     fn onFileIconThemeChanged(self: *Controller) !void {

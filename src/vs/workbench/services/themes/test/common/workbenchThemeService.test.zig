@@ -442,7 +442,7 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype) type {
             const workbench_window = try TestWindow.init(allocator, io, &.{}, 60, 12);
             const workbench = workbench_window.workbench;
             defer workbench_window.deinit();
-            try workbench.registerThemeSources(&.{
+            try workbench.theme_controller.registerThemeSources(&.{
                 .{
                     .root = root,
                     .id = "Test Theme",
@@ -453,7 +453,7 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype) type {
                 },
             });
             try workbench.setUserSettingsPaths(&.{settings_path});
-            workbench.applyThemeSettings();
+            workbench.theme_controller.applyThemeSettings();
 
             const service = workbench.theme_controller.theme_service.?;
             const theme = @import("../../../../../platform/theme/common/themeService.zig");
@@ -577,8 +577,8 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype) type {
             }, null);
             const workbench = workbench_window.workbench;
             defer workbench_window.deinit();
-            try workbench.registerThemeSources(&fixture.themes);
-            workbench.applyThemeSettings();
+            try workbench.theme_controller.registerThemeSources(&fixture.themes);
+            workbench.theme_controller.applyThemeSettings();
             try std.testing.expectEqual(@as(u8, 0x11), workbench.theme_controller.theme_palette.?.background.r);
 
             try workbench.commands.execute("workbench.action.selectTheme");
@@ -631,8 +631,8 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype) type {
             }, null);
             const workbench = workbench_window.workbench;
             defer workbench_window.deinit();
-            try workbench.registerThemeSources(&fixture.themes);
-            workbench.applyThemeSettings();
+            try workbench.theme_controller.registerThemeSources(&fixture.themes);
+            workbench.theme_controller.applyThemeSettings();
             try std.testing.expectEqualStrings("Test Dark", workbench.theme_controller.theme_service.?.getActiveThemeId());
 
             try workbench.commands.execute("workbench.action.selectTheme");
@@ -702,7 +702,7 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype) type {
             const workbench = workbench_window.workbench;
             defer workbench_window.deinit();
             workbench.setDeclarativeExtensions(&registry);
-            workbench.applyThemeSettings();
+            workbench.theme_controller.applyThemeSettings();
             const service = workbench.theme_controller.theme_service.?;
             try std.testing.expectEqualStrings("alpha-icons", service.getFileIconTheme().settings_id.?);
             const alpha_glyph = service.getFileIconTheme().forFile("a.txt", "plaintext").?.glyph;
@@ -763,7 +763,7 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype) type {
             }, null);
             const workbench = workbench_window.workbench;
             defer workbench_window.deinit();
-            workbench.applyThemeSettings();
+            workbench.theme_controller.applyThemeSettings();
 
             try workbench.commands.execute("workbench.action.selectProductIconTheme");
             const picker = workbench.quick_access.inputService().pickerRef();
@@ -793,8 +793,8 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype) type {
             }, null);
             const workbench = workbench_window.workbench;
             defer workbench_window.deinit();
-            try workbench.registerThemeSources(&fixture.themes);
-            workbench.applyThemeSettings();
+            try workbench.theme_controller.registerThemeSources(&fixture.themes);
+            workbench.theme_controller.applyThemeSettings();
 
             try workbench.commands.execute("workbench.action.toggleLightDarkThemes");
             try std.testing.expectEqualStrings("Test Light", workbench.theme_controller.theme_service.?.getActiveThemeId());
@@ -833,8 +833,8 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype) type {
             }, null);
             const workbench = workbench_window.workbench;
             defer workbench_window.deinit();
-            try workbench.registerThemeSources(&default_themes);
-            workbench.applyThemeSettings();
+            try workbench.theme_controller.registerThemeSources(&default_themes);
+            workbench.theme_controller.applyThemeSettings();
             try std.testing.expectEqualStrings("Dark 2026", workbench.theme_controller.theme_service.?.getActiveThemeId());
 
             try workbench.commands.execute("workbench.action.tryNewDefaultThemes");
