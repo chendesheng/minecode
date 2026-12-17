@@ -753,7 +753,7 @@ pub const SearchResult = struct {
     query: ?*const TextQuery = null,
     models: ?IModelService = null,
     io: std.Io,
-    cwd: ?[]u8 = null,
+    cwd: ?[:0]u8 = null,
     relative_files: std.StringHashMapUnmanaged(*FileMatch) = .empty,
     model_listener: ?@import("../../../../../base/common/event.zig").SignalSubscription = null,
     queue: ?*Queue = null,
