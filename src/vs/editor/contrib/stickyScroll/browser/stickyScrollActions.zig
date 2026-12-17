@@ -91,7 +91,16 @@ const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTermi
 const StickyScrollController = @import("stickyScrollController.zig").StickyScrollController;
 
 pub const editor_actions = [_]platform_actions.Action2{
-    EditorCommand.action(.{ .id = toggle_sticky_scroll.id, .title = toggle_sticky_scroll.label, .category = "View" }, false, toggleAction),
+    .{
+        .command = .{ .id = toggle_sticky_scroll.id, .title = toggle_sticky_scroll.label, .category = "View", .toggled = &sticky_enabled },
+        .f1 = true,
+        .menus = &.{
+            .{ .id = platform_actions.menu_ids.MenubarAppearanceMenu, .group = "4_editor", .order = 3 },
+            .{ .id = platform_actions.menu_ids.StickyScrollContext },
+        },
+        .context = @constCast(&{}),
+        .run_fn = toggleAction,
+    },
     EditorCommand.action(.{ .id = focus_sticky_scroll.id, .title = focus_sticky_scroll.label, .category = "View" }, false, focusAction),
     focusedAction(select_next_sticky_scroll_line, StickyScrollController.focusNext),
     focusedAction(select_previous_sticky_scroll_line, StickyScrollController.focusPrevious),
@@ -99,8 +108,17 @@ pub const editor_actions = [_]platform_actions.Action2{
     focusedAction(select_editor, StickyScrollController.selectEditor),
 };
 
-fn toggleAction(editor: ICodeEditor) !void {
-    if (editor.getContribution(StickyScrollController)) |controller| controller.toggle();
+const sticky_enabled = @import("../../../../platform/contextkey/common/contextkey.zig").Expr{ .Equals = .{ .key = "config.editor.stickyScroll.enabled", .value = .{ .boolean = true } } };
+
+fn toggleAction(_: *anyopaque, accessor: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor) !void {
+    const editors = try accessor.get(@import("../../../browser/services/codeEditorService.zig").code_editor_service_id);
+    const editor = editors.getFocusedCodeEditor() orelse editors.getActiveCodeEditor() orelse return;
+    const config = try accessor.get(@import("../../../../platform/configuration/common/configuration.zig").configuration_service_id);
+    const key = "editor.stickyScroll.enabled";
+    const controller = editor.getContribution(StickyScrollController);
+    const focused = if (controller) |sticky| sticky.isFocused() else false;
+    try config.requestUpdateValue(key, .{ .bool = !config.getBool(key, true) }, .USER);
+    if (focused) controller.?.selectEditor();
 }
 
 fn focusAction(editor: ICodeEditor) !void {

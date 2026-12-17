@@ -129,7 +129,6 @@ pub const IEditorView = struct {
         cursorStyle: *const fn (*anyopaque) ?CursorStyle,
         cellBorders: *const fn (*anyopaque) bool,
         setStatusBarVisible: *const fn (*anyopaque, bool) anyerror!void,
-        attachStickyMenuServices: *const fn (*anyopaque, @import("../../../../platform/contextview/browser/contextMenuService.zig").IContextMenuService, @import("../../../common/languages.zig").CommandHost) void,
         attachStickyDefinition: *const fn (*anyopaque, *anyopaque, *const fn (*anyopaque, @import("../../../common/core/position.zig").Position) void, ?*const fn (*anyopaque, @import("../../../common/core/position.zig").Position) bool) void,
         invalidate: *const fn (*anyopaque) void,
         dispatchMouse: *const fn (*anyopaque, *ui.MouseEvent) anyerror!bool,
@@ -219,14 +218,6 @@ pub const IEditorView = struct {
 
     pub fn setStatusBarVisible(self: *IEditorView, visible: bool) anyerror!void {
         return self.vtable.setStatusBarVisible(self.context, visible);
-    }
-
-    pub fn attachStickyMenuServices(
-        self: *IEditorView,
-        menu: @import("../../../../platform/contextview/browser/contextMenuService.zig").IContextMenuService,
-        commands: @import("../../../common/languages.zig").CommandHost,
-    ) void {
-        self.vtable.attachStickyMenuServices(self.context, menu, commands);
     }
 
     pub fn attachStickyDefinition(
@@ -440,14 +431,6 @@ pub const IEditorView = struct {
                 const view: *Native = @ptrCast(@alignCast(context));
                 return view.setStatusBarVisible(visible);
             }
-            fn attachStickyMenuServices(
-                context: *anyopaque,
-                menu: @import("../../../../platform/contextview/browser/contextMenuService.zig").IContextMenuService,
-                commands: @import("../../../common/languages.zig").CommandHost,
-            ) void {
-                const view: *Native = @ptrCast(@alignCast(context));
-                view.attachStickyMenuServices(menu, commands);
-            }
             fn attachStickyDefinition(
                 context: *anyopaque,
                 target: *anyopaque,
@@ -611,7 +594,6 @@ pub const IEditorView = struct {
                 .cursorStyle = @This().cursorStyle,
                 .cellBorders = @This().cellBorders,
                 .setStatusBarVisible = @This().setStatusBarVisible,
-                .attachStickyMenuServices = @This().attachStickyMenuServices,
                 .attachStickyDefinition = @This().attachStickyDefinition,
                 .invalidate = @This().invalidate,
                 .dispatchMouse = @This().dispatchMouse,

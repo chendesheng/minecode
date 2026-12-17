@@ -491,8 +491,6 @@ pub const View = struct {
     /// Active color theme; null keeps the standalone fallback colors.
     theme_colors: ?IColorTheme = null,
     /// Host services for the sticky-scroll context menu.
-    sticky_menu_service: ?@import("../../../platform/contextview/browser/contextMenuService.zig").IContextMenuService = null,
-    sticky_commands: ?@import("../../common/languages.zig").CommandHost = null,
     sticky_definition_context: ?*anyopaque = null,
     sticky_definition: ?*const fn (context: *anyopaque, position: @import("../../common/core/position.zig").Position) void = null,
     sticky_has_definition: ?*const fn (context: *anyopaque, position: @import("../../common/core/position.zig").Position) bool = null,
@@ -1824,15 +1822,6 @@ pub const View = struct {
     }
 
     /// Gives the keyboard back to the editor after a content widget closes.
-    pub fn attachStickyMenuServices(
-        self: *View,
-        service: @import("../../../platform/contextview/browser/contextMenuService.zig").IContextMenuService,
-        commands: @import("../../common/languages.zig").CommandHost,
-    ) void {
-        self.sticky_menu_service = service;
-        self.sticky_commands = commands;
-    }
-
     pub fn attachStickyDefinition(
         self: *View,
         context: *anyopaque,
@@ -1842,23 +1831,6 @@ pub const View = struct {
         self.sticky_definition_context = context;
         self.sticky_definition = go;
         self.sticky_has_definition = has;
-    }
-
-    fn showStickyContextMenu(self: *View, x: usize, y: usize) !void {
-        const service = self.sticky_menu_service orelse return;
-        const Menu = @import("../../../platform/contextview/browser/contextMenuHandler.zig").Menu;
-        const Context = struct { view: *View };
-        const menu = try Menu.init(self.allocator, Context{ .view = self }, struct {
-            fn run(context: *Context, id: []const u8) anyerror!void {
-                const commands = context.view.sticky_commands orelse return;
-                try commands.execute(commands.context, .{ .id = id });
-            }
-        }.run);
-        errdefer menu.deinit();
-        try menu.add("editor.action.toggleStickyScroll", .{ .label = "Toggle Editor Sticky Scroll" });
-        const mount_x: usize = if (self.mount) |mount| mount.x else 0;
-        const mount_y: usize = if (self.mount) |mount| mount.y else 0;
-        try service.showContextMenu(menu, .{ .x = mount_x + x, .y = mount_y + y, .opening_press = true });
     }
 
     pub fn focusEditor(self: *View) void {
@@ -2255,9 +2227,6 @@ pub const View = struct {
             fn focusEditor(context: *anyopaque) void {
                 get(context).focusEditor();
             }
-            fn showContextMenu(context: *anyopaque, x: usize, y: usize) void {
-                get(context).showStickyContextMenu(x, y) catch {};
-            }
             fn goToDefinition(context: *anyopaque, position: @import("../../common/core/position.zig").Position) void {
                 const view = get(context);
                 if (view.sticky_definition) |go| {
@@ -2306,7 +2275,6 @@ pub const View = struct {
             .colors = Callbacks.colors,
             .request_frame = Callbacks.requestFrame,
             .focus_editor = Callbacks.focusEditor,
-            .show_context_menu = Callbacks.showContextMenu,
             .go_to_definition = Callbacks.goToDefinition,
             .has_definition = Callbacks.hasDefinition,
         });

@@ -21,8 +21,6 @@ pub const ViewCallbacks = struct {
     colors: *const fn (*anyopaque) Colors,
     request_frame: *const fn (*anyopaque) void,
     focus_editor: *const fn (*anyopaque) void,
-    /// Opens the host context menu at widget-relative cell coords.
-    show_context_menu: ?*const fn (context: *anyopaque, x: usize, y: usize) void = null,
     go_to_definition: ?*const fn (context: *anyopaque, position: Position) void = null,
     has_definition: ?*const fn (context: *anyopaque, position: Position) bool = null,
 };
@@ -97,7 +95,7 @@ pub const StickyScrollHost = struct {
 
     fn showContextMenu(context: *anyopaque, x: usize, y: usize) void {
         const self = selfFrom(context);
-        if (self.view_callbacks.show_context_menu) |show| show(self.view_callbacks.context, x, y);
+        if (self.controller) |controller| controller.onContextMenu(x, y) catch {};
     }
 
     fn viewContext(context: *anyopaque) *@import("../../../common/viewModel/viewContext.zig").ViewContext {

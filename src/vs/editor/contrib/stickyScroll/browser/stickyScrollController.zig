@@ -65,7 +65,6 @@ pub const StickyScrollController = struct {
     state: ?*StickyScrollWidgetState = null,
     folding_model: ?*FoldingModel = null,
     enabled: bool = false,
-    runtime_enabled_override: ?bool = null,
     show_end_for_line: ?usize = null,
     symbol_features: ?*@import("../../../common/services/languageFeaturesService.zig").LanguageFeaturesService = null,
     document_symbol_listener: ?usize = null,
@@ -410,7 +409,7 @@ pub const StickyScrollController = struct {
         if (!self.editor.hasModel()) return;
         const options = host.options(host.context);
         self.provider.default_model = options.default_model;
-        const effective_enabled = self.editor.sticky_scroll_override orelse self.runtime_enabled_override orelse options.enabled;
+        const effective_enabled = self.editor.sticky_scroll_override orelse options.enabled;
         if (!effective_enabled) {
             self.enabled = false;
             self.scheduler.cancel();
@@ -432,9 +431,25 @@ pub const StickyScrollController = struct {
     /// Session-only toggle for the workbench command. The TUI has no settings
     /// write service, so this overrides the computed option until the next
     /// process start/settings reset rather than editing settings JSON.
-    pub fn toggle(self: *StickyScrollController) void {
-        self.runtime_enabled_override = !self.enabled;
-        self.readConfiguration() catch {};
+    pub fn onContextMenu(self: *StickyScrollController, x: usize, y: usize) !void {
+        const services = self.editor.contribution_services orelse return;
+        const view = self.mounted_view orelse return;
+        const surface = view.surfaceContext();
+        try services.invokeFunction(showContextMenu, .{ self, surface.x + x, surface.y + y });
+    }
+
+    fn showContextMenu(accessor: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor, self: *StickyScrollController, x: usize, y: usize) !void {
+        const service = try accessor.get(@import("../../../../platform/contextview/browser/contextMenuService.zig").context_menu_service_id);
+        const menus = try accessor.get(@import("../../../../platform/actions/common/menuService.zig").menu_service_id);
+        const keys = try accessor.get(@import("../../../../platform/contextkey/common/contextkey.zig").context_key_service_id);
+        const Menu = @import("../../../../platform/contextview/browser/contextMenuHandler.zig").Menu;
+        const Empty = struct {};
+        const menu = try Menu.init(self.allocator, Empty{}, struct {
+            fn run(_: *Empty, _: []const u8) !void {}
+        }.run);
+        errdefer menu.deinit();
+        try menu.appendMenuActionsWithOptions(menus, @import("../../../../platform/actions/common/actions.zig").menu_ids.StickyScrollContext, keys.getContext(), false, .{ .render_short_title = true });
+        try service.showContextMenu(menu, .{ .x = x, .y = y, .opening_press = true });
     }
 
     pub fn onTick(self: *StickyScrollController, now_ms: i64) bool {

@@ -2744,7 +2744,6 @@ pub const TerminalWorkbench = struct {
     }
 
     fn attachLanguageContributionServices(self: *TerminalWorkbench, tab: *Tab) void {
-        tab.attachStickyMenuServices(.{ .menu = self.context_menu_api, .commands = self.commands.commandHost() });
         tab.attachStickyDefinitionHost(.{ .context = self, .go = stickyGoToDefinition, .has = stickyHasDefinition });
     }
 
