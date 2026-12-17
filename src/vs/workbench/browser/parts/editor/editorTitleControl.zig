@@ -2,7 +2,10 @@
 // src/vs/workbench/browser/parts/editor/editorTitleControl.ts.
 // The terminal draws the primary icon actions and overflow in one title row.
 // The retained menu observes registry/context events; the group binds the
-// active diff widget's context rather than deriving it during paint.
+// active control and listens to the mounted model for ResourceContextKey
+// language changes. Text-backed preview panes keep the model across a switch.
+const TextModel = @import("../../../../editor/common/model/textModel.zig").TextModel;
+const LanguageChanged = @import("../../../../editor/common/textModelEvents.zig").ModelLanguageChangedEvent;
 const std = @import("std");
 const codicons = @import("../../../../base/common/codicons.zig");
 const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
@@ -54,6 +57,8 @@ pub const EditorTitleControl = struct {
     allocator: std.mem.Allocator,
     host: ?Host = null,
     menu: ?*menus.Menu = null,
+    text: ?struct { model: *TextModel, listener: usize, custom_id: ?[]const u8 } = null,
+    webview_id: ?[]const u8 = null,
     widget: ?*DiffWidget = null,
     multi_view: ?MultiDiffView = null,
     widget_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
@@ -86,6 +91,9 @@ pub const EditorTitleControl = struct {
     }
 
     fn detachWidget(self: *EditorTitleControl) void {
+        if (self.text) |text| text.model.removeDidChangeLanguageListener(text.listener);
+        self.text = null;
+        self.webview_id = null;
         if (self.widget_listener) |listener| listener.dispose();
         self.widget_listener = null;
         if (self.focused_side_listener) |listener| listener.dispose();
@@ -94,8 +102,26 @@ pub const EditorTitleControl = struct {
         self.multi_view = null;
     }
 
+    pub fn setActiveText(self: *EditorTitleControl, model: *TextModel, custom_id: ?[]const u8) !void {
+        if (self.menu == null) return;
+        self.detachWidget();
+        self.text = .{ .model = model, .listener = try model.listenDidChangeLanguage(self, onLanguageChanged), .custom_id = custom_id };
+        try self.refresh();
+    }
+
+    fn onLanguageChanged(_: LanguageChanged, self: *EditorTitleControl) !void {
+        try self.refresh();
+    }
+
+    pub fn setActiveWebview(self: *EditorTitleControl, id: ?[]const u8) !void {
+        if (self.menu == null) return;
+        self.detachWidget();
+        self.webview_id = id;
+        try self.refresh();
+    }
+
     pub fn setActiveDiff(self: *EditorTitleControl, widget: ?*DiffWidget) !void {
-        if (self.menu == null or (self.widget == widget and self.multi_view == null)) return;
+        if (self.menu == null or (self.widget == widget and self.multi_view == null and self.text == null and self.webview_id == null)) return;
         self.detachWidget();
         if (widget) |value| {
             self.widget = value;
@@ -142,7 +168,15 @@ pub const EditorTitleControl = struct {
         for ([_][]const u8{ "textCompareEditorActive", "activeCompareEditorCanSwap" }) |name| {
             if (std.mem.eql(u8, key, name)) return .{ .boolean = self.widget != null };
         }
+        if (std.mem.eql(u8, key, "activeWebviewPanelId")) return .{ .string = self.webview_id orelse "" };
+        if (std.mem.eql(u8, key, "activeCustomEditorId")) return .{ .string = if (self.text) |text| text.custom_id orelse "" else "" };
+        if (std.mem.eql(u8, key, "resourceLangId")) return .{ .string = if (self.text) |text| text.model.getLanguageId() else "" };
+        if (std.mem.eql(u8, key, "editorLangId")) {
+            const text = self.text orelse return .undefined_value;
+            return if (text.custom_id == null) .{ .string = text.model.getLanguageId() } else .undefined_value;
+        }
         if (std.mem.eql(u8, key, "activeEditor")) {
+            if (self.text) |text| return .{ .string = text.custom_id orelse "workbench.editors.files.textFileEditor" };
             if (multi_view) |view| return .{ .string = view.pane_id };
             return .{ .string = "" };
         }

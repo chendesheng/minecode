@@ -158,7 +158,7 @@ pub const MarkdownPreviewManager = struct {
         tab.setAsyncIo(self.copy_host.async_io);
         try terminal_markdown_preview.toggleMarkdownEditor(self, tab, self.getConfiguration(), self.theme_palette.*);
         pane.layout();
-        pane.on_did_change_active_editor_pane.fire(pane.panes.activePane()) catch {};
+        try pane.onDidChangePaneControl(tab);
         if (pane == self.part.activeView() and pane.activeTab() == tab) self.layout.focusPart(.editor);
     }
 

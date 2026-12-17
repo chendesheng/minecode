@@ -172,9 +172,22 @@ pub fn EditorGroupView(comptime View: type) type {
             if (comptime @hasField(@typeInfo(View).pointer.child, "multi_diff")) {
                 if (tab.multiDiffTitleView()) |view| return self.title_control.setActiveMultiDiff(view);
             }
+            if (comptime @hasField(@typeInfo(View).pointer.child, "markdown_panel")) {
+                if (tab.markdown_panel != null) return self.title_control.setActiveWebview(tab.input.editor_id);
+                if (tab.file_input != null and tab.diff == null) {
+                    return self.title_control.setActiveText(tab.editor.model, if (tab.markdown_preview != null) tab.input.editor_id else null);
+                }
+            }
             if (comptime @hasField(@typeInfo(View).pointer.child, "diff")) {
                 try self.title_control.setActiveDiff(if (tab.diff) |diff| diff.widget else null);
             }
+        }
+
+        /// Text-backed providers switch the visible control on a retained pane.
+        pub fn onDidChangePaneControl(self: *Self, tab: View) !void {
+            if (self.panes.activePane() != tab) return;
+            try self.createEditorActions();
+            try self.on_did_change_active_editor_pane.fire(tab);
         }
 
         pub fn disposeEditorMenus(self: *Self) void {
