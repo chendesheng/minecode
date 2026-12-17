@@ -120,6 +120,7 @@ pub const InlineCompletionsController = struct {
     }
 
     fn schedule(self: *@This(), edits: bool) void {
+        if (!self.editor.hasTextFocus()) return;
         const host = self.transport orelse return;
         self.explicit = false;
         self.request_edits = edits;
@@ -128,7 +129,7 @@ pub const InlineCompletionsController = struct {
 
     fn eligible(self: *@This()) bool {
         const host = self.transport orelse return false;
-        if (!self.editor.hasModel() or self.editor.read_only or !host.enabled(host.context) or self.editor.snippet_state.in_snippet_mode) return false;
+        if (!self.editor.hasTextFocus() or self.editor.read_only or !host.enabled(host.context) or self.editor.snippet_state.in_snippet_mode) return false;
         if (self.editor.getInstantiatedContribution(SuggestController)) |suggest| if (suggest.isOpen()) return false;
         return true;
     }

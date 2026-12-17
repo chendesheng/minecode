@@ -1572,7 +1572,6 @@ pub const TerminalWorkbench = struct {
 
     pub fn builtinExtensionServices(self: *TerminalWorkbench) @import("../api/browser/builtinExtensionHost.zig").Services {
         return .{
-            .context = self,
             .io = self.io,
             .window = &self.window_events,
             .editors = .{ .part = self.part },
@@ -1592,14 +1591,6 @@ pub const TerminalWorkbench = struct {
     }
 
     pub fn extensionHostServices(self: *TerminalWorkbench) @import("../api/browser/extensionHostServices.zig").Services {
-        const Adapter = struct {
-            fn get(context: *anyopaque) *TerminalWorkbench {
-                return @ptrCast(@alignCast(context));
-            }
-            fn hasEditorFocus(context: *anyopaque) bool {
-                return get(context).focus == .editor;
-            }
-        };
         var common = self.builtinExtensionServices();
         // The Node host starts after the workbench service registrations, unlike
         // the compiled extensions that are constructed during window startup.
@@ -1637,7 +1628,6 @@ pub const TerminalWorkbench = struct {
             .workspace = self.workspace,
             .trust_requests = self.trust_request_api,
             .terminal_completions = &self.terminal_controller.suggest.service,
-            .has_editor_focus = Adapter.hasEditorFocus,
             .secrets = self.secrets_service,
             .storage = self.storage_service.api,
         };

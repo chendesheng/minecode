@@ -81,10 +81,8 @@ const IStatusEntry = extension_api.IStatusEntry;
 const IExtensionContext = extension_api.IExtensionContext;
 
 /// The compiled extension host consumes the same editor, command and status
-/// services as the extension-host actors. These callbacks adapt the remaining
-/// terminal window actions until their portable services own them.
+/// services as the extension-host actors.
 pub const Services = struct {
-    context: *anyopaque,
     io: std.Io,
     window: ?*@import("../../../base/common/windowDispatch.zig").Queue = null,
     editors: EditorService,

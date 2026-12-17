@@ -26,7 +26,6 @@ pub const Session = struct {
     io: std.Io,
     window: *dispatch.Queue,
     host_context: *anyopaque,
-    has_editor_focus: *const fn (*anyopaque) bool,
     request_frame: *const fn (*anyopaque) void,
     statusbar: ?@import("../../services/statusbar/browser/statusbar.zig").IStatusbarService = null,
     actor: ?*features.MainThreadLanguageFeatures = null,
@@ -78,7 +77,7 @@ pub const Session = struct {
     }
     fn enabled(context: *anyopaque) bool {
         const self = from(context);
-        return self.has_editor_focus(self.host_context) and self.actor.?.inlineProviders().entries.items.len != 0 and self.configuration.getBool("editor.inlineSuggest.enabled", true);
+        return self.actor.?.inlineProviders().entries.items.len != 0 and self.configuration.getBool("editor.inlineSuggest.enabled", true);
     }
     fn refresh(context: *anyopaque) void {
         const self = from(context);

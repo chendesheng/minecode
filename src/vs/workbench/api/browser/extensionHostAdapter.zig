@@ -733,7 +733,6 @@ pub const Extensions = struct {
             .io = io,
             .window = services.window,
             .host_context = self,
-            .has_editor_focus = hasEditorFocus,
             .request_frame = requestTerminalFrame,
             .statusbar = services.common.statusbar.interface(),
             .host = self.host,
@@ -1327,11 +1326,6 @@ pub const Extensions = struct {
     fn requestTerminalFrame(context: *anyopaque) void {
         const self: *Extensions = @ptrCast(@alignCast(context));
         self.requestRender();
-    }
-
-    fn hasEditorFocus(context: *anyopaque) bool {
-        const self: *Extensions = @ptrCast(@alignCast(context));
-        return self.services.has_editor_focus(self.services.common.context);
     }
 
     fn diagnosticsModelFor(context: *anyopaque, resource: markers_mod.Resource) ?*TextModel {
