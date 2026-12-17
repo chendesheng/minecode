@@ -7,6 +7,8 @@ const ui = @import("ui");
 const builtin = @import("builtin");
 const time_compat = @import("../../../../vs/base/common/timeCompat.zig");
 const Allocator = std.mem.Allocator;
+const Range = @import("../../../../vs/editor/common/core/range.zig").Range;
+const Tab = @import("../../../../vs/workbench/browser/parts/editor/editorPane.zig").Tab;
 const fixture = @import("../../../../vs/workbench/test/browser/workbenchTestServices.zig");
 
 pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixture: type, comptime native: type) type {
@@ -19,6 +21,10 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
     const captureGitTest = git_fixture.captureGitTest;
     const pumpGitOperations = git_fixture.pumpGitOperations;
     const pumpSidebarForTests = native.pumpSidebarForTests;
+    const Workbench = Host.TerminalWorkbench;
+    const seedFile = fixture.seedFile;
+    const expectLine = fixture.expectLine;
+    const pumpDiffForTests = git_fixture.pumpDiffForTests;
     const renderFrame = Host.renderFrame;
 
     return struct {
@@ -915,6 +921,375 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             defer if (subject) |value| allocator.free(value);
             try std.testing.expect(subject != null);
             try std.testing.expectEqualStrings("initial", std.mem.trim(u8, subject.?, " \t\r\n"));
+        }
+
+        test "Workbench: git scm integration stages selected inner changes through the diff gutter" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            var root_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            const root_len = try tmp.dir.realPath(io, &root_buffer);
+            const root = root_buffer[0..root_len];
+            if (!try runGitTest(allocator, root, &.{"init"})) return error.SkipZigTest;
+            _ = try runGitTest(allocator, root, &.{ "config", "core.autocrlf", "false" });
+            _ = try runGitTest(allocator, root, &.{ "config", "user.name", "Test User" });
+            _ = try runGitTest(allocator, root, &.{ "config", "user.email", "test@example.com" });
+            const original = "alpha\nabc old def stale\nunchanged1\nunchanged2\nunchanged3\nlast old\n";
+            const modified = "alpha\nabc new def fresh\nunchanged1\nunchanged2\nunchanged3\nlast NEW\n";
+            const partial = "alpha\nabc new def stale\nunchanged1\nunchanged2\nunchanged3\nlast old\n";
+            try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = original });
+            if (!try runGitTest(allocator, root, &.{ "add", "a.txt" })) return error.SkipZigTest;
+            if (!try runGitTest(allocator, root, &.{ "-c", "commit.gpgsign=false", "commit", "-m", "initial" })) return error.SkipZigTest;
+            try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = modified });
+            const path = try std.fs.path.join(allocator, &.{ root, "a.txt" });
+            defer allocator.free(path);
+            const window = try TestWindow.init(allocator, io, &.{path}, 100, 24);
+            defer window.deinit();
+            const workbench = window.workbench;
+            const settings = try std.fs.path.join(allocator, &.{ root, ".git", "test-settings.json" });
+            defer allocator.free(settings);
+            try workbench.setUserSettingsPaths(&.{settings});
+            try workbench.initSidebar(root);
+            pumpSidebarForTests(workbench);
+            try git_fixture.init(workbench);
+            const provider = workbench.git_extension.model.repository.?;
+            const resource = provider.groups[2].resources.items[0];
+            try workbench.scm.changes.?.openResource(&resource.iface);
+            try pumpDiffForTests(workbench);
+            const tab = workbench.activeTab().?;
+            const widget = tab.diff.?.widget;
+            try std.testing.expect(widget.gutter_toolbar.hasActions());
+            try std.testing.expect(widget.paneWidths().toolbar > 0);
+            try std.testing.expect(std.mem.endsWith(u8, widget.gutter_toolbar.original_uri, "%22ref%22%3A%22~%22%7D"));
+            try workbench.setUserConfigurationValue("diffEditor.renderGutterMenu", .{ .bool = false });
+            try std.testing.expectEqual(@as(usize, 0), widget.paneWidths().toolbar);
+            try workbench.setUserConfigurationValue("diffEditor.renderGutterMenu", .{ .bool = true });
+            try std.testing.expect(widget.paneWidths().toolbar > 0);
+            const selected = @import("../../../../vs/editor/common/core/range.zig").Range.init(2, 5, 2, 8);
+            try widget.modified_editor.setSelection(selected);
+            try std.testing.expect(widget.gutter_toolbar.selectedMapping() != null);
+            var frame: std.Io.Writer.Allocating = .init(allocator);
+            defer frame.deinit();
+            try renderFrame(workbench, &frame.writer);
+            const col = widget.paneWidths().toolbarLeft(widget.sideBySide());
+            const row = for (0..widget.currentHeight()) |row| {
+                if (try widget.pointerAt(col, row) == .pointer) break row;
+            } else return error.TestExpectedDiffToolbar;
+            // A diff action has its own repository even without a manual SCM
+            // refresh action. Publish both groups before returning to the editor.
+            provider.base.refresh_fn = null;
+            try std.testing.expectEqual(@as(usize, 0), provider.groups[1].resources.items.len);
+            var click: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = col + 1, .y = row };
+            try std.testing.expect(try tab.handleDiffMouse(&click));
+            click.kind = .up;
+            try std.testing.expect(try tab.handleDiffMouse(&click));
+            try std.testing.expectEqual(@as(usize, 1), provider.groups[1].resources.items.len);
+            try std.testing.expectEqual(@as(usize, 1), provider.groups[2].resources.items.len);
+            try pumpDiffForTests(workbench);
+            try std.testing.expectEqual(tab, workbench.activeTab().?);
+            const cli = provider.git.?;
+            const staged = (try cli.readRef(root, "a.txt", .index)).?;
+            defer allocator.free(staged);
+            try std.testing.expectEqualStrings(partial, staged);
+            const working = (try cli.readRef(root, "a.txt", .working)).?;
+            defer allocator.free(working);
+            try std.testing.expectEqualStrings(modified, working);
+            try expectLine(widget.originalModel(), 2, "abc new def stale");
+            try expectLine(widget.modifiedModel(), 2, "abc new def fresh");
+
+            // The selected toolbar disappears when the cursor collapses. Stage the
+            // separate last hunk using the hunk toolbar, without staging 'fresh'.
+            try widget.modified_editor.setCursorPosition(.{ .lineNumber = 6, .column = 1 });
+            try std.testing.expect(widget.gutter_toolbar.selectedMapping() == null);
+            const gutter = @import("../../../../vs/editor/browser/widget/diffEditor/features/gutterFeature.zig");
+            const hunk = widget.state().?.mappings[widget.gutter_toolbar.currentDiff().?].line_range_mapping;
+            const bounds = gutter.hunkBounds(hunk, widget.original_editor, widget.modified_editor);
+            const last_row = bounds.startLineNumber - widget.modified_editor.scrollTop();
+            click = .{ .kind = .down, .button = .left, .x = widget.paneWidths().toolbarLeft(widget.sideBySide()) + 1, .y = last_row };
+            try std.testing.expect(try tab.handleDiffMouse(&click));
+            click.kind = .up;
+            try std.testing.expect(try tab.handleDiffMouse(&click));
+            try pumpDiffForTests(workbench);
+            const staged_hunk = (try cli.readRef(root, "a.txt", .index)).?;
+            defer allocator.free(staged_hunk);
+            try std.testing.expectEqualStrings("alpha\nabc new def stale\nunchanged1\nunchanged2\nunchanged3\nlast NEW\n", staged_hunk);
+            try std.testing.expectEqual(@as(usize, 1), widget.changeCount());
+
+            // The first button is upstream's registered Revert Selection; the
+            // second stage action left the working model intact until this click.
+            try widget.modified_editor.setSelection(@import("../../../../vs/editor/common/core/range.zig").Range.init(2, 13, 2, 18));
+            try std.testing.expect(widget.gutter_toolbar.selectedMapping() != null);
+            try renderFrame(workbench, &frame.writer);
+            const revert_col = widget.paneWidths().toolbarLeft(widget.sideBySide());
+            const revert_row = for (0..widget.currentHeight()) |r| {
+                if (try widget.pointerAt(revert_col, r) == .pointer) break r;
+            } else return error.TestExpectedDiffToolbar;
+            click = .{ .kind = .down, .button = .left, .x = revert_col, .y = revert_row };
+            try std.testing.expect(try tab.handleDiffMouse(&click));
+            click.kind = .up;
+            try std.testing.expect(try tab.handleDiffMouse(&click));
+            try expectLine(widget.modifiedModel(), 2, "abc new def stale");
+            const after_revert_disk = (try cli.readRef(root, "a.txt", .working)).?;
+            defer allocator.free(after_revert_disk);
+            try std.testing.expectEqualStrings(modified, after_revert_disk);
+
+            // Undo restores the working side, then another diff is focused. The
+            // typed toolbar command uses the captured pair, not the focused widget.
+            try widget.modified_editor.undo();
+            for (0..5000) |_| {
+                if (widget.view_model.isDiffUpToDate()) break;
+                _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
+                time_compat.sleepMillis(std.testing.io, 1);
+            }
+            try std.testing.expect(widget.view_model.isDiffUpToDate());
+            try expectLine(widget.modifiedModel(), 2, "abc new def fresh");
+            const other_path = try seedFile(allocator, io, &tmp, "other.txt", "unrelated");
+            defer allocator.free(other_path);
+            try workbench.editors.openSnapshotDiff(workbench.view_factory, io, null, other_path, "unrelated", "UNRELATED", "old", "new");
+            const other = workbench.activeTab().?.diff.?.widget;
+            try std.testing.expect(other != widget);
+            const command_argument = @import("../../../../vs/platform/commands/common/commands.zig").CommandArgument;
+            const captured = gutter.DiffEditorSelectionHunkToolbarContext{
+                .mapping = widget.state().?.mappings[0].line_range_mapping,
+                .originalWithModifiedChanges = "",
+                .modifiedUri = widget.modifiedModel().uri(),
+                .originalUri = widget.originalModel().uri(),
+                .modifiedEncoding = "utf8",
+            };
+            try std.testing.expect(try workbench.commands.platform.executeWithArgument("diffEditor.revert", command_argument.from(gutter.DiffEditorSelectionHunkToolbarContext, &captured)));
+            try expectLine(widget.modifiedModel(), 2, "abc new def stale");
+            try expectLine(other.modifiedModel(), 1, "UNRELATED");
+            try std.testing.expectEqual(other, workbench.activeTab().?.diff.?.widget);
+        }
+
+        test "Workbench: git unstage selected ranges preserves other staged lines and the working file" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            var root_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            const root = root_buffer[0..try tmp.dir.realPath(io, &root_buffer)];
+            if (!try runGitTest(allocator, root, &.{"init"})) return error.SkipZigTest;
+            try std.testing.expect(try runGitTest(allocator, root, &.{ "config", "core.autocrlf", "false" }));
+            try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = "anchor\none\ntwo\nthree\n" });
+            const path = try std.fs.path.join(allocator, &.{ root, "a.txt" });
+            defer allocator.free(path);
+            try std.testing.expect(try runGitTest(allocator, root, &.{ "add", "a.txt" }));
+            try std.testing.expect(try runGitTest(allocator, root, &.{ "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "seed" }));
+            const initial_index = "anchor\nONE\nTWO\nTHREE\n";
+            try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = initial_index });
+            try std.testing.expect(try runGitTest(allocator, root, &.{ "add", "a.txt" }));
+            const working = "anchor\nONE\nTWO\nworking only\n";
+            try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = working });
+            const window = try TestWindow.init(allocator, io, &.{path}, 100, 24);
+            defer window.deinit();
+            const workbench = window.workbench;
+            try workbench.initSidebar(root);
+            pumpSidebarForTests(workbench);
+            try git_fixture.init(workbench);
+            try workbench.openDiff(path, .head, .index);
+            try pumpDiffForTests(workbench);
+            const widget = workbench.activeTab().?.diff.?.widget;
+            const cli = workbench.git_extension.model.repository.?.git.?;
+            for ([_]struct { selection: Range, expected: []const u8 }{
+                .{ .selection = Range.init(1, 2, 1, 2), .expected = initial_index },
+                .{ .selection = Range.init(3, 2, 4, 3), .expected = "anchor\nONE\ntwo\nthree\n" },
+                .{ .selection = Range.init(2, 2, 2, 2), .expected = "anchor\none\ntwo\nthree\n" },
+            }) |case| {
+                try widget.modified_editor.setSelection(case.selection);
+                _ = try workbench.commands.execute("git.unstageSelectedRanges");
+                try pumpDiffForTests(workbench);
+                const index = (try cli.readRef(root, "a.txt", .index)).?;
+                defer allocator.free(index);
+                try std.testing.expectEqualStrings(case.expected, index);
+            }
+            const contents = (try cli.readRef(root, "a.txt", .working)).?;
+            defer allocator.free(contents);
+            try std.testing.expectEqualStrings(working, contents);
+        }
+
+        test "Git resource actions stage unstage and resolve discard confirmation against the current repository" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            var root_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            const root = root_buffer[0..try tmp.dir.realPath(io, &root_buffer)];
+            if (!try runGitTest(allocator, root, &.{"init"})) return error.SkipZigTest;
+            try std.testing.expect(try runGitTest(allocator, root, &.{ "config", "core.autocrlf", "false" }));
+            _ = try runGitTest(allocator, root, &.{ "config", "user.name", "Test User" });
+            _ = try runGitTest(allocator, root, &.{ "config", "user.email", "test@example.com" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "resource.txt", .data = "base\n" });
+            if (!try runGitTest(allocator, root, &.{ "add", "resource.txt" })) return error.SkipZigTest;
+            if (!try runGitTest(allocator, root, &.{ "-c", "commit.gpgsign=false", "commit", "-m", "initial" })) return error.SkipZigTest;
+            try tmp.dir.writeFile(io, .{ .sub_path = "resource.txt", .data = "changed\n" });
+            const window = try TestWindow.init(allocator, io, &.{}, 80, 20);
+            defer window.deinit();
+            const workbench = window.workbench;
+            try workbench.initSidebar(root);
+            pumpSidebarForTests(workbench);
+            try git_fixture.init(workbench);
+            const provider = workbench.git_extension.model.repository orelse return error.TestExpectedRepository;
+            const argument = @import("../../../../vs/platform/commands/common/commands.zig").CommandArgument;
+            const resource = @import("../../../../vs/workbench/contrib/scm/common/scm.zig").ISCMResource;
+            try std.testing.expectEqual(@as(usize, 1), provider.groups[2].resources.items.len);
+            try std.testing.expect(try workbench.commands.platform.executeWithArgument("git.stage", argument.from(resource, &provider.groups[2].resources.items[0].iface)));
+            try std.testing.expectEqual(@as(usize, 1), provider.groups[1].resources.items.len);
+            try std.testing.expectEqual(@as(usize, 0), provider.groups[2].resources.items.len);
+            try std.testing.expect(try workbench.commands.platform.executeWithArgument("git.unstage", argument.from(resource, &provider.groups[1].resources.items[0].iface)));
+            try std.testing.expectEqual(@as(usize, 1), provider.groups[2].resources.items.len);
+            try std.testing.expect(try workbench.commands.platform.executeWithArgument("git.clean", argument.from(resource, &provider.groups[2].resources.items[0].iface)));
+            try std.testing.expect(workbench.isDialogOpen());
+            var escape: ui.KeyEvent = .{ .key = .escape };
+            workbench.ui_window.document().dispatchEvent(&escape);
+            try std.testing.expect(escape.default_prevented);
+            const unchanged = try tmp.dir.readFileAlloc(io, "resource.txt", allocator, .limited(1024));
+            defer allocator.free(unchanged);
+            try std.testing.expectEqualStrings("changed\n", unchanged);
+            try std.testing.expect(try workbench.commands.platform.executeWithArgument("git.clean", argument.from(resource, &provider.groups[2].resources.items[0].iface)));
+            var left: ui.KeyEvent = .{ .key = .left };
+            workbench.ui_window.document().dispatchEvent(&left);
+            try std.testing.expect(left.default_prevented);
+            var enter: ui.KeyEvent = .{ .key = .enter };
+            workbench.ui_window.document().dispatchEvent(&enter);
+            try std.testing.expect(enter.default_prevented);
+            const restored = try tmp.dir.readFileAlloc(io, "resource.txt", allocator, .limited(1024));
+            defer allocator.free(restored);
+            try std.testing.expectEqualStrings("base\n", restored);
+            try std.testing.expectEqual(@as(usize, 0), provider.groups[2].resources.items.len);
+
+            // Permanent discard is file-only and notifies the same listeners as
+            // a tracked restore without waiting for a native watcher round trip.
+            try tmp.dir.writeFile(io, .{ .sub_path = "loose.txt", .data = "temporary" });
+            try provider.runRefresh();
+            const group = &provider.groups[if (provider.untrackedMode() == .separate) @as(usize, 3) else 2];
+            try std.testing.expectEqual(1, group.resources.items.len);
+            const file_api = @import("../../../../vs/platform/files/common/files.zig");
+            const Sink = struct {
+                deleted: bool = false,
+                fn notify(context: *anyopaque, changes: []const file_api.IFileChange) void {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    for (changes) |change| {
+                        if (change.type == .DELETED and std.mem.eql(u8, std.fs.path.basename(change.resource), "loose.txt")) self.deleted = true;
+                    }
+                }
+            };
+            var sink: Sink = .{};
+            const listener = file_api.IFileChangeListener{ .context = &sink, .callback = Sink.notify };
+            workbench.disk_resource_provider.addChangeListener(listener);
+            defer workbench.disk_resource_provider.removeChangeListener(listener);
+            try std.testing.expect(try workbench.commands.platform.executeWithArgument("git.clean", argument.from(resource, &group.resources.items[0].iface)));
+            left = .{ .key = .left };
+            workbench.ui_window.document().dispatchEvent(&left);
+            enter = .{ .key = .enter };
+            workbench.ui_window.document().dispatchEvent(&enter);
+            try std.testing.expect(sink.deleted);
+            try std.testing.expectError(error.FileNotFound, tmp.dir.access(io, "loose.txt", .{}));
+            try std.testing.expectEqual(0, group.resources.items.len);
+        }
+
+        test "Workbench: git scm integration peek actions stage and revert only the selected change" {
+            const a = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            var root_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            const root = root_buffer[0..try tmp.dir.realPath(io, &root_buffer)];
+            if (!try runGitTest(a, root, &.{"init"})) return error.SkipZigTest;
+            try std.testing.expect(try runGitTest(a, root, &.{ "config", "core.autocrlf", "false" }));
+            _ = try runGitTest(a, root, &.{ "config", "user.name", "Test User" });
+            _ = try runGitTest(a, root, &.{ "config", "user.email", "test@example.com" });
+            const original = "one\ntwo\nthree\nfour\nfive\nsix\n";
+            const modified = "one\nTWO\nthree\nfour\nfive\nSIX\n";
+            const partial = "one\nTWO\nthree\nfour\nfive\nsix\n";
+            try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = original });
+            if (!try runGitTest(a, root, &.{ "add", "a.txt" })) return error.SkipZigTest;
+            if (!try runGitTest(a, root, &.{ "-c", "commit.gpgsign=false", "commit", "-m", "initial" })) return error.SkipZigTest;
+            try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = modified });
+            const path = try std.fs.path.join(a, &.{ root, "a.txt" });
+            defer a.free(path);
+            const window = try TestWindow.init(a, io, &.{path}, 100, 30);
+            defer window.deinit();
+            const workbench = window.workbench;
+            const settings = try std.fs.path.join(a, &.{ root, ".git", "test-settings.json" });
+            defer a.free(settings);
+            try workbench.setUserSettingsPaths(&.{settings});
+            try workbench.initSidebar(root);
+            pumpSidebarForTests(workbench);
+            try restoreContributions(workbench);
+            try git_fixture.init(workbench);
+            const provider = workbench.git_extension.model.repository.?;
+            const entry = workbench.quick_diff.instance.?.entries.items[0];
+            const primary = provider.quickDiffProviders()[0].id;
+            const controller = entry.peek_controller.?;
+            const tab = workbench.activeTab().?;
+            const Harness = struct {
+                fn wait(wb: *Workbench, item: *@import("../../../../vs/workbench/contrib/scm/browser/quickDiffDecorator.zig").Entry, id: []const u8, count: usize) !void {
+                    for (0..5000) |_| {
+                        _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
+                        if (item.model.quick_diff_changes.get(id)) |indices| {
+                            if (indices.items.len == count) return;
+                        }
+                        std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
+                    }
+                    return error.TestExpectedQuickDiffChanges;
+                }
+                fn button(pane: *Tab, peek: *@import("../../../../vs/workbench/contrib/scm/browser/quickDiffWidget.zig").QuickDiffWidget, id: []const u8) !void {
+                    var child = peek.peek.action_bar.?.firstChild();
+                    const node = while (child) |item| : (child = item.next) {
+                        if (std.mem.eql(u8, item.getAttribute("data-peek-action") orelse "", id)) break item;
+                    } else return error.TestExpectedPeekAction;
+                    const rect = node.boundingRect();
+                    const surface = pane.view.surfaceContext();
+                    var click: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = rect.x.snap() + 1 - surface.x, .y = rect.y.snap() - surface.y };
+                    _ = try pane.view.dispatchMouse(&click);
+                    try std.testing.expect(click.default_prevented);
+                }
+            };
+            try Harness.wait(workbench, entry, primary, 2);
+            const retained_original = entry.model.getDiffEditorModel(primary).?.original_document;
+            try expectLine(retained_original.model, 2, "two");
+            var frame: std.Io.Writer.Allocating = .init(a);
+            defer frame.deinit();
+            try renderFrame(workbench, &frame.writer);
+            try controller.navigate(true, 2);
+            try renderFrame(workbench, &frame.writer);
+            try Harness.button(tab, controller.widget.?, "git.stageChange");
+            try std.testing.expect(controller.widget == null);
+            try std.testing.expectEqual(tab, workbench.activeTab().?);
+            // The original resource event starts a targeted resolver refresh now,
+            // before the repository's 1,100 ms general change deadline.
+            const original_key = try @import("../../../../vs/base/common/stdUri.zig").resourceKey(a, retained_original.model.uri());
+            defer a.free(original_key);
+            try std.testing.expect(workbench.text_model_resolver.pending.contains(original_key));
+            const index = (try provider.git.?.readRef(root, "a.txt", .index)).?;
+            defer a.free(index);
+            try std.testing.expectEqualStrings(partial, index);
+            const unchanged = try tmp.dir.readFileAlloc(io, "a.txt", a, .limited(1024));
+            defer a.free(unchanged);
+            try std.testing.expectEqualStrings(modified, unchanged);
+            try Harness.wait(workbench, entry, primary, 1);
+            try std.testing.expectEqual(@as(usize, 2), entry.model.quick_diffs.len);
+            try std.testing.expectEqual(.secondary, entry.model.quick_diffs[1].kind);
+            try std.testing.expectEqual(retained_original, entry.model.getDiffEditorModel(primary).?.original_document);
+            try expectLine(retained_original.model, 2, "TWO");
+            try std.testing.expect(!retained_original.isDirty());
+            try controller.navigate(true, 6);
+            try std.testing.expectEqualStrings(primary, controller.widget.?.provider_id);
+            try renderFrame(workbench, &frame.writer);
+            try Harness.button(tab, controller.widget.?, "git.revertChange");
+            try std.testing.expect(controller.widget == null);
+            const saved = try tmp.dir.readFileAlloc(io, "a.txt", a, .limited(1024));
+            defer a.free(saved);
+            try std.testing.expectEqualStrings(partial, saved);
+            var contents = try tab.editor.model.getValue(null, false);
+            defer contents.deinit();
+            try std.testing.expectEqualStrings(partial, contents.items);
+            try tab.editor.undo();
+            var restored = try tab.editor.model.getValue(null, false);
+            defer restored.deinit();
+            try std.testing.expectEqualStrings(modified, restored.items);
         }
     };
 }
