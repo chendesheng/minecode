@@ -147,7 +147,7 @@ pub fn Tests(comptime Window: type, comptime factory: @import("../../../../brows
                 .command = .{ .id = id, .arguments = .{ .array = args } },
             };
             const accessor = try wb.statusbar.addEntry(entry, id, .right, .{ .number = 50 });
-            const part = &wb.statusbar.main_part;
+            const part = wb.statusbar.main_part;
             const notifications = &wb.notification_service.model.notifications;
             const initial = notifications.items.len;
             try std.testing.expect(try part.executeEntry(accessor.handle));
