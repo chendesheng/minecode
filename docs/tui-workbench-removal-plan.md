@@ -13,7 +13,7 @@ for those differences and moving owner-specific tests out of the TUI suite.
 | --- | --- | --- |
 | Browser and services | UI queue, timers, capture, window listeners, presentation hooks, descriptors, singleton registry and strict startup | Remove application-specific native forwarding and finish extension transport readiness |
 | Desktop startup | DesktopMain.open, typed Workbench.startup, editor restoration and NativeWindow creation. IWorkbenchHost and workbenchHost.zig have been removed. | Split remaining service construction, feature callbacks and launch setup |
-| Feature owners | Editor and model subscriptions, Explorer and Outline construction, composite mounting, Git activation, merge actions | Native resolver, configuration service construction, document theme styling and other Phase 4 rows |
+| Feature owners | Editor and model subscriptions, Explorer and Outline construction, composite mounting, Git activation, merge actions | Native resolver, configuration consumer bindings, document theme styling and other Phase 4 rows |
 | Rendering | Part-owned presentation hooks, registered overlays and cursor providers. The terminal frame entry delegates to ui.Window. | Finish event-driven updates to retained elements and editor hit testing |
 | Input | Dialog, menu and Quick Input capture, window keybindings, per-group tab selection, group transfers, pane input and terminal reports | Remove remaining pane coordinate adapters |
 | Launch and pager | CLI, reload loop, TerminalHostLoop.run, native wait-file lifetime, separate streaming and Git patch owners | Linux and Windows verification |

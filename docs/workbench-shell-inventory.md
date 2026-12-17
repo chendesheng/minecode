@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `36b1af15b`.
+This snapshot covers the 2026-12-17 working tree based on `887827742`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -11,10 +11,10 @@ Paths are relative to `src/vs/workbench/`.
 | File | Lines | Responsibility | Remaining work |
 | --- | ---: | --- | --- |
 | `browser/workbench.zig` | 333 | Strict instantiation, registry startup, context-key handler, lifecycle listeners, part construction, notifications, layout and restore | Separate the cell geometry and editor listener dependencies still reached through Layout |
-| `electron-browser/desktop.main.zig` | 1061 | DesktopMain.open, launch setup, restore and reload, launch options, input delivery | Finish separating launch-only service setup from the renderer |
+| `electron-browser/desktop.main.zig` | 1083 | DesktopMain.open, launch setup, restore and reload, launch options, input delivery | Finish separating launch-only service setup from the renderer |
 | `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
 | `electron-browser/terminalHost.zig` | 243 | Readiness, decoding, resize, presentation and image reports | Keep terminal report normalization at the boundary |
-| `electron-browser/terminalWorkbench.zig` | 2897 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
+| `electron-browser/terminalWorkbench.zig` | 2815 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
 
 The production import graph has no `src/tui/` exceptions. The earlier
 `terminalServices.zig` adapter and `browser/workbenchHost.zig` have been
@@ -133,11 +133,11 @@ composition boundary in `TerminalWorkbench`. Those are identified below.
 | 25–33 | Application | Theme selection used a shell callback to initialize themes or open extension search. Theme actions now call the theme and Extensions controllers directly. The product gallery uses Open VSX. | Delayed services, shared view lookup |
 | 45–54, 60–66, 78–84 | Application | Terminal actions used to query panel geometry and control visibility through host callbacks. The terminal controller coordinates reveal, visibility, removal and layout with the panel and views services. | Terminal panel |
 | 57, 69–75 | Application | Editor and panel focus used to select a terminal from the host. The active terminal surface and editor bindings provide the focused instance. | Sidebar and panel keyboard input, terminal panel |
-| 114–122, 132 | Product | The in-process modal extensions use a compiled API. `builtinExtensionServices` supplies the language and configuration services directly and retains a configuration readiness callback. | Local extension host, window-owned language registrations |
+| 114–122, 132 | Product | The in-process modal extensions use a compiled API. `builtinExtensionServices` supplies the language and configuration services directly. Window startup initializes settings before activation. | Local extension host, window-owned language registrations |
 | 125–128, 137 | Product | The compiled API formerly supplied terminal launch, lookup and messages via host functions. It now borrows the terminal controller and status bar. | Extension prompts, terminal hints |
 | 140–149 | Product | Built-in navigation uses editor opening and group services. Force-close and relative switching use GroupActions directly. The group releases the mounted tab through its pane lifecycle. | Group actions, extension input |
 | 152–161 | Product | The compiled word hint and navigation operations used callback wrappers. Their service bundle now borrows focus hints and history directly. | Focus hints, editor history and recents |
-| 192–207, 222 | Application | Main-thread extension adapters use service dependencies upstream. The port supplies a shared binding plus window-specific services. Configuration readiness, context keys and editor focus retain callbacks. | Local extension host, editor command scope |
+| 192–207, 222 | Application | Main-thread extension adapters use service dependencies upstream. The port supplies a shared binding plus window-specific services. The extension hosts share IConfigurationService. The adapter takes context keys directly, and inline completion requests depend on CodeEditorWidget.hasTextFocus. | Local extension host, editor command scope |
 | 210–219 | Application | Extension terminals previously reached the window for service creation, visibility and disposal. Terminal operations share the controller used by built-in actions. | Terminal panel |
 | 225–237 | Application | Extension commands manipulated the active tab directly. Command registrations now resolve group operations, movement and tab index arguments. | Extension command forwarding, group actions |
 | 240–246 | Application | Hover, symbol and language actions previously selected an editor in the host. Editor commands resolve their text target and language providers. | Window link and symbol callbacks, window-owned language registrations |

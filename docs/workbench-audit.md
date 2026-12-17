@@ -1162,6 +1162,20 @@ configuration before Ready. Opening an editor, starting language features,
 opening Search Editor and showing a theme picker no longer trigger that
 initial binding.
 
+`DesktopMain.createWorkspaceService` owns construction and watcher
+startup. The registry stays with the configuration service across
+workspace and profile changes. Cached preferences and extension point
+handlers release their references before service disposal. Minecode
+still constructs the workspace context separately and exposes a stable
+binding to consumers constructed before settings load.
+
+In the pin, `MainThreadConfiguration` gets the initial data and
+subsequent snapshots through `IConfigurationService.getConfigurationData`.
+The compiled and Node hosts now share that service. The Node adapter takes
+context keys directly. Its extension point batch invokes the no-argument
+`reloadConfiguration` overload. The port reloads local scopes synchronously.
+Remote settings and target-specific reloads remain outside this path.
+
 * `MultiDiffEditor.createEditor` reads the current variant before creating
   the widget. The pinned `observableWorkbenchMultiDiffEditorVariant` uses
   the registered `noCards` default. Minecode fell back to `cards` before

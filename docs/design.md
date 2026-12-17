@@ -3996,6 +3996,11 @@ InlineCompletionsController owns the editor event listeners, request deadlines,
 version and position checks and ghost-text actions. The extension-host adapter
 connects the active editor to RPC and releases provider lists. Background
 editors retain their controllers, with pending edits canceled on focus loss.
+The controller checks text focus before scheduling or delivering an
+automatic request. An explicit command can still target a writable
+editor while Quick Input has focus. The extension host supplies configuration and
+providers without consulting the desktop's active part. The upstream
+suggestion menu and its focus exceptions remain unported.
 The editor contribution registers trigger, accept, jump and hide actions.
 The terminal uses window context keys for the active editor. The controller
 sets visibility, indentation and edit position and clears them on dismissal
