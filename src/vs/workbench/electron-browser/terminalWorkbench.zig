@@ -4816,44 +4816,8 @@ fn terminalWindowHost(workbench: *TerminalWorkbench) terminal_window_controller.
         fn get(context: *anyopaque) *TerminalWorkbench {
             return @ptrCast(@alignCast(context));
         }
-        fn configApi(context: *anyopaque) @import("../../platform/configuration/common/configuration.zig").IConfigurationService {
-            return get(context).configuration_api;
-        }
-        fn part(context: *anyopaque) *editor_part.EditorPart(GroupPane) {
-            return get(context).part;
-        }
-        fn groupsService(context: *anyopaque) *editor_groups.EditorGroupsService {
-            return get(context).service;
-        }
-        fn layout(context: *anyopaque) *Layout {
-            return get(context).layout;
-        }
-        fn layoutApi(context: *anyopaque) layout_service_mod.IWorkbenchLayoutService {
-            return get(context).layout_api;
-        }
-        fn dialogsApi(context: *anyopaque) dialogs.IDialogService {
-            return get(context).dialog_api;
-        }
-        fn contextMenuApi(context: *anyopaque) context_menus.IContextMenuService {
-            return get(context).context_menu_api;
-        }
         fn panelRect(context: *anyopaque) ui.Rect {
             return get(context).geometry().panelRect();
-        }
-        fn panelShown(context: *anyopaque) bool {
-            return get(context).geometry().panelShown();
-        }
-        fn activePanelId(context: *anyopaque) []const u8 {
-            return get(context).geometry().activePanelId();
-        }
-        fn panelFocused(context: *anyopaque) bool {
-            return get(context).panel_part.hasCompositeFocus(TERMINAL_CONTAINER_ID);
-        }
-        fn editorFocused(context: *anyopaque) bool {
-            return get(context).focus == .editor;
-        }
-        fn quickInput(context: *anyopaque) *@import("../../platform/quickinput/browser/quickInputService.zig").QuickInputService {
-            return get(context).quick_access.inputService();
         }
         fn closeEditorHost(context: *anyopaque) GroupPane.CloseHost {
             return get(context).closeEditorHost();
@@ -4870,26 +4834,11 @@ fn terminalWindowHost(workbench: *TerminalWorkbench) terminal_window_controller.
         fn focusPanel(context: *anyopaque) void {
             get(context).setFocus(.panel);
         }
-        fn focusEditor(context: *anyopaque) void {
-            get(context).focusEditor();
-        }
         fn layoutAll(context: *anyopaque) void {
             get(context).layoutAll();
         }
-        fn requestFrame(context: *anyopaque) void {
-            get(context).requestFrame();
-        }
         fn updatePartFocus(context: *anyopaque) anyerror!void {
             try get(context).updatePartFocus();
-        }
-        fn workspaceFolderPath(context: *anyopaque) ?[]const u8 {
-            return get(context).workspaceFolderPath();
-        }
-        fn workspaceMultiRoot(context: *anyopaque) bool {
-            return get(context).workspace.getWorkspace().folders.items.len > 1;
-        }
-        fn themePalette(context: *anyopaque) ?*const theme_colors_mod.ThemeColors {
-            return get(context).theme_controller.theme_palette;
         }
         fn ensureGlobalService(context: *anyopaque) anyerror!*keybinding_service.KeybindingService {
             return get(context).ensureGlobalService();
@@ -4903,33 +4852,24 @@ fn terminalWindowHost(workbench: *TerminalWorkbench) terminal_window_controller.
         .configuration = &workbench.configuration,
         .panel_part = &workbench.panel_part,
         .lists = &workbench.lists,
-        .pointer = &workbench.ui_window.pointer,
-        .configuration_api = Adapter.configApi,
-        .part = Adapter.part,
-        .groups_service = Adapter.groupsService,
-        .layout = Adapter.layout,
-        .layout_api = Adapter.layoutApi,
-        .dialogs = Adapter.dialogsApi,
-        .context_menu = Adapter.contextMenuApi,
+        .surface = workbench.ui_window,
+        .workspace = &workbench.workspace,
+        .configuration_api = &workbench.configuration_api,
+        .part = &workbench.part,
+        .layout = workbench.layout,
+        .layout_api = &workbench.layout_api,
+        .dialogs = &workbench.dialog_api,
+        .context_menu = &workbench.context_menu_api,
         .panel_rect = Adapter.panelRect,
-        .panel_shown = Adapter.panelShown,
-        .active_panel_id = Adapter.activePanelId,
-        .panel_focused = Adapter.panelFocused,
-        .editor_focused = Adapter.editorFocused,
         .tab_focus = &workbench.tab_focus,
-        .quick_input = Adapter.quickInput,
         .close_editor_host = Adapter.closeEditorHost,
         .close_tab = Adapter.closeTab,
         .open_panel = Adapter.openPanel,
         .hide_panel = Adapter.hidePanel,
         .focus_panel = Adapter.focusPanel,
-        .focus_editor = Adapter.focusEditor,
         .layout_all = Adapter.layoutAll,
-        .request_frame = Adapter.requestFrame,
         .update_part_focus = Adapter.updatePartFocus,
-        .workspace_folder_path = Adapter.workspaceFolderPath,
-        .workspace_multi_root = Adapter.workspaceMultiRoot,
-        .theme_palette = Adapter.themePalette,
+        .theme_palette = &workbench.theme_controller.theme_palette,
         .ensure_global_service = Adapter.ensureGlobalService,
         .report_error = reportInputFailure,
     };

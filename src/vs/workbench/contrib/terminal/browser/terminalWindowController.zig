@@ -33,7 +33,7 @@ const Tab = @import("../../../browser/parts/editor/editorPane.zig").Tab;
 const GroupPane = @import("../../../browser/parts/editor/editorGroupView.zig").EditorGroupView(*Tab);
 const EditorPart = @import("../../../browser/parts/editor/editorPart.zig").EditorPart(GroupPane);
 const CloseEditorHost = GroupPane.CloseHost;
-const editor_groups = @import("../../../services/editor/common/editorGroupsService.zig");
+const WorkspaceContextService = @import("../../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService;
 const ThemeColors = @import("../../../browser/themeColors.zig").ThemeColors;
 const terminal_service_mod = @import("terminalService.zig");
 const TerminalService = terminal_service_mod.TerminalService;
@@ -57,39 +57,31 @@ pub const Host = struct {
     configuration: *?*ConfigurationService,
     panel_part: *PanelPart,
     lists: *list_service.ListService,
-    pointer: *ui.Pointer,
-    configuration_api: *const fn (*anyopaque) configuration_common.IConfigurationService,
-    part: *const fn (*anyopaque) *EditorPart,
-    groups_service: *const fn (*anyopaque) *editor_groups.EditorGroupsService,
-    layout: *const fn (*anyopaque) *Layout,
-    layout_api: *const fn (*anyopaque) layout_service_mod.IWorkbenchLayoutService,
-    dialogs: *const fn (*anyopaque) dialogs_mod.IDialogService,
-    context_menu: *const fn (*anyopaque) context_menus.IContextMenuService,
-    panel_rect: *const fn (*anyopaque) ui.Rect,
-    panel_shown: *const fn (*anyopaque) bool,
-    active_panel_id: *const fn (*anyopaque) []const u8,
-    panel_focused: *const fn (*anyopaque) bool,
-    editor_focused: *const fn (*anyopaque) bool,
+    surface: *ui.Window,
+    // The list mounts before the editor part and workspace are created.
+    part: *const *EditorPart,
+    workspace: *const *WorkspaceContextService,
+    configuration_api: *const configuration_common.IConfigurationService,
+    layout: *Layout,
+    layout_api: *const layout_service_mod.IWorkbenchLayoutService,
+    dialogs: *const dialogs_mod.IDialogService,
+    context_menu: *const context_menus.IContextMenuService,
     tab_focus: *const @import("../../../../editor/browser/config/tabFocus.zig").TabFocus,
-    quick_input: *const fn (*anyopaque) *QuickInputService,
     close_editor_host: *const fn (*anyopaque) CloseEditorHost,
     close_tab: *const fn (*anyopaque, *GroupPane, *Tab) anyerror!void,
     open_panel: *const fn (*anyopaque, []const u8, bool) anyerror!bool,
     hide_panel: *const fn (*anyopaque) void,
     focus_panel: *const fn (*anyopaque) void,
-    focus_editor: *const fn (*anyopaque) void,
     layout_all: *const fn (*anyopaque) void,
-    request_frame: *const fn (*anyopaque) void,
     update_part_focus: *const fn (*anyopaque) anyerror!void,
-    workspace_folder_path: *const fn (*anyopaque) ?[]const u8,
-    workspace_multi_root: *const fn (*anyopaque) bool,
-    theme_palette: *const fn (*anyopaque) ?*const ThemeColors,
+    theme_palette: *const ?*const ThemeColors,
     report_error: *const fn (*anyopaque, anyerror) void,
     ensure_global_service: *const fn (*anyopaque) anyerror!*@import("../../../services/keybinding/browser/keybindingService.zig").KeybindingService,
 };
 
 pub const Controller = struct {
     host: Host,
+    quick_input: *QuickInputService = undefined,
     service: ?*TerminalService = null,
     pty_host: ?*PtyHostService = null,
     pty_host_enabled: bool = false,
@@ -132,6 +124,7 @@ pub const Controller = struct {
     }
 
     pub fn attachQuickAccess(self: *Controller, quick_access: *QuickAccessService, commands: *CommandRegistry, instantiation: *InstantiationService) !void {
+        self.quick_input = quick_access.inputService();
         self.suggest.quick_access = quick_access;
         try self.suggest.registerCommand(commands, instantiation);
     }
@@ -139,9 +132,9 @@ pub const Controller = struct {
     pub fn initContextKeys(self: *Controller, keys: context_key_mod.IContextKeyService) !void {
         try self.context_keys.init(
             keys,
-            self.host.part(self.host.context),
+            self.host.part.*,
             self.host.panel_part,
-            self.host.layout_api(self.host.context),
+            self.host.layout_api.*,
         );
         self.context_keys_initialized = true;
         errdefer {
@@ -181,7 +174,7 @@ pub const Controller = struct {
 
     fn resolveCursor(context: *anyopaque) ui.Window.CursorResult {
         const self: *Controller = @ptrCast(@alignCast(context));
-        if (!self.host.panel_focused(self.host.context)) return .pass;
+        if (!self.host.panel_part.hasCompositeFocus(TERMINAL_CONTAINER_ID)) return .pass;
         const cursor = self.cursorCell() orelse return .suppress;
         return .{ .caret = .{ .row = cursor.row, .col = cursor.col, .shape = .block } };
     }
@@ -230,17 +223,22 @@ pub const Controller = struct {
         if (self.service) |service| service.options.workspace_root = null;
     }
 
+    fn workspaceRoot(self: *const Controller) ?[]const u8 {
+        const folders = self.host.workspace.*.getWorkspace().folders.items;
+        return if (folders.len > 0) folders[0].resource else null;
+    }
+
     pub fn syncWorkspace(self: *Controller) void {
         if (self.service) |service| {
-            service.options.workspace_root = self.host.workspace_folder_path(self.host.context);
-            service.options.multi_root = self.host.workspace_multi_root(self.host.context);
+            service.options.workspace_root = self.workspaceRoot();
+            service.options.multi_root = self.host.workspace.*.getWorkspace().folders.items.len > 1;
         }
     }
 
     pub fn syncFocusedInstance(self: *Controller, blocked: bool) void {
         if (self.service) |service| {
             _ = service.setFocusedInstance(if (blocked) null else self.focusedTerminal());
-            if (!blocked and self.host.panel_focused(self.host.context) and self.panelActive()) self.tabbed_view.focusActive();
+            if (!blocked and self.host.panel_part.hasCompositeFocus(TERMINAL_CONTAINER_ID) and self.panelActive()) self.tabbed_view.focusActive();
         }
     }
 
@@ -254,8 +252,8 @@ pub const Controller = struct {
     }
 
     pub fn panelActive(self: *const Controller) bool {
-        return self.host.panel_shown(self.host.context) and
-            std.mem.eql(u8, self.host.active_panel_id(self.host.context), TERMINAL_CONTAINER_ID);
+        const panel = self.host.panel_part;
+        return panel.isVisible() and std.mem.eql(u8, panel.pane.active_id orelse return false, TERMINAL_CONTAINER_ID);
     }
 
     pub fn terminalFocused(self: *const Controller) bool {
@@ -263,11 +261,11 @@ pub const Controller = struct {
     }
 
     pub fn focusedTerminal(self: *const Controller) ?*TerminalInstance {
-        if (self.host.panel_focused(self.host.context) and self.terminalVisible()) {
+        if (self.host.panel_part.hasCompositeFocus(TERMINAL_CONTAINER_ID) and self.terminalVisible()) {
             return self.tabbed_view.focusedInstance(self.service.?);
         }
-        if (!self.host.editor_focused(self.host.context)) return null;
-        const pane = self.host.part(self.host.context).viewForGroup(self.host.groups_service(self.host.context).activeGroup()) orelse return null;
+        if (!self.host.part.*.editor_focused) return null;
+        const pane = self.host.part.*.activeView() orelse return null;
         const tab = pane.activeTab() orelse return null;
         return TerminalEditorInput.instanceOf(tab.input);
     }
@@ -283,11 +281,11 @@ pub const Controller = struct {
             self.pty_host = try PtyHostService.initLazy(self.host.allocator, self.host.io);
         }
         const service = try TerminalService.init(self.host.allocator, self.host.io, .{
-            .workspace_root = self.host.workspace_folder_path(self.host.context),
+            .workspace_root = self.workspaceRoot(),
             .window = self.host.window_events,
             .exit_handler = .{ .context = self, .callback = onNativeTerminalExit },
             .configuration = self.host.configuration.*,
-            .multi_root = self.host.workspace_multi_root(self.host.context),
+            .multi_root = self.host.workspace.*.getWorkspace().folders.items.len > 1,
             .pty_host = self.pty_host,
         });
         try self.attachService(service);
@@ -298,7 +296,7 @@ pub const Controller = struct {
     pub fn attachService(self: *Controller, service: *TerminalService) !void {
         errdefer service.deinit();
         try self.suggest.register(self.host.allocator, &service.contributions);
-        service.options.configuration_api = self.host.configuration_api(self.host.context);
+        service.options.configuration_api = self.host.configuration_api.*;
         self.focus_subscription = try service.group.on_did_change_active_instance.listenSignal(self, onActiveInstanceChanged);
         errdefer {
             self.focus_subscription.?.dispose();
@@ -364,7 +362,7 @@ pub const Controller = struct {
     }
 
     pub fn openEditorWithProfile(self: *Controller, profile: terminal_platform.ITerminalProfile) !void {
-        const pane = self.host.part(self.host.context).activeView() orelse return error.GroupPaneMissing;
+        const pane = self.host.part.*.activeView() orelse return error.GroupPaneMissing;
         const service = try self.ensureService();
         _ = try service.createEditorWithProfile(pane, profile, true);
         self.revealEditor();
@@ -403,14 +401,14 @@ pub const Controller = struct {
             self.revealActiveTab();
             return;
         }
-        for (self.host.part(self.host.context).group_views.items) |pane| {
+        for (self.host.part.*.group_views.items) |pane| {
             for (pane.tabs.items) |tab| {
                 const instance = TerminalEditorInput.instanceOf(tab.input) orelse continue;
                 if (instance.id != id) continue;
                 try pane.activateTab(tab);
                 pane.group.service.activateGroup(pane.group);
                 self.host.layout_all(self.host.context);
-                if (!preserve_focus) self.host.focus_editor(self.host.context);
+                if (!preserve_focus) self.host.layout_api.focusPart(.editor);
                 return;
             }
         }
@@ -426,7 +424,7 @@ pub const Controller = struct {
     pub fn disposeExtensionTerminal(self: *Controller, id: usize) !void {
         const service = self.service orelse return;
         if (service.disposePanelInstance(id, .extension)) return self.onPanelTerminalsRemoved(service);
-        for (self.host.part(self.host.context).group_views.items) |pane| {
+        for (self.host.part.*.group_views.items) |pane| {
             for (pane.tabs.items) |tab| {
                 const instance = TerminalEditorInput.instanceOf(tab.input) orelse continue;
                 if (instance.id != id) continue;
@@ -456,7 +454,7 @@ pub const Controller = struct {
 
     pub fn showRename(self: *Controller, instance: *TerminalInstance) !void {
         const service = self.service orelse return;
-        try terminal_actions.showRenamePicker(service, self.host.quick_input(self.host.context), instance);
+        try terminal_actions.showRenamePicker(service, self.quick_input, instance);
     }
 
     pub fn disposeExitedTerminal(self: *Controller, instance: *TerminalInstance) !void {
@@ -474,7 +472,7 @@ pub const Controller = struct {
         for (service.group.instances.items, 0..) |candidate, index| {
             if (candidate == instance) return self.killPanelTerminal(index);
         }
-        for (self.host.part(self.host.context).group_views.items) |pane| {
+        for (self.host.part.*.group_views.items) |pane| {
             for (pane.tabs.items) |tab| {
                 if (TerminalEditorInput.instanceOf(tab.input) == instance) {
                     return self.host.close_tab(self.host.context, pane, tab);
@@ -536,10 +534,10 @@ pub const Controller = struct {
             rect,
             panel_part_mod.titleContentEnd(self.host.panel_part, rect),
             panel_part_mod.titleActionsStart(self.host.panel_part, rect),
-            self.host.theme_palette(self.host.context),
+            self.host.theme_palette.*,
             false,
         ) catch return;
-        self.host.layout(self.host.context).layoutSashes(self.tabbed_view.toolbarWidth(rect, service)) catch {};
+        self.host.layout.layoutSashes(self.tabbed_view.toolbarWidth(rect, service)) catch {};
     }
 
     pub fn cursorCell(self: *const Controller) ?terminal_renderer.Cursor {
@@ -554,9 +552,9 @@ pub const Controller = struct {
     pub fn mouseHost(self: *Controller) terminal_panel.TerminalTabbedView.MouseHost {
         return .{
             .context = self,
-            .pointer = self.host.pointer,
+            .pointer = &self.host.surface.pointer,
             .actions = &self.action_services,
-            .menus = self.host.context_menu(self.host.context),
+            .menus = self.host.context_menu.*,
             .sync_size = struct {
                 fn resize(ctx: *anyopaque) void {
                     const controller: *Controller = @ptrCast(@alignCast(ctx));
@@ -568,7 +566,7 @@ pub const Controller = struct {
                     const controller: *Controller = @ptrCast(@alignCast(ctx));
                     const service = controller.service orelse return false;
                     const instance = service.at(index) orelse return false;
-                    controller.host.pointer.* = .text;
+                    controller.host.surface.pointer = .text;
                     instance.handleMouseEvent(rect, event);
                     return true;
                 }
@@ -603,11 +601,11 @@ pub const Controller = struct {
             }
             fn panelFocusedFn(context: *anyopaque) bool {
                 const c = get(context);
-                return c.host.panel_focused(c.host.context);
+                return c.host.panel_part.hasCompositeFocus(TERMINAL_CONTAINER_ID);
             }
             fn editorFocusedFn(context: *anyopaque) bool {
                 const c = get(context);
-                return c.host.editor_focused(c.host.context);
+                return c.host.part.*.editor_focused;
             }
             fn focusedTerminalFn(context: *anyopaque) ?*TerminalInstance {
                 return get(context).focusedTerminal();
@@ -628,11 +626,11 @@ pub const Controller = struct {
             .context = self,
             .slot = &self.service,
             .configuration = self.host.configuration,
-            .configuration_api = self.host.configuration_api(self.host.context),
-            .part = self.host.part(self.host.context),
+            .configuration_api = self.host.configuration_api.*,
+            .part = self.host.part.*,
             .tabbed_view = &self.tabbed_view,
-            .input = self.host.quick_input(self.host.context),
-            .dialogs = self.host.dialogs(self.host.context),
+            .input = self.quick_input,
+            .dialogs = self.host.dialogs.*,
             .close_host = self.host.close_editor_host(self.host.context),
             .ensure_service = Adapter.ensureServiceFn,
             .reveal_panel = Adapter.revealPanel,
@@ -645,14 +643,14 @@ pub const Controller = struct {
             .focused_terminal = Adapter.focusedTerminalFn,
             .focus_panel = Adapter.focusPanelFn,
             .layout = Adapter.layoutFn,
-            .layout_service = self.host.layout_api(self.host.context),
+            .layout_service = self.host.layout_api.*,
             .panel_instances_removed = Adapter.panelInstancesRemoved,
         };
     }
 
     fn revealEditor(self: *Controller) void {
         self.host.layout_all(self.host.context);
-        self.host.focus_editor(self.host.context);
+        self.host.layout_api.focusPart(.editor);
     }
 
     fn revealActiveTab(self: *Controller) void {
@@ -671,7 +669,7 @@ pub const Controller = struct {
 
     fn requestRenderForSuggest(context: *anyopaque) void {
         const self: *Controller = @ptrCast(@alignCast(context));
-        self.host.request_frame(self.host.context);
+        self.host.surface.requestPresentation();
     }
 
     fn onListFocus(context: *anyopaque) void {
@@ -684,7 +682,7 @@ pub const Controller = struct {
     }
 
     fn onOutputChanged(self: *Controller) !void {
-        self.host.request_frame(self.host.context);
+        self.host.surface.requestPresentation();
     }
 
     fn onNativeTerminalExit(context: *anyopaque, id: usize) void {
