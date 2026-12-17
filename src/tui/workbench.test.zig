@@ -4095,6 +4095,15 @@ test "workbench starts contribution and editor factory registries before context
     defer allocator.free(settings);
     const wb = try desktop.createWorkbench(createEditorHandle, .{ .registry = &registry }, .{ .initial_user_settings_paths = &.{settings} });
     defer wb.deinit();
+    // DesktopMain initializes workspace settings before any contribution
+    // starts. The first consumer must see the same service as a late one.
+    const settings_id = @import("../vs/platform/configuration/common/configuration.zig").configuration_service_id;
+    const workspace_id = @import("../vs/workbench/services/workspaces/common/workspaceContextService.zig").workspace_context_service_id;
+    const configuration = wb.configuration orelse return error.ConfigurationNotInitialized;
+    try std.testing.expectEqual(@as(*anyopaque, wb.workspace), wb.services.get(workspace_id).?.value.instance);
+    try std.testing.expectEqual(@as(*anyopaque, &wb.configuration_api), wb.services.get(settings_id).?.value.instance);
+    try std.testing.expectEqual(configuration.interface().context, wb.configuration_api.context);
+    try std.testing.expectEqualStrings("single", wb.configuration_api.getValue("workbench.editor.showTabs").?.string);
     const Probe = struct {
         window: *Workbench,
         serializer: ImagePreviewEditorInputSerializer,
@@ -4134,6 +4143,8 @@ test "workbench starts contribution and editor factory registries before context
     try std.testing.expectEqual(@as(usize, 0), probe.stage);
     _ = try DesktopMain.startup(wb);
     try std.testing.expectEqual(@as(usize, 2), probe.stage);
+    try std.testing.expectEqual(configuration, wb.configuration.?);
+    try std.testing.expectEqual(configuration.interface().on_did_change_configuration, wb.configuration_api.on_did_change_configuration);
     try std.testing.expect(wb.history.editor_host != null);
     try std.testing.expect(wb.history.save_listener != null);
     try std.testing.expect(wb.panel_part.title_menu != null);
