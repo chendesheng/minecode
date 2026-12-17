@@ -25,6 +25,7 @@ pub const TerminalHostLoop = struct {
     output: *std.Io.Writer,
     failure: ?anyerror = null,
     click_tracker: ui.ClickTracker = .{},
+    frame_requested: bool = false,
 
     pub fn init(workbench: *Workbench, output: *std.Io.Writer, border_probe_bytes: ?[]const u8, image_probe_bytes: ?[]const u8) !TerminalHostLoop {
         var loop = try ui.HostLoop.init(workbench.allocator, border_probe_bytes);
@@ -46,13 +47,14 @@ pub const TerminalHostLoop = struct {
         self.loop.keyboard = keyboard;
     }
 
-    pub fn scheduleFrames(self: *TerminalHostLoop, needs_render: *bool) void {
-        self.workbench.ui_window.setPresentationScheduler(.{ .context = needs_render, .request = requestFrame });
+    /// Install only once the loop has a stable address.
+    pub fn scheduleFrames(self: *TerminalHostLoop) void {
+        self.workbench.ui_window.setPresentationScheduler(.{ .context = self, .request = requestFrame });
     }
 
     fn requestFrame(context: *anyopaque) void {
-        const needs_render: *bool = @ptrCast(@alignCast(context));
-        needs_render.* = true;
+        const self: *TerminalHostLoop = @ptrCast(@alignCast(context));
+        self.frame_requested = true;
     }
 
     pub fn deinit(self: *TerminalHostLoop) void {
@@ -74,22 +76,22 @@ pub const TerminalHostLoop = struct {
 
     /// Wait on the native handles until the lifecycle has finished shutdown.
     /// Drain handlers before returning so suspended events cannot outlive the host.
-    pub fn run(self: *TerminalHostLoop, restore_timer: *WindowTimer, shutdown: *const bool, needs_render: *bool) !void {
+    pub fn run(self: *TerminalHostLoop, restore_timer: *WindowTimer, shutdown: *const bool) !void {
         const workbench = self.workbench;
         defer workbench.window_events.joinHandlers();
         while (true) {
             const now_ms = time_compat.milliTimestamp(workbench.async_io);
-            if (try workbench.window_events.dispatchChecked(now_ms)) needs_render.* = true;
+            if (try workbench.window_events.dispatchChecked(now_ms)) workbench.ui_window.requestPresentation();
             if (self.failure) |err| return err;
             if (shutdown.*) return;
             var timeout = workbench.window_events.nextTimeout(now_ms, 250);
             timeout = restore_timer.nextTimeout(timeout);
-            const polled = try self.wait(if (needs_render.*) 0 else timeout);
+            const polled = try self.wait(if (self.frame_requested) 0 else timeout);
             if (self.failure) |err| return err;
             if (shutdown.*) return;
-            if (polled.redraw) needs_render.* = true;
+            if (polled.redraw) workbench.ui_window.requestPresentation();
             const ready = polled.input or self.hasBufferedInput();
-            if (restore_timer.callback != null) try workbench.window_events.dispatchEvent(restore, .{ self, restore_timer, !ready and !needs_render.* });
+            if (restore_timer.callback != null) try workbench.window_events.dispatchEvent(restore, .{ self, restore_timer, !ready and !self.frame_requested });
             if (try tui.resizedSize()) |new_size| try workbench.window_events.dispatchEvent(TerminalHostLoop.resize, .{ self, new_size });
 
             if (ready) {
@@ -101,14 +103,11 @@ pub const TerminalHostLoop = struct {
                     if (self.failure != null or shutdown.*) break;
                 }
                 self.consume(batch.consumed);
-                needs_render.* = true;
+                workbench.ui_window.requestPresentation();
             }
             if (self.failure) |err| return err;
             if (shutdown.*) return;
-            if (needs_render.*) {
-                needs_render.* = false;
-                try self.render();
-            }
+            if (self.frame_requested) try self.render();
         }
     }
 
@@ -231,6 +230,8 @@ pub const TerminalHostLoop = struct {
     }
 
     pub fn render(self: *TerminalHostLoop) !void {
+        // A hook can schedule the next frame while the current one paints.
+        self.frame_requested = false;
         try self.workbench.ui_window.render(self.output, .{});
         try self.output.flush();
     }
@@ -265,7 +266,6 @@ pub const SuspendHost = struct {
     terminal_session: *ui.TerminalSession,
     workbench: *Workbench,
     terminal_host: *TerminalHostLoop,
-    needs_render: *bool,
 };
 
 /// Returns the terminal to the shell, stops the process with `SIGTSTP` and
@@ -277,7 +277,7 @@ pub fn suspendToBackground(context: *anyopaque) !void {
     if (try host.terminal_session.suspendAndResume()) |size| host.terminal_host.resize(size);
     // The terminal no longer holds the previous frame; present every cell.
     host.workbench.ui_window.invalidate();
-    host.needs_render.* = true;
+    host.workbench.ui_window.requestPresentation();
 }
 
 pub fn workbenchSashHighlighted(self: *const Workbench, sash: WorkbenchGrid.Sash) bool {

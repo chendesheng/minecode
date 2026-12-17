@@ -228,12 +228,11 @@ test "app: Find takes focus before the next decoded key in a batch" {
     defer window.deinit();
     const wb = window.workbench;
     const editor = wb.activeTab().?.editor;
-    var render = false;
     var out: Io.Writer.Allocating = .init(std.testing.allocator);
     defer out.deinit();
     var host = try TerminalHostLoop.init(wb, &out.writer, null, null);
     defer host.deinit();
-    host.scheduleFrames(&render);
+    host.scheduleFrames();
     defer wb.window_events.joinHandlers();
     var keys = try input.decodeKeys(allocator, "\x06\x01needle");
     defer keys.deinit(allocator);
@@ -260,12 +259,11 @@ test "app: decoded editor keydown can cancel a window shortcut before dispatch" 
     const window = try TestWindow.init(a, io, &.{path[0..n]}, 80, 20);
     defer window.deinit();
     const wb = window.workbench;
-    var render = false;
     var out: Io.Writer.Allocating = .init(std.testing.allocator);
     defer out.deinit();
     var host = try TerminalHostLoop.init(wb, &out.writer, null, null);
     defer host.deinit();
-    host.scheduleFrames(&render);
+    host.scheduleFrames();
     defer wb.window_events.joinHandlers();
     const editor = wb.activeTab().?.editor;
     var count: usize = 0;
@@ -280,7 +278,7 @@ test "app: decoded editor keydown can cancel a window shortcut before dispatch" 
     defer keys.deinit(a);
     try host.dispatchInput(.{ .key = keys.items[0] }, 0);
     if (host.failure) |err| return err;
-    try std.testing.expect(render);
+    try std.testing.expect(host.frame_requested);
     try std.testing.expectEqual(1, count);
     try std.testing.expect(!wb.quick_access.isOpen());
     try host.dispatchInput(.{ .key = keys.items[1] }, 1);

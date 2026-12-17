@@ -5492,13 +5492,12 @@ test "Workbench: breadcrumb row shows the workspace-relative path" {
     const control = workbench.breadcrumbs.activeControl().?;
     try std.testing.expect(control.widget.itemCount() >= 2);
 
-    var needs_frame = false;
     var host = try @import("../vs/workbench/electron-browser/terminalHost.zig").TerminalHostLoop.init(workbench, &out.writer, null, null);
     try host.attachReadiness();
     defer host.deinit();
-    host.scheduleFrames(&needs_frame);
+    host.scheduleFrames();
     try control.model.?.refresh();
-    try std.testing.expect(needs_frame);
+    try std.testing.expect(host.frame_requested);
     try host.render();
 
     // The tab header and the breadcrumb file segment use the Explorer's icon.

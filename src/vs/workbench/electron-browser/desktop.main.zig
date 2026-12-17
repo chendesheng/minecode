@@ -842,12 +842,11 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
         std.Io.Timestamp.now(io, .awake).toMilliseconds() - startup_start_ms,
     });
 
-    var needs_render = false;
     var terminal_host = try TerminalHostLoop.init(workbench, out, probe_result.leftover, null);
     defer terminal_host.deinit();
     try terminal_host.attachReadiness();
     terminal_host.setKeyboard(keyboard);
-    terminal_host.scheduleFrames(&needs_render);
+    terminal_host.scheduleFrames();
 
     try tui.hideCursor(out);
     defer tui.showCursor(out) catch {};
@@ -886,12 +885,11 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
         .terminal_session = &terminal_session,
         .workbench = workbench,
         .terminal_host = &terminal_host,
-        .needs_render = &needs_render,
     };
     workbench.setSuspendHandler(.{ .context = &suspend_host, .run = terminal_workbench.suspendToBackground });
     defer workbench.setSuspendHandler(null);
     if (page) |*value| try value.start(.stdin(), &workbench.window_events, &terminal_host.failure);
     defer if (page) |*value| value.stop();
-    try terminal_host.run(&restore_timer, &shutdown_exit.requested, &needs_render);
+    try terminal_host.run(&restore_timer, &shutdown_exit.requested);
     return finishWindow(workbench.lifecycle.shutdown_reason, workbench.workspace, workbench.working_copy_backups, workbench.layout, workbench.part, &session_boot.registry.?, next_reload_state, allocator);
 }
