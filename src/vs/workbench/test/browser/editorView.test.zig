@@ -1436,6 +1436,16 @@ test "View: bracket match keeps the colorized foreground" {
     defer view.deinit();
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
+    const Controller = @import("../../../editor/contrib/bracketMatching/browser/bracketMatching.zig").BracketMatchingContribution;
+    _ = view.setFocused(true);
+    const contribution = editor.getContribution(Controller) orelse return error.MissingBracketController;
+    const update = &contribution.update_brackets_soon;
+    const deadline = update.deadline_ms.?;
+    try view.renderAnsi(&out.writer);
+    try std.testing.expectEqual(0, contribution.decorations.ids.len);
+    try std.testing.expect(!update.poll(deadline - 1));
+    try std.testing.expect(update.poll(deadline));
+    try std.testing.expectEqual(2, contribution.decorations.ids.len);
     try view.renderAnsi(&out.writer);
 
     const grid = view.surface.grid();
@@ -1447,6 +1457,17 @@ test "View: bracket match keeps the colorized foreground" {
     try std.testing.expectEqual(dark_bracket_highlight_colors[0][0], bracket.r);
     try std.testing.expectEqual(dark_bracket_highlight_colors[0][1], bracket.g);
     try std.testing.expectEqual(dark_bracket_highlight_colors[0][2], bracket.b);
+    _ = view.setFocused(false);
+    try std.testing.expect(update.poll(update.deadline_ms.?));
+    try std.testing.expectEqual(0, contribution.decorations.ids.len);
+    _ = view.setFocused(true);
+    try std.testing.expect(update.poll(update.deadline_ms.?));
+    try std.testing.expectEqual(2, contribution.decorations.ids.len);
+    try editor.updateOption(.matchBrackets, .never);
+    try std.testing.expectEqual(0, contribution.decorations.ids.len);
+    try std.testing.expect(update.poll(update.deadline_ms.?));
+    try editor.setCursorPosition(Position.init(1, 2));
+    try std.testing.expect(!update.isScheduled());
 }
 
 test "View: bracket colorization respects theme colors" {

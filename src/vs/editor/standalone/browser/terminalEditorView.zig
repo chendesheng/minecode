@@ -479,7 +479,6 @@ pub const View = struct {
     perf: PerfCounters = .{},
     /// Diagnostic counter for tests/benchmarks: immediate render passes.
     render_count: usize = 0,
-    last_bracket_generation: ?usize = null,
     /// Contribution callbacks notified after `editor.*` view settings change.
     configuration_listeners: std.ArrayList(ConfigurationListener),
     tab_focus: ?*@import("../../browser/config/tabFocus.zig").TabFocus = null,
@@ -2394,36 +2393,6 @@ pub const View = struct {
         // The cursor is revealed by cursor moves and edits, not on every
         // rebuild: a wheel scroll is allowed to leave it off-screen.
         _ = editor.scrollViewLines(0);
-
-        {
-            const matching = @import("../../contrib/bracketMatching/browser/bracketMatching.zig");
-            const bracket_data = try matching.updateBracketMatches(editor, self.hasEditorFocus());
-            const bracket_generation = if (matching.BracketMatchingContribution.get(editor)) |controller| controller.matchGeneration() else 0;
-            if (self.last_bracket_generation == null or self.last_bracket_generation.? != bracket_generation) {
-                var bracket_decorations = std.array_list.Managed(editorBrowser.Decoration).init(self.allocator);
-                defer bracket_decorations.deinit();
-                // `editor.matchBrackets: "never"` drops the highlight but still
-                // advances the generation so the previous decorations are cleared.
-                if (self.terminal_view_host.options.get(.matchBrackets) != .never) {
-                    for (bracket_data) |entry| {
-                        const brackets = entry.brackets orelse continue;
-                        const overview = entry.options == .with_overview_ruler;
-                        try bracket_decorations.append(.{
-                            .range = brackets[0],
-                            .kind = .bracket_match,
-                            .show_in_overview_ruler = overview,
-                        });
-                        try bracket_decorations.append(.{
-                            .range = brackets[1],
-                            .kind = .bracket_match,
-                            .show_in_overview_ruler = overview,
-                        });
-                    }
-                }
-                try self.replaceModelDecorations(DecorationOwner.bracket, bracket_decorations.items);
-                self.last_bracket_generation = bracket_generation;
-            }
-        }
 
         const doc = self.renderSurface().document();
         if (!self.document_ready) {

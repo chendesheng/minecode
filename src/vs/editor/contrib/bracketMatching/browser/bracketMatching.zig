@@ -1,9 +1,9 @@
 // Port of `src/vs/editor/contrib/bracketMatching/browser/bracketMatching.ts`.
 //
-// The editor contribution wrapper (decorations, events, keybinding registry)
-// is not portable here. This module keeps the controller logic: jump, select
-// and remove bracket actions, plus the cached bracket-match data used by the
-// visual contribution.
+// The editor's window queue delivers the 50 ms RunOnceScheduler deadline.
+// The mounted editor forwards widget focus changes. Model language
+// configuration is subscribed directly for the attached model lifetime.
+// Each editor owns its own collection, including split views of one model.
 const ICodeEditor = @import("../../../browser/editorBrowser.zig").ICodeEditor;
 const std = @import("std");
 const support_sort = @import("../../../../../support/sort.zig");
@@ -17,11 +17,8 @@ const Selection = @import("../../../common/core/selection.zig").Selection;
 
 const TextModel = @import("../../../common/model/textModel.zig").TextModel;
 
-pub const MatchBracketsMode = enum {
-    never,
-    near,
-    always,
-};
+const editor_options = @import("../../../common/config/editorOptions.zig");
+pub const MatchBracketsMode = editor_options.MatchBrackets;
 
 pub const Brackets = [2]Range;
 
@@ -44,10 +41,6 @@ pub const BracketMatchingController = struct {
 
     last_brackets_data: std.ArrayList(BracketsData),
     last_version_id: u32 = 0,
-    /// Incremented whenever the visual match data is recomputed or cleared;
-    /// the view uses it to avoid rebuilding identical model decorations.
-    match_generation: usize = 0,
-
     pub fn init(allocator: Allocator, model: *TextModel) BracketMatchingController {
         return .{
             .allocator = allocator,
@@ -164,21 +157,8 @@ pub const BracketMatchingController = struct {
     /// the same, only collapsed selections are matched, and more than 100
     /// selections disables matching.
     pub fn updateBrackets(self: *BracketMatchingController, selections: []const Selection) ![]const BracketsData {
-        if (self.match_brackets == .never or !self.has_focus) {
-            if (self.last_brackets_data.items.len > 0 or self.last_version_id != 0) {
-                self.match_generation += 1;
-            }
-            self.last_brackets_data.clearRetainingCapacity();
-            self.last_version_id = 0;
-            return self.last_brackets_data.items;
-        }
-
-        if (selections.len > 100) {
-            if (self.last_brackets_data.items.len > 0 or self.last_version_id != 0) {
-                self.match_generation += 1;
-            }
-            self.last_brackets_data.clearRetainingCapacity();
-            self.last_version_id = 0;
+        if (self.match_brackets == .never or !self.has_focus or selections.len > 100) {
+            self.reset();
             return self.last_brackets_data.items;
         }
 
@@ -196,17 +176,6 @@ pub const BracketMatchingController = struct {
                 }
             }.lessThan);
         }
-
-        // A redraw with the same version and cursor positions reuses the
-        // previous matches, as upstream does. Bracket queries consume the
-        // model's initial or token-aware tree; they never force TextMate.
-        if (self.last_version_id == version_id and
-            samePositions(positions.items, self.last_brackets_data.items))
-        {
-            return self.last_brackets_data.items;
-        }
-
-        self.match_generation += 1;
 
         var previous: std.ArrayList(BracketsData) = .empty;
         defer previous.deinit(self.allocator);
@@ -243,18 +212,11 @@ pub const BracketMatchingController = struct {
         return self.last_brackets_data.items;
     }
 
-    pub fn matchGeneration(self: *const BracketMatchingController) usize {
-        return self.match_generation;
+    fn reset(self: *BracketMatchingController) void {
+        self.last_brackets_data.clearRetainingCapacity();
+        self.last_version_id = 0;
     }
 };
-
-fn samePositions(positions: []const Position, data: []const BracketsData) bool {
-    if (positions.len != data.len) return false;
-    for (positions, data) |position, entry| {
-        if (!position.equals(entry.position)) return false;
-    }
-    return true;
-}
 
 fn orderBrackets(pair: Brackets) Brackets {
     if (range_mod.compareRangesUsingStarts(&pair[0], &pair[1]) <= 0) {
@@ -281,41 +243,110 @@ pub const editor_actions = [_]action_registry.Action2{
     ActionCommand.action(.{ .id = "editor.action.removeBrackets", .title = "Remove Brackets", .category = "Editor" }, false, removeBrackets),
 };
 
-const ModelChangedEvent = @import("../../../common/editorCommon.zig").IModelChangedEvent;
 const cursorCommon = @import("../../../common/cursorCommon.zig");
 
 pub const BracketMatchingContribution = struct {
     pub const ID = "editor.contrib.bracketMatchingController";
+    const Subscription = @import("../../../../base/common/event.zig").SignalSubscription;
+    const Scheduler = @import("../../../../base/common/async.zig").RunOnceScheduler(*BracketMatchingContribution);
     editor: *ActionEditor,
     controller: ?BracketMatchingController = null,
-    will_change: usize,
-    did_change: usize,
+    listeners: [7]?Subscription = @splat(null),
+    language_listener: ?usize = null,
+    update_brackets_soon: Scheduler,
+    decorations: @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").EditorDecorationsCollection,
 
     pub fn create(editor: *ActionEditor) !*BracketMatchingContribution {
         const self = try editor.allocator.create(BracketMatchingContribution);
-        errdefer editor.allocator.destroy(self);
-        self.* = .{ .editor = editor, .will_change = undefined, .did_change = undefined };
-        self.will_change = try editor.on_will_change_model.listen(self, willChange);
-        errdefer editor.on_will_change_model.unlisten(self.will_change);
-        self.did_change = try editor.on_did_change_model.listen(self, didChange);
-        self.attach();
+        self.* = .{
+            .editor = editor,
+            .update_brackets_soon = Scheduler.init(self, run, 50),
+            .decorations = editor.createDecorationsCollection(),
+        };
+        errdefer self.dispose();
+        self.listeners[0] = try editor.on_will_change_model.listenSignal(self, detach);
+        self.listeners[1] = try editor.on_did_change_model.listenSignal(self, attach);
+        self.listeners[2] = try editor.on_did_change_cursor_position.listenSignal(self, cursorChanged);
+        self.listeners[3] = try editor.on_did_change_model_content.listenSignal(self, schedule);
+        self.listeners[4] = try editor.on_did_change_configuration.listenDisposable(self, configurationChanged);
+        self.listeners[5] = try editor.on_did_change_view_focus.listenSignal(self, schedule);
+        self.listeners[6] = try editor.on_did_change_window.listenSignal(self, attachWindow);
+        try self.attachWindow();
+        try self.attach();
         return self;
     }
 
-    fn attach(self: *BracketMatchingContribution) void {
-        if (self.editor.getModel()) |model| self.controller = BracketMatchingController.init(self.editor.allocator, model);
+    fn attachWindow(self: *@This()) !void {
+        if (self.editor.window_queue) |queue| self.update_brackets_soon.attachWindow(queue);
     }
 
-    fn detach(self: *BracketMatchingContribution) void {
-        if (self.controller) |*controller| controller.deinit();
-        self.controller = null;
+    fn attach(self: *@This()) !void {
+        const model = self.editor.getModel() orelse return;
+        self.controller = BracketMatchingController.init(self.editor.allocator, model);
+        self.controller.?.match_brackets = self.editor.contribution_options.get(.matchBrackets);
+        self.language_listener = try model.listenDidChangeLanguageConfiguration(self, languageChanged);
+        try self.schedule();
     }
 
-    fn willChange(_: ModelChangedEvent, self: *BracketMatchingContribution) !void {
-        self.detach();
+    fn detach(self: *@This()) !void {
+        self.update_brackets_soon.cancel();
+        if (self.controller) |*controller| {
+            if (self.language_listener) |id| controller.model.removeDidChangeLanguageConfigurationListener(id);
+            self.language_listener = null;
+            controller.deinit();
+            self.controller = null;
+        }
+        try self.decorations.clear();
     }
-    fn didChange(_: ModelChangedEvent, self: *BracketMatchingContribution) !void {
-        self.attach();
+
+    fn languageChanged(_: @import("../../../common/textModelEvents.zig").ModelLanguageConfigurationChangedEvent, self: *@This()) !void {
+        if (self.controller) |*controller| controller.reset();
+        try self.schedule();
+    }
+
+    fn configurationChanged(event: editor_options.ConfigurationChangedEvent, self: *@This()) !void {
+        if (!event.hasChanged(.matchBrackets)) return;
+        if (self.controller) |*controller| {
+            controller.match_brackets = self.editor.contribution_options.get(.matchBrackets);
+            try self.decorations.clear();
+            controller.reset();
+            try self.schedule();
+        }
+    }
+
+    fn cursorChanged(self: *@This()) !void {
+        if (self.controller) |*controller| {
+            if (controller.match_brackets != .never) try self.schedule();
+        }
+    }
+
+    fn schedule(self: *@This()) !void {
+        if (self.controller == null) return;
+        self.update_brackets_soon.schedule(@import("../../../../base/common/timeCompat.zig").milliTimestamp(self.editor.clockIo()), null);
+    }
+
+    fn run(self: *@This()) void {
+        self.updateBrackets() catch {};
+    }
+
+    fn updateBrackets(self: *@This()) !void {
+        const controller = if (self.controller) |*value| value else return;
+        if (controller.match_brackets == .never) return;
+        controller.has_focus = self.editor.hasViewFocus();
+        const selections: []const Selection = if (controller.has_focus) try self.editor.getModelSelections() else &.{};
+        defer self.editor.allocator.free(selections);
+        const data = try controller.updateBrackets(selections);
+        var matches: std.ArrayList(@import("../../../browser/editorBrowser.zig").Decoration) = .empty;
+        defer matches.deinit(self.editor.allocator);
+        for (data) |entry| {
+            const brackets = entry.brackets orelse continue;
+            for (brackets) |range| try matches.append(self.editor.allocator, .{
+                .range = range,
+                .kind = .bracket_match,
+                .show_in_overview_ruler = entry.options == .with_overview_ruler,
+            });
+        }
+        try self.decorations.set(matches.items);
     }
 
     pub fn get(editor: anytype) ?*BracketMatchingController {
@@ -323,20 +354,12 @@ pub const BracketMatchingContribution = struct {
         return if (self.controller) |*controller| controller else null;
     }
 
-    pub fn dispose(self: *BracketMatchingContribution) void {
-        self.editor.on_will_change_model.unlisten(self.will_change);
-        self.editor.on_did_change_model.unlisten(self.did_change);
-        self.detach();
+    pub fn dispose(self: *@This()) void {
+        for (self.listeners) |listener| if (listener) |value| value.dispose();
+        self.detach() catch {};
         self.editor.allocator.destroy(self);
     }
 };
-pub fn updateBracketMatches(self: *ActionEditor, has_focus: bool) ![]const BracketsData {
-    const controller = BracketMatchingContribution.get(self) orelse return &.{};
-    controller.has_focus = has_focus;
-    const selections = try self.getModelSelections();
-    defer self.allocator.free(selections);
-    return controller.updateBrackets(selections);
-}
 
 pub fn jumpToBracket(self: ICodeEditor) !void {
     const controller = BracketMatchingContribution.get(self) orelse return;

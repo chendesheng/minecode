@@ -15,7 +15,6 @@ pub const overview_word_strong_color = [3]u8{ 96, 80, 96 };
 
 pub const DecorationOwner = struct {
     pub const find: usize = 1;
-    pub const bracket: usize = 2;
     pub const word: usize = 3;
     pub const hover: usize = 4;
     pub const search: usize = 5;
