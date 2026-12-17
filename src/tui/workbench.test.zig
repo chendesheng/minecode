@@ -16946,8 +16946,9 @@ test "Workbench: merge commands follow the active result pane and release it on 
     {
         const session = try session_mod.MergeEditorSession.create(allocator, io, base, left, right, result, tab.editor.document, wb.configuration);
         errdefer session.deinit();
-        try merge.mount(tab, session, wb.editor_api, keys.interface(), null);
+        try merge.mount(tab, session, wb.editor_api, keys.interface(), wb.statusbar_api);
     }
+    try std.testing.expectEqualStrings("Merge: conflict 1/1, 1 unhandled", wb.statusbar.model().findEntry("workbench.hint").?.item.text());
     try std.testing.expectEqual(before + 1, events.listenerCount());
     const doc = wb.ui_window.document();
     const toggle = ui.KeyEvent{ .key = .{ .char = '1' }, .mods = .{ .alt = true } };
@@ -16956,6 +16957,7 @@ test "Workbench: merge commands follow the active result pane and release it on 
     try std.testing.expectEqualStrings("merge.goToPreviousUnhandledConflict", resolver.softDispatch(.{ .key = .f7 }).commandId.?);
     try wb.openPath(base);
     try std.testing.expect(!merge.active);
+    try std.testing.expectEqualStrings("", wb.statusbar.model().findEntry("workbench.hint").?.item.text());
     try std.testing.expect(!std.mem.eql(u8, "merge.toggleActiveConflictInput1", resolver.softDispatch(toggle).commandId orelse ""));
     try wb.commands.execute("merge.toggleActiveConflictInput1");
     try std.testing.expectEqual(1, merge.session.unhandledConflictCount());
@@ -16964,6 +16966,7 @@ test "Workbench: merge commands follow the active result pane and release it on 
     doc.dispatchEvent(&event);
     try std.testing.expect(event.default_prevented);
     try std.testing.expectEqual(0, merge.session.unhandledConflictCount());
+    try std.testing.expectEqualStrings("Merge: conflict 1/1, 0 unhandled", wb.statusbar.model().findEntry("workbench.hint").?.item.text());
     var save = ui.KeyEvent{ .key = .{ .char = 's' }, .mods = .{ .ctrl = true } };
     doc.dispatchEvent(&save);
     try std.testing.expect(save.default_prevented);

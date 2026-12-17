@@ -2,10 +2,12 @@
 // src/vs/workbench/contrib/mergeEditor/browser/view/mergeEditor.ts.
 // The terminal mounts a merge session on the ordinary result tab. The
 // shared window key service scopes commands to the active pane in place
-// of a browser context scoped to the merge editor element.
+// of a browser context scoped to the merge editor element. The active
+// result shows its conflict count in the terminal status entry.
 const editor = @import("../../../../common/editor.zig");
 const Tab = @import("../../../../browser/parts/editor/editorPane.zig").Tab;
 const EditorInput = @import("../../../../common/editor/editorInput.zig").EditorInput;
+const IStatusbarService = @import("../../../../services/statusbar/browser/statusbar.zig").IStatusbarService;
 const IEditorService = @import("../../../../services/editor/common/editorService.zig").IEditorService;
 const keys = @import("../../../../../platform/contextkey/common/contextkey.zig");
 const Subscription = @import("../../../../../base/common/event.zig").SignalSubscription;
@@ -18,17 +20,12 @@ pub const MergeEditor = struct {
     is_merge: keys.IContextKey = undefined,
     active_changed: Subscription = undefined,
     disposing: Subscription = undefined,
-    status: ?Status = null,
+    statusbar: IStatusbarService = undefined,
     active: bool = false,
-
-    pub const Status = struct {
-        context: *anyopaque,
-        show: *const fn (*anyopaque, []const u8) void,
-    };
 
     /// Takes ownership of the session on success. A tab close clears the
     /// model listeners before the borrowed result document goes away.
-    pub fn mount(self: *MergeEditor, tab: *Tab, session: *Session, editors: IEditorService, context: keys.IContextKeyService, status: ?Status) !void {
+    pub fn mount(self: *MergeEditor, tab: *Tab, session: *Session, editors: IEditorService, context: keys.IContextKeyService, statusbar: IStatusbarService) !void {
         if (self.tab != null or tab.merge_editor != null or tab.editor.document != session.result_document) return error.InvalidMergeResult;
         self.is_merge = try context.createKey("isMergeEditor", .{ .boolean = false });
         errdefer self.is_merge.dispose();
@@ -38,7 +35,7 @@ pub const MergeEditor = struct {
         self.tab = tab;
         self.session = session;
         self.editors = editors;
-        self.status = status;
+        self.statusbar = statusbar;
         tab.merge_editor = self.interface();
         self.updateActive();
     }
@@ -59,9 +56,8 @@ pub const MergeEditor = struct {
     }
 
     fn updateStatus(self: *MergeEditor) void {
-        const status = self.status orelse return;
         var buffer: [128]u8 = undefined;
-        status.show(status.context, if (self.active) self.session.stateText(&buffer) else "");
+        self.statusbar.showHint(if (self.active) self.session.stateText(&buffer) else "");
     }
 
     fn run(context: *anyopaque, action: editor.IMergeEditor.Action) !void {

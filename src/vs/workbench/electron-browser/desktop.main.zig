@@ -668,15 +668,7 @@ fn openInitialEditors(
                     workbench.configuration,
                 );
                 errdefer merge.deinit();
-                try merge_editor.mount(tab, merge, workbench.editor_api, workbench.core.context_keys, .{
-                    .context = workbench,
-                    .show = struct {
-                        fn show(context: *anyopaque, text: []const u8) void {
-                            const host: *Workbench = @ptrCast(@alignCast(context));
-                            host.statusbar.showHint(text);
-                        }
-                    }.show,
-                });
+                try merge_editor.mount(tab, merge, workbench.editor_api, workbench.core.context_keys, workbench.statusbar_api);
             }
         } else if (args.diff and diff_request != null) {
             try workbench.openFileDiff(diff_request.?.original, diff_request.?.modified);
