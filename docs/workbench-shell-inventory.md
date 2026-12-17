@@ -516,6 +516,29 @@ They do not construct a second NativeWindow. The two entries for the portable
 Workbench in `scripts/workbench-imports.txt` are the desktop composition
 entry and the generic workbench test fixture.
 
+## Method review for testing and repository activation
+
+The baseline lines here refer to `workbenchWindow.zig` at `77bfe5bd2`.
+The corresponding TS paths below start in `src/vs/workbench/` unless
+they name an extension. These are application responsibilities. The
+native adaptations are the in-process activation call, terminal view
+factories and URI conversion.
+
+| Baseline method | First difference from the pin | Current owner and regression coverage |
+| --- | --- | --- |
+| `openTestingLocation` (6987) | The old host opened a local file, selected the whole range and focused the editor. `contrib/testing/browser/testingExplorerView.ts` handles tree open on a leaf with a URI and requests preserved focus. `testing.contribution.ts` uses the command, stat and opener services. | The command uses the test ID and original range start. `testingExplorerView.test.zig` opens an encoded path and checks parent, leaf, caret and tree selection. `platform/opener/test/common/opener.test.zig` covers the colon fragment. Decorated positions, filter reveal and error peeks are open. |
+| `activateGit` and `activateGitWithHelpers` (4892, 4896) | The window assembled the model, services and registrations. The Git manifest depends on Git Base. `api/common/extHostExtensionActivator.ts` resolves dependencies and reuses previous activations. | `WorkspaceExtensions` supplies the fixed compiled order and `BuiltinExtensionRegistry` owns activation stores. `extensions/git/src/test/smoke.test.zig` checks a repeated request and disabled/enabled transitions. The compiled path omits the folding contribution without language services. |
+| `registerGitFileSystem`, `gitOpenDocuments` and `deinitGit` (4927, 4931, 4943) | Window cleanup coupled view teardown to provider lifetime. `extensions/git/src/fileSystemProvider.ts` registers a read-only filesystem, listens to model changes and retains open documents during cleanup. `api/browser/mainThreadSCM.ts` disposes input listeners before repository disposal. | `GitExtension.configure` and `stop` own registration and cancellation. The model resolver supplies open-document identity. `Repository.unregisterSourceControl` releases input and Quick Diff registrations. The smoke cases check URI discovery, read-only snapshots, a draft across remount and disabling Git. |
+| `initSCM` (4950), `scmChangesMount` (5145) and `scmHistoryMount` (5166) | Startup created the views before discovery. `contrib/scm/browser/scm.contribution.ts` registers descriptors. `browser/parts/compositePart.ts` creates the composite on demand. `services/views/browser/viewsService.ts` resolves an active descriptor before opening the view. | `SCMContribution.bindServices` binds events and registers a factory. `createComposite` mounts the panes. `services/views/test/browser/viewsService.test.zig` exercises command and direct opens, repeated opens, disposal and Escape. The mounted Graph still follows its provider while hidden. The pin clears visibility subscriptions and creates its tree view model when visible. |
+
+The pinned Testing view tests cover shortcut focus. The local Enter case
+also covers shutdown with the tree still focused. The Testing stylesheet
+(`contrib/testing/browser/media/testing.css`, lines 76 and 106) controls
+row action visibility. The SCM stylesheet (`contrib/scm/browser/media/scm.css`,
+lines 190–205) uses focus and selection to style graph SVGs. Neither
+stylesheet determines activation order. The lifecycle tests above do
+not establish visual parity for row actions or graph strokes.
+
 ## Migration ledger
 
 | Previous entry point | Current owner and lifetime | Verification |
