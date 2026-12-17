@@ -101,7 +101,6 @@ const OverviewRulerLane = model_module.OverviewRulerLane;
 const MarkerService = @import("../../../platform/markers/common/markerService.zig").MarkerService;
 const MarkerDecorationsService = @import("../../common/services/markerDecorationsService.zig").MarkerDecorationsService;
 const markers_mod = @import("../../../platform/markers/common/markers.zig");
-const computeIndentLevel = @import("../../common/model/utils.zig").computeIndentLevel;
 const rulers_mod = @import("../../browser/viewParts/rulers/rulers.zig");
 const scroll_decoration = @import("../../browser/viewParts/scrollDecoration/scrollDecoration.zig");
 const overlay_widgets_mod = @import("../../browser/viewParts/overlayWidgets/overlayWidgets.zig");
@@ -219,12 +218,6 @@ const secondary_cursor_dim_alpha: f32 = 0.7;
 
 pub const ConfigurationListener = editor_view.ConfigurationListener;
 pub const Cell = editor_view.Cell;
-
-const GuideSpec = struct {
-    row: usize,
-    col: usize,
-    color: [3]u8,
-};
 
 pub const DecorationOwner = terminal_decorations.DecorationOwner;
 
@@ -2505,8 +2498,6 @@ pub const View = struct {
         const text_right = @min(cols, gutter + text_width);
         const total = editor.viewLineCount();
         const top = editor.topViewLine();
-        const tab_size = editor.tabSize();
-
         // A full box solve rebuilds every box from the DOM; only incremental
         // frames need the explicit retained-part operations.
         var chrome_host = editorBrowser.RetainedViewPartHost{
@@ -2588,73 +2579,12 @@ pub const View = struct {
             @as(usize, @intFromFloat(editor.viewLayout().getScrollWidth())),
         );
 
-        var guide_specs = std.array_list.Managed(GuideSpec).init(self.allocator);
-        defer guide_specs.deinit();
-
-        if (top <= total) {
-            // The ported `IndentGuidesOverlay` has already merged indent
-            // guides, the active indentation scope and bracket-pair guides in
-            // upstream order. The terminal compositor only owns the cell
-            // mapping: a guide is painted in a leading-whitespace cell of a
-            // model line's first row; wrapped continuation rows are skipped.
-            const guides_overlay = self.terminal_view_host.indentGuides();
-            const end_view_line = @min(total, editor.visibleViewRange().endLineNumber -| 1);
-            var view_line = top;
-            while (view_line <= end_view_line) : (view_line += 1) {
-                if (editor.view_lines.getOutputLineIndex(view_line) != 0) continue;
-                const line_guides = guides_overlay.renderedLine(view_line) orelse continue;
-                const row = editor.visibleRowOfViewLine(view_line) orelse continue;
-                const model_line = editor.modelLineNumber(view_line);
-                var content = try editor.model.getLineContent(model_line);
-                defer content.deinit();
-                const indent_width = computeIndentLevel(content.items, tab_size);
-                for (line_guides) |guide| {
-                    // Horizontal guide segments need a multi-cell horizontal
-                    // line; the terminal guide layer only paints verticals.
-                    if (guide.horizontalLine != null) continue;
-                    if (guide.visibleColumn < 0) continue;
-                    const column: usize = @intCast(guide.visibleColumn - 1);
-                    // Guides are sorted by visible column; upstream stops at
-                    // the scroll/content width instead of testing every one.
-                    if (column >= text_width) break;
-                    if (indent_width) |width| if (column >= width) break;
-                    const guide_color = rgbOf(self.guidePalette().colorFor(guide.className) orelse continue);
-                    try guide_specs.append(.{
-                        .row = row,
-                        .col = column,
-                        .color = guide_color,
-                    });
-                }
-            }
-        }
-
-        // Rulers are vertical column guides in the browser. The terminal
-        // paints the same column through the guide layer only where a text
-        // glyph does not occupy the cell.
         const ruler_columns = try rulers_mod.columns(
             self.allocator,
             self.terminal_view_host.options.get(.rulers),
             content_scroll_width,
         );
         defer self.allocator.free(ruler_columns);
-        if (ruler_columns.len > 0) {
-            const ruler_color = themedColor(self.theme_colors, "editorRuler.foreground", .{ 90, 90, 90 });
-            for (ruler_columns) |column| {
-                var ruler_row: usize = 0;
-                while (ruler_row < text_height) : (ruler_row += 1) {
-                    const view_line = editor.viewLineAtViewportRow(ruler_row) orelse continue;
-                    if (self.terminal_view_host.getRenderedLine(view_line)) |rendered| {
-                        if (rulers_mod.renderedCellOccupied(&rendered.rendered, column)) continue;
-                    }
-                    try guide_specs.append(.{
-                        .row = ruler_row,
-                        .col = column,
-                        .color = rgbOf(ruler_color),
-                    });
-                }
-            }
-        }
-
         _ = self.content_root orelse return error.DocumentRootMissing;
         const block_root = self.block_root orelse return error.DocumentRootMissing;
         const status_root = self.status_root orelse return error.DocumentRootMissing;
@@ -2674,12 +2604,6 @@ pub const View = struct {
                 }
             }
             break;
-        }
-
-        var paint_guides = std.array_list.Managed(TerminalViewHost.PaintGuide).init(self.allocator);
-        defer paint_guides.deinit();
-        for (guide_specs.items) |spec| {
-            try paint_guides.append(.{ .row = spec.row, .column = spec.col, .color = spec.color });
         }
 
         // Whole-line diff/quick-diff backgrounds are cell colors because the
@@ -2710,8 +2634,10 @@ pub const View = struct {
             .left_cells = 0,
             .width_cells = content_scroll_width,
             .top_row = 0,
-            .guides = paint_guides.items,
-            .top = top,
+            .guide_palette = self.guidePalette(),
+            .ruler_columns = ruler_columns,
+            .ruler_color = themedColor(self.theme_colors, "editorRuler.foreground", .{ 90, 90, 90 }),
+            .text_height = text_height,
             .text_width = text_width,
             .cursor = cursor,
             .style_fn = .{ .context = self, .apply = paintStyleThunk },
@@ -3458,10 +3384,6 @@ fn ceilDiv(value: usize, divisor: usize) usize {
 
 pub fn color(rgb: [3]u8) ui.Color {
     return .{ .r = rgb[0], .g = rgb[1], .b = rgb[2] };
-}
-
-fn rgbOf(value: ui.Color) [3]u8 {
-    return .{ value.r, value.g, value.b };
 }
 
 /// Terminal cells have no alpha, so upstream's `Color.transparent(0.3)`

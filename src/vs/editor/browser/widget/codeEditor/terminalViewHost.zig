@@ -28,6 +28,8 @@ const view_mod = @import("../../view.zig");
 const view_model_decorations = @import("../../../common/viewModel/viewModelDecorations.zig");
 const line_numbers_mod = @import("../../viewParts/lineNumbers/lineNumbers.zig");
 const word_wrap_indicator_mod = @import("../../viewParts/wordWrapIndicator/wordWrapIndicator.zig");
+const rulers_mod = @import("../../viewParts/rulers/rulers.zig");
+const computeIndentLevel = @import("../../../common/model/utils.zig").computeIndentLevel;
 const indent_guides_mod = @import("../../viewParts/indentGuides/indentGuides.zig");
 const selections_mod = @import("../../viewParts/selections/selections.zig");
 const current_line_mod = @import("../../viewParts/currentLineHighlight/currentLineHighlight.zig");
@@ -992,20 +994,16 @@ pub const TerminalViewHost = struct {
         return self.folding_decorations.getDecorationOption(state == .collapsed, false, false).ellipsis;
     }
 
-    pub const PaintGuide = struct {
-        row: usize,
-        column: usize,
-        color: [3]u8,
-    };
-
     pub const ViewportPaintArgs = struct {
         doc: *ui.Document,
         root: *ui.Node,
         left_cells: usize,
         width_cells: usize,
         top_row: usize,
-        guides: []const PaintGuide,
-        top: usize,
+        guide_palette: indent_guides_mod.GuidePalette,
+        ruler_columns: []const usize,
+        ruler_color: ui.Color,
+        text_height: usize,
         text_width: usize,
         cursor: Position,
         style_fn: ViewLine.PartStyleFn,
@@ -1125,22 +1123,7 @@ pub const TerminalViewHost = struct {
         );
 
         const row = editor.visibleRowOfViewLine(view_line) orelse std.math.maxInt(usize);
-        var guide_count: usize = 0;
-        for (args.guides) |guide| {
-            if (guide.row == row) guide_count += 1;
-        }
-        const guides = try self.allocator.alloc(ViewLine.Guide, guide_count);
-        errdefer self.allocator.free(guides);
-        var guide_index: usize = 0;
-        for (args.guides) |guide| {
-            if (guide.row != row) continue;
-            guides[guide_index] = .{
-                .column = guide.column,
-                .color = .{ .r = guide.color[0], .g = guide.color[1], .b = guide.color[2] },
-            };
-            guide_index += 1;
-        }
-
+        const guides = try self.renderLineGuides(args, view_line, model_line, output_index, row);
         const current_line = self.getCurrentLineHighlight(view_line);
         const is_cursor_line = if (current_line) |highlight|
             highlight.highlight and highlight.in_content
@@ -1172,6 +1155,39 @@ pub const TerminalViewHost = struct {
                 null,
             .wrap_indicator_color = self.wrap_indicator_color,
         };
+    }
+
+    /// Terminal counterpart of ViewOverlayLine.renderLine. Vertical indent
+    /// and bracket guides share cells with rulers. Preserve overlay order
+    /// and only project guides onto the first wrapped row's leading space.
+    fn renderLineGuides(self: *TerminalViewHost, args: *const ViewportPaintArgs, view_line: usize, model_line: usize, output_index: usize, row: usize) ![]ViewLine.Guide {
+        if (row >= args.text_height) return &.{};
+        const editor = self.editor;
+        var guides: std.ArrayList(ViewLine.Guide) = .empty;
+        errdefer guides.deinit(self.allocator);
+        if (output_index == 0) {
+            if (self.indent_guides.renderedLine(view_line)) |line| {
+                if (line.len > 0) {
+                    var content = try editor.model.getLineContent(model_line);
+                    defer content.deinit();
+                    const width = computeIndentLevel(content.items, editor.tabSize()) orelse args.text_width;
+                    for (line) |guide| {
+                        if (guide.horizontalLine != null or guide.visibleColumn <= 0) continue;
+                        const column: usize = @intCast(guide.visibleColumn - 1);
+                        if (column >= @min(width, args.text_width)) break;
+                        const color = args.guide_palette.colorFor(guide.className) orelse continue;
+                        try guides.append(self.allocator, .{ .column = column, .color = color });
+                    }
+                }
+            }
+        }
+        for (args.ruler_columns) |column| {
+            if (self.getRenderedLine(view_line)) |rendered| {
+                if (rulers_mod.renderedCellOccupied(&rendered.rendered, column)) continue;
+            }
+            try guides.append(self.allocator, .{ .column = column, .color = args.ruler_color });
+        }
+        return guides.toOwnedSlice(self.allocator);
     }
 
     fn markSecondaryCursors(
