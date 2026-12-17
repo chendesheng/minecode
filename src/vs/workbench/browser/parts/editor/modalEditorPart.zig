@@ -4,6 +4,9 @@
 // Pixel constraints are expressed in 8 x 16 editor character cells.
 const std = @import("std");
 const ui = @import("ui");
+const configuration = @import("../../../../platform/configuration/common/configuration.zig");
+const Subscription = @import("../../../../base/common/event.zig").SignalSubscription;
+const use_modal_setting = @import("../../../services/editor/common/editorService.zig").USE_MODAL_EDITOR_SETTING;
 const css = @import("media/modalEditorPart_css.zig");
 const ThemeColors = @import("../../themeColors.zig").ThemeColors;
 
@@ -30,7 +33,9 @@ pub fn ModalEditorPart(comptime GroupView: type) type {
         bounds: Bounds = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
         custom: ?Bounds = null,
         maximized: bool = false,
-        use_modal_for_all: bool = false,
+        config: ?configuration.IConfigurationService = null,
+        editors_listener: ?Subscription = null,
+        configuration_listener: ?Subscription = null,
         drag: ?struct { x: usize, y: usize, bounds: Bounds, left: bool, right: bool, bottom: bool } = null,
 
         pub fn createContainer(self: *Self) !?*ui.Node {
@@ -51,7 +56,50 @@ pub fn ModalEditorPart(comptime GroupView: type) type {
             if (self.modal_key) |key| key.set(.{ .boolean = focused and self.view != null });
         }
 
+        // The terminal modal has one group. EditorService.onDidEditorsChange
+        // forwards this group's model event in the browser.
+        pub fn attach(self: *Self, view: *GroupView, config: ?configuration.IConfigurationService) !void {
+            self.view = view;
+            self.config = config;
+            self.editors_listener = try view.group.model.on_did_model_change.listenDisposable(self, onEditorsChange);
+            if (config) |service| if (service.on_did_change_configuration) |changes| {
+                self.configuration_listener = try changes.listenDisposable(self, onConfigurationChange);
+            };
+            self.enforceModalPartOptions();
+        }
+
+        fn onConfigurationChange(change: configuration.Change, self: *Self) !void {
+            if (change.keys.len == 0 or configuration.affectsConfiguration(change, use_modal_setting))
+                self.enforceModalPartOptions();
+        }
+
+        fn onEditorsChange(event: @import("../../../common/editor/editorGroupModel.zig").GroupModelChangeEvent, self: *Self) !void {
+            switch (event) {
+                .EDITOR_OPEN, .EDITOR_CLOSE => self.enforceModalPartOptions(),
+                else => {},
+            }
+        }
+
+        fn enforceModalPartOptions(self: *Self) void {
+            const view = self.view orelse return;
+            const mode = if (self.config) |config| config.getString(use_modal_setting) else null;
+            const multiple = std.mem.eql(u8, mode orelse "some", "all") and view.group.model.count() > 1;
+            view.applyPartOptions(.{
+                .old = .{ .show_tabs = view.tabs_mode },
+                .new = .{ .show_tabs = if (multiple) .multiple else .none },
+            });
+        }
+
+        pub fn disposeListeners(self: *Self) void {
+            if (self.editors_listener) |listener| listener.dispose();
+            self.editors_listener = null;
+            if (self.configuration_listener) |listener| listener.dispose();
+            self.configuration_listener = null;
+            self.config = null;
+        }
+
         pub fn detach(self: *Self) void {
+            self.disposeListeners();
             self.setFocused(false);
             self.stopDrag();
             if (self.header) |header| header.root.remove();
@@ -83,7 +131,6 @@ pub fn ModalEditorPart(comptime GroupView: type) type {
             const y = if (custom) |b| std.math.clamp(b.y, a.y, a.y + a.height - h) else @max(a.y, (a.y + a.height - h) / 2);
             self.bounds = .{ .x = x, .y = y, .width = w, .height = h };
             view.rect = ui.Rect.fromFloats(@floatFromInt(x + 1), @floatFromInt(y + 1), @floatFromInt(w -| 2), @floatFromInt(h -| 2));
-            view.updatePartOptions(if (self.use_modal_for_all and view.group.model.count() > 1) .multiple else .none, false);
             view.layout();
         }
 

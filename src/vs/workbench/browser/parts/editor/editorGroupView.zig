@@ -300,6 +300,10 @@ pub fn EditorGroupView(comptime View: type) type {
         }
 
         fn onDidChangeEditorPartOptions(event: group_contract.EditorPartOptionsChange, self: *Self) !void {
+            self.applyPartOptions(event);
+        }
+
+        pub fn applyPartOptions(self: *Self, event: group_contract.EditorPartOptionsChange) void {
             self.updatePartOptions(event.new.show_tabs, event.new.breadcrumbs_enabled);
             if (event.old.show_tabs != event.new.show_tabs or event.old.breadcrumbs_enabled != event.new.breadcrumbs_enabled) {
                 if (self.panes.page_position != null) self.layout();

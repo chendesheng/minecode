@@ -268,6 +268,7 @@ pub fn EditorPart(comptime GroupView: type) type {
         /// listeners refer to those inputs). Detach group-view listeners
         /// before the groups service releases the models.
         pub fn disposeGroupModelListeners(self: *Self) void {
+            self.modal.disposeListeners();
             if (@hasDecl(GroupView, "disposeModelListeners")) {
                 for (self.group_views.items) |view| view.disposeModelListeners();
             }
@@ -463,7 +464,6 @@ pub fn EditorPart(comptime GroupView: type) type {
             errdefer self.service.removeGroup(group) catch {};
             errdefer self.modal.detach();
             const view = try self.createView(group);
-            self.modal.view = view;
             self.modal.layout();
             if (self.base.ui_window) |window| window.requestPresentation();
             self.on_did_add_group.fire(view) catch {};
@@ -857,7 +857,6 @@ pub fn EditorPart(comptime GroupView: type) type {
             // A final empty group remains as the editor surface. Otherwise
             // close an empty group and activate the most recently used
             // nonempty group, before restoring its visible editor control.
-            if (self.modal.view == pane) self.modal.layout();
             if (pane.tabs.items.len == 0) {
                 const ordered = try self.service.getGroups(self.allocator, .MOST_RECENTLY_ACTIVE);
                 defer self.allocator.free(ordered);
@@ -1422,7 +1421,9 @@ pub fn EditorPart(comptime GroupView: type) type {
             if (@hasDecl(GroupView, "createContainer")) if (container) |parent| try self.mountGroup(view, parent);
             if (@hasDecl(GroupView, "registerModelListeners")) try view.registerModelListeners();
             // The modal editor part supplies its own title policy.
-            if (@hasDecl(GroupView, "registerPartOptions") and self.service.modal_group != group) {
+            if (self.service.modal_group == group) {
+                try self.modal.attach(view, if (self.part_configuration) |binding| binding.interface() else null);
+            } else if (@hasDecl(GroupView, "registerPartOptions")) {
                 try view.registerPartOptions(&self.on_did_change_editor_part_options, self.part_options);
             }
             // Upstream `doCreateGroupView`: a focused group becomes the active
@@ -1472,9 +1473,9 @@ const TestView = struct {
     tabs_mode: @import("../../../services/layout/browser/layoutService.zig").EditorTabsMode = .multiple,
     breadcrumbs: bool = true,
 
-    pub fn updatePartOptions(self: *TestView, tabs_mode: @import("../../../services/layout/browser/layoutService.zig").EditorTabsMode, breadcrumbs: bool) void {
-        self.tabs_mode = tabs_mode;
-        self.breadcrumbs = breadcrumbs;
+    pub fn applyPartOptions(self: *TestView, event: editor_options.EditorPartOptionsChange) void {
+        self.tabs_mode = event.new.show_tabs;
+        self.breadcrumbs = event.new.breadcrumbs_enabled;
     }
 
     pub fn init(allocator: Allocator, group: *editor_groups.EditorGroup) TestView {

@@ -16,7 +16,6 @@ pub fn findGroup(groups: anytype, configuration: ?*IConfigurationService, option
     const mode = setting orelse "some";
     const all = std.mem.eql(u8, mode, "all");
     if ((preferred == .modal and !std.mem.eql(u8, mode, "off")) or (preferred == .active and all)) {
-        part.modal.use_modal_for_all = all;
         const view = try part.createModalEditorPart();
         part.service.activateGroup(view.group);
         return view.group;

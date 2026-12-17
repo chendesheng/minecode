@@ -6251,6 +6251,10 @@ test "Workbench: Settings modal only shows tabs for multiple editors in all mode
     try wb.commands.execute("workbench.action.openSettingsJson");
     try std.testing.expectEqual(modal, wb.activePane().?);
     try std.testing.expect(modal.tabs_visible);
+    try wb.setUserConfigurationValue("workbench.editor.useModal", .{ .string = "some" });
+    try std.testing.expect(!modal.tabs_visible);
+    try wb.setUserConfigurationValue("workbench.editor.useModal", .{ .string = "all" });
+    try std.testing.expect(modal.tabs_visible);
     try wb.commands.execute("workbench.action.closeActiveEditor");
     try std.testing.expect(!modal.tabs_visible);
     try wb.commands.execute("workbench.action.closeModalEditor");
