@@ -1160,21 +1160,11 @@ pub const TerminalWorkbench = struct {
             .arena = std.heap.ArenaAllocator.init(allocator),
             .quick_input = self.quick_access.inputService(),
             .language_features = &self.language_features,
+            .editors = &self.code_editor_api,
+            .models = self.model_service_api,
+            .workspace = self.workspace.getWorkspace(),
             .host = .{
                 .context = self,
-                .active_editor = navigationActiveEditor,
-                .workspace_root = struct {
-                    fn root(context: *anyopaque) ?[]const u8 {
-                        const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        return host.workspaceFolderPath();
-                    }
-                }.root,
-                .find_open_editor = struct {
-                    fn find(context: *anyopaque, path: []const u8) ?*Editor {
-                        const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        return if ((editor_service_mod.EditorService{ .part = host.part }).findOpenFileTab(host.io, path)) |tab| tab.editor else null;
-                    }
-                }.find,
                 .open_link = struct {
                     fn open(context: *anyopaque, link: languages.LocationLink) !void {
                         const host: *TerminalWorkbench = @ptrCast(@alignCast(context));

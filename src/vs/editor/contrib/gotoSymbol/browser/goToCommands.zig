@@ -2,8 +2,9 @@
 // `src/vs/editor/contrib/gotoSymbol/browser/goToCommands.ts`.
 //
 // Both commands and the mouse gesture invoke the same navigation actions.
-// The native host supplies resource opening and the active editor;
-// the contribution owns provider results, picker lifetime and commands.
+// The active editor and reference labels come from the editor and model
+// services. Terminal picker labels use loaded models only. Upstream also
+// resolves file previews for unopened resources in the references tree.
 const std = @import("std");
 const editorExtensions = @import("../../../browser/editorExtensions.zig");
 
@@ -226,11 +227,11 @@ pub const SymbolNavigationActionHost = struct {
     arena: std.heap.ArenaAllocator,
     quick_input: *QuickInputService,
     language_features: *const ?*LanguageFeaturesService,
+    editors: *const @import("../../../browser/services/codeEditorService.zig").ICodeEditorService,
+    models: @import("../../../common/services/modelService.zig").IModelService,
+    workspace: *const @import("../../../../platform/workspace/common/workspace.zig").Workspace,
     host: struct {
         context: *anyopaque,
-        active_editor: *const fn (*anyopaque) ?*Editor,
-        workspace_root: *const fn (*anyopaque) ?[]const u8,
-        find_open_editor: *const fn (*anyopaque, []const u8) ?*Editor,
         open_link: *const fn (*anyopaque, @import("../../../common/languages.zig").LocationLink) anyerror!void,
         open_link_side: ?*const fn (*anyopaque, LocationLink) anyerror!void = null,
         show_peek: ?*const fn (*anyopaque, []const LocationLink, Position, []const u8) void = null,
@@ -241,6 +242,10 @@ pub const SymbolNavigationActionHost = struct {
     pending_open_side: bool = false,
     window: ?*window_dispatch.Queue = null,
     pending_navigation: ?*NavigationRequest = null,
+
+    fn activeEditor(self: *SymbolNavigationActionHost) ?*Editor {
+        return Editor.fromInterface(self.editors.getFocusedCodeEditor() orelse self.editors.getActiveCodeEditor());
+    }
 
     pub fn deinit(self: *SymbolNavigationActionHost) void {
         self.cancelNavigation();
@@ -273,7 +278,7 @@ pub const SymbolNavigationActionHost = struct {
                 fn run(context: *anyopaque, _: ServicesAccessor) !void {
                     const navigation: *SymbolNavigationActionHost = @ptrCast(@alignCast(context));
                     _ = navigation.runEditorCommand(&action) catch |err| {
-                        if (navigation.host.active_editor(navigation.host.context)) |editor| editor.setMessage("Navigation failed: {s}", .{@errorName(err)});
+                        if (navigation.activeEditor()) |editor| editor.setMessage("Navigation failed: {s}", .{@errorName(err)});
                         return;
                     };
                 }
@@ -331,7 +336,7 @@ pub const SymbolNavigationActionHost = struct {
         const Range = @import("../../../common/core/range.zig").Range;
         const start = Range.fromPositions(args.position, args.position);
         try self.host.open_link(self.host.context, .{ .uri = args.resource, .range = start, .target_selection_range = start, .range_utf16 = start, .target_selection_range_utf16 = start });
-        const editor = self.host.active_editor(self.host.context) orelse return error.EditorUnavailable;
+        const editor = self.activeEditor() orelse return error.EditorUnavailable;
         const current_uri = try std_uri.resourceKey(arena, editor.model.uri());
         if (!std.mem.eql(u8, current_uri, args.resource)) return error.EditorUnavailable;
         if (args.locations.len == 0) {
@@ -348,7 +353,7 @@ pub const SymbolNavigationActionHost = struct {
             try self.navigateToReference(&references.references[0], false);
             if (args.multiple == .goto or references.references.len < 2) return;
             self.pending_references = references;
-            try self.showReferencePicker(self.host.active_editor(self.host.context) orelse editor, references, &descriptor);
+            try self.showReferencePicker(self.activeEditor() orelse editor, references, &descriptor);
             return;
         }
         _ = try self.showNavigationResult(editor, &descriptor, editor.modelCursorPosition(), links);
@@ -356,7 +361,7 @@ pub const SymbolNavigationActionHost = struct {
 
     pub fn runEditorCommand(self: *SymbolNavigationActionHost, action: *const ActionDescriptor) !bool {
         self.cancelNavigation();
-        const editor = self.host.active_editor(self.host.context) orelse return false;
+        const editor = self.activeEditor() orelse return false;
         const features = self.language_features.* orelse return false;
         if (self.quick_input.isVisible()) self.quick_input.hide();
 
@@ -455,11 +460,11 @@ pub const SymbolNavigationActionHost = struct {
             const links = self.future.await(self.window.io) catch return false;
             const token = self.source.token() catch return false;
             if (token.isCancellationRequested()) return false;
-            const editor = owner.host.active_editor(owner.host.context) orelse return false;
+            const editor = owner.activeEditor() orelse return false;
             if (editor != self.editor or editor.document != self.document or editor.model.getVersionId() != self.version or !editor.modelCursorPosition().equals(self.position)) return false;
             self.detachEditorListeners();
             _ = owner.showNavigationResult(editor, &self.action, self.position, links) catch |err| {
-                if (owner.host.active_editor(owner.host.context)) |active| active.setMessage("Navigation failed: {s}", .{@errorName(err)});
+                if (owner.activeEditor()) |active| active.setMessage("Navigation failed: {s}", .{@errorName(err)});
                 return true;
             };
             return true;
@@ -569,8 +574,10 @@ pub const SymbolNavigationActionHost = struct {
             const separator_label = try std.fmt.allocPrint(arena, "{s} ({d})", .{ basename, group.children.len });
             try items.append(arena, .{ .separator = .{ .label = separator_label } });
 
-            const root = self.host.workspace_root(self.host.context);
-            const description = if (root) |value| @import("../../../../base/common/extpath.zig").relativeToRoot(path, value) orelse path else path;
+            const description = if (self.workspace.getFolder(path)) |folder|
+                @import("../../../../base/common/extpath.zig").relativeToRoot(path, folder.resource) orelse path
+            else
+                path;
             for (group.children) |*reference| {
                 const id = try std.fmt.allocPrint(arena, "ref:{d}", .{index});
                 const label = try self.referenceItemLabel(arena, reference);
@@ -600,8 +607,9 @@ pub const SymbolNavigationActionHost = struct {
         const basename = std.fs.path.basename(path);
         const range = reference.range();
         var preview: []const u8 = "";
-        if (self.host.find_open_editor(self.host.context, path)) |input| {
-            const line = input.model.getLineContent(range.startLineNumber) catch null;
+        const resource = std.Uri.parse(reference.uri()) catch null;
+        if (if (resource) |uri| self.models.getModel(uri) else null) |input| {
+            const line = input.textEditorModel.getLineContent(range.startLineNumber) catch null;
             if (line) |value| {
                 var owned_line = value;
                 defer owned_line.deinit();
@@ -664,7 +672,7 @@ pub const SymbolNavigationActionHost = struct {
         const index = itemIndex(item.id, "ref:") orelse return;
         if (index >= model.references.len) return;
         self.navigateToReference(&model.references[index], self.pending_open_side) catch |err| {
-            if (self.host.active_editor(self.host.context)) |editor| editor.setMessage("Navigation failed: {s}", .{@errorName(err)});
+            if (self.activeEditor()) |editor| editor.setMessage("Navigation failed: {s}", .{@errorName(err)});
         };
     }
 };
