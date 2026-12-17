@@ -15,11 +15,8 @@ const std = @import("std");
 const tab_focus = @import("../../editor/browser/config/tabFocus.zig");
 const Editor = @import("../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 
-/// Terminal adaptation of the browser's scoped focus/context services. One
-/// native window supplies these values on actual focus and editor events.
-pub const WindowContextState = struct {
-    active_editor: ?*Editor,
-};
+const ui = @import("ui");
+const code_editor_service = @import("../../editor/browser/services/codeEditorService.zig");
 
 const WindowContextKeys = struct {
     workspace_folder_count: contextkeys.IContextKey,
@@ -101,6 +98,10 @@ pub const WorkbenchContextKeysHandler = struct {
     layout_service: services.IWorkbenchLayoutService,
     window_keys: WindowContextKeys,
     group_keys: @import("parts/editor/editorGroupView.zig").EditorGroupContextKeys = undefined,
+    code_editors: code_editor_service.ICodeEditorService,
+    document: ?*ui.Document = null,
+    active_listener: SignalSubscription = undefined,
+    visible_listener: SignalSubscription = undefined,
     active_editor: ?*Editor = null,
     editor_dispose: SignalSubscription = undefined,
     model_listener: SignalSubscription = undefined,
@@ -156,6 +157,7 @@ pub const WorkbenchContextKeysHandler = struct {
             descriptors.dependency(workspace.workspace_context_service_id),
             descriptors.dependency(editor_service.editor_service_id),
             descriptors.dependency(groups.editor_groups_service_id),
+            descriptors.dependency(code_editor_service.code_editor_service_id),
             descriptors.dependency(working_copy.working_copy_service_id),
         },
     };
@@ -170,6 +172,7 @@ pub const WorkbenchContextKeysHandler = struct {
             .allocator = allocator,
             .layout_service = layout,
             .tab_mode = try accessor.get(tab_focus.tab_focus_id),
+            .code_editors = (try accessor.get(code_editor_service.code_editor_service_id)).*,
             .context_service = try accessor.get(workspace.workspace_context_service_id),
             .window_keys = try WindowContextKeys.init(keys),
             .working_copy_service = copies,
@@ -206,7 +209,8 @@ pub const WorkbenchContextKeysHandler = struct {
         self.alignment_listener = try layout.on_did_change_panel_alignment.listen(self, onPanelAlignment);
         errdefer layout.on_did_change_panel_alignment.unlisten(self.alignment_listener);
         const providers = (try accessor.get(groups.editor_groups_service_id)).context_key_providers;
-        try self.group_keys.bind(allocator, keys, (try accessor.get(editor_service.editor_service_id)).*, providers);
+        const editors = (try accessor.get(editor_service.editor_service_id)).*;
+        try self.group_keys.bind(allocator, keys, editors, providers);
         errdefer self.group_keys.dispose();
         self.tab_listener = try self.tab_mode.on_did_change_tab_focus.listenSignal(self, updateTabFocus);
         errdefer self.tab_listener.dispose();
@@ -214,6 +218,10 @@ pub const WorkbenchContextKeysHandler = struct {
         try self.updateWorkspaceFolderCountContextKey();
         self.folders_listener = try self.context_service.on_did_change_workspace_folders.listenSignal(self, updateWorkspaceFolderCountContextKey);
         errdefer self.folders_listener.dispose();
+        self.active_listener = try editors.on_did_active_editor_change.listenSignal(self, updateEditor);
+        errdefer self.active_listener.dispose();
+        self.visible_listener = try editors.on_did_visible_editors_change.listenSignal(self, updateEditor);
+        errdefer self.visible_listener.dispose();
         self.dirty_listener = try copies.on_did_change_dirty.listen(self, onDidChangeDirty);
         return self;
     }
@@ -224,6 +232,9 @@ pub const WorkbenchContextKeysHandler = struct {
 
     pub fn deinit(self: *@This()) void {
         defer self.allocator.destroy(self);
+        if (self.document) |document| _ = document.removeEventListener(self.focusListener());
+        self.active_listener.dispose();
+        self.visible_listener.dispose();
         if (self.active_editor) |editor| self.detachEditor(editor);
         self.group_keys.dispose();
         self.tab_listener.dispose();
@@ -240,8 +251,27 @@ pub const WorkbenchContextKeysHandler = struct {
         self.window_keys.workspace_folder_count.set(.{ .number = @floatFromInt(self.context_service.getWorkspace().folders.items.len) });
     }
 
-    pub fn updateWindowContext(self: *@This(), state: WindowContextState) void {
-        self.bindEditor(state.active_editor) catch {};
+    /// A terminal document shares its command scope. Follow DOM focus as
+    /// well as pane changes, including embedded editors and diff sides.
+    pub fn attach(self: *@This(), document: *ui.Document) !void {
+        try document.addEventListener(self.focusListener());
+        self.document = document;
+        try self.updateEditor();
+    }
+
+    fn focusListener(self: *@This()) ui.Listener {
+        return .{ .context = self, .capture = true, .focus_in = onFocusChanged, .focus_out = onFocusChanged };
+    }
+
+    fn onFocusChanged(context: ?*anyopaque, _: *ui.FocusEvent) void {
+        const self: *@This() = @ptrCast(@alignCast(context.?));
+        self.updateEditor() catch {};
+    }
+
+    fn updateEditor(self: *@This()) !void {
+        // EditorAction2.run uses the focused code editor before the active one.
+        const target = self.code_editors.getFocusedCodeEditor() orelse self.code_editors.getActiveCodeEditor();
+        try self.bindEditor(Editor.fromInterface(target));
     }
 
     fn bindEditor(self: *@This(), editor: ?*Editor) !void {

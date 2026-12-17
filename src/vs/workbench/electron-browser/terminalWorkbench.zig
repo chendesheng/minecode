@@ -2288,7 +2288,6 @@ pub const TerminalWorkbench = struct {
         if (configuration_path) |path| {
             try self.workspaces_api.addRecentlyOpened(.{ .kind = .workspace, .path = path });
         } else for (folders) |path| try self.workspaces_api.addRecentlyOpened(.{ .kind = .folder, .path = path });
-        self.updateContextKeys();
     }
 
     /// Sets the user settings files before the Explorer/configuration service
@@ -3091,14 +3090,6 @@ pub const TerminalWorkbench = struct {
         self.part.toggleExpandGroup(pane);
     }
 
-    fn updateContextKeys(self: *TerminalWorkbench) void {
-        const handler = self.core.context_handler orelse return;
-        const target = Editor.fromInterface(self.code_editor_api.getFocusedCodeEditor() orelse self.code_editor_api.getActiveCodeEditor());
-        handler.updateWindowContext(.{
-            .active_editor = target,
-        });
-    }
-
     fn getFileIconTheme(self: *const TerminalWorkbench) file_icon.FileIconThemeData {
         return if (self.theme_controller.theme_service) |service| service.getFileIconTheme() else .{};
     }
@@ -3349,7 +3340,6 @@ pub const TerminalWorkbench = struct {
         self.part.setEditorFocus(self.focus == .editor, blocked);
         self.panel_part.setFocused(!blocked and self.panel_part.pane.activeCompositeFocused());
         self.terminal_controller.syncFocusedInstance(blocked);
-        self.updateContextKeys();
     }
 
     pub fn toggleZenMode(self: *TerminalWorkbench, skip_layout: bool, restoring: bool) !void {

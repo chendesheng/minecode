@@ -109,6 +109,7 @@ pub const Workbench = struct {
         try self.factories.?.start(accessor);
         self.context_keys = (try accessor.get(@import("../../platform/contextkey/common/contextkey.zig").context_key_service_id)).*;
         self.context_handler = try self.instantiation.createInstance(WorkbenchContextKeysHandler, WorkbenchContextKeysHandler.descriptor);
+        try self.context_handler.?.attach(parent.ownerDocument());
         try self.registerListeners(accessor);
         try self.renderWorkbench(accessor, parent, options);
         try self.layout.createWorkbenchLayout();
