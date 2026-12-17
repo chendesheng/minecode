@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `649a20662`.
+This snapshot covers the 2026-12-17 working tree based on `90daa84ff`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -14,7 +14,7 @@ Paths are relative to `src/vs/workbench/`.
 | `electron-browser/desktop.main.zig` | 1061 | DesktopMain.open, launch setup, restore and reload, launch options, input delivery | Finish separating launch-only service setup from the renderer |
 | `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
 | `electron-browser/terminalHost.zig` | 243 | Readiness, decoding, resize, presentation and image reports | Keep terminal report normalization at the boundary |
-| `electron-browser/terminalWorkbench.zig` | 3072 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
+| `electron-browser/terminalWorkbench.zig` | 3055 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
 
 The production import graph has no `src/tui/` exceptions. The earlier
 `terminalServices.zig` adapter and `browser/workbenchHost.zig` have been
@@ -606,7 +606,8 @@ entry and the generic workbench test fixture.
 | Terminal panel | The registered merged view handles reveal and close through IViewsService. The controller uses panel layout insets for PTY sizing, and borrows editor focus, keybindings and workspace state. | Reopen with a live service, split sizing and move between editor and panel |
 | Panel key forwarding | PanelPart targets the active mounted view. The Problems filter receives mounted control layout on reveal, resize and theme changes. Its focused node owns keyboard input and the clipped caret. | Problems filter history, switching to Debug Console, Escape and panel shortcuts |
 | Terminal hints | StatusbarService owns the right-hand entry and its borrowed text. The editor, merge result, Graph, Git and extension integrations use the service. GitHub publish and split actions resolve it on demand. | Caller buffer reuse, overflow, clearing, unsupported split, merge conflict changes, missing publish folder |
-| Status keys | The window listener resolves navigation and Escape. StatusbarPart focuses its own container after clearing the entry. | Entry navigation, hover dismissal, two Escape presses and Ctrl-Alt-S |
+| Status keys | The window listener resolves navigation and Escape. StatusbarPart focuses its own container after clearing the entry. StatusbarItem dispatches the current command and arguments, reporting errors via notifications. | Entry navigation, hover dismissal, two Escape presses, Ctrl-Alt-S and command replacement with no open editor |
+| Status bar presentation | The registered part schedules a row update on layout, focus, entry visibility, content and style changes. A borrowed input owns a hook only while mounted. | Focus underline, hide/show, accessor update, unchanged label identity and disposal |
 | Image keyboard and mouse | RegisteredPane binds the selected image input at creation. ImagePreviewPane disposes it after the view and reopens the bound input through IEditorService. | Zoom after activation, fallback with another group active, reload and session restore |
 | Settings pointer input | SettingsEditor2 listens on the mounted body. The window owns click activation and default focus. Clear Search returns focus to the query. | Checkbox press and release across repaint, description click, category focus, hover and enum popup |
 | Group changes | EditorPart reports grid order changes to EditorGroupView. The mounted empty container receives focus before keyboard input. | Split, move, remove, restore and watermark shortcuts |

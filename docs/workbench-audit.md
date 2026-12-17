@@ -1078,3 +1078,26 @@ restoration.
 * WorkbenchContextKeysHandler owns the window context key handles. The native focus, active editor, layout, activity and quick-input events refresh their state; editor language/read-only and Search result focus use their own change events. The input dispatcher no longer refreshes context by scanning state before every global key.
 
 * CodeEditorWidget exposes the native equivalent of upstream getContribution by registered contribution ID. Find, Sticky Scroll and WordHighlighter register/unregister their mounted controllers and own their Action2 commands. File Save/Revert use EditorInput and the editor groups service; Go to File uses IQuickInputService. All existing palette entries retain their original visibility and labels.
+
+### Status bar entry commands and presentation
+
+The pinned `statusbarItem.ts` dispatches ordinary commands and arguments in
+`StatusbarEntryItem.executeCommand` and reports failures to the notification
+service. The old desktop executor dropped string arguments and could only
+report errors on an active tab. The item now uses the same command DTO and
+registry binding as providers. `ManageExtensionAction.run` supplies the
+extension identifier as the first argument. This does not register a missing
+`_extensions.manage` command. The terminal still uses a plain hover label
+and does not implement the browser's sticky, focusable tooltip.
+
+In `statusbarPart.ts`, entry accessors update their items, visibility events
+update compact entries and workbench state changes update styles.
+`statusbarModel.ts` moves focus to the destination label. The terminal
+previously checked a hash of two revisions and frame inputs. Relative
+navigation could move focus without changing either revision, leaving
+the underline on the previous entry. Accessors, layout, visibility, focus,
+hover, style and workspace changes now schedule one presentation callback.
+The part removes that callback before painting and detaches pending work
+and subscriptions on disposal. A mounted modal editing input keeps its own
+paint hook while it borrows the entry. An update still rebuilds the flex
+row. Per-item DOM retention across updates remains a difference from the pin.

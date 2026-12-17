@@ -637,7 +637,9 @@ on allocations and input latency at the next release checkpoint.
 
 - [x] ActivityBarPart and StatusbarPart register their own presentation hooks.
   Layout supplies bounds. Activity and workspace events update bar state,
-  and each part releases its listeners and hook on disposal.
+  and each part releases its listeners and hook on disposal. StatusbarPart
+  schedules the row only when an event changes it. A borrowed command-line
+  input has a separate presentation hook while mounted.
 - [x] EditorPart presents visible groups and the modal editor in paint order.
   EditorGroupView lays out the title, breadcrumbs and active pane. The tab
   control redraws its retained strip with the current hover and drag target.
@@ -2748,3 +2750,15 @@ The two changes saved 328,404 requested bytes relative to the first
 implementation of the new event. The 608 additional live bytes relative
 to `938edf9fc` remain. Timing ranges overlap, so these samples do not
 establish a speedup. They measure startup only.
+
+### Status bar event delivery at `90daa84ff`
+
+On macOS arm64 with Zig 0.17.1, `-Dtest-filter` accepts one string.
+The combined status and configuration filter was rejected before building.
+`zig build check check-tests check-workbench test-tui test-workbench -Dtest-filter=status -Dfast-dev -j3 --summary all`
+at `ff0649d5a` reported zero architecture exceptions and passed 51
+workbench tests. The new mounted test had an extra pointer indirection.
+After correcting it, `zig build test-tui -Dtest-filter=status -Dfast-dev -j3 --summary all`
+passed 49/49 tests. These counts cover the status filter only.
+See the [status bar audit](workbench-audit.md#status-bar-entry-commands-and-presentation)
+for the event, command and retention differences.
