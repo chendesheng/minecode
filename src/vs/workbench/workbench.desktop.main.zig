@@ -169,6 +169,13 @@ pub const WorkspaceExtensions = struct {
     }
 
     fn register(accessor: Accessor, self: *WorkspaceExtensions, host: *BuiltinExtensionHost, environment: ?git_main.Environment) !void {
+        // A second startup activation reuses the same registrations. Reject
+        // a different owner rather than replacing an active extension.
+        const extension = self.git.interface();
+        if (host.extensions.get(extension.id)) |existing| {
+            if (existing.context != extension.context) return error.DuplicateBuiltinExtension;
+            return;
+        }
         try git_main.bindServices(accessor, &self.git, environment);
         // Minimal windows can omit editor language services.
         const languages = accessor.get(@import("../editor/common/services/languageFeatures.zig").language_features_service_id) catch |err| switch (err) {
@@ -176,10 +183,13 @@ pub const WorkspaceExtensions = struct {
             else => return err,
         };
         if (languages) |features| {
-            self.git_base = .{ .features = features };
-            try host.registerBuiltin(self.git_base.?.interface());
+            if (self.git_base == null) {
+                self.git_base = .{ .features = features };
+                errdefer self.git_base = null;
+                try host.registerBuiltin(self.git_base.?.interface());
+            }
         }
-        try host.registerBuiltin(self.git.interface());
+        try host.registerBuiltin(extension);
     }
 };
 

@@ -3420,6 +3420,13 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             try git_fixture.init(wb);
             const extension = &wb.workspace_extensions.git;
             try std.testing.expect(wb.workspace_extensions.git_base != null);
+            const entries = wb.builtin_host.extensions.entries.items;
+            try std.testing.expect(entries.len >= 2);
+            try std.testing.expectEqualStrings("vscode.git-base", entries[entries.len - 2].extension.id);
+            try std.testing.expectEqualStrings("vscode.git", entries[entries.len - 1].extension.id);
+            try git_fixture.init(wb);
+            try std.testing.expectEqual(entries.len, wb.builtin_host.extensions.entries.items.len);
+            try std.testing.expect(wb.scm.changes == null);
             try std.testing.expectEqual(&wb.language_extensions.features.?.folding_range_provider, wb.workspace_extensions.git_base.?.features.folding_range_provider);
             const model = &extension.model;
             const changed = wb.scm.view_service_api.?.on_did_change_active_repository;
