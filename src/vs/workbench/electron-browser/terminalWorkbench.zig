@@ -539,7 +539,25 @@ pub const TerminalWorkbench = struct {
         self.explorer.folders_listener = null;
         self.explorer.container = null;
         self.explorer.view = null;
-        self.extensions_controller = .{ .host = extensionsWindowHost(self) };
+        self.extensions_controller = .{
+            .allocator = self.allocator,
+            .sidebar_part = &self.sidebar_part,
+            .view_descriptor_service = &self.view_descriptor_service,
+            .lists = &self.lists,
+            .window_events = &self.window_events,
+            .workspace = &self.workspace,
+            .copy_support = &self.copy_support,
+            .editor_opening = &self.editor_opening,
+            .theme_palette = &self.theme_controller.theme_palette,
+            .ui_window = self.ui_window,
+            .quick_input = &self.quick_input_api,
+            .pane_composite = &self.pane_composite_api,
+            .dialogs = &self.dialog_api,
+            .context_menu = &self.context_menu_api,
+            .notifications = &self.notification_api,
+            .editors = &self.editors,
+            .statusbar = &self.statusbar_api,
+        };
         self.window_events = @import("../../base/common/windowDispatch.zig").Queue.initWithWorkerIoAndEvents(allocator, &self.async_io_state);
         self.external_opener = .{ .allocator = allocator, .window = &self.window_events, .io = self.worker_io };
         errdefer self.window_events.deinitWindowEvents();
@@ -4864,55 +4882,6 @@ fn focusHintsHost(workbench: *TerminalWorkbench) focus_hints_controller.Host {
         .focus_area = focusHintsFocusArea,
         .events = &workbench.window_events,
         .report_error = reportInputFailure,
-    };
-}
-
-fn extensionsWindowHost(workbench: *TerminalWorkbench) extensions_viewlet.WindowController.Host {
-    const Adapter = struct {
-        fn get(context: *anyopaque) *TerminalWorkbench {
-            return @ptrCast(@alignCast(context));
-        }
-        fn quickInput(context: *anyopaque) quick_input_common.IQuickInputService {
-            return get(context).quick_input_api;
-        }
-        fn paneComposite(context: *anyopaque) @import("../services/panecomposite/browser/panecomposite.zig").IPaneCompositePartService {
-            return get(context).pane_composite_api;
-        }
-        fn dialogsApi(context: *anyopaque) dialogs.IDialogService {
-            return get(context).dialog_api;
-        }
-        fn contextMenuApi(context: *anyopaque) context_menus.IContextMenuService {
-            return get(context).context_menu_api;
-        }
-        fn notificationsApi(context: *anyopaque) @import("../../platform/notification/common/notification.zig").INotificationService {
-            return get(context).notification_api;
-        }
-        fn activeTab(context: *anyopaque) ?*Tab {
-            return get(context).activeTab();
-        }
-        fn showStatus(context: *anyopaque, message: []const u8) void {
-            get(context).statusbar.showHint(message);
-        }
-    };
-    return .{
-        .context = workbench,
-        .allocator = workbench.allocator,
-        .sidebar_part = &workbench.sidebar_part,
-        .view_descriptor_service = &workbench.view_descriptor_service,
-        .lists = &workbench.lists,
-        .window_events = &workbench.window_events,
-        .workspace = &workbench.workspace,
-        .copy_support = &workbench.copy_support,
-        .editor_opening = &workbench.editor_opening,
-        .theme_palette = &workbench.theme_controller.theme_palette,
-        .ui_window = workbench.ui_window,
-        .quick_input = Adapter.quickInput,
-        .pane_composite = Adapter.paneComposite,
-        .dialogs = Adapter.dialogsApi,
-        .context_menu = Adapter.contextMenuApi,
-        .notifications = Adapter.notificationsApi,
-        .active_tab = Adapter.activeTab,
-        .status = Adapter.showStatus,
     };
 }
 

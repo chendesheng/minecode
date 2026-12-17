@@ -181,8 +181,6 @@ fn testTheme(_: *anyopaque) ?*const theme_colors.ThemeColors {
 
 fn testRequestFrame(_: *anyopaque) void {}
 
-fn testStatus(_: *anyopaque, _: []const u8) void {}
-
 fn testOpenExtension(_: *anyopaque, _: []const u8) anyerror!void {}
 
 fn initTestView(allocator: std.mem.Allocator) !*views.ExtensionsListView {
@@ -190,7 +188,6 @@ fn initTestView(allocator: std.mem.Allocator) !*views.ExtensionsListView {
         .context = @ptrCast(&test_host_context),
         .open_extension = testOpenExtension,
         .request_frame = testRequestFrame,
-        .status = testStatus,
         .theme = .{ .context = @ptrCast(&test_host_context), .get = testTheme },
     } });
 }

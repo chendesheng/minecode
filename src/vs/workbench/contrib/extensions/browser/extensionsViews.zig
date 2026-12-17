@@ -44,7 +44,7 @@ pub const Host = struct {
     context: *anyopaque,
     open_extension: *const fn (context: *anyopaque, identifier: []const u8) anyerror!void,
     request_frame: *const fn (context: *anyopaque) void,
-    status: *const fn (context: *anyopaque, message: []const u8) void,
+    statusbar: ?@import("../../../services/statusbar/browser/statusbar.zig").IStatusbarService = null,
     context_menu: ?IContextMenuService = null,
     notifications: ?INotificationService = null,
     theme: list_renderer.ThemeGetter,
@@ -794,7 +794,7 @@ pub const ExtensionsListView = struct {
         const service = self.service orelse return;
         service.refresh() catch |err| {
             if (self.host.notifications) |notifications| notifications.err(.{ .text = "Unable to refresh extensions." });
-            self.host.status(self.host.context, "Unable to refresh extensions");
+            if (self.host.statusbar) |statusbar| statusbar.showHint("Unable to refresh extensions");
             return err;
         };
         self.searchChanged();
@@ -965,7 +965,7 @@ pub const ExtensionsListView = struct {
         const state: EnablementState = if (workspace) (if (enable) .EnabledWorkspace else .DisabledWorkspace) else if (enable) .EnabledGlobally else .DisabledGlobally;
         const changed = service.requestEnablement(identifier, state) catch {
             if (self.host.notifications) |notifications| notifications.err(.{ .text = "Unable to change extension enablement." });
-            self.host.status(self.host.context, "Unable to change extension enablement");
+            if (self.host.statusbar) |statusbar| statusbar.showHint("Unable to change extension enablement");
             return;
         };
         if (!changed) return;

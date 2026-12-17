@@ -242,75 +242,70 @@ pub const ExtensionsViewPaneContainer = struct {
 /// Owns the mounted ExtensionsViewPaneContainer and list references and binds
 /// the app-owned ExtensionsWorkbenchService through typed workbench services.
 pub const WindowController = struct {
-    pub const Host = struct {
-        context: *anyopaque,
-        allocator: Allocator,
-        sidebar_part: *SidebarPart,
-        view_descriptor_service: *ViewDescriptorService,
-        lists: *list_service.ListService,
-        window_events: *@import("../../../../base/common/windowDispatch.zig").Queue,
-        workspace: *const *@import("../../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService,
-        copy_support: *ui.text_selection.CopySupport,
-        editor_opening: *@import("../../../services/editor/browser/editorService.zig").EditorOpening,
-        theme_palette: *const ?*const @import("../../../browser/themeColors.zig").ThemeColors,
-        ui_window: *ui.Window,
-        quick_input: *const fn (*anyopaque) @import("../../../../platform/quickinput/common/quickInput.zig").IQuickInputService,
-        pane_composite: *const fn (*anyopaque) @import("../../../services/panecomposite/browser/panecomposite.zig").IPaneCompositePartService,
-        dialogs: *const fn (*anyopaque) @import("../../../../platform/dialogs/common/dialogs.zig").IDialogService,
-        context_menu: *const fn (*anyopaque) @import("../../../../platform/contextview/browser/contextMenuService.zig").IContextMenuService,
-        notifications: *const fn (*anyopaque) @import("../../../../platform/notification/common/notification.zig").INotificationService,
-        active_tab: *const fn (*anyopaque) ?*@import("../../../browser/parts/editor/editorPane.zig").Tab,
-        status: *const fn (*anyopaque, []const u8) void,
-    };
-
-    host: Host,
+    allocator: Allocator,
+    sidebar_part: *SidebarPart,
+    view_descriptor_service: *ViewDescriptorService,
+    lists: *list_service.ListService,
+    window_events: *@import("../../../../base/common/windowDispatch.zig").Queue,
+    workspace: *const *@import("../../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService,
+    copy_support: *ui.text_selection.CopySupport,
+    editor_opening: *@import("../../../services/editor/browser/editorService.zig").EditorOpening,
+    theme_palette: *const ?*const @import("../../../browser/themeColors.zig").ThemeColors,
+    ui_window: *ui.Window,
+    quick_input: *const @import("../../../../platform/quickinput/common/quickInput.zig").IQuickInputService,
+    pane_composite: *const @import("../../../services/panecomposite/browser/panecomposite.zig").IPaneCompositePartService,
+    dialogs: *const @import("../../../../platform/dialogs/common/dialogs.zig").IDialogService,
+    context_menu: *const @import("../../../../platform/contextview/browser/contextMenuService.zig").IContextMenuService,
+    notifications: *const @import("../../../../platform/notification/common/notification.zig").INotificationService,
+    editors: *const @import("../../../services/editor/browser/editorService.zig").EditorService,
+    statusbar: *const @import("../../../services/statusbar/browser/statusbar.zig").IStatusbarService,
     service: ?*service_mod.ExtensionsWorkbenchService = null,
     view: ?*ExtensionsViewPaneContainer = null,
 
     pub fn setService(self: *WindowController, service: *service_mod.ExtensionsWorkbenchService) void {
         if (self.service) |old| if (old != service) old.detachWindow();
         self.service = service;
-        service.attachWindow(self.host.window_events);
-        service.attachWorkspace(self.host.workspace.*) catch {};
-        service.quick_input = self.host.quick_input(self.host.context);
-        service.pane_service = self.host.pane_composite(self.host.context);
-        service.dialog_service = self.host.dialogs(self.host.context);
-        service.context_menu = self.host.context_menu(self.host.context);
+        service.attachWindow(self.window_events);
+        service.attachWorkspace(self.workspace.*) catch {};
+        service.quick_input = self.quick_input.*;
+        service.pane_service = self.pane_composite.*;
+        service.dialog_service = self.dialogs.*;
+        service.context_menu = self.context_menu.*;
         service.open_editor = .{ .context = self, .run = openExtensionEditorErased };
         if (self.view) |contribution| contribution.setService(service) catch {};
     }
 
     pub fn register(self: *WindowController) !void {
-        try self.host.sidebar_part.pane.registerCompositeFactory(model.VIEW_ID, .{ .context = self, .create = createComposite });
+        try self.sidebar_part.pane.registerCompositeFactory(model.VIEW_ID, .{ .context = self, .create = createComposite });
     }
 
     fn createComposite(context: *anyopaque) !void {
         const self: *WindowController = @ptrCast(@alignCast(context));
         if (self.view != null) return;
         if (self.service) |service| {
-            service.attachWindow(self.host.window_events);
-            try service.attachWorkspace(self.host.workspace.*);
-            service.quick_input = self.host.quick_input(self.host.context);
-            service.pane_service = self.host.pane_composite(self.host.context);
-            service.dialog_service = self.host.dialogs(self.host.context);
+            service.attachWindow(self.window_events);
+            try service.attachWorkspace(self.workspace.*);
+            service.quick_input = self.quick_input.*;
+            service.pane_service = self.pane_composite.*;
+            service.dialog_service = self.dialogs.*;
         }
         const contribution = try ExtensionsViewPaneContainer.attach(
-            self.host.allocator,
-            self.host.sidebar_part,
-            self.host.view_descriptor_service,
+            self.allocator,
+            self.sidebar_part,
+            self.view_descriptor_service,
             .{
                 .service = self.service,
-                .lists = self.host.lists,
+                .lists = self.lists,
                 .host = .{
                     .context = self,
-                    .copy_support = self.host.copy_support,
+                    .copy_support = self.copy_support,
                     .open_extension = openExtensionEditorErased,
                     .request_frame = requestFrameErased,
-                    .status = showStatusErased,
-                    .context_menu = self.host.context_menu(self.host.context),
-                    .notifications = self.host.notifications(self.host.context),
+                    .statusbar = self.statusbar.*,
+                    .context_menu = self.context_menu.*,
+                    .notifications = self.notifications.*,
                     .theme = .{ .context = self, .get = themePaletteErased },
-                    .window = self.host.window_events,
+                    .window = self.window_events,
                 },
             },
         );
@@ -318,7 +313,7 @@ pub const WindowController = struct {
     }
 
     pub fn detach(self: *WindowController) void {
-        self.host.sidebar_part.pane.unregisterCompositeFactory(model.VIEW_ID);
+        self.sidebar_part.pane.unregisterCompositeFactory(model.VIEW_ID);
         if (self.service) |service| service.detachWindow();
         if (self.view) |contribution| {
             contribution.deinit();
@@ -335,23 +330,18 @@ pub const WindowController = struct {
     pub fn openExtensionEditorErased(context: *anyopaque, identifier: []const u8) anyerror!void {
         const self: *WindowController = @ptrCast(@alignCast(context));
         const service = self.service orelse return;
-        try @import("extensionEditor.zig").openExtension(self.host.editor_opening, service, identifier);
-        if (self.host.active_tab(self.host.context)) |tab| tab.setThemeColors(self.host.theme_palette.*);
-        self.host.ui_window.requestPresentation();
+        try @import("extensionEditor.zig").openExtension(self.editor_opening, service, identifier);
+        if (self.editors.activeEditorPane()) |tab| tab.setThemeColors(self.theme_palette.*);
+        self.ui_window.requestPresentation();
     }
 
     fn requestFrameErased(context: *anyopaque) void {
         const self: *WindowController = @ptrCast(@alignCast(context));
-        self.host.ui_window.requestPresentation();
-    }
-
-    fn showStatusErased(context: *anyopaque, message: []const u8) void {
-        const self: *WindowController = @ptrCast(@alignCast(context));
-        self.host.status(self.host.context, message);
+        self.ui_window.requestPresentation();
     }
 
     fn themePaletteErased(context: *anyopaque) ?*const @import("../../../browser/themeColors.zig").ThemeColors {
         const self: *WindowController = @ptrCast(@alignCast(context));
-        return self.host.theme_palette.*;
+        return self.theme_palette.*;
     }
 };
