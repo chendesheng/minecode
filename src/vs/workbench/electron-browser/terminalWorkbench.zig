@@ -2100,37 +2100,28 @@ pub const TerminalWorkbench = struct {
         } else for (folders) |path| try self.workspaces_api.addRecentlyOpened(.{ .kind = .folder, .path = path });
     }
 
-    /// Sets the user settings files before the Explorer/configuration service
-    /// is created. The app derives them from the VS Code profile and the
-    /// terminal's own config directory; later layers override earlier ones.
     pub fn setUserConfigurationValue(self: *TerminalWorkbench, key: []const u8, value: ?std.json.Value) !void {
         try self.ensureConfiguration();
         try self.configuration_api.updateValue(key, value, .USER);
     }
 
+    /// Ordered profile paths are also exposed by the preferences service.
+    /// Publish the new paths before firing configuration and resource events.
     pub fn setUserSettingsPaths(self: *TerminalWorkbench, paths: []const []const u8) !void {
-        freeOwnedPaths(self.allocator, self.user_settings_paths);
+        const previous = self.user_settings_paths;
         self.user_settings_paths = try dupeOwnedPaths(self.allocator, paths);
         if (self.configuration) |configuration| {
-            configuration.cancelUpdates();
-            self.breadcrumbs.detachServices();
-            configuration.stopWatching();
-            self.terminal_controller.clearConfiguration();
-            self.markdown_previews.detachConfiguration();
-            if (self.search_window.view) |view| view.detachConfiguration();
-            self.git_extension.model.detachConfiguration();
-            self.scm.detachConfiguration();
-            if (self.theme_controller.theme_service) |service| service.detachConfiguration();
-            if (self.core.notification_controller) |controller| try controller.attachConfiguration(null);
-            try self.configuration_migrations.bind(null);
-            try self.configuration_binding.bind(null);
-            configuration.deinit();
-            self.configuration = null;
+            configuration.onUserDataProfileChanged(self.user_settings_paths) catch |err| {
+                freeOwnedPaths(self.allocator, self.user_settings_paths);
+                self.user_settings_paths = previous;
+                return err;
+            };
+            freeOwnedPaths(self.allocator, previous);
+            try self.configuration_migrations.bind(configuration);
+        } else {
+            freeOwnedPaths(self.allocator, previous);
+            try self.ensureConfiguration();
         }
-        // The first call may arrive before startup initialized configuration
-        // (tests and `--user-settings` both set paths early). Build it from
-        // the new paths so the Settings editor and every consumer see them.
-        try self.ensureConfiguration();
         if (self.preferences.on_did_change_settings_resource) |*event| try event.fire({});
         self.layout.layout();
     }

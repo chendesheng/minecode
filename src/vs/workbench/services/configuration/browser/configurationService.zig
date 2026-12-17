@@ -1,19 +1,11 @@
 // Port of the workspace-aware configuration service in
 // `src/vs/workbench/services/configuration/browser/configurationService.ts`.
 //
-// The terminal workbench has no profile, remote, policy, application or
-// extension-host services, so this port resolves the scopes it can read:
-// registered defaults, one user settings file, the workspace file's `settings`
-// block, and each workspace folder's `.minecode/settings.json`. Folder settings
-// override workspace settings, which override user settings, which override
-// defaults. `getValue`/`inspect` expose the same precedence through
-// `ConfigurationModel`.
-//
-// Settings files are read with VS Code's JSONC allowances (comments and
-// trailing commas). The TUI settings watcher calls `reload` automatically when
-// one of these files changes. `updateValue` (setting editing), language
-// override identifiers (`[typescript]` blocks), policy/application/remote
-// scopes and trusted-workspace filtering are not ported.
+// The terminal uses ordered JSONC settings paths in place of a browser
+// profile. Replacing them keeps the service and registry alive and reports
+// changed keys through the same model comparison as a settings reload.
+// Folder settings override workspace, user and default values. The port
+// does not implement application, remote or policy configuration layers.
 //
 // Async terminal adaptation: `readSources` reads the raw settings files and is
 // safe on a worker thread; `applySources` parses/merges/commits and fires
@@ -265,8 +257,26 @@ pub const ConfigurationService = struct {
         }
     }
 
-    /// Reloads every settings file and emits `onDidChangeConfiguration`.
-    /// The terminal has no file watcher, so the host calls this explicitly.
+    /// Mirrors onUserDataProfileChanged. Join work using the old file
+    /// paths, then replace the settings model while retaining subscribers.
+    pub fn onUserDataProfileChanged(self: *ConfigurationService, paths: []const []const u8) !void {
+        if (self.stopping_updates) return error.Canceled;
+        const next = try dupePaths(self.allocator, paths);
+        errdefer freePaths(self.allocator, next);
+        self.cancelReload();
+        self.cancelUpdates();
+        self.stopping_updates = false;
+        const previous = self.user_settings_paths;
+        self.user_settings_paths = next;
+        errdefer self.user_settings_paths = previous;
+        try self.load();
+        freePaths(self.allocator, previous);
+        // Watching is optional, as on initial startup. Do not retain a
+        // watcher for the previous profile if a replacement watch fails.
+        if (self.settings_watcher) |watcher| watcher.setExtraPaths(&.{}) catch self.stopWatching();
+    }
+
+    /// Reload all scopes and report changed keys and language overrides.
     pub fn reload(self: *ConfigurationService) !void {
         try self.load();
     }
