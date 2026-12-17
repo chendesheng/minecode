@@ -255,7 +255,7 @@ pub const MarkdownPreview = struct {
             fn mouse(ctx: *anyopaque, tab: *Tab, event: *ui.MouseEvent) void {
                 const manager: *Manager = @ptrCast(@alignCast(ctx));
                 const click = fromTab(tab).?.handleMouse(event) orelse return;
-                manager.handlePreviewClick(tab, click) catch |err| manager.report_link_error(manager.link_host.context, err);
+                manager.handlePreviewClick(tab, click) catch |err| manager.reportLinkError(err);
             }
             fn setIo(ctx: *anyopaque, io: Io) void {
                 get(ctx).setAsyncIo(io);

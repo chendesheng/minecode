@@ -33,12 +33,17 @@ pub const MarkdownPreviewManager = struct {
     copy_host: GroupPane.CopyEditorHost,
     link_host: @import("preview.zig").Host,
     clipboard: @import("../../../../vs/platform/clipboard/common/clipboardService.zig").IClipboardService,
-    report_link_error: *const fn (*anyopaque, anyerror) void,
-    layout: *const fn (*anyopaque) void,
-    focus_editor: *const fn (*anyopaque) void,
+    statusbar: *const @import("../../../../vs/workbench/services/statusbar/browser/statusbar.zig").IStatusbarService,
+    layout: *const @import("../../../../vs/workbench/services/layout/browser/layoutService.zig").IWorkbenchLayoutService,
+    custom_editor: IDisposable = .none,
     active_editor_listener: ?usize = null,
     visible_editor_listener: ?usize = null,
     configuration_listener: ?struct { service: *ConfigurationService, id: usize } = null,
+
+    pub fn reportLinkError(self: *MarkdownPreviewManager, err: anyerror) void {
+        var buffer: [256]u8 = undefined;
+        self.statusbar.showHint(std.fmt.bufPrint(&buffer, "Cannot open link: {s}", .{@errorName(err)}) catch return);
+    }
 
     pub fn attachConfiguration(self: *MarkdownPreviewManager, service: *ConfigurationService) !void {
         self.detachConfiguration();
@@ -66,6 +71,8 @@ pub const MarkdownPreviewManager = struct {
     }
 
     pub fn deinit(self: *MarkdownPreviewManager) void {
+        self.custom_editor.dispose();
+        self.custom_editor = .none;
         self.detachConfiguration();
         if (self.visible_editor_listener) |id| self.part.service.on_did_visible_editors_change.unlisten(id);
         self.visible_editor_listener = null;
@@ -119,8 +126,8 @@ pub const MarkdownPreviewManager = struct {
         }
     }
 
-    pub fn registerCustomEditor(self: *MarkdownPreviewManager, resolver: resolver_common.IEditorResolverService) !IDisposable {
-        return resolver.registerEditor(custom_editor_glob, .{
+    pub fn registerCustomEditor(self: *MarkdownPreviewManager, resolver: resolver_common.IEditorResolverService) !void {
+        self.custom_editor = try resolver.registerEditor(custom_editor_glob, .{
             .id = custom_editor_view_type,
             .label = custom_editor_display_name,
             .detail = DEFAULT_EDITOR_ASSOCIATION.provider_display_name,
@@ -145,7 +152,7 @@ pub const MarkdownPreviewManager = struct {
         try terminal_markdown_preview.toggleMarkdownEditor(self, tab, self.getConfiguration(), self.theme_palette.*);
         pane.layout();
         pane.on_did_change_active_editor_pane.fire(pane.panes.activePane()) catch {};
-        if (pane == self.part.activeView()) self.focus_editor(self.copy_host.context);
+        if (pane == self.part.activeView() and pane.activeTab() == tab) self.layout.focusPart(.editor);
     }
 
     pub fn togglePreview(self: *MarkdownPreviewManager, pane: *GroupPane) !void {
@@ -184,7 +191,7 @@ pub const MarkdownPreviewManager = struct {
         const source = tab.file_input orelse return;
         const direction = groups.preferredSideBySideGroupDirection(if (self.configuration.*) |configuration| configuration.interface() else null);
         self.part.setMaximizedGroup(null);
-        if (beside) self.layout(self.copy_host.context);
+        if (beside) self.layout.layout();
         const adjacent = if (beside) try self.part.findGroup(.{ .direction = direction }, pane, false) else pane;
         const target = adjacent orelse try self.part.splitGroup(pane, if (direction == .DOWN) .vertical else .horizontal, false);
         errdefer if (adjacent == null and target.isEmpty()) {

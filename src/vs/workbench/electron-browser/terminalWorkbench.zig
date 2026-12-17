@@ -380,7 +380,6 @@ pub const TerminalWorkbench = struct {
     editor_resolver: editor_resolver_impl.EditorResolverService,
     editor_resolver_api: editor_resolver_common.IEditorResolverService,
     default_editor_registration: IDisposable = .none,
-    markdown_preview_registration: IDisposable = .none,
     symbol_navigation: go_to_commands.SymbolNavigationActionHost,
     symbol_quick_access: goto_symbol_quick_access.GotoSymbolQuickAccessProvider,
     tunnel_view: ?@import("../contrib/remote/browser/tunnelView.zig").TunnelView = null,
@@ -761,12 +760,8 @@ pub const TerminalWorkbench = struct {
             .configuration = &self.configuration,
             .theme_palette = &self.theme_controller.theme_palette,
             .clipboard = self.clipboard_api,
-            .report_link_error = struct {
-                fn report(context: *anyopaque, err: anyerror) void {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    host.statusbar.setStatusHint("Cannot open link: {s}", .{@errorName(err)});
-                }
-            }.report,
+            .statusbar = &self.statusbar_api,
+            .layout = &self.layout_api,
             .link_host = .{
                 .context = self,
                 .get_client = struct {
@@ -787,15 +782,7 @@ pub const TerminalWorkbench = struct {
                 .editors = &self.editor_api,
             },
             .copy_host = self.copyEditorHost(),
-            .layout = struct {
-                fn run(context: *anyopaque) void {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    host.layout.layout();
-                }
-            }.run,
-            .focus_editor = focusWindowEditor,
         };
-        errdefer self.markdown_previews.deinit();
         self.group_actions = .{
             .part = self.part,
             .transfer = self.groupTransferHost(),
@@ -867,8 +854,8 @@ pub const TerminalWorkbench = struct {
             .priority = editor_resolver_common.toRegisteredEditorPriorityInfo(.builtin),
         }, .{}, true);
         errdefer self.default_editor_registration.dispose();
-        self.markdown_preview_registration = try self.markdown_previews.registerCustomEditor(self.editor_resolver_api);
-        errdefer self.markdown_preview_registration.dispose();
+        try self.markdown_previews.registerCustomEditor(self.editor_resolver_api);
+        errdefer self.markdown_previews.deinit();
         self.context_view_service = .{ .layout_service = self.layout.interface().base };
         self.context_view_api = self.context_view_service.interface();
         errdefer self.context_view_service.deinit();
@@ -2198,7 +2185,7 @@ pub const TerminalWorkbench = struct {
         }
         self.breadcrumbs.deinit();
         self.context_view_service.deinit();
-        self.markdown_preview_registration.dispose();
+        self.markdown_previews.deinit();
         self.default_editor_registration.dispose();
         self.editor_resolver.deinit();
         self.symbol_navigation.deinit();
@@ -2234,7 +2221,6 @@ pub const TerminalWorkbench = struct {
         self.files_configuration.deinit();
         self.configured_languages.deinit();
         self.part.disposeGroupModelListeners();
-        self.markdown_previews.deinit();
         self.service.deinit();
         if (self.settings_watcher) |watcher| watcher.deinit();
         self.trust_requests.deinit();
