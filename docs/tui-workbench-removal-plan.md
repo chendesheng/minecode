@@ -691,12 +691,20 @@ on allocations and input latency at the next release checkpoint.
 - [x] Remove the full window layout calls from sidebar and panel
   opening, Search Editor creation and group navigation. The shared Part
   owns change notification. The modal observes editor and settings events.
-- [ ] Review remaining layout policy, including the sidebar default
-  and terminal sizing when the panel is visible without an active body.
+- [x] Review the sidebar default and terminal sizing when a panel
+  has no active body. Layout uses the initial quarter width capped at
+  300 px. Tests distinguish a fresh window from an explicit 28-column
+  sash and a saved profile. A terminal placeholder defers sizing until
+  the service attaches. Switching to Problems leaves hidden PTYs alone.
+  Reopening Terminal sizes the splits before the next frame.
 - [x] Move bracket matching out of paint. The editor contribution owns
   the 50 ms deadline and the decoration collection. A full redraw
   invalidates every part. Release the scheduled request at the end of
   text preparation so events raised later survive a frame.
+- [x] Share `View.flushAccumulatedAndRenderNow` between the terminal
+  host and the view tests. With no dirty parts the scheduled request
+  ends before the viewport hint. Content widgets prepare all placements
+  before updating any node or calling `afterRender`.
 - [ ] Preserve the editor's `View`, `ViewPart`, `shouldRender`,
   `prepareRender`, `render` and scheduled flush sequence. Resize the existing
   window in place and keep inactive panes and tab state alive.
@@ -960,7 +968,9 @@ Make each checker change in the same change as the corresponding migration.
   cases run from `services/views/test/browser/viewsService.test.zig`
   through the shared TestWindow factory. Mounted notification center,
   toast and link cases run in `notificationsList.test.zig` from the TUI
-  root. Other mounted keyboard and terminal cases remain in TUI.
+  root. The Settings modal's restoration, group selection, tabs and
+  transfer cases use `services/editor/test/browser/modalEditorGroup.test.zig`.
+  Mounted keyboard and terminal cases remain in TUI.
 - [x] The benchmark default and help use `src/vs/workbench/browser/workbench.zig`.
 - [x] Run the before/after comparison with the same fixed baseline input.
 - [x] Update [design](design.md), [terminal UI](terminal-ui.md), the

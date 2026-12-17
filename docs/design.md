@@ -1153,6 +1153,11 @@ including cross-file problem navigation and the registered title menu.
 Contributed marker-hover actions use the owning editor's context. The hover
 accessible view exposes the current rendered parts, supports verbosity
 adjustment and restores focus to its originating editor.
+The Problems table uses the label service's workspace-relative file
+label for display and text filtering. Tree filtering matches the resource
+basename. Source, code and tree resource matches use `matchesFuzzy2`,
+with the port's ASCII case folding and UTF-8 byte offsets. Messages and
+table file labels use `matchesFuzzy`.
 Selecting a problem highlights its code range
 in the editor while the Problems view owns focus. Hover, completion, the
 navigation actions, breadcrumb symbols and document formatting are wired to the

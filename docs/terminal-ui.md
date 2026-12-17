@@ -1797,13 +1797,13 @@ The terminal view currently has no minimap surface that can display it.
   editor matcher, workspace folders stream through `rg --json` on a bounded
   worker, and parser context events are stored on `FileMatch` like upstream
   `surroundingContext`.
-- Content widgets use the terminal adaptation of upstream `IContentWidget`: the
-  widget reports a model position plus an `above`/`below` preference, and
-  `View.buildContentWidgets` converts it with the view model
-  (`Editor.viewPositionOfModelPosition`), maps the column to a cell (tabs, wide
-  characters and wrapping indent included), and places the box inside the text
-  area. This is the hover anchor route; the browser's pixel `ResizableContentWidget`
-  geometry becomes cell sizing and clamping. Mouse hit testing reports
+- Content widgets report a model position and ordered placement preferences.
+  `ViewContentWidgets.prepareRender` converts the anchors through the view
+  model and measures the visible ranges in cells, including tabs, wide
+  characters and wrapping indent. It calculates all placements before
+  `render` updates the retained containers and calls `afterRender`.
+  The hover anchor follows this route. The browser's pixel
+  `ResizableContentWidget` geometry becomes cell sizing and clamping. Mouse hit testing reports
   `CONTENT_TEXT`, `CONTENT_EMPTY` (with `isAfterLines` and a cell distance),
   `GUTTER_LINE_NUMBERS`, `GUTTER_LINE_DECORATIONS`, `STATUS`,
   `CONTENT_WIDGET` and `OVERLAY_WIDGET` through `View.mouseTargetAt`, which the
