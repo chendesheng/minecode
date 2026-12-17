@@ -176,15 +176,13 @@ pub const IDiffEditorViewState = struct {
 const contextkey = @import("../../../../platform/contextkey/common/contextkey.zig");
 
 /// Browser context keys are scoped to the widget DOM. One terminal command
-/// scope follows the active standalone or embedded control. Keep its URI
-/// strings alive until replacement, independent of gutter menu attachment.
+/// scope follows the active standalone or embedded control. The context
+/// service retains the URI strings independently of gutter menu attachment.
 pub const DiffEditorContextKeys = struct {
     widget: ?*DiffEditorWidget = null,
     comparing: contextkey.IContextKey,
     original: contextkey.IContextKey,
     modified: contextkey.IContextKey,
-    original_uri: []const u8 = "",
-    modified_uri: []const u8 = "",
 
     pub fn init(keys: contextkey.IContextKeyService) !@This() {
         return .{
@@ -196,43 +194,33 @@ pub const DiffEditorContextKeys = struct {
 
     pub fn activate(self: *@This(), widget: ?*DiffEditorWidget) void {
         if (self.widget == widget) return;
-        if (self.widget) |previous| {
-            previous.command_context = null;
-            self.clear(previous.allocator);
-        }
+        if (self.widget) |previous| previous.command_context = null;
         self.widget = widget;
-        if (widget) |current| {
-            current.command_context = self;
-            self.update(current);
-        }
+        const current = widget orelse return self.clear();
+        current.command_context = self;
+        self.update(current);
     }
 
-    fn clear(self: *@This(), allocator: Allocator) void {
+    fn clear(self: *@This()) void {
         self.original.reset();
         self.modified.reset();
         self.comparing.reset();
-        allocator.free(self.original_uri);
-        allocator.free(self.modified_uri);
-        self.original_uri = "";
-        self.modified_uri = "";
     }
 
     fn update(self: *@This(), widget: *DiffEditorWidget) void {
         const allocator = widget.allocator;
-        const model = widget.getViewModel() orelse return self.clear(allocator);
+        const model = widget.getViewModel() orelse return self.clear();
         self.comparing.set(.{ .boolean = model.movedTextToCompare() != null });
-        setUri(allocator, self.original, &self.original_uri, widget.original_editor.model.uri());
-        setUri(allocator, self.modified, &self.modified_uri, widget.modified_editor.model.uri());
+        setUri(allocator, self.original, widget.original_editor.model.uri());
+        setUri(allocator, self.modified, widget.modified_editor.model.uri());
     }
 
-    fn setUri(allocator: Allocator, key: contextkey.IContextKey, owned: *[]const u8, value: std.Uri) void {
+    fn setUri(allocator: Allocator, key: contextkey.IContextKey, value: std.Uri) void {
         var uri = @import("../../../../base/common/uri.zig").URI.fromStd(allocator, value) catch return;
         defer uri.deinit();
         const encoded = uri.toStringEncoded(allocator) catch return;
-        const previous = owned.*;
-        owned.* = encoded;
+        defer allocator.free(encoded);
         key.set(.{ .string = encoded });
-        allocator.free(previous);
     }
 };
 
