@@ -1035,7 +1035,7 @@ pub const TerminalWorkbench = struct {
             .media_status = .{ .allocator = allocator, .statusbar = &self.statusbar },
             .automatic_tasks = .{ .allocator = allocator, .window = &self.window_events, .commands = &self.commands, .output = &self.output_service },
             .tasks = .{ .allocator = allocator, .statusbar = &self.statusbar, .progress = &self.progress_service },
-            .scm_activity = .{ .scm_owner = &self.scm, .activity_service = &self.activity_service, .statusbar_service = &self.statusbar, .configuration = &self.configuration },
+            .scm_activity = .{ .scm_owner = &self.scm, .activity_service = &self.activity_service, .statusbar_service = &self.statusbar },
             .scm_resolver = .{ .allocator = allocator, .activities = &self.activity_service },
         });
         try self.editors.watchVisibleEditors(self.file_service_api, self.workspace);

@@ -137,12 +137,11 @@ pub const SCMContribution = struct {
         scm_owner: *SCMContribution,
         activity_service: *ActivityService,
         statusbar_service: *@import("../../../browser/parts/statusbar/statusbarPart.zig").StatusbarService,
-        configuration: *const ?*ConfigurationService,
     };
     pub fn createActiveRepositoryController(accessor: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor, args: *ActivityDependencies) !@import("../../../../base/common/lifecycle.zig").IDisposable {
         const owner = args.scm_owner;
         const events = try owner.ensureResourceEvents();
-        const controller = try SCMActiveRepositoryController.create(owner.allocator, (try accessor.get(scm.scm_service_id)).*, (try accessor.get(scm.scm_view_service_id)).*, events, args.activity_service, args.statusbar_service, args.configuration.*, (try accessor.get(@import("../../../../platform/contextkey/common/contextkey.zig").context_key_service_id)).*);
+        const controller = try SCMActiveRepositoryController.create(owner.allocator, (try accessor.get(scm.scm_service_id)).*, (try accessor.get(scm.scm_view_service_id)).*, events, args.activity_service, args.statusbar_service, (try accessor.get(configuration.configuration_service_id)).*, (try accessor.get(@import("../../../../platform/contextkey/common/contextkey.zig").context_key_service_id)).*);
         owner.activity = controller;
         return .from(SCMContribution, owner, disposeActiveRepositoryController);
     }
@@ -304,12 +303,10 @@ pub const SCMContribution = struct {
         if (self.configuration_listener) |listener| self.configuration_service.?.unlistenConfigurationChange(listener);
         self.configuration_listener = null;
         self.configuration_service = null;
-        if (self.activity) |activity| activity.detachConfiguration();
         if (self.changes) |view| view.detachConfiguration();
     }
 
     pub fn setConfiguration(self: *SCMContribution, service: ?*ConfigurationService) !void {
-        if (self.activity) |activity| try activity.setConfiguration(service);
         try self.setViewConfiguration(service);
     }
 

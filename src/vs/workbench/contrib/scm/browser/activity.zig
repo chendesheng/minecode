@@ -12,7 +12,7 @@
 // - There is no title service; title variables remain unported.
 const std = @import("std");
 const scm = @import("../common/scm.zig");
-const ConfigurationService = @import("../../../services/configuration/browser/configurationService.zig").ConfigurationService;
+const IConfigurationService = @import("../../../../platform/configuration/common/configuration.zig").IConfigurationService;
 const statusbar = @import("../../../browser/parts/statusbar/statusbarPart.zig");
 const statusbar_api = @import("../../../services/statusbar/browser/statusbar.zig");
 const ActivityService = @import("../../../services/activity/browser/activityService.zig").ActivityService;
@@ -58,10 +58,7 @@ pub const SCMActiveRepositoryController = struct {
     provider_entry: ?statusbar.EntryAccessor = null,
     status_arenas: [2]std.heap.ArenaAllocator,
     status_generation: usize = 0,
-    configuration_service: ?*ConfigurationService = null,
     count_badge_config: ?*platformObservable.ConfigurationObservable(CountBadgeMode) = null,
-    count_badge_reaction: ?*autorunModule.AutorunObserver(void) = null,
-    count_badge_mode: *@import("../../../../base/common/observableInternal/observables/observableValue.zig").ObservableValue(CountBadgeMode, void) = undefined,
     count: usize = 0,
     badge_buffer: [32]u8 = undefined,
     context_keys: ?contextkey.IContextKeyService = null,
@@ -88,7 +85,7 @@ pub const SCMActiveRepositoryController = struct {
         resource_events: *event.Emitter(void),
         activity_service: *ActivityService,
         statusbar_service: *statusbar.StatusbarService,
-        config: ?*ConfigurationService,
+        config: ?IConfigurationService,
         context_keys: ?contextkey.IContextKeyService,
     ) !*SCMActiveRepositoryController {
         const self = try allocator.create(SCMActiveRepositoryController);
@@ -117,8 +114,10 @@ pub const SCMActiveRepositoryController = struct {
             allocator.destroy(self);
         }
 
-        self.count_badge_mode = try @import("../../../../base/common/observableInternal/observables/observableValue.zig").observableValue(CountBadgeMode, void, allocator, "SCMActiveRepositoryController.countBadgeConfig", .all, null);
-        errdefer self.count_badge_mode.destroy();
+        if (config) |service| {
+            self.count_badge_config = try platformObservable.observableConfigValue(CountBadgeMode, allocator, service, "scm.countBadge", .all, null);
+        }
+        errdefer if (self.count_badge_config) |value| value.destroy();
 
         if (views.on_did_change_visible_repositories) |changes| {
             self.selection_observable = try observableFromEvent.observableFromEventOpts(scm.VisibleRepositoryChange, void, allocator, .{ .debug_name = "SCMVisibleRepositories.selection", .equality = deps.alwaysFalse(void) }, changes, self, selectionValue, null);
@@ -192,49 +191,8 @@ pub const SCMActiveRepositoryController = struct {
         self.context_autorun = try autorunModule.autorun(allocator, self, ContextRun.run, null);
         errdefer self.context_autorun.destroy();
 
-        try self.setConfiguration(config);
         return self;
     }
-
-    pub fn detachConfiguration(self: *SCMActiveRepositoryController) void {
-        if (self.count_badge_reaction) |reaction| reaction.destroy();
-        self.count_badge_reaction = null;
-        if (self.count_badge_config) |config| config.destroy();
-        self.count_badge_config = null;
-        self.configuration_service = null;
-    }
-
-    /// Kept for the contribution's window-configuration hook. The badge mode
-    /// is mirrored into an observable so destroying the configuration
-    /// observable never happens while the badge derived still observes it.
-    pub fn setConfiguration(self: *SCMActiveRepositoryController, config: ?*ConfigurationService) !void {
-        self.detachConfiguration();
-        self.configuration_service = config;
-        if (config) |service| {
-            const config_observable = try platformObservable.observableConfigValue(
-                CountBadgeMode,
-                self.allocator,
-                service.interface(),
-                "scm.countBadge",
-                .all,
-                null,
-            );
-            self.count_badge_config = config_observable;
-            self.count_badge_reaction = autorunModule.autorun(self.allocator, self, ConfigRun.run, null) catch |err| {
-                config_observable.destroy();
-                self.count_badge_config = null;
-                return err;
-            };
-        }
-    }
-
-    const ConfigRun = struct {
-        fn run(self: *SCMActiveRepositoryController, reader: *autorunModule.AutorunReader) !void {
-            const config = self.count_badge_config orelse return;
-            const mode = config.observable().read(&reader.reader);
-            self.count_badge_mode.set(mode, null, null);
-        }
-    };
 
     fn repositoriesValue(self: *SCMActiveRepositoryController, _: ?*scm.ISCMRepository) anyerror![]const scm.ISCMRepository {
         return self.scm_service.repositories();
@@ -262,7 +220,7 @@ pub const SCMActiveRepositoryController = struct {
     }
 
     fn countBadgeValue(self: *SCMActiveRepositoryController, reader: *derivedModule.DerivedReader(void)) !usize {
-        const mode = self.count_badge_mode.observable().read(reader);
+        const mode: CountBadgeMode = if (self.count_badge_config) |config| config.observable().read(reader) else .all;
         if (mode == .off) return 0;
         const repositories = self.visible_repositories.observable().read(reader);
         _ = self.resource_signal.observable().read(reader);
@@ -457,9 +415,8 @@ pub const SCMActiveRepositoryController = struct {
         self.badge_autorun.destroy();
         if (self.active_name_key) |*key| key.dispose();
         if (self.branch_name_key) |*key| key.dispose();
-        self.detachConfiguration();
-        self.count_badge_mode.destroy();
         self.count_badge.destroy();
+        if (self.count_badge_config) |config| config.destroy();
         self.resource_signal.destroy();
         self.visible_repositories.destroy();
         self.visible_entries.deinit(self.allocator);
