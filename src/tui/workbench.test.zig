@@ -6494,8 +6494,8 @@ test "Workbench: Settings category selection preserves the navigator and filters
     defer allocator.free(path);
     try wb.setUserSettingsPaths(&.{path});
     wb.theme_controller.theme_palette = try allocator.create(theme_colors_mod.ThemeColors);
-    wb.theme_controller.theme_palette.?.* = theme_colors_mod.ThemeColors.init(theme).withIcons(wb.icon_presentation.interface());
-    wb.icon_presentation.font_mode = .nerd;
+    wb.theme_controller.theme_palette.?.* = theme_colors_mod.ThemeColors.init(theme).withIcons(wb.theme_controller.icon_presentation.interface());
+    wb.theme_controller.icon_presentation.font_mode = .nerd;
     try wb.commands.execute("workbench.action.openSettings");
     const pane = @import("../vs/workbench/contrib/preferences/browser/settingsEditor2.zig").fromTab(wb.activeTab().?).?;
     try paintSettingsPane(wb, pane, 115, 32);
@@ -6506,7 +6506,7 @@ test "Workbench: Settings category selection preserves the navigator and filters
     } else return error.TestUnexpectedResult;
     const arrow_cell = wb.ui_window.grid().index(0, 2 + editor_index);
     try std.testing.expectEqual(@as(u32, 0xeab6), wb.ui_window.grid().cluster[arrow_cell]);
-    wb.icon_presentation.font_mode = .plain;
+    wb.theme_controller.icon_presentation.font_mode = .plain;
     try paintSettingsPane(wb, pane, 115, 32);
     try std.testing.expectEqual(@as(u32, '▸'), wb.ui_window.grid().cluster[arrow_cell]);
     const siblings = pane.toc.rows.items.len;
@@ -6539,7 +6539,7 @@ test "Workbench: Settings category selection preserves the navigator and filters
     try std.testing.expectEqual(editor_count, pane.toc.rows.items[editor_index].group.count);
     try paintSettingsPane(wb, pane, 115, 32);
     try std.testing.expectEqual(@as(u32, '▾'), wb.ui_window.grid().cluster[arrow_cell]);
-    wb.icon_presentation.font_mode = .nerd;
+    wb.theme_controller.icon_presentation.font_mode = .nerd;
     try paintSettingsPane(wb, pane, 115, 32);
     try std.testing.expectEqual(@as(u32, 0xeab4), wb.ui_window.grid().cluster[arrow_cell]);
     try std.testing.expect(!pane.search_box.focused);
@@ -7084,8 +7084,8 @@ test "Workbench: settings search actions clear pending input, preserve words and
     const wb = window.workbench;
     try wb.setUserSettingsPaths(&.{});
     wb.theme_controller.theme_palette = try a.create(theme_colors_mod.ThemeColors);
-    wb.theme_controller.theme_palette.?.* = theme_colors_mod.ThemeColors.init(theme).withIcons(wb.icon_presentation.interface());
-    wb.icon_presentation.font_mode = .nerd;
+    wb.theme_controller.theme_palette.?.* = theme_colors_mod.ThemeColors.init(theme).withIcons(wb.theme_controller.icon_presentation.interface());
+    wb.theme_controller.icon_presentation.font_mode = .nerd;
     try wb.commands.execute("workbench.action.openSettings");
     const pane = @import("../vs/workbench/contrib/preferences/browser/settingsEditor2.zig").fromTab(wb.activeTab().?).?;
     try paintSettingsPane(wb, pane, 100, 24);
@@ -7120,7 +7120,7 @@ test "Workbench: settings search actions clear pending input, preserve words and
     try std.testing.expect(try pane.handleKey(&.{ .key = .{ .text = "word wrap" } }));
     try std.testing.expect(try pane.handleKey(&.{ .key = .escape }));
     try std.testing.expectEqualStrings("", pane.search_box.getValue());
-    wb.icon_presentation.font_mode = .plain;
+    wb.theme_controller.icon_presentation.font_mode = .plain;
     try paintSettingsPane(wb, pane, 34, 20);
     try std.testing.expectEqual(@as(u32, '×'), grid.cluster[grid.index(29, 0)]);
     try std.testing.expectEqual(@as(u32, '▽'), grid.cluster[grid.index(32, 0)]);
@@ -22655,7 +22655,7 @@ test "Workbench: Refactor Preview panel uses labels by default and registered ic
     defer theme.deinit();
     workbench.theme_controller.theme_palette = try allocator.create(theme_colors_mod.ThemeColors);
     workbench.theme_controller.theme_palette.?.* = theme_colors_mod.ThemeColors.init(theme);
-    workbench.theme_controller.theme_palette.?.icons = workbench.icon_presentation.interface();
+    workbench.theme_controller.theme_palette.?.icons = workbench.theme_controller.icon_presentation.interface();
 
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
@@ -22675,7 +22675,7 @@ test "Workbench: Refactor Preview panel uses labels by default and registered ic
 
     // The presentation is shared with the palette, so switching the mode is
     // visible to the next resolve without rebuilding the panel.
-    workbench.icon_presentation.font_mode = .plain;
+    workbench.theme_controller.icon_presentation.font_mode = .plain;
     try renderFrame(workbench, &out.writer);
     const plain_title = try findPanelTitleRow(allocator, workbench);
     defer allocator.free(plain_title);
@@ -22736,6 +22736,7 @@ test "Workbench: status bar renders Nerd Font codicons and updates on iconMode c
     // Switching iconMode to plain invalidates the cached status bar and
     // repaints the plain fallback glyphs.
     try workbench.setUserConfigurationValue("workbench.iconMode", .{ .string = "plain" });
+    try std.testing.expectEqual(.plain, workbench.theme_controller.icon_presentation.font_mode);
     try renderFrame(workbench, &out.writer);
 
     const plain_row = try workbench.ui_window.grid().rowText(allocator, workbench.statusbar.main_part.rect.y.snap());

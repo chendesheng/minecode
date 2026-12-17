@@ -8,6 +8,8 @@ const Io = std.Io;
 const dispatch = @import("../../../../base/common/windowDispatch.zig");
 const theme_service_mod = @import("workbenchThemeService.zig");
 const ThemeService = theme_service_mod.ThemeService;
+const config = @import("../../../../platform/configuration/common/configuration.zig");
+const IconPresentation = @import("iconPresentation.zig").IconPresentation;
 const theme = @import("../../../../platform/theme/common/themeService.zig");
 const syntax_theme_mod = @import("syntaxTheme.zig");
 const SyntaxTheme = syntax_theme_mod.SyntaxTheme;
@@ -49,8 +51,7 @@ pub const Host = struct {
     prepare_theme_service: *const fn (*anyopaque, *ThemeService) anyerror!void,
     attach_theme_service: *const fn (*anyopaque, *ThemeService) anyerror!void,
     ensure_configuration: *const fn (*anyopaque) void,
-    sync_icon_presentation: *const fn (*anyopaque) void,
-    decorate_palette: *const fn (*anyopaque, *ThemeColors) void,
+    refresh_icon_entries: *const fn (*anyopaque) void,
     apply_theme_to_parts: *const fn (*anyopaque, ?*const ThemeColors) void,
     refresh_open_views: *const fn (*anyopaque) void,
     on_file_icon_theme_changed: *const fn (*anyopaque) anyerror!void,
@@ -59,6 +60,9 @@ pub const Host = struct {
 
 pub const Controller = struct {
     host: Host,
+    configuration: *const config.IConfigurationService,
+    configuration_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
+    icon_presentation: IconPresentation,
     theme_service: ?*ThemeService = null,
     api: theme.IThemeService = undefined,
     syntax_theme: SyntaxTheme = .{},
@@ -67,6 +71,8 @@ pub const Controller = struct {
     theme_palette: ?*ThemeColors = null,
 
     pub fn deinit(self: *Controller) void {
+        if (self.configuration_listener) |listener| listener.dispose();
+        self.configuration_listener = null;
         if (self.theme_palette) |palette| self.host.allocator.destroy(palette);
         self.theme_palette = null;
         if (self.syntax_theme_ready) syntax_theme_mod.deinit(&self.syntax_theme);
@@ -94,8 +100,15 @@ pub const Controller = struct {
         _ = try service.onDidProductIconThemeChange.listenSignal(self, onProductIconThemeChanged);
         self.theme_service = service;
         errdefer self.theme_service = null;
+        if (self.configuration.on_did_change_configuration) |changes| {
+            self.configuration_listener = try changes.listenDisposable(self, onConfigurationChanged);
+        }
+        errdefer if (self.configuration_listener) |listener| {
+            listener.dispose();
+            self.configuration_listener = null;
+        };
         try self.host.attach_theme_service(self.host.context, service);
-        self.host.sync_icon_presentation(self.host.context);
+        self.syncIconPresentation();
         return service;
     }
 
@@ -126,18 +139,36 @@ pub const Controller = struct {
         try self.host.on_file_icon_theme_changed(self.host.context);
     }
 
+    // Minecode chooses glyphs in place of the browser font fallback. A new
+    // settings model invalidates the mode even without individual key changes.
+    fn onConfigurationChanged(change: config.Change, self: *Controller) !void {
+        if (change.keys.len != 0 or change.overrides.len != 0) {
+            if (!config.affectsConfiguration(change, theme_service_mod.ThemeSettings.ICON_MODE)) return;
+        }
+        self.syncIconPresentation();
+        self.host.request_frame(self.host.context);
+    }
+
+    fn syncIconPresentation(self: *Controller) void {
+        const service = self.theme_service orelse return;
+        const mode = self.configuration.getString(theme_service_mod.ThemeSettings.ICON_MODE) orelse "nerd";
+        self.icon_presentation.product_theme = service.getProductIconTheme();
+        self.icon_presentation.font_mode = if (std.mem.eql(u8, mode, "plain")) .plain else .nerd;
+        self.host.refresh_icon_entries(self.host.context);
+    }
+
     fn onProductIconThemeChanged(self: *Controller) !void {
-        self.host.sync_icon_presentation(self.host.context);
+        self.syncIconPresentation();
         self.host.request_frame(self.host.context);
     }
 
     fn onColorThemeChanged(_: void, self: *Controller) !void {
         const service = self.theme_service orelse return;
         self.refreshSyntaxTheme(true);
-        self.host.sync_icon_presentation(self.host.context);
+        self.syncIconPresentation();
         const palette = try self.host.allocator.create(ThemeColors);
         palette.* = ThemeColors.init(service.getActiveTheme());
-        self.host.decorate_palette(self.host.context, palette);
+        palette.icons = self.icon_presentation.interface();
         const previous = self.theme_palette;
         self.theme_palette = palette;
         self.host.apply_theme_to_parts(self.host.context, palette);

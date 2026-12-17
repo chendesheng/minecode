@@ -103,7 +103,6 @@ const textmate_feature_mod = @import("../services/textMate/browser/textMateToken
 const TokenizationRegistry = @import("../../editor/common/tokenizationRegistry.zig").TokenizationRegistry;
 const theme_colors_mod = @import("../browser/themeColors.zig");
 const icon_registry_mod = @import("../../platform/theme/common/iconRegistry.zig");
-const icon_presentation_mod = @import("../services/themes/browser/iconPresentation.zig");
 const codicons = @import("../../base/common/codicons.zig");
 const SettingsWatcher = configuration_mod.SettingsWatcher;
 const IDisposable = @import("../../base/common/lifecycle.zig").IDisposable;
@@ -350,7 +349,6 @@ pub const TerminalWorkbench = struct {
     /// registry is owned here so contributions can register feature icons;
     /// the presentation is pointed at the active product icon theme and mode.
     icon_registry: icon_registry_mod.IconRegistry,
-    icon_presentation: icon_presentation_mod.IconPresentation,
     /// Process-wide async TextMate tokenizer. Created lazily by
     /// `enableAsyncTokenization`, so tests keep the synchronous fallback.
     textmate_background: ?*textmate_background_mod.Factory = null,
@@ -481,8 +479,11 @@ pub const TerminalWorkbench = struct {
         self.icon_registry = icon_registry_mod.IconRegistry.init(allocator);
         errdefer self.icon_registry.deinit();
         try self.icon_registry.seedCatalog();
-        self.icon_presentation = .{ .registry = &self.icon_registry };
-        self.theme_controller = .{ .host = themeLifecycleHost(self) };
+        self.theme_controller = .{
+            .host = themeLifecycleHost(self),
+            .icon_presentation = .{ .registry = &self.icon_registry },
+            .configuration = &self.configuration_api,
+        };
         self.textmate_background = null;
         self.rows = surface.document().rows;
         self.terminal_controller.initInPlace(terminalWindowHost(self), options.pty_host);
@@ -653,6 +654,7 @@ pub const TerminalWorkbench = struct {
         try @import("../workbench.common.main.zig").registerConfigurationMigrations(&self.configuration_migrations.registry);
         self.configuration_binding = .init(allocator);
         errdefer self.configuration_binding.deinit();
+        errdefer self.theme_controller.deinit();
         self.configuration_api = self.configuration_binding.interface();
         try self.lists.bindConfiguration(self.configuration_api);
         self.configuration_context = .init(allocator, &self.context_keys, self.configuration_api);
@@ -2287,10 +2289,6 @@ pub const TerminalWorkbench = struct {
 
     fn onWorkbenchConfigurationChange(change: configuration_mod.Change, self: *TerminalWorkbench) !void {
         const config = @import("../../platform/configuration/common/configuration.zig");
-        if (config.affectsConfiguration(change, theme_service_mod.ThemeSettings.ICON_MODE)) {
-            self.syncIconPresentation();
-            self.requestFrame();
-        }
         if (config.affectsConfiguration(change, "scm") or config.affectsConfiguration(change, "git") or
             config.affectsConfiguration(change, "explorer.decorations") or config.affectsConfiguration(change, "workbench.tree.renderIndentGuides"))
         {
@@ -2869,13 +2867,7 @@ pub const TerminalWorkbench = struct {
         return self.theme_controller.ensureThemesForPicker();
     }
 
-    /// Points the presentation at the active product icon theme and reads the
-    /// terminal font mode. Invalidates cached status-bar surfaces and
-    /// pre-formatted icon status entries so a mode or product-icon-theme change
-    /// repaints immediately.
-    fn syncIconPresentation(self: *TerminalWorkbench) void {
-        self.icon_presentation.product_theme = if (self.theme_controller.theme_service) |service| service.getProductIconTheme() else null;
-        self.icon_presentation.font_mode = self.iconFontMode();
+    fn refreshIconEntries(self: *TerminalWorkbench) void {
         self.statusbar.main_part.invalidate();
         if (self.theme_controller.theme_palette) |palette| {
             const icon_presenter = palette.icons;
@@ -2883,15 +2875,6 @@ pub const TerminalWorkbench = struct {
             if (self.markers_controller.markers_status) |status| status.setIconPresenter(icon_presenter);
             if (self.contributions.getIfCreated(LanguageStatusContribution)) |contribution| contribution.setIconPresenter(icon_presenter);
         }
-    }
-
-    fn iconFontMode(self: *TerminalWorkbench) icon_presentation_mod.FontMode {
-        const config = self.configuration orelse return .nerd;
-        const value = config.getValue(theme_service_mod.ThemeSettings.ICON_MODE, .{}) orelse return .nerd;
-        return switch (value.*) {
-            .string => |text| if (std.mem.eql(u8, text, "plain")) .plain else .nerd,
-            else => .nerd,
-        };
     }
 
     fn applyThemeToParts(self: *TerminalWorkbench, palette: ?*const theme_colors_mod.ThemeColors) void {
@@ -3332,14 +3315,9 @@ fn themeEnsureConfiguration(context: *anyopaque) void {
     self.ensureConfiguration() catch {};
 }
 
-fn themeSyncIconPresentation(context: *anyopaque) void {
+fn themeRefreshIconEntries(context: *anyopaque) void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    self.syncIconPresentation();
-}
-
-fn themeDecoratePalette(context: *anyopaque, palette: *theme_colors_mod.ThemeColors) void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    palette.icons = self.icon_presentation.interface();
+    self.refreshIconEntries();
 }
 
 fn themeApplyToParts(context: *anyopaque, palette: ?*const theme_colors_mod.ThemeColors) void {
@@ -3375,8 +3353,7 @@ fn themeLifecycleHost(workbench: *TerminalWorkbench) theme_controller_mod.Host {
         .prepare_theme_service = themePrepareService,
         .attach_theme_service = themeAttachService,
         .ensure_configuration = themeEnsureConfiguration,
-        .sync_icon_presentation = themeSyncIconPresentation,
-        .decorate_palette = themeDecoratePalette,
+        .refresh_icon_entries = themeRefreshIconEntries,
         .apply_theme_to_parts = themeApplyToParts,
         .refresh_open_views = themeRefreshOpenViews,
         .on_file_icon_theme_changed = themeOnFileIconThemeChanged,
