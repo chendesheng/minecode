@@ -380,15 +380,25 @@ pub const View = struct {
 
     /// Upstream coordinated-rendering stage 1: notify every dirty part before
     /// the text pass and reset the pending-part collection.
-    pub fn prepareRenderText(self: *View, viewport: *const ViewportData) void {
+    pub fn prepareRenderText(self: *View, viewport: *const ViewportData) bool {
+        // Release the scheduled request even when no part needs rendering.
+        // Events during the following stages must request another frame.
+        defer self.finishPreparingText();
         self.pending_parts.clearRetainingCapacity();
+        if (!self.hasDirtyParts()) return false;
         self.context.view_model.setViewport(viewport.startLineNumber, viewport.endLineNumber, viewport.centeredLineNumber);
         for (self.view_parts.items) |part| {
             if (part.handler.shouldRender()) part.onBeforeRender(viewport);
         }
-        // This is where upstream's scheduled-render token is released; later
-        // events in the same frame see no pending frame and request another.
-        self.finishPreparingText();
+        return true;
+    }
+
+    fn hasDirtyParts(self: *const View) bool {
+        if (self.view_lines.shouldRender()) return true;
+        for (self.view_parts.items) |part| if (part.handler.shouldRender()) return true;
+        // Dynamic overlays are registered separately in the terminal view.
+        for (self.content_overlays.items) |overlay| if (overlay.handler.shouldRender()) return true;
+        return false;
     }
 
     /// Upstream coordinated-rendering stage 2: render the text lines and
@@ -426,10 +436,9 @@ pub const View = struct {
         self.pending_parts.clearRetainingCapacity();
     }
 
-    /// Port of upstream `View._flushAccumulatedAndRenderNow`, kept as the
-    /// single-call entry point for tests and simple hosts.
-    pub fn renderText(self: *View, viewport: *const ViewportData, sb: ?*StringBuilder) !void {
-        self.prepareRenderText(viewport);
+    /// Port of upstream `View._flushAccumulatedAndRenderNow`.
+    pub fn flushAccumulatedAndRenderNow(self: *View, viewport: *const ViewportData, sb: ?*StringBuilder) !void {
+        if (!self.prepareRenderText(viewport)) return;
         try self.renderTextLines(viewport, sb);
         self.prepareRender(viewport);
         self.renderParts(viewport);
@@ -689,7 +698,7 @@ test "view renders lines and drives view parts" {
 
     var sb = try StringBuilder.init(allocator, 16);
     defer sb.deinit();
-    try view.renderText(&fixture.viewport, &sb);
+    try view.flushAccumulatedAndRenderNow(&fixture.viewport, &sb);
     try testing.expectEqualStrings("hello", sb.build());
     try testing.expectEqual(@as(usize, 1), part.prepared);
     try testing.expectEqual(@as(usize, 1), part.rendered);
@@ -697,19 +706,21 @@ test "view renders lines and drives view parts" {
     // A second render only renders parts that ask for it; the text view lines
     // were marked rendered and do not append their text again.
     sb.reset();
-    try view.renderText(&fixture.viewport, &sb);
+    try view.flushAccumulatedAndRenderNow(&fixture.viewport, &sb);
     try testing.expectEqualStrings("", sb.build());
     try testing.expectEqual(@as(usize, 1), part.prepared);
 
+    try testing.expectEqual(1, fixture.view_model.viewport_hint_calls);
     view.view_lines.forceShouldRender();
-    try view.renderText(&fixture.viewport, &sb);
+    try view.flushAccumulatedAndRenderNow(&fixture.viewport, &sb);
+    try testing.expectEqual(2, fixture.view_model.viewport_hint_calls);
     try testing.expectEqualStrings("hello", sb.build());
     try testing.expectEqual(1, part.rendered);
 
     sb.reset();
     view.forceShouldRender();
     try testing.expect(view.shouldRender());
-    try view.renderText(&fixture.viewport, &sb);
+    try view.flushAccumulatedAndRenderNow(&fixture.viewport, &sb);
     try testing.expectEqualStrings("hello", sb.build());
     try testing.expectEqual(2, part.prepared);
     try testing.expectEqual(2, part.rendered);
@@ -776,7 +787,7 @@ test "view exposes line widths, cell offsets and width cache reset" {
     defer sb.deinit();
 
     try testing.expect(view.getOffsetForColumn(1, 3) == null);
-    try view.renderText(&fixture.viewport, &sb);
+    try view.flushAccumulatedAndRenderNow(&fixture.viewport, &sb);
     try testing.expectEqual(@as(i32, 5), view.getLineWidth(1));
     try testing.expectEqual(@as(f64, 4), view.getOffsetForColumn(1, 3).?);
     // Invalid positions are validated before conversion, like upstream.
@@ -806,7 +817,7 @@ test "view is a view event handler and schedules render on events" {
 
     try testing.expect(fixture.view_model.added_handlers >= 1);
     try testing.expect(view.shouldRender());
-    view.prepareRenderText(&fixture.viewport);
+    try testing.expect(view.prepareRenderText(&fixture.viewport));
     try testing.expect(!view.shouldRender());
 
     view.handleEvents(&[_]ViewEvent{
@@ -828,7 +839,7 @@ test "view keeps an event raised during rendering for the next frame" {
 
     var sb = try StringBuilder.init(allocator, 16);
     defer sb.deinit();
-    view.prepareRenderText(&fixture.viewport);
+    try testing.expect(view.prepareRenderText(&fixture.viewport));
     try testing.expectEqual(@as(usize, 1), fixture.view_model.viewport_hint_calls);
     try testing.expectEqual(fixture.viewport.startLineNumber, fixture.view_model.viewport_hint_start);
     try testing.expectEqual(fixture.viewport.endLineNumber, fixture.view_model.viewport_hint_end);
@@ -848,10 +859,9 @@ test "view keeps an event raised during rendering for the next frame" {
     view.renderParts(&fixture.viewport);
     try testing.expect(view.shouldRender());
 
-    // The next frame consumes the request and clears the token normally.
-    view.prepareRenderText(&fixture.viewport);
-    try view.renderTextLines(&fixture.viewport, &sb);
-    view.prepareRender(&fixture.viewport);
-    view.renderParts(&fixture.viewport);
+    // A composition event schedules a frame without dirtying a part.
+    // Consume the request without sending another viewport hint.
+    try view.flushAccumulatedAndRenderNow(&fixture.viewport, &sb);
+    try testing.expectEqual(@as(usize, 1), fixture.view_model.viewport_hint_calls);
     try testing.expect(!view.shouldRender());
 }

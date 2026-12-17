@@ -678,7 +678,7 @@ pub const TerminalViewHost = struct {
         // `ViewLines` is dirtied by the view events (scroll/tokens/decorations/
         // cursor), as upstream; do not force a full render here. The by-value
         // viewport record is refreshed every pass because the parts query it
-        // after `View.renderText` returns.
+        // after the coordinated render returns.
         self.view.getViewLines().setViewportData(&viewport);
 
         // A viewport resize changes the visible range without a guide-relevant
@@ -712,13 +712,7 @@ pub const TerminalViewHost = struct {
         // data, so no text buffer is accumulated here.
         const ruler = &self.view.scrollbar.overview;
         ruler.setHeight(if (self.editor.scrollbar_width > 0) self.editor.textHeight() else 0);
-        // Upstream coordinated rendering: onBeforeRender -> renderText ->
-        // prepareRender -> render. Keeping the stages separate lets every
-        // registered part and content overlay participate in the same order.
-        self.view.prepareRenderText(&viewport);
-        try self.view.renderTextLines(&viewport, null);
-        self.view.prepareRender(&viewport);
-        self.view.renderParts(&viewport);
+        try self.view.flushAccumulatedAndRenderNow(&viewport, null);
         if (ruler.render_error) |err| {
             ruler.render_error = null;
             ruler.base.handler.forceShouldRender();
