@@ -3189,7 +3189,10 @@ test-owned window and read its grid after `paintFrame()`.
    status. Registered parts now own margin, scrollbars, zones and widgets.
    They borrow document roots during the coordinated flush. A ruler change
    requests the shared scrollbar cells. Glyphs and margin overlays share
-   retained gutter rows. A failed DOM write schedules another flush.
+   retained gutter rows. Content and margin overlays own independent
+   ViewParts. The terminal projects their typed ranges onto the same rows
+   as text and glyphs. Each line resolves guide colors and checks ruler
+   occlusion in cells. A failed DOM write schedules another flush.
    A widget layout request targets its content or overlay host. A general
    invalidation only schedules the view. Geometry, theme and an explicit
    refresh can affect both hosts. The standalone status row remains a

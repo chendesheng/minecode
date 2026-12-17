@@ -4482,7 +4482,9 @@ a palette item.
   changes. The browser would recascade CSS. Minecode reuses the line
   elements and repaints runs with resolved colors. Margin, scrollbar,
   zones and widget hosts update their own retained nodes in the part pass.
+  Both overlay groups prepare their dirty children through ViewPart.
   Shared cells require the margin and scrollbar to consider child requests.
+  Each visible line consumes its own guides and decoration backgrounds.
   Controllers request layout by widget ID on the appropriate host.
   Scheduling the view alone leaves clean hosts alone. See R2 in the
   [view audit](view-audit.md).

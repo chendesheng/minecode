@@ -656,8 +656,10 @@ on allocations and input latency at the next release checkpoint.
 - [x] Route changes in Find, hover, suggest, rename, messages, sticky
   scroll, color picker, inline and observable widgets through content
   or overlay layout. A general invalidation leaves clean hosts alone.
-- [ ] Finish moving overlay preparation into the view and controller
-  lifecycles. Retain their nodes across frames.
+- [x] Prepare content and margin overlays through their own ViewParts.
+  Each group collects dirty children before calling them. The editor
+  retains the line, gutter and widget roots. See R2 and C7 in the
+  [view audit](view-audit.md) for terminal cell projection.
 - [x] The generic host label list and `removeHostLabels` are gone.
   The registered parts, views and controls own their labels. Integration
   tests cover retained list search, tree find, Problems filters and
@@ -2522,3 +2524,16 @@ the remaining widget invalidation and overlay container differences.
 The same batch at `1b0fdb9e2` passed 134/134 steps and 975/975 tests
 after splitting widget layout requests. This run predates the shared
 stdin reader in `d213ae927`.
+
+### Overlay and preferences batches on 2026-12-17
+
+On macOS arm64, Zig 0.17.1, the first pager batch rejected direct
+framebuffer types in test helpers and a shadowed event name. At
+`e2519e00e`, `zig build check-tests check-workbench test-tui -Dtest-filter=pager -Dfast-dev -j3 --summary all`
+passed 130/130 steps and seven tests including the late editor switch.
+
+At `ec49c9d0e`, `zig build test-view check-workbench test-tui -Dtest-filter=preferences.test.browser -Dfast-dev -j3 --summary all`
+passed 123/123 steps and 1,010 tests. The fixed view filters selected
+984 tests. The TUI filter selected 26 preferences cases. These runs
+cover the new overlay parts and per-line projection. The installed
+checks and latency measurements above predate these changes.

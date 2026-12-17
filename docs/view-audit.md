@@ -13,45 +13,45 @@ fix (or the documented terminal exception), and the tests that cover it.
 
 | Interaction | Owner and evidence | Remaining work |
 | --- | --- | --- |
-| Mounted editor | `terminalEditorView.zig:1870` captures widget presses and `terminalEditorView.zig:1884` handles bubbling on the view root. `src/tui/workbench.test.zig:895`, `:1348`, `:10675` and `:24255` cover repeat presentation, wheel focus, split caret placement and hover selection. | `editorPart.zig:1084` and `editorGroupView.zig:1262` still resolve local events for composite panes. |
-| Editor keydown | `terminalEditorView.zig:1917` relays the original event through ViewController. `src/tui/workbench.test.zig:7115` checks cancellation of keydown and Tab. | `editorPane.zig:826` applies the uncanceled input. `editorPart.zig:1060` handles sequential focus. The terminal has no separate browser text input event. |
-| Group order and focus | `editorGroupView.zig:394` observes container focus. `src/tui/workbench.test.zig:1845` verifies group index changes. | Group selection still uses the active workbench part. |
+| Mounted editor | `terminalEditorView.zig:1848` captures widget presses and `terminalEditorView.zig:1862` handles bubbling on the view root. `src/tui/workbench.test.zig:904`, `:1357`, `:10684` and `:24264` cover repeat presentation, wheel focus, split caret placement and hover selection. | `editorPart.zig:1084` and `editorGroupView.zig:1262` still resolve local events for composite panes. |
+| Editor keydown | `terminalEditorView.zig:1895` relays the original event through ViewController. `src/tui/workbench.test.zig:7124` checks cancellation of keydown and Tab. | `editorPane.zig:826` applies the uncanceled input. `editorPart.zig:1060` handles sequential focus. The terminal has no separate browser text input event. |
+| Group order and focus | `editorGroupView.zig:394` observes container focus. `src/tui/workbench.test.zig:1854` verifies group index changes. | Group selection still uses the active workbench part. |
 | Pointer capture | `ui/src/runtime/window_queue.zig:242` delivers reports from DesktopMain and focus hints. `ui/tests/window_queue.zig` checks delivery through capture. | Single terminal pointer. The window cancels capture on blur and geometry changes. |
-| Focus hints | `src/tui/workbench.test.zig:24478` verifies removing and reassigning F4. `:24561` covers wheel and resize dismissal, cursor restoration and listener reuse. `hints.test.zig` checks both Multi Diff sides. | Synthetic clicks still require terminal coordinate conversion. |
+| Focus hints | `src/tui/workbench.test.zig:24487` verifies removing and reassigning F4. `:24570` covers wheel and resize dismissal, cursor restoration and listener reuse. `hints.test.zig` checks both Multi Diff sides. | Synthetic clicks still require terminal coordinate conversion. |
 | Inline suggestions | `inlineCompletions/browser/controller/commands.zig` registers editor bindings. `scripts/e2e/extensions/inline-completion.e2e` checks dismissal, explicit trigger, acceptance and saved text. | The resolver uses one window context. Cycling and partial acceptance remain open. |
-| Window bars | `statusbarPart.zig:588` clears hover. `src/tui/workbench.test.zig:6926`, `:11400` and `scripts/e2e/cases/window-bars.e2e` exercise press, repaint, release, Manage and return to editing. | `builtinExtensionHost.zig:644` captures prompt input. `statusbarPart.zig:376` mounts the prompt before paint. Its entry still dispatches to the built-in extension. |
+| Window bars | `statusbarPart.zig:588` clears hover. `src/tui/workbench.test.zig:6935`, `:11409` and `scripts/e2e/cases/window-bars.e2e` exercise press, repaint, release, Manage and return to editing. | `builtinExtensionHost.zig:644` captures prompt input. `statusbarPart.zig:376` mounts the prompt before paint. Its entry still dispatches to the built-in extension. |
 | Empty pane message | `paneCompositePart.zig` changes visibility at composite transitions and layout. `paneCompositePart.test.zig` removes the last item and opens a replacement. TUI checks late registration and terminal attachment before paint. | A registered descriptor can lack a live body. The terminal keeps its existing text for an unavailable body. |
 | View context | `viewsService.test.zig` checks the visibility key during each event, repeated focus, a late blur, Outline collapse and panel restore. `viewPaneContainer.test.zig` checks listener removal and focus loss on collapse. The SCM header test checks the registered Graph ID on click. | Extensions has a fixed search header above registered list panes. |
 | Search lifetime | `viewsService.test.zig` checks blur, repeated focus, workspace replacement and reopening. `workbench.test.zig` runs Search Editor before Search and checks service reuse. | Search still uses a local activity alias. |
 | Output | `terminalTaskSystem.integration.test.zig` opens the active channel with and without focus and checks view reuse. `outputView.zig` checks mounted links, workspace lookup and wheel scrolling. | The view uses the editor service. Its terminal link detector still omits ranges. |
-| Editor command focus | `browser/contextkeys.zig` listens to document focus and editor changes. `src/tui/workbench.test.zig:15236` switches editors and focuses Search without key dispatch. `editorStatus.zig` tests releasing a pooled widget. | Terminal command scope is shared across groups. The title menu has a group overlay. |
+| Editor command focus | `browser/contextkeys.zig` listens to document focus and editor changes. `src/tui/workbench.test.zig:15245` switches editors and focuses Search without key dispatch. `editorStatus.zig` tests releasing a pooled widget. | Terminal command scope is shared across groups. The title menu has a group overlay. |
 | Panel tabs and focus | `paneCompositeBar.zig` observes active views. `paneCompositePart.test.zig` checks hidden views, explicit open and unregister. `workbench.test.zig` checks Refactor Preview before input and after restoration. | The terminal can explicitly reveal an empty composite. Debugger availability is unported. |
 | Composite badges | `paneCompositeBar.zig` subscribes per action. `compositeBar.test.zig` checks reorder, removal and re-addition. `sidebarPart.test.zig` checks the ninth badge in the rendered grid. | A terminal action uses the first description. Compact bars show one digit or a glyph. |
 | List search and tree find | `listSearch.zig` updates retained query and status segments on input. `sidebarPart.zig` supplies geometry and colors at layout and theme change. `workbench.test.zig` checks the DOM before painting, listener lifetime and measured cell positions. | The query takes DOM focus within the sidebar. Painting clips its caret to the query box. The terminal displays type navigation in the title. |
-| Sidebar and panel | `sidebarPart.zig:179` and `panelPart.zig:279` receive presses. `viewPaneContainer.zig:1038` and `sash.zig:202` receive leave. `src/tui/workbench.test.zig:12425` checks both cells of the sidebar divider. | The desktop still offers Escape to active drags. |
-| Tab gestures | `editorDropTarget.zig:402` and `panelPart.zig:715` take window pointer capture. `src/tui/workbench.test.zig:2111`, `:4288` and `:11085` cover copy, reorder and cancellation. | The mounted tab strip handles presses and leave. The capture owner handles Escape and blur. |
-| View lifetime | `paneCompositePart.zig:505` mounts the registered body. `sidebarPart.zig:384` and `panelPart.zig:474` delegate layout to it. `src/tui/workbench.test.zig:16241` verifies Refactor Preview button identity and interaction after reopen. | Some bodies still rebuild children on presentation. |
-| Problems toolbar | `viewFilter.zig` binds a menu scoped to the view. `src/tui/workbench.test.zig:3393` checks keyboard and mouse activation, group order, toggles and return to the query. | The button uses a single cell icon and a three-cell hit target. |
-| Panel keyboard focus | `paneCompositePart.zig:473` focuses the mounted body on open. `src/tui/workbench.test.zig:3453` checks the mounted filter caret before and after paint and verifies that Debug Console input leaves the detached filter alone. | Terminal tab navigation still has local shortcuts. |
-| Status bar keyboard focus | `statusbarPart.zig:610` focuses the bar after clearing a label. `src/tui/workbench.test.zig:6813` and `:6902` cover window dispatch, Escape and Ctrl-Alt-S. | Unbound text stays on the focused element. The status prompt has its own capture listener. |
-| Image input | `imagePreviewPane.zig:834` runs keyboard actions on the pane. `src/tui/workbench.test.zig:9130` and `:9180` cover group identity and focus before zoom. | The image pane still converts pointer coordinates for zoom. |
+| Sidebar and panel | `sidebarPart.zig:179` and `panelPart.zig:279` receive presses. `viewPaneContainer.zig:1038` and `sash.zig:202` receive leave. `src/tui/workbench.test.zig:12434` checks both cells of the sidebar divider. | The desktop still offers Escape to active drags. |
+| Tab gestures | `editorDropTarget.zig:402` and `panelPart.zig:715` take window pointer capture. `src/tui/workbench.test.zig:2120`, `:4297` and `:11094` cover copy, reorder and cancellation. | The mounted tab strip handles presses and leave. The capture owner handles Escape and blur. |
+| View lifetime | `paneCompositePart.zig:505` mounts the registered body. `sidebarPart.zig:384` and `panelPart.zig:474` delegate layout to it. `src/tui/workbench.test.zig:16250` verifies Refactor Preview button identity and interaction after reopen. | Some bodies still rebuild children on presentation. |
+| Problems toolbar | `viewFilter.zig` binds a menu scoped to the view. `src/tui/workbench.test.zig:3402` checks keyboard and mouse activation, group order, toggles and return to the query. | The button uses a single cell icon and a three-cell hit target. |
+| Panel keyboard focus | `paneCompositePart.zig:473` focuses the mounted body on open. `src/tui/workbench.test.zig:3462` checks the mounted filter caret before and after paint and verifies that Debug Console input leaves the detached filter alone. | Terminal tab navigation still has local shortcuts. |
+| Status bar keyboard focus | `statusbarPart.zig:610` focuses the bar after clearing a label. `src/tui/workbench.test.zig:6822` and `:6911` cover window dispatch, Escape and Ctrl-Alt-S. | Unbound text stays on the focused element. The status prompt has its own capture listener. |
+| Image input | `imagePreviewPane.zig:834` runs keyboard actions on the pane. `src/tui/workbench.test.zig:9139` and `:9189` cover group identity and focus before zoom. | The image pane still converts pointer coordinates for zoom. |
 | Modal editor | `modalEditorPart.zig` binds backdrop and header events. `src/vs/workbench/contrib/preferences/test/browser/settingsEditor2.test.zig:202` checks content targeting, maximize and restore, resize, release, blur and dismissal. `src/vs/workbench/services/editor/test/browser/modalEditorGroup.test.zig:79` checks live tab visibility. | The terminal uses one header row and cell-sized edges. |
-| Source control | `scm.contribution.zig` mounts both lists. `scmHistoryViewPane.zig:260` anchors the Graph hover after the shared delay. `src/tui/workbench.test.zig:18908` checks Escape from both views. `src/tui/workbench.test.zig:18924` checks their lifetimes. `src/tui/workbench.test.zig:17745` and `:21491` check group commands and the observed button after sync. | One group and three resource actions fit inline. `src/tui/workbench.test.zig:13894` covers Graph focus after commit input and Ctrl+P bubbling from the tree. |
+| Source control | `scm.contribution.zig` mounts both lists. `scmHistoryViewPane.zig:260` anchors the Graph hover after the shared delay. `src/tui/workbench.test.zig:18917` checks Escape from both views. `src/tui/workbench.test.zig:18933` checks their lifetimes. `src/tui/workbench.test.zig:17754` and `:21500` check group commands and the observed button after sync. | One group and three resource actions fit inline. `src/tui/workbench.test.zig:13903` covers Graph focus after commit input and Ctrl+P bubbling from the tree. |
 | Notification center and toasts | `notificationsCommands.zig:310` and `notificationsCommands.zig:360` listen on the shared list. `notificationsList.test.zig:11` covers the opener. The same suite covers focus, blur, retained rows, hover, double click and actions. | Row actions still use cell hit regions. |
-| Accessible View | `accessibleView.zig:471` and `accessibleView.zig:521` receive events through ContextView. `src/tui/workbench.test.zig:17508` verifies caret placement, dismissal and restored diff focus. | The terminal adapts the view and title actions to cell geometry. |
-| Modal input | `dialog.web.contribution.zig:69` captures keys before `keybindingService.zig:93`. `src/tui/workbench.test.zig:15358` covers the modal shortcut. | The viewport root stands in for the painted backdrop. `ui/tests/surface.zig` checks capture and release over a covered button. |
+| Accessible View | `accessibleView.zig:471` and `accessibleView.zig:521` receive events through ContextView. `src/tui/workbench.test.zig:17517` verifies caret placement, dismissal and restored diff focus. | The terminal adapts the view and title actions to cell geometry. |
+| Modal input | `dialog.web.contribution.zig:69` captures keys before `keybindingService.zig:93`. `src/tui/workbench.test.zig:15367` covers the modal shortcut. | The viewport root stands in for the painted backdrop. `ui/tests/surface.zig` checks capture and release over a covered button. |
 | Diff focus | `builtinExtensionHost.zig:201` asks `editorPane.zig:545` for the focused text control. `scripts/e2e/cases/git-pager.e2e` exercises both sides in the installed application. | The built-in host yields configured Quit, Quick Open and Show Commands bindings. |
-| Context menu | `contextMenuService.zig:96` installs popup listeners. `src/tui/workbench.test.zig:24871` checks key capture, pointer movement and listener count on dismissal. | Native popup painting uses the window’s modal layer. |
-| Markdown preview | `previewTerminal.zig:245` listens for scrolling and copy on the mounted body. `editorPane.zig:567` delegates pointer input. `src/tui/workbench.test.zig:1040` covers relative links in both preview modes. | Webview messages use typed terminal callbacks. |
-| Terminal caret | `terminalTabbedView.zig:712` and `terminalEditor.zig:81` share `terminalRenderer.zig:104` for the focused emulator. `ui/src/render/paint.zig:78` clips it. `src/tui/workbench.test.zig:9037` checks position and hiding. | The focused editor publishes its own primary caret in `terminalEditorView.zig`. Modal overlays may suppress it. |
-| Terminal | `terminalWindowController.zig:316` opens the merged view through IViewsService. `terminalEditor.zig:47` targets the mounted instance. `terminalInstance.zig:569` and `:608` handle mouse and key reports. `src/tui/workbench.test.zig:12331` checks removal after a move. | The decoder has no distinct Meta modifier. `scripts/e2e/cases/terminal.e2e` checks Ctrl+P and Ctrl+K at the shell. |
-| Search view | `searchViewTerminal.zig:1386` creates the target scope and `:1397` lays out newly visible fields. `src/tui/workbench.test.zig:2486`, `:2517` and `:2564` verify immediate focus, override precedence and removals. | Finish the editable result preconditions and Search Editor query-details context. |
-| Watermark | `editorGroupWatermark.zig:115` subscribes while tips are shown. `src/tui/workbench.test.zig:406` checks replacement before paint and disposal on disable. | Three fixed terminal tips and artwork remain distinct from the upstream selection of entries. |
-| Search Editor | `editorPane.zig:843` respects tab focus and `searchEditor.zig:204` handles form keydown. `src/tui/workbench.test.zig:6444` checks immediate query edits, retained toolbar identity, height events and result controls. | `scripts/e2e/cases/search-editor.e2e` covers immediate typing and result navigation. Result keys still use the editor adapter. |
+| Context menu | `contextMenuService.zig:96` installs popup listeners. `src/tui/workbench.test.zig:24880` checks key capture, pointer movement and listener count on dismissal. | Native popup painting uses the window’s modal layer. |
+| Markdown preview | `previewTerminal.zig:245` listens for scrolling and copy on the mounted body. `editorPane.zig:567` delegates pointer input. `src/tui/workbench.test.zig:1049` covers relative links in both preview modes. | Webview messages use typed terminal callbacks. |
+| Terminal caret | `terminalTabbedView.zig:712` and `terminalEditor.zig:81` share `terminalRenderer.zig:104` for the focused emulator. `ui/src/render/paint.zig:78` clips it. `src/tui/workbench.test.zig:9046` checks position and hiding. | The focused editor publishes its own primary caret in `terminalEditorView.zig`. Modal overlays may suppress it. |
+| Terminal | `terminalWindowController.zig:316` opens the merged view through IViewsService. `terminalEditor.zig:47` targets the mounted instance. `terminalInstance.zig:569` and `:608` handle mouse and key reports. `src/tui/workbench.test.zig:12340` checks removal after a move. | The decoder has no distinct Meta modifier. `scripts/e2e/cases/terminal.e2e` checks Ctrl+P and Ctrl+K at the shell. |
+| Search view | `searchViewTerminal.zig:1386` creates the target scope and `:1397` lays out newly visible fields. `src/tui/workbench.test.zig:2495`, `:2526` and `:2573` verify immediate focus, override precedence and removals. | Finish the editable result preconditions and Search Editor query-details context. |
+| Watermark | `editorGroupWatermark.zig:115` subscribes while tips are shown. `src/tui/workbench.test.zig:415` checks replacement before paint and disposal on disable. | Three fixed terminal tips and artwork remain distinct from the upstream selection of entries. |
+| Search Editor | `editorPane.zig:843` respects tab focus and `searchEditor.zig:204` handles form keydown. `src/tui/workbench.test.zig:6453` checks immediate query edits, retained toolbar identity, height events and result controls. | `scripts/e2e/cases/search-editor.e2e` covers immediate typing and result navigation. Result keys still use the editor adapter. |
 | Quick Input | `quickAccess.zig:319` captures input while visible. `src/tui/app.test.zig:134` checks listener lifetime. `scripts/e2e/cases/quick-input.e2e` verifies double and triple clicks. | While open, the picker resolves Quit in capture and keeps Ctrl+P for navigation. |
-| Breadcrumbs | `breadcrumbsControl.zig:1034` registers focus and navigation. `breadcrumbsPicker.zig:1664` yields chord continuations to the window. `src/tui/workbench.test.zig:7585` checks focus, blur and dismissal. | Picker-specific navigation bindings remain open. |
-| Merge result | `mergeEditor/browser/view/mergeEditor.zig:30` binds command scope to a pane. `src/tui/workbench.test.zig:15662` covers activation and close. `scripts/e2e/cases/merge-editor.e2e` checks both choices and Save. | The terminal uses a single result pane. |
-| Editor and model lifecycle | `src/tui/workbench.test.zig:15772` covers unseen models and final release. `:15797` covers editor add and remove, both diff sides and split paste. | Some view callbacks still receive their services from the desktop. |
+| Breadcrumbs | `breadcrumbsControl.zig:1034` registers focus and navigation. `breadcrumbsPicker.zig:1664` yields chord continuations to the window. `src/tui/workbench.test.zig:7594` checks focus, blur and dismissal. | Picker-specific navigation bindings remain open. |
+| Merge result | `mergeEditor/browser/view/mergeEditor.zig:30` binds command scope to a pane. `src/tui/workbench.test.zig:15671` covers activation and close. `scripts/e2e/cases/merge-editor.e2e` checks both choices and Save. | The terminal uses a single result pane. |
+| Editor and model lifecycle | `src/tui/workbench.test.zig:15781` covers unseen models and final release. `:15806` covers editor add and remove, both diff sides and split paste. | Some view callbacks still receive their services from the desktop. |
 
 ## Remediation status dashboard (2026-12-03)
 
@@ -61,7 +61,7 @@ evidence, tests and remaining gaps live in the sections below.
 | Scope | Status |
 |-------|--------|
 | Phase 0 foundations | C1, C2 (normal editors; synchronized diff panes opt out), C4, C6, C8, C9, C10, C11, C12 fixed. C3/C7 documented T. C5 placement upstream-shaped. |
-| R1–R10 | R1, R3–R7 and R9–R10 fixed or documented T. R2 tracks explicit widget invalidation and overlay grouping, and R8 closed by the terminal definitions/references peek and symbol-navigation menu substitutions. |
+| R1–R10 | R1, R3–R7 and R9–R10 fixed or documented T. R2 uses registered overlay groups with the C7 terminal adaptation. R8 closed by the terminal definitions/references peek and symbol-navigation menu substitutions. |
 | V1–V12 | V1, V2, V3, V4 (secondary), V5, V6, V8, V9, V10, V11, V12 fixed. V7 open (documented non-gap). |
 | T1–T7 | T1–T6 fixed. T7 documented host compositing (T). |
 | W1–W11 | W1–W5, W7–W10 fixed (terminal peek/list T for W4/W5). W2 fixed except the details-pane row cap (accepted panel-size limit). W6/W11 remaining issues are test-breadth debt, explicitly accepted. |
@@ -161,7 +161,7 @@ rest of the surface is a valid terminal adaptation.
 | View / part lifecycle | `View` drives lines and nine registered parts through the four coordinated stages. The terminal binds retained roots only during the synchronous flush. | `view.ts:172-283,597-658` collects dirty parts again after rendering text. | **P** | Scrollbar and margin also check child requests before preparation. A failed render propagates through ViewPart and requests a retry. See R2 for the remaining widget and overlay work. |
 | View lines | One retained `.view-line` `ui` node per line with styled text nodes (`viewLine.zig:410-681`; `viewLines.zig:627-653`) | One absolutely positioned `<span>` per rendered part plus innerHTML (`viewLineRenderer.ts:1064-1080`; `viewLines.css:76-81`) | **T** | Fixed cells replace spans and DOM measurement; there is no `dir` attribute, per-part width or `mtkfullwidth` span. The token/decoration/whitespace/wrapping decisions stay upstream-shaped; the line-renderer gaps are P (R3). |
 | Line renderer | Flat `RenderedLine` parts with tab expansion, inline-decoration normalization and whitespace splitting (`viewLineRenderer.zig:305-412,418-461`) | HTML builder, `CharacterMapping` and a six-stage normalization pipeline (`viewLineRenderer.ts:382-548`) | **P** | `fauxIndentLength` is ignored, control characters are partial, `stopRenderingLineAfter` is forced off and RTL flags are inert; see R3. |
-| View overlays | Five content and four margin overlays share the child lifecycle in `viewOverlays.zig`. The margin part prepares its own children. | `ContentViewOverlays` and `MarginViewOverlays` own visible lines and focus styling (`view.ts:218,227`, `viewOverlays.ts:111-268`). | **P** | Content preparation still runs directly from View and both groups project onto shared rows. |
+| View overlays | Five content and four margin overlays share the child lifecycle in `viewOverlays.zig`. Both groups register as view parts. | `ContentViewOverlays` and `MarginViewOverlays` own visible lines and focus styling (`view.ts:218,227`, `viewOverlays.ts:111-268`). | **P** | Both groups receive focus and prepare children. Terminal rows combine the resulting layers (C7). |
 | Gutter / margin | One retained absolute `ui` row per screen row; one merged gutter row paints highlight, glyphs, number, filler, fold and marker (`margin.zig:201-322,430-531`) | `.margin`/`.glyph-margin`/margin-overlay DOM with `editorGutter.background` and per-overlay positioning (`margin.ts:30-118`; `margin.css`) | **P** | Cell row geometry is T, but line-number state, gutter background and several gutter settings are dropped; see R6. |
 | Glyph margin | One glyph per compacted lane; a single class winner per lane (`glyphMargin.zig:335-390`; `margin.zig:348-354`) | `.cgmr codicon` DOM per lane, with same-z class names joined and widget DOM (`glyphMargin.ts:378,438`) | **P** | One cell per lane is the terminal projection (T); joining same-z class names/widgets is portable and missing (V9). |
 | Line and margin decorations | Per-line class/z-index/tooltip data; known classes become marker cells or row tints (`linesDecorations.zig:109-160`; `marginDecorations.zig:94-130`; `margin.zig:49-54,388-412`) | `.cldr`/`.cmdr` divs with arbitrary classes, z-index and tooltips (`linesDecorations.ts:85-145`; `marginDecorations.ts:83-117`) | **P** | Unknown classes cannot be styled without CSS, which is a terminal boundary; mapped built-in classes remain limited, and `gutter-insert`/`gutter-delete` use the wrong theme source (R6). |
@@ -213,7 +213,7 @@ their remaining gaps are tracked below and in `docs/terminal-ui.md`.
   for hover and mouse-down suppression, so the old `elementFromPoint`
   whitespace/zone-row failure no longer applies.
 
-**R2 — Registered parts and remaining overlay work.**
+**R2 — Registered parts and overlay preparation.**
 The old document pass painted the margin, scrollbar and both widget hosts
 even on a clean scheduled frame. All four now register alongside zones,
 overview ruler, cursors, glyphs and block decorations. View collects parts
@@ -230,8 +230,18 @@ the widget ID selects the registered widget. The host takes its current
 position and minimum width when applicable. The coordinated pass resolves
 viewport-dependent placement. Ordinary invalidation schedules the view
 without requesting either host. A refresh, theme or geometry change can
-still request both. The browser has separate overlay containers with
-focus styling. Content overlays still prepare directly from View.
+still request both.
+
+Both overlay groups now register with the ordinary part list. As in
+`ViewOverlays.prepareRender`, each group collects the dirty children
+before invoking any of them. If a callback invalidates a previously
+clean sibling, that request survives for the next pass. The margin
+still consumes the prepared glyphs and overlays in the same gutter
+cells. `TerminalViewHost.linePaintData` resolves backgrounds and
+vertical guides for the line being painted. This removes the two
+viewport-wide guide lists and a background array. The group tests
+exercise a second request during preparation, dirtying during text
+layout, independent groups and inherited focus.
 See C7 for the flattened wrappers.
 
 **R3 — The shared line renderer gaps are fixed; bidi reorder remains T.**
@@ -587,12 +597,13 @@ structural `viewLines`/`blockDecorations`/`overlayWidgets` sheets exist).
   built children into it. Node-local focus is restored after rebuild and
   covered by regressions; rebuilding only the children is the terminal
   equivalent of upstream’s in-place content replacement.
-- **C7 (medium) — T, flattened overlay roots.** The ported `ViewOverlays`
-  container is used by tests, while production paints each content overlay
-  through its retained root; flattening replaces upstream’s
-  `ContentViewOverlays`/`MarginViewOverlays` DOM wrappers. This is the terminal
-  root/pooling boundary, not missing render behavior. `onScrollChanged` now
-  always requests a redraw like upstream.
+- **C7 (medium) — T, flattened overlay roots.** Two `ViewOverlays`
+  instances now run in production. The pin uses separate content and
+  margin DOM wrappers and toggles their focused class. Text and
+  decorations share one terminal cell. The line and gutter painters
+  consume the prepared data on retained rows, with focus supplied by
+  view events. The string projection exercises `ViewOverlayLine` in
+  tests. Both groups request a redraw on scroll.
 - **C8 (low) — fixed.** `View.renderText`/`ViewLines.renderText` take an
   optional `StringBuilder`; the terminal host passes `null` and
   `paintViewport` is the only paint path. `scratch_text` and its per-frame copy
@@ -927,8 +938,9 @@ historical and no longer true.
 - R1: content widgets are also after gutter/scrollbar roots; block
   `movedOriginal`/`movedModified` are the only upstream block classes, so the
   class-mapping sentence is not a gap. Z-order/overflow/stack stand.
-- R2: four upstream stages, not three; content overlays never receive a
-  `render` stage; the dead `scratch_text` copy is a concrete cost.
+- R2 originally missed the overlay render stage. Both groups now
+  participate in all four stages. See C7 for cell projection and C8
+  for the removed `scratch_text` copy.
 - R3: the local content already contains the synthetic indent; the fix must
   render `fauxIndentLength` bytes unmarked, not start at that offset; local
   advances tab stops through the indent.
