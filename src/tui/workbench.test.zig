@@ -13498,7 +13498,8 @@ test "Workbench: terminal splits share one group and preserve panel geometry on 
 
     // Hiding a split terminal during a drag must release the window even
     // if no further mouse-up arrives.
-    workbench.layoutAll();
+    // The group event must resize the PTY and mounted sash before paint.
+    try std.testing.expectEqual(service.group.paneRect(layout.terminal, 0).w.snap(), first_instance.cols);
     const split_x = service.group.paneRect(layout.terminal, 0).right().snap();
     var press: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = split_x, .y = y };
     _ = try workbench.ui_window.dispatchMouseAt(&press);

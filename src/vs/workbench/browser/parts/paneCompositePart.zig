@@ -72,6 +72,7 @@ pub const CompositeBody = struct {
     /// and IViewsService. Lazy factories may populate the slot during mount.
     pub const SingleView = struct {
         visible: bool = false,
+        set_visible: ?*const fn (*anyopaque, bool) void = null,
         id: []const u8,
         context: *anyopaque,
         get: *const fn (*anyopaque) ?*anyopaque,
@@ -414,6 +415,7 @@ pub const PaneCompositePart = struct {
         const view = if (body.single_view) |*view| view else return;
         if (visible == view.visible or (visible and !body.hasView())) return;
         view.visible = visible;
+        if (view.set_visible) |set| set(view.context, visible);
         self.on_did_change_view_visibility.fire(.{ .id = view.id, .visible = visible }) catch {};
     }
 

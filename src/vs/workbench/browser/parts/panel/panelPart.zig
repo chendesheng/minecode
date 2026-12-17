@@ -449,11 +449,20 @@ pub const PanelPart = struct {
         const self: *PanelPart = @fieldParentPtr("base", base);
         const manager = self.layout_service orelse return;
         const geom = manager.terminal_geometry orelse return;
-        self.pane.layoutComposite(base, if (geom.panelShown()) .{
-            .content = contentRect(geom.panelRect()),
-            .palette = (self.palette orelse return).*,
-            .focused = self.focused,
-        } else null, null);
+        self.pane.layoutComposite(base, if (geom.panelShown()) self.compositeLayout(geom.panelRect(), (self.palette orelse return).*) else null, null);
+    }
+
+    fn compositeLayout(self: *PanelPart, rect: ui.Rect, palette: ?*const theme_colors_mod.ThemeColors) pane.CompositeLayout {
+        return .{
+            .content = contentRect(rect),
+            .title = .{
+                .rect = rect,
+                .end = titleContentEnd(self, rect),
+                .actions_start = titleActionsStart(self, rect),
+            },
+            .focused = if (self.pane.focused_id != null) self.pane.activeCompositeFocused() else self.focused,
+            .palette = palette,
+        };
     }
 
     fn beforePaint(self: *PanelPart, services: anytype) !void {
@@ -466,17 +475,7 @@ pub const PanelPart = struct {
             const toolbar_width = self.pane.activeToolbarWidth(rect);
             try renderTitle(self, rect, self.pane.focused_id != null or self.focused, palette, toolbar_width);
             try manager.layoutSashes(toolbar_width);
-            const options = pane.CompositeLayout{
-                .content = contentRect(rect),
-                .title = .{
-                    .rect = rect,
-                    .end = titleContentEnd(self, rect),
-                    .actions_start = titleActionsStart(self, rect),
-                },
-                .focused = if (self.pane.focused_id != null) self.pane.activeCompositeFocused() else self.focused,
-                .palette = palette,
-            };
-            _ = try self.pane.layoutActiveComposite(options);
+            _ = try self.pane.layoutActiveComposite(self.compositeLayout(rect, palette));
         }
         const frame = geom.panelFrameRect();
         const sash_css = @import("../../../../base/browser/ui/sash/sash_css.zig");

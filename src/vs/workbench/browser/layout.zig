@@ -62,7 +62,6 @@ pub const WorkbenchGrid = struct {
     pub const Limits = struct { minimum: usize, maximum: usize };
 
     sashes: @import("../../base/browser/ui/sash/sash.zig").SashContainer(Sash) = .{},
-    toolbar_width: usize = 0,
     last_sidebar_click: ?struct { x: usize, y: usize, time: i64 } = null,
     drag: ?struct {
         sash: Sash,
@@ -538,7 +537,7 @@ pub const Layout = struct {
         self.layout(geometry.cols, geometry.rows, rects, geometry.statusBarRect());
         if (self.isVisible(.editor)) geometry.part.layout(self.centeredEditorRect(rects.editor));
         geometry.part.modal.layoutContainer(self.main_container, geometry.cols, geometry.rows, geometry.titlebarRect().bottom().snap());
-        self.layoutSashes(self.workbench_grid.toolbar_width) catch {};
+        self.layoutSashes(if (geometry.panelShown()) geometry.panel_part.pane.activeToolbarWidth(geometry.panelRect()) else 0) catch {};
     }
 
     // A panel may share the title row with a horizontal separator. Give
@@ -552,7 +551,6 @@ pub const Layout = struct {
         const parent = self.main_container orelse return;
         const g = self.terminal_geometry orelse return;
         const handles = &self.workbench_grid.sashes;
-        self.workbench_grid.toolbar_width = toolbar_width;
         handles.beginLayout(self, onSashMouse);
         defer handles.endLayout();
         const rects = g.workbenchGridLayout();

@@ -656,12 +656,6 @@ pub const TerminalTabbedView = struct {
         return true;
     }
 
-    pub fn layoutInstances(self: *TerminalTabbedView, rect: ui.Rect, service: *TerminalService) void {
-        const geometry = self.layoutForService(rect, service);
-        if (geometry.sash_x == null) self.setListFocused(false);
-        service.layout(geometry.terminal);
-    }
-
     pub fn layoutForService(self: *const TerminalTabbedView, rect: ui.Rect, service: *const TerminalService) Layout {
         const config = Config.load(service.options.configuration);
         return self.layout(rect, config, service.count(), service.group.groupCount());
@@ -677,6 +671,10 @@ pub const TerminalTabbedView = struct {
         self.panel_rect = rect;
         self.syncListSelection(service);
         const l = self.layoutForService(rect, service);
+        if (!paint) {
+            if (l.sash_x == null) self.setListFocused(false);
+            service.layout(l.terminal);
+        }
         const visible_tabs = if (l.sash_x != null) l.tabs.h.snap() else 0;
         const tabs_resized = self.visible_tabs != visible_tabs;
         self.visible_tabs = visible_tabs;

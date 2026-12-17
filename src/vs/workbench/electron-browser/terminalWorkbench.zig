@@ -2821,7 +2821,6 @@ pub const TerminalWorkbench = struct {
         const override = if (self.layout.isZenModeActive()) self.zenModeConfiguration().show_tabs else null;
         self.part.handleChangedPartOptions(self.configuration, override);
         self.layout.layoutTerminal(self.geometry());
-        self.terminal_controller.syncSize();
     }
 
     fn paneExists(self: *const TerminalWorkbench, pane: *GroupPane) bool {
@@ -4647,7 +4646,6 @@ fn terminalWindowHost(workbench: *TerminalWorkbench) terminal_window_controller.
         .views = &workbench.views_api,
         .layout_all = Adapter.layoutAll,
         .update_part_focus = Adapter.updatePartFocus,
-        .theme_palette = &workbench.theme_controller.theme_palette,
         .keybindings = &workbench.window_keybindings,
         .report_error = reportInputFailure,
     };

@@ -28,13 +28,11 @@ const QuickAccessService = @import("../../quickaccess/browser/quickAccess.zig").
 const Layout = @import("../../../browser/layout.zig").Layout;
 const layout_service_mod = @import("../../../services/layout/browser/layoutService.zig");
 const PanelPart = @import("../../../browser/parts/panel/panelPart.zig").PanelPart;
-const panel_part_mod = @import("../../../browser/parts/panel/panelPart.zig");
 const Tab = @import("../../../browser/parts/editor/editorPane.zig").Tab;
 const GroupPane = @import("../../../browser/parts/editor/editorGroupView.zig").EditorGroupView(*Tab);
 const EditorPart = @import("../../../browser/parts/editor/editorPart.zig").EditorPart(GroupPane);
 const CloseEditorHost = GroupPane.CloseHost;
 const WorkspaceContextService = @import("../../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService;
-const ThemeColors = @import("../../../browser/themeColors.zig").ThemeColors;
 const terminal_service_mod = @import("terminalService.zig");
 const TerminalService = terminal_service_mod.TerminalService;
 const TerminalInstance = terminal_service_mod.TerminalInstance;
@@ -71,7 +69,6 @@ pub const Host = struct {
     views: *const @import("../../../services/views/common/viewsService.zig").IViewsService,
     layout_all: *const fn (*anyopaque) void,
     update_part_focus: *const fn (*anyopaque) anyerror!void,
-    theme_palette: *const ?*const ThemeColors,
     report_error: *const fn (*anyopaque, anyerror) void,
     keybindings: *@import("../../../services/keybinding/browser/keybindingService.zig").WindowKeybindings,
 };
@@ -90,6 +87,7 @@ pub const Controller = struct {
     context_keys_initialized: bool = false,
     configuration: @import("terminalConfigurationService.zig").TerminalConfigurationService = .{},
     suggest: terminal_suggest.Registration = undefined,
+    instances_subscription: ?SignalSubscription = null,
     focus_subscription: ?SignalSubscription = null,
     output_subscription: ?SignalSubscription = null,
     readiness_loop: ?*ui.HostLoop = null,
@@ -142,6 +140,8 @@ pub const Controller = struct {
     }
 
     pub fn disposeListeners(self: *Controller) void {
+        if (self.instances_subscription) |sub| sub.dispose();
+        self.instances_subscription = null;
         if (self.focus_subscription) |sub| sub.dispose();
         self.focus_subscription = null;
         if (self.output_subscription) |sub| sub.dispose();
@@ -270,6 +270,11 @@ pub const Controller = struct {
         errdefer service.deinit();
         try self.suggest.register(self.host.allocator, &service.contributions);
         service.options.configuration_api = self.host.configuration_api.*;
+        self.instances_subscription = try service.group.on_did_change_instances.listenSignal(self, onInstancesChanged);
+        errdefer {
+            self.instances_subscription.?.dispose();
+            self.instances_subscription = null;
+        }
         self.focus_subscription = try service.group.on_did_change_active_instance.listenSignal(self, onActiveInstanceChanged);
         errdefer {
             self.focus_subscription.?.dispose();
@@ -470,11 +475,12 @@ pub const Controller = struct {
     pub fn compositeBody(self: *Controller) composite.CompositeBody {
         return .{
             .context = self,
-            .single_view = .{ .id = ID, .context = self, .get = getView },
+            .single_view = .{ .id = ID, .context = self, .get = getView, .set_visible = setBodyVisible },
             .handles_pointer_focus = true,
             .mount = mountBody,
             .focus = focusBody,
             .unmount = unmountBody,
+            .layout_controls = layoutControls,
             .layout = layoutBody,
             .toolbar_width = toolbarWidth,
         };
@@ -521,23 +527,23 @@ pub const Controller = struct {
         return geometry.panelRect();
     }
 
-    pub fn syncSize(self: *Controller) void {
-        if (!self.terminalVisible()) return self.tabbed_view.cancelDrag();
-        const service = self.service orelse return;
-        const rect = self.panelRect();
-        self.tabbed_view.layoutInstances(rect, service);
+    fn setBodyVisible(context: *anyopaque, visible: bool) void {
+        const self: *Controller = @ptrCast(@alignCast(context));
+        if (!visible) self.tabbed_view.cancelDrag();
+    }
 
-        const parent = self.host.panel_part.pane.activeContainer() orelse return;
-        self.tabbed_view.layoutDom(
-            parent,
-            service,
-            rect,
-            panel_part_mod.titleContentEnd(self.host.panel_part, rect),
-            panel_part_mod.titleActionsStart(self.host.panel_part, rect),
-            self.host.theme_palette.*,
-            false,
-        ) catch return;
-        self.host.layout.layoutSashes(self.tabbed_view.toolbarWidth(rect, service)) catch {};
+    fn onInstancesChanged(self: *Controller) !void {
+        if (!self.terminalVisible()) self.tabbed_view.cancelDrag();
+        if (self.panelActive()) self.host.panel_part.pane.onBodyChanged(ID);
+    }
+
+    // TerminalView.layoutBody receives the inner panel rect, excluding
+    // glyph borders. Resize before paint so pointer targets and PTYs agree.
+    fn layoutControls(context: *anyopaque, parent: *ui.Node, _: ui.Rect, options: composite.CompositeLayout) void {
+        const self: *Controller = @ptrCast(@alignCast(context));
+        const service = self.service orelse return;
+        const title = options.title orelse return;
+        self.tabbed_view.layoutDom(parent, service, title.rect, title.end, title.actions_start, options.palette, false) catch |err| reportError(self, err);
     }
 
     pub fn mouseHost(self: *Controller) terminal_panel.TerminalTabbedView.MouseHost {
@@ -549,7 +555,7 @@ pub const Controller = struct {
             .sync_size = struct {
                 fn resize(ctx: *anyopaque) void {
                     const controller: *Controller = @ptrCast(@alignCast(ctx));
-                    controller.syncSize();
+                    controller.host.panel_part.pane.onBodyChanged(ID);
                 }
             }.resize,
             .report_mouse = struct {
