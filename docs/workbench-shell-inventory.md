@@ -98,7 +98,7 @@ use. Confirm call paths and lifetimes before closing a migration.
 
 [Invocation index](workbench-shell-invocations.csv) records source locations
 at `77bfe5bd2`. Join `file`, `line` and `name` to the declaration index.
-`binding_line` identifies the assignment in the same file. `via` records
+`binding_file` and `binding_line` identify the assignment. `via` records
 intermediate references such as an optional function unwrapped into a
 local. `invocations` groups calls by path relative to `src/`. These are
 possible call sites per binding. They do not establish runtime frequency
@@ -111,6 +111,22 @@ extension host forwards the status callback to Accounts at
 runtime and the Extensions view respectively. Detaching the view releases
 its attachment at lines 385–392 of the services file. No invocation was
 found for the `close_path` binding at line 296.
+
+The window assigns 253 named slots. The 511 binding-to-call entries
+count shared dispatch sites once for each binding that uses them. For
+example, the four sidebar panes reach the same section mount and render
+callbacks. The fixed header has separate calls. The collector's
+`resource_open` comes from the task service's `is_resource_open`.
+Git resource actions call the contribution's `refresh_resources`
+through `commands.zig:400`. Its repository refresh has a different
+entry at line 2136. The GitHub publish status callback belongs to
+`extensions/github/src/commands.zig`.
+
+No invocation was identified for the Changes pane's `status` or the
+Outline pane's `active_resource` and `is_symbol_visible` slots. The
+Graph pane does use its own status callback. The index distinguishes
+the extension editor callback declared in the services file from its
+binding at `workbenchWindow.zig:5227`.
 
 ## Direct importers
 

@@ -106,8 +106,8 @@ Keep existing child processes for the PTY host and extension host.
   The 33 rows without references had no identified direct caller.
 - [ ] Trace downstream invocations through stored callbacks and vtables.
   The [invocation index](workbench-shell-inventory.md#downstream-callback-sites)
-  covers the original service bindings. A registration site alone cannot
-  establish invocation order or disposal.
+  covers the original service and window slot bindings. The event
+  subscriptions, callback arguments and aliases need separate tracing.
 - [ ] For each row, read the upstream registration, implementation, callers,
   CSS and tests. Record the first differing method and its effect. Classify
   each responsibility as a browser API, upstream application behavior,
