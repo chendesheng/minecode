@@ -129,6 +129,32 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
             workbench_window.deinit();
         }
 
+        test "EditorService: asynchronous side requests preserve the source and reuse the neighbour" {
+            const a = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const first = try seedFile(a, io, &tmp, "source.txt", "first");
+            defer a.free(first);
+            const second = try seedFile(a, io, &tmp, "target.txt", "second");
+            defer a.free(second);
+            const window = try TestWindow.init(a, io, &.{first}, 180, 30);
+            defer window.deinit();
+            const wb = window.workbench;
+            const root = wb.part.activeView().?;
+            try wb.editor_api.requestOpenEditor(first, .{ .preserve_focus = true }, .side);
+            const neighbour = wb.part.group_views.items[1];
+            try std.testing.expect(wb.part.activeView() == root);
+            try std.testing.expectEqualStrings("source.txt", neighbour.activeTab().?.input.getName());
+            try wb.editor_api.requestOpenEditor(second, .{ .preserve_focus = true }, .side);
+            try std.testing.expectEqual(neighbour.group.id, wb.editor_opening.pending_opens.items[0].group);
+            pumpOpenForTests(wb);
+            try std.testing.expect(wb.part.activeView() == root);
+            try std.testing.expectEqual(2, wb.groupCount());
+            try std.testing.expectEqualStrings("source.txt", root.activeTab().?.input.getName());
+            try std.testing.expectEqualStrings("target.txt", neighbour.activeTab().?.input.getName());
+        }
+
         test "EditorService: open to the side reuses the neighbour while preserving focus" {
             const a = std.testing.allocator;
             const io = std.testing.io;

@@ -1284,6 +1284,15 @@ pub const EditorOpening = struct {
         existing: editor_pane.ResourceInput,
         options: OpenOptions,
     ) !void {
+        if (try self.copyToSide(existing.base, options)) |opened| {
+            const tab = opened.tab.?;
+            tab.setOptions(paneOptions(options));
+            tab.setImageRuntime(self.images);
+            if (!options.preserve_focus) opened.pane.focus();
+            try self.history.add(path);
+            self.pruneTabs(opened.pane.group.id);
+            return;
+        }
         const opened = try self.part.service.openEditor(
             existing.base,
             self.opening_group,
@@ -1472,9 +1481,24 @@ pub const EditorOpening = struct {
         self.host.focus_editor(self.host.context);
     }
 
+    // The group finder has already chosen the neighbour. Reuse a mounted
+    // tab there or copy the control with its view state into that group.
+    fn copyToSide(self: *EditorOpening, input: *EditorInput, options: OpenOptions) !?OpenedTextEditor {
+        if (options.preferred_group != .side) return null;
+        const destination = self.targetView() orelse return error.GroupPaneMissing;
+        for (self.part.group_views.items) |pane| {
+            const tab = pane.tabForInput(input) orelse continue;
+            const copy = if (pane == destination) tab else try destination.copyEditor(tab, .{ .pinned = options.pinned, .active = true, .preserve_focus = options.preserve_focus }, self.group_actions.transfer.copy);
+            try destination.activateTab(copy);
+            return .{ .pane = destination, .tab = copy, .is_new = false };
+        }
+        return null;
+    }
+
     fn openExistingInput(self: *EditorOpening, path: []const u8, existing: *FileEditorInput, options: OpenOptions) !void {
         const service = EditorService{ .part = self.part };
         if (service.findOpenFileInput(self.io, path)) |mounted| {
+            if (try self.copyToSide(&mounted.base, options)) |opened| return self.finishTextEditorOpen(path, opened, options);
             const target_missing_view = if (self.opening_group) |group| blk: {
                 const pane = self.part.viewForGroup(group) orelse break :blk true;
                 break :blk pane.tabForInput(&mounted.base) == null;
@@ -1664,47 +1688,21 @@ pub const EditorOpening = struct {
     /// reuses an existing group when available, then opens there. An already
     /// resolved input shares its model via EditorGroupView.copyEditor.
     pub fn requestOpenEditor(self: *EditorOpening, path: []const u8, options: OpenOptions, target: EditorTarget) !void {
-        if (target == .auxiliary_window) return error.AuxiliaryWindowUnavailable;
-        if (target == .side) {
-            const source = self.part.activeView() orelse return;
-            const direction = self.group_actions.preferredSideBySideDirection();
-            const destination = if (try self.part.findGroup(.{ .direction = direction }, source, false)) |existing| existing else if (options.preserve_focus)
-                try self.part.addGroupInactive(source, direction)
-            else
-                try self.group_actions.newEmptyGroup(direction);
-            for (self.part.group_views.items) |pane| {
-                for (pane.tabs.items) |tab| {
-                    const resource = if (tab.file_input) |input| input.document.path else tab.imagePath() orelse continue;
-                    if (!self.samePath(resource, path)) continue;
-                    const copy = if (pane == destination) tab else try destination.copyEditor(tab, .{ .pinned = options.pinned, .active = true }, self.group_actions.transfer.copy);
-                    try destination.activateTab(copy);
-                    if (destination.activeTab()) |active| {
-                        try active.ensureControllers();
-                        if (options.selection_model) |selection| try active.editor.setSelection(selection);
-                        if (options.selection_range_utf16) |selection| try revealUtf16Range(active.editor, selection);
-                        if (options.override_editor_id) |override_id| {
-                            if (self.editor_resolver) |resolver| {
-                                try resolver.resolveTextEditor(destination.group.id, active.input, override_id);
-                            }
-                        }
-                        if (options.on_text_editor_opened) |opened| opened.complete(active.editor.interface());
-                    }
-                    if (!options.preserve_focus) destination.focus();
-                    try self.history.add(path);
-                    return;
-                }
-            }
-            if (destination.activeTab()) |active| try active.ensureControllers();
-            if (!options.preserve_focus) destination.focus();
+        var resolved = options;
+        switch (target) {
+            .active => {},
+            .side => resolved.preferred_group = .side,
+            .auxiliary_window => return error.AuxiliaryWindowUnavailable,
         }
-        self.requestOpenPathWithOptions(path, options);
+        try self.requestOpenPath(path, resolved);
     }
 
     pub fn requestOpenPathWithOptions(self: *EditorOpening, path: []const u8, options: OpenOptions) void {
-        self.findGroup(options) catch |err| {
-            self.setStatusHint("Open failed: {s}", .{@errorName(err)});
-            return;
-        };
+        self.requestOpenPath(path, options) catch |err| self.setStatusHint("Open failed: {s}", .{@errorName(err)});
+    }
+
+    fn requestOpenPath(self: *EditorOpening, path: []const u8, options: OpenOptions) !void {
+        try self.findGroup(options);
         defer self.restoreModalFocus(options);
         const group = self.opening_group orelse self.part.service.activeGroup();
         const previous_read = self.takePendingOpen(group.id);
