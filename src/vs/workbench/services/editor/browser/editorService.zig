@@ -1120,6 +1120,19 @@ pub const EditorOpening = struct {
         );
     }
 
+    /// Terminal comparisons capture the shared working document on the
+    /// window thread. An unmounted document can still have a live reference.
+    /// Fall back to the editor service's file identity for path aliases.
+    pub fn snapshotWorkingText(self: *EditorOpening, path: []const u8) !?@import("../../../../base/common/strings.zig").String {
+        if (try self.text_model_resolver.acquireExisting(.{ .scheme = "file", .path = .{ .raw = path } })) |reference| {
+            var owned = reference;
+            defer owned.dispose();
+            return try owned.object.textEditorModel.getValue(.TextDefined, true);
+        }
+        const input = self.findOpenInput(path) orelse return null;
+        return try input.document.model.getValue(.TextDefined, true);
+    }
+
     pub fn requestOpenSnapshotDiff(self: *EditorOpening, configuration: ?IConfigurationService, path: []const u8, source: diff_provider.SnapshotSource, left: []const u8, right: []const u8) !void {
         return self.requestOpenSnapshotDiffInGroup(configuration, path, source, left, right, self.part.service.activeGroup().id);
     }

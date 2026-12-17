@@ -1030,6 +1030,7 @@ pub const TerminalWorkbench = struct {
             .commands = .{
                 .io = self.io,
                 .snapshot_io = self.worker_io,
+                .opening = &self.editor_opening,
                 .statusbar = &self.statusbar_api,
                 .quick_input = self.quick_access.inputService(),
                 .configuration = &self.configuration_api,
@@ -1051,15 +1052,6 @@ pub const TerminalWorkbench = struct {
                             host.disk_resource_provider.emitFileChanges(changes);
                         }
                     }.run,
-                    .working_text = struct {
-                        fn get(context: *anyopaque, allocator_: Allocator, path: []const u8) !?[]u8 {
-                            const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                            const input = host.findOpenInput(path) orelse return null;
-                            var value = try input.document.model.getValue(.TextDefined, true);
-                            defer value.deinit();
-                            return try allocator_.dupe(u8, value.items);
-                        }
-                    }.get,
                     .has_diff = struct {
                         fn get(context: *anyopaque, path: []const u8, left: []const u8, right: []const u8) bool {
                             const host: *TerminalWorkbench = @ptrCast(@alignCast(context));

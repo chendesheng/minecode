@@ -7,7 +7,8 @@
 // own their captured paths and report results to the status and
 // repository-refresh boundary; there is no Workbench dependency. Branch
 // protection providers contributed through the Git extension API are not
-// bridged.
+// bridged. Terminal comparisons borrow EditorOpening to snapshot a live
+// working document before the worker reads the two revision sources.
 const std = @import("std");
 const support_sort = @import("../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
@@ -17,6 +18,7 @@ const SnapshotSource = @import("../../../vs/editor/browser/widget/diffEditor/dif
 const IConfigurationService = @import("../../../vs/platform/configuration/common/configuration.zig").IConfigurationService;
 const ConfigurationTarget = @import("../../../vs/platform/configuration/common/configuration.zig").ConfigurationTarget;
 const IStatusbarService = @import("../../../vs/workbench/services/statusbar/browser/statusbar.zig").IStatusbarService;
+const EditorOpening = @import("../../../vs/workbench/services/editor/browser/editorService.zig").EditorOpening;
 const IEditorService = @import("../../../vs/workbench/services/editor/common/editorService.zig").IEditorService;
 
 const statusbar_mod = @import("statusbar.zig");
@@ -301,6 +303,7 @@ pub const CommandContribution = struct {
     quick_input: *QuickInputService,
     configuration: *const IConfigurationService,
     editors: *const IEditorService,
+    opening: *EditorOpening,
     statusbar: *const IStatusbarService,
     dialogs: *const dialogs.IDialogService,
     publish_arena: std.heap.ArenaAllocator,
@@ -314,7 +317,6 @@ pub const CommandContribution = struct {
         did_run_operation: *const fn (*anyopaque) void,
         files_changed: *const fn (*anyopaque, []const FileChange) void,
         request_frame: *const fn (*anyopaque) void,
-        working_text: *const fn (*anyopaque, Allocator, []const u8) anyerror!?[]u8,
         has_diff: *const fn (*anyopaque, []const u8, []const u8, []const u8) bool,
         // Consumes the virtual source even when opening fails.
         open_snapshot: *const fn (*anyopaque, []const u8, SnapshotSource, []const u8, []const u8) anyerror!void,
@@ -329,6 +331,7 @@ pub const CommandContribution = struct {
         quick_input: *QuickInputService,
         configuration: *const IConfigurationService,
         editors: *const IEditorService,
+        opening: *EditorOpening,
         statusbar: *const IStatusbarService,
         dialogs: *const dialogs.IDialogService,
         host: Host,
@@ -343,6 +346,7 @@ pub const CommandContribution = struct {
             .quick_input = services.quick_input,
             .configuration = services.configuration,
             .editors = services.editors,
+            .opening = services.opening,
             .statusbar = services.statusbar,
             .dialogs = services.dialogs,
             .publish_arena = std.heap.ArenaAllocator.init(allocator),
@@ -1692,9 +1696,9 @@ pub const CommandContribution = struct {
         if (self.model.repository == null) return error.NoRepository;
         const left_label = left.label();
         const right_label = right.label();
-        const working = if (left == .working or right == .working) try self.host.working_text(self.host.context, self.allocator, path) else null;
-        defer if (working) |text| self.allocator.free(text);
-        const source = try self.model.snapshotSource(self.snapshot_io, path, working, left, right, self.host.has_diff(self.host.context, path, left_label, right_label));
+        var working = if (left == .working or right == .working) try self.opening.snapshotWorkingText(path) else null;
+        defer if (working) |*text| text.deinit();
+        const source = try self.model.snapshotSource(self.snapshot_io, path, if (working) |text| text.items else null, left, right, self.host.has_diff(self.host.context, path, left_label, right_label));
         try self.host.open_snapshot(self.host.context, path, source, left_label, right_label);
     }
 
