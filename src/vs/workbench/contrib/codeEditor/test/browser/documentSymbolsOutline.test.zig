@@ -22,8 +22,11 @@ const Provider = struct {
     }
 };
 
+const OutlinePane = @import("../../../outline/browser/outlinePane.zig").OutlinePane;
+const seedFile = window_fixture.seedFile;
+const window_fixture = @import("../../../../test/browser/workbenchTestServices.zig");
 pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
-    const TestWindow = @import("../../../../test/browser/workbenchTestServices.zig").TestWindow(Workbench, createView);
+    const TestWindow = window_fixture.TestWindow(Workbench, createView);
     return struct {
         test "DocumentSymbolsOutline: the pane uses the modified diff control even with original focus" {
             const a = std.testing.allocator;
@@ -123,6 +126,239 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
             try std.testing.expectEqual(0, source.get_breadcrumb_elements(source.context).len);
             try std.testing.expectEqual(3, changes.count);
             try std.testing.expectEqual(@as(usize, 1), provider.calls);
+        }
+
+        test "Workbench: outline side panel shows provider symbols" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+
+            const path = try seedFile(allocator, io, &tmp, "outline/file.ts", "class A {}\nfunction b() {}\n");
+            defer allocator.free(path);
+
+            const Fake = struct {
+                var labels = [_][]const u8{ "A", "b" };
+                var nodes: [2]u8 = undefined;
+                var elements: [2]outline.TreeElement = undefined;
+                var roots: [1]outline.TreeElement = undefined;
+                var outline: outline.IOutline = undefined;
+                var revealed: usize = 0;
+                var creations: usize = 0;
+
+                fn matches(_: *anyopaque, _: outline.OutlineEditor) bool {
+                    return true;
+                }
+                fn create(_: *anyopaque, _: outline.OutlineEditor, target: outline.OutlineTarget) !?*outline.IOutline {
+                    if (target == .OutlinePane) creations += 1;
+                    return &outline;
+                }
+                fn rootsFor(_: *anyopaque) []const outline.TreeElement {
+                    return roots[0..];
+                }
+                fn breadcrumbs(_: *anyopaque) []const outline.BreadcrumbsOutlineElement {
+                    return &.{};
+                }
+                fn reveal(_: *anyopaque, _: *anyopaque, _: outline.RevealOptions) !void {
+                    revealed += 1;
+                }
+                fn dispose(_: *anyopaque) void {}
+            };
+            var context: u8 = 0;
+            Fake.nodes = .{ 1, 2 };
+            Fake.elements[0] = .{
+                .element = @ptrCast(&Fake.nodes[0]),
+                .label = Fake.labels[0],
+                .symbol_kind = 5,
+                .id = "a",
+            };
+            Fake.elements[1] = .{
+                .element = @ptrCast(&Fake.nodes[1]),
+                .label = Fake.labels[1],
+                .symbol_kind = 12,
+                .id = "b",
+            };
+            Fake.roots[0] = .{
+                .element = @ptrCast(&Fake.nodes[0]),
+                .label = Fake.labels[0],
+                .symbol_kind = 5,
+                .id = "a",
+                .collapsible = true,
+                .children = Fake.elements[1..2],
+            };
+            Fake.outline = .{
+                .context = @ptrCast(&context),
+                .uri = path,
+                .outline_kind = "test",
+                .config = .{
+                    .breadcrumbs_data_source = .{ .context = @ptrCast(&context), .get_breadcrumb_elements = Fake.breadcrumbs },
+                    .tree_data_source = .{ .context = @ptrCast(&context), .get_roots = Fake.rootsFor },
+                },
+                .revealFn = Fake.reveal,
+                .disposeFn = Fake.dispose,
+            };
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{}, 60, 12);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+            const outlines = try workbench.instantiation.invokeFunction(outline.getOutlineService, .{});
+            const registration = try outlines.registerOutlineCreator(.{
+                .context = @ptrCast(&context),
+                .matches = Fake.matches,
+                .create_outline = Fake.create,
+            });
+            defer registration.dispose();
+            try workbench.openPath(path);
+            try workbench.activeTab().?.ensureControllers();
+            _ = try workbench.showActivityById("explorer");
+            try std.testing.expect(workbench.explorer.container.?.model.isCollapsed("outline"));
+            workbench.explorer.container.?.model.setCollapsed("outline", false);
+            workbench.explorer.container.?.setActive("outline");
+            try workbench.commands.execute("outline.focus");
+
+            const view = workbench.outline_pane.view.?;
+            try std.testing.expectEqual(@as(usize, 2), view.rowCount());
+            try std.testing.expectEqualStrings("A", view.rowLabel(0).?);
+            try std.testing.expectEqualStrings("b", view.rowLabel(1).?);
+            try std.testing.expectEqual(@as(usize, 2), view.rowDepth(1).?);
+
+            // An arbitrary provider owns its own refresh event. A diagnostic
+            // must not dispose and recreate the active outline behind its back.
+            const creations = Fake.creations;
+            const marker_types = @import("../../../../../platform/markers/common/markers.zig");
+            var resource = try marker_types.Resource.fromUri(allocator, workbench.activeTab().?.editor.model.uri());
+            defer resource.deinit(allocator);
+            try workbench.marker_service.changeOne("outline-test", resource, &.{.{
+                .message = "warning",
+                .severity = marker_types.MarkerSeverity.Warning,
+                .start_line_number = 1,
+                .start_column = 1,
+                .end_line_number = 1,
+                .end_column = 3,
+            }}, null);
+            try std.testing.expectEqual(creations, Fake.creations);
+
+            view.setFocused(true);
+            view.selectRow(1);
+            try std.testing.expect(try view.handleKey(&.{ .key = .enter }));
+            try std.testing.expectEqual(@as(usize, 1), Fake.revealed);
+
+            try view.setFollowCursor(true);
+            const actions = view.titleActions();
+            try std.testing.expectEqual(@as(usize, 2), actions.len);
+            try std.testing.expectEqualStrings("outline.collapse", actions[0].id);
+            try std.testing.expectEqualStrings("collapse-all", actions[0].icon.?.theme_icon.id);
+            try std.testing.expectEqualStrings("⊟", actions[0].icon.?.fallback);
+            try std.testing.expectEqualStrings("…", actions[1].icon.?.fallback);
+            try std.testing.expectEqualStrings(OutlinePane.more_actions_id, actions[1].id);
+            try workbench.commands.execute(OutlinePane.more_actions_id);
+            try std.testing.expect(!workbench.isQuickAccessOpen());
+            const popup = workbench.context_menu_service.current.?.popup.?;
+            try std.testing.expect(popup.items[0].checked);
+            try std.testing.expect(workbench.context_menu_service.handleKey(&.{ .key = .home }));
+            try std.testing.expect(workbench.context_menu_service.handleKey(&.{ .key = .enter }));
+            try std.testing.expect(!view.view_state.follow_cursor);
+            try std.testing.expect(workbench.context_menu_service.current == null);
+
+            try workbench.commands.execute("outline.collapse");
+            try std.testing.expectEqual(@as(usize, 1), view.rowCount());
+            try std.testing.expectEqualStrings("outline.expand", view.titleActions()[0].id);
+            try workbench.commands.execute("outline.expand");
+            try std.testing.expectEqual(@as(usize, 2), view.rowCount());
+            try workbench.commands.execute("outline.filterOnType");
+            try std.testing.expect(!view.view_state.filter_on_type);
+            try workbench.commands.execute("outline.filterOnType");
+            try std.testing.expect(view.view_state.filter_on_type);
+            try workbench.commands.execute("outline.sortByName");
+            try std.testing.expectEqual(.ByName, view.view_state.sort_by);
+            try workbench.commands.execute("outline.sortByKind");
+            try std.testing.expectEqual(.ByKind, view.view_state.sort_by);
+            try std.testing.expectEqualStrings("{\"followCursor\":false,\"sortBy\":2,\"filterOnType\":true}", workbench.storage_service.api.get("outline/state", .workspace, null).?);
+            try workbench.commands.execute("outline.sortByPosition");
+            try std.testing.expectEqual(.ByPosition, view.view_state.sort_by);
+
+            // The native title menu also resolves contributions registered after startup.
+            const Probe = struct {
+                workbench: *Workbench,
+                calls: std.ArrayList(u8) = .empty,
+                fn show(_: void, probe: *@This()) !void {
+                    try probe.calls.append(std.testing.allocator, 's');
+                }
+                fn hide(_: void, probe: *@This()) !void {
+                    try probe.calls.append(std.testing.allocator, 'h');
+                }
+                fn run(ptr: *anyopaque) anyerror!void {
+                    const probe: *@This() = @ptrCast(@alignCast(ptr));
+                    try std.testing.expect(probe.workbench.context_menu_service.current == null);
+                    try probe.calls.append(std.testing.allocator, 'r');
+                    try probe.workbench.commands.execute(OutlinePane.more_actions_id);
+                }
+            };
+            var probe = Probe{ .workbench = workbench };
+            defer probe.calls.deinit(allocator);
+            const menus = &workbench.context_menu_service;
+            const show_listener = try menus.on_did_show_context_menu.listen(&probe, Probe.show);
+            defer menus.on_did_show_context_menu.unlisten(show_listener);
+            const hide_listener = try menus.on_did_hide_context_menu.listen(&probe, Probe.hide);
+            defer menus.on_did_hide_context_menu.unlisten(hide_listener);
+            const title = @import("../../../../../platform/actions/common/actions.zig").menu_ids.ViewTitle;
+            try workbench.commands.platform.register(.{ .id = "test.outline", .context = &probe, .run = Probe.run });
+            try workbench.commands.menus.appendMenuGroup(title, "zz_test", "More");
+            try workbench.commands.menus.appendMenuItem(title, .{ .command = .{ .id = "test.outline", .title = "$(symbol-method) Run Contribution" }, .group = "zz_test", .when = &.{ .Equals = .{ .key = "view", .value = .{ .string = "outline" } } } });
+            try workbench.commands.menus.appendMenuItem(title, .{ .command = .{ .id = "test.hidden", .title = "Another View" }, .group = "zz_test", .when = &.{ .Equals = .{ .key = "view", .value = .{ .string = "elsewhere" } } } });
+            try workbench.commands.execute(OutlinePane.more_actions_id);
+            const rows = menus.current.?.popup.?.items;
+            try std.testing.expectEqualStrings("More", rows[rows.len - 2].label);
+            try std.testing.expect(!rows[rows.len - 2].enabled);
+            try std.testing.expect(menus.handleKey(&.{ .key = .end }));
+            try std.testing.expectEqualStrings("Run Contribution", menus.current.?.popup.?.focusedItem().?.label);
+            try std.testing.expect(menus.handleKey(&.{ .key = .enter }));
+            try std.testing.expectEqualStrings("shrs", probe.calls.items);
+            try std.testing.expect(menus.handleKey(&.{ .key = .escape }));
+            try std.testing.expectEqualStrings("shrsh", probe.calls.items);
+        }
+
+        test "Workbench: closing the active tab detaches the outline editor handler" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+
+            const path_a = try seedFile(allocator, io, &tmp, "outline-a.txt", "alpha");
+            defer allocator.free(path_a);
+            const path_b = try seedFile(allocator, io, &tmp, "outline-b.txt", "beta");
+            defer allocator.free(path_b);
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{ path_a, path_b }, 60, 12);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+            _ = try workbench.showActivityById("explorer");
+            workbench.explorer.container.?.model.setCollapsed("outline", false);
+            try workbench.commands.execute("outline.focus");
+
+            const view = workbench.outline_pane.view.?;
+            const old_editor = workbench.activeTab().?.editor;
+            try std.testing.expect(view.editor == old_editor);
+
+            _ = try workbench.closeActive();
+            try std.testing.expect(workbench.activeTab() != null);
+            // The old editor is detached and the replacement active pane is bound
+            // synchronously through the editor service, before any render/input.
+            try std.testing.expect(view.editor != old_editor);
+            try std.testing.expectEqual(workbench.activeTab().?.editor, view.editor.?);
+            workbench.explorer.container.?.model.setCollapsed("outline", true);
+            try std.testing.expect(!view.body_visible);
+            try std.testing.expect(view.editor == null);
+            try workbench.openPath(path_a);
+            try std.testing.expect(view.editor == null);
+            workbench.explorer.container.?.model.setCollapsed("outline", false);
+            try std.testing.expect(view.body_visible);
+            try std.testing.expectEqual(workbench.activeTab().?.editor, view.editor.?);
+            try workbench.layout.setPartHidden(true, .sidebar);
+            try std.testing.expect(!view.body_visible and view.editor == null);
+            try workbench.layout.setPartHidden(false, .sidebar);
+            try std.testing.expect(view.body_visible);
+            try std.testing.expectEqual(workbench.activeTab().?.editor, view.editor.?);
         }
     };
 }

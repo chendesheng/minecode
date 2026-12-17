@@ -6,6 +6,13 @@ const time_compat = @import("../../../../../base/common/timeCompat.zig");
 const fixture = @import("../../../../test/browser/workbenchTestServices.zig");
 const seedFile = fixture.seedFile;
 
+const ITextModel = @import("../../../../../editor/common/model.zig").ITextModel;
+const Allocator = std.mem.Allocator;
+const Io = std.Io;
+const Range = @import("../../../../../editor/common/core/range.zig").Range;
+const languages = @import("../../../../../editor/common/languages.zig");
+const CancellationToken = @import("../../../../../base/common/cancellation.zig").CancellationToken;
+const Position = @import("../../../../../editor/common/core/position.zig").Position;
 pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
     const TestWindow = fixture.TestWindow(Workbench, createView);
     const pumpOpenForTests = TestWindow.pumpOpenForTests;
@@ -300,6 +307,56 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
             try std.testing.expect(paste.findBinding(wb.activeTab().?.editor) != null);
             try std.testing.expectEqual(wb.language_extensions.features, wb.activeTab().?.editor.language_features);
             try std.testing.expectEqual(&wb.marker_service, wb.activeTab().?.editor.marker_service);
+        }
+
+        test "Workbench: same-file navigation reuses the current editor across path forms" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try seedFile(allocator, io, &tmp, "lsp/relative.ts",
+                \\\const value = 1;
+                \\\value;
+            );
+            defer allocator.free(path);
+            var absolute_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            const absolute_length = try Io.Dir.cwd().realPathFile(io, path, &absolute_buffer);
+            const absolute = try allocator.dupe(u8, absolute_buffer[0..absolute_length]);
+            defer allocator.free(absolute);
+            const directory = std.fs.path.dirname(absolute) orelse "/";
+            const basename = std.fs.path.basename(absolute);
+
+            const Fake = struct {
+                dir: []const u8,
+                base: []const u8,
+                fn definition(context: *anyopaque, allocator_: Allocator, _: ITextModel, _: Position, _: CancellationToken) ![]languages.LocationLink {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    const uri = try std.fmt.allocPrint(allocator_, "file:///{s}/./{s}", .{ self.dir, self.base });
+                    const links = try allocator_.alloc(languages.LocationLink, 1);
+                    links[0] = .{
+                        .uri = uri,
+                        .range = Range.init(2, 1, 2, 6),
+                        .target_selection_range = Range.init(2, 1, 2, 6),
+                    };
+                    return links;
+                }
+            };
+            var context = Fake{ .dir = directory, .base = basename };
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{path}, 60, 12);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+            try workbench.language_extensions.enable();
+            const registration = try workbench.language_extensions.features.?.definition_provider.register(.{ .language = "*" }, .{
+                .context = &context,
+                .provide_definition = Fake.definition,
+            });
+            defer registration.dispose();
+
+            try std.testing.expect(try workbench.symbol_navigation.runEditorCommand(&@import("../../../../../editor/contrib/gotoSymbol/browser/goToCommands.zig").definition));
+            try std.testing.expectEqual(@as(usize, 1), workbench.tabCount());
+            try std.testing.expectEqualStrings(path, workbench.activeTab().?.editor.path);
+            try std.testing.expectEqual(@as(usize, 2), workbench.activeTab().?.editor.modelCursorPosition().lineNumber);
         }
     };
 }

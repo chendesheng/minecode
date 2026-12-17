@@ -11,6 +11,12 @@ const seedFile = window_fixture.seedFile;
 const window_fixture = @import("../../workbenchTestServices.zig");
 
 /// Exercise the installed commands and real group lifecycle through the desktop test window.
+const ITextModel = @import("../../../../../editor/common/model.zig").ITextModel;
+const Allocator = std.mem.Allocator;
+const time_compat = @import("../../../../../base/common/timeCompat.zig");
+const languages = @import("../../../../../editor/common/languages.zig");
+const CancellationToken = @import("../../../../../base/common/cancellation.zig").CancellationToken;
+const Position = @import("../../../../../editor/common/core/position.zig").Position;
 pub fn MountedTests(comptime Host: type, comptime createView: anytype, comptime native: type, comptime git_fixture: type) type {
     const TestWindow = window_fixture.TestWindow(Host.TerminalWorkbench, createView);
     const renderFrame = Host.renderFrame;
@@ -510,6 +516,229 @@ pub fn MountedTests(comptime Host: type, comptime createView: anytype, comptime 
             try std.testing.expect(service.visible());
             try wb.openPath(path);
             try std.testing.expect(!service.visible());
+        }
+
+        test "Diff editor commands: CodeLens action uses the active provider context and command picker" {
+            const a = std.testing.allocator;
+            const io = std.testing.io;
+
+            const Provider = struct {
+                runs: usize = 0,
+                refresh: bool = false,
+                changed: @import("../../../../../base/common/event.zig").Emitter(void),
+                pending: ?struct { value: languages.CodeLens, callback: languages.CodeLensResolveCallback } = null,
+                fn provide(context: *anyopaque, arena: Allocator, model: ITextModel, _: CancellationToken) !?languages.CodeLensList {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    const line1 = try model.getLineContent(1);
+                    defer line1.deinit();
+                    return .{ .lenses = try arena.dupe(languages.CodeLens, &.{.{ .range = Range.init(1, 1, 1, 1), .command = if (self.refresh and std.mem.eql(u8, line1.items, "new")) null else .{ .id = "test.runLens", .title = "Run lens" } }}) };
+                }
+                fn requestResolve(context: *anyopaque, _: Allocator, _: ITextModel, symbol: languages.CodeLens, callback: languages.CodeLensResolveCallback) !?@import("../../../../../base/common/lifecycle.zig").IDisposable {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    self.pending = .{ .value = symbol, .callback = callback };
+                    return .{ .context = self, .disposeFn = cancelResolve };
+                }
+                fn cancelResolve(context: *anyopaque) void {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    self.pending = null;
+                }
+                fn run(context: *anyopaque) !void {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    self.runs += 1;
+                }
+            };
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try seedFile(a, io, &tmp, "lens.txt", "old");
+            defer a.free(path);
+            const window = try TestWindow.init(a, io, &.{}, 100, 12);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.language_extensions.enable();
+            try wb.editors.openSnapshotDiff(wb.view_factory, io, null, path, "old", "new", "Original", "Modified");
+            const tab = wb.activeTab().?;
+            const widget = tab.diff.?.widget;
+            const Lens = @import("../../../../../editor/contrib/codelens/browser/codelensController.zig").CodeLensContribution;
+            try std.testing.expect(widget.original_editor.getInstantiatedContribution(Lens) == null);
+            try std.testing.expect(widget.modified_editor.getInstantiatedContribution(Lens) == null);
+            var options = widget.currentOptions();
+            options.diff_code_lens = true;
+            _ = try widget.updateOptions(options);
+            var provider: Provider = .{ .changed = .init(a) };
+            defer provider.changed.deinit();
+            try wb.commands.registerCommand(.{ .id = "test.runLens", .context = &provider, .run = Provider.run }, .{ .id = "test.runLens", .title = "Run lens" }, .{ .show_in_palette = false });
+            defer wb.commands.unregister("test.runLens");
+            const registration = try wb.language_extensions.features.?.code_lens_provider.register(.{ .language = "*" }, .{ .context = &provider, .provide_code_lenses = Provider.provide, .on_did_change = &provider.changed, .request_resolve_code_lens = Provider.requestResolve });
+            var registered = true;
+            defer if (registered) registration.dispose();
+            for (0..24) |_| _ = wb.window_events.dispatch(std.math.maxInt(i64));
+            try std.testing.expect(tab.editor.getInstantiatedContribution(Lens).?.enabled);
+            try std.testing.expect(widget.original_editor.getInstantiatedContribution(Lens) != null);
+            try std.testing.expect(widget.modified_editor.getInstantiatedContribution(Lens).?.editor == tab.editor);
+            try std.testing.expect(tab.editor.has_code_lens_provider);
+            const source = wb.commands.source();
+            const picks = try source.get_picks(source.context, a);
+            defer a.free(picks);
+            for (picks) |pick| {
+                if (std.mem.eql(u8, pick.command_id, "codelens.showLensesInCurrentLine")) break;
+            } else return error.CodeLensCommandMissing;
+            try wb.commands.execute("codelens.showLensesInCurrentLine");
+            for (0..12) |_| _ = wb.window_events.dispatch(std.math.maxInt(i64));
+            try std.testing.expect(wb.quick_access.isPickOpen());
+            const picker = wb.quick_access.inputService().pickerRef();
+            try std.testing.expectEqualStrings("Run lens", picker.activeItem().?.label);
+            // The provider refreshes while the quick picker still contains the
+            // original resolved command. Its replacement hasn't resolved yet.
+            const controller = tab.editor.getInstantiatedContribution(Lens).?;
+            const picked_model = controller.model.?;
+            provider.refresh = true;
+            try provider.changed.fire({});
+            for (0..24) |_| {
+                _ = wb.window_events.dispatch(std.math.maxInt(i64));
+                if (provider.pending != null and controller.model != picked_model) break;
+            }
+            try std.testing.expect(controller.model != picked_model);
+            try std.testing.expect(provider.pending != null);
+            try std.testing.expect(controller.model.?.lenses.items[0].symbol.command == null);
+            try std.testing.expect(wb.quick_access.isPickOpen());
+            picker.accept();
+            try std.testing.expectEqual(1, provider.runs);
+            const pending = provider.pending.?;
+            provider.pending = null;
+            var resolved = pending.value;
+            resolved.command = .{ .id = "test.runLens", .title = "Run lens" };
+            pending.callback.complete(pending.callback.context, resolved);
+            registration.dispose();
+            registered = false;
+            try std.testing.expect(!tab.editor.has_code_lens_provider);
+            const cached = tab.editor.getInstantiatedContribution(Lens).?;
+            try std.testing.expectEqual(@as(usize, 1), cached.widgets.items.len);
+            const expiry = cached.cache_expiry.at orelse return error.TestExpectedCodeLensExpiry;
+            for (0..128) |_| {
+                if (wb.window_events.nextTimeout(expiry - 1, 1) != 0) break;
+                _ = wb.window_events.dispatch(expiry - 1);
+            }
+            try std.testing.expectEqual(@as(usize, 1), cached.widgets.items.len);
+            for (0..128) |_| {
+                if (cached.cache_expiry.at == null) break;
+                _ = wb.window_events.dispatch(expiry);
+            }
+            try std.testing.expect(cached.cache_expiry.at == null);
+            try std.testing.expectEqual(@as(usize, 0), cached.widgets.items.len);
+            const cache = try wb.instantiation.invokeFunction(@import("../../../../../editor/contrib/codelens/browser/codeLensCache.zig").getCodeLensCache, .{});
+            try std.testing.expect((try cache.get(tab.editor.model)) == null);
+            const after = try source.get_picks(source.context, a);
+            defer a.free(after);
+            for (after) |pick| try std.testing.expect(!std.mem.eql(u8, pick.command_id, "codelens.showLensesInCurrentLine"));
+        }
+
+        test "Diff editor commands: View Problem mounts marker navigation and follows live markers in each real pane" {
+            const a = std.testing.allocator;
+            const io = std.testing.io;
+            const marker_types = @import("../../../../../platform/markers/common/markers.zig");
+            const HoverController = @import("../../../../../editor/contrib/hover/browser/contentHoverController.zig").ContentHoverController;
+            const MarkerController = @import("../../../../../editor/contrib/gotoError/browser/gotoError.zig").MarkerController;
+            const FindButton = struct {
+                fn find(node: *ui.Node) ?*ui.Node {
+                    if (node.getAttribute("data-hover-status-action")) |id| if (std.mem.eql(u8, id, "0")) return node;
+                    var child = node.firstChild();
+                    while (child) |value| : (child = value.nextSibling()) if (find(value)) |found| return found;
+                    return null;
+                }
+                fn title(node: *ui.Node, id: []const u8) ?*ui.Node {
+                    if (node.getAttribute("data-peek-action")) |value| if (std.mem.eql(u8, value, id)) return node;
+                    var child = node.firstChild();
+                    while (child) |value| : (child = value.nextSibling()) if (title(value, id)) |found| return found;
+                    return null;
+                }
+            };
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try seedFile(a, io, &tmp, "navigation.txt", "original\nsecond line\nthird");
+            defer a.free(path);
+            const other = try seedFile(a, io, &tmp, "other-diagnostic.txt", "header\nexternal diagnostic\n");
+            defer a.free(other);
+            const absolute_other = try @import("../../../../services/textfile/common/textFileService.zig").absolutePath(a, io, other);
+            defer a.free(absolute_other);
+            const window = try TestWindow.init(a, io, &.{}, 120, 32);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.language_extensions.enable();
+            try wb.editors.openSnapshotDiff(wb.view_factory, io, null, path, "original\nsecond line\nthird", "modified\nsecond line\nthird", "Original", "Modified");
+            const tab = wb.activeTab().?;
+            const diff = tab.diff.?.widget;
+            const keys = &wb.context_keys;
+            var frame: std.Io.Writer.Allocating = .init(a);
+            defer frame.deinit();
+            for ([_]*Editor{ diff.original_editor, diff.modified_editor }) |editor| {
+                if (diff.focusedEditor() != editor) try diff.switchSide();
+                try renderFrame(wb, &frame.writer);
+                var resource = try marker_types.Resource.fromUri(a, editor.model.uri());
+                defer resource.deinit(a);
+                const first: marker_types.MarkerData = .{ .message = "First diagnostic", .severity = marker_types.MarkerSeverity.Error, .start_line_number = 1, .start_column = 2, .end_line_number = 1, .end_column = 5 };
+                var second: marker_types.MarkerData = .{ .message = "Second diagnostic", .severity = marker_types.MarkerSeverity.Error, .start_line_number = 2, .start_column = 2, .end_line_number = 2, .end_column = 6 };
+                try wb.marker_service.changeOne("navigation", resource, &.{ first, second }, null);
+                const hover = editor.getContribution(HoverController).?;
+                hover.showContentHover(Range.init(1, 2, 1, 3), .immediate, .keyboard, true);
+                try renderFrame(wb, &frame.writer);
+                const button = FindButton.find(hover.widget().widget.root.?) orelse return error.MissingViewProblemAction;
+                var click: ui.MouseEvent = .{ .kind = .click, .x = 0, .y = 0 };
+                button.ownerDocument().dispatchMouse(button, &click);
+                try std.testing.expect(!hover.isVisible());
+                const controller = editor.getInstantiatedContribution(MarkerController).?;
+                const widget = controller.widget orelse return error.MissingMarkerNavigationWidget;
+                try std.testing.expect(widget.peek.zone.zone_id != null);
+                try std.testing.expectEqual(Position.init(1, 2), widget.position().?);
+                try std.testing.expect(keys.getValue("markersNavigationVisible").boolean);
+                try std.testing.expectEqualStrings("First diagnostic", widget.message.marker.?.message);
+                try renderFrame(wb, &frame.writer);
+                const painted = try frameText(a, wb.ui_window.grid());
+                defer a.free(painted);
+                try std.testing.expect(std.mem.indexOf(u8, painted, "First diagnostic") != null);
+                try std.testing.expect(std.mem.indexOf(u8, painted, "1 of 2 problems") != null);
+                const next_button = FindButton.title(widget.peek.action_bar.?, "editor.action.marker.next") orelse return error.MissingMarkerTitleAction;
+                var press: ui.MouseEvent = .{ .kind = .down, .x = 0, .y = 0, .button = .left };
+                next_button.ownerDocument().dispatchMouse(next_button, &press);
+                for (0..64) |_| {
+                    if (widget.position().?.lineNumber == 2) break;
+                    _ = wb.window_events.dispatch(std.math.maxInt(i64));
+                }
+                try std.testing.expectEqual(Position.init(2, 2), widget.position().?);
+                try wb.commands.execute("editor.action.marker.prev");
+                try std.testing.expectEqual(Position.init(1, 2), widget.position().?);
+                try wb.commands.execute("editor.action.marker.next");
+                try std.testing.expectEqual(Position.init(2, 2), widget.position().?);
+                second.message = "Updated live diagnostic";
+                try wb.marker_service.changeOne("navigation", resource, &.{ first, second }, null);
+                try std.testing.expectEqualStrings("Updated live diagnostic", widget.message.marker.?.message);
+                try std.testing.expect(!widget.message.stale);
+                try wb.marker_service.changeOne("navigation", resource, &.{first}, null);
+                try std.testing.expect(widget.message.stale);
+                try wb.commands.execute("closeMarkersNavigation");
+                try std.testing.expect(controller.widget == null and controller.model == null);
+                try std.testing.expect(!keys.getValue("markersNavigationVisible").boolean);
+                try wb.marker_service.changeOne("navigation", resource, &.{}, null);
+            }
+            try wb.marker_service.changeOne("external-navigation", .{ .scheme = "file", .path = absolute_other }, &.{.{ .message = "External diagnostic", .severity = marker_types.MarkerSeverity.Error, .start_line_number = 2, .start_column = 3, .end_line_number = 2, .end_column = 7 }}, null);
+            try wb.commands.execute("editor.action.marker.nextInFiles");
+            const cross_file = diff.modified_editor.getInstantiatedContribution(MarkerController).?;
+            if (cross_file.model) |list| {
+                // Pinned upstream preserves the binary-search insertion index when
+                // the current URI sorts after all markers; the next move wraps it.
+                if (list.selected() == null and list.next_idx != null) try wb.commands.execute("editor.action.marker.nextInFiles");
+            }
+            for (0..5000) |_| {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
+                if (wb.activeTab().? != tab) break;
+                time_compat.sleepMillis(std.testing.io, 1);
+            }
+            const opened = wb.activeTab().?;
+            try std.testing.expect(opened != tab and opened.file_input != null);
+            const external = opened.editor.getInstantiatedContribution(MarkerController).?;
+            try std.testing.expectEqualStrings("External diagnostic", external.widget.?.message.marker.?.message);
+            // Upstream opens the target with the complete marker selection, and the
+            // marker widget anchors at its active end when that cursor is in range.
+            try std.testing.expectEqual(Position.init(2, 7), external.widget.?.position().?);
         }
     };
 }
