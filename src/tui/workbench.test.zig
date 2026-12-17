@@ -7597,6 +7597,7 @@ test "Workbench: editor settings apply to open editors and reload" {
         editor_options.MatchBrackets.never,
         tab.view.terminal_view_host.options.get(.matchBrackets),
     );
+    try std.testing.expectEqual(editor_options.MatchBrackets.never, tab.editor.contribution_options.get(.matchBrackets));
 
     // The settings change must reach the view-line options, not just the
     // computed-options store: the open editor renders middle dots for spaces.

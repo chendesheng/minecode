@@ -309,15 +309,16 @@ pub fn applyContributionSettings(options: *ComputedEditorOptions, reader: Reader
     var any = false;
     const defaults = ComputedEditorOptions.init();
     inline for (.{
-        .dragAndDrop,                 .linkedEditing,         .renameOnType, .colorDecorators,   .colorDecoratorsLimit,          .unusualLineTerminators,    .defaultColorDecorators, .colorDecoratorsActivatedOn, .columnSelection,      .scrollOnMiddleClick, .stopRenderingLineAfter,
-        .formatOnType,                .formatOnPaste,         .autoIndent,   .autoIndentOnPaste, .autoIndentOnPasteWithinString, .definitionLinkOpensInPeek, .contextmenu,            .multiCursorModifier,        .occurrencesHighlight, .selectionHighlight,  .selectionHighlightMultiline,
-        .selectionHighlightMaxLength, .selectedTextMatchMode,
+        .dragAndDrop,                 .linkedEditing,         .renameOnType,  .colorDecorators,   .colorDecoratorsLimit,          .unusualLineTerminators,    .defaultColorDecorators, .colorDecoratorsActivatedOn, .columnSelection,      .scrollOnMiddleClick, .stopRenderingLineAfter,
+        .formatOnType,                .formatOnPaste,         .autoIndent,    .autoIndentOnPaste, .autoIndentOnPasteWithinString, .definitionLinkOpensInPeek, .contextmenu,            .multiCursorModifier,        .occurrencesHighlight, .selectionHighlight,  .selectionHighlightMultiline,
+        .selectionHighlightMaxLength, .selectedTextMatchMode, .matchBrackets,
     }) |id| {
         const key = "editor." ++ @tagName(id);
         const value = switch (id) {
             .colorDecoratorsLimit => @as(usize, @intCast(std.math.clamp(readInt(reader, key, language_id, resource) orelse 500, 1, 1000000))),
             .stopRenderingLineAfter => @as(i32, @intCast(std.math.clamp(readInt(reader, key, language_id, resource) orelse 10000, -1, 1073741823))),
             .defaultColorDecorators, .colorDecoratorsActivatedOn, .unusualLineTerminators => std.meta.stringToEnum(@TypeOf(defaults.get(id)), readString(reader, key, language_id, resource) orelse "") orelse defaults.get(id),
+            .matchBrackets => parseMatchBrackets(readString(reader, key, language_id, resource) orelse "") orelse defaults.get(id),
             .autoIndent => autoIndent(readString(reader, key, language_id, resource) orelse "full"),
             .occurrencesHighlight => occurrencesHighlight(reader, language_id, resource),
             .selectionHighlightMaxLength => @as(usize, @intCast(std.math.clamp(readInt(reader, key, language_id, resource) orelse 200, 0, 1073741823))),
