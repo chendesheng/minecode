@@ -9,6 +9,7 @@ pub fn registerViewContainer(registry: *views.ViewContainersRegistry) !void {
     _ = try registry.register(.{
         .id = "explorer",
         .title = "Explorer",
+        .storage_id = "workbench.explorer.views.state",
         .icon = .{ .theme_icon = codicons.Codicon.files, .fallback = "E", .nerd = "\u{f07b}" },
         .order = 0,
     }, .sidebar, .{ .is_default = true });

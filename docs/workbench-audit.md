@@ -416,8 +416,9 @@ explicitly releases provider resources before the extension host exits.
 The full browser context menu and shared asynchronous apply path remain
 open. The terminal still rebuilds row state across resources on refresh.
 
-Sidebar view-state persistence lives in the views-layer `sidebarViewState.State`,
-the sticky-scroll definition lookup cache lives in `stickyDefinition.Cache`,
+`ViewDescriptorService` saves registered sidebar models with storage IDs in
+registry order. `ViewDescriptorsState` retains the workspace file format.
+The sticky-scroll definition lookup cache lives in `stickyDefinition.Cache`,
 and language-provider command execution is provided directly by
 `CommandRegistry.commandHost` rather than a window callback adapter.
 

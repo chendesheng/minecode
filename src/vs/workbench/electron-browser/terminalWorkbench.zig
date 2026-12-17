@@ -178,7 +178,6 @@ const extensions_workbench_service = @import("../contrib/extensions/browser/exte
 const extensions_viewlet = @import("../contrib/extensions/browser/extensionsViewlet.zig");
 const workbench_desktop_main = @import("../workbench.desktop.main.zig");
 
-const sidebar_view_state_mod = @import("../browser/parts/views/sidebarViewState.zig");
 const view_pane_container_mod = @import("../browser/parts/views/viewPaneContainer.zig");
 const storage_mod = @import("../../platform/storage/common/storage.zig");
 const secrets_mod = @import("../../platform/secrets/common/secrets.zig");
@@ -349,7 +348,6 @@ pub const TerminalWorkbench = struct {
     history: HistoryService,
     history_registration: history_mod.Registration,
     files_configuration: @import("../services/filesConfiguration/common/filesConfigurationService.zig").FilesConfigurationService,
-    sidebar_view_state: sidebar_view_state_mod.State,
     commands: CommandRegistry,
     working_copy_service: WorkingCopyService,
     working_copy_api: working_copy_service_mod.IWorkingCopyService,
@@ -504,7 +502,6 @@ pub const TerminalWorkbench = struct {
         self.history_initialized = false;
         self.editor_status = null;
         self.tunnel_view = null;
-        self.sidebar_view_state = .{ .allocator = allocator, .io = io };
         self.tab_focus = .init(allocator);
         errdefer self.tab_focus.deinit();
         self.icon_registry = icon_registry_mod.IconRegistry.init(allocator);
@@ -1817,7 +1814,6 @@ pub const TerminalWorkbench = struct {
     }
 
     fn initQuickAccess(self: *TerminalWorkbench) !void {
-        self.sidebar_view_state = .{ .allocator = self.allocator, .io = self.io };
         self.history = HistoryService.init(self.allocator);
         errdefer self.history.deinit();
         self.history.setExcludeProvider(.{ .context = self, .get = historyGetExcludes });
@@ -2232,8 +2228,7 @@ pub const TerminalWorkbench = struct {
             if (tab.diff) |diff| diff.widget.detachContributions();
         };
         self.core.disposeContextKeys();
-        self.saveSidebarViewStates() catch {};
-        self.sidebar_view_state.deinit();
+        self.view_descriptor_service.saveSidebarState() catch {};
         self.editor_drop_target.deinit();
         self.cancelAsyncJobs();
         textmate_feature_mod.detachAsyncLoader();
@@ -2462,17 +2457,14 @@ pub const TerminalWorkbench = struct {
         // explicit and drops picker items that borrow old paths.
         self.quick_access.endFileSession();
         self.terminal_controller.clearWorkspace();
-        self.saveSidebarViewStates() catch {};
+        self.view_descriptor_service.saveSidebarState() catch {};
         // The context service (and its subscribers) has window lifetime.
         // Keep the previous model alive in replacement until the event has
         // delivered both added and removed folder descriptors.
         self.workspace.swapWorkspace(replacement);
         self.multi_diff_opening.setMultiDiffWorkspace(self.workspace);
         self.search_window.setWorkspace(self.workspace);
-        if (self.sidebar_view_state.storage != null) {
-            try self.view_descriptor_service.resetRegisteredModels();
-            try self.restoreSidebarViewStates();
-        }
+        try self.view_descriptor_service.resetWorkspace();
         try self.ensureConfiguration();
         self.terminal_controller.syncWorkspace();
         self.layoutAll();
@@ -3083,28 +3075,6 @@ pub const TerminalWorkbench = struct {
         if (service.feature_registry.getExtensionFeatures().len == 0) @import("../workbench.common.main.zig").registerExtensionFeatures(&service.feature_registry) catch {};
         _ = self.services.set(extensions_workbench_service.extensions_workbench_service_id, service) catch {};
         self.extensions_controller.setService(service);
-    }
-
-    pub fn setSidebarViewStorage(self: *TerminalWorkbench, user_data_dir: []const u8) !void {
-        try self.sidebar_view_state.setUserDataDir(
-            user_data_dir,
-            self.workspace.getWorkspace().folders.items,
-            &.{ &self.explorer.model, self.scm.view_model },
-        );
-    }
-
-    fn restoreSidebarViewStates(self: *TerminalWorkbench) !void {
-        try self.sidebar_view_state.restore(
-            self.workspace.getWorkspace().folders.items,
-            &.{ &self.explorer.model, self.scm.view_model },
-        );
-    }
-
-    fn saveSidebarViewStates(self: *TerminalWorkbench) !void {
-        try self.sidebar_view_state.save(
-            self.workspace.getWorkspace().folders.items,
-            &.{ &self.explorer.model, self.scm.view_model },
-        );
     }
 
     pub fn openPath(self: *TerminalWorkbench, path: []const u8) !void {
@@ -3873,7 +3843,7 @@ pub const TerminalWorkbench = struct {
         const destination = self.sidebar_part.getViewPaneContainer(change.to.container.id) orelse return;
         _ = try self.showActivityById(change.to.container.id);
         destination.setActive(change.views[0]);
-        try self.saveSidebarViewStates();
+        try self.view_descriptor_service.saveSidebarState();
     }
 
     fn reportTitleActionError(context: *anyopaque, err: anyerror) void {

@@ -13,6 +13,8 @@ const Allocator = std.mem.Allocator;
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
 const views = @import("../../../common/views.zig");
 
+const ViewDescriptorsState = @import("../common/viewContainerModel.zig").ViewDescriptorsState;
+const Workspace = @import("../../workspaces/common/workspaceContextService.zig").WorkspaceContextService;
 const ViewContainerModel = @import("../common/viewContainerModel.zig").ViewContainerModel;
 pub const ViewContainerChange = struct { views: []const []const u8, from: *ViewContainerModel, to: *ViewContainerModel };
 
@@ -40,6 +42,7 @@ pub const ViewDescriptorService = struct {
     views_registered: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     views_deregistered: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     models: std.StringHashMapUnmanaged(*ViewContainerModel) = .empty,
+    sidebar_storage: ?struct { state: ViewDescriptorsState, workspace: *Workspace } = null,
     owned_models: std.ArrayList(*ViewContainerModel) = .empty,
     on_did_change_container: Emitter(ViewContainerChange),
     /// Container id -> location override, mirroring
@@ -130,6 +133,46 @@ pub const ViewDescriptorService = struct {
         for (registry.entries.items) |entry| try addDescriptor(model, entry.descriptor, entry.container_id);
     }
 
+    // The terminal stores all sidebar placements in one workspace file.
+    // Preserve registry order and skip unmounted or transient containers.
+    fn sidebarModels(self: *ViewDescriptorService) ![]*ViewContainerModel {
+        var models: std.ArrayList(*ViewContainerModel) = .empty;
+        errdefer models.deinit(self.allocator);
+        for (self.registry.containers.items) |container| {
+            if (container.storage_id == null or container.location != .sidebar) continue;
+            const model = self.models.get(container.id) orelse continue;
+            try models.append(self.allocator, model);
+        }
+        return models.toOwnedSlice(self.allocator);
+    }
+
+    pub fn setSidebarStorage(self: *ViewDescriptorService, io: std.Io, workspace: *Workspace, profile: []const u8) !void {
+        const state = try ViewDescriptorsState.init(self.allocator, io, profile);
+        if (self.sidebar_storage) |old| old.state.deinit();
+        self.sidebar_storage = .{ .state = state, .workspace = workspace };
+        try self.restoreSidebarState();
+    }
+
+    pub fn saveSidebarState(self: *ViewDescriptorService) !void {
+        const storage = self.sidebar_storage orelse return;
+        const models = try self.sidebarModels();
+        defer self.allocator.free(models);
+        try storage.state.save(storage.workspace.getWorkspace().folders.items, models);
+    }
+
+    pub fn resetWorkspace(self: *ViewDescriptorService) !void {
+        if (self.sidebar_storage == null) return;
+        try self.resetRegisteredModels();
+        try self.restoreSidebarState();
+    }
+
+    fn restoreSidebarState(self: *ViewDescriptorService) !void {
+        const storage = self.sidebar_storage orelse return;
+        const models = try self.sidebarModels();
+        defer self.allocator.free(models);
+        try storage.state.restore(storage.workspace.getWorkspace().folders.items, models);
+    }
+
     /// Workspace storage loads view state on top of these default registrations.
     pub fn resetRegisteredModels(self: *ViewDescriptorService) !void {
         var models = self.models.valueIterator();
@@ -191,6 +234,7 @@ pub const ViewDescriptorService = struct {
     pub fn deinit(self: *ViewDescriptorService) void {
         if (self.views_registered) |listener| listener.dispose();
         if (self.views_deregistered) |listener| listener.dispose();
+        if (self.sidebar_storage) |storage| storage.state.deinit();
         self.models.deinit(self.allocator);
         for (self.owned_models.items) |model| {
             model.deinit();

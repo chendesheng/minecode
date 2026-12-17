@@ -39,21 +39,20 @@ pub const ViewDescriptorsState = struct {
         self.allocator.free(self.root);
     }
 
-    pub fn restore(self: ViewDescriptorsState, folders: []const WorkspaceFolder, models: []const ?*ViewContainerModel) !void {
+    pub fn restore(self: ViewDescriptorsState, folders: []const WorkspaceFolder, models: []const *ViewContainerModel) !void {
         const path = try storage.workspaceFolderStatePath(self.allocator, self.root, folders, "views.state.json");
         defer self.allocator.free(path);
         const saved = (storage.readStateFile([]ViewState, self.allocator, self.io, path) catch return) orelse return;
         defer saved.deinit();
-        for (models) |entry| if (entry) |model| model.restoreState(saved.value);
+        for (models) |model| model.restoreState(saved.value);
     }
 
-    pub fn save(self: ViewDescriptorsState, folders: []const WorkspaceFolder, models: []const ?*ViewContainerModel) !void {
+    pub fn save(self: ViewDescriptorsState, folders: []const WorkspaceFolder, models: []const *ViewContainerModel) !void {
         const path = try storage.workspaceFolderStatePath(self.allocator, self.root, folders, "views.state.json");
         defer self.allocator.free(path);
         var states: std.ArrayList(ViewState) = .empty;
         defer states.deinit(self.allocator);
-        for (models) |entry| {
-            const model = entry orelse continue;
+        for (models) |model| {
             for (model.views.items) |view| {
                 if (!view.in_container) continue;
                 try states.append(self.allocator, .{ .id = view.id, .container = model.container.id, .visible = view.visible, .collapsed = view.collapsed, .order = view.order, .size = view.size });

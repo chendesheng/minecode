@@ -612,6 +612,7 @@ pub fn registerViewContainer(registry: *@import("../../../common/views.zig").Vie
     _ = try registry.register(.{
         .id = "scm",
         .title = "Source Control",
+        .storage_id = "workbench.scm.views.state",
         .icon = terminal_icon.codicon(codicons.Codicon.sourceControl, "G"),
         .order = 2,
     }, .sidebar, .{});

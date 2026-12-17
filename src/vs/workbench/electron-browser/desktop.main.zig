@@ -921,7 +921,7 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
             .map = init.environ_map,
         });
     }
-    if (profile.user_data_dir) |user_data| workbench.setSidebarViewStorage(user_data) catch {};
+    if (profile.user_data_dir) |user_data| workbench.view_descriptor_service.setSidebarStorage(workbench.io, workbench.workspace, user_data) catch {};
     if (workbench.activeTab()) |active| {
         try active.ensureControllers();
     }

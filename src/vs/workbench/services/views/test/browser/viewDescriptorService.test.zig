@@ -61,3 +61,39 @@ test "ViewDescriptorService: registry registrations, visibility and default loca
     try std.testing.expect(!first.contains("conditional"));
     try std.testing.expect(!second.contains("conditional"));
 }
+
+test "ViewDescriptorService: workspace storage follows registered sidebar models" {
+    const allocator = std.testing.allocator;
+    var dir = std.testing.tmpDir(.{});
+    defer dir.cleanup();
+    const profile = try dir.dir.realPathFileAlloc(std.testing.io, ".", allocator);
+    defer allocator.free(profile);
+    const workspace = try @import("../../../workspaces/common/workspaceContextService.zig").WorkspaceContextService.initEmpty(allocator, "state");
+    defer workspace.deinit();
+    var containers = views.ViewContainersRegistry.init(allocator);
+    defer containers.deinit();
+    var registry = views.ViewsRegistry.init(allocator);
+    defer registry.deinit();
+    const a = try containers.register(.{ .id = "a", .title = "A", .storage_id = "a.state" }, .sidebar, .{});
+    const b = try containers.register(.{ .id = "b", .title = "B", .storage_id = "b.state" }, .sidebar, .{});
+    try registry.registerViews(&.{.{ .id = "moving", .name = "Moving" }}, "a");
+    var service = ViewDescriptorService.init(allocator, &containers);
+    defer service.deinit();
+    service.views_registry = &registry;
+    try service.attach();
+    const first = try service.getOrRegisterViewContainerModel(a);
+    try service.setSidebarStorage(std.testing.io, workspace, profile);
+    const second = try service.getOrRegisterViewContainerModel(b);
+    try std.testing.expect(service.moveViewsToContainer(&.{"moving"}, second));
+    second.setCollapsed("moving", true);
+    try service.saveSidebarState();
+    try service.resetRegisteredModels();
+    try std.testing.expect(first.contains("moving"));
+    try service.resetWorkspace();
+    try std.testing.expect(!first.contains("moving"));
+    try std.testing.expect(second.isCollapsed("moving"));
+    try workspace.addFolder("another");
+    try service.resetWorkspace();
+    try std.testing.expect(first.contains("moving"));
+    try std.testing.expect(!second.contains("moving"));
+}
