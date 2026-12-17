@@ -2,12 +2,7 @@
 const ITextModel = @import("../vs/editor/common/model.zig").ITextModel;
 const folding_contribution = @import("../vs/editor/contrib/folding/browser/folding.zig").FoldingController;
 const multi_diff_editor_mod = @import("../vs/workbench/contrib/multiDiffEditor/browser/multiDiffEditor.zig");
-fn expectLine(model: anytype, line: usize, expected: []const u8) !void {
-    const content = try model.getLineContent(line);
-    defer content.deinit();
-    try std.testing.expectEqualStrings(expected, content.items);
-}
-
+const expectLine = window_fixture.expectLine;
 const TestWindow = window_fixture.TestWindow(@import("../vs/workbench/electron-browser/terminalHost.zig").TerminalWorkbench, @import("../vs/editor/standalone/browser/terminalEditorView.zig").View.createWorkbenchHandle);
 const DesktopMain = @import("../vs/workbench/electron-browser/desktop.main.zig").DesktopMain;
 const createEditorHandle = @import("../vs/editor/standalone/browser/terminalEditorView.zig").View.createWorkbenchHandle;
@@ -132,22 +127,9 @@ fn dispatchWindowShortcut(workbench: *Workbench, key: *const ui.KeyEvent) bool {
     return event.default_prevented;
 }
 
+const pumpHistoryForTests = git_fixture.pumpHistoryForTests;
 const pumpDiffForTests = git_fixture.pumpDiffForTests;
 
-// Pump the real window completion queue rather than assuming that the Git
-// provider's history result is available synchronously after refresh or click.
-fn pumpHistoryForTests(workbench: *Workbench) !void {
-    const view = workbench.scm.history orelse return error.TestExpectedHistoryView;
-    const deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
-    while (view.page_job != null and time_compat.milliTimestamp(std.testing.io) < deadline) {
-        _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
-        if (view.page_job != null) try std.testing.io.sleep(.fromMilliseconds(1), .awake);
-    }
-    try std.testing.expect(view.page_job == null);
-}
-
-/// Pumps the window queue until the Git operation FIFO is empty. Git work runs
-/// on a WorkerIo backing worker, so completions arrive through window events.
 const pumpOpenForTests = TestWindow.pumpOpenForTests;
 
 fn seedBinary(

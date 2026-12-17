@@ -133,6 +133,20 @@ pub fn pumpDiffForTests(workbench: *TerminalWorkbench) !void {
     try std.testing.expect(!workbench.editor_opening.isResolvingDiff());
 }
 
+// Pump the real window completion queue rather than assuming that the Git
+// provider's history result is available synchronously after refresh or click.
+pub fn pumpHistoryForTests(workbench: *TerminalWorkbench) !void {
+    const view = workbench.scm.history orelse return error.TestExpectedHistoryView;
+    const deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
+    while (view.page_job != null and time_compat.milliTimestamp(std.testing.io) < deadline) {
+        _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
+        if (view.page_job != null) try std.testing.io.sleep(.fromMilliseconds(1), .awake);
+    }
+    try std.testing.expect(view.page_job == null);
+}
+
+/// Pumps the window queue until the Git operation FIFO is empty. Git work runs
+/// on a WorkerIo backing worker, so completions arrive through window events.
 pub fn pumpGitOperations(workbench: *TerminalWorkbench) !void {
     const deadline = time_compat.milliTimestamp(std.testing.io) + 10000;
     while (true) {

@@ -6,6 +6,12 @@ const time_compat = @import("../../../base/common/timeCompat.zig");
 
 const WorkbenchOptions = @import("../../browser/workbench.zig").IWorkbenchOptions;
 
+pub fn expectLine(model: anytype, line: usize, expected: []const u8) !void {
+    const content = try model.getLineContent(line);
+    defer content.deinit();
+    try std.testing.expectEqualStrings(expected, content.items);
+}
+
 /// A terminal fixture uses real paths so editor inputs exercise the file service.
 pub fn seedFile(allocator: std.mem.Allocator, io: std.Io, tmp: *std.testing.TmpDir, name: []const u8, contents: []const u8) ![]u8 {
     const path = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}/{s}", .{ tmp.sub_path, name });
