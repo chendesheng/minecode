@@ -1,10 +1,8 @@
 // Port of the terminal-adapted cases from
 // `src/vs/workbench/test/browser/parts/statusbar/statusbarPart.test.ts`.
 //
-// The upstream file focuses on DOM styling, window focus and floating-panel
-// layout. The terminal has no theme/window/floating-panel services, so this
-// file covers the portable part behavior: accessors, visibility, overrides,
-// item layout, hit testing, focus and the plain-text tooltip.
+// The mounted terminal cases cover focused navigation, visibility, entry
+// actions and tooltips. Separate window chrome and CSS are not exercised.
 
 const std = @import("std");
 const ui = @import("ui");
@@ -376,4 +374,295 @@ test "StatusbarService: terminal hint retains its last complete message" {
     try std.testing.expectEqualStrings("Opening file", hint.item.text());
     service.showHint("");
     try std.testing.expectEqualStrings("", hint.item.text());
+}
+
+const Io = std.Io;
+const Position = @import("../../../../../editor/common/core/position.zig").Position;
+const seedFile = window_fixture.seedFile;
+const window_fixture = @import("../../workbenchTestServices.zig");
+
+/// Exercise the installed commands and real group lifecycle through the desktop test window.
+pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, comptime native: type) type {
+    const TestWindow = window_fixture.TestWindow(Desktop.TerminalWorkbench, createView);
+    const renderFrame = Desktop.renderFrame;
+    const cursorCell = Desktop.cursorCell;
+    const clickStatusEntry = TestWindow.clickStatusEntry;
+    const dispatchWindowKey = TestWindow.dispatchWindowKey;
+    const dispatchWindowShortcut = native.dispatchWindowShortcut;
+    return struct {
+        test "Workbench: status bar context menu hides an entry" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+
+            const path = try seedFile(allocator, io, &tmp, "status_menu.txt", "alpha");
+            defer allocator.free(path);
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{path}, 60, 12);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+
+            const model = &workbench.statusbar.main_part.model;
+            const entry = if (model.findEntry("status.editor.mode")) |found| found else &model.entries()[0];
+            const id = entry.id;
+            try workbench.statusbar.main_part.showContextMenu(entry.handle, workbench.context_menu_api, .{ .x = 4, .y = 11, .opening_press = true }, .{ .layout_service = workbench.layout_api, .configuration_service = workbench.configuration_api });
+            try std.testing.expect(!workbench.isQuickAccessOpen());
+            try std.testing.expect(workbench.context_menu_service.current != null);
+            for (workbench.context_menu_service.current.?.popup.?.items) |item| {
+                if (item.type == .checkbox) try std.testing.expect(item.label.len > 0);
+            }
+            try std.testing.expect(workbench.context_menu_service.handleKey(&.{ .key = .end }));
+            try std.testing.expect(std.mem.startsWith(u8, workbench.context_menu_service.current.?.popup.?.focusedItem().?.label, "Hide"));
+
+            var enter = ui.KeyEvent{ .key = .enter };
+            _ = workbench.context_menu_service.handleKey(&enter);
+            try std.testing.expect(model.isHidden(id));
+        }
+
+        test "Workbench: status bar spans the window and shows editor state" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+
+            const path = try seedFile(allocator, io, &tmp, "status.txt", "alpha");
+            defer allocator.free(path);
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{path}, 120, 10);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+
+            try std.testing.expect(workbench.geometry().statusBarVisible());
+            try std.testing.expectEqual(@as(usize, 9), ui.cell.snap(workbench.geometry().statusBarRect().y));
+
+            const pane = workbench.part.group_views.items[0];
+            try std.testing.expectEqual(@as(usize, 9), pane.rect.h.snap());
+            try std.testing.expectEqual(@as(usize, 7), workbench.activeTab().?.editor.screen_height);
+
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try renderFrame(workbench, &out.writer);
+
+            const status = try workbench.ui_window.grid().rowText(allocator, 9);
+            defer allocator.free(status);
+            // The status bar mirrors VS Code: no quit hint is rendered.
+            try std.testing.expect(std.mem.indexOf(u8, status, "Alt-Q") == null);
+            try std.testing.expect(std.mem.indexOf(u8, status, "status.txt") == null);
+            try std.testing.expect(std.mem.indexOf(u8, status, "Ln 1, Col 1") != null);
+            try std.testing.expect(std.mem.indexOf(u8, status, "Spaces: 4") != null);
+            try std.testing.expect(std.mem.indexOf(u8, status, "LF") != null);
+            try std.testing.expect(std.mem.indexOf(u8, status, "UTF-8") != null);
+            try std.testing.expect(std.mem.indexOf(u8, status, "Plain Text") != null);
+
+            // Active editor subscriptions update the status before the next frame,
+            // without a workbench status refresh.
+            try workbench.activeTab().?.editor.setCursorPosition(Position.init(1, 3));
+            workbench.activeTab().?.editor.setEncoding("utf8_with_bom");
+            try renderFrame(workbench, &out.writer);
+            const updated_status = try workbench.ui_window.grid().rowText(allocator, 9);
+            defer allocator.free(updated_status);
+            try std.testing.expect(std.mem.indexOf(u8, updated_status, "Ln 1, Col 3") != null);
+            try std.testing.expect(std.mem.indexOf(u8, updated_status, "UTF-8 with BOM") != null);
+
+            workbench.focusStatusBar();
+            try std.testing.expectEqual(.statusbar, workbench.focus);
+            try std.testing.expect(workbench.statusbar.main_part.focusedHandle() != null);
+            try std.testing.expect(workbench.ui_window.document().text_cursor == null);
+            try renderFrame(workbench, &out.writer);
+            try std.testing.expect(cursorCell(workbench) == null);
+
+            _ = try workbench.ensureGlobalService();
+            var right = ui.KeyEvent{ .key = .right };
+            try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &right, null));
+            try std.testing.expect(right.default_prevented);
+            var escape = ui.KeyEvent{ .key = .escape };
+            try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &escape, null));
+            try std.testing.expect(workbench.statusbar.main_part.focusedHandle() == null);
+            try std.testing.expect(workbench.statusbar.main_part.element == workbench.ui_window.document().focusedElement());
+
+            var unbound = ui.KeyEvent{ .key = .{ .char = 'x' } };
+            const status_target = workbench.statusbar.main_part.element;
+            workbench.ui_window.document().dispatchEvent(&unbound);
+            try std.testing.expectEqual(status_target, unbound.target);
+            try std.testing.expect(!unbound.default_prevented);
+            escape = .{ .key = .escape };
+            try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &escape, null));
+            try std.testing.expectEqual(.editor, workbench.focus);
+        }
+
+        test "Workbench: clicking a status entry focuses it and runs its command" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try seedFile(allocator, io, &tmp, "click.txt", "x");
+            defer allocator.free(path);
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{path}, 100, 8);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+
+            const State = struct {
+                hits: usize = 0,
+                fn run(context: *anyopaque) anyerror!void {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    self.hits += 1;
+                }
+            };
+            var state = State{};
+            try workbench.commands.registerCommand(.{ .id = "test.statusbar.command", .context = &state, .run = State.run }, .{ .id = "test.statusbar.command", .title = "Status Command" }, .{});
+            const accessor = try workbench.statusbar.addEntry(.{
+                .name = "Status command",
+                .text = "CMD",
+                .command = .{ .id = "test.statusbar.command" },
+            }, "test.statusbar.command", .right, .{ .number = 50 });
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try renderFrame(workbench, &out.writer);
+
+            const y = ui.cell.snap(workbench.geometry().statusBarRect().y);
+            var hit_x: ?usize = null;
+            var x: usize = 0;
+            while (x < 100) : (x += 1) {
+                const hit = workbench.statusbar.main_part.hitAt(x, y) catch null;
+                if (hit) |value| {
+                    switch (value) {
+                        .entry => |handle| if (handle == accessor.handle) {
+                            hit_x = x;
+                            break;
+                        },
+                        .part => {},
+                    }
+                }
+            }
+            const click_x = hit_x orelse return error.StatusEntryNotFound;
+            var move = ui.MouseEvent{ .kind = .move, .x = click_x, .y = y };
+            _ = try workbench.ui_window.dispatchMouseAt(&move);
+            try std.testing.expectEqual(accessor.handle, workbench.statusbar.main_part.hovered.?);
+            try renderFrame(workbench, &out.writer);
+            _ = dispatchWindowKey(workbench, &.{ .key = .left });
+            try std.testing.expect(workbench.statusbar.main_part.hovered == null);
+            _ = try workbench.ui_window.dispatchMouseAt(&move);
+            try std.testing.expectEqual(accessor.handle, workbench.statusbar.main_part.hovered.?);
+            move.y -|= 1;
+            _ = try workbench.ui_window.dispatchMouseAt(&move);
+            try std.testing.expect(workbench.statusbar.main_part.hovered == null);
+
+            var click = ui.MouseEvent{ .kind = .down, .x = click_x, .y = y, .button = .left };
+            _ = try workbench.ui_window.dispatchMouseAt(&click);
+            try std.testing.expectEqual(@as(usize, 0), state.hits);
+            try renderFrame(workbench, &out.writer);
+            click.kind = .up;
+            _ = try workbench.ui_window.dispatchMouseAt(&click);
+            try std.testing.expectEqual(@as(usize, 1), state.hits);
+            var enter = ui.KeyEvent{ .key = .enter };
+            try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &enter, null));
+            var space = ui.KeyEvent{ .key = .{ .char = ' ' } };
+            try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &space, null));
+            try std.testing.expectEqual(@as(usize, 3), state.hits);
+            try std.testing.expectEqual(.statusbar, workbench.focus);
+            try std.testing.expectEqual(accessor.handle, workbench.statusbar.main_part.focusedHandle().?);
+        }
+
+        test "Workbench: status values open the matching pickers" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try seedFile(allocator, io, &tmp, "pick.txt", "alpha");
+            defer allocator.free(path);
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{path}, 120, 10);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try renderFrame(workbench, &out.writer);
+
+            try std.testing.expect(try clickStatusEntry(workbench, "status.editor.indentation"));
+            try std.testing.expect(workbench.quick_access.isPickOpen());
+            try std.testing.expectEqualStrings("Indent Using Spaces", workbench.quick_access.inputService().pickerRef().activeItem().?.label);
+            var escape = ui.KeyEvent{ .key = .escape };
+            workbench.ui_window.document().dispatchEvent(&escape);
+
+            try std.testing.expect(try clickStatusEntry(workbench, "status.editor.encoding"));
+            try std.testing.expect(workbench.quick_access.isPickOpen());
+            try std.testing.expectEqualStrings("UTF-8", workbench.quick_access.inputService().pickerRef().activeItem().?.label);
+            workbench.ui_window.document().dispatchEvent(&escape);
+
+            try std.testing.expect(try clickStatusEntry(workbench, "status.editor.eol"));
+            try std.testing.expect(workbench.quick_access.isPickOpen());
+            try std.testing.expectEqualStrings("LF", workbench.quick_access.inputService().pickerRef().activeItem().?.label);
+            workbench.ui_window.document().dispatchEvent(&escape);
+
+            try std.testing.expect(try clickStatusEntry(workbench, "status.editor.mode"));
+            try std.testing.expect(workbench.quick_access.isPickOpen());
+            workbench.ui_window.document().dispatchEvent(&escape);
+
+            try std.testing.expect(try clickStatusEntry(workbench, "status.editor.selection"));
+            try std.testing.expect(workbench.quick_access.isPickOpen());
+            try std.testing.expectEqual(@as(usize, 0), workbench.quick_access.inputService().pickerRef().items.items.len);
+            workbench.ui_window.document().dispatchEvent(&escape);
+            try std.testing.expect(!workbench.quick_access.isOpen());
+        }
+
+        test "Workbench: status bar escape clears the hover tooltip" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+
+            const path = try seedFile(allocator, io, &tmp, "status_escape.txt", "alpha");
+            defer allocator.free(path);
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{path}, 60, 12);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+            const part = workbench.statusbar.main_part;
+            const entry = part.model.entries()[0];
+            workbench.focusStatusBar();
+            part.setHovered(entry.handle);
+            try std.testing.expect(part.hovered != null);
+
+            _ = try workbench.ensureGlobalService();
+            var escape = ui.KeyEvent{ .key = .escape };
+            try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &escape, null));
+            try std.testing.expect(part.hovered == null);
+        }
+
+        test "Workbench: status bar navigation uses upstream context-key command registration" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try seedFile(allocator, io, &tmp, "status_focus.txt", "x");
+            defer allocator.free(path);
+            const window = try TestWindow.init(allocator, io, &.{path}, 80, 12);
+            defer window.deinit();
+            const wb = window.workbench;
+            const context = wb.context_keys.interface();
+            wb.focusEditor();
+            try std.testing.expect(!context.getContextKeyValue("statusBarFocused").boolean);
+            try std.testing.expect(wb.commands.get("workbench.statusBar.focusFirst") != null);
+            try std.testing.expect(!dispatchWindowShortcut(wb, &.{ .key = .home }));
+            wb.focusStatusBar();
+            try std.testing.expect(context.getContextKeyValue("statusBarFocused").boolean);
+            try std.testing.expect(context.getContextKeyValue("statusBarFocus").boolean);
+            try std.testing.expect(dispatchWindowShortcut(wb, &.{ .key = .end }));
+            const last = wb.statusbar.main_part.focusedHandle().?;
+            try std.testing.expect(dispatchWindowShortcut(wb, &.{ .key = .home }));
+            try std.testing.expect(wb.statusbar.main_part.focusedHandle().? != last);
+            // Both the upstream command and the legacy user-binding alias are
+            // registered in the same command registry, not a native switch table.
+            try wb.commands.execute("workbench.action.statusbar.focusLastEntry");
+            try std.testing.expectEqual(last, wb.statusbar.main_part.focusedHandle().?);
+            try wb.commands.execute("workbench.statusBar.clearFocus");
+            try std.testing.expect(!wb.statusbar.main_part.isEntryFocused());
+            try wb.commands.execute("workbench.statusBar.clearFocus");
+            try std.testing.expectEqual(.editor, wb.focus);
+            try std.testing.expect(!context.getContextKeyValue("statusBarFocused").boolean);
+            try std.testing.expect(!context.getContextKeyValue("statusBarFocus").boolean);
+        }
+    };
 }
