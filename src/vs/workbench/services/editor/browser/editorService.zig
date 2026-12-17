@@ -769,7 +769,6 @@ pub const EditorOpening = struct {
         context: *anyopaque,
         configure_editor: *const fn (*anyopaque, *Editor) void,
         configure_tab: *const fn (*anyopaque, *Tab) void,
-        apply_editor_override: ?*const fn (*anyopaque, *GroupView, *Tab, []const u8) anyerror!void = null,
         configure_diff_widget: ?*const fn (*anyopaque, *editor_pane.DiffWidget) anyerror!void = null,
         dispose_diff_widget: ?*const fn (*anyopaque, *editor_pane.DiffWidget) void = null,
         register_working_copy: *const fn (*anyopaque, *Tab) void,
@@ -1513,16 +1512,14 @@ pub const EditorOpening = struct {
             if (options.selection_utf16) |position| try revealUtf16Position(tab.editor, position);
             if (options.selection_model) |selection| try tab.editor.setSelection(selection);
             if (options.selection_range_utf16) |selection| try revealUtf16Range(tab.editor, selection);
-            if (self.host.apply_editor_override) |apply_override| {
+            if (self.editor_resolver) |resolver| {
                 if (options.override_editor_id) |override_id| {
-                    try apply_override(self.host.context, opened.pane, tab, override_id);
+                    try resolver.resolveTextEditor(opened.pane.group.id, tab.input, override_id);
                 } else if (!options.force_text and opened.is_new) {
-                    if (self.editor_resolver) |resolver| {
-                        const resolved_id = try resolver.resolveDefaultEditorId(self.allocator, path, false);
-                        defer self.allocator.free(resolved_id);
-                        if (!std.mem.eql(u8, resolved_id, "default")) {
-                            try apply_override(self.host.context, opened.pane, tab, resolved_id);
-                        }
+                    const resolved_id = try resolver.resolveDefaultEditorId(self.allocator, path, false);
+                    defer self.allocator.free(resolved_id);
+                    if (!std.mem.eql(u8, resolved_id, "default")) {
+                        try resolver.resolveTextEditor(opened.pane.group.id, tab.input, resolved_id);
                     }
                 }
             }
@@ -1601,8 +1598,9 @@ pub const EditorOpening = struct {
                 // A text-backed custom editor shares the original input. Keep
                 // its working copy, selection, preview and sticky state intact.
                 if (!self.samePath(item.resource, item.editor.resource orelse continue)) return error.ReplacementNotSupported;
-                const apply = self.host.apply_editor_override orelse return error.ReplacementNotSupported;
-                try apply(self.host.context, destination, old, id);
+                const resolver = self.editor_resolver orelse return error.ReplacementNotSupported;
+                try resolver.resolveTextEditor(group_id, old.input, id);
+                self.host.request_frame(self.host.context);
                 continue;
             }
             if (!item.options.force_text) return error.ReplacementNotSupported;
@@ -1670,8 +1668,8 @@ pub const EditorOpening = struct {
                         if (options.selection_model) |selection| try active.editor.setSelection(selection);
                         if (options.selection_range_utf16) |selection| try revealUtf16Range(active.editor, selection);
                         if (options.override_editor_id) |override_id| {
-                            if (self.host.apply_editor_override) |apply_override| {
-                                try apply_override(self.host.context, destination, active, override_id);
+                            if (self.editor_resolver) |resolver| {
+                                try resolver.resolveTextEditor(destination.group.id, active.input, override_id);
                             }
                         }
                         if (options.on_text_editor_opened) |opened| opened(active.editor.interface());

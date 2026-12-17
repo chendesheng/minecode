@@ -2,7 +2,10 @@
 //
 // Terminal adaptation: resources are canonical path or URI strings (matching
 // `EditorInput.resource` in this repository) rather than `URI` objects, and
-// factory creation remains with the workbench opening/reopening handlers.
+// text-backed providers resolve the mounted input in its group so the
+// terminal can keep the same text model and working copy across switches.
+const EditorInput = @import("../../../common/editor/editorInput.zig").EditorInput;
+const GroupIdentifier = @import("../../../common/editor.zig").GroupIdentifier;
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -75,6 +78,7 @@ pub const RegisteredEditorInfo = struct {
 
 pub const RegisteredEditorOptions = struct {
     single_per_resource: bool = false,
+    resolve_custom_text_editor: ?*const fn (?*anyopaque, GroupIdentifier, *EditorInput, bool) anyerror!void = null,
     can_support_resource: ?*const fn (?*anyopaque, []const u8) bool = null,
     context: ?*anyopaque = null,
 };
@@ -133,8 +137,13 @@ pub const IEditorResolverService = struct {
     set_default_editor: *const fn (*anyopaque, []const u8, []const u8, bool) anyerror!void,
     remove_diff_editor_association: *const fn (*anyopaque, []const u8, []const u8) anyerror!void,
     get_all_user_associations: *const fn (*anyopaque, Allocator) anyerror![]const EditorAssociation,
+    resolve_text_editor: *const fn (*anyopaque, GroupIdentifier, *EditorInput, []const u8) anyerror!void,
     resolve_default_editor_id: *const fn (*anyopaque, Allocator, []const u8, bool) anyerror![]const u8,
     on_did_change_editor_registrations: *Emitter(void),
+
+    pub fn resolveTextEditor(self: IEditorResolverService, group: GroupIdentifier, input: *EditorInput, id: []const u8) !void {
+        try self.resolve_text_editor(self.context, group, input, id);
+    }
 
     pub fn registerEditor(
         self: IEditorResolverService,

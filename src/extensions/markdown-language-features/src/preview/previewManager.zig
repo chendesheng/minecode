@@ -119,13 +119,20 @@ pub const MarkdownPreviewManager = struct {
         }
     }
 
-    pub fn registerCustomEditor(resolver: resolver_common.IEditorResolverService) !IDisposable {
+    pub fn registerCustomEditor(self: *MarkdownPreviewManager, resolver: resolver_common.IEditorResolverService) !IDisposable {
         return resolver.registerEditor(custom_editor_glob, .{
             .id = custom_editor_view_type,
             .label = custom_editor_display_name,
             .detail = DEFAULT_EDITOR_ASSOCIATION.provider_display_name,
             .priority = resolver_common.toRegisteredEditorPriorityInfo(.option),
-        }, .{}, false);
+        }, .{ .context = self, .resolve_custom_text_editor = resolveCustomTextEditor }, false);
+    }
+
+    fn resolveCustomTextEditor(context: ?*anyopaque, group_id: @import("../../../../vs/workbench/common/editor.zig").GroupIdentifier, input: *EditorInput, preview: bool) !void {
+        const self: *MarkdownPreviewManager = @ptrCast(@alignCast(context orelse return));
+        const group = self.part.service.getGroup(group_id) orelse return;
+        const pane = self.part.viewForGroup(group) orelse return;
+        try self.setPreviewMode(pane, pane.tabForInput(input) orelse return, preview);
     }
 
     pub fn setPreviewMode(self: *MarkdownPreviewManager, pane: *GroupPane, tab: *Tab, preview: bool) !void {

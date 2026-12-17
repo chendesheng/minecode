@@ -867,7 +867,7 @@ pub const TerminalWorkbench = struct {
             .priority = editor_resolver_common.toRegisteredEditorPriorityInfo(.builtin),
         }, .{}, true);
         errdefer self.default_editor_registration.dispose();
-        self.markdown_preview_registration = try MarkdownPreviewManager.registerCustomEditor(self.editor_resolver_api);
+        self.markdown_preview_registration = try self.markdown_previews.registerCustomEditor(self.editor_resolver_api);
         errdefer self.markdown_preview_registration.dispose();
         self.context_view_service = .{ .layout_service = self.layout.interface().base };
         self.context_view_api = self.context_view_service.interface();
@@ -1036,12 +1036,6 @@ pub const TerminalWorkbench = struct {
                         if (host.language_catalog_api) |catalog| editor.applyLanguageCatalog(catalog) catch {};
                     }
                 }.configure,
-                .apply_editor_override = struct {
-                    fn apply(context: *anyopaque, pane: *GroupPane, tab: *Tab, editor_id: []const u8) !void {
-                        const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        try host.applyEditorOverride(pane, tab, editor_id);
-                    }
-                }.apply,
                 .configure_tab = struct {
                     fn configure(context: *anyopaque, tab: *Tab) void {
                         const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
@@ -3913,16 +3907,6 @@ pub const TerminalWorkbench = struct {
             }
         }
         return null;
-    }
-
-    fn applyEditorOverride(self: *TerminalWorkbench, pane: *GroupPane, tab: *Tab, editor_id: []const u8) !void {
-        if (std.mem.eql(u8, editor_id, MarkdownPreviewManager.custom_editor_view_type)) {
-            try self.markdown_previews.setPreviewMode(pane, tab, true);
-        } else if (std.mem.eql(u8, editor_id, @import("../common/editor.zig").DEFAULT_EDITOR_ASSOCIATION.id)) {
-            try self.markdown_previews.setPreviewMode(pane, tab, false);
-        }
-        self.updateContextKeys();
-        self.requestFrame();
     }
 
     pub fn requestFrame(self: *TerminalWorkbench) void {

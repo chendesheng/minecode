@@ -2,8 +2,9 @@
 //
 // Terminal adaptation: editor registration matching, priority sorting, user/
 // workspace/default association merging and `setDefaultEditor` persistence are
-// ported literally over `IConfigurationService`; input factory execution remains
-// in the workbench opening/reopening boundary.
+// ported over `IConfigurationService`. Text-backed editors use a registered
+// provider to switch the presentation of an existing input in its group.
+const EditorInput = @import("../../../common/editor/editorInput.zig").EditorInput;
 
 const std = @import("std");
 const support_sort = @import("../../../../../support/sort.zig");
@@ -110,6 +111,7 @@ pub const EditorResolverService = struct {
             .set_default_editor = setDefaultEditorFn,
             .remove_diff_editor_association = removeDiffEditorAssociationFn,
             .get_all_user_associations = getAllUserAssociationsFn,
+            .resolve_text_editor = resolveTextEditorFn,
             .resolve_default_editor_id = resolveDefaultEditorIdFn,
             .on_did_change_editor_registrations = &self.on_did_change_editor_registrations,
         };
@@ -161,6 +163,16 @@ pub const EditorResolverService = struct {
     ) anyerror![]const EditorAssociation {
         const self: *EditorResolverService = @ptrCast(@alignCast(context));
         return self.getAllUserAssociations(allocator);
+    }
+
+    fn resolveTextEditorFn(context: *anyopaque, group: editor_common.GroupIdentifier, input: *EditorInput, id: []const u8) anyerror!void {
+        const self: *EditorResolverService = @ptrCast(@alignCast(context));
+        // Returning to source dismisses the provider on this group’s input.
+        const custom = !std.mem.eql(u8, id, DEFAULT_EDITOR_ASSOCIATION.id);
+        const provider_id = if (custom) id else input.editor_id orelse return;
+        const entry = findEditor(input.resource orelse "", .editor, self.editors.items, provider_id) orelse return;
+        const resolve = entry.options.resolve_custom_text_editor orelse return;
+        try resolve(entry.options.context, group, input, custom);
     }
 
     fn resolveDefaultEditorIdFn(

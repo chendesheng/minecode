@@ -326,3 +326,41 @@ test "setDefaultEditor sets and clears *.md association for markdown preview" {
         try std.testing.expectEqual(@as(usize, 0), associations.len);
     }
 }
+
+test "resolve text editor uses the registered provider for both directions until disposal" {
+    const EditorInput = @import("../../../../common/editor/editorInput.zig").EditorInput;
+    const Provider = struct {
+        calls: usize = 0,
+        fn resolve(ctx: ?*anyopaque, group: u32, input: *EditorInput, custom: bool) !void {
+            const self: *@This() = @ptrCast(@alignCast(ctx.?));
+            try std.testing.expectEqual(7, group);
+            try std.testing.expectEqual(self.calls == 0, custom);
+            input.editor_id = if (custom) "test.editor" else DEFAULT_EDITOR_ASSOCIATION.id;
+            self.calls += 1;
+        }
+    };
+    const allocator = std.testing.allocator;
+    var config = TestConfiguration.init(allocator);
+    defer config.deinit();
+    var service = EditorResolverService.init(allocator, config.interface(), null);
+    defer service.deinit();
+    var input = EditorInput.init(allocator, "text");
+    defer input.deinit();
+    input.resource = "/test.md";
+    var provider = Provider{};
+    const api = service.interface();
+    {
+        const registration = try api.registerEditor("*.md", .{
+            .id = "test.editor",
+            .label = "Test",
+            .priority = common.toRegisteredEditorPriorityInfo(.option),
+        }, .{ .context = &provider, .resolve_custom_text_editor = Provider.resolve }, false);
+        defer registration.dispose();
+        try api.resolveTextEditor(7, &input, "unknown");
+        try api.resolveTextEditor(7, &input, "test.editor");
+        try api.resolveTextEditor(7, &input, DEFAULT_EDITOR_ASSOCIATION.id);
+        try std.testing.expectEqualStrings(DEFAULT_EDITOR_ASSOCIATION.id, input.editor_id.?);
+    }
+    try api.resolveTextEditor(7, &input, "test.editor");
+    try std.testing.expectEqual(2, provider.calls);
+}
