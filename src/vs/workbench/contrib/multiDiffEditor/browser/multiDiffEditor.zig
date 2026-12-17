@@ -86,7 +86,7 @@ pub const MultiDiffContext = struct {
 
     fn update(self: *@This()) !void {
         if (self.active()) |pane| return self.publish(pane);
-        inline for (@typeInfo(Bindings).@"struct".fields) |field| @field(self.bindings, field.name).reset();
+        inline for (@typeInfo(Bindings).@"struct".field_names) |name| @field(self.bindings, name).reset();
     }
 
     fn publish(self: *@This(), pane: *MultiDiffEditor) void {
