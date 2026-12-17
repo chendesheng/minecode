@@ -254,6 +254,7 @@ pub const Layout = struct {
     /// Port of `LayoutStateKeys.ZEN_MODE_ACTIVE` / `ZEN_MODE_EXIT_INFO`.
     focus_host: ?FocusHost = null,
     configuration_binding: ?*configuration_mod.ConfigurationServiceBinding = null,
+    configuration_listener: ?SignalSubscription = null,
     editor_configuration: ?*@import("parts/editor/textEditor.zig").TextEditorConfiguration = null,
     notification_service: ?@import("../../platform/notification/common/notification.zig").INotificationService = null,
     configured_statusbar_visible: bool = true,
@@ -316,6 +317,9 @@ pub const Layout = struct {
     }
 
     pub fn dispose(self: *Layout) void {
+        if (self.configuration_listener) |listener| listener.dispose();
+        self.configuration_listener = null;
+        self.configuration_binding = null;
         self.zen_tabs.dispose();
         self.zen_tabs = .none;
         self.workbench_grid.sashes.deinit(self.allocator);
@@ -732,6 +736,7 @@ pub const Layout = struct {
         } else if (panes.getActivePaneComposite(.sidebar) == null) {
             try self.openViewContainer(.sidebar, panes.getLastActivePaneCompositeId(.sidebar), false);
         }
+        if (!hidden and self.terminal_geometry != null) try self.syncActivityBarVisibility();
     }
 
     fn focusPanelOrEditor(self: *Layout) void {
@@ -1208,6 +1213,45 @@ pub const Layout = struct {
         focus_part: *const fn (*anyopaque, Parts) void,
     };
 
+    pub fn bindConfiguration(self: *Layout, binding: *configuration_mod.ConfigurationServiceBinding) !void {
+        const listener = try binding.on_did_change_configuration.listenDisposable(self, onConfigurationChange);
+        if (self.configuration_listener) |old| old.dispose();
+        self.configuration_listener = listener;
+        self.configuration_binding = binding;
+        if (binding.service != null) try self.updateLayoutConfiguration(null);
+    }
+
+    fn onConfigurationChange(change: config_keys.Change, self: *Layout) !void {
+        if (self.configurationService() == null) return;
+        try self.updateLayoutConfiguration(if (change.keys.len == 0) null else change);
+    }
+
+    fn updateLayoutConfiguration(self: *Layout, change: ?config_keys.Change) !void {
+        const settings = layout_service.LayoutSettings;
+        if (affects(change, settings.sidebar_position) or affects(change, settings.panel_opens_maximized) or
+            affects(change, settings.status_bar_visible) or affects(change, settings.activity_bar_location))
+        {
+            const values = layout_service.LayoutSettingsValues.load(self.configurationService(), self.workspaceRoot());
+            self.panel_opens_maximized = values.panel_opens_maximized;
+            if (change == null) try self.initializePanelPosition(values.panel_position);
+            if (affects(change, settings.status_bar_visible)) try self.setStatusBarConfiguration(values.status_bar_visible);
+            if (affects(change, settings.sidebar_position)) try self.setSideBarPosition(values.sidebar_position);
+            if (affects(change, settings.activity_bar_location)) {
+                const TitlebarPart = @import("parts/titlebar/titlebarPart.zig").TitlebarPart;
+                try self.setPartHidden(!TitlebarPart.activityActionsEnabled(values.activity_bar_location), .titlebar);
+            }
+        }
+        if (affects(change, settings.activity_bar_location) or affects(change, settings.activity_bar_auto_hide))
+            try self.syncActivityBarVisibility();
+        if (affects(change, "zenMode") or affects(change, settings.activity_bar_location))
+            try self.onZenModeConfigurationChange(change);
+        if (affects(change, settings.editor_centered_layout_auto_resize) or affects(change, "diffEditor.renderSideBySide"))
+            try self.revalidateCenteredLayout();
+        if (affects(change, "workbench.activityBar") or affects(change, settings.panel_show_labels) or
+            affects(change, settings.always_show_header_actions) or affects(change, settings.sidebar_position) or
+            affects(change, settings.status_bar_visible)) self.layout();
+    }
+
     fn configurationService(self: *const Layout) ?*configuration_mod.ConfigurationService {
         return (self.configuration_binding orelse return null).service;
     }
@@ -1227,7 +1271,7 @@ pub const Layout = struct {
         return geometry.sidebar_part.shouldShowActivityBar();
     }
 
-    pub fn syncActivityBarVisibility(self: *Layout) !void {
+    fn syncActivityBarVisibility(self: *Layout) anyerror!void {
         const hidden = self.isZenModeActive() and self.getZenModeConfiguration().hide_activity_bar;
         try self.setPartHidden(hidden or !self.activityBarConfigured(), .activitybar);
     }
@@ -1287,11 +1331,11 @@ pub const Layout = struct {
 
     /// A replacement configuration service applies every setting. Individual
     /// updates take the same affectsConfiguration branches as layout.ts.
-    pub fn onZenModeConfigurationChange(self: *Layout, change: ?config_keys.Change) !void {
+    fn onZenModeConfigurationChange(self: *Layout, change: ?config_keys.Change) !void {
         if (!self.isZenModeActive()) return;
         const config = self.getZenModeConfiguration();
         const settings = layout_service.ZenModeSettings;
-        if (affects(change, settings.hide_activity_bar) or affects(change, layout_service.LayoutSettings.activity_bar_location))
+        if (affects(change, settings.hide_activity_bar) and change != null)
             try self.setPartHidden(config.hide_activity_bar or !self.activityBarConfigured(), .activitybar);
         if (affects(change, settings.hide_status_bar)) try self.setPartHidden(config.hide_status_bar, .statusbar);
         if (affects(change, settings.silent_notifications) and self.zen_mode_exit_info.handleNotificationsDoNotDisturbMode) {

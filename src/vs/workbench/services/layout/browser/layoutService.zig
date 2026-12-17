@@ -208,7 +208,7 @@ pub const ZenModeSettings = struct {
 
 pub const PartOpensMaximizedOptions = enum { always, never, preserve };
 
-/// The layout settings the terminal shell reads, with upstream defaults.
+/// Layout and sidebar settings with upstream defaults.
 pub const LayoutSettingsValues = struct {
     sidebar_position: Position = .left,
     panel_opens_maximized: PartOpensMaximizedOptions = .preserve,

@@ -1674,7 +1674,6 @@ pub const TerminalWorkbench = struct {
         errdefer self.dialog_handler.destroy();
         try self.dialog_handler.attachWindow(self.ui_window, &self.ui_window.pointer);
         try @import("../workbench.common.main.zig").registerEditorStylesheets(self.ui_window.document());
-        self.layout.configuration_binding = &self.configuration_binding;
         self.layout.editor_configuration = &self.editor_configuration;
         self.layout.focus_host = .{
             .context = self,
@@ -2393,7 +2392,6 @@ pub const TerminalWorkbench = struct {
 
     pub fn setSidebarVisible(self: *TerminalWorkbench, visible: bool) !void {
         try self.layout.setPartHidden(!visible, .sidebar);
-        if (visible) try self.layout.syncActivityBarVisibility();
     }
 
     fn onGridChanged(_: void, self: *TerminalWorkbench) !void {
@@ -2522,7 +2520,6 @@ pub const TerminalWorkbench = struct {
         // the new paths so the Settings editor and every consumer see them.
         try self.ensureConfiguration();
         if (self.preferences.on_did_change_settings_resource) |*event| try event.fire({});
-        try self.layout.onZenModeConfigurationChange(null);
         self.layout.layout();
     }
 
@@ -2580,7 +2577,6 @@ pub const TerminalWorkbench = struct {
         }
         try self.breadcrumbs.attachServices(self.workspace, self.configuration);
         try self.configuration_migrations.bind(self.configuration);
-        self.applyLayoutSettings(null);
     }
 
     fn onTabFocusChanged(_: bool, self: *TerminalWorkbench) !void {
@@ -2593,10 +2589,6 @@ pub const TerminalWorkbench = struct {
         if (config.affectsConfiguration(change, "editor.tabFocusMode")) {
             try self.tab_focus.setTabFocusMode(self.configuration.?.getBool("editor.tabFocusMode", false));
         }
-        if (config.affectsConfiguration(change, "workbench") or config.affectsConfiguration(change, "zenMode")) {
-            self.applyLayoutSettings(change);
-            try self.layout.onZenModeConfigurationChange(change);
-        }
         if (config.affectsConfiguration(change, theme_service_mod.ThemeSettings.ICON_MODE)) {
             self.syncIconPresentation();
             self.requestFrame();
@@ -2605,11 +2597,6 @@ pub const TerminalWorkbench = struct {
             config.affectsConfiguration(change, "explorer.decorations") or config.affectsConfiguration(change, "workbench.tree.renderIndentGuides"))
         {
             self.requestFrame();
-        }
-        if (config.affectsConfiguration(change, layout_service_mod.LayoutSettings.editor_centered_layout_auto_resize) or
-            config.affectsConfiguration(change, "diffEditor.renderSideBySide"))
-        {
-            try self.layout.centerMainEditorLayout(self.layout.isMainEditorCentered(), false);
         }
         if (config.affectsConfiguration(change, "tasks")) {
             self.output_service.clearChannel(@import("../services/output/common/output.zig").TASKS_OUTPUT_CHANNEL_ID) catch {};
@@ -3937,30 +3924,6 @@ pub const TerminalWorkbench = struct {
         self.panel_part.setFocused(!blocked and self.panel_part.pane.activeCompositeFocused());
         self.terminal_controller.syncFocusedInstance(blocked);
         self.updateContextKeys();
-    }
-
-    /// First workspace folder resource, or null for an empty workspace.
-    fn workspaceRoot(self: *const TerminalWorkbench) ?[]const u8 {
-        const folders = self.workspace.getWorkspace().folders.items;
-        if (folders.len == 0) return null;
-        return folders[0].resource;
-    }
-
-    /// Port of the `workbench.activityBar.location` / `.autoHide` /
-    /// `.compact` configuration listener: the side bar part decides where its
-    /// composite bar lives and whether the activity bar is shown at all.
-    fn applyLayoutSettings(self: *TerminalWorkbench, change: ?configuration_mod.Change) void {
-        const values = layout_service_mod.LayoutSettingsValues.load(self.configuration, self.workspaceRoot());
-        self.layout.panel_opens_maximized = values.panel_opens_maximized;
-        if (change == null) self.layout.initializePanelPosition(values.panel_position) catch {};
-        if (change == null or @import("../../platform/configuration/common/configuration.zig").affectsConfiguration(change.?, layout_service_mod.LayoutSettings.status_bar_visible))
-            self.layout.setStatusBarConfiguration(values.status_bar_visible) catch {};
-        if (change == null or @import("../../platform/configuration/common/configuration.zig").affectsConfiguration(change.?, layout_service_mod.LayoutSettings.sidebar_position))
-            self.layout.setSideBarPosition(values.sidebar_position) catch {};
-        self.sidebar_part.setLayoutSettings(values) catch {};
-        self.layout.setPartHidden(!TitlebarPart.activityActionsEnabled(values.activity_bar_location), .titlebar) catch {};
-        self.layout.syncActivityBarVisibility() catch {};
-        self.layout.layout();
     }
 
     pub fn toggleZenMode(self: *TerminalWorkbench, skip_layout: bool, restoring: bool) !void {

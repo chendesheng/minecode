@@ -489,6 +489,17 @@ pub const SidebarPart = struct {
         return @max(layout_service.widthInCells(300), optimal_width);
     }
 
+    pub fn bindConfiguration(self: *SidebarPart, binding: *@import("../../../services/configuration/browser/configurationService.zig").ConfigurationServiceBinding) !void {
+        const settings = layout_service.LayoutSettings;
+        try self.base.bindSettings(binding, SidebarPart, &.{
+            settings.activity_bar_location, settings.activity_bar_auto_hide, settings.always_show_header_actions,
+        }, struct {
+            fn apply(part: *SidebarPart, config: anytype, root: ?[]const u8) !void {
+                try part.setLayoutSettings(layout_service.LayoutSettingsValues.load(config, root));
+            }
+        }.apply);
+    }
+
     /// Applies `workbench.activityBar.location` and
     /// `workbench.activityBar.autoHide`; `SidebarPart.onDidChangeActivityBarLocation`
     /// updates the composite bar and shows/hides the activity bar.

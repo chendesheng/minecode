@@ -111,6 +111,9 @@ pub const DesktopMain = struct {
         try window.part.bindPartOptions(&window.configuration_binding);
         try window.activity_bar_part.bindConfiguration(&window.configuration_binding);
         try window.panel_part.bindConfiguration(&window.configuration_binding);
+        try window.sidebar_part.bindConfiguration(&window.configuration_binding);
+        // The grid reads the configured part constraints on changes.
+        try window.layout.bindConfiguration(&window.configuration_binding);
     }
 
     pub fn startup(window: *Workbench) !*@import("../../platform/instantiation/common/instantiationService.zig").InstantiationService {
