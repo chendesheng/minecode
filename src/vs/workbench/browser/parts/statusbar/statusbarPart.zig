@@ -319,6 +319,7 @@ pub const StatusbarPart = struct {
         const handle = try self.model.add(effective, id, alignment, priority);
         errdefer _ = self.model.remove(handle);
         try self.base_entries.append(self.allocator, .{ .handle = handle, .id = id, .entry = entry });
+        if (self.ui_window) |window| window.requestPresentation();
         return .{ .part = self, .handle = handle };
     }
 
@@ -389,7 +390,9 @@ pub const StatusbarPart = struct {
             _ = self.base_entries.orderedRemove(index);
             break;
         }
-        _ = self.model.remove(handle);
+        if (self.model.remove(handle)) {
+            if (self.ui_window) |window| window.requestPresentation();
+        }
         if (self.hovered == handle) self.clearHover();
     }
 

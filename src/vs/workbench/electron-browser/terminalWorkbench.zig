@@ -1222,7 +1222,6 @@ pub const TerminalWorkbench = struct {
         self.working_copy_api = self.working_copy_service.interface();
         _ = try self.services.set(working_copy_service_mod.working_copy_service_id, &self.working_copy_api);
         _ = try self.services.set(@import("../../editor/browser/config/tabFocus.zig").tab_focus_id, &self.tab_focus);
-        _ = try self.tab_focus.on_did_change_tab_focus.listen(self, onTabFocusChanged);
         self.context_menu_api = self.context_menu_service.interface();
         _ = try self.services.set(context_menus.context_menu_service_id, &self.context_menu_api);
         _ = try self.services.set(@import("../../platform/contextview/browser/contextView.zig").context_view_service_id, &self.context_view_api);
@@ -1663,7 +1662,7 @@ pub const TerminalWorkbench = struct {
             if (self.editor_status) |status| status.deinit();
             self.editor_status = null;
         }
-        try self.editor_status.?.bindTabFocus(&self.tab_focus);
+        try self.editor_status.?.bindTabFocus(&self.tab_focus, self.configuration_api);
         self.simple_browser = .{ .allocator = self.allocator, .io = self.io, .quick_input = self.quick_access.inputService(), .context = self, .open_editor = openTerminalEditorWithProfile, .report_error = reportEditorMessage };
         self.builtin_host = try @import("../api/browser/builtinExtensionHost.zig").BuiltinExtensionHost.init(self.allocator, self.builtinExtensionServices());
         self.statusbar.setCommandExecutor(.{
@@ -2276,7 +2275,6 @@ pub const TerminalWorkbench = struct {
         if (self.search_window.view) |view| try view.attachConfiguration(self.configuration.?);
         if (self.core.notification_controller) |controller| try controller.attachConfiguration(self.configuration);
         try self.configuration.?.onDidChangeConfiguration(self, onWorkbenchConfigurationChange);
-        try self.tab_focus.setTabFocusMode(self.configuration.?.getBool("editor.tabFocusMode", false));
         try self.terminal_controller.setConfiguration(self.configuration.?);
         self.settings_watcher = SettingsWatcher.init(self.allocator, self.io, self.configuration.?, self.file_service_api, &self.window_events) catch null;
         if (self.settings_watcher) |watcher| {
@@ -2286,15 +2284,8 @@ pub const TerminalWorkbench = struct {
         try self.configuration_migrations.bind(self.configuration);
     }
 
-    fn onTabFocusChanged(_: bool, self: *TerminalWorkbench) !void {
-        self.requestFrame();
-    }
-
     fn onWorkbenchConfigurationChange(change: configuration_mod.Change, self: *TerminalWorkbench) !void {
         const config = @import("../../platform/configuration/common/configuration.zig");
-        if (config.affectsConfiguration(change, "editor.tabFocusMode")) {
-            try self.tab_focus.setTabFocusMode(self.configuration.?.getBool("editor.tabFocusMode", false));
-        }
         if (config.affectsConfiguration(change, theme_service_mod.ThemeSettings.ICON_MODE)) {
             self.syncIconPresentation();
             self.requestFrame();

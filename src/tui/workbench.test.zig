@@ -828,6 +828,14 @@ test "Workbench: resource tab focus option is ORed with the global toggle" {
     const key: ui.KeyEvent = .{ .key = .tab };
     try std.testing.expect(dispatchWindowKey(wb, &key));
     try std.testing.expectEqual(version, tab.editor.model.getVersionId());
+
+    try wb.setUserConfigurationValue("editor.tabFocusMode", .{ .bool = true });
+    try std.testing.expect(wb.tab_focus.getTabFocusMode());
+    try std.testing.expect(wb.editor_status.?.tab_focus_accessor != null);
+    try wb.setUserConfigurationValue("editor.tabFocusMode", .{ .bool = false });
+    try std.testing.expect(!wb.tab_focus.getTabFocusMode());
+    try std.testing.expect(wb.editor_status.?.tab_focus_accessor == null);
+    try std.testing.expect(tab.editor.getTabFocusMode());
 }
 
 test "Workbench: opens two files, switches tabs and closes them" {

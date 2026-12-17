@@ -9,6 +9,7 @@ const indentation_actions = @import("../../../../editor/contrib/indentation/brow
 // the active pane supplies an IEditorStatusTarget. A pooled Multi Diff
 // widget can release its model before the pane itself closes.
 
+const configuration = @import("../../../../platform/configuration/common/configuration.zig");
 const SignalSubscription = @import("../../../../base/common/event.zig").SignalSubscription;
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -97,7 +98,9 @@ pub const EditorStatus = struct {
     active_listener: ?usize = null,
     visible_listener: ?usize = null,
     tab_focus: ?*TabFocus = null,
-    tab_focus_listener: ?usize = null,
+    tab_focus_config: ?configuration.IConfigurationService = null,
+    tab_focus_config_listener: ?SignalSubscription = null,
+    tab_focus_listener: ?SignalSubscription = null,
     tab_focus_accessor: ?EntryAccessor = null,
     selection_accessor: ?EntryAccessor = null,
     indentation_accessor: ?EntryAccessor = null,
@@ -188,6 +191,7 @@ pub const EditorStatus = struct {
     }
 
     pub fn deinit(self: *EditorStatus) void {
+        if (self.tab_focus_config_listener) |listener| listener.dispose();
         if (self.tab_focus) |mode| if (self.tab_focus_listener) |id| mode.on_did_change_tab_focus.unlisten(id);
         if (self.tab_focus_accessor) |accessor| accessor.dispose();
         self.active_editor_listeners.dispose();
@@ -200,10 +204,25 @@ pub const EditorStatus = struct {
         self.allocator.destroy(self);
     }
 
-    pub fn bindTabFocus(self: *EditorStatus, mode: *TabFocus) !void {
+    pub fn bindTabFocus(self: *EditorStatus, mode: *TabFocus, service: configuration.IConfigurationService) !void {
+        self.tab_focus_config = service;
         self.tab_focus = mode;
         self.tab_focus_listener = try mode.on_did_change_tab_focus.listen(self, onTabFocusModeChange);
-        try onTabFocusModeChange(mode.getTabFocusMode(), self);
+        if (service.on_did_change_configuration) |changes| {
+            self.tab_focus_config_listener = try changes.listenDisposable(self, onTabFocusConfigurationChange);
+        }
+        try self.applyTabFocusMode();
+    }
+
+    fn onTabFocusConfigurationChange(change: configuration.Change, self: *EditorStatus) !void {
+        const reset = change.source == .DEFAULT and change.keys.len == 0;
+        if (reset or configuration.affectsConfiguration(change, "editor.tabFocusMode")) try self.applyTabFocusMode();
+    }
+
+    fn applyTabFocusMode(self: *EditorStatus) !void {
+        const enabled = self.tab_focus_config.?.getBool("editor.tabFocusMode", false);
+        try self.tab_focus.?.setTabFocusMode(enabled);
+        try onTabFocusModeChange(enabled, self);
     }
 
     fn onTabFocusModeChange(visible: bool, self: *EditorStatus) !void {
