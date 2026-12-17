@@ -2045,7 +2045,6 @@ pub const TerminalWorkbench = struct {
         try themes.setConfiguration(configuration);
         try self.workspace_extensions.git.model.setConfiguration(configuration);
         try self.markdown_previews.attachConfiguration(configuration);
-        if (self.search_window.view) |view| try view.attachConfiguration(configuration);
         try self.terminal_controller.setConfiguration(configuration);
         try self.breadcrumbs.attachServices(self.workspace, configuration);
         try self.configuration_migrations.bind(configuration);

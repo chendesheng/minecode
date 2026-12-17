@@ -311,7 +311,9 @@ pub const SearchView = struct {
         _ = try widget.on_did_height_change.listenSignal(self, reLayout);
         _ = try widget.on_replace_toggled.listenSignal(self, reLayout);
         try self.setWidgetValueFromSelection();
-        try self.attachConfiguration(configuration);
+        self.configuration_listener = try configuration.listenConfigurationChange(self, onConfigurationChanged);
+        self.controller.onConfigurationChanged();
+        self.rebuildRows();
         return self;
     }
 
@@ -319,7 +321,7 @@ pub const SearchView = struct {
         if (self.scope) |scope| scope.deinit();
         if (self.title_listener) |listener| listener.dispose();
         self.list_focus.deinit();
-        self.detachConfiguration();
+        if (self.configuration_listener) |id| self.configuration.unlistenConfigurationChange(id);
         self.detachActivity();
         self.clearHighlight();
         self.clearReplaceConfirmation();
@@ -710,20 +712,6 @@ pub const SearchView = struct {
     pub fn setWorkspace(self: *SearchView, workspace: *WorkspaceContextService) void {
         self.workspace = workspace;
         self.controller.workspace = workspace;
-    }
-
-    pub fn attachConfiguration(self: *SearchView, service: *ConfigurationService) !void {
-        self.detachConfiguration();
-        self.configuration = service;
-        self.controller.configuration = service;
-        self.configuration_listener = try service.listenConfigurationChange(self, onConfigurationChanged);
-        self.controller.onConfigurationChanged();
-        self.rebuildRows();
-    }
-
-    pub fn detachConfiguration(self: *SearchView) void {
-        if (self.configuration_listener) |id| self.configuration.unlistenConfigurationChange(id);
-        self.configuration_listener = null;
     }
 
     fn onConfigurationChanged(change: configuration_mod.Change, self: *SearchView) !void {
