@@ -88,6 +88,7 @@ pub const ConfigurationService = struct {
     updates: std.ArrayList(*UpdateRequest) = .empty,
     update_group: Io.Group = .init,
     stopping_updates: bool = false,
+    settings_watcher: ?*SettingsWatcher = null,
     /// When false, workspace/folder values for restricted settings are ignored.
     trusted: bool = true,
 
@@ -143,6 +144,7 @@ pub const ConfigurationService = struct {
     }
 
     pub fn deinit(self: *ConfigurationService) void {
+        self.stopWatching();
         self.cancelUpdates();
         self.updates.deinit(self.allocator);
         self.scratch.deinit();
@@ -161,6 +163,26 @@ pub const ConfigurationService = struct {
 
     pub fn attachWindow(self: *ConfigurationService, window: *dispatch.Queue) void {
         self.window = window;
+    }
+
+    pub fn watchSettings(self: *ConfigurationService, service: files.IFileService, async_io: Io) !void {
+        const window = self.window orelse return error.WindowUnavailable;
+        const watcher = try SettingsWatcher.init(self.allocator, self.io, self, service, window);
+        watcher.setAsyncIo(async_io);
+        self.stopWatching();
+        self.settings_watcher = watcher;
+    }
+
+    pub fn stopWatching(self: *ConfigurationService) void {
+        if (self.settings_watcher) |watcher| watcher.deinit();
+        self.settings_watcher = null;
+    }
+
+    pub fn cancelReload(self: *ConfigurationService) void {
+        if (self.settings_watcher) |watcher| {
+            watcher.reload_timer.schedule(null);
+            watcher.cancelReload();
+        }
     }
 
     pub fn cancelUpdates(self: *ConfigurationService) void {

@@ -102,7 +102,6 @@ const TokenizationRegistry = @import("../../editor/common/tokenizationRegistry.z
 const theme_colors_mod = @import("../browser/themeColors.zig");
 const icon_registry_mod = @import("../../platform/theme/common/iconRegistry.zig");
 const codicons = @import("../../base/common/codicons.zig");
-const SettingsWatcher = configuration_mod.SettingsWatcher;
 const IDisposable = @import("../../base/common/lifecycle.zig").IDisposable;
 const breadcrumbs_control_mod = @import("../browser/parts/editor/breadcrumbsControl.zig");
 const outline = @import("../services/outline/browser/outline.zig");
@@ -307,7 +306,6 @@ pub const TerminalWorkbench = struct {
     configured_languages: @import("../services/language/common/languageService.zig").ConfiguredLanguageAssociations,
     configuration_api: @import("../../platform/configuration/common/configuration.zig").IConfigurationService,
     environment_api: @import("../services/environment/common/environmentService.zig").IWorkbenchEnvironmentService,
-    settings_watcher: ?*SettingsWatcher = null,
     /// Window file service shared by workspace and configuration watchers.
     /// Port of the `workspaceWatcher.ts` contribution. Instantiated by the
     /// upstream `AfterRestored` phase, after the first frame.
@@ -649,7 +647,6 @@ pub const TerminalWorkbench = struct {
         errdefer self.configuration_context.deinit();
         try self.configuration_context.registerListeners();
         self.language_extensions = .{};
-        self.settings_watcher = null;
         self.contributions = contributions_mod.WorkbenchContributions.init(allocator);
         self.lifecycle = .init(allocator);
         errdefer self.lifecycle.deinit();
@@ -1922,7 +1919,7 @@ pub const TerminalWorkbench = struct {
         self.configured_languages.deinit();
         self.part.disposeGroupModelListeners();
         self.service.deinit();
-        if (self.settings_watcher) |watcher| watcher.deinit();
+        if (self.configuration) |configuration| configuration.stopWatching();
         self.trust_requests.deinit();
         self.contributions.deinit();
         self.configuration_migrations.deinit();
@@ -2064,10 +2061,7 @@ pub const TerminalWorkbench = struct {
         try replacement.setConfiguration(configuration_path);
         self.sidebar_part.setFocused(false);
         self.search_window.destroy();
-        if (self.settings_watcher) |watcher| {
-            watcher.deinit();
-            self.settings_watcher = null;
-        }
+        if (self.configuration) |configuration| configuration.stopWatching();
         self.breadcrumbs.detachServices();
         if (self.configuration) |configuration| {
             configuration.cancelUpdates();
@@ -2120,10 +2114,7 @@ pub const TerminalWorkbench = struct {
         if (self.configuration) |configuration| {
             configuration.cancelUpdates();
             self.breadcrumbs.detachServices();
-            if (self.settings_watcher) |watcher| {
-                watcher.deinit();
-                self.settings_watcher = null;
-            }
+            configuration.stopWatching();
             self.terminal_controller.clearConfiguration();
             self.markdown_previews.detachConfiguration();
             if (self.search_window.view) |view| view.detachConfiguration();
@@ -2186,10 +2177,7 @@ pub const TerminalWorkbench = struct {
         if (self.search_window.view) |view| try view.attachConfiguration(self.configuration.?);
         if (self.core.notification_controller) |controller| try controller.attachConfiguration(self.configuration);
         try self.terminal_controller.setConfiguration(self.configuration.?);
-        self.settings_watcher = SettingsWatcher.init(self.allocator, self.io, self.configuration.?, self.file_service_api, &self.window_events) catch null;
-        if (self.settings_watcher) |watcher| {
-            watcher.setAsyncIo(self.async_io);
-        }
+        self.configuration.?.watchSettings(self.file_service_api, self.async_io) catch {};
         try self.breadcrumbs.attachServices(self.workspace, self.configuration);
         try self.configuration_migrations.bind(self.configuration);
     }
@@ -2473,7 +2461,7 @@ pub const TerminalWorkbench = struct {
         self.editor_opening.cancel();
         if (self.theme_controller.theme_service) |service| service.cancelColorThemeLoad();
         self.user_keybindings.cancelReload();
-        if (self.settings_watcher) |watcher| watcher.cancelReload();
+        if (self.configuration) |configuration| configuration.cancelReload();
         if (self.explorer.view) |sidebar| sidebar.cancelLoad();
         for (self.part.group_views.items) |pane| {
             for (pane.tabs.items) |tab| {
