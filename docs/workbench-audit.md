@@ -510,6 +510,15 @@ event's delete membership and case rules, including deleted parents.
 EditorOpening still reloads clean inputs and preserves dirty content.
 Internal move and delete operations keep their working copy subscriptions.
 
+Search Editor focus follows `EditorGroupView.focus` and
+`SearchEditor.focus`. The group used to pass focus to the text view
+even for a pane whose query form had requested it. Opening from the
+command picker left the form empty on immediate typing.
+`Tab.focusEditor` now asks the header to restore the selected input
+or results control. The mounted test sends each query character to
+the window. The installed `search-editor.e2e` script exercises the
+picker, a second query and opening the matching source.
+
 Test Explorer opens leaves through `vscode.revealTest`. The pinned
 `testing.contribution.ts` emits `L2:3`, which `opener.ts` reads as line
 two, column one. The terminal preserves that result and tree focus.
@@ -528,6 +537,14 @@ open. It also attaches to providers present when the services bind. As in
 `ViewsService.openView`, an active descriptor can open its composite
 before there is a live body. `PaneCompositePart` reuses that body on later
 opens and calls the factory again if a workspace change released it.
+A new Changes pane can subscribe to a visible repository before the
+debounced addition. If that repository closes before delivery, the
+addition and removal cancel out in the public delta. The original
+`SCMViewPane.attachRepositories` then left a button observer attached.
+The pane also listens for service removal and releases any surviving
+item before the provider is freed. The async discovery test opens the
+view and unregisters the provider in that interval.
+
 Native Git resolves ISCMService and IQuickDiffService through the container.
 Its Repository owns the registrations, including input cleanup before
 source control disposal, as in the compiled equivalent of MainThreadSCM. Each visible repository owns group subscriptions.
