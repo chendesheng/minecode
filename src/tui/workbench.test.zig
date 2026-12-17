@@ -5149,7 +5149,7 @@ test "Workbench: slash search jumps through the focused Explorer" {
     // input and the typed run filters the list.
     var slash = ui.KeyEvent{ .key = .{ .text = "/" } };
     try std.testing.expect(dispatchWindowKey(wb, &slash));
-    try std.testing.expect(shell.listSearchActive(wb));
+    try std.testing.expect(wb.list_search_controller.listSearchActive());
 
     var ga = ui.KeyEvent{ .key = .{ .text = "ga" } };
     try std.testing.expect(dispatchWindowKey(wb, &ga));
@@ -5157,7 +5157,7 @@ test "Workbench: slash search jumps through the focused Explorer" {
 
     var enter = ui.KeyEvent{ .key = .enter };
     try std.testing.expect(dispatchWindowKey(wb, &enter));
-    try std.testing.expect(!shell.listSearchActive(wb));
+    try std.testing.expect(!wb.list_search_controller.listSearchActive());
     try std.testing.expectEqualStrings("gamma.txt", wb.explorer.view.?.selectedNode().?.name);
 
     // Escape restores the selection from before the search.
@@ -5167,7 +5167,7 @@ test "Workbench: slash search jumps through the focused Explorer" {
     try std.testing.expectEqualStrings("delta.txt", wb.explorer.view.?.selectedNode().?.name);
     var escape = ui.KeyEvent{ .key = .escape };
     try std.testing.expect(dispatchWindowKey(wb, &escape));
-    try std.testing.expect(!shell.listSearchActive(wb));
+    try std.testing.expect(!wb.list_search_controller.listSearchActive());
     try std.testing.expectEqualStrings("gamma.txt", wb.explorer.view.?.selectedNode().?.name);
 
     // The input replaces the side bar title row while it is open.
@@ -5182,7 +5182,7 @@ test "Workbench: slash search jumps through the focused Explorer" {
     defer allocator.free(title_text);
     try std.testing.expect(std.mem.indexOf(u8, title_text, "/zz") != null);
     try std.testing.expect(dispatchWindowKey(wb, &escape));
-    try std.testing.expect(!shell.listSearchActive(wb));
+    try std.testing.expect(!wb.list_search_controller.listSearchActive());
     try std.testing.expectEqualStrings("gamma.txt", wb.explorer.view.?.selectedNode().?.name);
 }
 
@@ -5218,17 +5218,17 @@ test "Workbench: automatic type navigation starts on printable sidebar input" {
     var gamma_text = ui.KeyEvent{ .key = .{ .text = "gamma" } };
     const body = wb.sidebar_part.pane.activeContainer() orelse return error.MissingSidebar;
     try std.testing.expect(@import("../vs/base/browser/ui/viewBody.zig").ViewBody.dispatchKeyTo(body.firstChild() orelse body, &gamma_text));
-    try std.testing.expect(shell.listSearchActive(wb));
+    try std.testing.expect(wb.list_search_controller.listSearchActive());
     try std.testing.expectEqualStrings("gamma.txt", wb.explorer.view.?.selectedNode().?.name);
 
     var escape = ui.KeyEvent{ .key = .escape };
     try std.testing.expect(dispatchWindowKey(wb, &escape));
-    try std.testing.expect(!shell.listSearchActive(wb));
+    try std.testing.expect(!wb.list_search_controller.listSearchActive());
     try std.testing.expectEqualStrings("alpha.txt", wb.explorer.view.?.selectedNode().?.name);
 
     var delta_char = ui.KeyEvent{ .key = .{ .char = 'd' } };
     try std.testing.expect(dispatchWindowKey(wb, &delta_char));
-    try std.testing.expect(shell.listSearchActive(wb));
+    try std.testing.expect(wb.list_search_controller.listSearchActive());
     try std.testing.expectEqualStrings("delta.txt", wb.explorer.view.?.selectedNode().?.name);
     try std.testing.expect(dispatchWindowKey(wb, &escape));
     try std.testing.expectEqualStrings("alpha.txt", wb.explorer.view.?.selectedNode().?.name);
@@ -5236,10 +5236,10 @@ test "Workbench: automatic type navigation starts on printable sidebar input" {
     // Modified input never starts automatic type navigation.
     var ctrl_text = ui.KeyEvent{ .key = .{ .text = "qqq" }, .mods = .{ .ctrl = true } };
     _ = dispatchWindowKey(wb, &ctrl_text);
-    try std.testing.expect(!shell.listSearchActive(wb));
+    try std.testing.expect(!wb.list_search_controller.listSearchActive());
     var alt_text = ui.KeyEvent{ .key = .{ .text = "qqq" }, .mods = .{ .alt = true } };
     _ = dispatchWindowKey(wb, &alt_text);
-    try std.testing.expect(!shell.listSearchActive(wb));
+    try std.testing.expect(!wb.list_search_controller.listSearchActive());
     try std.testing.expectEqualStrings("alpha.txt", wb.explorer.view.?.selectedNode().?.name);
 
     // A focused search input owns the keyboard instead of the focused list.
@@ -5249,7 +5249,7 @@ test "Workbench: automatic type navigation starts on printable sidebar input" {
     try std.testing.expect(keys.getValue("inputFocus").boolean);
     var delta_text = ui.KeyEvent{ .key = .{ .text = "delta" } };
     _ = dispatchWindowKey(wb, &delta_text);
-    try std.testing.expect(!shell.listSearchActive(wb));
+    try std.testing.expect(!wb.list_search_controller.listSearchActive());
 }
 
 test "Workbench: typeNavigationMode setting and context keys choose automatic or trigger" {
@@ -5287,7 +5287,7 @@ test "Workbench: typeNavigationMode setting and context keys choose automatic or
     var escape = ui.KeyEvent{ .key = .escape };
     var text = ui.KeyEvent{ .key = .{ .text = "delta" } };
     _ = dispatchWindowKey(wb, &text);
-    try std.testing.expect(shell.listSearchActive(wb));
+    try std.testing.expect(wb.list_search_controller.listSearchActive());
     _ = dispatchWindowKey(wb, &escape);
 
     // The setting chooses trigger mode by default when no context override
@@ -5296,25 +5296,25 @@ test "Workbench: typeNavigationMode setting and context keys choose automatic or
     try std.testing.expectEqualStrings("trigger", wb.configuration_api.getString("workbench.list.typeNavigationMode").?);
     text = .{ .key = .{ .text = "delta" } };
     _ = dispatchWindowKey(wb, &text);
-    try std.testing.expect(!shell.listSearchActive(wb));
+    try std.testing.expect(!wb.list_search_controller.listSearchActive());
 
     // listTypeNavigationMode takes priority over the setting.
     const mode_key = try keys.createKey("listTypeNavigationMode", .{ .string = "" });
     mode_key.set(.{ .string = "automatic" });
     text = .{ .key = .{ .text = "delta" } };
     _ = dispatchWindowKey(wb, &text);
-    try std.testing.expect(shell.listSearchActive(wb));
+    try std.testing.expect(wb.list_search_controller.listSearchActive());
     _ = dispatchWindowKey(wb, &escape);
 
     try wb.configuration_api.updateValue("workbench.list.typeNavigationMode", .{ .string = "automatic" }, .USER);
     mode_key.set(.{ .string = "trigger" });
     text = .{ .key = .{ .text = "beta" } };
     _ = dispatchWindowKey(wb, &text);
-    try std.testing.expect(!shell.listSearchActive(wb));
+    try std.testing.expect(!wb.list_search_controller.listSearchActive());
     mode_key.reset();
     text = .{ .key = .{ .text = "beta" } };
     _ = dispatchWindowKey(wb, &text);
-    try std.testing.expect(shell.listSearchActive(wb));
+    try std.testing.expect(wb.list_search_controller.listSearchActive());
     _ = dispatchWindowKey(wb, &escape);
 
     // The deprecated boolean only forces Trigger when false.
@@ -5322,11 +5322,11 @@ test "Workbench: typeNavigationMode setting and context keys choose automatic or
     legacy_key.set(.{ .boolean = false });
     text = .{ .key = .{ .text = "gamma" } };
     _ = dispatchWindowKey(wb, &text);
-    try std.testing.expect(!shell.listSearchActive(wb));
+    try std.testing.expect(!wb.list_search_controller.listSearchActive());
     legacy_key.set(.{ .boolean = true });
     text = .{ .key = .{ .text = "gamma" } };
     _ = dispatchWindowKey(wb, &text);
-    try std.testing.expect(shell.listSearchActive(wb));
+    try std.testing.expect(wb.list_search_controller.listSearchActive());
 }
 
 test "Workbench: unhandled sidebar keys reach global shortcuts" {
@@ -25978,23 +25978,23 @@ test "Workbench: interactive tree find input drives pattern, navigation and high
     // The tree can open independently of a command or a window key event.
     const listeners = tree.on_did_render_find.listenerCount();
     tree.openFind();
-    try std.testing.expect(shell.treeFindInputActive(wb));
+    try std.testing.expect(wb.list_search_controller.treeFindInputActive());
     try std.testing.expect(wb.context_keys.interface().getContextKeyValue("treeFindOpen").boolean);
     try std.testing.expectEqual(listeners + 1, tree.on_did_render_find.listenerCount());
     wb.focusEditor();
-    try std.testing.expect(!shell.treeFindInputActive(wb));
+    try std.testing.expect(!wb.list_search_controller.treeFindInputActive());
     try std.testing.expectEqual(listeners, tree.on_did_render_find.listenerCount());
     wb.focusSidebar();
-    try std.testing.expect(shell.treeFindInputActive(wb));
+    try std.testing.expect(wb.list_search_controller.treeFindInputActive());
     try std.testing.expectEqual(listeners + 1, tree.on_did_render_find.listenerCount());
     tree.closeFind();
     try std.testing.expectEqual(listeners, tree.on_did_render_find.listenerCount());
-    try std.testing.expect(!shell.treeFindInputActive(wb));
+    try std.testing.expect(!wb.list_search_controller.treeFindInputActive());
     try std.testing.expect(!wb.context_keys.interface().getContextKeyValue("treeFindOpen").boolean);
 
     try wb.commands.execute("list.find");
     try std.testing.expect(tree.isFindOpen());
-    try std.testing.expect(shell.treeFindInputActive(wb));
+    try std.testing.expect(wb.list_search_controller.treeFindInputActive());
     try std.testing.expectEqualStrings("", wb.list_search_controller.tree_find.query[0..wb.list_search_controller.tree_find.query_len]);
 
     var alpha_text = ui.KeyEvent{ .key = .{ .text = "alpha" } };
@@ -26037,7 +26037,7 @@ test "Workbench: interactive tree find input drives pattern, navigation and high
     try std.testing.expect(tree.count() < initial_count);
     try std.testing.expect(std.mem.endsWith(u8, status.textData(), " filter"));
     try std.testing.expectEqual(@as(usize, 0), tree.widget.view.find_matches.len);
-    try std.testing.expect(shell.treeFindInputActive(wb));
+    try std.testing.expect(wb.list_search_controller.treeFindInputActive());
     try wb.commands.execute("list.toggleFindMode");
     try std.testing.expect(tree.find_mode == .highlight);
     try std.testing.expectEqual(@as(usize, 2), tree.widget.view.find_matches.len);
@@ -26045,20 +26045,20 @@ test "Workbench: interactive tree find input drives pattern, navigation and high
     var escape = ui.KeyEvent{ .key = .escape };
     try std.testing.expect(dispatchWindowKey(wb, &escape));
     try std.testing.expect(!tree.isFindOpen());
-    try std.testing.expect(!shell.treeFindInputActive(wb));
+    try std.testing.expect(!wb.list_search_controller.treeFindInputActive());
     try std.testing.expectEqual(@as(usize, 0), tree.find_pattern.items.len);
     try std.testing.expectEqual(initial_count, tree.count());
 
     try wb.commands.execute("list.find");
-    try std.testing.expect(shell.treeFindInputActive(wb));
+    try std.testing.expect(wb.list_search_controller.treeFindInputActive());
     try wb.commands.execute("list.closeFind");
     try std.testing.expect(!tree.isFindOpen());
-    try std.testing.expect(!shell.treeFindInputActive(wb));
+    try std.testing.expect(!wb.list_search_controller.treeFindInputActive());
 
     tree.openFind();
-    try std.testing.expect(shell.treeFindInputActive(wb));
+    try std.testing.expect(wb.list_search_controller.treeFindInputActive());
     try wb.setWorkspaceFolders(&.{});
-    try std.testing.expect(!shell.treeFindInputActive(wb));
+    try std.testing.expect(!wb.list_search_controller.treeFindInputActive());
     try std.testing.expect(wb.list_search_controller.tree_find.widget == null);
     try std.testing.expect(wb.list_search_controller.find_render_listener == null);
 }

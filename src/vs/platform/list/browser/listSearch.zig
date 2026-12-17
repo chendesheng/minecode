@@ -252,16 +252,13 @@ pub fn isPrintableInput(event: *const ui.KeyEvent) bool {
 
 /// Workbench window adapter for the terminal type-navigation and tree-find
 /// inputs. The list owner keeps both input states and their key handling;
-/// the window supplies only context-key, sidebar and frame notifications.
+/// the adapter supplies key resolution and input context updates.
 pub const Host = struct {
     context: *anyopaque,
     lists: *list_service.ListService,
     resolve_key: *const fn (*anyopaque, ui.KeyEvent) ?keybinding_resolver.ResultKind,
-    context_keys: *const fn (*anyopaque) ?*contextkey.ContextKeyService,
-    sidebar_shown: *const fn (*anyopaque) bool,
+    context_keys: *contextkey.ContextKeyService,
     update_context_keys: *const fn (*anyopaque) void,
-    request_frame: *const fn (*anyopaque) void,
-    start_search_service: *const fn (*anyopaque, list_service.WorkbenchListWidget) anyerror!void,
 };
 
 pub const Controller = struct {
@@ -275,6 +272,19 @@ pub const Controller = struct {
     ui_window: ?*ui.Window = null,
     cursor_provider: ?ui.Window.CursorRegistration = null,
 
+    pub fn interface(self: *Controller) list_service.IListSearchService {
+        return .{ .context = self, .start_fn = struct {
+            fn startSearch(context: *anyopaque, widget: list_service.WorkbenchListWidget) !void {
+                const controller: *Controller = @ptrCast(@alignCast(context));
+                _ = controller.start(widget);
+            }
+        }.startSearch };
+    }
+
+    fn requestFrame(self: *Controller) void {
+        if (self.ui_window) |window| window.requestPresentation();
+    }
+
     pub fn registerListeners(self: *Controller) !void {
         self.find_input_listener = try self.host.lists.on_did_change_find_input.listenSignal(self, onFindInputChanged);
         try self.onFindInputChanged();
@@ -287,7 +297,7 @@ pub const Controller = struct {
             if (open and current.focus == widget.?.focus) {
                 const find = widget.?.tree_find orelse return;
                 self.tree_find.setPattern(find.get_pattern(find.context));
-                self.host.request_frame(self.host.context);
+                self.requestFrame();
                 return;
             }
             self.stopTreeFind();
@@ -298,7 +308,7 @@ pub const Controller = struct {
         }
         try self.renderTitle();
         self.host.update_context_keys(self.host.context);
-        self.host.request_frame(self.host.context);
+        self.requestFrame();
     }
 
     pub fn attachWindow(
@@ -430,23 +440,19 @@ pub const Controller = struct {
     }
 
     pub fn start(self: *Controller, widget: list_service.WorkbenchListWidget) bool {
-        if (!self.list_search.start(widget, self.host.sidebar_shown(self.host.context))) return false;
+        if (!self.list_search.start(widget, self.title_layout != null)) return false;
         self.renderTitle() catch {};
         self.host.update_context_keys(self.host.context);
-        self.host.request_frame(self.host.context);
+        self.requestFrame();
         return true;
     }
 
     pub fn typeNavigationMode(self: *const Controller) list_service.TypeNavigationMode {
-        const mode_value: contextkey.ContextKeyValue = if (self.host.context_keys(self.host.context)) |keys|
-            keys.getValue(list_service.list_type_navigation_mode_context_key)
-        else
-            .{ .undefined_value = {} };
-        const legacy_value: contextkey.ContextKeyValue = if (self.host.context_keys(self.host.context)) |keys|
-            keys.getValue(list_service.list_automatic_keyboard_navigation_context_key)
-        else
-            .{ .undefined_value = {} };
-        return self.host.lists.typeNavigationMode(mode_value, legacy_value);
+        const keys = self.host.context_keys;
+        return self.host.lists.typeNavigationMode(
+            keys.getValue(list_service.list_type_navigation_mode_context_key),
+            keys.getValue(list_service.list_automatic_keyboard_navigation_context_key),
+        );
     }
 
     /// TypeNavigationController observes the mounted list's keydown. The
@@ -456,7 +462,7 @@ pub const Controller = struct {
         if (event.default_prevented) return;
         if (!self.handleTreeFindKey(event) and !self.handleListSearchKey(event)) {
             const kind = self.host.resolve_key(self.host.context, event.*) orelse return;
-            if (!(self.maybeStartAutomaticListSearch(event, kind) catch false)) return;
+            if (!self.maybeStartAutomaticListSearch(event, kind)) return;
         }
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -469,18 +475,16 @@ pub const Controller = struct {
         self: *Controller,
         event: *const ui.KeyEvent,
         resolution_kind: keybinding_resolver.ResultKind,
-    ) !bool {
+    ) bool {
         if (self.typeNavigationMode() != .automatic) {
             self.list_search.in_chord = false;
             return false;
         }
         const widget = self.host.lists.lastFocusedList() orelse return false;
         if (!widget.focus.focused or widget.type_navigation == null) return false;
-        if (self.host.context_keys(self.host.context)) |keys| {
-            switch (keys.getValue("inputFocus")) {
-                .boolean => |focused| if (focused) return false,
-                else => {},
-            }
+        switch (self.host.context_keys.getValue("inputFocus")) {
+            .boolean => |focused| if (focused) return false,
+            else => {},
         }
         if (event.from_paste) return false;
 
@@ -500,8 +504,7 @@ pub const Controller = struct {
             .KbFound => return false,
         }
         if (!isPrintableInput(event)) return false;
-        try self.host.start_search_service(self.host.context, widget);
-        if (!self.list_search.active) return false;
+        if (!self.start(widget)) return false;
         _ = self.handleListSearchKey(event);
         return true;
     }
@@ -519,7 +522,7 @@ pub const Controller = struct {
             .unhandled => return false,
             .updated => {
                 self.host.update_context_keys(self.host.context);
-                self.host.request_frame(self.host.context);
+                self.requestFrame();
                 return true;
             },
             // The tree's close event already released the input.
@@ -532,13 +535,13 @@ pub const Controller = struct {
             .unhandled => return false,
             .updated => {
                 self.renderTitle() catch {};
-                self.host.request_frame(self.host.context);
+                self.requestFrame();
                 return true;
             },
             .closed => {
                 self.renderTitle() catch {};
                 self.host.update_context_keys(self.host.context);
-                self.host.request_frame(self.host.context);
+                self.requestFrame();
                 return true;
             },
         }
@@ -548,6 +551,6 @@ pub const Controller = struct {
         if (!self.list_search.stop(restore)) return;
         self.renderTitle() catch {};
         self.host.update_context_keys(self.host.context);
-        self.host.request_frame(self.host.context);
+        self.requestFrame();
     }
 };

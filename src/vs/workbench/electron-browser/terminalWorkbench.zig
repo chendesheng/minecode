@@ -1453,7 +1453,7 @@ pub const TerminalWorkbench = struct {
         _ = try self.services.set(sidebar_part_mod.sidebar_view_menus_id, &self.sidebar_menus);
         self.list_api = self.lists.interface();
         _ = try self.services.set(@import("../../platform/list/browser/listService.zig").list_service_id, &self.list_api);
-        self.list_search_api = .{ .context = self, .start_fn = startListSearch };
+        self.list_search_api = self.list_search_controller.interface();
         _ = try self.services.set(list_service.list_search_service_id, &self.list_search_api);
 
         self.lifecycle_api = self.lifecycle.interface();
@@ -3879,7 +3879,7 @@ pub const TerminalWorkbench = struct {
 
     pub fn setFocus(self: *TerminalWorkbench, focus: Focus) void {
         if (focus != .sidebar) {
-            if (self.list_search_controller.list_search.active) stopListSearch(self, false);
+            if (self.list_search_controller.listSearchActive()) self.list_search_controller.stopListSearch(false);
             self.list_search_controller.list_search.in_chord = false;
         }
         const document = self.ui_window.document();
@@ -4366,32 +4366,6 @@ fn runStatusbarCommand(self: *TerminalWorkbench, command: statusbar_types.Status
     _ = try self.commands.platform.execute(command.id);
 }
 
-fn startListSearch(context: *anyopaque, widget: list_service.WorkbenchListWidget) anyerror!void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    _ = self.list_search_controller.start(widget);
-}
-
-pub fn listTypeNavigationMode(self: *const TerminalWorkbench) list_service.TypeNavigationMode {
-    return self.list_search_controller.typeNavigationMode();
-}
-
-/// Upstream `TypeNavigationController` automatically captures printable
-/// keydown input when `typeNavigationMode` is Automatic, unless the key
-/// matches a keybinding/chord or focus is in an input. The terminal adaptation
-/// starts the same visible ListSearch that `/`/`list.triggerTypeNavigation`
-/// uses and feeds it the initial character(s).
-pub fn listSearchActive(self: *const TerminalWorkbench) bool {
-    return self.list_search_controller.listSearchActive();
-}
-
-pub fn treeFindInputActive(self: *const TerminalWorkbench) bool {
-    return self.list_search_controller.treeFindInputActive();
-}
-
-fn stopListSearch(self: *TerminalWorkbench, restore: bool) void {
-    self.list_search_controller.stopListSearch(restore);
-}
-
 fn themePrepareService(context: *anyopaque, service: *theme_service_mod.ThemeService) anyerror!void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     try @import("../contrib/preferences/common/settingsEditorColorRegistry.zig").register(service.colors);
@@ -4466,29 +4440,9 @@ fn themeLifecycleHost(workbench: *TerminalWorkbench) theme_controller_mod.Host {
     };
 }
 
-fn listSearchContextKeys(context: *anyopaque) ?*context_key_mod.ContextKeyService {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    return &self.context_keys;
-}
-
-fn listSearchSidebarShown(context: *anyopaque) bool {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    return self.geometry().sidebarShown();
-}
-
 fn listSearchUpdateContextKeys(context: *anyopaque) void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     self.updateContextKeys();
-}
-
-fn listSearchRequestFrame(context: *anyopaque) void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    self.requestFrame();
-}
-
-fn listSearchStartService(context: *anyopaque, widget: list_service.WorkbenchListWidget) anyerror!void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    try self.list_search_api.start(widget);
 }
 
 fn resolveWindowKey(context: *anyopaque, event: ui.KeyEvent) ?keybinding_resolver.ResultKind {
@@ -4501,11 +4455,8 @@ fn listSearchHost(workbench: *TerminalWorkbench) list_search_mod.Host {
         .context = workbench,
         .lists = &workbench.lists,
         .resolve_key = resolveWindowKey,
-        .context_keys = listSearchContextKeys,
-        .sidebar_shown = listSearchSidebarShown,
+        .context_keys = &workbench.context_keys,
         .update_context_keys = listSearchUpdateContextKeys,
-        .request_frame = listSearchRequestFrame,
-        .start_search_service = listSearchStartService,
     };
 }
 
