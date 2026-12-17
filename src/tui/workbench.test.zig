@@ -4722,16 +4722,31 @@ test "Workbench: moveActiveEditor honors counts, center and selected tabs across
     const window = try TestWindow.init(allocator, io, &.{ a, b, c, d }, 90, 24);
     defer window.deinit();
     const wb = window.workbench;
-    try wb.activateIndex(0);
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const execute = struct {
+        fn run(host: @import("../vs/editor/common/languages.zig").CommandHost, alloc: std.mem.Allocator, id: []const u8, json: []const u8) !void {
+            const args = try std.json.parseFromSliceLeaky(std.json.Value, alloc, json, .{});
+            try host.execute(host.context, .{ .id = id, .arguments = args });
+        }
+    }.run;
+    const host = wb.commands.commandHost();
+    try execute(host, arena.allocator(), "workbench.action.openEditorAtIndex", "[2]");
+    try std.testing.expectEqualStrings("move-c.txt", wb.activeTab().?.input.getName());
+    try execute(host, arena.allocator(), "workbench.action.openEditorAtIndex", "[-1]");
+    try std.testing.expectEqualStrings("move-c.txt", wb.activeTab().?.input.getName());
+    try execute(host, arena.allocator(), "workbench.action.openEditorAtIndex1", "[2]");
     const input = wb.activeTab().?.input;
+    try std.testing.expectEqualStrings("move-a.txt", input.getName());
     const source = wb.activePane().?;
-    try wb.moveActiveEditor("right", "tab", 2);
+    try std.testing.expectError(error.InvalidCommandArgument, execute(host, arena.allocator(), "moveActiveEditor", "[{}]"));
+    try execute(host, arena.allocator(), "moveActiveEditor", "[{\"to\":\"right\",\"value\":2}]");
     try std.testing.expectEqual(@as(usize, 2), source.group.model.indexOf(.{ .input = input }).?);
-    try wb.moveActiveEditor("center", "tab", 1);
+    try execute(host, arena.allocator(), "moveActiveEditor", "[{\"to\":\"center\"}]");
     try std.testing.expectEqual(@as(usize, 1), source.group.model.indexOf(.{ .input = input }).?);
     const other = source.group.model.getEditorByIndex(2).?;
     try source.group.model.setSelection(input, &.{other});
-    try wb.moveActiveEditor("right", "group", 1);
+    try execute(host, arena.allocator(), "moveActiveEditor", "[{\"to\":\"right\",\"by\":\"group\"}]");
     try std.testing.expectEqual(@as(usize, 2), wb.groupCount());
     try std.testing.expectEqual(@as(usize, 2), source.group.model.count());
     const target = wb.activePane().?;

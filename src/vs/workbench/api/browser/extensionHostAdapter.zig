@@ -3112,27 +3112,6 @@ fn executeHostCommand(context: *anyopaque, command: []const u8, command_args: st
         self.requestRender();
         return null;
     }
-    if (std.mem.eql(u8, command, "moveActiveEditor")) {
-        if (args.len > 0 and args[0] == .object) {
-            const object = args[0].object;
-            const to = objectString(object, "to") orelse "";
-            const by = objectString(object, "by") orelse "tab";
-            const value = objectUsize(object, "value") orelse 1;
-            self.services.move_active_editor(self.services.common.context, to, by, value) catch {};
-            self.requestRender();
-        }
-        return null;
-    }
-    if (std.mem.startsWith(u8, command, "workbench.action.openEditorAtIndex")) {
-        if (args.len > 0 and args[0] == .integer and args[0].integer >= 0) {
-            self.services.activate_index(self.services.common.context, @intCast(args[0].integer)) catch {};
-            self.requestRender();
-        } else if (std.mem.eql(u8, command, "workbench.action.openEditorAtIndex1")) {
-            self.services.activate_index(self.services.common.context, 0) catch {};
-            self.requestRender();
-        }
-        return null;
-    }
     if (std.mem.eql(u8, command, "editor.action.showReferences") or std.mem.eql(u8, command, "editor.action.peekLocations") or std.mem.eql(u8, command, "editor.action.goToLocations")) {
         if (args.len < 3 or args[1] != .object or args[2] != .array) return error.InvalidArguments;
         const resource = try std_uri.resourceKeyFromComponents(arena, try std_uri.componentsFromJson(args[0], arena));

@@ -1728,12 +1728,6 @@ pub const TerminalWorkbench = struct {
             fn hasEditorFocus(context: *anyopaque) bool {
                 return get(context).focus == .editor;
             }
-            fn moveActiveEditor(context: *anyopaque, to: []const u8, by: []const u8, value: usize) !void {
-                try get(context).moveActiveEditor(to, by, value);
-            }
-            fn activateIndex(context: *anyopaque, index: usize) !void {
-                try get(context).activateIndex(index);
-            }
         };
         var common = self.builtinExtensionServices();
         // The Node host starts after the workbench service registrations, unlike
@@ -1775,8 +1769,6 @@ pub const TerminalWorkbench = struct {
             .trust_requests = self.trust_request_api,
             .terminal_completions = &self.terminal_controller.suggest.service,
             .has_editor_focus = Adapter.hasEditorFocus,
-            .move_active_editor = Adapter.moveActiveEditor,
-            .activate_index = Adapter.activateIndex,
             .secrets = self.secrets_service,
             .storage = self.storage_service.api,
         };
@@ -2704,10 +2696,6 @@ pub const TerminalWorkbench = struct {
 
     fn destroyPane(self: *TerminalWorkbench, pane: *GroupPane) void {
         self.part.destroyGroup(pane, self.groupTransferHost());
-    }
-
-    pub fn moveActiveEditor(self: *TerminalWorkbench, to: []const u8, by: []const u8, value: usize) !void {
-        try @import("../browser/parts/editor/editorCommands.zig").moveActiveEditor(&self.group_actions, to, by, value);
     }
 
     pub fn showExplorer(self: *TerminalWorkbench) !void {

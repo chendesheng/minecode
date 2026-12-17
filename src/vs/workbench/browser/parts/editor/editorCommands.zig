@@ -145,11 +145,55 @@ fn reopenEditorWith(accessor: ServicesAccessor, allocator: std.mem.Allocator, ar
     try editors.replaceEditors(replacements, group.id);
 }
 
+pub const MOVE_ACTIVE_EDITOR_COMMAND_ID = "moveActiveEditor";
+pub const OPEN_EDITOR_AT_INDEX_COMMAND_ID = "workbench.action.openEditorAtIndex";
+
+/// The numbered actions bind a fixed index. The unsuffixed command
+/// receives a zero-based index from executeCommand.
+pub fn registerEditorGroupCommands(registry: *commands.CommandRegistry, groups: *GroupActions) !void {
+    try registry.register(.{
+        .id = OPEN_EDITOR_AT_INDEX_COMMAND_ID,
+        .context = groups,
+        .run = struct {
+            fn run(_: *anyopaque) !void {}
+        }.run,
+        .run_with_argument = openEditorAtIndex,
+    });
+    try registry.register(.{
+        .id = MOVE_ACTIVE_EDITOR_COMMAND_ID,
+        .context = groups,
+        .run = moveDefault,
+        .run_with_argument = moveSelectedEditors,
+    });
+}
+
+fn openEditorAtIndex(context: *anyopaque, argument: commands.CommandArgument) !void {
+    const groups: *GroupActions = @ptrCast(@alignCast(context));
+    const args = argument.jsonArguments() orelse return error.InvalidCommandArgument;
+    if (args.len == 0 or args[0] != .integer) return;
+    try groups.activateIndex(std.math.cast(usize, args[0].integer) orelse return);
+}
+
+fn moveDefault(context: *anyopaque) !void {
+    try moveActiveEditor(@ptrCast(@alignCast(context)), "right", "tab", 1);
+}
+
+fn moveSelectedEditors(context: *anyopaque, argument: commands.CommandArgument) !void {
+    const core = @import("../../../../editor/browser/coreCommands.zig");
+    const args = argument.jsonArguments() orelse return error.InvalidCommandArgument;
+    if (args.len == 0) return moveDefault(context);
+    const object = core.commandObject(args) orelse return error.InvalidCommandArgument;
+    const to = core.objectString(object, "to") orelse return error.InvalidCommandArgument;
+    const by = if (object.contains("by")) core.objectString(object, "by") orelse return error.InvalidCommandArgument else "tab";
+    const value = if (object.contains("value")) core.objectUsize(object, "value") orelse return error.InvalidCommandArgument else 1;
+    try moveActiveEditor(@ptrCast(@alignCast(context)), to, by, value);
+}
+
 const MoveTo = enum { first, last, left, right, up, down, center, position, previous, next };
 
 /// moveCopySelectedEditors: upstream argument defaults and selected-editor
 /// ordering. This entry point backs moveActiveEditor from the extension API.
-pub fn moveActiveEditor(groups: *GroupActions, to_arg: []const u8, by_arg: []const u8, value: usize) !void {
+fn moveActiveEditor(groups: *GroupActions, to_arg: []const u8, by_arg: []const u8, value: usize) !void {
     const to = if (to_arg.len == 0) .right else std.meta.stringToEnum(MoveTo, to_arg) orelse return;
     const source = groups.part.activeView() orelse return;
     const selected = try source.group.model.selectedEditors(groups.part.allocator);

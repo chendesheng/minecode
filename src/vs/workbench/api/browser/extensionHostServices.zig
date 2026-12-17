@@ -60,8 +60,6 @@ pub const Services = struct {
     trust_requests: @import("../../../platform/workspace/common/workspaceTrust.zig").IWorkspaceTrustRequestService,
     terminal_completions: *@import("../../contrib/terminalContrib/suggest/browser/terminalCompletionService.zig").TerminalCompletionService,
     has_editor_focus: *const fn (*anyopaque) bool,
-    move_active_editor: *const fn (*anyopaque, []const u8, []const u8, usize) anyerror!void,
-    activate_index: *const fn (*anyopaque, usize) anyerror!void,
     /// Platform secret store used by `context.secrets` and the authentication
     /// service. Null keeps the extension host usable in narrow unit fixtures.
     secrets: ?*secrets.SecretStorageService = null,
