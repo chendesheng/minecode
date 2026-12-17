@@ -69,6 +69,14 @@ also checks Running Tasks through the terminal event path.
 
 ### Service and view lifetimes
 
+[DesktopMain.initServices](../src/vs/workbench/electron-browser/desktop.main.zig)
+initializes configuration for an empty workspace as well as for a selected
+profile. The first editor cannot trigger initial settings delivery in the
+middle of mounting a Multi Diff widget. Search Editor, language activation
+and theme pickers use the existing service. See the
+[startup comparison](workbench-audit.md#configuration-before-the-first-editor)
+and the [mounted profile tests](../src/vs/workbench/services/configuration/test/browser/configurationService.test.zig).
+
 [EditorFeatures](../src/vs/editor/editor.all.zig) owns shared provider
 registrations, markers and semantic tokens. The
 [Git extension](../src/extensions/git/src/main.zig) resolves its services

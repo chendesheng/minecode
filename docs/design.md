@@ -2029,7 +2029,11 @@ remains separate from the service's optional delegate.
 - The configuration service (`src/vs/workbench/services/configuration/browser/configurationService.zig`)
   resolves defaults, the VS Code profile's user settings, the terminal's own
   user settings, the workspace file's `settings` block and each folder's
-  `.minecode/settings.json`, in that precedence order. It uses the ported
+  `.minecode/settings.json`, in that precedence order. Desktop startup
+  initializes the service before Ready even when the user settings path list
+  is empty. The first editor and the empty-window command palette see the
+  same defaults. Multi Diff reads the registered `noCards` default when no
+  variant is configured. The service uses the ported
   `ConfigurationModel`/`ConfigurationRegistry` and accepts JSONC comments and
   trailing commas. The profile layer is the VS Code stable `User` directory
   (`~/Library/Application Support/Code/User` on macOS, `~/.config/Code/User` on
