@@ -9773,6 +9773,58 @@ test "Workbench: double click still pins after a jittery drag starts" {
     try std.testing.expect(pane.group.model.isPinned(.{ .editor = workbench.activeTab().?.input }));
 }
 
+test "Workbench: symbol anchor resolves another document without changing the source cursor" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const source = try seedFile(a, io, &tmp, "source.txt", "one\nsecond");
+    defer a.free(source);
+    const target = try seedFile(a, io, &tmp, "anchor.txt", "first\n😀 target");
+    defer a.free(target);
+    const uri = try std_uri.resourceKeyFromComponents(a, .{ .scheme = "file", .path = target });
+    defer a.free(uri);
+    const window = try TestWindow.init(a, io, &.{source}, 90, 24);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.enableLanguageFeatures();
+    const Probe = struct {
+        calls: usize = 0,
+        position: Position = .init(1, 1),
+        fn definition(ctx: *anyopaque, alloc: Allocator, model: ITextModel, position: Position, _: CancellationToken) ![]languages.LocationLink {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.calls += 1;
+            self.position = position;
+            const links = try alloc.alloc(languages.LocationLink, 1);
+            const range = Range.init(2, 6, 2, 12);
+            links[0] = .{ .uri = try std_uri.resourceKey(alloc, model.uri()), .range = range, .target_selection_range = range };
+            return links;
+        }
+    };
+    var probe = Probe{};
+    const registration = try wb.language_features.?.definition_provider.register(.{ .language = "*" }, .{ .context = &probe, .provide_definition = Probe.definition });
+    defer registration.dispose();
+    const editor = wb.activeTab().?.editor;
+    try editor.setCursorPosition(.init(1, 2));
+    const action = @import("../vs/editor/contrib/gotoSymbol/browser/goToCommands.zig").peek_definition;
+    const controller = editor.getContribution(@import("../vs/editor/contrib/gotoSymbol/browser/peek/referencesController.zig").ReferencesController).?;
+    // A second request supersedes the first before delivery.
+    for ([_]usize{ 1, 4 }) |column| {
+        try wb.symbol_navigation.runAtLocation(editor, action, wb.text_model_api, .{ .uri = uri, .range = .init(2, column, 2, column) }, .init(2, 1));
+    }
+    const deadline = time_compat.milliTimestamp(io) + 5000;
+    while (controller.peek == null and time_compat.milliTimestamp(io) < deadline) {
+        _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+        time_compat.sleepMillis(io, 1);
+    }
+    try std.testing.expectEqual(1, probe.calls);
+    try std.testing.expectEqual(Position.init(2, "😀 ".len + 1), probe.position);
+    try std.testing.expect(controller.peek != null);
+    try std.testing.expect(std.mem.endsWith(u8, controller.peek.?.entries[0].link.uri, "anchor.txt"));
+    try std.testing.expectEqual(Position.init(1, 2), editor.modelCursorPosition());
+    try std.testing.expect(wb.activeTab().?.editor == editor);
+}
+
 test "Workbench: showReferences resumes after opening the requested file" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

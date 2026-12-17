@@ -221,6 +221,14 @@ pub const GenericLocationsArgs = struct {
 };
 
 const ReferencesController = @import("peek/referencesController.zig").ReferencesController;
+const resolver = @import("../../../common/services/resolverService.zig");
+const SymbolNavigationAnchor = struct {
+    model: *TextModel,
+    position: Position,
+    // The widget belongs to the source editor even for a foreign symbol.
+    widget_position: Position,
+};
+
 pub const SymbolNavigationActionHost = struct {
     pub const service_id = @import("../../../../platform/instantiation/common/instantiation.zig").ServiceIdentifier(SymbolNavigationActionHost, "symbolNavigationActionHost");
 
@@ -241,6 +249,15 @@ pub const SymbolNavigationActionHost = struct {
     pending_open_side: bool = false,
     window: ?*window_dispatch.Queue = null,
     pending_navigation: ?*NavigationRequest = null,
+    pending_anchor: ?struct {
+        request: resolver.ModelReferenceRequest,
+        editor: *Editor,
+        action: ActionDescriptor,
+        position_utf16: Position,
+        widget_position: Position,
+        dispose: @import("../../../../base/common/event.zig").SignalSubscription,
+        model: @import("../../../../base/common/event.zig").SignalSubscription,
+    } = null,
 
     fn activeEditor(self: *SymbolNavigationActionHost) ?*Editor {
         return Editor.fromInterface(self.editors.getFocusedCodeEditor() orelse self.editors.getActiveCodeEditor());
@@ -391,7 +408,69 @@ pub const SymbolNavigationActionHost = struct {
     }
 
     pub fn runInEditor(self: *SymbolNavigationActionHost, editor: *Editor, action: *const ActionDescriptor) !bool {
+        if (!editor.hasModel()) return false;
+        return self.runAtPosition(editor, action, editor.modelCursorPosition());
+    }
+
+    pub fn runAtPosition(self: *SymbolNavigationActionHost, editor: *Editor, action: *const ActionDescriptor, position: Position) !bool {
         self.cancelNavigation();
+        if (!editor.hasModel()) return false;
+        return self.runAtAnchor(editor, action, .{ .model = editor.model, .position = position, .widget_position = position }, null);
+    }
+
+    /// The embedded client supplies an extension position in UTF-16. Wait
+    /// for the actual text model before converting it to a byte column.
+    pub fn runAtLocation(self: *SymbolNavigationActionHost, editor: *Editor, action: ActionDescriptor, service: resolver.ITextModelService, location: @import("../../../common/languages.zig").Location, widget_position: Position) !void {
+        self.cancelNavigation();
+        if (!editor.hasModel()) return;
+        const dispose = try editor.on_will_dispose.listenSignal(self, cancelAnchor);
+        errdefer dispose.dispose();
+        const model = try editor.on_will_change_model.listenSignal(self, cancelAnchor);
+        errdefer model.dispose();
+        const request = try service.createModelReference(try std.Uri.parse(location.uri), .{ .context = self, .complete = anchorResolved });
+        self.pending_anchor = .{
+            .request = request,
+            .editor = editor,
+            .action = action,
+            .position_utf16 = (location.range_utf16 orelse location.range).getStartPosition(),
+            .widget_position = widget_position,
+            .dispose = dispose,
+            .model = model,
+        };
+    }
+
+    fn cancelAnchor(self: *SymbolNavigationActionHost) !void {
+        self.cancelNavigation();
+    }
+
+    fn anchorResolved(context: *anyopaque, result: resolver.ModelReferenceResult) void {
+        const self: *SymbolNavigationActionHost = @ptrCast(@alignCast(context));
+        const pending = self.pending_anchor orelse unreachable;
+        self.pending_anchor = null;
+        pending.dispose.dispose();
+        pending.model.dispose();
+        var reference = switch (result) {
+            .failure => |err| return pending.editor.setMessage("Navigation failed: {s}", .{@errorName(err)}),
+            .resolved => |value| value,
+        };
+        if (self.activeEditor() != pending.editor) return reference.dispose();
+        const model = reference.object.textEditorModel;
+        const line = std.math.clamp(pending.position_utf16.lineNumber, 1, model.getLineCount());
+        const content = model.getLineContent(line) catch return reference.dispose();
+        const column = @import("../../../../base/common/utf16Position.zig").columnForUtf16Offset(content.items, pending.position_utf16.column);
+        content.deinit();
+        _ = self.runAtAnchor(pending.editor, &pending.action, .{
+            .model = model,
+            .position = .init(line, column),
+            .widget_position = pending.widget_position,
+        }, reference) catch |err| {
+            if (self.activeEditor()) |editor| editor.setMessage("Navigation failed: {s}", .{@errorName(err)});
+        };
+    }
+
+    fn runAtAnchor(self: *SymbolNavigationActionHost, editor: *Editor, action: *const ActionDescriptor, anchor: SymbolNavigationAnchor, owned: ?resolver.ModelReference) !bool {
+        var reference = owned;
+        defer if (reference) |*ref| ref.dispose();
         const features = self.language_features.* orelse return false;
         if (self.quick_input.isVisible()) self.quick_input.hide();
 
@@ -399,8 +478,7 @@ pub const SymbolNavigationActionHost = struct {
         _ = self.arena.reset(.retain_capacity);
         const arena = self.arena.allocator();
 
-        const model = editor.model;
-        const position = editor.modelCursorPosition();
+        const model = anchor.model;
         if (self.window) |window| {
             const needs_fiber = switch (action.kind) {
                 .definition => try requiresFiber(&features.definition_provider, arena, model),
@@ -410,12 +488,13 @@ pub const SymbolNavigationActionHost = struct {
                 .references => try requiresFiber(&features.reference_provider, arena, model),
             };
             if (window.scheduler != null and needs_fiber) {
-                try self.startNavigation(window, action, editor, features, position);
+                try self.startNavigation(window, action, editor, features, anchor, reference);
+                reference = null;
                 return true;
             }
         }
-        const links = try action.getLocationLinks(arena, features, model, position);
-        return self.showNavigationResult(editor, action, position, links);
+        const links = try action.getLocationLinks(arena, features, model, anchor.position);
+        return self.showNavigationResult(editor, action, anchor.widget_position, links);
     }
 
     fn requiresFiber(registry: anytype, arena: Allocator, model: *TextModel) !bool {
@@ -429,6 +508,8 @@ pub const SymbolNavigationActionHost = struct {
         owner: *SymbolNavigationActionHost,
         window: *window_dispatch.Queue,
         document: *EditorDocument,
+        anchor: SymbolNavigationAnchor,
+        reference: ?resolver.ModelReference,
         editor: *Editor,
         action: ActionDescriptor,
         position: Position,
@@ -469,7 +550,7 @@ pub const SymbolNavigationActionHost = struct {
             defer self.completion.post();
             const token = try self.source.token();
             try token.throwIfCancellationRequested();
-            return self.action.getLocationLinksWithToken(self.owner.arena.allocator(), self.features, self.document.model, self.position, token);
+            return self.action.getLocationLinksWithToken(self.owner.arena.allocator(), self.features, self.anchor.model, self.anchor.position, token);
         }
 
         fn dispose(self: *NavigationRequest) void {
@@ -478,6 +559,7 @@ pub const SymbolNavigationActionHost = struct {
             if (self.content_listener) |listener| self.document.model.removeDidChangeContentListener(listener);
             self.source.deinit();
             self.completion.schedule(null);
+            if (self.reference) |*ref| ref.dispose();
             self.document.release();
             self.owner.allocator.destroy(self);
         }
@@ -493,7 +575,7 @@ pub const SymbolNavigationActionHost = struct {
             const editor = owner.activeEditor() orelse return false;
             if (editor != self.editor or editor.document != self.document or editor.model.getVersionId() != self.version or !editor.modelCursorPosition().equals(self.position)) return false;
             self.detachEditorListeners();
-            _ = owner.showNavigationResult(editor, &self.action, self.position, links) catch |err| {
+            _ = owner.showNavigationResult(editor, &self.action, self.anchor.widget_position, links) catch |err| {
                 if (owner.activeEditor()) |active| active.setMessage("Navigation failed: {s}", .{@errorName(err)});
                 return true;
             };
@@ -501,7 +583,7 @@ pub const SymbolNavigationActionHost = struct {
         }
     };
 
-    fn startNavigation(self: *SymbolNavigationActionHost, window: *window_dispatch.Queue, action: *const ActionDescriptor, editor: *Editor, features: *LanguageFeaturesService, position: Position) !void {
+    fn startNavigation(self: *SymbolNavigationActionHost, window: *window_dispatch.Queue, action: *const ActionDescriptor, editor: *Editor, features: *LanguageFeaturesService, anchor: SymbolNavigationAnchor, reference: ?resolver.ModelReference) !void {
         const registry = switch (action.kind) {
             .definition => &features.definition_provider.on_did_change,
             .declaration => &features.declaration_provider.on_did_change,
@@ -521,7 +603,9 @@ pub const SymbolNavigationActionHost = struct {
             .document = editor.document,
             .editor = editor,
             .action = action.*,
-            .position = position,
+            .anchor = anchor,
+            .reference = reference,
+            .position = editor.modelCursorPosition(),
             .version = editor.model.getVersionId(),
             .features = features,
             .source = source,
@@ -543,6 +627,12 @@ pub const SymbolNavigationActionHost = struct {
     }
 
     fn cancelNavigation(self: *SymbolNavigationActionHost) void {
+        if (self.pending_anchor) |pending| {
+            self.pending_anchor = null;
+            pending.dispose.dispose();
+            pending.model.dispose();
+            pending.request.cancel();
+        }
         self.pending_locations = null;
         const request = self.pending_navigation orelse return;
         self.pending_navigation = null;
