@@ -184,14 +184,7 @@ fn dispatchWindowShortcut(workbench: *Workbench, key: *const ui.KeyEvent) bool {
     return event.default_prevented;
 }
 
-fn pumpDiffForTests(workbench: *Workbench) !void {
-    var guard: usize = 0;
-    while (workbench.editor_opening.isResolvingDiff() and guard < 5000) : (guard += 1) {
-        _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
-        if (workbench.editor_opening.isResolvingDiff()) std.Io.sleep(workbench.async_io, .fromMilliseconds(1), .awake) catch {};
-    }
-    try std.testing.expect(!workbench.editor_opening.isResolvingDiff());
-}
+const pumpDiffForTests = git_fixture.pumpDiffForTests;
 
 // Pump the real window completion queue rather than assuming that the Git
 // provider's history result is available synchronously after refresh or click.
@@ -15621,23 +15614,7 @@ fn sidebarMouseForTest(workbench: *Workbench, kind: ui.MouseKind, x: usize) !voi
     try dispatchWindowPointer(workbench, .{ .kind = kind, .x = x, .y = 2, .button = .left });
 }
 
-fn runGitTest(allocator: Allocator, root: []const u8, args: []const []const u8) !bool {
-    var argv: std.ArrayList([]const u8) = .empty;
-    defer argv.deinit(allocator);
-    try argv.append(allocator, "git");
-    try argv.append(allocator, "-C");
-    try argv.append(allocator, root);
-    try argv.appendSlice(allocator, args);
-    const result = std.process.run(allocator, std.testing.io, .{
-        .argv = argv.items,
-        .stdout_limit = .limited(1024 * 1024),
-        .stderr_limit = .limited(1024 * 1024),
-        .timeout = .{ .duration = .{ .raw = std.Io.Duration.fromMilliseconds(20_000), .clock = .awake } },
-    }) catch return false;
-    defer allocator.free(result.stdout);
-    defer allocator.free(result.stderr);
-    return result.term == .exited and result.term.exited == 0;
-}
+const runGitTest = git_fixture.runGitTest;
 
 fn captureGitTest(allocator: Allocator, root: []const u8, args: []const []const u8) !?[]u8 {
     var argv: std.ArrayList([]const u8) = .empty;

@@ -1,4 +1,6 @@
 // Exercise production Git activation. Only explicit virtual URI tests use a custom discovery hook.
+const std = @import("std");
+const time_compat = @import("../vs/base/common/timeCompat.zig");
 const TerminalWorkbench = @import("../vs/workbench/electron-browser/terminalWorkbench.zig").TerminalWorkbench;
 const repository_mod = @import("../extensions/git/src/repository.zig");
 
@@ -102,4 +104,31 @@ fn gitDisabled(context: ?*anyopaque, reason: []const u8) void {
 fn providerOpenResource(context: *anyopaque, provider: *repository_mod.Repository, resource: *repository_mod.GitScmResource) anyerror!void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     return self.git_extension.commands.commandsFor(provider).openResource(resource);
+}
+
+pub fn runGitTest(allocator: std.mem.Allocator, root: []const u8, args: []const []const u8) !bool {
+    var argv: std.ArrayList([]const u8) = .empty;
+    defer argv.deinit(allocator);
+    try argv.append(allocator, "git");
+    try argv.append(allocator, "-C");
+    try argv.append(allocator, root);
+    try argv.appendSlice(allocator, args);
+    const result = std.process.run(allocator, std.testing.io, .{
+        .argv = argv.items,
+        .stdout_limit = .limited(1024 * 1024),
+        .stderr_limit = .limited(1024 * 1024),
+        .timeout = .{ .duration = .{ .raw = std.Io.Duration.fromMilliseconds(20_000), .clock = .awake } },
+    }) catch return false;
+    defer allocator.free(result.stdout);
+    defer allocator.free(result.stderr);
+    return result.term == .exited and result.term.exited == 0;
+}
+
+pub fn pumpDiffForTests(workbench: *TerminalWorkbench) !void {
+    var guard: usize = 0;
+    while (workbench.editor_opening.isResolvingDiff() and guard < 5000) : (guard += 1) {
+        _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
+        if (workbench.editor_opening.isResolvingDiff()) std.Io.sleep(workbench.async_io, .fromMilliseconds(1), .awake) catch {};
+    }
+    try std.testing.expect(!workbench.editor_opening.isResolvingDiff());
 }
