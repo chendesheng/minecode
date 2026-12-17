@@ -43,6 +43,26 @@ pub fn buildFlatTargets(allocator: std.mem.Allocator, doc: *ui.Document, viewpor
     return result;
 }
 
+/// Include controls whose activation is delegated to the containing part.
+/// Keep the rendered order and clip status labels to their visible group.
+pub const Chrome = struct {
+    panel: *const @import("../../../browser/parts/panel/panelPart.zig").PanelPart,
+    sidebar: *const @import("../../../browser/parts/sidebar/sidebarPart.zig").SidebarPart,
+    statusbar: *const @import("../../../browser/parts/statusbar/statusbarPart.zig").StatusbarPart,
+
+    pub fn appendTargets(self: Chrome, targets: *std.ArrayList(*HintNode), allocator: std.mem.Allocator) !void {
+        for (self.panel.title_nodes.items) |tab| try appendClickHint(targets, allocator, tab.node.boundingRect());
+        for (self.panel.title_action_nodes.items) |action| try appendClickHint(targets, allocator, action.node.boundingRect());
+        for (self.sidebar.title_nodes.items) |tab| try appendClickHint(targets, allocator, tab.node.boundingRect());
+        for (self.sidebar.bar_nodes.items) |button| try appendClickHint(targets, allocator, button.node.boundingRect());
+        for (self.statusbar.nodes.items) |entry| {
+            const group = entry.container_node.parent orelse continue;
+            const visible = ui.Rect.intersect(entry.label_node.boundingRect(), group.boundingRect());
+            if (visible.w.snap() != 0) try appendClickHint(targets, allocator, visible);
+        }
+    }
+};
+
 pub fn appendClickHint(targets: *std.ArrayList(*HintNode), allocator: std.mem.Allocator, rect: ui.Rect) !void {
     if (rect.floatW() <= 0 or rect.floatH() <= 0) return;
     const x = rect.x.snap();

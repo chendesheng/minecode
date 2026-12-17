@@ -22,23 +22,19 @@ const WordView = struct {
     origin_y: usize,
 };
 
-pub const Host = struct {
-    context: *anyopaque,
+pub const Controller = struct {
+    allocator: std.mem.Allocator,
+    error_context: *anyopaque,
     window: *ui.Window,
     dialogs: *const @import("../../../../platform/dialogs/common/dialogs.zig").IDialogService,
     quick_access: *const @import("../../quickaccess/browser/quickAccess.zig").QuickAccessService,
     accessible_view: *const @import("../../accessibility/browser/accessibleView.zig").AccessibleViewService,
     theme: *const ?*ThemeColors,
     editors: *EditorPart,
-    append_chrome_targets: *const fn (*anyopaque, *std.ArrayList(*hints.HintNode), std.mem.Allocator) anyerror!void,
+    chrome: hints.Chrome,
     layout_service: *const layout.IWorkbenchLayoutService,
     events: *ui.WindowQueue,
     report_error: *const fn (*anyopaque, anyerror) void,
-};
-
-pub const Controller = struct {
-    allocator: std.mem.Allocator,
-    host: Host,
     overlay: ?hints.Overlay = null,
     return_part: layout.Parts = .editor,
     resize_listener: ?ui.window_queue.WindowEventSubscription = null,
@@ -56,11 +52,11 @@ pub const Controller = struct {
     }
 
     fn isBlocked(self: *const Controller) bool {
-        return self.host.dialogs.hasDialog() or self.host.quick_access.isOpen() or self.host.accessible_view.visible();
+        return self.dialogs.hasDialog() or self.quick_access.isOpen() or self.accessible_view.visible();
     }
 
     fn activeWordView(self: *const Controller) ?WordView {
-        const pane = self.host.editors.activeView() orelse return null;
+        const pane = self.editors.activeView() orelse return null;
         const tab = pane.activeTab() orelse return null;
         return .{
             .view = tab.view,
@@ -71,7 +67,7 @@ pub const Controller = struct {
 
     fn focusedPart(self: *const Controller) layout.Parts {
         for ([_]layout.Parts{ .activitybar, .sidebar, .panel, .statusbar }) |part| {
-            if (self.host.layout_service.hasFocus(part)) return part;
+            if (self.layout_service.hasFocus(part)) return part;
         }
         return .editor;
     }
@@ -79,7 +75,7 @@ pub const Controller = struct {
     fn applyAction(self: *Controller, action: hints.Action) !void {
         switch (action) {
             .none => {},
-            .area => |area| self.host.layout_service.focusPart(switch (area) {
+            .area => |area| self.layout_service.focusPart(switch (area) {
                 .activitybar => .activitybar,
                 .sidebar => .sidebar,
                 .editor => .editor,
@@ -88,7 +84,7 @@ pub const Controller = struct {
             }),
             .word => |word| {
                 const active = self.activeWordView() orelse return;
-                self.host.layout_service.focusPart(.editor);
+                self.layout_service.focusPart(.editor);
                 try word_hints.selectWord(active.view.editor, word);
             },
             .click => |rect| try self.activate(rect, false),
@@ -100,13 +96,13 @@ pub const Controller = struct {
         const x: usize = @intFromFloat(@max(rect.floatX() + rect.floatW() / 2, 0));
         const y: usize = @intFromFloat(@max(rect.floatY() + rect.floatH() / 2, 0));
         if (focus) {
-            if (self.host.window.document().elementFromPoint(x, y)) |node| {
+            if (self.window.document().elementFromPoint(x, y)) |node| {
                 if (node.isFocusable() and node.focus()) return;
             }
         }
         inline for (.{ .down, .up }) |kind| {
             var event = ui.MouseEvent{ .kind = kind, .x = x, .y = y, .button = .left };
-            _ = try self.host.events.dispatchPointerInput(self.host.window, &event);
+            _ = try self.events.dispatchPointerInput(self.window, &event);
         }
     }
 
@@ -136,7 +132,7 @@ pub const Controller = struct {
 
     fn beginOverlay(self: *Controller) !*hints.Overlay {
         if (self.resize_listener == null) {
-            if (self.host.events.window_events) |*events| {
+            if (self.events.window_events) |*events| {
                 self.resize_listener = try events.listenDisposable(self, onWindowEvent);
             }
         }
@@ -144,11 +140,11 @@ pub const Controller = struct {
         var overlay = &self.overlay.?;
         var foreground = ui.Color{ .r = 0, .g = 0, .b = 0 };
         var background = ui.Color{ .r = 245, .g = 197, .b = 66 };
-        if (self.host.theme.*) |theme| {
+        if (self.theme.*) |theme| {
             foreground = theme.colorOr("badge.foreground", foreground);
             background = theme.colorOr("badge.background", background);
         }
-        const document = self.host.window.document();
+        const document = self.window.document();
         // The Activity Bar owns DOM focus independently of the active pane.
         // Remember it before start takes focus and close blurs the overlay.
         if (!overlay.active) self.return_part = self.focusedPart();
@@ -176,26 +172,26 @@ pub const Controller = struct {
             return;
         }
         try overlay.show(nodes);
-        self.host.window.requestPresentation();
+        self.window.requestPresentation();
     }
 
     pub fn startFocusHints(self: *Controller) !void {
         if (self.isBlocked()) return;
         var overlay = try self.beginOverlay();
         errdefer overlay.close();
-        const document = self.host.window.document();
+        const document = self.window.document();
         const viewport = ui.Rect.fromFloats(0, 0, @floatFromInt(document.cols), @floatFromInt(document.rows));
         const flat = try hints.buildFlatTargets(overlay.allocator(), document, viewport);
         var targets: std.ArrayList(*hints.HintNode) = .empty;
         defer targets.deinit(overlay.allocator());
         try targets.appendSlice(overlay.allocator(), flat);
-        try self.host.append_chrome_targets(self.host.context, &targets, overlay.allocator());
+        try self.chrome.appendTargets(&targets, overlay.allocator());
         if (targets.items.len == 0) {
             overlay.close();
             return;
         }
         try overlay.show(try targets.toOwnedSlice(overlay.allocator()));
-        self.host.window.requestPresentation();
+        self.window.requestPresentation();
     }
 
     /// Returns the overlay to the part that owned focus before hints opened.
@@ -204,9 +200,9 @@ pub const Controller = struct {
         // The overlay commits before it closes. Detach the action before
         // restoring focus, which can itself cause nested input or disposal.
         const action = self.overlay.?.takeAction();
-        self.host.layout_service.focusPart(self.return_part);
-        if (action) |selected| self.applyAction(selected) catch |err| self.host.report_error(self.host.context, err);
-        self.host.window.requestPresentation();
+        self.layout_service.focusPart(self.return_part);
+        if (action) |selected| self.applyAction(selected) catch |err| self.report_error(self.error_context, err);
+        self.window.requestPresentation();
     }
 
     fn onWheel(context: ?*anyopaque, event: *ui.MouseEvent) void {

@@ -42,7 +42,6 @@ const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
 const ui = @import("ui");
-const hint_overlay = @import("../contrib/hints/browser/focusHints.zig");
 const list_service = @import("../../platform/list/browser/listService.zig");
 const list_search_mod = @import("../../platform/list/browser/listSearch.zig");
 const keybinding_resolver = @import("../../platform/keybinding/common/keybindingResolver.zig");
@@ -851,7 +850,20 @@ pub const TerminalWorkbench = struct {
         _ = try self.services.set(@import("../../editor/contrib/wordHighlighter/browser/wordHighlighter.zig").session_service_id, &self.word_highlight_session);
         _ = try self.services.set(@import("../../platform/markers/common/markerService.zig").marker_service_id, &self.marker_service);
         try self.initQuickAccess();
-        self.focus_hints = .{ .allocator = allocator, .host = focusHintsHost(self) };
+        self.focus_hints = .{
+            .allocator = allocator,
+            .window = self.ui_window,
+            .events = &self.window_events,
+            .dialogs = &self.dialog_api,
+            .quick_access = self.quick_access,
+            .accessible_view = &self.accessible_view,
+            .theme = &self.theme_controller.theme_palette,
+            .editors = self.part,
+            .chrome = .{ .panel = &self.panel_part, .sidebar = &self.sidebar_part, .statusbar = self.statusbar.main_part },
+            .layout_service = &self.layout_api,
+            .error_context = self,
+            .report_error = reportInputFailure,
+        };
         errdefer self.text_model_resolver.bindWorkingCopyService(null) catch {};
         try self.initTaskService();
         try self.text_model_resolver.bindWorkingCopyService(&self.working_copy_service);
@@ -2811,40 +2823,11 @@ fn listSearchHost(workbench: *TerminalWorkbench) list_search_mod.Host {
     };
 }
 
-fn focusHintsAppendChromeTargets(context: *anyopaque, targets: *std.ArrayList(*hint_overlay.HintNode), allocator: std.mem.Allocator) !void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    for (self.panel_part.title_nodes.items) |tab| try hint_overlay.appendClickHint(targets, allocator, tab.node.boundingRect());
-    for (self.panel_part.title_action_nodes.items) |action| try hint_overlay.appendClickHint(targets, allocator, action.node.boundingRect());
-    for (self.sidebar_part.title_nodes.items) |tab| try hint_overlay.appendClickHint(targets, allocator, tab.node.boundingRect());
-    for (self.sidebar_part.bar_nodes.items) |button| try hint_overlay.appendClickHint(targets, allocator, button.node.boundingRect());
-    for (self.statusbar.main_part.nodes.items) |entry| {
-        const group = entry.container_node.parent orelse continue;
-        const visible = ui.style.Rect.intersect(entry.label_node.boundingRect(), group.boundingRect());
-        if (visible.w.snap() != 0) try hint_overlay.appendClickHint(targets, allocator, visible);
-    }
-}
-
 fn reportInputFailure(context: *anyopaque, err: anyerror) void {
     const workbench: *TerminalWorkbench = @ptrCast(@alignCast(context));
     if (workbench.input_failure) |failure| {
         failure.* = err;
     } else workbench.statusbar.setStatusHint("Input failed: {s}", .{@errorName(err)});
-}
-
-fn focusHintsHost(workbench: *TerminalWorkbench) focus_hints_controller.Host {
-    return .{
-        .context = workbench,
-        .window = workbench.ui_window,
-        .dialogs = &workbench.dialog_api,
-        .quick_access = workbench.quick_access,
-        .accessible_view = &workbench.accessible_view,
-        .theme = &workbench.theme_controller.theme_palette,
-        .editors = workbench.part,
-        .append_chrome_targets = focusHintsAppendChromeTargets,
-        .layout_service = &workbench.layout_api,
-        .events = &workbench.window_events,
-        .report_error = reportInputFailure,
-    };
 }
 
 fn terminalWindowHost(workbench: *TerminalWorkbench) terminal_window_controller.Host {
