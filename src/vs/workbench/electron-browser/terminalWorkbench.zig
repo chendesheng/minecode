@@ -134,8 +134,6 @@ const editor_pane_registry = @import("../browser/parts/editor/editorPaneRegistry
 const editor_groups = @import("../services/editor/common/editorGroupsService.zig");
 const extensions_registry = @import("../services/extensions/common/extensionsRegistry.zig");
 const configuration_extension_point = @import("../api/common/configurationExtensionPoint.zig");
-const editor_input = @import("../common/editor/editorInput.zig");
-const EditorInput = editor_input.EditorInput;
 const go_to_commands = @import("../../editor/contrib/gotoSymbol/browser/goToCommands.zig");
 const goto_symbol_quick_access = @import("../contrib/codeEditor/browser/quickaccess/gotoSymbolQuickAccess.zig");
 const MarkdownPreviewManager = @import("../../../extensions/markdown-language-features/src/preview/previewManager.zig").MarkdownPreviewManager;
@@ -169,8 +167,6 @@ pub const DiffRef = git_mod.DiffRef;
 /// the group model, the tabs (views/controllers), the tab-strip hit cache and
 /// the cell rectangle it occupies.
 pub const GroupPane = editor_group_view.EditorGroupView(*Tab);
-
-const editor_mod = @import("../common/editor.zig");
 
 const text_files = @import("../services/textfile/common/textFileService.zig");
 
@@ -948,15 +944,6 @@ pub const TerminalWorkbench = struct {
                     }
                 }.change,
                 .discard_tab = discardTransferPane,
-                .request_close_editor = struct {
-                    fn close(context: *anyopaque, group_id: editor_mod.GroupIdentifier, input: *EditorInput, preserve_focus: bool) !void {
-                        const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        const group = host.service.getGroup(group_id) orelse return;
-                        const pane = host.part.viewForGroup(group) orelse return;
-                        const tab = pane.tabForInput(input) orelse return;
-                        try pane.closeEditorsWithOptions(&.{tab}, host.dialog_api, host.closeEditorHost(), .{ .preserve_focus = preserve_focus });
-                    }
-                }.close,
                 .focus_editor = focusWindowEditor,
                 .request_frame = requestWorkbenchFrame,
             },

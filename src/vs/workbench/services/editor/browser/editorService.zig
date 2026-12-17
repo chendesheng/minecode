@@ -617,8 +617,7 @@ pub const EditorService = struct {
                 fn close(context: *anyopaque, group: GroupIdentifier, input: *EditorInput, preserve_focus: bool) !void {
                     const service: *EditorService = @ptrCast(@alignCast(context));
                     const opening = service.opening orelse return error.EditorClosingUnavailable;
-                    const close_editor = opening.host.request_close_editor orelse return error.EditorClosingUnavailable;
-                    try close_editor(opening.host.context, group, input, preserve_focus);
+                    try opening.closeEditor(group, input, preserve_focus);
                 }
             }.close,
             .request_open_editor = struct {
@@ -782,7 +781,6 @@ pub const EditorOpening = struct {
         register_working_copy: *const fn (*anyopaque, *Tab) void,
         change_working_copy: ?*const fn (*anyopaque, *editor_mod.EditorDocument, bool) void = null,
         discard_tab: *const fn (*anyopaque, *Tab) void,
-        request_close_editor: ?*const fn (*anyopaque, GroupIdentifier, *EditorInput, bool) anyerror!void = null,
         focus_editor: *const fn (*anyopaque) void,
         request_frame: *const fn (*anyopaque) void,
     },
@@ -973,8 +971,18 @@ pub const EditorOpening = struct {
         if (moved_to) |target| if (try resource_uri.isEqualOrParent(resource, target, a, ignore_case)) return false;
         return resource_uri.isEqualOrParent(resource, source, a, ignore_case);
     }
+
+    /// EditorService.closeEditor targets the requested group even when a
+    /// different group has focus. The group handles dirty confirmation.
+    fn closeEditor(self: *EditorOpening, group_id: GroupIdentifier, input: *EditorInput, preserve_focus: bool) !void {
+        const group = self.part.service.getGroup(group_id) orelse return;
+        const pane = self.part.viewForGroup(group) orelse return;
+        const tab = pane.tabForInput(input) orelse return;
+        const actions = self.group_actions;
+        try pane.closeEditorsWithOptions(&.{tab}, actions.dialog_service.*, actions.close_host, .{ .preserve_focus = preserve_focus });
+    }
+
     fn handleDeletedFile(self: *EditorOpening, source: std.Uri, moved_to: ?std.Uri) !void {
-        const close = self.host.request_close_editor orelse return;
         var scratch = std.heap.ArenaAllocator.init(self.allocator);
         defer scratch.deinit();
         const a = scratch.allocator();
@@ -990,7 +998,7 @@ pub const EditorOpening = struct {
             }
             if (matches) try to_close.append(a, .{ .group = pane.group.id, .input = tab.input });
         };
-        for (to_close.items) |item| try close(self.host.context, item.group, item.input, true);
+        for (to_close.items) |item| try self.closeEditor(item.group, item.input, true);
     }
 
     pub fn cancel(self: *EditorOpening) void {
