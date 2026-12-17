@@ -173,12 +173,76 @@ pub const IDiffEditorViewState = struct {
     }
 };
 
+const contextkey = @import("../../../../platform/contextkey/common/contextkey.zig");
+
+/// Browser context keys are scoped to the widget DOM. One terminal command
+/// scope follows the active standalone or embedded control. Keep its URI
+/// strings alive until replacement, independent of gutter menu attachment.
+pub const DiffEditorContextKeys = struct {
+    widget: ?*DiffEditorWidget = null,
+    comparing: contextkey.IContextKey,
+    original: contextkey.IContextKey,
+    modified: contextkey.IContextKey,
+    original_uri: []const u8 = "",
+    modified_uri: []const u8 = "",
+
+    pub fn init(keys: contextkey.IContextKeyService) !@This() {
+        return .{
+            .comparing = try keys.createKey("comparingMovedCode", .{ .boolean = false }),
+            .original = try keys.createKey("diffEditorOriginalUri", .{ .string = "" }),
+            .modified = try keys.createKey("diffEditorModifiedUri", .{ .string = "" }),
+        };
+    }
+
+    pub fn activate(self: *@This(), widget: ?*DiffEditorWidget) void {
+        if (self.widget == widget) return;
+        if (self.widget) |previous| {
+            previous.command_context = null;
+            self.clear(previous.allocator);
+        }
+        self.widget = widget;
+        if (widget) |current| {
+            current.command_context = self;
+            self.update(current);
+        }
+    }
+
+    fn clear(self: *@This(), allocator: Allocator) void {
+        self.original.reset();
+        self.modified.reset();
+        self.comparing.reset();
+        allocator.free(self.original_uri);
+        allocator.free(self.modified_uri);
+        self.original_uri = "";
+        self.modified_uri = "";
+    }
+
+    fn update(self: *@This(), widget: *DiffEditorWidget) void {
+        const allocator = widget.allocator;
+        const model = widget.getViewModel() orelse return self.clear(allocator);
+        self.comparing.set(.{ .boolean = model.movedTextToCompare() != null });
+        setUri(allocator, self.original, &self.original_uri, widget.original_editor.model.uri());
+        setUri(allocator, self.modified, &self.modified_uri, widget.modified_editor.model.uri());
+    }
+
+    fn setUri(allocator: Allocator, key: contextkey.IContextKey, owned: *[]const u8, value: std.Uri) void {
+        var uri = @import("../../../../base/common/uri.zig").URI.fromStd(allocator, value) catch return;
+        defer uri.deinit();
+        const encoded = uri.toStringEncoded(allocator) catch return;
+        const previous = owned.*;
+        owned.* = encoded;
+        key.set(.{ .string = encoded });
+        allocator.free(previous);
+    }
+};
+
 pub const DiffEditorWidget = struct {
     const Self = @This();
     allocator: Allocator,
     io: Io,
     view_factory: *const fn (Allocator, *Editor) anyerror!*View,
     model_attached: bool = false,
+    command_context: ?*DiffEditorContextKeys = null,
     original_path: []u8,
     modified_path: []u8,
     original_label: []u8,
@@ -650,6 +714,7 @@ pub const DiffEditorWidget = struct {
     }
 
     fn emitModelChanged(self: *Self) void {
+        if (self.command_context) |keys| keys.update(self);
         self.on_did_change_model.fire({}) catch {};
         self.on_did_update_diff.fire({}) catch {};
     }
@@ -810,6 +875,7 @@ pub const DiffEditorWidget = struct {
     }
 
     pub fn destroy(self: *Self) void {
+        if (self.command_context) |keys| keys.activate(null);
         const allocator = self.allocator;
         if (self.code_editor_service) |service| service.removeDiffEditor(self.interface());
         self.code_editor_service = null;
@@ -1468,6 +1534,7 @@ pub const DiffEditorWidget = struct {
         _ = self.modified_view.setFocused(was_focused);
         if (was_focused) self.modified_view.focusEditor();
         if (self.inlineMode()) self.original_view.detach();
+        if (self.command_context) |keys| keys.update(self);
         try self.gutter_toolbar.setEditors(self.original_editor, self.modified_editor);
         self.layout(self.currentWidth(), self.currentHeight());
         if (self.current_change) |index| self.revealChange(index);
@@ -1942,6 +2009,7 @@ pub const DiffEditorWidget = struct {
     }
 
     fn onCompareChanged(self: *Self, _: ?usize, _: ?usize, _: []const void) anyerror!void {
+        if (self.command_context) |keys| keys.comparing.set(.{ .boolean = self.view_model.movedTextToCompare() != null });
         try onMoveStateChanged({}, self);
     }
 

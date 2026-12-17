@@ -71,10 +71,12 @@ pub const EditorGroupContextKeys = struct {
     active_compare_editor_can_swap: contextkeys.IContextKey,
     text_compare_editor_visible: contextkeys.IContextKey,
     is_in_diff_editor: contextkeys.IContextKey,
+    diff_keys: @import("../../../../editor/browser/widget/diffEditor/diffEditorWidget.zig").DiffEditorContextKeys,
 
     pub fn bind(self: *@This(), keys: contextkeys.IContextKeyService, editors: @import("../../../services/editor/common/editorService.zig").IEditorService) !void {
         self.* = .{
             .editors = editors,
+            .diff_keys = try .init(keys),
             .can_toggle_readonly = try keys.createKey("activeEditorCanToggleReadonly", .{ .boolean = false }),
             .active_editor_pane = try keys.createKey("activeEditor", .{ .string = "" }),
             .in_multi_diff_editor = try keys.createKey("inMultiDiffEditor", .{ .boolean = false }),
@@ -93,11 +95,13 @@ pub const EditorGroupContextKeys = struct {
     pub fn dispose(self: *@This()) void {
         self.active_listener.dispose();
         self.visible_listener.dispose();
+        self.diff_keys.activate(null);
     }
 
     fn observeActiveEditor(self: *@This()) !void {
         const pane = self.editors.activeEditorPane();
         const tab = if (pane) |p| @import("editorPane.zig").Tab.fromInterface(p) else null;
+        self.diff_keys.activate(if (tab) |t| t.activeDiffWidget() else null);
         const diff = if (tab) |t| t.diff else null;
         const multi = if (tab) |t| t.isMultiDiff() else false;
         self.active_editor_pane.set(.{ .string = if (pane) |p| p.getId() else "" });
@@ -111,6 +115,11 @@ pub const EditorGroupContextKeys = struct {
     }
 
     fn updateVisibleEditors(self: *@This()) !void {
+        // A virtualized multi-diff can change its active control without
+        // changing the active editor input.
+        const pane = self.editors.activeEditorPane();
+        const tab = if (pane) |p| @import("editorPane.zig").Tab.fromInterface(p) else null;
+        self.diff_keys.activate(if (tab) |t| t.activeDiffWidget() else null);
         var inputs = self.editors.visibleEditors();
         while (inputs.next()) |input| {
             if (@import("../../../common/editor/diffEditorInput.zig").is(input) != null) {

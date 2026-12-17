@@ -3134,15 +3134,11 @@ pub const TerminalWorkbench = struct {
         const markdown_preview = if (active) |tab| tab.markdown_preview != null else false;
         const target = Editor.fromInterface(self.code_editor_api.getFocusedCodeEditor() orelse self.code_editor_api.getActiveCodeEditor());
         const text_editor = target != null;
-        const active_diff_widget = if (active) |tab| tab.activeDiffWidget() else null;
         const geometry_value = self.geometry();
         const tree_element = self.lists.treeElementState();
         handler.updateWindowContext(.{
             .active_editor = target,
             .editor_part_modal = self.part.modal.view != null and self.focus == .editor,
-            .diff_original_uri = if (active_diff_widget) |widget| widget.gutter_toolbar.original_uri else "",
-            .diff_modified_uri = if (active_diff_widget) |widget| widget.gutter_toolbar.modified_uri else "",
-            .comparing_moved_code = if (active_diff_widget) |widget| widget.view_model.movedTextToCompare() != null else false,
             .language_visible = text_editor,
             .language_id = if (target) |editor| editor.languageId() else "",
             .custom_editor_id = if (markdown_preview and active.?.file_input != null) "vscode.markdown.preview.editor" else "",

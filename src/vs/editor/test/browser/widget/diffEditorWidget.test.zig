@@ -153,6 +153,11 @@ pub fn Tests(comptime View: type) type {
             defer second.release();
             const widget = try DiffEditorWidget.createDetached(.{ .install_contributions = editor_all.installContributions, .view_factory = View.createHandle }, a, testing.io, 80, 8, .{});
             defer widget.destroy();
+            var keys = @import("../../../../platform/contextkey/common/contextkey.zig").ContextKeyService.init(a);
+            defer keys.deinit();
+            var diff_keys = try widget_mod.DiffEditorContextKeys.init(keys.interface());
+            diff_keys.activate(widget);
+            defer diff_keys.activate(null);
             const original_control = widget.original_editor;
             const modified_control = widget.modified_editor;
             try testing.expectEqual(original_control.interface(), widget.interface().getOriginalEditor().?);
@@ -226,6 +231,8 @@ pub fn Tests(comptime View: type) type {
             try testing.expectEqual(original_view, widget.original_view);
             try testing.expectEqual(original.model, widget.originalModel());
             try testing.expectEqual(second.model, widget.modifiedModel());
+            try testing.expect(std.mem.endsWith(u8, keys.getValue("diffEditorOriginalUri").string, "original.txt"));
+            try testing.expect(std.mem.endsWith(u8, keys.getValue("diffEditorModifiedUri").string, "second.txt"));
             try testing.expectEqual(@as(usize, 0), first.views.items.len);
             try testing.expectEqual(@as(usize, 0), changes.original);
             try testing.expectEqual(@as(usize, 1), changes.modified);
@@ -256,6 +263,8 @@ pub fn Tests(comptime View: type) type {
             try widget.setDiffModel(null);
             try testing.expect(!widget.hasModel());
             try testing.expect(widget.state() == null and widget.getViewModel() == null);
+            try testing.expectEqualStrings("", keys.getValue("diffEditorOriginalUri").string);
+            try testing.expectEqualStrings("", keys.getValue("diffEditorModifiedUri").string);
             try testing.expect(!widget.accessible_viewer.visible());
             try testing.expect(!original_control.hasModel() and !modified_control.hasModel());
             try testing.expectEqual(original_control.interface(), widget.interface().getOriginalEditor().?);

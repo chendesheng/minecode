@@ -20,9 +20,6 @@ pub const WindowContextState = struct {
     active_editor: ?*Editor,
     /// Upstream `activeEditorPane` context key; empty when no pane is active.
     editor_part_modal: bool = false,
-    comparing_moved_code: bool = false,
-    diff_original_uri: []const u8 = "",
-    diff_modified_uri: []const u8 = "",
     language_visible: bool,
     language_id: []const u8,
     custom_editor_id: []const u8,
@@ -56,9 +53,6 @@ const WindowContextKeys = struct {
     workspace_folder_count: contextkeys.IContextKey,
     editor_focus: contextkeys.IContextKey,
     editor_part_modal: contextkeys.IContextKey,
-    comparing_moved_code: contextkeys.IContextKey,
-    diff_original_uri: contextkeys.IContextKey,
-    diff_modified_uri: contextkeys.IContextKey,
     editor_text_focus: contextkeys.IContextKey,
     text_input_focus: contextkeys.IContextKey,
     editor_tab_moves_focus: contextkeys.IContextKey,
@@ -123,9 +117,6 @@ const WindowContextKeys = struct {
             .editor_focus = try service.createKey("editorFocus", .{ .boolean = false }),
             .workspace_folder_count = try service.createKey("workspaceFolderCount", .{ .number = 0 }),
             .editor_part_modal = try service.createKey("editorPartModal", .{ .boolean = false }),
-            .comparing_moved_code = try service.createKey("comparingMovedCode", .{ .boolean = false }),
-            .diff_original_uri = try service.createKey("diffEditorOriginalUri", .{ .string = "" }),
-            .diff_modified_uri = try service.createKey("diffEditorModifiedUri", .{ .string = "" }),
             .editor_has_code_lens_provider = try service.createKey("editorHasCodeLensProvider", .{ .boolean = false }),
             .editor_has_code_actions_provider = try service.createKey("editorHasCodeActionsProvider", .{ .boolean = false }),
             .supported_code_actions = try service.createKey("supportedCodeAction", .{ .string = "" }),
@@ -193,8 +184,6 @@ pub const WorkbenchContextKeysHandler = struct {
     window_keys: WindowContextKeys,
     group_keys: @import("parts/editor/editorGroupView.zig").EditorGroupContextKeys = undefined,
     active_editor: ?*Editor = null,
-    diff_original_uri_owned: []const u8 = "",
-    diff_modified_uri_owned: []const u8 = "",
     language_visible: bool = false,
     text_focus_listener: ?usize = null,
     language_listener: ?usize = null,
@@ -306,10 +295,6 @@ pub const WorkbenchContextKeysHandler = struct {
 
     pub fn deinit(self: *@This()) void {
         defer self.allocator.destroy(self);
-        self.window_keys.diff_original_uri.reset();
-        self.window_keys.diff_modified_uri.reset();
-        self.allocator.free(self.diff_original_uri_owned);
-        self.allocator.free(self.diff_modified_uri_owned);
         if (self.active_editor) |editor| self.detachEditor(editor);
         self.group_keys.dispose();
         self.folders_listener.dispose();
@@ -319,16 +304,6 @@ pub const WorkbenchContextKeysHandler = struct {
         self.layout_service.on_did_change_part_visibility.unlisten(self.visibility_listener);
         self.layout_service.on_did_change_main_editor_centered.unlisten(self.centered_listener);
         self.layout_service.on_did_change_zen_mode.unlisten(self.zen_listener);
-    }
-
-    fn updateUriKey(self: *@This(), key: contextkeys.IContextKey, owned: *[]const u8, value: []const u8) void {
-        if (std.mem.eql(u8, owned.*, value)) return;
-        const allocator = self.allocator;
-        const copy = allocator.dupe(u8, value) catch return;
-        const old = owned.*;
-        owned.* = copy;
-        key.set(.{ .string = copy });
-        allocator.free(old);
     }
 
     fn updateWorkspaceFolderCountContextKey(self: *@This()) !void {
@@ -344,9 +319,6 @@ pub const WorkbenchContextKeysHandler = struct {
         const scm_active = std.mem.eql(u8, state.active_activity, "scm");
         keys.editor_focus.set(.{ .boolean = state.editor_focused });
         keys.editor_part_modal.set(.{ .boolean = state.editor_part_modal });
-        keys.comparing_moved_code.set(.{ .boolean = state.comparing_moved_code });
-        self.updateUriKey(keys.diff_original_uri, &self.diff_original_uri_owned, state.diff_original_uri);
-        self.updateUriKey(keys.diff_modified_uri, &self.diff_modified_uri_owned, state.diff_modified_uri);
         keys.editor_lang_id.set(.{ .string = state.language_id });
         keys.active_custom_editor_id.set(.{ .string = state.custom_editor_id });
         keys.editor_tab_moves_focus.set(.{ .boolean = state.editor_tab_moves_focus });
