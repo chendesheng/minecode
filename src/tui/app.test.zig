@@ -248,6 +248,37 @@ test "app: Find takes focus before the next decoded key in a batch" {
     try std.testing.expectEqualStrings("alpha needle", line.items);
 }
 
+test "app: decoded window blur resets a sequence of pointer presses" {
+    const window = try TestWindow.init(std.testing.allocator, std.testing.io, &.{}, 80, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+    var out: Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    var host = try TerminalHostLoop.init(wb, &out.writer, null, null);
+    defer host.deinit();
+    host.scheduleFrames();
+    defer wb.window_events.joinHandlers();
+    try host.render();
+    const down = input.Item{ .mouse = .{ .kind = .down, .button = .left, .x = 55, .y = 15 } };
+    const up = input.Item{ .mouse = .{ .kind = .up, .button = .left, .x = 55, .y = 15 } };
+    try host.dispatchInput(down, 0);
+    try host.dispatchInput(up, 1);
+    try host.dispatchInput(down, 2);
+    try host.dispatchInput(up, 3);
+    try std.testing.expectEqual(2, host.click_tracker.current());
+    try host.dispatchInput(.{ .focus = false }, 4);
+    try std.testing.expect(!wb.host_api.hasFocus());
+    try std.testing.expectEqual(0, host.click_tracker.current());
+    try host.dispatchInput(.{ .focus = true }, 5);
+    try std.testing.expect(wb.host_api.hasFocus());
+    try host.dispatchInput(down, 6);
+    try host.dispatchInput(up, 7);
+    if (host.failure) |err| return err;
+    try std.testing.expectEqual(1, host.click_tracker.current());
+    try std.testing.expect(host.frame_requested);
+    try std.testing.expect(wb.window_events.inputContext().source == null);
+}
+
 test "app: decoded editor keydown can cancel a window shortcut before dispatch" {
     const a = std.testing.allocator;
     const io = std.testing.io;
@@ -281,13 +312,15 @@ test "app: decoded editor keydown can cancel a window shortcut before dispatch" 
     try std.testing.expect(host.frame_requested);
     try std.testing.expectEqual(1, count);
     try std.testing.expect(!wb.quick_access.isOpen());
-    try host.dispatchInput(.{ .key = keys.items[1] }, 1);
+    try host.dispatchInput(.{ .focus = false }, 1);
+    try host.dispatchInput(.{ .focus = true }, 2);
+    try host.dispatchInput(.{ .key = keys.items[1] }, 3);
     if (host.failure) |err| return err;
     try std.testing.expectEqual(2, count);
     const typed = try editor.model.getLineContent(1);
     defer typed.deinit();
     try std.testing.expectEqualStrings("xtest", typed.items);
-    try host.dispatchInput(.{ .key = keys.items[2] }, 2);
+    try host.dispatchInput(.{ .key = keys.items[2] }, 4);
     if (host.failure) |err| return err;
     try std.testing.expectEqual(3, count);
     try std.testing.expect(wb.quick_access.isOpen());
