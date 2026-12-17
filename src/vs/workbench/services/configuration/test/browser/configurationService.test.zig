@@ -623,7 +623,7 @@ pub fn MountedTests(comptime Window: type, comptime factory: anytype) type {
 
                 fn changed(change: configuration.Change, self: *@This()) !void {
                     self.calls += 1;
-                    self.precise = self.precise and configuration.affectsConfiguration(change, "editor.tabSize") and
+                    self.precise = self.precise and change.source == .WORKSPACE and configuration.affectsConfiguration(change, "editor.tabSize") and
                         configuration.affectsConfiguration(change, "scm.countBadge") and
                         !configuration.affectsConfiguration(change, "editor.insertSpaces");
                 }

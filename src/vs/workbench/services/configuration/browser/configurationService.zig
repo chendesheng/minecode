@@ -263,16 +263,36 @@ pub const ConfigurationService = struct {
         if (self.stopping_updates) return error.Canceled;
         const next = try dupePaths(self.allocator, paths);
         errdefer freePaths(self.allocator, next);
-        self.cancelReload();
-        self.cancelUpdates();
-        self.stopping_updates = false;
+        self.joinSourceOperations();
         const previous = self.user_settings_paths;
         self.user_settings_paths = next;
         errdefer self.user_settings_paths = previous;
-        try self.load();
+        try self.loadConfiguration(.WORKSPACE);
         freePaths(self.allocator, previous);
+        self.refreshWatches();
+    }
+
+    /// The old workspace owns the keys of the current folder models. Keep
+    /// it alive until the new models commit, including on read failure.
+    /// The caller publishes folder events after the new scopes are visible.
+    pub fn updateWorkspaceAndInitializeConfiguration(self: *ConfigurationService, replacement: *WorkspaceContextService) !void {
+        if (self.stopping_updates) return error.Canceled;
+        self.joinSourceOperations();
+        self.workspace.swapWorkspace(replacement);
+        errdefer self.workspace.swapWorkspace(replacement);
+        try self.loadConfiguration(.WORKSPACE);
+        self.refreshWatches();
+    }
+
+    fn joinSourceOperations(self: *ConfigurationService) void {
+        self.cancelReload();
+        self.cancelUpdates();
+        self.stopping_updates = false;
+    }
+
+    fn refreshWatches(self: *ConfigurationService) void {
         // Watching is optional, as on initial startup. Do not retain a
-        // watcher for the previous profile if a replacement watch fails.
+        // watcher for the previous sources if a replacement watch fails.
         if (self.settings_watcher) |watcher| watcher.setExtraPaths(&.{}) catch self.stopWatching();
     }
 
@@ -363,9 +383,13 @@ pub const ConfigurationService = struct {
     /// Reads all scopes into temporary models first, so a failed read leaves
     /// the previously loaded configuration intact.
     fn load(self: *ConfigurationService) !void {
+        try self.loadConfiguration(.USER);
+    }
+
+    fn loadConfiguration(self: *ConfigurationService, target: configuration.ConfigurationTarget) !void {
         var sources = try self.readSources(self.allocator, self.io);
         defer sources.deinit();
-        try self.applySources(&sources);
+        try self.applySourcesForTarget(&sources, target);
     }
 
     /// Raw settings-file contents, read on the async Io by the watcher. The
@@ -440,6 +464,10 @@ pub const ConfigurationService = struct {
     /// Parses the already-read sources and commits the new effective models on
     /// the TUI thread. The sources remain owned by the caller.
     pub fn applySources(self: *ConfigurationService, sources: *const Sources) !void {
+        try self.applySourcesForTarget(sources, .USER);
+    }
+
+    fn applySourcesForTarget(self: *ConfigurationService, sources: *const Sources, target: configuration.ConfigurationTarget) !void {
         var new_defaults = try self.registry.buildDefaultModel(self.allocator);
         errdefer new_defaults.deinit();
         var new_user = try self.userModelFromSources(sources);
@@ -533,7 +561,7 @@ pub const ConfigurationService = struct {
         // A native file-watcher reload reads all scopes in a single batch.
         // Preserve its single notification, with the merged affected keys.
         if (change.keys.items.len != 0 or change.overrides.items.len != 0)
-            self.change_emitter.fire(change.event(.USER)) catch {};
+            self.change_emitter.fire(change.event(target)) catch {};
     }
 
     fn userModelFromSources(self: *ConfigurationService, sources: *const Sources) !ConfigurationModel {

@@ -2061,22 +2061,6 @@ pub const TerminalWorkbench = struct {
         try replacement.setConfiguration(configuration_path);
         self.sidebar_part.setFocused(false);
         self.search_window.destroy();
-        if (self.configuration) |configuration| configuration.stopWatching();
-        self.breadcrumbs.detachServices();
-        if (self.configuration) |configuration| {
-            configuration.cancelUpdates();
-            self.terminal_controller.clearConfiguration();
-            self.markdown_previews.detachConfiguration();
-            if (self.search_window.view) |view| view.detachConfiguration();
-            self.git_extension.model.detachConfiguration();
-            self.scm.detachConfiguration();
-            if (self.theme_controller.theme_service) |service| service.detachConfiguration();
-            if (self.core.notification_controller) |controller| try controller.attachConfiguration(null);
-            try self.configuration_migrations.bind(null);
-            try self.configuration_binding.bind(null);
-            configuration.deinit();
-            self.configuration = null;
-        }
         // Stop the quick-open listing while the old workspace snapshot is
         // still alive; the worker owns copies, but this keeps the ordering
         // explicit and drops picker items that borrow old paths.
@@ -2086,12 +2070,21 @@ pub const TerminalWorkbench = struct {
         // The context service (and its subscribers) has window lifetime.
         // Keep the previous model alive in replacement until the event has
         // delivered both added and removed folder descriptors.
-        self.workspace.swapWorkspace(replacement);
+        if (self.configuration) |configuration| {
+            configuration.updateWorkspaceAndInitializeConfiguration(replacement) catch |err| {
+                self.terminal_controller.syncWorkspace();
+                return err;
+            };
+            try self.breadcrumbs.attachServices(self.workspace, configuration);
+            try self.configuration_migrations.bind(configuration);
+        } else {
+            self.workspace.swapWorkspace(replacement);
+            try self.ensureConfiguration();
+        }
         self.multi_diff_opening.setMultiDiffWorkspace(self.workspace);
         self.search_window.setWorkspace(self.workspace);
-        try self.view_descriptor_service.resetWorkspace();
-        try self.ensureConfiguration();
         self.terminal_controller.syncWorkspace();
+        try self.view_descriptor_service.resetWorkspace();
         self.layout.layout();
         try self.quick_access.setWorkspace(self.workspace);
         try self.workspace.notifyWorkspaceFoldersChanged(replacement.getWorkspace());
