@@ -712,10 +712,7 @@ pub const TerminalViewHost = struct {
         // data, so no text buffer is accumulated here.
         const ruler = &self.view.scrollbar.overview;
         ruler.setHeight(if (self.editor.scrollbar_width > 0) self.editor.textHeight() else 0);
-        // The terminal paints the ruler and thumb into the same cells.
-        // Collect the scrollbar after the ruler whenever the markers change.
         const scrollbar = &self.view.scrollbar;
-        if (ruler.base.handler.shouldRender()) scrollbar.forceShouldRender();
         try self.view.flushAccumulatedAndRenderNow(&viewport, null);
         if (scrollbar.render_error) |err| {
             scrollbar.render_error = null;
@@ -2008,7 +2005,10 @@ pub fn EditorTests(comptime editor_factory: type) type {
             const ids = try editor.model.deltaDecorations(&.{}, &.{.{ .range = Range.init(5, 1, 5, 2), .options = &highlighted }}, 0);
             defer allocator.free(ids);
             try std.testing.expect(ruler.base.handler.shouldRender());
+            try std.testing.expect(!scrollbar.shouldRender());
+            try std.testing.expect(host.view.scrollbar.base.shouldRender());
             try host.renderViewport();
+            try std.testing.expect(!host.view.scrollbar.base.shouldRender());
             try std.testing.expectEqual(@as(usize, 1), ruler.decorations.len);
             for (ruler.rows) |row| {
                 if (row) |marker| if (std.meta.eql(marker.color, [3]u8{ 25, 40, 80 })) return;

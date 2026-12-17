@@ -101,7 +101,15 @@ pub const TerminalScrollbar = struct {
             .onScrollChanged = onScroll,
             .onThemeChanged = onTheme,
         }, prepareRender, renderPart);
+        self.base.should_render_children = shouldRenderRuler;
         self.attached = true;
+    }
+
+    // Ruler markers and thumb share cells. Collect both parts before
+    // rendering the ruler clears its request.
+    fn shouldRenderRuler(part: *const ViewPart) bool {
+        const self: *const TerminalScrollbar = @fieldParentPtr("base", part);
+        return self.overview.attached and self.overview.base.shouldRender();
     }
 
     fn onConfiguration(_: *anyopaque, _: *const events.ViewConfigurationChangedEvent) bool {

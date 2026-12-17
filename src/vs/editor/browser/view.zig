@@ -267,7 +267,7 @@ pub const View = struct {
     fn getViewPartsToRender(self: *View) !void {
         self.pending_parts.clearRetainingCapacity();
         for (self.view_parts.items) |part| {
-            if (part.handler.shouldRender()) try self.pending_parts.append(part);
+            if (part.shouldRender()) try self.pending_parts.append(part);
         }
     }
 
@@ -379,14 +379,14 @@ pub const View = struct {
         if (!self.hasDirtyParts()) return false;
         self.context.view_model.setViewport(viewport.startLineNumber, viewport.endLineNumber, viewport.centeredLineNumber);
         for (self.view_parts.items) |part| {
-            if (part.handler.shouldRender()) part.onBeforeRender(viewport);
+            if (part.shouldRender()) part.onBeforeRender(viewport);
         }
         return true;
     }
 
     fn hasDirtyParts(self: *const View) bool {
         if (self.view_lines.shouldRender()) return true;
-        for (self.view_parts.items) |part| if (part.handler.shouldRender()) return true;
+        for (self.view_parts.items) |part| if (part.shouldRender()) return true;
         // Dynamic overlays are registered separately in the terminal view.
         for (self.content_overlays.items) |overlay| if (overlay.handler.shouldRender()) return true;
         return false;

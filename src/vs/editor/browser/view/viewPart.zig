@@ -18,6 +18,7 @@ const ViewportData = viewport_data.ViewportData;
 pub const ViewPart = struct {
     context: *ViewContext,
     handler: ViewEventHandler,
+    should_render_children: ?*const fn (*const ViewPart) bool = null,
     prepare_render_fn: *const fn (part: *ViewPart, rendering: *RenderingContext) void,
     render_fn: *const fn (part: *ViewPart, restricted: *RestrictedRenderingContext) void,
 
@@ -55,6 +56,13 @@ pub const ViewPart = struct {
 
     pub fn deinit(self: *ViewPart) void {
         self.context.removeEventHandler(&self.handler);
+    }
+
+    /// ViewOverlays.shouldRender also considers each dynamic overlay.
+    /// Check this before preparing any part, while all child requests are live.
+    pub fn shouldRender(self: *const ViewPart) bool {
+        if (self.handler.shouldRender()) return true;
+        return if (self.should_render_children) |children| children(self) else false;
     }
 
     pub fn onBeforeRender(self: *ViewPart, viewport: *const ViewportData) void {
