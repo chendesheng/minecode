@@ -1559,10 +1559,6 @@ pub const TerminalGeometry = struct {
         return WorkbenchGrid.layout(ui.Rect.fromFloats(0, self.titlebarRect().floatH(), @floatFromInt(self.cols), @floatFromInt(self.contentHeight())), self.activityBarWidth(), if (self.sidebarShown()) self.sidebarWidth() + self.sidebarFrameInset() else 0, self.panelPrimarySize(), self.layout.getSideBarPosition(), self.layout.getPanelPosition(), self.layout.getPanelAlignment());
     }
 
-    pub fn editorRows(self: *const TerminalGeometry) usize {
-        return ui.cell.snap(self.workbenchGridLayout().editor.floatH());
-    }
-
     pub fn panelFrameRect(self: *const TerminalGeometry) ui.Rect {
         return if (self.panelShown()) self.workbenchGridLayout().panel else .{};
     }

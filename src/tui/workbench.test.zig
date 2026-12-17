@@ -2280,7 +2280,7 @@ test "Workbench: serialize and restore a group" {
     defer workbench_window.deinit();
     try workbench.activateIndex(1);
 
-    var serializer = workbench.createFileSerializer();
+    var serializer = TestWindow.createFileSerializer(workbench);
     defer serializer.deinit();
     var registry = editor_factory.EditorFactoryRegistry.init(allocator);
     defer registry.deinit();
@@ -2336,7 +2336,7 @@ test "Workbench: serialize and restore multiple groups" {
     workbench.part.resizeSash(workbench.part.root, 20, 9);
     try std.testing.expectEqual(@as(usize, 2), workbench.groupCount());
 
-    var serializer = workbench.createFileSerializer();
+    var serializer = TestWindow.createFileSerializer(workbench);
     defer serializer.deinit();
     var registry = editor_factory.EditorFactoryRegistry.init(allocator);
     defer registry.deinit();
@@ -2446,7 +2446,7 @@ test "Workbench: serialize and restore multiple editor inputs including a real f
     defer before.deinit(allocator);
     var registry = editor_factory.EditorFactoryRegistry.init(allocator);
     defer registry.deinit();
-    var file_serializer = wb.createFileSerializer();
+    var file_serializer = TestWindow.createFileSerializer(wb);
     defer file_serializer.deinit();
     var diff_serializer = diff_input.DiffEditorSerializer.init(allocator, &registry);
     try registry.registerEditorSerializer(FileEditorInput.TYPE_ID, file_serializer.interface());
@@ -6083,7 +6083,7 @@ test "Workbench: Settings modal preserves the main editor and restores focus" {
     try std.testing.expect(modal != main);
     try std.testing.expectEqual(file, main.activeTab().?);
     try std.testing.expectEqual(@as(usize, 1), main.tabs.items.len);
-    var serializer = wb.createFileSerializer();
+    var serializer = TestWindow.createFileSerializer(wb);
     defer serializer.deinit();
     var registry = editor_factory.EditorFactoryRegistry.init(a);
     defer registry.deinit();
@@ -10717,7 +10717,7 @@ test "Workbench: session serialization restores image tabs" {
 
     var registry = editor_factory.EditorFactoryRegistry.init(allocator);
     defer registry.deinit();
-    var file_serializer = FileEditorSerializer.init(allocator, io, 40, 10);
+    var file_serializer = FileEditorSerializer.init(allocator, io);
     defer file_serializer.deinit();
     _ = try registry.registerEditorSerializer(FileEditorInput.TYPE_ID, file_serializer.interface());
     var image_serializer = ImagePreviewEditorInputSerializer.init(allocator);
@@ -15690,7 +15690,7 @@ test "Workbench: git scm integration, shared working files and read-only revisio
     // Git resource inputs have no upstream text-resource serializer.
     var registry = editor_factory.EditorFactoryRegistry.init(allocator);
     defer registry.deinit();
-    var file_serializer = workbench.createFileSerializer();
+    var file_serializer = TestWindow.createFileSerializer(workbench);
     defer file_serializer.deinit();
     try registry.registerEditorSerializer(FileEditorInput.TYPE_ID, file_serializer.interface());
     const diff_input = @import("../vs/workbench/common/editor/diffEditorInput.zig");

@@ -53,7 +53,6 @@ const editor_group_watermark = @import("../browser/parts/editor/editorGroupWater
 const editor_part = @import("../browser/parts/editor/editorPart.zig");
 const Tab = @import("../browser/parts/editor/editorPane.zig").Tab;
 const FileEditorInput = @import("../contrib/files/browser/editors/fileEditorInputTerminal.zig").FileEditorInput;
-const FileEditorSerializer = @import("../contrib/files/browser/editors/fileEditorInputTerminal.zig").FileEditorSerializer;
 const editor_factory = @import("../common/editor/editorFactory.zig");
 const tui_editor_mod = @import("../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig");
 const Editor = tui_editor_mod.Editor;
@@ -1475,12 +1474,6 @@ pub const TerminalWorkbench = struct {
         };
     }
 
-    pub fn createFileSerializer(self: *TerminalWorkbench) FileEditorSerializer {
-        var serializer = FileEditorSerializer.init(self.allocator, self.io, self.cols, self.editorContentHeight());
-        serializer.undo_store = self.text_model_resolver.undo_store;
-        return serializer;
-    }
-
     fn initShellModels(self: *TerminalWorkbench, options: IWorkbenchOptions) !void {
         self.lists = .init(self.allocator);
         errdefer self.lists.deinit();
@@ -2155,17 +2148,6 @@ pub const TerminalWorkbench = struct {
     /// registered parts. Layout owns the grid and size constraints.
     pub fn geometry(self: *const TerminalWorkbench) workbench_layout.TerminalGeometry {
         return .{ .layout = self.layout, .io = self.async_io, .optimal_width = .{ .context = self, .get = optimalSidebarWidth }, .cols = self.cols, .rows = self.rows, .part = self.part, .sidebar_part = &self.sidebar_part, .panel_part = &self.panel_part };
-    }
-
-    /// Editor content height: the rows above the workbench status bar minus the
-    /// group chrome (tab strip plus the optional breadcrumb row).
-    fn editorContentHeight(self: *TerminalWorkbench) usize {
-        return @max(self.geometry().editorRows() -| self.chromeHeight(), 1);
-    }
-
-    fn chromeHeight(self: *TerminalWorkbench) usize {
-        const tabs: usize = if (self.part.part_options.show_tabs == .none) 0 else editor_group_view.title_height;
-        return tabs + (if (self.breadcrumbs.settings.enabled) editor_group_view.breadcrumbs_height else 0);
     }
 
     pub fn setSidebarVisible(self: *TerminalWorkbench, visible: bool) !void {

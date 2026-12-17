@@ -1,6 +1,7 @@
 // TUI adapter for upstream
 // `src/vs/workbench/contrib/files/browser/editors/fileEditorInput.ts`.
 //
+// As in fileEditorHandler.ts, deserialization has no view dimensions.
 // Restored file inputs retain a shared document until a pane mounts its editor.
 
 const std = @import("std");
@@ -26,16 +27,12 @@ pub const FileEditorSerializer = struct {
     undo_store: ?*@import("../../../../../editor/common/services/modelService.zig").ModelUndoRedoStore = null,
     allocator: Allocator,
     io: std.Io,
-    width: usize,
-    height: usize,
     resolved_documents: std.ArrayList(*EditorDocument) = .empty,
 
-    pub fn init(allocator: Allocator, io: std.Io, width: usize, height: usize) FileEditorSerializer {
+    pub fn init(allocator: Allocator, io: std.Io) FileEditorSerializer {
         return .{
             .allocator = allocator,
             .io = io,
-            .width = @max(width, 1),
-            .height = @max(height, 1),
         };
     }
 
@@ -205,7 +202,7 @@ test "FileEditorSerializer round-trips a path" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
 
-    var serializer = FileEditorSerializer.init(allocator, io, 20, 5);
+    var serializer = FileEditorSerializer.init(allocator, io);
     defer serializer.deinit();
     const ser = serializer.interface();
 
@@ -241,7 +238,7 @@ test "FileEditorSerializer restores a working copy whose source file is missing"
     var backups = @import("../../../../services/workingCopy/common/workingCopyBackupService.zig").WorkingCopyBackupService.init(a);
     defer backups.deinit();
     try backups.backup(.{ .resource = path, .type_id = @import("../../../../services/textfile/common/textFileEditorModel.zig").TYPE_ID }, "恢复\r\ncontents", null);
-    var serializer = FileEditorSerializer.init(a, io, 20, 5);
+    var serializer = FileEditorSerializer.init(a, io);
     defer serializer.deinit();
     serializer.backups = &backups;
     const ser = serializer.interface();

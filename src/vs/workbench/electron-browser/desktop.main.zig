@@ -533,7 +533,6 @@ const SessionBootstrap = struct {
         folders: []const []const u8,
         reloading: bool,
         reload_state: *const ReloadState,
-        size: tui.Size,
         log_service: ?log_module.ILogger,
     ) !void {
         self.* = .{ .allocator = allocator };
@@ -577,8 +576,7 @@ const SessionBootstrap = struct {
         else
             args.session orelse self.automatic_session;
 
-        const restored_editor_height = @max(size.height -| 2, 1);
-        self.file_serializer = FileEditorSerializer.init(allocator, io, size.width, restored_editor_height);
+        self.file_serializer = FileEditorSerializer.init(allocator, io);
         self.file_serializer.?.backups = if (self.backup_service) |*value| value else null;
         self.image_serializer = ImagePreviewEditorInputSerializer.init(allocator);
         self.multi_diff_serializer = multi_diff.MultiDiffEditorSerializer.init(allocator);
@@ -755,7 +753,7 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     const probe_session = try terminal_session.startProbe();
 
     var session_boot: SessionBootstrap = undefined;
-    try session_boot.initInPlace(allocator, io, args, profile, cwd_path, paths, folders.items, reloading, reload_state, size, log_service);
+    try session_boot.initInPlace(allocator, io, args, profile, cwd_path, paths, folders.items, reloading, reload_state, log_service);
     defer session_boot.deinit();
     const startup_options = session_boot.workbenchOptions(
         profile,

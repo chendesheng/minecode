@@ -691,7 +691,7 @@ test "app: shutdown writes the current editor groups before didShutdown" {
     defer workbench_window.deinit();
     var serializers = EditorFactoryRegistry.init(allocator);
     defer serializers.deinit();
-    var file = workbench.createFileSerializer();
+    var file = TestWindow.createFileSerializer(workbench);
     defer file.deinit();
     try serializers.registerEditorSerializer(FileEditorInput.TYPE_ID, file.interface());
     var writer = SessionOnShutdown{ .allocator = workbench.allocator, .io = workbench.io, .part = workbench.part, .registry = &serializers, .path = path, .log = null };
@@ -772,7 +772,7 @@ test "app: reload flushes dirty file and untitled backups and restores both edit
     defer a.free(path);
     var backups = BackupService.init(a);
     defer backups.deinit();
-    var file = FileEditorSerializer.init(a, io, 70, 20);
+    var file = FileEditorSerializer.init(a, io);
     defer file.deinit();
     file.backups = &backups;
     var untitled: @import("../vs/workbench/common/editor/textResourceEditorInput.zig").UntitledSerializer = .{ .allocator = a, .backups = &backups };

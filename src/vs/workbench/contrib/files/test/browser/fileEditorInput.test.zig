@@ -118,7 +118,7 @@ test "FileEditorSerializer round-trips the resource" {
     const input = try openFile(allocator, &text_files, path);
     defer input.deinit();
     _ = input.interface();
-    var serializer = FileEditorSerializer.init(allocator, io, 80, 24);
+    var serializer = FileEditorSerializer.init(allocator, io);
     defer serializer.deinit();
     const interface = serializer.interface();
     var registry = factory_mod.EditorFactoryRegistry.init(allocator);
@@ -163,7 +163,7 @@ test "Side-by-side serializer round-trips file inputs" {
     defer secondary.deinit();
     _ = secondary.interface();
 
-    var file_serializer = FileEditorSerializer.init(allocator, io, 80, 24);
+    var file_serializer = FileEditorSerializer.init(allocator, io);
     defer file_serializer.deinit();
     var registry = factory_mod.EditorFactoryRegistry.init(allocator);
     defer registry.deinit();
@@ -222,7 +222,7 @@ test "Diff editor serializer round-trips file inputs" {
     defer modified.deinit();
     _ = modified.interface();
 
-    var file_serializer = FileEditorSerializer.init(allocator, io, 80, 24);
+    var file_serializer = FileEditorSerializer.init(allocator, io);
     defer file_serializer.deinit();
     var registry = factory_mod.EditorFactoryRegistry.init(allocator);
     defer registry.deinit();

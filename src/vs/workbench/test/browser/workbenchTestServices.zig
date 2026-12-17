@@ -25,6 +25,10 @@ pub fn TestWindow(comptime Window: type, comptime factory: @import("../../browse
             return .{ .ui_window = ui_window, .workbench = workbench };
         }
 
+        pub fn createFileSerializer(wb: *Window) @import("../../contrib/files/browser/editors/fileEditorInputTerminal.zig").FileEditorSerializer {
+            return .{ .allocator = wb.allocator, .io = wb.io, .undo_store = wb.text_model_resolver.undo_store };
+        }
+
         pub fn dispatchOverlayPointer(workbench: *Window, event: *ui.MouseEvent) !bool {
             const target = try workbench.ui_window.elementFromPoint(event.x, event.y) orelse return false;
             if (!workbench.layout.isOverlayTarget(target)) return false;
