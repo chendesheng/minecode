@@ -4,8 +4,8 @@
 retired. The executable has no production import of `src/tui/`. The
 [ownership ledger](workbench-shell-inventory.md) lists the remaining desktop
 adapters, their direct importers and the tests covering each extraction.
-The [macOS release checkpoint](#macos-release-checkpoint-at-7c1892da9)
-covers the startup fixes and fresh install. Remaining review work includes
+The [macOS release follow-up](#macos-release-follow-up-at-37ed11b92)
+covers the SCM and focus fixes, 86 installed scenarios and performance. Remaining review work includes
 method-level comparisons behind the grouped inventory, regression coverage
 for those differences and moving owner-specific tests out of the TUI suite.
 
@@ -25,8 +25,8 @@ Recheck callers on the implementation branch before each extraction.
 ### Editor and configuration checks after the release checkpoint
 
 These macOS arm64 Debug checks used Zig 0.17.1 and the same upstream pin.
-They cover later batches. The fresh install, PTY and benchmark results
-below remain tied to `7c1892da9`.
+They cover later batches. Each fresh install, PTY and benchmark result
+below identifies the revision it exercised.
 
 * At `472b40f2f`, `zig build check check-tests check-workbench test-tui
   -Dtest-filter=editor -Dfast-dev -j3` passed 133 steps and 1,014 cases
@@ -74,8 +74,8 @@ below remain tied to `7c1892da9`.
   `zig build check check-workbench test-tui -Dtest-workers=4 -Dfast-dev -j3`
   passed all 117 steps with 2,496 tests passed, 96 skipped and zero
   production exceptions. This includes Test Explorer, sidebar replacement
-  and Git view remounts. The platform parser case awaits the next platform
-  suite.
+  and Git view remounts. The subsequent platform run at `cf444ca91` included
+  the parser case.
 
 ## End state
 
@@ -2907,3 +2907,63 @@ The idle difference is one reporting increment. The prior eight-launch
 comparison also observed a maximum of 0.01 seconds. These two runs per
 build are a spot check. Linux, Windows ConPTY and the online suite were
 not exercised here.
+
+### macOS release follow-up at `37ed11b92`
+
+The Debug checks used Zig 0.17.1 on macOS arm64 with the pinned submodules.
+The results span a batch of commits. The last change at `7fa09abb6`
+corrected a test pointer without changing the executable.
+
+* At `cf444ca91` the release command above reached 212/218 steps with
+  6,501 passes and 30 skips. The platform suite passed 903 with three
+  skips including the new opener coverage. The extension host passed
+  43 with two skips. The runner validated 178 scripts. Two TUI targets
+  failed to compile after a test move left out the UI import.
+* After `1ca1d4cab` restored that import, the Git discovery test stopped
+  responding. Running it alone exposed an observer still attached when
+  the SCM provider was destroyed. The fresh offline suite at that point
+  passed 85/86. Immediate typing in Search Editor went to results.
+  See the [lifetime and focus review](workbench-audit.md) for the two fixes.
+* At `37ed11b92`, `zig build check check-workbench test-tui install
+  bench-open -Dbench-filter='benchmark: startup' -Dbench-file="$fixture"
+  -Dtest-workers=4 -j2 --summary all` reported zero production exceptions,
+  installed successfully and passed both benchmark cases. The new
+  Search Editor test took the address of an existing pointer, blocking
+  TUI compilation. At `7fa09abb6`, `zig build test-tui check-tests
+  -Dtest-workers=4 -j2 --summary all` passed 109/109 steps with 2,496
+  cases passed and 96 skipped. Unaffected layers were not rerun.
+* The same fresh-prefix offline command as above passed 86/86 at
+  `37ed11b92`, including Search Editor and the real Git pager. The
+  installed executable matched the default install byte for byte.
+  Separate PTYs verified streaming before EOF, split UTF-8, cancellation,
+  normal EOF, empty input and byte-exact passthrough. Both merge choices
+  saved the expected content and left all three sources unchanged.
+
+The same fixed 1,507-line input, six alternating runs per binary and
+matched installed PTY procedure as above gave these results.
+
+| Measure | `77bfe5bd2` | `37ed11b92` |
+| --- | ---: | ---: |
+| Median through first frame | 112.29 ms | 88.90 ms |
+| Range through first frame | 110.71–204.82 ms | 87.11–165.88 ms |
+| Median first frame alone | 29.79 ms | 27.57 ms |
+| Allocations through first frame | 28,767 | 15,162 |
+| Requested bytes through first frame | 25,429,916 | 22,794,850 |
+| First frame allocations alone | 2,275 | 1,447 |
+| First frame requested bytes | 3,112,319 | 2,874,149 |
+| Live bytes after first frame | 15,221,337 | 15,427,438 |
+| Live bytes after disposal | 0 | 0 |
+| Installed launches | 558.07 and 429.78 ms | 439.62 and 392.80 ms |
+| Median arrow response, 128 samples | 16.10 ms | 12.73 ms |
+| p95 arrow response | 19.48 ms | 18.71 ms |
+| Slowest arrow response | 31.01 ms | 22.84 ms |
+| Idle CPU and output per four seconds | 0.00 s, 0 bytes | 0.00 s, 0 bytes |
+
+The baseline creates SCM before the first frame. The new benchmark
+opens Source Control afterwards, costing a median 2.99 ms, 82 allocations,
+52,120 requested bytes and 46,968 additional live bytes. The startup
+difference includes that deferral. At first presentation the new build
+retained 206,101 extra bytes. Workbench creation and opening account
+for 282,912 more, the baseline SCM stage for 23,715 fewer and the frame
+for 53,096 fewer. Linux, Windows ConPTY and the online suite remain
+unverified in this batch.
