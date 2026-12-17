@@ -105,7 +105,14 @@ pub fn Tests(comptime terminal_workbench: type, comptime createView: anytype) ty
             try std.testing.expect(saw_world);
         }
 
-        // Exercise the same completed pointer gesture and extension delegate as the TUI.
+        // Use the presented box so the real window resolves the group and target.
+        fn previewPointer(wb: *Workbench, preview: *terminal_markdown_preview.MarkdownPreview, sample: ui.MouseEvent) !void {
+            const rect = preview.body.element.?.boundingRect();
+            var event = sample;
+            event.x += rect.x.snap();
+            event.y += rect.y.snap();
+            try dispatchWindowPointer(wb, event);
+        }
 
         fn clickMarkdownLink(wb: *Workbench, href: []const u8) !void {
             const tab = wb.activeTab().?;
@@ -116,9 +123,9 @@ pub fn Tests(comptime terminal_workbench: type, comptime createView: anytype) ty
             for (preview.document.?.links) |link| {
                 if (!std.mem.eql(u8, href, link.href)) continue;
                 var event = ui.MouseEvent{ .kind = .down, .button = .left, .x = 1 + link.start, .y = link.row - preview.scroll };
-                try std.testing.expect(try tab.dispatchPaneMouse(&event, false));
+                try previewPointer(wb, preview, event);
                 event.kind = .up;
-                try std.testing.expect(try tab.dispatchPaneMouse(&event, false));
+                try previewPointer(wb, preview, event);
                 return;
             }
             return error.LinkNotRendered;
@@ -282,6 +289,9 @@ pub fn Tests(comptime terminal_workbench: type, comptime createView: anytype) ty
             const preview_tab = workbench.activeTab().?;
             try std.testing.expect(preview_tab.markdown_preview != null);
 
+            var frame: std.Io.Writer.Allocating = .init(allocator);
+            defer frame.deinit();
+            try renderFrame(workbench, &frame.writer);
             _ = tab.editor.setTopViewLine(31);
             const preview = terminal_markdown_preview.fromTab(preview_tab).?;
             const monitor_due = preview.monitor.due_ms;
@@ -292,13 +302,13 @@ pub fn Tests(comptime terminal_workbench: type, comptime createView: anytype) ty
             while (workbench.window_events.nextTimeout(wheel_time, 1) == 0) _ = workbench.window_events.dispatch(wheel_time);
 
             const before = tab.editor.topViewLine();
-            var wheel = ui.MouseEvent{
+            const wheel = ui.MouseEvent{
                 .kind = .wheel,
                 .x = 2,
                 .y = 1,
                 .delta_y = 20,
             };
-            _ = preview.handleMouse(&wheel);
+            try previewPointer(workbench, preview, wheel);
             try std.testing.expect(tab.editor.topViewLine() != before);
         }
 
@@ -521,11 +531,11 @@ pub fn Tests(comptime terminal_workbench: type, comptime createView: anytype) ty
             defer frame.deinit();
             try renderFrame(wb, &frame.writer);
             var down: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = 7, .y = 0 };
-            var move: ui.MouseEvent = .{ .kind = .move, .button = .left, .x = 12, .y = 0 };
+            const move: ui.MouseEvent = .{ .kind = .move, .button = .left, .x = 12, .y = 0 };
             var up: ui.MouseEvent = .{ .kind = .up, .button = .left, .x = 12, .y = 0 };
-            _ = preview.handleMouse(&down);
-            _ = preview.handleMouse(&move);
-            _ = preview.handleMouse(&up);
+            try previewPointer(wb, preview, down);
+            try previewPointer(wb, preview, move);
+            try previewPointer(wb, preview, up);
             try renderFrame(wb, &frame.writer);
             try std.testing.expectEqual(preview, terminal_markdown_preview.fromTab(wb.activeTab().?).?);
             const copy: ui.KeyEvent = .{ .key = .{ .char = 'c' }, .mods = .{ .ctrl = true } };
@@ -537,9 +547,9 @@ pub fn Tests(comptime terminal_workbench: type, comptime createView: anytype) ty
             try std.testing.expect(grid.bg[grid.index(origin.x.snap() + 7, origin.y.snap())] != grid.bg[grid.index(origin.x.snap() + 6, origin.y.snap())]);
             // A later plain click collapses the selection.
             down.x = 1;
-            _ = preview.handleMouse(&down);
+            try previewPointer(wb, preview, down);
             up.x = 1;
-            _ = preview.handleMouse(&up);
+            try previewPointer(wb, preview, up);
             try std.testing.expect(!preview.selection.selection.nonempty());
         }
     };
