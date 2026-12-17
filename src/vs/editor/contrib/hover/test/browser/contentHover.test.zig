@@ -675,7 +675,14 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
                 try std.testing.expect(!service.visible());
                 try std.testing.expect(!controller.should_keep_open_on_editor_mouse_move_or_leave);
                 try std.testing.expectEqual(index, controller.widget().focusedHoverPartIndex());
-                controller.hideContentHover();
+                // Accessible View borrows the hover. A subsequent Quick Input
+                // covers it and takes focus without waiting for pointer motion.
+                try std.testing.expect(controller.isVisible());
+                try wb.quick_access.showFilePicker();
+                try std.testing.expect(!controller.isVisible());
+                try std.testing.expectEqual(wb.quick_access.widget.input.currentNode().?, wb.ui_window.document().focusedElement().?);
+                try std.testing.expect(ui.event.dispatchEventInFocusScope(wb.ui_window.document(), &escape, null));
+                try std.testing.expect(!wb.quick_access.isOpen());
             }
             try std.testing.expectEqual(@as(usize, 2), provider.increased);
         }
