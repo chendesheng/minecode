@@ -828,7 +828,12 @@ pub const CellGrid = struct {
         if (source.text_cursor) |cursor| {
             if (cursor.col >= source_col and cursor.col < source_col + copy_width and
                 cursor.row >= source_row and cursor.row < source_row + copy_height)
-                self.text_cursor = .{ .col = dest_col + (cursor.col - source_col), .row = dest_row + (cursor.row - source_row) };
+                self.text_cursor = .{
+                    .col = dest_col + (cursor.col - source_col),
+                    .row = dest_row + (cursor.row - source_row),
+                    .shape = cursor.shape,
+                    .blinking = cursor.blinking,
+                };
         }
         const dest_had_borders = self.has_borders;
         const dest_had_graphemes = self.has_graphemes;

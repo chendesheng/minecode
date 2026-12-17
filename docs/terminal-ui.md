@@ -61,7 +61,13 @@ Views never receive a paint target: isolated view tests create and mount their
 own `ui.Window`, call `paintFrame()`, and inspect `window.grid()` read-only
 after each repaint.
 
-After painting, `Window.textCursor()` reports the focused DOM input's caret.
+A focused control supplies a row and column relative to its content box
+along with the shape and blink setting of the hardware caret. Single-line
+inputs default to a blinking bar on row zero. After layout the painter
+applies the ancestor clips and converts the cell to viewport coordinates.
+This follows [WebKit's local caret placement](https://github.com/WebKit/WebKit/blob/main/Source/WebCore/editing/FrameSelection.cpp)
+and [TermDOM's frame coordinates](https://github.com/bikeshaving/termdom/blob/main/src/internal/frames.ts).
+After painting, `Window.textCursor()` reports the focused control's caret.
 A native view can supply a position, shape and blink setting or hide the
 caret when a modal surface owns focus. The window presents the resulting
 cursor after the frame diff and restores it when output moves it.

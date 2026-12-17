@@ -80,9 +80,10 @@ fn cursorAtBox(doc: *const dom.Document, current: *const LayoutBox, grid: *const
     if (current.owner != cursor.owner) return null;
     const content = current.contentRect();
     const x = content.x.add(Unit.fromUsize(cursor.column));
+    const y = content.y.add(Unit.fromUsize(cursor.row));
     const bounds = ClipBounds.init(grid, Rect.intersect(content, clip));
-    if (x.raw < 0 or content.y.raw < 0 or !bounds.contains(x.snap(), content.y.snap())) return null;
-    return .{ .col = x.snap(), .row = content.y.snap() };
+    if (x.raw < 0 or y.raw < 0 or !bounds.contains(x.snap(), y.snap())) return null;
+    return .{ .col = x.snap(), .row = y.snap(), .shape = cursor.shape, .blinking = cursor.blinking };
 }
 
 /// Resolve the focused control's caret through the same ancestor clip as its text.

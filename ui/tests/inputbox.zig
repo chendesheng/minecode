@@ -345,6 +345,30 @@ test "Window: registered cursor providers override, suppress and fall back aroun
     try std.testing.expectEqual(ui.screen.TextCursor{ .row = 0, .col = 5, .shape = .underline, .blinking = false }, window.resolveCursor().?);
 }
 
+test "Window clips a focused multiline caret to its ancestors" {
+    var window = try Surface.init(std.testing.allocator, .{ .cols = 12, .rows = 6 });
+    defer window.deinit();
+    const doc = window.document();
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+    const clip = try doc.createElement(.div);
+    try clip.setStyle(.{ .position = .absolute, .left = .{ .cells = 2 }, .top = .{ .cells = 1 }, .width = .{ .cells = 8 }, .height = .{ .cells = 3 }, .overflow = .hidden });
+    _ = try root.appendChild(clip);
+    const node = try doc.createElement(.div);
+    _ = try clip.appendChild(node);
+    try node.setStyle(.{ .width = .{ .cells = 8 }, .height = .{ .cells = 5 } });
+    node.setFocusable(true);
+    try std.testing.expect(node.focus());
+    doc.text_cursor = .{ .owner = node, .column = 4, .row = 2, .shape = .block, .blinking = false };
+    try window.paintFrame();
+    try std.testing.expectEqual(ui.screen.TextCursor{ .col = 6, .row = 3, .shape = .block, .blinking = false }, window.textCursor().?);
+    doc.text_cursor.?.row = 3;
+    try window.paintFrame();
+    try std.testing.expect(window.textCursor() == null);
+    node.blur();
+    try std.testing.expect(doc.text_cursor == null);
+}
+
 test "InputBox: the native bar shares the first cell of a wide character" {
     const allocator = std.testing.allocator;
     var surface = try Surface.init(allocator, .{

@@ -397,8 +397,15 @@ pub const Document = struct {
     /// The element that owns keyboard focus. Read it through `activeElement`,
     /// which falls back to the root like a browser's body.
     active_element: ?*Node = null,
-    /// Focused text control's insertion column relative to its content box.
-    text_cursor: ?struct { owner: *Node, column: usize } = null,
+    /// Terminal controls publish a cell within their own content box.
+    /// Painting resolves the position and ancestor clips after layout.
+    text_cursor: ?struct {
+        owner: *Node,
+        column: usize,
+        row: usize = 0,
+        shape: @import("../terminal/screen.zig").CursorShape = .bar,
+        blinking: bool = true,
+    } = null,
     /// The element last hit by pointer motion. `Node.isHovered` derives the
     /// CSS-like hover chain from it. Cleared when the node leaves the tree.
     hover_target: ?*Node = null,

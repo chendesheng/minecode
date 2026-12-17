@@ -14,9 +14,9 @@ test "CellGrid maps the text cursor through a clipped blit" {
     var dst = try CellGrid.init(std.testing.allocator, 10, 6);
     defer dst.deinit();
 
-    src.text_cursor = .{ .row = 2, .col = 3 };
+    src.text_cursor = .{ .row = 2, .col = 3, .shape = .block, .blinking = false };
     try dst.blitSub(&src, 5, 3, 2, 1, 3, 2);
-    try std.testing.expectEqual(ui.screen.TextCursor{ .row = 4, .col = 6 }, dst.text_cursor.?);
+    try std.testing.expectEqual(ui.screen.TextCursor{ .row = 4, .col = 6, .shape = .block, .blinking = false }, dst.text_cursor.?);
 
     // A clipped-out cursor leaves the destination cursor alone until an
     // opaque blit covers the cell it occupied.
