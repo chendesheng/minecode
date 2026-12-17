@@ -66,6 +66,8 @@ pub const EditorTitleControl = struct {
     allocator: std.mem.Allocator,
     host: ?Host = null,
     label_format: @import("editor.zig").LabelFormat = .default,
+    tab_labels: ?@import("multiEditorTabsControl.zig").TabLabels = null,
+
     menu: ?*menus.Menu = null,
     text: ?struct { model: *TextModel, listener: usize, custom_id: ?[]const u8 } = null,
     webview_id: ?[]const u8 = null,
@@ -76,6 +78,11 @@ pub const EditorTitleControl = struct {
     multi_view: ?MultiDiffView = null,
     widget_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     focused_side_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
+
+    pub fn clearTabLabels(self: *EditorTitleControl) void {
+        if (self.tab_labels) |*labels| labels.arena.deinit();
+        self.tab_labels = null;
+    }
 
     pub fn createMenu(self: *EditorTitleControl) !void {
         if (self.menu != null) return;
@@ -90,6 +97,7 @@ pub const EditorTitleControl = struct {
     }
 
     pub fn deinit(self: *EditorTitleControl) void {
+        self.clearTabLabels();
         self.clearEditorActions();
         self.host = null;
     }
@@ -177,6 +185,7 @@ pub const EditorTitleControl = struct {
     /// presentation request coalesces the same-turn changes before
     /// computeTabLabels and the active tab layout in renderGroup.
     pub fn updateEditorLabel(self: *EditorTitleControl, _: *@import("../../../common/editor/editorInput.zig").EditorInput) void {
+        self.clearTabLabels();
         if (self.host) |host| host.window.requestPresentation();
     }
 

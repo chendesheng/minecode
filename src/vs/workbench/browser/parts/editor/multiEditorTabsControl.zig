@@ -518,8 +518,12 @@ pub fn closeButton(configuration: ?*ConfigurationService) CloseButton {
 /// The caller adds the group-model state (pinned/sticky/selected) and the
 /// description, which depend on the group and the label format.
 pub fn baseTabInfo(tab: *const Tab, palette: ?*const theme_colors_mod.ThemeColors, icons: file_icon.FileIconThemeData, close_visible: bool) TabInfo {
+    return tabInfoWithLabel(tab, palette, icons, close_visible, tab.input.getName());
+}
+
+fn tabInfoWithLabel(tab: *const Tab, palette: ?*const theme_colors_mod.ThemeColors, icons: file_icon.FileIconThemeData, close_visible: bool, name: []const u8) TabInfo {
     var info: TabInfo = .{
-        .label = tab.input.getName(),
+        .label = name,
         .dirty = tab.input.isDirty(),
         .closeable = close_visible and !tab.input.hasCapability(editor.EditorInputCapabilities.CannotClose),
     };
@@ -1245,7 +1249,19 @@ pub fn redraw(pane: TabStrip, doc: *ui.Document, options: RedrawOptions) !void {
     var ordered: std.ArrayList(*Tab) = .empty;
     try pane.ordered_tabs(pane.context, scratch, &ordered);
     const close_button = stringSetting(options.configuration, "workbench.editor.tabCloseButton", "right");
-    const infos = try computeTabLabels(scratch, pane, ordered.items, options, tabCloseButtonVisible(close_button));
+    if (pane.title_control.tab_labels == null) {
+        pane.title_control.tab_labels = try computeTabLabels(scratch, pane, ordered.items, options);
+    }
+    const labels = pane.title_control.tab_labels.?.items;
+    const infos = try scratch.alloc(TabInfo, ordered.items.len);
+    const icons: file_icon.FileIconThemeData = if (options.theme_service) |service| service.getFileIconTheme() else .{};
+    for (ordered.items, infos, labels) |tab, *info, label| {
+        info.* = tabInfoWithLabel(tab, options.palette, icons, tabCloseButtonVisible(close_button), label.name);
+        info.description = label.description;
+        info.pinned = pane.group.model.isPinned(.{ .editor = tab.input });
+        info.sticky = pane.group.model.isSticky(.{ .editor = tab.input });
+        info.selected = pane.group.model.isSelected(.{ .editor = tab.input });
+    }
     var hovered_index: ?usize = null;
     if (options.hovered_tab != null) {
         for (ordered.items, 0..) |tab, index| {
@@ -1325,7 +1341,16 @@ pub fn redraw(pane: TabStrip, doc: *ui.Document, options: RedrawOptions) !void {
     if (restore_focus) MultiEditorTabsControl.focusTab(root, active_index);
 }
 
-fn computeTabLabels(scratch: std.mem.Allocator, pane: TabStrip, ordered: []const *Tab, options: RedrawOptions, close_visible: bool) ![]TabInfo {
+/// MultiEditorTabsControl.tabLabels belongs to one group. The terminal
+/// title control owns the strings across presentations. EditorInput names
+/// and descriptions can be released before the next label notification.
+pub const TabLabels = struct {
+    const Label = struct { name: []const u8, description: []const u8 = "" };
+    arena: std.heap.ArenaAllocator,
+    items: []const Label,
+};
+
+fn computeTabLabels(scratch: std.mem.Allocator, pane: TabStrip, ordered: []const *Tab, options: RedrawOptions) !TabLabels {
     const format = pane.title_control.label_format;
     const verbosity: editor.Verbosity = switch (format) {
         .short => .SHORT,
@@ -1333,15 +1358,14 @@ fn computeTabLabels(scratch: std.mem.Allocator, pane: TabStrip, ordered: []const
         .default, .medium => .MEDIUM,
     };
     const shorten_duplicates = format == .default;
-    const infos = try scratch.alloc(TabInfo, ordered.len);
+    var arena = std.heap.ArenaAllocator.init(pane.allocator);
+    errdefer arena.deinit();
+    const owned = arena.allocator();
+    const infos = try owned.alloc(TabLabels.Label, ordered.len);
     var duplicates: std.StringArrayHashMapUnmanaged(std.ArrayList(usize)) = .empty;
-    const icons: file_icon.FileIconThemeData = if (options.theme_service) |service| service.getFileIconTheme() else .{};
     for (ordered, infos, 0..) |tab, *info, index| {
-        info.* = baseTabInfo(tab, options.palette, icons, close_visible);
-        info.pinned = pane.group.model.isPinned(.{ .editor = tab.input });
-        info.sticky = pane.group.model.isSticky(.{ .editor = tab.input });
-        info.selected = pane.group.model.isSelected(.{ .editor = tab.input });
-        const name = info.label;
+        const name = try owned.dupe(u8, tab.input.getName());
+        info.* = .{ .name = name };
         const description = (try tabDescription(scratch, tab, verbosity, options.workspace)) orelse continue;
         info.description = description;
         if (shorten_duplicates) {
@@ -1351,7 +1375,8 @@ fn computeTabLabels(scratch: std.mem.Allocator, pane: TabStrip, ordered: []const
         }
     }
     for (duplicates.values()) |indices| try shortenTabLabels(scratch, ordered, infos, indices.items, options.workspace);
-    return infos;
+    for (infos) |*info| info.description = try owned.dupe(u8, info.description);
+    return .{ .arena = arena, .items = infos };
 }
 
 fn tabDescription(scratch: std.mem.Allocator, tab: *const Tab, verbosity: editor.Verbosity, workspace: *const Workspace) !?[]const u8 {
@@ -1360,7 +1385,7 @@ fn tabDescription(scratch: std.mem.Allocator, tab: *const Tab, verbosity: editor
     return resource_input.getDescription(scratch, tab.editor.path, verbosity, workspace);
 }
 
-fn shortenTabLabels(scratch: std.mem.Allocator, tabs: []const *Tab, infos: []TabInfo, indices: []const usize, workspace: *const Workspace) !void {
+fn shortenTabLabels(scratch: std.mem.Allocator, tabs: []const *Tab, infos: []TabLabels.Label, indices: []const usize, workspace: *const Workspace) !void {
     const force_description = editor.EditorInputCapabilities.ForceDescription;
     if (indices.len == 1) {
         if (!tabs[indices[0]].input.hasCapability(force_description)) infos[indices[0]].description = "";

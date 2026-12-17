@@ -361,10 +361,7 @@ pub fn EditorPart(comptime GroupView: type) type {
             const service = config orelse return .default;
             const setting = service.getValue("workbench.editor.labelFormat", .{}) orelse return .default;
             if (setting.* != .string) return .default;
-            inline for (std.meta.fields(editor_options.LabelFormat)) |field| {
-                if (std.mem.eql(u8, setting.string, field.name)) return @fromBackingInt(@intCast(field.value));
-            }
-            return .default;
+            return std.meta.stringToEnum(editor_options.LabelFormat, setting.string) orelse .default;
         }
 
         fn getTabsMode(config: ?*ConfigurationService, enforced: ?layout_service.EditorTabsMode) layout_service.EditorTabsMode {

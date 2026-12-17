@@ -8113,7 +8113,13 @@ test "Workbench: duplicate tab labels show their directories" {
             return "renamed.txt";
         }
     }.name;
+    // A presentation without a label event keeps the group's current labels.
+    try renderFrame(workbench, &out.writer);
+    const retained = try workbench.ui_window.grid().rowText(allocator, pane.rect.y.snap());
+    defer allocator.free(retained);
+    try std.testing.expectEqualStrings(row, retained);
     try input.fireLabel();
+    try std.testing.expect(pane.title_control.tab_labels == null);
     try pane.activeTab().?.input.fireLabel();
     try std.testing.expectEqual(@as(usize, 1), requests);
     try renderFrame(workbench, &out.writer);

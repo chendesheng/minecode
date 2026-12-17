@@ -307,6 +307,7 @@ pub fn EditorGroupView(comptime View: type) type {
 
         pub fn applyPartOptions(self: *Self, event: group_contract.EditorPartOptionsChange) void {
             if (event.old.label_format != event.new.label_format) {
+                self.title_control.clearTabLabels();
                 self.title_control.label_format = event.new.label_format;
                 if (self.title_control.host) |host| host.window.requestPresentation();
             }
@@ -329,7 +330,12 @@ pub fn EditorGroupView(comptime View: type) type {
 
         fn onDidModelChange(event: @import("../../../common/editor/editorGroupModel.zig").GroupModelChangeEvent, self: *Self) !void {
             switch (event) {
-                .EDITOR_OPEN, .EDITOR_CLOSE, .GROUP_INDEX => try self.updateContainer(),
+                .EDITOR_OPEN, .EDITOR_CLOSE => {
+                    self.title_control.clearTabLabels();
+                    try self.updateContainer();
+                },
+                .GROUP_INDEX => try self.updateContainer(),
+                .EDITOR_MOVE, .EDITOR_CAPABILITIES => self.title_control.clearTabLabels(),
                 .EDITOR_DIRTY => |change| try self.onDidChangeEditorDirty(change.editor),
                 .EDITOR_LABEL => |change| self.onDidChangeEditorLabel(change.editor),
                 else => {},
@@ -1094,6 +1100,7 @@ pub fn EditorGroupView(comptime View: type) type {
             try self.tabs.ensureUnusedCapacity(self.allocator, 1);
             if (@hasDecl(@typeInfo(View).pointer.child, "bindTheme")) if (self.color_changes) |changes| try tab.bindTheme(changes);
             self.tabs.appendAssumeCapacity(tab);
+            self.title_control.clearTabLabels();
             if (self.tabs_mode == .single) self.setTabsVisible(self.tabs.items.len > 1);
             if (@hasDecl(@typeInfo(View).pointer.child, "setControlChangeService")) tab.setControlChangeService(self.group.service);
             if (@hasDecl(@typeInfo(View).pointer.child, "attachWindow")) if (self.window) |window| tab.attachWindow(window);
@@ -1108,6 +1115,7 @@ pub fn EditorGroupView(comptime View: type) type {
             if (self.panes.activePane() == tab) self.setActivePane(null);
             if (@hasDecl(@typeInfo(View).pointer.child, "setControlChangeService")) tab.setControlChangeService(null);
             const removed = self.tabs.orderedRemove(index);
+            self.title_control.clearTabLabels();
             if (self.tabs_mode == .single) self.setTabsVisible(self.tabs.items.len > 1);
             return removed;
         }
