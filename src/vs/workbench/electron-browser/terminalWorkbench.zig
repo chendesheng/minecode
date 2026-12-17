@@ -2534,17 +2534,6 @@ pub const TerminalWorkbench = struct {
         return &self.window_keybindings;
     }
 
-    pub fn focusHintArea(self: *TerminalWorkbench, area: hint_overlay.Area) void {
-        switch (area) {
-            .activitybar => self.layout_api.focusPart(.activitybar),
-            .sidebar => self.layout_api.focusPart(.sidebar),
-            .editor => self.focusEditor(),
-            .panel => self.layout_api.focusPart(.panel),
-            .statusbar => self.layout_api.focusPart(.statusbar),
-        }
-        self.requestFrame();
-    }
-
     pub fn setFocus(self: *TerminalWorkbench, focus: Focus) void {
         const document = self.ui_window.document();
         if (self.activity_bar_part.dom_root) |root| {
@@ -2858,21 +2847,6 @@ fn focusHintsAppendChromeTargets(context: *anyopaque, targets: *std.ArrayList(*h
     }
 }
 
-fn focusHintsRestoreFocus(context: *anyopaque) void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    switch (self.focus) {
-        .editor, .breadcrumbs => self.focusEditor(),
-        .sidebar => self.layout_api.focusPart(.sidebar),
-        .statusbar => self.layout_api.focusPart(.statusbar),
-        else => self.layout_api.focusPart(.panel),
-    }
-}
-
-fn focusHintsFocusArea(context: *anyopaque, area: hint_overlay.Area) void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    self.focusHintArea(area);
-}
-
 fn reportInputFailure(context: *anyopaque, err: anyerror) void {
     const workbench: *TerminalWorkbench = @ptrCast(@alignCast(context));
     if (workbench.input_failure) |failure| {
@@ -2888,8 +2862,7 @@ fn focusHintsHost(workbench: *TerminalWorkbench) focus_hints_controller.Host {
         .theme_colors = focusHintsThemeColors,
         .active_word_view = focusHintsActiveWordView,
         .append_chrome_targets = focusHintsAppendChromeTargets,
-        .restore_focus = focusHintsRestoreFocus,
-        .focus_area = focusHintsFocusArea,
+        .layout_service = &workbench.layout_api,
         .events = &workbench.window_events,
         .report_error = reportInputFailure,
     };

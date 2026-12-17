@@ -5,6 +5,7 @@
 const std = @import("std");
 const ui = @import("ui");
 const hints = @import("focusHints.zig");
+const layout = @import("../../../services/layout/browser/layoutService.zig");
 const actions = @import("../../../../platform/actions/common/actions.zig");
 const keys = @import("../../../../base/common/keyCodes.zig");
 const bindings = @import("../../../../platform/keybinding/common/keybindingsRegistry.zig");
@@ -25,16 +26,16 @@ pub const Host = struct {
     theme_colors: *const fn (*anyopaque, foreground: *ui.Color, background: *ui.Color) void,
     active_word_view: *const fn (*anyopaque) ?WordView,
     append_chrome_targets: *const fn (*anyopaque, *std.ArrayList(*hints.HintNode), std.mem.Allocator) anyerror!void,
-    restore_focus: *const fn (*anyopaque) void,
+    layout_service: *const layout.IWorkbenchLayoutService,
     events: *ui.WindowQueue,
     report_error: *const fn (*anyopaque, anyerror) void,
-    focus_area: *const fn (*anyopaque, hints.Area) void,
 };
 
 pub const Controller = struct {
     allocator: std.mem.Allocator,
     host: Host,
     overlay: ?hints.Overlay = null,
+    return_part: layout.Parts = .editor,
     resize_listener: ?ui.window_queue.WindowEventSubscription = null,
 
     pub fn deinit(self: *Controller) void {
@@ -49,13 +50,26 @@ pub const Controller = struct {
         return overlay.active;
     }
 
+    fn focusedPart(self: *const Controller) layout.Parts {
+        for ([_]layout.Parts{ .activitybar, .sidebar, .panel, .statusbar }) |part| {
+            if (self.host.layout_service.hasFocus(part)) return part;
+        }
+        return .editor;
+    }
+
     fn applyAction(self: *Controller, action: hints.Action) !void {
         switch (action) {
             .none => {},
-            .area => |area| self.host.focus_area(self.host.context, area),
+            .area => |area| self.host.layout_service.focusPart(switch (area) {
+                .activitybar => .activitybar,
+                .sidebar => .sidebar,
+                .editor => .editor,
+                .panel => .panel,
+                .statusbar => .statusbar,
+            }),
             .word => |word| {
                 const active = self.host.active_word_view(self.host.context) orelse return;
-                self.host.focus_area(self.host.context, .editor);
+                self.host.layout_service.focusPart(.editor);
                 try word_hints.selectWord(active.view.editor, word);
             },
             .click => |rect| try self.activate(rect, false),
@@ -113,6 +127,9 @@ pub const Controller = struct {
         var background: ui.Color = undefined;
         self.host.theme_colors(self.host.context, &foreground, &background);
         const document = self.host.window.document();
+        // The Activity Bar owns DOM focus independently of the active pane.
+        // Remember it before start takes focus and close blurs the overlay.
+        if (!overlay.active) self.return_part = self.focusedPart();
         try overlay.start(document, document.cols, document.rows, foreground, background);
         overlay.setCloseListener(self, restoreHintFocus);
         errdefer overlay.close();
@@ -165,7 +182,7 @@ pub const Controller = struct {
         // The overlay commits before it closes. Detach the action before
         // restoring focus, which can itself cause nested input or disposal.
         const action = self.overlay.?.takeAction();
-        self.host.restore_focus(self.host.context);
+        self.host.layout_service.focusPart(self.return_part);
         if (action) |selected| self.applyAction(selected) catch |err| self.host.report_error(self.host.context, err);
         self.host.window.requestPresentation();
     }

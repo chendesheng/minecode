@@ -344,7 +344,7 @@ pub fn Tests(comptime terminal: type, comptime createView: anytype) type {
             }
             try std.testing.expect(!overlay.active);
             try std.testing.expect(overlay.pending_action == null);
-            workbench.focusHintArea(.editor);
+            workbench.layout_api.focusPart(.editor);
             try std.testing.expectEqual(.editor, workbench.focus);
         }
 
