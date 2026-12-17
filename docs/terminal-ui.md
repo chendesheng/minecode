@@ -1446,9 +1446,11 @@ SVG uses system fonts and supports embedded data images. External image files,
 scripts, filters and animation are disabled or unsupported.
 `imageViewer.zig` and `imagePreviewEditor.zig` hold fit/zoom/scroll/load state, and
 `src/vs/workbench/contrib/mediaPreview/browser/imagePreviewPane.zig` paints the message chrome through a `Window` and the
-image through placeholder cells. Browser-only behavior (clipboard image copy,
-context menus, pinch zoom, CSS scrollbars, pixelated rendering) is omitted as
-documented in `docs/design.md`.
+image through placeholder cells. Image Preview reads focus and modifiers
+on press. The mounted body handles the matching release and modified wheel
+reports. The message button uses the window's normal click dispatch.
+Clipboard image copy, context menus, native touch gestures, CSS scrollbars
+and pixelated rendering remain open as documented in `docs/design.md`.
 
 ### 6.10 Mouse pointer shapes (OSC 22)
 

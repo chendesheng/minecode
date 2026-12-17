@@ -911,8 +911,9 @@ specific pane input in a text editor. The capture owner handles Escape and
 blur for tab drags. Context menus attach key, mouse and blur listeners
 only while open. The Markdown preview body receives keys and pointer
 events on the same listener. Its manager supplies clipboard and click
-actions. EditorPane still adapts local input for diff and some registered
-panes.
+actions. Image Preview and Extension Details now listen on their bodies.
+RegisteredPane no longer has mouse or pointer callbacks. EditorPane still
+adapts local input for comparison editors and text editors with headers.
 Search Editor uses the mounted query form and checks tab focus. Terminal
 editor and panel listeners deliver mouse input to the live instance.
 The watermark uses DOM key and pointer events. Window mouse boundaries
@@ -2991,3 +2992,13 @@ On macOS arm64, `zig build test-tui -Dtest-filter=preview
 76 passes and two skips. Mounted relative and external links, scrolling
 and drag selection now use window hit testing. The installed suite and
 timing measurements above predate the change to the preview listener.
+
+### Registered pane input at `5ed258d34`
+
+On macOS arm64, `zig build check check-workbench check-tests test-tui
+-Dtest-filter='Workbench:' -Dtest-workers=4 -Dfast-dev -j2 --summary all`
+passed 133 steps and 366 filtered tests. The architecture checker reported
+zero production exceptions. The mounted Extension Details test now targets
+the dependency link through the window. The viewer test checks focus
+before zoom, press modifiers and the wheel factor. The installed results
+above predate these listener changes.

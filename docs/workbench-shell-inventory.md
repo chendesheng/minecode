@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `19cb3974d`.
+This snapshot covers the 2026-12-17 working tree based on `5ed258d34`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -558,6 +558,30 @@ The mounted preview cases send presses, motion, releases and wheel events
 through the window. Browser navigation and OS selection are represented
 by the opener service and virtual selection provider.
 
+### Registered pane pointer handlers
+
+At `workbench.zig:1061` and `:1478`, the shell queried the current tab
+for the pointer and sent another event with group-relative coordinates.
+The registered pane interface no longer accepts a mouse or pointer callback.
+Settings, Extension Details and Image Preview use body listeners.
+
+* `contrib/mediaPreview/browser/imageViewer.ts` registers press, click and
+  wheel listeners in `_registerListeners`. The old terminal path zoomed on
+  press based on the workbench focus flag. It could zoom when switching
+  groups and used the next preset for each modified wheel sample.
+  `ImagePreviewPane.onMouse` reads the focused element before the group's
+  bubble listener, retains the zoom direction until release and uses the
+  pinned 0.075 factor. The message button uses a DOM click. The viewer
+  stylesheet's zoom cursors and the keyboard context menu in
+  `imageViewer.test.ts` remain separate gaps. The mounted test checks
+  focus, click timing, modifier release and modified wheel scale.
+* `contrib/extensions/browser/extensionEditor.ts` binds action and tab
+  controls and receives scroll events from the current webview. The
+  terminal body handles the original pointer sample and projects it into
+  the virtual Markdown layout. The dependency test verifies that a press
+  alone never opens an editor. The link opens asynchronously on release.
+  Individual header action targets and retained document updates remain open.
+
 ## Migration ledger
 
 | Previous entry point | Current owner and lifetime | Verification |
@@ -656,7 +680,7 @@ by the opener service and virtual selection provider.
 | Terminal hints | StatusbarService owns the right-hand entry and its borrowed text. The editor, merge result, Graph, Git and extension integrations use the service. GitHub publish and split actions resolve it on demand. | Caller buffer reuse, overflow, clearing, unsupported split, merge conflict changes, missing publish folder |
 | Status keys | The window listener resolves navigation and Escape. StatusbarPart focuses its own container after clearing the entry. StatusbarItem dispatches the current command and arguments, reporting errors via notifications. | Entry navigation, hover dismissal, two Escape presses, Ctrl-Alt-S and command replacement with no open editor |
 | Status bar presentation | The registered part schedules a row update on layout, focus, entry visibility, content and style changes. A borrowed input owns a hook only while mounted. | Focus underline, hide/show, accessor update, unchanged label identity and disposal |
-| Image keyboard and mouse | RegisteredPane binds the selected image input at creation. ImagePreviewPane disposes it after the view and reopens the bound input through IEditorService. | Zoom after activation, fallback with another group active, reload and session restore |
+| Image keyboard and mouse | ImagePreviewPane binds the selected image input at creation. ImagePreviewPane disposes it after the view and reopens the bound input through IEditorService. | Zoom after activation, fallback with another group active, reload and session restore |
 | Settings pointer input | SettingsEditor2 listens on the mounted body. The window owns click activation and default focus. Clear Search returns focus to the query. | Checkbox press and release across repaint, description click, category focus, hover and enum popup |
 | Group changes | EditorPart reports grid order changes to EditorGroupView. The mounted empty container receives focus before keyboard input. | Split, move, remove, restore and watermark shortcuts |
 | Extension input | BuiltinExtensionHost shares a window registry with its children. EditorPane selects the focused text control. The view relays keydown through ViewController. BuiltinExtensionHost listens on the active editor and detaches with its mouse subscription. | Registration removal during delivery, Vim, Helix, canceled keydown and Tab |

@@ -1707,8 +1707,10 @@ text.
 The panel sends keydown to the active mounted body. A hidden Problems
 filter retains its text while Debug Console owns input. Clearing a status
 entry returns focus to the status bar container, where another Escape can
-focus the editor. The image preview uses the registered pane callbacks for
-keys and mouse input. Its message button targets the preview's own input
+focus the editor. Image Preview and Extension Details listen for keyboard
+and pointer input on their bodies. The image viewer reads focus during
+the press before the group activates in the bubble phase. Its message
+button targets the preview's own input
 through `reopenInTextEditor`, including when another group is active.
 
 ### Contribution ownership
@@ -3723,8 +3725,10 @@ The image preview pane and its terminal image handle are owned by `src/vs/workbe
   upstream message, and remote/`data:` resources are not fetched. Local image
   reads and decodes run on the async Io; the loading placeholder is replaced on
   the completion tick.
-- Fit/zoom/scroll: click zooms in, Ctrl/Alt+click zooms out, Ctrl/Alt+wheel
-  zooms and a plain wheel scrolls. `+`/`=`/`-`/`0` and
+- After the focus-only click, each click zooms in. Alt on macOS or Ctrl
+  elsewhere at press time reverses that step. Ctrl+wheel and macOS
+  Alt+wheel change the scale by 7.5% per event. A plain wheel scrolls.
+  `+`/`=`/`-`/`0` and
   arrows/PageUp/PageDown/Home/End are TUI-specific keyboard alternatives. The
   command palette exposes **Zoom In**, **Zoom Out**, **Select Zoom Level** and
   **Open in Text Editor**, and the status bar shows the zoom label, image
@@ -3733,8 +3737,8 @@ The image preview pane and its terminal image handle are owned by `src/vs/workbe
   scroll. The current view state is not persisted across sessions. Opening a
   binary image in the text editor replaces invalid UTF-8 sequences with
   U+FFFD, so it cannot break the text model.
-- Omitted or unsupported: clipboard image copy, image context menus, pinch
-  zoom, browser scrollbars and pixelated rendering, remote/animated/video/audio
+- Omitted or unsupported: clipboard image copy, image context menus, native
+  touch gestures, browser scrollbars and pixelated rendering, remote/animated/video/audio
   previews, image diffs, WebP/AVIF rendering, images over 32 MiB or
   16 megapixels, and placements wider/taller than the 297-entry placeholder
   table. The terminal position lookup expects truecolor.

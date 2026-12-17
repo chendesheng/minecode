@@ -124,6 +124,8 @@ read-only task checkboxes and tables that wrap to fit the pane. Click a
 disclosure triangle or its summary to open or close a section. Terminals
 with kitty graphics support show images inline with text and links, with
 HTML dimensions rounded to terminal cells. Other terminals show the alt text.
+In a focused [image preview](docs/usage.md#image-preview), click to zoom in
+or use **Ctrl** with the scroll wheel for finer adjustments.
 
 Right-click or press **Shift+F10** for the editor context menu. See
 [editor navigation](docs/usage.md#editor-mouse-navigation) and

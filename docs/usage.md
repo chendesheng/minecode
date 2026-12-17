@@ -769,6 +769,11 @@ decoder uses the first image in GIF, ICO and TIFF files. Local `.ico` and
 `.svg` files open in the image preview. Use **Image Preview: Open in Text
 Editor** to edit the SVG source.
 
+The first click in an unfocused image viewer gives it focus. Click again
+to zoom in. Hold **Alt** on macOS or **Ctrl** on Linux and Windows while
+clicking to zoom out. Scroll to pan, or hold **Ctrl** while scrolling
+to zoom in smaller steps. On macOS, **Alt** with the wheel also zooms.
+
 SVG text uses installed system fonts. Labels may be missing on systems without
 a matching font or a suitable fallback. External images, filters, scripts and
 animation in SVG are unsupported.
