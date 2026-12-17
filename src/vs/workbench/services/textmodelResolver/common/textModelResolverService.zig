@@ -815,24 +815,6 @@ pub const TextModelResolverService = struct {
         return self.collection.interface();
     }
 
-    /// Native counterpart of the MainThreadDocumentsAndEditors model-add
-    /// stream for in-process language clients. Subscribe before the initial
-    /// enumeration. Each client observes disposal on the borrowed document.
-    pub fn observeDocuments(self: *TextModelResolverService, owner: anytype, comptime attach: fn (@TypeOf(owner), *EditorDocument) void) !event_mod.SignalSubscription {
-        const Observer = struct {
-            fn added(model: resolver.IResolvedTextEditorModel, client: @TypeOf(owner)) !void {
-                if (model.textEditorModel.shouldSynchronizeModel()) attach(client, model.document orelse return);
-            }
-        };
-        const models = self.modelService();
-        const listener = try models.on_model_added.listenDisposable(owner, Observer.added);
-        errdefer listener.dispose();
-        const existing = try models.getModels(self.allocator);
-        defer self.allocator.free(existing);
-        for (existing) |model| try Observer.added(model, owner);
-        return listener;
-    }
-
     /// Adapter for the text-file model manager. All operations address the
     /// same collection entries as normal model resolution; no parallel model
     /// registry or second document is created for a renamed file.

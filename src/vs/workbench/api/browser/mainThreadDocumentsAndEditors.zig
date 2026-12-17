@@ -295,12 +295,7 @@ pub fn observeDocuments(
             } else try attach(client, document);
         }
     };
-    const listener = try models.on_model_added.listenDisposable(owner, Observer.added);
-    errdefer listener.dispose();
-    const existing = try models.getModels(allocator);
-    defer allocator.free(existing);
-    for (existing) |model| try Observer.added(model, owner);
-    return listener;
+    return models.observeModels(allocator, owner, Observer.added);
 }
 
 pub const ModelCollection = struct {

@@ -152,7 +152,6 @@ pub const DesktopMain = struct {
             desktop_main.LanguageExtensions.Options{
                 .io = window.io,
                 .worker_io = window.worker_io,
-                .resolver = &window.text_model_resolver,
                 .configuration = &window.configuration_binding,
             },
         });

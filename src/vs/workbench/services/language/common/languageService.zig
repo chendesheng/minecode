@@ -240,9 +240,8 @@ const ILanguageAssociation = @import("../../../../editor/common/services/languag
 /// once per shared model and deliver its initial request, which ran during
 /// TextModel construction before the model was published.
 pub const LanguageActivation = struct {
-    const Document = @import("../../../../editor/common/services/editorDocument.zig").EditorDocument;
     const Model = @import("../../../../editor/common/model/textModel.zig").TextModel;
-    const Resolver = @import("../../textmodelResolver/common/textModelResolverService.zig").TextModelResolverService;
+    const Resolved = @import("../../../../editor/common/services/resolverService.zig").IResolvedTextEditorModel;
 
     allocator: Allocator,
     context: *anyopaque,
@@ -251,13 +250,14 @@ pub const LanguageActivation = struct {
     removed: ?SignalSubscription = null,
     requests: std.AutoHashMapUnmanaged(*Model, SignalSubscription) = .empty,
 
-    pub fn attach(self: *LanguageActivation, resolver: *Resolver) !void {
+    pub fn attach(self: *LanguageActivation, models: @import("../../../../editor/common/services/modelService.zig").IModelService) !void {
         errdefer self.deinit();
-        self.removed = try resolver.modelService().on_model_removed.listenDisposable(self, onModelRemoved);
-        self.added = try resolver.observeDocuments(self, onModelAdded);
+        self.removed = try models.on_model_removed.listenDisposable(self, onModelRemoved);
+        self.added = try models.observeModels(self.allocator, self, onModelAdded);
     }
 
-    fn onModelAdded(self: *LanguageActivation, document: *Document) void {
+    fn onModelAdded(model: Resolved, self: *LanguageActivation) !void {
+        const document = model.document orelse return;
         const slot = self.requests.getOrPut(self.allocator, document.model) catch return;
         if (slot.found_existing) return;
         slot.value_ptr.* = document.language_service.onDidRequestRichLanguageFeatures.listenDisposable(self, onDidRequestRichLanguageFeatures) catch {
@@ -271,7 +271,7 @@ pub const LanguageActivation = struct {
         self.on_language(self.context, language);
     }
 
-    fn onModelRemoved(model: @import("../../../../editor/common/services/resolverService.zig").IResolvedTextEditorModel, self: *LanguageActivation) !void {
+    fn onModelRemoved(model: Resolved, self: *LanguageActivation) !void {
         if (self.requests.fetchRemove(model.textEditorModel)) |entry| entry.value.dispose();
     }
 

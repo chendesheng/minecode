@@ -10,7 +10,7 @@ const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
 const Subscription = @import("../../../../vs/base/common/event.zig").SignalSubscription;
-const Resolver = @import("../../../../vs/workbench/services/textmodelResolver/common/textModelResolverService.zig").TextModelResolverService;
+const models = @import("../../../../vs/editor/common/services/modelService.zig");
 const LanguageActivation = @import("../../../../vs/workbench/services/language/common/languageService.zig").LanguageActivation;
 const files = @import("../../../../vs/platform/files/common/files.zig");
 const dispatch = @import("../../../../vs/base/common/windowDispatch.zig");
@@ -31,6 +31,7 @@ pub const JsonLanguageRuntime = struct {
     worker_io: Io,
     window_events: *dispatch.Queue,
     workspace: *workspace_context.WorkspaceContextService,
+    model_service: models.IModelService,
     configuration_binding: *ConfigurationServiceBinding,
     client: ?*json_language.Client = null,
     features: ?*json_features_mod.JsonLanguageFeatures = null,
@@ -44,7 +45,7 @@ pub const JsonLanguageRuntime = struct {
 
     // The embedded extension observes shared documents instead of creating
     // a Node client. observeDocuments also delivers models opened by restore.
-    pub fn startClient(accessor: @import("../../../../vs/platform/instantiation/common/instantiation.zig").ServicesAccessor, self: *JsonLanguageRuntime, worker_io: Io, resolver: *Resolver, binding: *ConfigurationServiceBinding) !void {
+    pub fn startClient(accessor: @import("../../../../vs/platform/instantiation/common/instantiation.zig").ServicesAccessor, self: *JsonLanguageRuntime, worker_io: Io, binding: *ConfigurationServiceBinding) !void {
         const owner = try accessor.get(instantiation.instantiation_service_id);
         const service = try accessor.get(files.file_service_id);
         self.* = .{
@@ -53,6 +54,7 @@ pub const JsonLanguageRuntime = struct {
             .window_events = owner.idle_queue orelse return error.MissingWindowQueue,
             .workspace = try accessor.get(workspace_context.workspace_context_service_id),
             .trust = (try accessor.get(trust_mod.workspace_trust_management_service_id)).*,
+            .model_service = (try accessor.get(models.model_service_id)).*,
             .configuration_binding = binding,
         };
         errdefer self.detach();
@@ -61,19 +63,23 @@ pub const JsonLanguageRuntime = struct {
         self.workspace_listener = try self.workspace.on_did_change_workspace_folders.listenSignal(self, onWorkspaceFoldersChanged);
         if (self.trust.on_did_change_trust) |changes| self.trust_listener = try changes.listenDisposable(self, onDidChangeTrust);
         self.languages = .{ .allocator = self.allocator, .context = self, .on_language = onLanguage };
-        try self.languages.?.attach(resolver);
+        try self.languages.?.attach(self.model_service);
     }
 
     pub fn registerProviders(
         self: *JsonLanguageRuntime,
         language: *@import("../../../../vs/editor/common/services/languageFeaturesService.zig").LanguageFeaturesService,
         markers: *@import("../../../../vs/platform/markers/common/markerService.zig").MarkerService,
-        resolver: *Resolver,
     ) !void {
         const features = try json_features_mod.JsonLanguageFeatures.create(self.allocator, language, markers);
         errdefer features.deinit();
         if (self.client) |client| features.setClient(client);
-        features.model_added = try resolver.observeDocuments(features, json_features_mod.JsonLanguageFeatures.attachDocument);
+        features.model_added = try @import("../../../../vs/workbench/api/browser/mainThreadDocumentsAndEditors.zig").observeDocuments(
+            self.model_service,
+            self.allocator,
+            features,
+            json_features_mod.JsonLanguageFeatures.attachDocument,
+        );
         self.features = features;
     }
 

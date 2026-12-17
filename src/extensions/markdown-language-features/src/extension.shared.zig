@@ -22,7 +22,6 @@ pub const Activation = struct {
     worker_io: std.Io,
     window: *@import("../../../vs/base/common/windowDispatch.zig").Queue,
     language: *@import("../../../vs/editor/common/services/languageFeaturesService.zig").LanguageFeaturesService,
-    resolver: *@import("../../../vs/workbench/services/textmodelResolver/common/textModelResolverService.zig").TextModelResolverService,
     commands: *Commands,
 };
 
@@ -46,7 +45,13 @@ pub const Extension = struct {
         };
         try self.adapter.attach();
         errdefer self.adapter.detach();
-        client.model_added = try options.resolver.observeDocuments(client, Features.attachDocument);
+        const models = try accessor.get(@import("../../../vs/editor/common/services/modelService.zig").model_service_id);
+        client.model_added = try @import("../../../vs/workbench/api/browser/mainThreadDocumentsAndEditors.zig").observeDocuments(
+            models.*,
+            options.allocator,
+            client,
+            Features.attachDocument,
+        );
         self.registration = @as(Registration, undefined);
         try self.registration.?.registerMarkdownLanguageFeatures(&self.adapter, .{
             .commands = options.commands,
@@ -56,7 +61,7 @@ pub const Extension = struct {
             .working_copy_file = (try accessor.get(@import("../../../vs/workbench/services/workingCopy/common/workingCopyFileService.zig").working_copy_file_service_id)).*,
             .bulk_edit = (try accessor.get(@import("../../../vs/editor/browser/services/bulkEditService.zig").bulk_edit_service_id)).*,
             .dialogs = (try accessor.get(@import("../../../vs/platform/dialogs/common/dialogs.zig").dialog_service_id)).*,
-            .models = (try accessor.get(@import("../../../vs/editor/common/services/modelService.zig").model_service_id)).*,
+            .models = models.*,
             .references = .{ .context = &self.adapter, .active_resource = Adapter.activeResource, .show_references = Adapter.showFileReferences },
         });
     }

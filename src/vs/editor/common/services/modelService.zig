@@ -18,6 +18,17 @@ pub const IModelService = struct {
         return self.get_model(self.context, resource);
     }
 
+    /// Subscribe before enumerating the models that predate this consumer.
+    /// Own the returned listener and release it before the model service.
+    pub fn observeModels(self: IModelService, allocator: std.mem.Allocator, owner: anytype, comptime added: fn (resolver.IResolvedTextEditorModel, @TypeOf(owner)) anyerror!void) !@import("../../../base/common/event.zig").SignalSubscription {
+        const listener = try self.on_model_added.listenDisposable(owner, added);
+        errdefer listener.dispose();
+        const existing = try self.getModels(allocator);
+        defer allocator.free(existing);
+        for (existing) |model| try added(model, owner);
+        return listener;
+    }
+
     /// The slice is caller-owned; elements borrow the model-service lifetime.
     pub fn getModels(self: IModelService, allocator: std.mem.Allocator) ![]resolver.IResolvedTextEditorModel {
         return self.get_models(self.context, allocator);

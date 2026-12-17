@@ -57,13 +57,11 @@ pub const LanguageExtensions = struct {
     options: Options = undefined,
     owner: ?*InstantiationService = null,
 
-    const Resolver = @import("services/textmodelResolver/common/textModelResolverService.zig").TextModelResolverService;
     const Accessor = @import("../platform/instantiation/common/instantiation.zig").ServicesAccessor;
 
     pub const Options = struct {
         io: std.Io,
         worker_io: std.Io,
-        resolver: *Resolver,
         configuration: *@import("services/configuration/browser/configurationService.zig").ConfigurationServiceBinding,
     };
 
@@ -71,7 +69,7 @@ pub const LanguageExtensions = struct {
         const instantiation = try accessor.get(@import("../platform/instantiation/common/instantiationService.zig").instantiation_service_id);
         self.json = @as(JsonLanguageRuntime, undefined);
         errdefer self.json = null;
-        try JsonLanguageRuntime.startClient(accessor, &self.json.?, options.worker_io, options.resolver, options.configuration);
+        try JsonLanguageRuntime.startClient(accessor, &self.json.?, options.worker_io, options.configuration);
         self.options = options;
         self.owner = instantiation;
     }
@@ -88,12 +86,11 @@ pub const LanguageExtensions = struct {
         const instantiation = self.owner orelse return error.LanguageFeaturesUnavailable;
         const io = self.options.io;
         const worker_io = self.options.worker_io;
-        const resolver = self.options.resolver;
         const window = instantiation.idle_queue orelse return error.MissingWindowQueue;
         const providers = try common.createEditorFeatures(accessor, instantiation.allocator, io);
         errdefer providers.deinit();
         const json = if (self.json) |*client| client else return error.LanguageFeaturesUnavailable;
-        try json.registerProviders(providers.features, providers.markers, resolver);
+        try json.registerProviders(providers.features, providers.markers);
         errdefer json.unregisterProviders();
         self.markdown_extension = @as(markdown.Extension, undefined);
         errdefer self.markdown_extension = null;
@@ -103,7 +100,6 @@ pub const LanguageExtensions = struct {
             .worker_io = worker_io,
             .window = window,
             .language = providers.features,
-            .resolver = resolver,
             .commands = try accessor.get(@import("browser/commands.zig").commands_id),
         });
         errdefer self.markdown_extension.?.deinit();
