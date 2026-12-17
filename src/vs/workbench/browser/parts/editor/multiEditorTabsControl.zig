@@ -268,10 +268,7 @@ pub const TabClick = struct {
 pub const TabDrag = struct {
     context: *anyopaque,
     last_click: *?TabClick,
-    select: *const fn (*anyopaque, *GroupView, *Tab, usize, ui.Modifiers) anyerror!void,
     arm: *const fn (*anyopaque, *GroupView, ?*Tab, ui.MouseEvent) void,
-    activate_context: *anyopaque,
-    activate_index: *const fn (*anyopaque, usize) anyerror!void,
 };
 
 /// The window provides the existing group actions, menus and drag service.
@@ -392,7 +389,7 @@ pub const MultiEditorTabsControl = struct {
                 }
                 if (event.button != .left) return;
                 const rect = hit.node.boundingRect();
-                self.drop.select(self.drop.context, pane, tab, hit.index, event.mods) catch return;
+                self.selectTab(pane, tab, hit.index, event.mods) catch return;
                 if (!event.mods.shift and !event.mods.ctrl) self.drop.last_click.* = .{
                     .pane = pane,
                     .tab = tab,
@@ -409,6 +406,55 @@ pub const MultiEditorTabsControl = struct {
                 self.arm(pane, null, event);
             },
         }
+    }
+
+    fn selectTab(self: *MultiEditorTabsControl, pane: *GroupView, tab: *Tab, index: usize, mods: ui.Modifiers) !void {
+        const EditorInput = @import("../../../common/editor/editorInput.zig").EditorInput;
+        const model = &pane.group.model;
+        const selection = try model.selectedEditors(pane.allocator);
+        defer pane.allocator.free(selection);
+        var inactive: std.ArrayList(*EditorInput) = .empty;
+        defer inactive.deinit(pane.allocator);
+        const clicked_selected = model.isSelected(.{ .editor = tab.input });
+        const toggle = @import("builtin").os.tag != .macos and mods.ctrl;
+        const last = &pane.title_control.last_single_select_selected_editor;
+        if (mods.shift) {
+            if (last.* == null or !model.isSelected(.{ .editor = last.*.? })) {
+                last.* = model.activeEditor() orelse tab.input;
+            }
+            const anchor = last.*.?;
+            const start = model.indexOf(.{ .input = anchor }) orelse index;
+            try inactive.appendSlice(pane.allocator, selection);
+            // Remove the contiguous selection on the opposite side of the anchor.
+            var adjacent = start;
+            while (true) {
+                if (start < index) {
+                    if (adjacent == 0) break;
+                    adjacent -= 1;
+                } else {
+                    adjacent += 1;
+                }
+                const candidate = model.getEditorByIndex(adjacent) orelse break;
+                const found = std.mem.indexOfScalar(*EditorInput, inactive.items, candidate) orelse break;
+                _ = inactive.orderedRemove(found);
+            }
+            for (@min(start, index)..@max(start, index) + 1) |i| {
+                if (model.getEditorByIndex(i)) |candidate| try inactive.append(pane.allocator, candidate);
+            }
+        } else if (toggle and clicked_selected and selection.len > 1) {
+            for (selection) |candidate| {
+                if (candidate != tab.input) try inactive.append(pane.allocator, candidate);
+            }
+            const active = model.activeEditor() orelse tab.input;
+            try model.setSelection(if (active == tab.input) inactive.items[0] else active, inactive.items);
+            pane.syncActivePane();
+            return;
+        } else {
+            if (toggle or clicked_selected) try inactive.appendSlice(pane.allocator, selection);
+            if (toggle) last.* = tab.input;
+        }
+        try self.menus.groups.activateIndex(index);
+        try model.setSelection(tab.input, inactive.items);
     }
 
     fn arm(self: *MultiEditorTabsControl, pane: *GroupView, tab: ?*Tab, event: *ui.MouseEvent) void {
@@ -457,7 +503,7 @@ pub const MultiEditorTabsControl = struct {
             };
             if (index >= pane.tabs.items.len) return;
             self.menus.groups.part.service.activateGroup(pane.group);
-            self.drop.activate_index(self.drop.activate_context, index) catch return;
+            self.menus.groups.activateIndex(index) catch return;
             if (event.key == .enter or event.key == .char) {
                 hit.node.blur();
                 self.layout.focusPart(.editor);

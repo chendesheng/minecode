@@ -869,12 +869,6 @@ pub const TerminalWorkbench = struct {
                     host.clearTabHover();
                 }
             }.run,
-            .activate_index = struct {
-                fn run(context: *anyopaque, index: usize) !void {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    try host.activateIndex(index);
-                }
-            }.run,
             .copy_editor = struct {
                 fn run(context: *anyopaque, pane: *GroupPane, tab: *Tab, open_options: group_mod.EditorOpenOptions) !*Tab {
                     const host: *TerminalWorkbench = @ptrCast(@alignCast(context));

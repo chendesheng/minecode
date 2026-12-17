@@ -262,14 +262,12 @@ const editor_tabs_control = @import("editorTabsControl.zig");
 const tab_bar = @import("multiEditorTabsControl.zig");
 const group_mod = @import("../../../common/editor/editorGroupModel.zig");
 const editor_mod = @import("../../../common/editor.zig");
-const EditorInput = @import("../../../common/editor/editorInput.zig").EditorInput;
 const editor_groups = @import("../../../services/editor/common/editorGroupsService.zig");
 const ConfigurationService = @import("../../../services/configuration/browser/configurationService.zig").ConfigurationService;
 const window = @import("../../../../base/common/windowDispatch.zig");
 const time_compat = @import("../../../../base/common/timeCompat.zig");
 const geometry = @import("../../../../base/browser/ui/geometry.zig");
 const file_icon = @import("../../../services/themes/browser/fileIconThemeData.zig");
-const builtin = @import("builtin");
 
 const DragSource = struct { pane: *GroupPane, tab: ?*Tab };
 const DragTarget = union(enum) {
@@ -303,7 +301,6 @@ pub const EditorDropTarget = struct {
     drag_ghost_width: usize = 0,
     /// Retained drop-zone rectangle on the window overlay surface.
     drop_preview: ?*ui.Node = null,
-    tab_selection_anchor: ?struct { pane: *GroupPane, tab: *Tab } = null,
     last_tab_click: ?tab_bar.TabClick = null,
     before_paint: ?ui.Window.BeforePaintRegistration = null,
 
@@ -311,12 +308,6 @@ pub const EditorDropTarget = struct {
         return .{
             .context = self,
             .last_click = &self.last_tab_click,
-            .select = struct {
-                fn run(context: *anyopaque, pane: *GroupPane, tab: *Tab, index: usize, mods: ui.Modifiers) !void {
-                    const owner: *EditorDropTarget = @ptrCast(@alignCast(context));
-                    try owner.selectTabForDrag(pane, tab, index, mods);
-                }
-            }.run,
             .arm = struct {
                 fn run(context: *anyopaque, pane: *GroupPane, tab: ?*Tab, sample: ui.MouseEvent) void {
                     const owner: *EditorDropTarget = @ptrCast(@alignCast(context));
@@ -324,8 +315,6 @@ pub const EditorDropTarget = struct {
                     owner.captureDrag();
                 }
             }.run,
-            .activate_index = self.host.activate_index,
-            .activate_context = self.host.context,
         };
     }
 
@@ -337,7 +326,6 @@ pub const EditorDropTarget = struct {
         file_icon_theme: *const fn (*anyopaque) file_icon.FileIconThemeData,
         terminal_panel_rect: *const fn (*anyopaque) ?ui.Rect,
         clear_hover: *const fn (*anyopaque) void,
-        activate_index: *const fn (*anyopaque, usize) anyerror!void,
         copy_editor: *const fn (*anyopaque, *GroupPane, *Tab, group_mod.EditorOpenOptions) anyerror!*Tab,
         move_editor: *const fn (*anyopaque, *GroupPane, *GroupPane, *Tab, group_mod.EditorOpenOptions) anyerror!*Tab,
         move_terminal_to_panel: *const fn (*anyopaque, *GroupPane, *Tab) anyerror!void,
@@ -429,9 +417,6 @@ pub const EditorDropTarget = struct {
                 (self.drag_target != null and self.drag_target.?.pane == pane) or
                 (self.drag_tab_drop != null and self.drag_tab_drop.?.pane == pane)) self.clearTabDrag();
         }
-        if (self.tab_selection_anchor) |anchor| {
-            if (anchor.pane == pane) self.tab_selection_anchor = null;
-        }
         if (self.last_tab_click) |click| {
             if (click.pane == pane) self.last_tab_click = null;
         }
@@ -440,9 +425,6 @@ pub const EditorDropTarget = struct {
     pub fn invalidateDragTab(self: *EditorDropTarget, pane: *GroupPane, tab: *Tab) void {
         if (self.editor_drag.source) |source| {
             if (source.pane == pane or (self.drag_hover != null and self.drag_hover.?.tab == tab)) self.clearTabDrag();
-        }
-        if (self.tab_selection_anchor) |anchor| {
-            if (anchor.tab == tab) self.tab_selection_anchor = null;
         }
         if (self.last_tab_click) |click| {
             if (click.tab == tab) self.last_tab_click = null;
@@ -727,49 +709,6 @@ pub const EditorDropTarget = struct {
             }
         }
         return redraw;
-    }
-
-    pub fn selectTabForDrag(self: *EditorDropTarget, pane: *GroupPane, tab: *Tab, index: usize, mods: ui.Modifiers) !void {
-        const model = &pane.group.model;
-        const selection = try model.selectedEditors(self.allocator);
-        defer self.allocator.free(selection);
-        var inactive: std.ArrayList(*EditorInput) = .empty;
-        defer inactive.deinit(self.allocator);
-        const clicked_selected = model.isSelected(.{ .editor = tab.input });
-        const toggle = builtin.os.tag != .macos and mods.ctrl;
-        const anchor = self.tab_selection_anchor;
-        const anchor_tab = if (anchor != null and anchor.?.pane == pane and
-            model.isSelected(.{ .editor = anchor.?.tab.input })) anchor.?.tab else pane.activeTab() orelse tab;
-        if (mods.shift) {
-            const start = model.indexOf(.{ .input = anchor_tab.input }) orelse index;
-            try inactive.appendSlice(self.allocator, selection);
-            var adjacent: isize = @intCast(start);
-            const step: isize = if (start < index) -1 else 1;
-            while (true) {
-                adjacent += step;
-                if (adjacent < 0) break;
-                const candidate = model.getEditorByIndex(@intCast(adjacent)) orelse break;
-                const found = std.mem.indexOfScalar(*EditorInput, inactive.items, candidate) orelse break;
-                _ = inactive.orderedRemove(found);
-            }
-            for (@min(start, index)..@max(start, index) + 1) |i| {
-                if (model.getEditorByIndex(i)) |candidate| try inactive.append(self.allocator, candidate);
-            }
-            self.tab_selection_anchor = .{ .pane = pane, .tab = anchor_tab };
-        } else if (toggle and clicked_selected and selection.len > 1) {
-            for (selection) |candidate| {
-                if (candidate != tab.input) try inactive.append(self.allocator, candidate);
-            }
-            const active = model.activeEditor() orelse tab.input;
-            try model.setSelection(if (active == tab.input) inactive.items[0] else active, inactive.items);
-            pane.syncActivePane();
-            return;
-        } else {
-            if (toggle or clicked_selected) try inactive.appendSlice(self.allocator, selection);
-            self.tab_selection_anchor = .{ .pane = pane, .tab = tab };
-        }
-        try self.host.activate_index(self.host.context, index);
-        try model.setSelection(tab.input, inactive.items);
     }
 
     /// Checks the editor operations before a drop can change the split tree.

@@ -76,6 +76,9 @@ pub const EditorTitleControl = struct {
     host: ?Host = null,
     label_format: @import("../../../common/editor.zig").LabelFormat = .default,
     tab_labels: ?TabLabels = null,
+    // The terminal shares tab listeners across groups. Keep the selection
+    // anchor on the group title, independent of tab labels and drag capture.
+    last_single_select_selected_editor: ?*@import("../../../common/editor/editorInput.zig").EditorInput = null,
 
     menu: ?*menus.Menu = null,
     text: ?struct { model: *TextModel, listener: usize, custom_id: ?[]const u8 } = null,

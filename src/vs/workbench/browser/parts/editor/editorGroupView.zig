@@ -331,6 +331,9 @@ pub fn EditorGroupView(comptime View: type) type {
         fn onDidModelChange(event: @import("../../../common/editor/editorGroupModel.zig").GroupModelChangeEvent, self: *Self) !void {
             switch (event) {
                 .EDITOR_OPEN, .EDITOR_CLOSE => {
+                    if (event == .EDITOR_CLOSE and self.title_control.last_single_select_selected_editor == event.EDITOR_CLOSE.editor) {
+                        self.title_control.last_single_select_selected_editor = null;
+                    }
                     self.title_control.clearTabLabels();
                     try self.updateContainer();
                 },
