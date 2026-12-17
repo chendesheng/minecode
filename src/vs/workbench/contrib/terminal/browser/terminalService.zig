@@ -404,6 +404,7 @@ pub const TerminalService = struct {
             .extension_pty = custom_pty,
             .pty_host = self.options.pty_host,
             .exit_handler = self.options.exit_handler,
+            .output_changed = &self.on_did_change_output,
             .cwd = cwd,
             .env = env.items,
             .creation_env = if (extension) |config| config.env else &.{},
@@ -562,9 +563,8 @@ pub const TerminalService = struct {
         self.pollPtyHost();
     }
 
-    /// Reads one pty-host transport frame and distributes output/exit state to
-    /// the active terminal instances. Windows keeps using the host loop's
-    /// deadline polling path because its named-pipe handle is not pollable.
+    /// The host routes each frame to the process id's window task. A read
+    /// during spawn uses the same dispatch path as a descriptor notification.
     pub fn pollPtyHost(self: *TerminalService) void {
         const host = self.options.pty_host orelse return;
         if (!host.isStarted()) return;
@@ -572,29 +572,7 @@ pub const TerminalService = struct {
             self.failure = err;
             return;
         };
-        if (!polled) {
-            self.failure = error.PtyHostClosed;
-            return;
-        }
-        var changed = false;
-        var index: usize = 0;
-        while (index < self.instanceCount()) {
-            const instance = self.instanceAt(index).?;
-            changed = (instance.feedOutput() catch false) or changed;
-            if (instance.hostExitReady()) {
-                instance.onProcessExit();
-                if (self.getInstanceFromId(instance.id)) |exited| {
-                    if (self.options.exit_handler) |handler| handler.callback(handler.context, exited.id);
-                }
-                // A reusable task terminal stays mounted with its host exit
-                // state intact; otherwise removal shifts the next instance into
-                // this index and it must be checked.
-                if (index < self.instanceCount() and self.instanceAt(index).? == instance) index += 1;
-                continue;
-            }
-            index += 1;
-        }
-        if (changed) self.on_did_change_output.fire({}) catch {};
+        if (!polled) self.failure = error.PtyHostClosed;
     }
 
     fn registerOutputSource(self: *TerminalService, loop: *ui.HostLoop, instance: *TerminalInstance, fd: std.posix.fd_t) !void {

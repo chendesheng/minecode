@@ -2,7 +2,9 @@
 // `src/vs/platform/terminal/node/ptyHostService.ts` and the managed starter in
 // `nodePtyHostStarter.ts`: the service starts the host process, owns the IPC
 // endpoint, creates/attaches child processes and forwards data/lifecycle
-// events. The workbench terminal instance no longer owns a native pty.
+// events. As in LocalTerminalBackend, each process id selects one receiver.
+// The terminal transport also reads other process events while waiting for a
+// spawn response. Queue notification keeps the caller free of reentrant exits.
 //
 // Windows adaptation: a connected named-pipe handle is not a readable
 // `WaitForMultipleObjects` target (the client handle is reported signaled even
@@ -15,6 +17,7 @@ const pty = @import("pty.zig");
 const ipc = @import("../../../base/parts/ipc/node/ipc.net.zig");
 const protocol = @import("../common/ptyHostProtocol.zig");
 const Allocator = std.mem.Allocator;
+const Task = @import("../../../base/common/windowDispatch.zig").Task;
 const Io = std.Io;
 const time_compat = @import("../../../base/common/timeCompat.zig");
 
@@ -322,6 +325,7 @@ pub const PtyHostService = struct {
         const id = jsonInt(message, "id") orelse return;
         const key = std.math.cast(u32, id) orelse return;
         const process = self.processes.get(key) orelse return;
+        if (process.disposed) return;
         if (std.mem.eql(u8, kind, "data")) {
             const text = jsonString(message, "data") orelse return;
             const bytes = protocol.decodeBytes(self.allocator, text) catch return;
@@ -332,7 +336,8 @@ pub const PtyHostService = struct {
                 .code = if (jsonInt(message, "code")) |code| @intCast(code) else null,
                 .signal = if (jsonInt(message, "signal")) |signal| @intCast(signal) else null,
             };
-        }
+        } else return;
+        if (process.ready) |task| task.post();
     }
 
     pub fn fd(self: *const PtyHostService) ?i32 {
@@ -360,14 +365,28 @@ pub const Process = struct {
     data: std.ArrayList(u8) = .empty,
     exit: ?pty.Exit = null,
     disposed: bool = false,
+    ready: ?*Task = null,
+
+    pub fn attachReady(self: *Process, task: *Task) void {
+        if (self.disposed) return;
+        self.detachReady();
+        self.ready = task;
+        if (self.data.items.len != 0 or self.exit != null) task.post();
+    }
+
+    pub fn detachReady(self: *Process) void {
+        if (self.ready) |task| task.cancel();
+        self.ready = null;
+    }
 
     pub fn deinit(self: *Process) void {
+        self.detachReady();
         if (!self.disposed) {
             self.disposed = true;
             self.host.request("dispose", self.id);
         }
-        // Buffer ownership stays with the host service so queued events can
-        // still be dispatched until the service itself is torn down.
+        // The service retains buffer ownership. Late frames for this id
+        // no longer have a consumer.
     }
 
     pub fn destroy(self: *Process, allocator: Allocator) void {

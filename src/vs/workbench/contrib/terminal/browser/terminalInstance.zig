@@ -10,6 +10,8 @@
 // from `ptyHostService.zig` (the ported pty-host boundary), while
 // `src/vs/platform/terminal/node/pty.zig` is the native backend inside the
 // host. The in-process backend remains for extension-owned PTYs and tests.
+// Host data and exit events schedule the receiving instance on the window
+// queue, sharing dispatch with the Windows native readiness notification.
 //
 // `TerminalLabelComputer` below is a close port of the upstream class; the
 // templating tests are ported in `test/browser/terminalInstance.test.zig`.
@@ -45,6 +47,7 @@ pub const Options = struct {
     extension_pty: ?extension_proxy_mod.Host = null,
     pty_host: ?*pty_host.PtyHostService = null,
     exit_handler: ?ExitHandler = null,
+    output_changed: ?*@import("../../../../base/common/event.zig").Emitter(void) = null,
     cwd: ?[]const u8 = null,
     env: []const pty.EnvVar = &.{},
     creation_env: []const pty.EnvVar = &.{},
@@ -108,6 +111,7 @@ pub const TerminalInstance = struct {
     raw_shell_args: ?[]const u8 = null,
     ready_task: dispatch.Task = .{},
     exit_handler: ?ExitHandler = null,
+    output_changed: ?*@import("../../../../base/common/event.zig").Emitter(void) = null,
     creation_env: []const pty.EnvVar = &.{},
     hidden_from_user: bool = false,
     /// Task terminals stay mounted after exit so the next run can reuse them.
@@ -206,6 +210,7 @@ pub const TerminalInstance = struct {
             .launch_storage = .init(allocator),
             .hidden_from_user = options.hidden_from_user,
             .exit_handler = options.exit_handler,
+            .output_changed = options.output_changed,
             .emulator = undefined,
             .cols = options.cols,
             .rows = options.rows,
@@ -262,11 +267,12 @@ pub const TerminalInstance = struct {
             },
         });
         if (options.initial_text) |initial| self.emulator.feed(initial);
-        if (comptime builtin.os.tag == .windows) {
-            if (options.window) |window| if (self.process) |*native| {
-                self.ready_task = .{ .queue = window, .context = self, .run = dispatchNativeReady, .progress = true };
-                native.attachReady(self, nativeReady);
-            };
+        if (options.window) |window| {
+            self.ready_task = .{ .queue = window, .context = self, .run = dispatchNativeReady, .progress = true };
+            if (self.host_process) |host| host.attachReady(&self.ready_task);
+            if (comptime builtin.os.tag == .windows) {
+                if (self.process) |*native| native.attachReady(self, nativeReady);
+            }
         }
         if (options.contributions) |registry| for (registry.descriptions.items) |descriptor| {
             const contribution = descriptor.create(descriptor.context, self) catch |err| {
@@ -346,6 +352,7 @@ pub const TerminalInstance = struct {
         if (self.host_process) |old_host| old_host.deinit();
         self.process = new_process;
         self.host_process = new_host_process;
+        if (new_host_process) |host| if (self.ready_task.queue != null) host.attachReady(&self.ready_task);
         if (new_process) |*native| if (comptime builtin.os.tag == .windows) native.attachReady(self, nativeReady);
         self.shell_path = shell;
         self.shell_args = args;
@@ -368,6 +375,7 @@ pub const TerminalInstance = struct {
     }
 
     pub fn deinit(self: *TerminalInstance) void {
+        if (self.host_process) |host| host.detachReady();
         if (comptime builtin.os.tag == .windows) {
             if (self.process) |*native| native.detachReady();
             self.ready_task.schedule(null);
@@ -406,6 +414,9 @@ pub const TerminalInstance = struct {
     fn dispatchNativeReady(context: *anyopaque, _: i64, _: bool) bool {
         const self: *TerminalInstance = @ptrCast(@alignCast(context));
         const changed = self.feedOutput() catch false;
+        if (changed) {
+            if (self.output_changed) |event| event.fire({}) catch {};
+        }
         if (self.waitForExit(0) and self.exit == null) {
             const handler = self.exit_handler;
             const id = self.id;
