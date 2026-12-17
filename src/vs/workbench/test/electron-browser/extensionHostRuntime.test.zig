@@ -229,7 +229,7 @@ pub fn Tests(comptime Workbench: type) type {
             defer window.deinit();
             const workbench = window.workbench;
             workbench.setExtensionsService(service);
-            try workbench.enableLanguageFeatures();
+            try workbench.language_extensions.enable();
             const abstract = @import("../../services/extensions/common/abstractExtensionService.zig");
             const paths = try abstract.resolveEnabledPaths(allocator, io, service.enabledDescriptions(), "host/dist");
             defer abstract.freePaths(allocator, paths);

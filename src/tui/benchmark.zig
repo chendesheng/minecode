@@ -1443,7 +1443,7 @@ test "benchmark: startup" {
             .initial_declarative = if (declarative) |*d| d else null,
         });
         defer workbench.deinit();
-        try workbench.enableLanguageFeatures();
+        try workbench.language_extensions.enable();
         try workbench.initSidebarFromWorkspace();
         try workbench.openPath(path);
         if (declarative) |*d| workbench.registerThemeSources(d.themes) catch {};

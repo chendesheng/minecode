@@ -593,7 +593,7 @@ test "Workbench: native markdown outline, sticky sections and folding" {
     defer outline.dispose();
 
     try std.testing.expect(outline.is_empty);
-    try workbench.enableLanguageFeatures();
+    try workbench.language_extensions.enable();
     try std.testing.expect(workbench.language_extensions.markdown_extension != null);
     const deadline = time_compat.milliTimestamp(io) + 10000;
     var roots: []const outline_mod.TreeElement = &.{};
@@ -3302,7 +3302,7 @@ test "Workbench: Problems panel, status count and range highlight" {
     defer workbench_window.deinit();
     try workbench.initSidebar(root);
     pumpSidebarForTests(workbench);
-    try workbench.enableLanguageFeatures();
+    try workbench.language_extensions.enable();
     try restoreContributions(workbench);
     const service = &workbench.marker_service;
 
@@ -3391,7 +3391,7 @@ test "Workbench: diagnostics outlive language activation and populate restored P
     try std.testing.expect(wb.markers_controller.view.?.service == service);
     const before = wb.markers_controller.quickfix.services.language_features_api;
     try std.testing.expect(wb.language_extensions.editor_features == null);
-    try wb.enableLanguageFeatures();
+    try wb.language_extensions.enable();
     try std.testing.expect(before.code_action_provider == &wb.language_extensions.features.?.code_action_provider);
     try std.testing.expect(wb.language_extensions.editor_features.?.markers == service);
     try std.testing.expectEqual(1, service.getStatistics().warnings);
@@ -3538,7 +3538,7 @@ test "Workbench: Problems table mode renders rows and follows filter and tree sw
     defer workbench_window.deinit();
     try workbench.initSidebar(root);
     pumpSidebarForTests(workbench);
-    try workbench.enableLanguageFeatures();
+    try workbench.language_extensions.enable();
     try restoreContributions(workbench);
     const service = &workbench.marker_service;
     const tab = workbench.activeTab() orelse return error.TestExpectedTab;
@@ -3845,7 +3845,7 @@ test "Workbench: Problems quick fixes wait for the selected model" {
     const view = &wb.markers_controller.view.?;
     const row = view.view_model.get(view.selectedMarker().?).?;
     try std.testing.expect(row.model_listener != null);
-    try wb.enableLanguageFeatures();
+    try wb.language_extensions.enable();
     try std.testing.expect(row.model_listener != null);
     const other = try seedFile(a, io, &tmp, "other.txt", "other");
     defer a.free(other);
@@ -3866,7 +3866,7 @@ test "Workbench: Problems quick fixes cancel on marker removal and disposal" {
     const window = try TestWindow.init(allocator, io, &.{path}, 100, 16);
     const wb = window.workbench;
     defer window.deinit();
-    try wb.enableLanguageFeatures();
+    try wb.language_extensions.enable();
     const service = &wb.marker_service;
     const tab = wb.activeTab() orelse return error.TestExpectedTab;
     var resource = markers_mod.Resource.fromUri(allocator, tab.editor.model.uri()) catch return error.TestUnexpectedResult;
@@ -3923,7 +3923,7 @@ test "Workbench: Problems quick fixes discover, list and apply" {
     const window = try TestWindow.init(allocator, io, &.{path}, 100, 16);
     const wb = window.workbench;
     defer window.deinit();
-    try wb.enableLanguageFeatures();
+    try wb.language_extensions.enable();
     const service = &wb.marker_service;
     const tab = wb.activeTab() orelse return error.TestExpectedTab;
     var resource = markers_mod.Resource.fromUri(allocator, tab.editor.model.uri()) catch return error.TestUnexpectedResult;
@@ -4144,7 +4144,7 @@ test "Workbench: panel composite bar hosts Problems beside the Terminal" {
     defer workbench_window.deinit();
     try workbench.initSidebar(root);
     pumpSidebarForTests(workbench);
-    try workbench.enableLanguageFeatures();
+    try workbench.language_extensions.enable();
     try std.testing.expect(!workbench.geometry().panelShown());
 
     const service = &workbench.marker_service;
@@ -7322,7 +7322,7 @@ test "Workbench: settings JSON ignores unrelated application files" {
     const window = try TestWindow.init(allocator, std.testing.io, &.{}, 110, 24);
     defer window.deinit();
     const workbench = window.workbench;
-    try workbench.enableLanguageFeatures();
+    try workbench.language_extensions.enable();
     try workbench.editor_api.openEditor(path, .{});
     const tab = workbench.activeTab() orelse return error.TestUnexpectedResult;
     try std.testing.expect(tab.editor.getContribution(SettingsEditorContribution).?.current_renderer == null);
@@ -7346,7 +7346,7 @@ test "Workbench: settings JSON follows workspace state and recognizes only the s
     const window = try TestWindow.init(a, io, &.{}, 110, 24);
     defer window.deinit();
     const wb = window.workbench;
-    try wb.enableLanguageFeatures();
+    try wb.language_extensions.enable();
     try wb.editor_api.openEditor(folder_path, .{ .pinned = true });
     const folder = wb.activeTab().?.editor.getContribution(SettingsEditorContribution).?;
     try std.testing.expect(folder.current_renderer == null);
@@ -7383,7 +7383,7 @@ test "Workbench: settings JSON publishes hints, shows hover and counts only real
     const editor = tab.editor;
     const contribution = editor.getContribution(SettingsEditorContribution) orelse return error.MissingContribution;
     const renderer = contribution.current_renderer orelse return error.MissingRenderer;
-    try workbench.enableLanguageFeatures();
+    try workbench.language_extensions.enable();
     const service = &workbench.marker_service;
     try editor.setCursorPosition(Position.init(2, 7));
     try std.testing.expectEqual(1, renderer.edit.ids.len);
@@ -9904,7 +9904,7 @@ test "Workbench: symbol navigation anchor resolves another document without chan
     const window = try TestWindow.init(a, io, &.{source}, 90, 24);
     defer window.deinit();
     const wb = window.workbench;
-    try wb.enableLanguageFeatures();
+    try wb.language_extensions.enable();
     const Probe = struct {
         calls: usize = 0,
         position: Position = .init(1, 1),
@@ -10026,7 +10026,7 @@ test "Workbench: LSP navigation, references and symbol picker" {
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
     try eventuallyContributions(workbench);
-    try workbench.enableLanguageFeatures();
+    try workbench.language_extensions.enable();
     const features = workbench.language_extensions.features.?;
     var context: usize = 0;
     const definition_registration = try features.definition_provider.register(.{ .language = "*" }, .{
@@ -10151,7 +10151,7 @@ test "Workbench: LSP no-result message keeps the word" {
     const workbench_window = try TestWindow.init(allocator, io, &.{path}, 40, 10);
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
-    try workbench.enableLanguageFeatures();
+    try workbench.language_extensions.enable();
     const features = workbench.language_extensions.features.?;
     var context: u8 = 0;
     const registration = try features.definition_provider.register(.{ .language = "*" }, .{
@@ -10195,7 +10195,7 @@ test "Workbench: F12 and Shift+F12 dispatch through keybindings" {
     const workbench_window = try TestWindow.init(allocator, io, &.{path}, 40, 10);
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
-    try workbench.enableLanguageFeatures();
+    try workbench.language_extensions.enable();
     const features = workbench.language_extensions.features.?;
     var context: u8 = 0;
     const definition_registration = try features.definition_provider.register(.{ .language = "*" }, .{
@@ -10258,7 +10258,7 @@ test "Workbench: same-file navigation reuses the current editor across path form
     const workbench_window = try TestWindow.init(allocator, io, &.{path}, 60, 12);
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
-    try workbench.enableLanguageFeatures();
+    try workbench.language_extensions.enable();
     const registration = try workbench.language_extensions.features.?.definition_provider.register(.{ .language = "*" }, .{
         .context = &context,
         .provide_definition = Fake.definition,
@@ -11559,7 +11559,7 @@ test "Workbench: content widgets show diagnostics in a rounded hover" {
     defer workbench_window.deinit();
     try workbench.initSidebar(root);
     pumpSidebarForTests(workbench);
-    try workbench.enableLanguageFeatures();
+    try workbench.language_extensions.enable();
     const service = &workbench.marker_service;
     const tab = workbench.activeTab() orelse return error.TestExpectedTab;
 
@@ -12149,7 +12149,7 @@ test "Workbench: breadcrumb symbol filtering survives editor group focus changes
     defer workbench_window.deinit();
     try eventuallyContributions(workbench);
     try workbench.setUserSettingsPaths(&.{settings});
-    try workbench.enableLanguageFeatures();
+    try workbench.language_extensions.enable();
     const registration = try workbench.language_extensions.features.?.document_symbol_provider.register(.{ .language = "*" }, .{
         .context = workbench,
         .provide_document_symbols = Symbols.provide,
@@ -17340,7 +17340,7 @@ test "Markdown client follows workspace and configuration events without an edit
     const settings = try seedFile(a, std.testing.io, &tmp, "settings.json", "{}");
     defer a.free(settings);
     try wb.setUserSettingsPaths(&.{settings});
-    try wb.enableLanguageFeatures();
+    try wb.language_extensions.enable();
     const markdown = wb.language_extensions.markdown_extension.?.adapter.features;
     try std.testing.expectEqual(0, markdown.workspace_folders.len);
     try wb.workspace.addFolder(root);
@@ -17361,7 +17361,7 @@ test "In-process language clients track shared models without an editor" {
     const resolver = &wb.text_model_resolver;
     const uri = try std.Uri.parse("test-language:/first.txt");
     var first = try resolver.createResolvedModelReference(uri, "first.txt", "one", true);
-    try wb.enableLanguageFeatures();
+    try wb.language_extensions.enable();
     const json = wb.language_extensions.json.?.features.?;
     const markdown = wb.language_extensions.markdown_extension.?.adapter.features;
     try std.testing.expectEqual(1, json.documents.items.len);
@@ -17435,7 +17435,7 @@ test "Code editor service publishes registration changes after updating live edi
     try std.testing.expectEqual(1, probe.diff_added);
     const widget = wb.activeTab().?.diff.?.widget;
     try std.testing.expect(widget.breadcrumbs_factory == null);
-    try wb.enableLanguageFeatures();
+    try wb.language_extensions.enable();
     try std.testing.expect(widget.breadcrumbs_factory != null);
     const paste = wb.language_extensions.editor_features.?.paste_drop.?;
     try std.testing.expect(paste.findBinding(widget.original_editor) != null);
@@ -17465,7 +17465,7 @@ test "Copy metadata follows text focus across both diff editors" {
     const window = try TestWindow.init(allocator, io, &.{}, 100, 20);
     defer window.deinit();
     const wb = window.workbench;
-    try wb.enableLanguageFeatures();
+    try wb.language_extensions.enable();
     try wb.editors.openSnapshotDiff(wb.view_factory, io, null, path, "one", "two", "original", "modified");
     const diff = wb.activeTab().?.diff.?.widget;
     var frame: std.Io.Writer.Allocating = .init(allocator);
@@ -17646,7 +17646,7 @@ test "Diff editor commands: CodeLens action uses the active provider context and
     const window = try TestWindow.init(a, io, &.{}, 100, 12);
     defer window.deinit();
     const wb = window.workbench;
-    try wb.enableLanguageFeatures();
+    try wb.language_extensions.enable();
     try wb.editors.openSnapshotDiff(wb.view_factory, io, null, path, "old", "new", "Original", "Modified");
     const tab = wb.activeTab().?;
     const widget = tab.diff.?.widget;
@@ -17751,7 +17751,7 @@ test "Diff editor commands: Quick Fix queries the focused real model and execute
     const window = try TestWindow.init(a, io, &.{}, 100, 12);
     defer window.deinit();
     const wb = window.workbench;
-    try wb.enableLanguageFeatures();
+    try wb.language_extensions.enable();
     try wb.editors.openSnapshotDiff(wb.view_factory, io, null, path, "old", "new", "Original", "Modified");
     const tab = wb.activeTab().?;
     const widget = tab.diff.?.widget;
@@ -18349,7 +18349,7 @@ test "Diff editor commands: active workspace snippet edits preserve tabstops and
     const window = try TestWindow.init(a, io, &.{second_path}, 100, 24);
     defer window.deinit();
     const wb = window.workbench;
-    try wb.enableLanguageFeatures();
+    try wb.language_extensions.enable();
     const second = wb.activeTab().?.editor.model;
     try wb.initSidebar(root);
     pumpSidebarForTests(wb);
@@ -19233,7 +19233,7 @@ test "Workbench: git scm integration opens Graph Open Changes as a real virtuali
     try wb.initSidebar(root);
     pumpSidebarForTests(wb);
     try git_fixture.init(wb);
-    try wb.enableLanguageFeatures();
+    try wb.language_extensions.enable();
     try wb.setUserConfigurationValue("diffEditor.codeLens", .{ .bool = true });
     const graph = wb.scm.history orelse return error.TestExpectedHistoryView;
     try graph.refresh(.reload);
@@ -20937,7 +20937,7 @@ test "Workbench: Git activation keeps command and provider bindings through enab
     const window = try TestWindow.initWithOptions(allocator, std.testing.io, &.{}, 80, 24, .{ .initial_user_settings_paths = &.{settings} }, null);
     defer window.deinit();
     const wb = window.workbench;
-    try wb.enableLanguageFeatures();
+    try wb.language_extensions.enable();
     try git_fixture.init(wb);
     const extension = &wb.git_extension;
     try std.testing.expect(extension.base != null);
@@ -21290,7 +21290,7 @@ test "Diff editor commands: marker hover opens related locations from both real 
     const window = try TestWindow.init(a, io, &.{}, 120, 28);
     defer window.deinit();
     const wb = window.workbench;
-    try wb.enableLanguageFeatures();
+    try wb.language_extensions.enable();
     try wb.editors.openSnapshotDiff(wb.view_factory, io, null, path, "original", "modified", "Original", "Modified");
     const tab = wb.activeTab().?;
     const diff = tab.diff.?.widget;
@@ -21413,7 +21413,7 @@ test "Diff editor commands: marker hover queries the full diagnostic and transfe
     const window = try TestWindow.init(a, io, &.{}, 120, 28);
     defer window.deinit();
     const wb = window.workbench;
-    try wb.enableLanguageFeatures();
+    try wb.language_extensions.enable();
     try wb.editors.openSnapshotDiff(wb.view_factory, io, null, path, "old line\nsecond line", "new line\nsecond line", "Original", "Modified");
     const tab = wb.activeTab().?;
     const diff = tab.diff.?.widget;
@@ -21527,7 +21527,7 @@ test "Diff editor commands: View Problem mounts marker navigation and follows li
     const window = try TestWindow.init(a, io, &.{}, 120, 32);
     defer window.deinit();
     const wb = window.workbench;
-    try wb.enableLanguageFeatures();
+    try wb.language_extensions.enable();
     try wb.editors.openSnapshotDiff(wb.view_factory, io, null, path, "original\nsecond line\nthird", "modified\nsecond line\nthird", "Original", "Modified");
     const tab = wb.activeTab().?;
     const diff = tab.diff.?.widget;
@@ -21632,7 +21632,7 @@ test "Diff editor commands: marker hover menu actions inherit workbench context 
     const window = try TestWindow.init(a, io, &.{}, 120, 28);
     defer window.deinit();
     const wb = window.workbench;
-    try wb.enableLanguageFeatures();
+    try wb.language_extensions.enable();
     try wb.editors.openSnapshotDiff(wb.view_factory, io, null, path, "original", "modified", "Original", "Modified");
     const diff = wb.activeTab().?.diff.?.widget;
     var options = diff.currentOptions();
@@ -21704,7 +21704,7 @@ test "Diff editor commands: accessible hover uses the focused real pane and upda
     const window = try TestWindow.init(a, io, &.{}, 120, 28);
     defer window.deinit();
     const wb = window.workbench;
-    try wb.enableLanguageFeatures();
+    try wb.language_extensions.enable();
     try wb.editors.openSnapshotDiff(wb.view_factory, io, null, path, "original", "modified", "Original", "Modified");
     const diff = wb.activeTab().?.diff.?.widget;
     var provider: Provider = .{ .original = diff.originalModel() };
@@ -22082,7 +22082,7 @@ test "Workbench: closing a diff cancels its outstanding JSON hover" {
     const window = try TestWindow.init(a, io, &.{path}, 120, 24);
     defer window.deinit();
     const wb = window.workbench;
-    try wb.enableLanguageFeatures();
+    try wb.language_extensions.enable();
     try wb.editors.openSnapshotDiff(wb.view_factory, io, null, path, "{\"word\":1}", "{\"word\":2}", "Original", "Modified");
     const deadline = time_compat.milliTimestamp(io) + 5000;
     while (wb.language_extensions.json.?.client == null and time_compat.milliTimestamp(io) < deadline) {
@@ -22107,7 +22107,7 @@ test "Workbench: JSON activation follows a language change on an unmounted model
     const window = try TestWindow.init(std.testing.allocator, io, &.{}, 80, 20);
     defer window.deinit();
     const wb = window.workbench;
-    try wb.enableLanguageFeatures();
+    try wb.language_extensions.enable();
     var reference = try wb.text_model_resolver.createResolvedModelReference(try std.Uri.parse("test-language:/activation.txt"), "activation.txt", "{}", true);
     defer reference.dispose();
     try std.testing.expectEqual(0, wb.tabCount());
@@ -22141,7 +22141,7 @@ test "Workbench: JSON lazy activation, completion, and formatting use the window
     const window = try TestWindow.init(a, io, &.{path}, 80, 20);
     defer window.deinit();
     const wb = window.workbench;
-    try wb.enableLanguageFeatures();
+    try wb.language_extensions.enable();
 
     // Lazy in-process JSON activation completes via the window dispatcher without blocking.
     const start_deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
@@ -22215,7 +22215,7 @@ test "Workbench: JSON settings refresh diagnostics on open tabs without polling"
     defer window.deinit();
     const wb = window.workbench;
     try wb.setUserSettingsPaths(&.{settings_path});
-    try wb.enableLanguageFeatures();
+    try wb.language_extensions.enable();
 
     const editor = wb.activeTab().?.editor;
     const json_features = wb.language_extensions.json.?.features orelse return error.MissingJsonFeatures;
@@ -22728,7 +22728,7 @@ test "Workbench: status bar renders Nerd Font codicons and updates on iconMode c
     try workbench.setUserSettingsPaths(&.{settings_file});
     try workbench.initSidebar(root);
     pumpSidebarForTests(workbench);
-    try workbench.enableLanguageFeatures();
+    try workbench.language_extensions.enable();
     workbench.applyThemeSettings();
 
     // Entries added after applyThemeSettings() must inherit the active theme
@@ -24642,7 +24642,7 @@ test "Remaining commands: symbol peek and open to side use provider targets" {
     const window = try TestWindow.init(allocator, io, &.{path}, 80, 20);
     defer window.deinit();
     const wb = window.workbench;
-    try wb.enableLanguageFeatures();
+    try wb.language_extensions.enable();
     const Fake = struct {
         fn definition(_: *anyopaque, a: Allocator, model: ITextModel, _: Position, _: CancellationToken) ![]languages.LocationLink {
             const links = try a.alloc(languages.LocationLink, 1);
@@ -24717,7 +24717,7 @@ test "Workbench: markdown document links navigate with the open link command" {
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
     try eventuallyContributions(workbench);
-    try workbench.enableLanguageFeatures();
+    try workbench.language_extensions.enable();
 
     const tab = workbench.activeTab().?;
     try tab.ensureControllers();
@@ -24782,7 +24782,7 @@ test "Workbench: markdown validation publishes and clears markers" {
     var settings_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const settings_length = try tmp.dir.realPathFile(io, "settings.json", &settings_buffer);
     try workbench.setUserSettingsPaths(&.{settings_buffer[0..settings_length]});
-    try workbench.enableLanguageFeatures();
+    try workbench.language_extensions.enable();
 
     const tab = workbench.activeTab().?;
     try tab.ensureControllers();
@@ -24830,7 +24830,7 @@ test "Workbench: deinit with active markdown diagnostics unregisters marker list
     var settings_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const settings_length = try tmp.dir.realPathFile(io, "settings.json", &settings_buffer);
     try workbench.setUserSettingsPaths(&.{settings_buffer[0..settings_length]});
-    try workbench.enableLanguageFeatures();
+    try workbench.language_extensions.enable();
 
     const tab = workbench.activeTab().?;
     try tab.ensureControllers();
@@ -24876,7 +24876,7 @@ test "Workbench: watched markdown target change revalidates open document diagno
     var settings_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const settings_length = try tmp.dir.realPathFile(io, "settings.json", &settings_buffer);
     try workbench.setUserSettingsPaths(&.{settings_buffer[0..settings_length]});
-    try workbench.enableLanguageFeatures();
+    try workbench.language_extensions.enable();
 
     const tab = workbench.activeTab().?;
     try tab.ensureControllers();
@@ -24948,7 +24948,7 @@ test "Workbench: markdown workspace symbols provider answers quick access" {
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
     try workbench.setWorkspaceFolders(&.{root});
-    try workbench.enableLanguageFeatures();
+    try workbench.language_extensions.enable();
 
     const providers = try workbench.quick_access.workspace_symbols.all(allocator);
     defer allocator.free(providers);
@@ -25005,7 +25005,7 @@ test "Workbench: markdown find file references command shows workspace reference
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
     try workbench.setWorkspaceFolders(&.{root});
-    try workbench.enableLanguageFeatures();
+    try workbench.language_extensions.enable();
 
     const file_references = @import("../extensions/markdown-language-features/src/languageFeatures/fileReferences.zig");
     try std.testing.expect(workbench.commands.get(file_references.id) != null);
@@ -25052,7 +25052,7 @@ test "Workbench: markdown links open beside when configured" {
     try workbench.setUserSettingsPaths(&.{settings_buffer[0..settings_length]});
     const configuration = @import("../vs/platform/configuration/common/configuration.zig");
     try workbench.configuration_api.updateValue("markdown.links.openLocation", .{ .string = "beside" }, configuration.ConfigurationTarget.USER);
-    try workbench.enableLanguageFeatures();
+    try workbench.language_extensions.enable();
 
     const tab = workbench.activeTab().?;
     try tab.ensureControllers();
@@ -25099,7 +25099,7 @@ fn checkMarkdownRename(contents: []const u8, character: i64, column: usize, swit
     const workbench_window = try TestWindow.init(allocator, io, &.{path}, 100, 24);
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
-    try workbench.enableLanguageFeatures();
+    try workbench.language_extensions.enable();
     const tab = workbench.activeTab().?;
     try tab.ensureControllers();
 
@@ -25508,7 +25508,7 @@ test "Workbench: viewport semantic tokens defer configuration reads on scroll" {
     const window = try TestWindow.init(a, io, &.{path}, 80, 12);
     defer window.deinit();
     const wb = window.workbench;
-    try wb.enableLanguageFeatures();
+    try wb.language_extensions.enable();
     const editor = wb.activeTab().?.editor;
     const viewport = editor.getContribution(@import("../vs/editor/contrib/semanticTokens/browser/viewportSemanticTokens.zig").ViewportSemanticTokensContribution).?;
     const feature = viewport.services.?.document;
@@ -25755,7 +25755,7 @@ test "Workbench: language hover preserves provider content and copies only the s
     const window = try TestWindow.init(a, io, &.{path}, 100, 26);
     defer window.deinit();
     const wb = window.workbench;
-    try wb.enableLanguageFeatures();
+    try wb.language_extensions.enable();
     const editor = wb.activeTab().?.editor;
     var frame: std.Io.Writer.Allocating = .init(a);
     defer frame.deinit();
@@ -25874,7 +25874,7 @@ test "Workbench: markdown selection in hover excludes controls and copies partia
     const window = try TestWindow.init(a, io, &.{path}, 100, 26);
     defer window.deinit();
     const wb = window.workbench;
-    try wb.enableLanguageFeatures();
+    try wb.language_extensions.enable();
     var provider: u8 = 0;
     const registration = try wb.language_extensions.features.?.hover_provider.register(.{ .language = "zig" }, .{ .context = &provider, .provide_hover = Provider.provide });
     defer registration.dispose();

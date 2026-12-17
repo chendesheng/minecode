@@ -240,7 +240,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const workbench_window = try TestWindow.init(allocator, io, &.{path_buffer[0..path_len]}, 80, 24);
             const workbench = workbench_window.workbench;
             defer workbench_window.deinit();
-            try workbench.enableLanguageFeatures();
+            try workbench.language_extensions.enable();
 
             const Completion = struct {
                 fn provide(_: *anyopaque, _: std.mem.Allocator, _: ITextModel, _: Position, _: completion.CompletionContext, _: CancellationToken) !completion.CompletionList {

@@ -3366,7 +3366,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const window = try TestWindow.init(allocator, io, &.{file}, 100, 30);
             defer window.deinit();
             window.workbench.setDeclarativeExtensions(&catalog);
-            try window.workbench.enableLanguageFeatures();
+            try window.workbench.language_extensions.enable();
             const tab = window.workbench.activeTab() orelse return error.MissingEditor;
             const editor = tab.editor;
             try editor.setCursorPosition(Position.init(1, 5));
@@ -3432,7 +3432,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             workbench.setDeclarativeExtensions(&catalog);
             try workbench.setWorkspaceFolders(&.{workspace});
             try workbench.openPath(file);
-            try workbench.enableLanguageFeatures();
+            try workbench.language_extensions.enable();
             const editor = workbench.activeTab().?.editor;
             const model = editor.model;
             try std.testing.expectEqualStrings("javascript", model.getLanguageId());
@@ -3566,7 +3566,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             workbench.applyThemeSettings();
             try workbench.scm.mount();
             try workbench.openPath(file);
-            try workbench.enableLanguageFeatures();
+            try workbench.language_extensions.enable();
             for (other_extensions) |extension| {
                 if (std.mem.eql(u8, std.fs.path.basename(extension.path), "git")) {
                     try workbench.git_extension.register(workbench.instantiation, null);
@@ -6277,7 +6277,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const window = try TestWindow.init(a, io, &.{ source_path, target_path }, 80, 24);
             defer window.deinit();
             const wb = window.workbench;
-            try wb.enableLanguageFeatures();
+            try wb.language_extensions.enable();
             try wb.openPath(source_path);
             const source = wb.activeTab().?.editor;
             try wb.openPath(target_path);
@@ -6384,7 +6384,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const workbench_window = try TestWindow.init(allocator, io, &.{relative}, 80, 24);
             const workbench = workbench_window.workbench;
             defer workbench_window.deinit();
-            try workbench.enableLanguageFeatures();
+            try workbench.language_extensions.enable();
 
             var extension_host = try Extensions.init(allocator, io, workbench.extensionHostServices(), &.{.{ .path = "host/test-fixtures/language-features", .is_under_development = true, .explicit_proposed_api = true }}, ".cache-ext/data-language-fixture", "host/dist");
             defer extension_host.deinit();
@@ -7127,7 +7127,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const window = try TestWindow.init(a, io, &.{path}, 100, 30);
             defer window.deinit();
             const workbench = window.workbench;
-            try workbench.enableLanguageFeatures();
+            try workbench.language_extensions.enable();
             const editor = workbench.activeTab().?.editor;
             const registry = &workbench.language_extensions.features.?.code_lens_provider;
             try std.testing.expect(!registry.has(editor.model));
@@ -7208,7 +7208,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const workbench = window.workbench;
             try workbench.setWorkspaceFolders(&.{root});
             try workbench.openPath(path);
-            try workbench.enableLanguageFeatures();
+            try workbench.language_extensions.enable();
             try workbench.registerThemeSources(&.{.{ .root = root, .id = "Mock LSP Semantic Theme", .settings_id = "Mock LSP Semantic Theme", .label = "Mock LSP Semantic Theme", .ui_theme = "vs-dark", .path = "theme.json" }});
             workbench.applyThemeSettings();
             // Start with the document already open, as on an interactive restart.
@@ -7663,7 +7663,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const workbench_window = try TestWindow.init(allocator, io, &.{relative}, 80, 24);
             const workbench = workbench_window.workbench;
             defer workbench_window.deinit();
-            try workbench.enableLanguageFeatures();
+            try workbench.language_extensions.enable();
 
             var extension_host = try Extensions.init(
                 allocator,
@@ -7746,7 +7746,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const window = try TestWindow.init(a, io, &.{path}, 120, 24);
             defer window.deinit();
             const wb = window.workbench;
-            try wb.enableLanguageFeatures();
+            try wb.language_extensions.enable();
             const extensions = try Extensions.init(a, io, wb.extensionHostServices(), &.{.{ .path = "host/test-fixtures/language-features", .is_under_development = true, .explicit_proposed_api = true }}, ".cache-ext/data-diff-lens-fixture", "host/dist");
             defer extensions.deinit();
             try wb.editors.openSnapshotDiff(wb.view_factory, io, null, path, "{\"old\":1}", "{\"new\":2}", "Original", "Modified");
@@ -7807,7 +7807,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const window = try TestWindow.init(a, io, &.{path}, 120, 24);
             defer window.deinit();
             const wb = window.workbench;
-            try wb.enableLanguageFeatures();
+            try wb.language_extensions.enable();
             const extensions = try Extensions.init(a, io, wb.extensionHostServices(), &.{.{ .path = "host/test-fixtures/language-features", .is_under_development = true, .explicit_proposed_api = true }}, ".cache-ext/data-diff-highlight-fixture", "host/dist");
             defer extensions.deinit();
             try wb.editors.openSnapshotDiff(wb.view_factory, io, null, path, "{\"word\":1}", "{\"word\":2}", "Original", "Modified");
@@ -7974,7 +7974,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const window = try TestWindow.init(a, io, &.{path}, 120, 24);
             defer window.deinit();
             const wb = window.workbench;
-            try wb.enableLanguageFeatures();
+            try wb.language_extensions.enable();
             const extensions = try Extensions.init(a, io, wb.extensionHostServices(), &.{.{ .path = "host/test-fixtures/language-features", .is_under_development = true, .explicit_proposed_api = true }}, ".cache-ext/data-diff-hover-fixture", "host/dist");
             defer extensions.deinit();
             try wb.editors.openSnapshotDiff(wb.view_factory, io, null, path, "{\"word\":1}", "{\"word\":2}", "HoverOriginal", "HoverModified");
@@ -8147,7 +8147,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const window = try TestWindow.init(a, io, &.{path}, 100, 30);
             defer window.deinit();
             const wb = window.workbench;
-            try wb.enableLanguageFeatures();
+            try wb.language_extensions.enable();
             const quick_diff = @import("../../contrib/scm/common/quickDiff.zig");
             const native = struct {
                 fn original(_: *anyopaque, allocator: Allocator, _: std.Uri) !?quick_diff.Original {
@@ -8283,7 +8283,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const window = try TestWindow.init(a, io, &.{bootstrap}, 120, 24);
             defer window.deinit();
             const wb = window.workbench;
-            try wb.enableLanguageFeatures();
+            try wb.language_extensions.enable();
             const extensions = try Extensions.init(a, io, wb.extensionHostServices(), &.{.{ .path = "host/test-fixtures/language-features", .is_under_development = true, .explicit_proposed_api = true }}, ".cache-ext/data-multi-diff-fixture", "host/dist");
             defer extensions.deinit();
             const features = wb.language_extensions.features.?;
@@ -8585,7 +8585,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             workbench.applyThemeSettings();
             try workbench.setWorkspaceFolders(&.{repo});
             try workbench.openPath(source_path);
-            try workbench.enableLanguageFeatures();
+            try workbench.language_extensions.enable();
             const editor = workbench.activeTab().?.editor;
             const model = editor.model;
             try std.testing.expectEqualStrings("zig", model.getLanguageId());
@@ -8905,7 +8905,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             } else {
                 try workbench.openPath(document_path);
             }
-            try workbench.enableLanguageFeatures();
+            try workbench.language_extensions.enable();
             try workbench.registerThemeSources(&.{.{ .root = root, .id = "LSP Semantic Fixture", .settings_id = "LSP Semantic Fixture", .label = "LSP Semantic Fixture", .ui_theme = "vs-dark", .path = "theme.json" }});
             workbench.applyThemeSettings();
             var services = workbench.extensionHostServices();
@@ -9330,7 +9330,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const workbench_window = try TestWindow.init(allocator, io, &.{path_buffer[0..path_length]}, 100, 30);
             const workbench = workbench_window.workbench;
             defer workbench_window.deinit();
-            try workbench.enableLanguageFeatures();
+            try workbench.language_extensions.enable();
             var extension_host = try Extensions.init(
                 allocator,
                 io,
@@ -9531,7 +9531,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const workbench_window = try TestWindow.init(allocator, io, &.{path_buffer[0..path_length]}, 100, 30);
             const workbench = workbench_window.workbench;
             defer workbench_window.deinit();
-            try workbench.enableLanguageFeatures();
+            try workbench.language_extensions.enable();
             var extension_host = try Extensions.init(
                 allocator,
                 io,
@@ -9699,7 +9699,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const workbench = workbench_window.workbench;
             defer workbench_window.deinit();
             workbench.setDeclarativeExtensions(&catalog);
-            try workbench.enableLanguageFeatures();
+            try workbench.language_extensions.enable();
             // The declarative-only Lua extension participates in the same
             // description registry as the executable completion provider.
             var extensions = try Extensions.init(allocator, io, workbench.extensionHostServices(), &.{ extension, .{ .path = "vscode/extensions/lua", .is_builtin = true } }, ".cache-ext/test-" ++ name, "host/dist");
@@ -9810,7 +9810,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const workbench_window = try TestWindow.init(allocator, io, &.{path}, 100, 30);
             const workbench = workbench_window.workbench;
             defer workbench_window.deinit();
-            try workbench.enableLanguageFeatures();
+            try workbench.language_extensions.enable();
             try tmp.dir.writeFile(io, .{ .sub_path = "settings.json", .data = "{}" });
             const settings_path = try tmp.dir.realPathFileAlloc(io, "settings.json", allocator);
             defer allocator.free(settings_path);

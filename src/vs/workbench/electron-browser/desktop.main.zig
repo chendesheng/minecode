@@ -124,7 +124,15 @@ pub const DesktopMain = struct {
         const instantiation = try window.core.startup(&window.services);
         window.native_window = try instantiation.createInstance(native_window.NativeWindow, native_window.NativeWindow.descriptor);
         try instantiation.invokeFunction(desktop_main.LanguageExtensions.start, .{
-            &window.language_extensions, window.worker_io, &window.text_model_resolver, &window.configuration_binding,
+            &window.language_extensions,
+            desktop_main.LanguageExtensions.Options{
+                .io = window.io,
+                .worker_io = window.worker_io,
+                .resolver = &window.text_model_resolver,
+                .symbols = &window.quick_access.workspace_symbols,
+                .configuration = &window.configuration_binding,
+                .load_settings = .{ .context = window, .run = Workbench.loadSettings },
+            },
         });
         return instantiation;
     }
@@ -860,7 +868,7 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
             try service.attachUpdateChecks(workbench.configuration_api, workbench.lifecycle_api, workbench.core.storage_api);
         }
         workbench.enableAsyncTokenization();
-        workbench.enableLanguageFeatures() catch |err| report(log_service, "language features unavailable: {s}", .{@errorName(err)});
+        workbench.language_extensions.enable() catch |err| report(log_service, "language features unavailable: {s}", .{@errorName(err)});
     }
     try workbench.setKeybindingsPaths(profile.keybindings_paths);
     if (profile.user_data_dir) |dir| workbench.terminal_controller.tabbed_view.setProfileStorage(workbench.allocator, workbench.io, dir) catch {};

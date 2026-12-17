@@ -737,14 +737,8 @@ pub const TerminalWorkbench = struct {
             .statusbar = &self.statusbar_api,
             .layout = &self.layout_api,
             .link_host = .{
-                .context = self,
-                .get_client = struct {
-                    fn get(context: *anyopaque) !*@import("../services/language/common/markdownLanguageClient.zig").Client {
-                        const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        try host.enableLanguageFeatures();
-                        return host.language_extensions.markdownClient();
-                    }
-                }.get,
+                .context = &self.language_extensions,
+                .get_client = workbench_desktop_main.LanguageExtensions.markdownClient,
                 .opener = &self.opener_api,
                 .models = self.text_model_api,
                 .commands = &self.commands.platform,
@@ -1064,12 +1058,7 @@ pub const TerminalWorkbench = struct {
             .window = &self.window_events,
             .host = .{
                 .context = self,
-                .ensure_configuration = struct {
-                    fn run(context: *anyopaque) !void {
-                        const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        try host.ensureConfiguration();
-                    }
-                }.run,
+                .ensure_configuration = loadSettings,
                 .configure_tab = struct {
                     fn run(context: *anyopaque, tab: *Tab) void {
                         const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
@@ -2459,12 +2448,9 @@ pub const TerminalWorkbench = struct {
 
     pub const OpenOptions = editor_service_mod.OpenOptions;
 
-    /// Shared by normal startup and the first Markdown preview request.
-    pub fn enableLanguageFeatures(self: *TerminalWorkbench) !void {
+    pub fn loadSettings(context: *anyopaque) !void {
+        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         try self.ensureConfiguration();
-        try self.instantiation.invokeFunction(workbench_desktop_main.LanguageExtensions.activate, .{
-            &self.language_extensions, self.io, self.worker_io, &self.text_model_resolver, &self.quick_access.workspace_symbols,
-        });
     }
 
     /// Applies declarative language/grammar contributions to the open tabs and

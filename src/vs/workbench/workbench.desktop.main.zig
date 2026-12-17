@@ -54,19 +54,50 @@ pub const LanguageExtensions = struct {
     json: ?JsonLanguageRuntime = null,
     markdown_extension: ?markdown.Extension = null,
 
+    options: Options = undefined,
+    owner: ?*InstantiationService = null,
+
     const Resolver = @import("services/textmodelResolver/common/textModelResolverService.zig").TextModelResolverService;
     const Symbols = @import("contrib/search/common/search.zig").WorkspaceSymbolProviderRegistry;
     const Accessor = @import("../platform/instantiation/common/instantiation.zig").ServicesAccessor;
 
-    pub fn start(accessor: Accessor, self: *LanguageExtensions, worker_io: std.Io, resolver: *Resolver, binding: *@import("services/configuration/browser/configurationService.zig").ConfigurationServiceBinding) !void {
+    pub const Options = struct {
+        io: std.Io,
+        worker_io: std.Io,
+        resolver: *Resolver,
+        symbols: *Symbols,
+        configuration: *@import("services/configuration/browser/configurationService.zig").ConfigurationServiceBinding,
+        load_settings: struct {
+            context: *anyopaque,
+            run: *const fn (*anyopaque) anyerror!void,
+        },
+    };
+
+    pub fn start(accessor: Accessor, self: *LanguageExtensions, options: Options) !void {
+        const instantiation = try accessor.get(@import("../platform/instantiation/common/instantiationService.zig").instantiation_service_id);
         self.json = @as(JsonLanguageRuntime, undefined);
         errdefer self.json = null;
-        try JsonLanguageRuntime.startClient(accessor, &self.json.?, worker_io, resolver, binding);
+        try JsonLanguageRuntime.startClient(accessor, &self.json.?, options.worker_io, options.resolver, options.configuration);
+        self.options = options;
+        self.owner = instantiation;
     }
 
-    pub fn activate(accessor: Accessor, self: *LanguageExtensions, io: std.Io, worker_io: std.Io, resolver: *Resolver, symbols: *Symbols) !void {
+    /// Shared by desktop startup and the first Markdown preview link.
+    pub fn enable(self: *LanguageExtensions) !void {
+        const owner = self.owner orelse return error.LanguageFeaturesUnavailable;
         if (self.editor_features != null) return;
-        const instantiation = try accessor.get(@import("../platform/instantiation/common/instantiationService.zig").instantiation_service_id);
+        const settings = self.options.load_settings;
+        try settings.run(settings.context);
+        try owner.invokeFunction(activate, .{self});
+    }
+
+    fn activate(accessor: Accessor, self: *LanguageExtensions) !void {
+        if (self.editor_features != null) return;
+        const instantiation = self.owner orelse return error.LanguageFeaturesUnavailable;
+        const io = self.options.io;
+        const worker_io = self.options.worker_io;
+        const resolver = self.options.resolver;
+        const symbols = self.options.symbols;
         const window = instantiation.idle_queue orelse return error.MissingWindowQueue;
         const providers = try common.createEditorFeatures(accessor, instantiation.allocator, io);
         errdefer providers.deinit();
@@ -91,12 +122,15 @@ pub const LanguageExtensions = struct {
         self.features = providers.features;
     }
 
-    pub fn markdownClient(self: *LanguageExtensions) !*@import("services/language/common/markdownLanguageClient.zig").Client {
+    pub fn markdownClient(context: *anyopaque) !*@import("services/language/common/markdownLanguageClient.zig").Client {
+        const self: *LanguageExtensions = @ptrCast(@alignCast(context));
+        try self.enable();
         const extension = if (self.markdown_extension) |*ext| ext else return error.LanguageFeaturesUnavailable;
         return extension.getClient();
     }
 
     pub fn stopListening(self: *LanguageExtensions) void {
+        self.owner = null;
         if (self.json) |*client| client.detach();
     }
 

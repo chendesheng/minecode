@@ -346,7 +346,7 @@ test "app: vim motions reach the hover before the extension key handler" {
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
     const tab = workbench.activeTab().?;
-    try workbench.enableLanguageFeatures();
+    try workbench.language_extensions.enable();
     var context: u8 = 0;
     const registration = try workbench.language_extensions.features.?.hover_provider.register(.{ .language = "*" }, .{ .context = &context, .provide_hover = TestHoverProvider.provide });
     defer registration.dispose();

@@ -37,7 +37,7 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
             defer window.deinit();
             const wb = window.workbench;
             try TestWindow.eventuallyContributions(wb);
-            try wb.enableLanguageFeatures();
+            try wb.language_extensions.enable();
             try wb.editors.openSnapshotDiff(wb.view_factory, io, null, path, "original", "value", "Original", "Modified");
             const diff = wb.activeTab().?.diff.?.widget;
             var provider: Provider = .{};
@@ -70,7 +70,7 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
             const wb = window.workbench;
             try TestWindow.eventuallyContributions(wb);
             try wb.setUserSettingsPaths(&.{settings});
-            try wb.enableLanguageFeatures();
+            try wb.language_extensions.enable();
             const tab = wb.activeTab().?;
             var provider: Provider = .{};
             const registration = try tab.editor.language_features.?.document_symbol_provider.register(.{ .language = "*" }, .{ .context = &provider, .provide_document_symbols = Provider.symbols });
