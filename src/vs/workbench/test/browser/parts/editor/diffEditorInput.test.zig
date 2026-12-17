@@ -44,6 +44,11 @@ test "DiffEditorInput forces descriptions only when they distinguish identical n
         defer diff.destroy();
         try testing.expectEqual(case[2], diff.base.capabilities & Capabilities.ForceDescription != 0);
         if (case[2]) {
+            const named = try DiffEditorInput.init(testing.allocator, "custom", null, &left, &right);
+            defer named.destroy();
+            try testing.expect(named.base.capabilities & Capabilities.ForceDescription == 0);
+            try testing.expect(diff.base.matches(.{ .input = &named.base }));
+            try testing.expect(named.base.matches(.{ .input = &diff.base }));
             try testing.expectEqualStrings("folder-a - folder-b", diff.base.getDescription(.LONG).?);
             try testing.expectEqualStrings("folder-a - folder-b", diff.base.getDescription(.MEDIUM).?);
         }

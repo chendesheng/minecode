@@ -288,10 +288,12 @@ pub const DiffEditorInput = struct {
 
     fn matches(base: *EditorInput, other: *EditorInput) bool {
         const self: *DiffEditorInput = @ptrCast(@alignCast(base.impl.?));
+        if (base == other) return true;
+        // Minecode currently opens text diffs only. The pin also compares
+        // forceOpenAsBinary, which is unspecified for both inputs here.
         const other_diff = is(other) orelse return false;
         return self.modified.matches(.{ .input = other_diff.modified }) and
-            self.original.matches(.{ .input = other_diff.original }) and
-            self.labels.force_description == other_diff.labels.force_description;
+            self.original.matches(.{ .input = other_diff.original });
     }
 };
 
