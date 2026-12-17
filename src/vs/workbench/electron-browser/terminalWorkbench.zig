@@ -298,7 +298,6 @@ pub const TerminalWorkbench = struct {
     label_service: @import("../services/label/common/labelService.zig").LabelService,
     label_api: @import("../../platform/label/common/label.zig").ILabelService,
     configuration: ?*ConfigurationService,
-    configuration_registry: ?*@import("../../platform/configuration/common/configurationRegistry.zig").ConfigurationRegistry = null,
     configuration_migrations: @import("../common/configuration.zig").ConfigurationMigrationWorkbenchContribution,
     configuration_binding: configuration_mod.ConfigurationServiceBinding,
     editor_configuration: @import("../browser/parts/editor/textEditor.zig").TextEditorConfiguration,
@@ -639,7 +638,6 @@ pub const TerminalWorkbench = struct {
         self.label_service = .{ .workspace = self.workspace };
         self.label_api = self.label_service.interface();
         self.configuration = null;
-        self.configuration_registry = null;
         self.configuration_migrations = .init(allocator);
         errdefer self.configuration_migrations.deinit();
         try @import("../workbench.common.main.zig").registerConfigurationMigrations(&self.configuration_migrations.registry);
@@ -1901,11 +1899,10 @@ pub const TerminalWorkbench = struct {
         self.configuration_binding.deinit();
         for (self.configuration_point_handlers) |handler| handler.dispose();
         self.terminal_controller.clearConfiguration();
+        self.preferences.deinit();
         if (self.configuration) |configuration| configuration.deinit();
         freeOwnedPaths(self.allocator, self.user_settings_paths);
         self.workspace.deinit();
-        self.preferences.deinit();
-        if (self.configuration_registry) |registry| registry.deinit();
         self.tab_focus.deinit();
         self.text_model_resolver.deinit();
         if (self.language_catalog) |catalog| catalog.deinit();
@@ -2027,7 +2024,6 @@ pub const TerminalWorkbench = struct {
             try self.configuration_migrations.bind(configuration);
         } else {
             self.workspace.swapWorkspace(replacement);
-            try self.ensureConfiguration();
         }
         self.multi_diff_opening.setMultiDiffWorkspace(self.workspace);
         self.search_window.setWorkspace(self.workspace);
@@ -2042,7 +2038,6 @@ pub const TerminalWorkbench = struct {
     }
 
     pub fn setUserConfigurationValue(self: *TerminalWorkbench, key: []const u8, value: ?std.json.Value) !void {
-        try self.ensureConfiguration();
         try self.configuration_api.updateValue(key, value, .USER);
     }
 
@@ -2061,7 +2056,6 @@ pub const TerminalWorkbench = struct {
             try self.configuration_migrations.bind(configuration);
         } else {
             freeOwnedPaths(self.allocator, previous);
-            try self.ensureConfiguration();
         }
         if (self.preferences.on_did_change_settings_resource) |*event| try event.fire({});
         self.layout.layout();
@@ -2073,44 +2067,21 @@ pub const TerminalWorkbench = struct {
         try self.user_keybindings.setPaths(paths, self.file_service_api);
     }
 
-    pub fn ensureConfiguration(self: *TerminalWorkbench) !void {
-        if (self.configuration != null) return;
-        self.configuration = try ConfigurationService.init(
-            self.allocator,
-            self.io,
-            self.workspace,
-            .{
-                .registry = self.configuration_registry,
-                .user_settings_paths = self.user_settings_paths,
-                .register_configuration = workbench_desktop_main.registerConfigurations,
-                .defaults_json = @import("../workbench.common.main.zig").configuration_defaults,
-                .extra_register_context = if (self.extension_points.catalog) |catalog| catalog else null,
-                .extra_register = if (self.extension_points.catalog != null) configuration_extension_point.registerInitialDefaults else null,
-            },
-        );
-        if (self.configuration_registry == null) {
-            // Like upstream's configuration registry, the extension schema
-            // and default registrations outlive workspace/profile models.
-            self.configuration_registry = self.configuration.?.registry;
-            self.configuration.?.owns_registry = false;
-            self.configuration_point_handlers = try configuration_extension_point.registerExtensionPoints(&self.extension_points, self.configuration_registry.?);
-        }
-        self.configuration.?.attachWindow(&self.window_events);
+    pub fn bindConfiguration(self: *TerminalWorkbench, configuration: *ConfigurationService) !void {
         // The preferences service is constructed before the configuration
         // service; attach the settings-editor dependencies once they exist.
         self.preferences.configuration = self.configuration_api;
-        self.preferences.registry = self.configuration.?.registry;
-        try self.configuration_binding.bind(self.configuration);
+        self.preferences.registry = configuration.registry;
+        try self.configuration_binding.bind(configuration);
         const themes = try self.ensureThemeService();
-        try themes.setConfiguration(self.configuration.?);
-        try self.git_extension.model.setConfiguration(self.configuration);
-        try self.markdown_previews.attachConfiguration(self.configuration.?);
-        if (self.search_window.view) |view| try view.attachConfiguration(self.configuration.?);
-        if (self.core.notification_controller) |controller| try controller.attachConfiguration(self.configuration);
-        try self.terminal_controller.setConfiguration(self.configuration.?);
-        self.configuration.?.watchSettings(self.file_service_api, self.async_io) catch {};
-        try self.breadcrumbs.attachServices(self.workspace, self.configuration);
-        try self.configuration_migrations.bind(self.configuration);
+        try themes.setConfiguration(configuration);
+        try self.git_extension.model.setConfiguration(configuration);
+        try self.markdown_previews.attachConfiguration(configuration);
+        if (self.search_window.view) |view| try view.attachConfiguration(configuration);
+        if (self.core.notification_controller) |controller| try controller.attachConfiguration(configuration);
+        try self.terminal_controller.setConfiguration(configuration);
+        try self.breadcrumbs.attachServices(self.workspace, configuration);
+        try self.configuration_migrations.bind(configuration);
     }
 
     pub fn workingCopyService(self: *TerminalWorkbench) *WorkingCopyService {
@@ -2135,7 +2106,6 @@ pub const TerminalWorkbench = struct {
     /// Mount native view adapters without choosing which pane is visible.
     /// Layout restores the active pane and visibility after storage is loaded.
     pub fn prepareSidebarFromWorkspace(self: *TerminalWorkbench) !void {
-        try self.ensureConfiguration();
         self.sidebar_part.attachActivityBar(&self.activity_bar_part);
     }
 

@@ -97,6 +97,28 @@ pub const DesktopMain = struct {
         return workbench;
     }
 
+    /// The context service is already stable when desktop services start.
+    /// Keep one configuration registry and model service for its lifetime,
+    /// including empty windows and subsequent workspace/profile changes.
+    fn createWorkspaceService(window: *Workbench) !void {
+        const extension_point = @import("../api/common/configurationExtensionPoint.zig");
+        const ConfigurationService = @import("../services/configuration/browser/configurationService.zig").ConfigurationService;
+        const configuration = try ConfigurationService.init(window.allocator, window.io, window.workspace, .{
+            .user_settings_paths = window.user_settings_paths,
+            .register_configuration = @import("../workbench.desktop.main.zig").registerConfigurations,
+            .defaults_json = @import("../workbench.common.main.zig").configuration_defaults,
+            .extra_register_context = if (window.extension_points.catalog) |catalog| catalog else null,
+            .extra_register = if (window.extension_points.catalog != null) extension_point.registerInitialDefaults else null,
+        });
+        // Transfer ownership before any fallible registration. Partial startup
+        // tears down preferences and extension handlers before the registry.
+        window.configuration = configuration;
+        window.configuration_point_handlers = try extension_point.registerExtensionPoints(&window.extension_points, configuration.registry);
+        configuration.attachWindow(&window.window_events);
+        try window.bindConfiguration(configuration);
+        configuration.watchSettings(window.file_service_api, window.async_io) catch {};
+    }
+
     fn initServices(window: *Workbench) !void {
         try window.registerNativeServices();
         const factories = if (window.previous_state) |previous| previous.registry else &window.core.editor_factory_registry;
@@ -108,7 +130,7 @@ pub const DesktopMain = struct {
         // DesktopMain.createWorkspaceService initializes even an empty
         // workspace. Publishing defaults during an editor binding would
         // re-enter its layout through configuration change listeners.
-        try window.ensureConfiguration();
+        try createWorkspaceService(window);
         try window.part.bindPartOptions(&window.configuration_binding);
         try window.activity_bar_part.bindConfiguration(&window.configuration_binding);
         try window.panel_part.bindConfiguration(&window.configuration_binding);
