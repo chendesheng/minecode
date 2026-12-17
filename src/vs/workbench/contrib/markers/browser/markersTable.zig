@@ -90,7 +90,7 @@ pub const markers_table_columns = [_]table_mod.TableColumn{
 
 pub const RendererContext = struct {
     view_model: ?*@import("./markersTreeViewer.zig").MarkersViewModel = null,
-    file_label: ?filter_mod.FileLabel = null,
+    labels: ?@import("../../../../platform/label/common/label.zig").ILabelService = null,
 };
 
 const SeverityTemplate = struct {
@@ -213,17 +213,14 @@ fn messageElement(context: *anyopaque, element: table_mod.Element, _: usize, tem
     try applyBackground(template.node, details);
 }
 
-fn fileLabel(context: *anyopaque, marker: *const markers.Marker) []const u8 {
-    const ctx: *const RendererContext = @ptrCast(@alignCast(context));
-    if (ctx.file_label) |provider| return provider.get(provider.context, marker);
-    return marker.resource.path;
-}
-
 fn fileElement(context: *anyopaque, element: table_mod.Element, _: usize, template_ptr: *anyopaque, details: ui.RowDetails) anyerror!void {
     const item: *const model_mod.MarkerTableItem = @ptrCast(@alignCast(element));
     const template: *TextTemplate = @ptrCast(@alignCast(template_ptr));
     var buffer: [1024]u8 = undefined;
-    const label = fileLabel(context, item.marker);
+    const ctx: *const RendererContext = @ptrCast(@alignCast(context));
+    const relative = if (ctx.labels) |labels| try labels.getUriLabel(template.allocator, item.marker.resource.toUri(), .{ .relative = true }) else null;
+    defer if (relative) |owned| template.allocator.free(owned);
+    const label = relative orelse item.marker.resource.path;
     const text = std.fmt.bufPrint(&buffer, "{s} {d}:{d}", .{
         label,
         item.marker.start_line_number,
@@ -316,7 +313,7 @@ pub const MarkersTable = struct {
         options: *const filter_mod.FilterOptions,
         resources: []const *model_mod.ResourceMarkers,
     ) !void {
-        const new_items = try options.filterMarkers(self.allocator, resources, self.renderer_context.file_label);
+        const new_items = try options.filterMarkers(self.allocator, resources, .{ .table = self.renderer_context.labels });
         errdefer {
             for (new_items) |*item| item.deinit(self.allocator);
             self.allocator.free(new_items);

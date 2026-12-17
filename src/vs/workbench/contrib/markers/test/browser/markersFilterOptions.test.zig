@@ -60,7 +60,7 @@ test "markersFilterOptions: severity, source and text metadata filtering" {
 
     var text_filter = try FilterOptions.init(allocator, "foo", true, true, true);
     defer text_filter.deinit();
-    const text_items = try text_filter.filterMarkers(allocator, model.resourceMarkers(), null);
+    const text_items = try text_filter.filterMarkers(allocator, model.resourceMarkers(), .{ .table = null });
     defer {
         for (text_items) |*item| item.deinit(allocator);
         allocator.free(text_items);
@@ -77,7 +77,7 @@ test "markersFilterOptions: severity, source and text metadata filtering" {
 
     var source_filter = try FilterOptions.init(allocator, "@source:ts", true, true, true);
     defer source_filter.deinit();
-    const source_items = try source_filter.filterMarkers(allocator, model.resourceMarkers(), null);
+    const source_items = try source_filter.filterMarkers(allocator, model.resourceMarkers(), .{ .table = null });
     defer {
         for (source_items) |*item| item.deinit(allocator);
         allocator.free(source_items);
@@ -87,14 +87,14 @@ test "markersFilterOptions: severity, source and text metadata filtering" {
 
     var warning_filter = try FilterOptions.init(allocator, "", true, false, false);
     defer warning_filter.deinit();
-    const warning_items = try warning_filter.filterMarkers(allocator, model.resourceMarkers(), null);
+    const warning_items = try warning_filter.filterMarkers(allocator, model.resourceMarkers(), .{ .table = null });
     defer allocator.free(warning_items);
     try std.testing.expectEqual(@as(usize, 1), warning_items.len);
     try std.testing.expectEqualStrings("bar", warning_items[0].marker.message);
 
     var include_filter = try FilterOptions.init(allocator, "*.ts", false, false, false);
     defer include_filter.deinit();
-    const include_items = try include_filter.filterMarkers(allocator, model.resourceMarkers(), null);
+    const include_items = try include_filter.filterMarkers(allocator, model.resourceMarkers(), .{ .table = null });
     defer {
         for (include_items) |*item| item.deinit(allocator);
         allocator.free(include_items);
@@ -105,7 +105,7 @@ test "markersFilterOptions: severity, source and text metadata filtering" {
     defer parsed_exclude.deinit();
     var files_exclude_filter = try FilterOptions.initWithFilesExclude(allocator, "", true, true, true, &parsed_exclude.value);
     defer files_exclude_filter.deinit();
-    const files_exclude_items = try files_exclude_filter.filterMarkers(allocator, model.resourceMarkers(), null);
+    const files_exclude_items = try files_exclude_filter.filterMarkers(allocator, model.resourceMarkers(), .{ .table = null });
     defer {
         for (files_exclude_items) |*item| item.deinit(allocator);
         allocator.free(files_exclude_items);

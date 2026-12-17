@@ -299,7 +299,7 @@ pub const MarkersView = struct {
 
     fn resetTable(self: *MarkersView) !void {
         if (self.table == null) {
-            self.table = try table_mod.MarkersTable.init(self.allocator, .{ .view_model = &self.view_model });
+            self.table = try table_mod.MarkersTable.init(self.allocator, .{ .view_model = &self.view_model, .labels = self.labels });
         }
         var active_resources: std.ArrayList(*ResourceMarkers) = .empty;
         defer active_resources.deinit(self.allocator);
@@ -649,7 +649,7 @@ pub const MarkersView = struct {
         var filtered_resources: std.ArrayList(*ResourceMarkers) = .empty;
         defer filtered_resources.deinit(self.allocator);
         const resources = try self.filterResources(&filtered_resources);
-        const items = try self.filter_options.filterMarkers(self.allocator, resources, null);
+        const items = try self.filter_options.filterMarkers(self.allocator, resources, .tree);
         defer {
             for (items) |*item| item.deinit(self.allocator);
             self.allocator.free(items);

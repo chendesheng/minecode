@@ -3514,7 +3514,9 @@ test "Workbench: Problems table mode renders rows and follows filter and tree sw
     defer tmp.cleanup();
     // The absolute path matches both queries. The workspace-relative
     // label and tree basename match neither, so only messages should match.
-    const path = try seedFile(allocator, io, &tmp, "boom-sec-root/diag-table.txt", "one\ntwo\nthree");
+    const seeded = try seedFile(allocator, io, &tmp, "boom-sec-root/diag-table.txt", "one\ntwo\nthree");
+    defer allocator.free(seeded);
+    const path = try std.Io.Dir.cwd().realPathFileAlloc(io, seeded, allocator);
     defer allocator.free(path);
     const root = std.fs.path.dirname(path).?;
 
@@ -3550,6 +3552,7 @@ test "Workbench: Problems table mode renders rows and follows filter and tree sw
     try renderFrame(workbench, &out.writer);
     try std.testing.expectEqual(table_rows, view.table.?.items.ptr);
     try std.testing.expect(try workbenchFrameHasText(workbench, allocator, "Message"));
+    try std.testing.expect(try workbenchFrameHasText(workbench, allocator, "diag-table.txt"));
     try std.testing.expect(try workbenchFrameHasText(workbench, allocator, "boom"));
     try std.testing.expect(try workbenchFrameHasText(workbench, allocator, "second"));
     const marker_view = view.view_model.get(view.selectedMarker().?) orelse return error.TestUnexpectedResult;

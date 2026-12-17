@@ -34,9 +34,9 @@ const CompiledFilesExcludeRoot = struct {
     parsed: glob.ParsedExcludeExpression,
 };
 
-pub const FileLabel = struct {
-    context: *anyopaque,
-    get: *const fn (context: *anyopaque, marker: *const markers.Marker) []const u8,
+pub const FileLabel = union(enum) {
+    tree,
+    table: ?@import("../../../../platform/label/common/label.zig").ILabelService,
 };
 
 pub const FilterOptions = struct {
@@ -250,7 +250,7 @@ pub const FilterOptions = struct {
         self: *const FilterOptions,
         allocator: Allocator,
         resources: []const *model_mod.ResourceMarkers,
-        file_label: ?FileLabel,
+        file_label: FileLabel,
     ) ![]model_mod.MarkerTableItem {
         var items: std.ArrayList(model_mod.MarkerTableItem) = .empty;
         errdefer {
@@ -273,6 +273,7 @@ pub const FilterOptions = struct {
                     continue;
                 }
                 var item = model_mod.MarkerTableItem.init(marker);
+                errdefer item.deinit(allocator);
                 var matched = false;
                 const query = self.text_filter.text;
                 if (marker.source) |source| {
@@ -285,8 +286,18 @@ pub const FilterOptions = struct {
                 }
                 item.message_matches = (try filters.matchesFuzzy(allocator, query, marker.message)) orelse &.{};
                 matched = matched or item.message_matches.len > 0;
-                const label = if (file_label) |provider| provider.get(provider.context, marker) else marker.resource.path;
-                item.file_matches = (try filters.matchesFuzzy(allocator, query, label)) orelse &.{};
+                // MarkersTable matches the displayed relative URI. The tree
+                // matches positive filters on the parent resource basename.
+                switch (file_label) {
+                    .table => |service| {
+                        const label = if (service) |labels| try labels.getUriLabel(allocator, marker.resource.toUri(), .{ .relative = true }) else null;
+                        defer if (label) |owned| allocator.free(owned);
+                        item.file_matches = (try filters.matchesFuzzy(allocator, query, label orelse marker.resource.path)) orelse &.{};
+                    },
+                    .tree => if (!self.text_filter.negate) {
+                        item.file_matches = (try filters.matchesFuzzy(allocator, query, std.fs.path.basename(marker.resource.path))) orelse &.{};
+                    },
+                }
                 matched = matched or item.file_matches.len > 0;
                 if (matched == self.text_filter.negate) {
                     item.deinit(allocator);
