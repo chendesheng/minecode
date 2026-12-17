@@ -26082,3 +26082,18 @@ test "Workbench: ui.Window.render presents parts directly without terminalHost.r
     try wb.ui_window.render(&out.writer, .{});
     try std.testing.expectEqual(@as(usize, 0), out.written().len);
 }
+
+test "Workbench: unsupported split reports through the registered status bar" {
+    const window = try TestWindow.init(std.testing.allocator, std.testing.io, &.{}, 100, 24);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.commands.execute("workbench.files.action.compareNewUntitledTextFiles");
+    try pumpDiffForTests(wb);
+    const comparison = wb.activeTab().?;
+    try std.testing.expect(comparison.diff != null);
+    try wb.commands.execute("workbench.action.splitEditor");
+    try std.testing.expectEqual(@as(usize, 1), wb.part.group_views.items.len);
+    try std.testing.expectEqual(comparison, wb.activeTab().?);
+    const hint = wb.statusbar.model().findEntry("workbench.hint").?;
+    try std.testing.expectEqualStrings("Split Editor is unavailable for this editor type", hint.item.text());
+}

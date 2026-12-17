@@ -1028,7 +1028,13 @@ pub const StatusbarService = struct {
             .focus_previous_entry = focusPreviousContext,
             .is_entry_focused = isEntryFocusedContext,
             .execute_focused = executeFocusedContext,
+            .show_hint = showHintContext,
         };
+    }
+
+    fn showHintContext(context: *anyopaque, message: []const u8) void {
+        const self: *StatusbarService = @ptrCast(@alignCast(context));
+        self.showHint(message);
     }
 
     fn focusContext(context: *anyopaque, preserve: bool) void {

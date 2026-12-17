@@ -340,7 +340,6 @@ pub const GroupActions = struct {
     part: *EditorPart,
     transfer: EditorPart.TransferHost,
     configuration: *const ?*@import("../../../services/configuration/browser/configurationService.zig").ConfigurationService,
-    report_status: *const fn (*anyopaque, []const u8) void,
     close_host: GroupView.CloseHost,
     dialog_service: *const dialogs.IDialogService,
     history: *HistoryService,
@@ -378,11 +377,14 @@ pub const GroupActions = struct {
             .f1 = f1,
             .context = self,
             .run_fn = struct {
-                fn invoke(context: *anyopaque, _: ServicesAccessor) !void {
+                fn invoke(context: *anyopaque, accessor: ServicesAccessor) !void {
                     const service: *GroupActions = @ptrCast(@alignCast(context));
                     const result: anyerror!void = @call(.auto, run, .{service} ++ args);
                     result catch |err| switch (err) {
-                        error.SplitUnsupported => service.report_status(service.transfer.copy.context, "Split Editor is unavailable for this editor type"),
+                        error.SplitUnsupported => {
+                            const statusbar = try accessor.get(@import("../../../services/statusbar/browser/statusbar.zig").statusbar_service_id);
+                            statusbar.showHint("Split Editor is unavailable for this editor type");
+                        },
                         else => return err,
                     };
                 }

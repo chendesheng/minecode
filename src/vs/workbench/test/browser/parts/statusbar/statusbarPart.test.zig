@@ -366,7 +366,7 @@ test "StatusbarService: terminal hint retains its last complete message" {
     try std.testing.expectEqualStrings("", hint.item.text());
 
     var message = "ready".*;
-    service.showHint(&message);
+    service.interface().showHint(&message);
     message[0] = 'X';
     try std.testing.expectEqualStrings("ready", hint.item.text());
     const long: [256]u8 = @splat('x');

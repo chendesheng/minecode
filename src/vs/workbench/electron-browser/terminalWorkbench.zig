@@ -806,12 +806,6 @@ pub const TerminalWorkbench = struct {
             .close_host = self.closeEditorHost(),
             .dialog_service = &self.dialog_api,
             .history = &self.history,
-            .report_status = struct {
-                fn report(context: *anyopaque, message: []const u8) void {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    host.statusbar.showHint(message);
-                }
-            }.report,
         };
         self.editor_tab_menus = .{
             .allocator = allocator,
@@ -1107,6 +1101,7 @@ pub const TerminalWorkbench = struct {
             .history = &self.history,
             .language_catalog = &self.language_catalog_api,
             .language_features = &self.language_features,
+            .statusbar = &self.statusbar_api,
             .reload_jobs = .init(allocator),
             .host = .{
                 .context = self,
@@ -1191,12 +1186,6 @@ pub const TerminalWorkbench = struct {
                 }.close,
                 .focus_editor = focusWindowEditor,
                 .request_frame = requestWorkbenchFrame,
-                .show_status = struct {
-                    fn show(context: *anyopaque, message: []const u8) void {
-                        const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        host.statusbar.showHint(message);
-                    }
-                }.show,
             },
         };
         self.multi_diff_opening = .{

@@ -761,6 +761,7 @@ pub const EditorOpening = struct {
     editor_resolver: ?@import("../common/editorResolverService.zig").IEditorResolverService = null,
     text_file_service: *text_files.TextFileService,
     text_model_resolver: *TextModelResolverService,
+    statusbar: *const @import("../../statusbar/browser/statusbar.zig").IStatusbarService,
     history: *HistoryService,
     language_catalog: *const ?*const @import("../../../../editor/common/services/languageCatalog.zig").LanguageCatalog,
     language_features: *const ?*LanguageFeaturesService,
@@ -777,7 +778,6 @@ pub const EditorOpening = struct {
         request_close_editor: ?*const fn (*anyopaque, GroupIdentifier, *EditorInput, bool) anyerror!void = null,
         focus_editor: *const fn (*anyopaque) void,
         request_frame: *const fn (*anyopaque) void,
-        show_status: *const fn (*anyopaque, []const u8) void,
     },
     multi_diff_opener: ?MultiDiffOpening = null,
     untitled: @import("../../untitled/common/untitledTextEditorService.zig").UntitledTextEditorService = .{},
@@ -1243,11 +1243,11 @@ pub const EditorOpening = struct {
     pub fn setStatusHint(self: *EditorOpening, comptime fmt: []const u8, args: anytype) void {
         var buffer: [256]u8 = undefined;
         const message = std.fmt.bufPrint(&buffer, fmt, args) catch return;
-        self.host.show_status(self.host.context, message);
+        self.statusbar.showHint(message);
     }
 
     pub fn clearStatusHint(self: *EditorOpening) void {
-        self.host.show_status(self.host.context, "");
+        self.statusbar.showHint("");
     }
 
     fn openExistingImageInput(

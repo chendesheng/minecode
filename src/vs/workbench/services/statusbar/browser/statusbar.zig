@@ -148,7 +148,7 @@ pub const StatusbarCommandExecutor = struct {
     execute: *const fn (context: *anyopaque, command: StatusbarCommand) anyerror!void,
 };
 
-/// The portable focus/navigation and activation subset of IStatusbarService.
+/// Focus, navigation, activation and the terminal hint entry.
 /// Entry creation remains on StatusbarService until the accessor interface
 /// is ported; this navigation interface is sufficient for statusbar actions.
 pub const statusbar_service_id = @import("../../../../platform/instantiation/common/instantiation.zig").ServiceIdentifier(IStatusbarService, "statusbarService");
@@ -160,6 +160,12 @@ pub const IStatusbarService = struct {
     focus_previous_entry: *const fn (*anyopaque) void,
     is_entry_focused: *const fn (*anyopaque) bool,
     execute_focused: *const fn (*anyopaque) anyerror!void,
+    show_hint: *const fn (*anyopaque, []const u8) void,
+
+    /// Update the terminal's persistent right-hand entry.
+    pub fn showHint(self: IStatusbarService, message: []const u8) void {
+        self.show_hint(self.context, message);
+    }
 
     pub fn focus(self: IStatusbarService, preserve_entry_focus: bool) void {
         self.focus_fn(self.context, preserve_entry_focus);
