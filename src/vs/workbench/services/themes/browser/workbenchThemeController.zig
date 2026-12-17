@@ -67,10 +67,12 @@ pub const Controller = struct {
     syntax_theme_ready: bool = false,
     scheme_host: ColorSchemeHost = .{},
     theme_palette: ?*ThemeColors = null,
+    on_did_change_colors: theme_colors_mod.ColorChanges,
 
     pub fn deinit(self: *Controller) void {
         if (self.configuration_listener) |listener| listener.dispose();
         self.configuration_listener = null;
+        self.on_did_change_colors.deinit();
         if (self.theme_palette) |palette| self.host.allocator.destroy(palette);
         self.theme_palette = null;
         if (self.syntax_theme_ready) syntax_theme_mod.deinit(&self.syntax_theme);
@@ -169,6 +171,7 @@ pub const Controller = struct {
         const previous = self.theme_palette;
         self.theme_palette = palette;
         self.host.apply_theme_to_parts(self.host.context, palette);
+        self.on_did_change_colors.fire(palette) catch {};
         if (previous) |old| self.host.allocator.destroy(old);
         self.host.request_frame(self.host.context);
     }

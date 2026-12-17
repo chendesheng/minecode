@@ -89,6 +89,7 @@ pub fn EditorPart(comptime GroupView: type) type {
         boundary_sashes: ?sash_mod.IBoundarySashes = null,
         /// Last viewport assigned by `layout`; sash resizes reuse it.
         viewport: ui.Rect = .{},
+        color_changes: ?*@import("../../themeColors.zig").ColorChanges = null,
         window: ?*@import("../../../../base/common/windowDispatch.zig").Queue = null,
         editor_focused: bool = true,
         focus_key: ?@import("../../../../platform/contextkey/common/contextkey.zig").IContextKey = null,
@@ -1407,6 +1408,11 @@ pub fn EditorPart(comptime GroupView: type) type {
             if (@hasDecl(GroupView, "disposeEditorMenus")) for (self.group_views.items) |view| view.disposeEditorMenus();
         }
 
+        pub fn attachTheme(self: *Self, changes: *@import("../../themeColors.zig").ColorChanges) void {
+            self.color_changes = changes;
+            for (self.group_views.items) |view| view.color_changes = changes;
+        }
+
         pub fn attachPaneRegistry(self: *Self, registry: *@import("editorPaneRegistry.zig").Registry) void {
             self.pane_registry = registry;
             for (self.group_views.items) |view| view.pane_registry = registry;
@@ -1419,6 +1425,7 @@ pub fn EditorPart(comptime GroupView: type) type {
             if (@hasField(GroupView, "group_index") and self.service.modal_group != group)
                 view.group_index = self.count() - @intFromBool(self.modal.view != null);
             if (@hasField(GroupView, "pane_registry")) view.pane_registry = self.pane_registry;
+            if (@hasField(GroupView, "color_changes")) view.color_changes = self.color_changes;
             if (@hasDecl(GroupView, "attachWindow")) if (self.window) |window| view.attachWindow(window);
             errdefer view.deinit();
             const container = if (self.service.modal_group == group) try self.modal.createContainer() else self.grid_element;

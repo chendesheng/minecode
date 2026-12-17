@@ -477,6 +477,7 @@ pub const TerminalWorkbench = struct {
         try self.icon_registry.seedCatalog();
         self.theme_controller = .{
             .host = themeLifecycleHost(self),
+            .on_did_change_colors = .init(allocator),
             .icon_presentation = .{ .registry = &self.icon_registry },
             .configuration = &self.configuration_api,
         };
@@ -783,6 +784,7 @@ pub const TerminalWorkbench = struct {
             },
         };
         self.part.attachWindow(&self.window_events);
+        self.part.attachTheme(&self.theme_controller.on_did_change_colors);
         try self.part.attachPresentation(surface, .{
             .context_keys = &self.core.context_keys,
             .menu_service = &self.menu_service,
@@ -1981,7 +1983,6 @@ pub const TerminalWorkbench = struct {
         self.deinitShellModels();
         self.icon_registry.deinit();
         self.language_extensions.shutdown();
-        self.theme_controller.deinit();
         self.language_extensions.deactivate();
         self.quick_access.deinit();
         self.text_model_resolver.bindWorkingCopyService(null) catch {};
@@ -2002,6 +2003,7 @@ pub const TerminalWorkbench = struct {
         if (self.text_model_resolver.undo_store) |store| store.configuration_service = null;
         // The part owns the group views; disposing it disposes the tab views.
         self.part.deinit();
+        self.theme_controller.deinit();
         self.window_keybindings.deinit();
         self.user_keybindings.destroy();
         self.clipboard_service.deinit();
@@ -2830,11 +2832,6 @@ pub const TerminalWorkbench = struct {
         if (self.contributions.getIfCreated(LanguageStatusContribution)) |contribution| contribution.setIconPresenter(icon_presenter);
         self.testing_contribution.view.setIconPresenter(icon_presenter);
         self.quick_access.setThemeColors(palette);
-        for (self.part.group_views.items) |pane| {
-            for (pane.tabs.items) |tab| {
-                tab.setThemeColors(palette);
-            }
-        }
     }
 
     pub fn ensureGlobalService(self: *TerminalWorkbench) !*keybinding_service.KeybindingService {

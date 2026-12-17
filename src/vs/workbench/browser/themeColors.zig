@@ -18,6 +18,10 @@ const theme_service = @import("../../platform/theme/common/themeService.zig");
 const icon_presentation = @import("../../platform/theme/common/iconPresentation.zig");
 const codicons = @import("../../base/common/codicons.zig").Codicon;
 
+/// Terminal projection of IThemeService.onDidColorThemeChange. Consumers
+/// replace borrowed colors synchronously before the previous palette is freed.
+pub const ColorChanges = @import("../../base/common/event.zig").Emitter(?*const ThemeColors);
+
 pub fn treeTwistie(palette: ?*const ThemeColors, expanded: bool) []const u8 {
     return icon_presentation.disclosureGlyph(if (palette) |colors| colors.icons else null, expanded);
 }

@@ -181,6 +181,7 @@ pub fn EditorGroupView(comptime View: type) type {
         /// with its title row.
         tab_dom_root: ?*ui.Node = null,
         watermark: ?EditorGroupWatermark = null,
+        color_changes: ?*@import("../../themeColors.zig").ColorChanges = null,
         window: ?*@import("../../../../base/common/windowDispatch.zig").Queue = null,
         /// Upstream `EditorGroupView.onDidFocus`. The part listens to this to
         /// make a focused group the active group (`doSetGroupActive`).
@@ -1080,7 +1081,9 @@ pub fn EditorGroupView(comptime View: type) type {
         }
 
         pub fn addTab(self: *Self, tab: View) !void {
-            try self.tabs.append(self.allocator, tab);
+            try self.tabs.ensureUnusedCapacity(self.allocator, 1);
+            if (@hasDecl(@typeInfo(View).pointer.child, "bindTheme")) if (self.color_changes) |changes| try tab.bindTheme(changes);
+            self.tabs.appendAssumeCapacity(tab);
             if (self.tabs_mode == .single) self.setTabsVisible(self.tabs.items.len > 1);
             if (@hasDecl(@typeInfo(View).pointer.child, "setControlChangeService")) tab.setControlChangeService(self.group.service);
             if (@hasDecl(@typeInfo(View).pointer.child, "attachWindow")) if (self.window) |window| tab.attachWindow(window);

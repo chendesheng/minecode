@@ -5660,8 +5660,31 @@ test "Workbench: opening a themed file initializes the editor controllers" {
 
     // `openPath` applies the palette to the new view and then initializes its
     // controllers; the suggest/hover widgets must already exist by that point.
+    const changes = &workbench.theme_controller.on_did_change_colors;
+    const before = changes.listenerCount();
     try workbench.openPath(path);
-    try std.testing.expect(workbench.activeTab().?.controllers != null);
+    const first = workbench.activeTab().?;
+    try std.testing.expect(first.controllers != null);
+    try std.testing.expectEqual(before + 1, changes.listenerCount());
+    try workbench.openPath(settings_path);
+    const second = workbench.activeTab().?;
+    try std.testing.expect(first != second);
+    try std.testing.expectEqual(before + 2, changes.listenerCount());
+
+    // The inactive pane receives the new palette before it is shown again.
+    var colors: std.json.ObjectMap = .empty;
+    defer colors.deinit(allocator);
+    try colors.put(allocator, "editor.background", .{ .string = "#123456" });
+    try workbench.setUserConfigurationValue("workbench.colorCustomizations", .{ .object = colors });
+    const current = workbench.theme_controller.theme_palette.?;
+    try std.testing.expectEqual(@as(u8, 0x12), current.background.r);
+    for ([_]*@TypeOf(first.*){ first, second }) |pane| {
+        try std.testing.expectEqual(current.interface().context, pane.view.themeColors().?.context);
+    }
+    _ = try workbench.closeActive();
+    try std.testing.expectEqual(before + 1, changes.listenerCount());
+    try workbench.setUserConfigurationValue("workbench.colorCustomizations", null);
+    try std.testing.expectEqual(workbench.theme_controller.theme_palette.?.interface().context, first.view.themeColors().?.context);
 }
 
 const PickerThemeSetup = struct {

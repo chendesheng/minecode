@@ -281,6 +281,7 @@ pub const Tab = struct {
     last_width: usize = 0,
     last_height: usize = 0,
     top_view_zone_rows: usize = 0,
+    theme_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     on_will_dispose: ?@import("../../../../base/common/event.zig").Emitter(void) = null,
     selection_listeners: ?*std.ArrayList(SelectionListener) = null,
     selection_handler: ViewEventHandler = .{},
@@ -595,7 +596,20 @@ pub const Tab = struct {
         return editor_input_dispatch.handleViewKey(self.editor, self.view, event, now_ms, fallback);
     }
 
-    pub fn setThemeColors(self: *Tab, palette: ?*const @import("../../themeColors.zig").ThemeColors) void {
+    // EditorPane inherits Themable through Composite. A move between
+    // groups in the same window keeps the pane and its subscription.
+    pub fn bindTheme(self: *Tab, changes: *theme_colors_mod.ColorChanges) !void {
+        if (self.theme_listener) |listener| if (listener.emitter == @as(*anyopaque, changes)) return;
+        const next = try changes.listenDisposable(self, onThemeChange);
+        if (self.theme_listener) |listener| listener.dispose();
+        self.theme_listener = next;
+    }
+
+    fn onThemeChange(palette: ?*const theme_colors_mod.ThemeColors, self: *Tab) !void {
+        self.setThemeColors(palette);
+    }
+
+    pub fn setThemeColors(self: *Tab, palette: ?*const theme_colors_mod.ThemeColors) void {
         if (self.registered_pane) |pane| {
             pane.theme(pane.context, palette);
             return;
@@ -1269,6 +1283,8 @@ pub const Tab = struct {
     }
 
     pub fn deinit(self: *Tab) void {
+        if (self.theme_listener) |listener| listener.dispose();
+        self.theme_listener = null;
         // Upstream `EditorPane.dispose` clears the options (and input) before
         // disposing the composite. The tab's input pointer must stay valid for
         // onWillDispose consumers, but the lifecycle fields clear first.
