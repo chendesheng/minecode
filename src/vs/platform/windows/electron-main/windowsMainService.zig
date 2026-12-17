@@ -19,6 +19,11 @@ pub fn appendDefaultPath(allocator: Allocator, paths: *std.ArrayList([]const u8)
 /// Local subset of WindowsMainService.getPathsToOpen. Strings and lists
 /// borrow the launch arena, or the previous window's state during reload.
 pub const PathsToOpen = struct {
+    pub const File = struct {
+        path: []const u8,
+        selection: ?struct { line: usize, column: usize } = null,
+        force_text: bool = false,
+    };
     pub const Diff = struct { original: []const u8, modified: []const u8 };
     pub const Merge = struct {
         input1: []const u8,
@@ -41,12 +46,12 @@ pub const PathsToOpen = struct {
             file.close(io);
         }
     };
-    pub const Options = struct { editor: bool = false, diff: bool = false, merge: bool = false };
+    pub const Options = struct { editor: bool = false, goto: bool = false, diff: bool = false, merge: bool = false };
 
     cwd: []const u8,
     identity_paths: []const []const u8,
     folders: []const []const u8,
-    files: []const []const u8 = &.{},
+    files: []const File = &.{},
     diff: ?Diff = null,
     merge: ?Merge = null,
 
@@ -55,17 +60,17 @@ pub const PathsToOpen = struct {
         const cwd_len = Io.Dir.cwd().realPath(io, &cwd_buffer) catch 0;
         const cwd = try arena.dupe(u8, cwd_buffer[0..cwd_len]);
         var folders: std.ArrayList([]u8) = .empty;
-        var files: std.ArrayList([]const u8) = .empty;
-        try classifyPaths(arena, io, cwd, paths, &folders, &files);
+        var files: std.ArrayList(File) = .empty;
+        try classifyPaths(arena, io, cwd, paths, options, &folders, &files);
         if (options.editor and folders.items.len != 0) return error.ExpectedFile;
         var request = PathsToOpen{ .cwd = cwd, .identity_paths = paths, .folders = folders.items, .files = files.items };
         // Minecode's single terminal opens mixed folder/file requests as
         // ordinary editors. A comparison requires exactly its operands.
         if (request.folders.len == 0) {
             if (options.diff and request.files.len == 2) {
-                request.diff = .{ .original = request.files[0], .modified = request.files[1] };
+                request.diff = .{ .original = request.files[0].path, .modified = request.files[1].path };
             } else if (options.merge and request.files.len == 4) {
-                request.merge = .{ .input1 = request.files[0], .input2 = request.files[1], .base = request.files[2], .result = request.files[3] };
+                request.merge = .{ .input1 = request.files[0].path, .input2 = request.files[1].path, .base = request.files[2].path, .result = request.files[3].path };
             }
         }
         return request;
@@ -84,11 +89,21 @@ fn classifyPaths(
     io: Io,
     cwd_path: []const u8,
     paths: []const []const u8,
+    options: PathsToOpen.Options,
     folders: *std.ArrayList([]u8),
-    files: *std.ArrayList([]const u8),
+    files: *std.ArrayList(PathsToOpen.File),
 ) !void {
     const cwd = Io.Dir.cwd();
-    for (paths) |path| {
+    for (paths) |operand| {
+        const extpath = @import("../../../base/common/extpath.zig");
+        // doResolveFilePath extracts the location before checking for a
+        // directory. Joined paths live for the entire launch arena.
+        const parsed: extpath.LineAndColumn = if (options.goto)
+            try extpath.parseLineAndColumnAware(allocator, operand)
+        else
+            .{ .path = operand };
+        const path = parsed.path;
+        if (path.len == 0 and options.goto) return error.InvalidGotoArgument;
         const stat = cwd.statFile(io, path, .{}) catch |err| switch (err) {
             error.FileNotFound => null,
             else => return err,
@@ -101,7 +116,15 @@ fn classifyPaths(
                 continue;
             }
         }
-        try files.append(allocator, path);
+        const line = parsed.line orelse 0;
+        try files.append(allocator, .{
+            .path = path,
+            .selection = if (stat != null and line != 0)
+                .{ .line = line, .column = @max(parsed.column orelse 1, 1) }
+            else
+                null,
+            .force_text = options.editor,
+        });
     }
 }
 
@@ -140,10 +163,10 @@ test "app: a path-less command line resolves the current directory as a folder" 
         for (folders.items) |folder| std.testing.allocator.free(folder);
         folders.deinit(std.testing.allocator);
     }
-    var files: std.ArrayList([]const u8) = .empty;
+    var files: std.ArrayList(PathsToOpen.File) = .empty;
     defer files.deinit(std.testing.allocator);
 
-    try classifyPaths(std.testing.allocator, io, cwd_path, paths.items, &folders, &files);
+    try classifyPaths(std.testing.allocator, io, cwd_path, paths.items, .{}, &folders, &files);
     try std.testing.expectEqual(@as(usize, 1), folders.items.len);
     try std.testing.expectEqual(@as(usize, 0), files.items.len);
     try std.testing.expect(std.fs.path.isAbsolute(folders.items[0]));
@@ -194,4 +217,35 @@ test "local launch creates a merge result only on open and preserves existing da
     try tmp.dir.writeFile(io, .{ .sub_path = "result.txt", .data = "resolved" });
     try request.merge.?.ensureResultFile(io);
     try std.testing.expectEqualStrings("resolved", try tmp.dir.readFile(io, "result.txt", &buffer));
+}
+
+test "local launch resolves goto before classifying folders and keeps one-based file selections" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "file.txt", .data = "text" });
+    var buffer: [Io.Dir.max_path_bytes]u8 = undefined;
+    const dir = buffer[0..try tmp.dir.realPath(io, &buffer)];
+    const file_path = try std.fs.path.join(a, &.{ dir, "file.txt" });
+    const paths = [_][]const u8{
+        try std.mem.concat(a, u8, &.{ dir, ":2" }),
+        try std.mem.concat(a, u8, &.{ file_path, ":33:34" }),
+        try std.mem.concat(a, u8, &.{ file_path, ":7" }),
+        try std.mem.concat(a, u8, &.{ file_path, ":4:0" }),
+        try std.mem.concat(a, u8, &.{ file_path, ":0:4" }),
+    };
+    const request = try PathsToOpen.extractPathsFromCLI(a, io, &paths, .{ .goto = true });
+    try std.testing.expectEqual(1, request.folders.len);
+    try std.testing.expectEqual(4, request.files.len);
+    for (request.files) |file| try std.testing.expectEqualStrings(file_path, file.path);
+    try std.testing.expectEqual(33, request.files[0].selection.?.line);
+    try std.testing.expectEqual(34, request.files[0].selection.?.column);
+    try std.testing.expectEqual(7, request.files[1].selection.?.line);
+    try std.testing.expectEqual(1, request.files[1].selection.?.column);
+    try std.testing.expectEqual(1, request.files[2].selection.?.column);
+    try std.testing.expect(request.files[3].selection == null);
+    try std.testing.expectEqualStrings(paths[1], request.identity_paths[1]);
 }

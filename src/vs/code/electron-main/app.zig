@@ -188,6 +188,7 @@ pub fn main(init: std.process.Init, launcher: Launcher) !u8 {
     }
     const initial = windows.PathsToOpen.extractPathsFromCLI(args.arena.allocator(), io, paths.items, .{
         .editor = args.editor,
+        .goto = args.goto,
         .merge = args.merge,
         .diff = args.diff,
     }) catch |err| {

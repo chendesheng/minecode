@@ -256,27 +256,6 @@ pub const ReloadState = struct {
     }
 };
 
-/// Applies the CLI `--goto` line/column split and opens the referenced path
-/// with a selection model through the window's editor-opening path.
-pub fn openGotoPath(
-    allocator: std.mem.Allocator,
-    workbench: anytype,
-    path: []const u8,
-) !void {
-    const Range = @import("../../editor/common/core/range.zig").Range;
-    var parsed = try @import("../../base/common/extpath.zig").parseLineAndColumnAware(allocator, path);
-    defer parsed.deinit(allocator);
-    if (parsed.path.len == 0) return error.InvalidGotoArgument;
-    const Window = std.meta.Child(@TypeOf(workbench));
-    var options: Window.OpenOptions = .{};
-    if (parsed.line) |line| {
-        const line_number = @max(line, 1);
-        const column = @max(parsed.column orelse 1, 1);
-        options.selection_model = Range.init(line_number, column, line_number, column);
-    }
-    try workbench.openPathWithOptions(parsed.path, options);
-}
-
 pub fn finishWindow(
     shutdown_reason: ?lifecycle.ShutdownReason,
     workspace_service: *WorkspaceContextService,
@@ -634,7 +613,6 @@ const SessionBootstrap = struct {
 fn openInitialEditors(
     allocator: Allocator,
     io: Io,
-    args: *const NativeParsedArgs,
     workbench: *Workbench,
     request: PathsToOpen,
     restored: bool,
@@ -666,14 +644,11 @@ fn openInitialEditors(
         } else if (request.diff) |diff_request| {
             try workbench.openFileDiff(diff_request.original, diff_request.modified);
         } else {
-            for (request.files) |path| {
-                if (args.editor) {
-                    try workbench.openPathWithOptions(path, .{ .pinned = true, .force_text = true });
-                } else if (args.goto) {
-                    try openGotoPath(allocator, workbench, path);
-                } else {
-                    try workbench.openPath(path);
-                }
+            for (request.files) |file| {
+                try workbench.editor_opening.openPathWithOptions(file.path, .{
+                    .force_text = file.force_text,
+                    .selection_utf16 = if (file.selection) |pos| .init(pos.line, pos.column) else null,
+                });
             }
         }
     }
@@ -855,7 +830,7 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     defer merge_editor.deinit();
     var page: ?pager.Page = null;
     defer if (page) |*value| value.deinit();
-    try openInitialEditors(allocator, io, args, workbench, request, restored, &source, &page, &merge_editor);
+    try openInitialEditors(allocator, io, workbench, request, restored, &source, &page, &merge_editor);
 
     if (session_boot.backup_service) |*backups| {
         try recoverWorkingCopies(workbench.allocator, backups, &workbench.working_copy_service, workbench.editor_api, &session_boot.registry.?);
