@@ -5184,6 +5184,7 @@ test "Workbench: slash search jumps through the focused Explorer" {
     var slash = ui.KeyEvent{ .key = .{ .text = "/" } };
     try std.testing.expect(dispatchWindowKey(wb, &slash));
     try std.testing.expect(wb.list_search_controller.listSearchActive());
+    try std.testing.expect(wb.ui_window.document().focusedElement().?.isTag(.input));
 
     var ga = ui.KeyEvent{ .key = .{ .text = "ga" } };
     try std.testing.expect(dispatchWindowKey(wb, &ga));

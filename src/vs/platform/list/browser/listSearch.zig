@@ -449,7 +449,7 @@ pub const Controller = struct {
             const status_x = 7 + dom_text.textCellWidth(query) + 1;
             const segments = [_]dom_text.Segment{
                 .{ .x = 1, .text = "Find: ", .color = foreground },
-                .{ .x = 7, .text = query, .color = foreground },
+                .{ .input = true, .x = 7, .text = query, .color = foreground },
                 .{ .x = status_x, .text = status, .color = .{ .r = 150, .g = 150, .b = 150 } },
             };
             try self.label.update(parent, bounds, x, y, width, 1, background, &segments);
@@ -460,7 +460,7 @@ pub const Controller = struct {
             const query = self.list_search.query[0..self.list_search.query_len];
             const segments = [_]dom_text.Segment{
                 .{ .x = 1, .text = "/", .color = foreground },
-                .{ .x = 2, .text = query, .color = foreground },
+                .{ .input = true, .x = 2, .text = query, .color = foreground },
             };
             try self.label.update(parent, bounds, x, y, width, 1, background, &segments);
             self.publishCaret();

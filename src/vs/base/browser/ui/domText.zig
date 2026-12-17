@@ -232,6 +232,7 @@ test "domText: updateAt keeps span and text identities through repaint and reuse
 }
 
 pub const Segment = struct {
+    input: bool = false,
     x: usize,
     text: []const u8,
     color: ui.Color,
@@ -295,12 +296,15 @@ pub const RetainedOverlayLabel = struct {
         var child = root.firstChild();
         for (segments) |segment| {
             if (segment.x >= width) continue;
-            const elem = if (child) |existing| blk: {
-                child = existing.nextSibling();
-                break :blk existing;
-            } else blk: {
-                const created_child = try doc.createElement(.div);
-                _ = try root.appendChild(created_child);
+            const elem = blk: {
+                if (child) |existing| {
+                    if (existing.isTag(if (segment.input) .input else .div)) {
+                        child = existing.nextSibling();
+                        break :blk existing;
+                    }
+                }
+                const created_child = try doc.createElement(if (segment.input) .input else .div);
+                _ = try root.insertBefore(created_child, child);
                 break :blk created_child;
             };
             try elem.setStyle(.{
