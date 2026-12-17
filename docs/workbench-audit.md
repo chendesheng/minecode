@@ -11,6 +11,12 @@ desktop adapters, importers, tests and ownership gaps.
 
 ## Startup and input ownership on 2026-12-17
 
+The [native host review](workbench-shell-inventory.md#native-host-requests)
+traces focus, open, reload and shutdown. The terminal uses the desktop
+`WorkbenchHostService` and calls the lifecycle service in process.
+`NativeWindow` observes completion. Workspace switching still needs
+the desktop to replace the workspace and update mounted views.
+
 The extension adapter formerly selected a split direction, interpreted
 tab numbers and ran movement and folding code outside the registry.
 Following `MainThreadCommands.$executeCommand`, the generic branch

@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `56eded7a5`.
+This snapshot covers the 2026-12-17 working tree based on `1f5c4386d`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -14,7 +14,7 @@ Paths are relative to `src/vs/workbench/`.
 | `electron-browser/desktop.main.zig` | 885 | DesktopMain.open, launch setup, restore and reload, initial editor requests | Finish separating launch-only service setup from the renderer |
 | `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
 | `electron-browser/terminalHost.zig` | 292 | Readiness, decoded input, suspend, resize, presentation and image reports | Keep terminal report normalization at the boundary |
-| `electron-browser/terminalWorkbench.zig` | 2630 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
+| `electron-browser/terminalWorkbench.zig` | 2610 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
 
 The production import graph has no `src/tui/` exceptions. The earlier
 `terminalServices.zig` adapter and `browser/workbenchHost.zig` have been
@@ -630,6 +630,18 @@ terminal's two resolver scopes and Quick Input capture.
 | `onUserKeybindingsChanged`, `disposeKeybindingServices`, `applyKeybindingConsumers` (6031–6048), `ensureGlobalService` and `ensureEditorService` (6203–6221) | The window scanned groups to invalidate watermarks and reached into Search. The pinned `KeybindingService.updateResolver` drops its cache before firing the event. `EditorGroupWatermark` subscribes while showing shortcuts. | `WindowKeybindings` receives the context service, clears both scopes before publishing and schedules presentation through the UI window. The list-focus override case in `workbench.test.zig` observes both empty slots in the callback. `editorGroupWatermark.test.zig` covers displayed shortcuts. |
 | `lookupCommandBinding`, `quickLookupKeycaps`, `accessibilityKeybindingLabel` (7052–7067) | The desktop formatted shortcuts for three consumers. The pin's `commandsQuickAccess.ts` and `accessibleView.ts` query the service inside the provider and Accessible View. | The provider formats terminal keycaps and Accessible View asks for an ARIA label. The window resolver tries the primary binding first. `EditorService.lookupShortcut` keeps the terminal fallback for an active tab outside diff and multi-diff. The mounted row-button test checks the Ctrl+Alt+B override. |
 | `workbench.handleQuitKeybinding` (1199) | The shell intercepted Quit before delivery. The pin processes keyboard events through registered listeners. Terminal Quick Input captures unknown keys, so the picker must offer Quit to the resolver while retaining its own navigation. A cached-slot check lost Quit after reload. | `QuickAccessService.onKeyDown` consults the lazy resolver. The mounted Quit test removes Alt+Q, invalidates the resolver with the picker open and verifies Alt+X starts shutdown. |
+
+## Native host requests
+
+The pinned `workbench/services/host/electron-browser/nativeHostService.ts`
+registers `WorkbenchHostService` for the desktop. In the terminal, focus
+reports stand in for native focus events. The service latches those reports
+and publishes only changes. These methods have no associated styles.
+
+| Baseline method and line | First difference from the pin and effect | Owner and coverage |
+| --- | --- | --- |
+| `openWindowTarget` (2854) | `WorkbenchHostService.doOpenWindow` sends openables to the native process. The shell dispatched file and workspace requests itself. | `WorkbenchHostService.openWindow` launches files through the terminal launcher. A typed workspace callback retains in-process switching, including names and configuration. `fileCommands.test.zig` records the requested file without launching a terminal and opens a named folder from a workspace file. Workspace replacement and view teardown still run on the desktop. |
+| `requestReload` (6242), `requestQuit` (6248) | Pinned `reload` and `shutdown` send native requests. The shell patched one callback onto an existing interface and supplied the other at construction. | The native host now supplies both. An existing dialog blocks either request. The single-process adapter invokes the lifecycle service with the original reason. `NativeWindow` observes completed shutdown after vetoes and joiners. The dirty Ctrl-W test observes zero before-shutdown events while the save dialog is open. The reload tests in `app.test.zig` cover cancellation, autosave and backup restoration. |
 
 ## Mounted test classification
 

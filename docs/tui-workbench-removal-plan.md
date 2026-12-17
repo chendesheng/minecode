@@ -3101,3 +3101,13 @@ At `56eded7a5`, the editor supplies a shortcut lookup callback.
 `zig build check-workbench check check-tests -Dfast-dev -j2 --summary all`
 passed 127/127 steps with zero production exceptions. This follow-up
 compiled the tests without running them.
+
+### Native host and resolver checks on 2026-12-17
+
+At `1f5c4386d` on macOS arm64, `zig build check check-tests check-workbench
+test-tui -Dtest-workers=4 -Dfast-dev -j2 --summary all` passed 133/133
+steps with 2,729 tests passed, 96 skipped and zero production exceptions.
+This run covers the [native host requests](workbench-shell-inventory.md#native-host-requests),
+including the modal shutdown guard, and the revised editor shortcut
+callback. Installed application and performance results above still
+refer to their stated revisions.
