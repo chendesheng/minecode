@@ -431,9 +431,22 @@ otherwise. Escape before the first paint restores editor focus. As in
 `QuickInputController.hide`, focus returns to a surviving invoker first.
 When the invoker disappears, `Layout.focus` targets the maximized panel
 or the active editor group.
+
+The local launcher follows `WindowsMainService.doResolveFilePath` by
+parsing line and column before stat. It sends three file lists through
+the in-process window request. `Layout.resolveEditorsToOpen` chooses a
+complete merge, then a diff, then ordinary files. Minecode accepts a
+comparison only with its exact operands and no folders. Reload reuses the
+original storage identity and drops these lists. Streaming stdin goes to
+the pager independently of this choice.
+
 The four merge actions follow `mergeEditor/browser/commands/commands.ts`.
 The terminal keeps the ordinary result editor and binds a merge session to
-that pane. Other tabs retain their normal bindings.
+that pane. `MergeEditor.setInput` opens the result as text and resolves
+`MergeEditorInput` against the same document before attaching listeners.
+An input read failure leaves the tab available for retry. Closing it
+disposes the model. Other tabs retain their normal bindings. The pinned
+multi-pane view model, gutters and scroll synchronization remain open.
 
 The equivalents of `EditorPart.notifyGroupIndexChange` and
 `EditorGroupView.notifyIndexChanged` run on structural changes. A mounted

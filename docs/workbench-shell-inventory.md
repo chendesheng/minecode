@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `d0d0666aa`.
+This snapshot covers the 2026-12-17 working tree based on `350caf245`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -11,10 +11,10 @@ Paths are relative to `src/vs/workbench/`.
 | File | Lines | Responsibility | Remaining work |
 | --- | ---: | --- | --- |
 | `browser/workbench.zig` | 333 | Strict instantiation, registry startup, context-key handler, lifecycle listeners, part construction, notifications, layout and restore | Separate the cell geometry and editor listener dependencies still reached through Layout |
-| `electron-browser/desktop.main.zig` | 974 | DesktopMain.open, launch setup, restore and reload, launch options, input delivery | Finish separating launch-only service setup from the renderer |
+| `electron-browser/desktop.main.zig` | 951 | DesktopMain.open, launch setup, restore and reload, launch options, input delivery | Finish separating launch-only service setup from the renderer |
 | `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
 | `electron-browser/terminalHost.zig` | 243 | Readiness, decoding, resize, presentation and image reports | Keep terminal report normalization at the boundary |
-| `electron-browser/terminalWorkbench.zig` | 2815 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
+| `electron-browser/terminalWorkbench.zig` | 2811 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
 
 The production import graph has no `src/tui/` exceptions. The earlier
 `terminalServices.zig` adapter and `browser/workbenchHost.zig` have been
@@ -69,7 +69,7 @@ their presentation and hit targets.
 | 315 | Application | `finishWindow` consumes shutdown state and retains the serialized reload data in the caller. The next window receives it through normal startup. | Shutdown, storage and reload cases |
 | 331–339 | Native | `terminalHost.suspendToBackground` releases the TTY before job control suspension and invalidates the shared window on resume. Windows has no SIGTSTP operation. | Suspend command registration and terminal lifecycle |
 | 349 | Native | The renderer launcher `desktop.main.runWindow` owns profile, streams, terminal session and deferred teardown. It invokes the same `DesktopMain` as tests. Native service setup and application composition still share a process. | Host startup callbacks, first frame and input batches |
-| 375, 732 | Application | `WindowsMainService.getPathsToOpen` resolves local operands before launching the renderer. Minecode requires the exact operand count and no folders. The renderer consumes each comparison once. It creates a missing merge output exclusively on open because the terminal session needs a file-backed document. | Local launch comparison, reload and merge output tests |
+| 375, 732 | Application | `WindowsMainService.getPathsToOpen` resolves local operands before launching the renderer. Minecode requires the exact operand count and no folders. `Layout.resolveEditorsToOpen` chooses merge, diff or ordinary files. `MergeEditorInput` creates a missing output exclusively on open because the session needs a file-backed document. | Local launch comparison, reload and merge output tests |
 | 847–852, 862 | Native | `WindowExtensionHost.start` handles the native catalog and process completions through `onStatus` and `onCatalogStart`. Detach precedes window destruction. | Extension transport, local extension host |
 | 952, 1041 | Browser | A window clock and scheduled presentation replace browser frame timing. The first frame uses `TerminalHostLoop.render` without forcing the active tab. | First frame and input batches |
 | 1049, 1055, 1057–1058, 1070–1078 | Native | `InputDelivery.dispatch` owns queued text until delivery. `handle` stamps clicks, installs the event context and sends focus, keyboard or mouse input to the window. | Window pointer input, decoded key cancellation |
@@ -209,7 +209,7 @@ that a window owns the corresponding feature.
 | 1058, 1066, 1092, 1121–1133, 1145–1157 | Application | Editor open, breadcrumb focus, activation, transfer and empty group cleanup came through the shell. Registered group actions and editor opening own targeting. The composition root binds the tab control, opening service and native focus for group operations. |
 | 1084, 1414, 1778 | Application | Global context and focus updates previously ran through window callbacks. Groups, parts and scoped services now deliver the corresponding changes. |
 | 1189–1240 | Application | Git requested files, working text, revisions, refresh, input and resource selection directly from the host. The extension model and command contribution resolve resources. File events and SCM subscriptions deliver changes. |
-| 1271–1321, 1402–1408, 1427 | Application | Editor, comparison and merge setup used window configuration callbacks. Pane setup and merge focus still have concrete bindings. The active result scopes merge commands and listeners. |
+| 1271–1321, 1402–1408, 1427 | Application | Editor, comparison and merge setup used window configuration callbacks. EditorOpening supplies IConfigurationService to the file diff and MergeEditorInput. MergeEditor.setInput binds the active result and still uses the concrete result tab for disposal. |
 | 1338–1351 | Application | Working copy changes and close requests entered through tab callbacks. EditorOpening now resolves the requested group, forwards preserve-focus to group close and holds working copy references through WorkingCopyService. Final disposal remains a concrete group binding. |
 | 1475–1509 | Application | Window callbacks supplied peek lifecycle, model lookup and reveal. ReferencesController, navigation actions and Outline services now follow editor and model events. |
 | 1608–1616 | Application | Notification callbacks directly requested frames, focus and link opening. The notifications factory supplies the registered list controller with editor and opener services. |
@@ -584,7 +584,7 @@ entry and the generic workbench test fixture.
 | Editor titles | EditorGroupView supplies per-group menu context and listens to the mounted model’s language changes. MultiEditorTabsControl dispatches toolbar and dropdown events. TerminalEditor supplies the profile dropdown. | Markdown source, preview and side opens, Search Again, terminal profiles and narrow tab strips |
 | Editor overrides | EditorTypePicker, editorCommands and EditorService resolve the selected inputs and group. EditorResolverService invokes the registered text provider and leaves working copies in place. | Breadcrumbs, Alt-open with selection, multi-selection, default association and provider disposal |
 | Breadcrumb input | BreadcrumbsControlCollection binds the active group’s context keys. The mounted bar and picker receive DOM focus. ContextView handles outside presses. Picker keys reach the tree and chord continuations bubble to the window. | Focus, blur, arrows, Enter, Escape, picker chords and palette snapshot |
-| Merge input | MergeEditor scopes four actions to the active result pane. Title navigation uses orders 2 and 3. Closing the pane detaches listeners and the model. | Inactive and closed result, ordinary file Save and installed merge case |
+| Merge input | MergeEditor scopes four actions to the active result pane. Title navigation uses orders 2 and 3. MergeEditorInput.resolve owns one model until pane disposal. | Missing source and retry, repeated resolution, inactive and closed result, ordinary file Save and installed merge case |
 | Inline completions | Editor commands use the active controller’s visibility, indentation and edit position keys. The session releases provider lists and clears context when the editor detaches. | Resolver, pending Escape, tab focus, extension host and installed inline-completion cases |
 | Extension prompts | The status bar mounts the borrowed input on activation. Its label adopts the same node at paint. The entry captures editing and outside presses. The compiled host follows active text editor mouse events. | Pre-paint typing, prompt disposal, focus restoration and modal switch |
 | Initial editor presses | Mounted groups, tabs and crumbs handle presses. The text editor root converts window cells at its mount. EditorPart still selects pane-local controls. ModalEditorPart owns its backdrop, title and drag capture. | Split focus, breadcrumb picker, double-click, resize, release and blur |

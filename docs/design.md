@@ -4904,7 +4904,10 @@ hand-written in the terminal shell:
   with exactly two or four files and no folder operands. `--diff`
   reads both operands into the existing diff pane (`DiffEditorInput`), keeping
   original/modified order. `--merge` opens the result operand and attaches the
-  ported `MergeEditorModel` through `mergeEditorSession.zig`. A missing
+  ported `MergeEditorModel` through `MergeEditorInput.resolve`. Layout
+  resolves the three launch lists in merge, diff, ordinary file order.
+  The result tab owns the document. Its merge input retains one session
+  and releases the model when the tab closes. A missing
   result needs a file-backed model here. Exclusive creation happens on open,
   so restoring a session without opening the merge leaves it untouched.
 - The terminal-only `--zen` switch enters Zen

@@ -52,6 +52,12 @@ below remain tied to `7c1892da9`.
   six filtered tests with zero production exceptions. This covers local
   path selection, reload, goto and merge file creation at the platform
   boundary. The installed checks below predate these changes.
+* At `350caf245`, `zig build check check-workbench test-platform
+  test-workbench test-tui -Dtest-filter=merge -Dfast-dev -j3` passed
+  131 steps with 120 passes, one skip and zero production exceptions.
+  The filter includes the mounted merge retry and layout precedence
+  cases. The unfiltered launch suite has not run since the file lists
+  changed.
 
 ## End state
 
@@ -1056,6 +1062,8 @@ Make each checker change in the same change as the corresponding migration.
 - [ ] Move owner-specific cases into their matching upstream test paths and
   register them in the owning layer roots. Preserve terminal integration
   scenarios and all existing behavior assertions.
+  The mounted merge command, retry and disposal case runs through
+  `mergeEditorSession.test.zig`. Layout tests cover comparison precedence.
   The TUI root instantiates 11 Problems cases in `markersView.test.zig`,
   18 Search cases in `searchView.test.zig` and 26 more Git extension
   cases in `extensions/git/src/test/smoke.test.zig`. Git fixtures use
