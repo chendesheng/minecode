@@ -16409,6 +16409,28 @@ test "editor and quick input focus events precede the next terminal frame" {
     try std.testing.expect(a.view.isFocused());
 }
 
+test "Quick Input falls back to the primary component when the invoking element disappears" {
+    const window = try TestWindow.init(std.testing.allocator, std.testing.io, &.{}, 80, 24);
+    defer window.deinit();
+    const wb = window.workbench;
+    try std.testing.expect(try wb.openPanelContainer(PROBLEMS_CONTAINER_ID));
+    const doc = wb.ui_window.document();
+    const parent = wb.layout_api.base.activeContainer() orelse return error.MissingContainer;
+    for ([_]bool{ false, true }) |maximized| {
+        if (maximized) try wb.layout.toggleMaximizedPanel();
+        wb.focusStatusBar();
+        const invoking = try parent.appendChild(try doc.createElement(.div));
+        invoking.setFocusable(true);
+        try std.testing.expect(invoking.focus());
+        try wb.quick_access.showCommandPicker();
+        invoking.remove();
+        var escape = ui.KeyEvent{ .key = .escape };
+        try std.testing.expect(ui.event.dispatchEventInFocusScope(doc, &escape, null));
+        try std.testing.expect(!wb.quick_access.isOpen());
+        try std.testing.expect(wb.layout_api.hasFocus(if (maximized) .panel else .editor));
+    }
+}
+
 test "HistoryService records active editor changes before a frame and detaches old pane listeners" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

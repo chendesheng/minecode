@@ -157,8 +157,7 @@ pub const Host = struct {
     context: *anyopaque,
     open_file: ?*const fn (context: *anyopaque, path: []const u8) anyerror!void = null,
     report_error: *const fn (context: *anyopaque, message: []const u8) void,
-    active_container: ?*const fn (*anyopaque) ?*ui.Node = null,
-    return_focus: ?*const fn (*anyopaque) void = null,
+    layout_service: ?@import("../../../../platform/layout/browser/layoutService.zig").ILayoutService = null,
     cancel_popups: *const fn (context: *anyopaque) void,
     /// The workbench file-icon theme for file rows (labels, associations and
     /// colors), matching editor tabs and the Explorer.
@@ -637,8 +636,8 @@ pub const QuickAccessService = struct {
     fn showWidget(self: *QuickAccessService, picker: *QuickPick) !void {
         self.widget.resetInteraction();
         self.host.cancel_popups(self.host.context);
-        if (self.host.active_container) |getContainer| {
-            if (getContainer(self.host.context)) |parent| {
+        if (self.host.layout_service) |layout| {
+            if (layout.activeContainer()) |parent| {
                 _ = try self.widget.render(parent, picker, time_compat.milliTimestamp(self.io));
             }
         }
@@ -654,7 +653,7 @@ pub const QuickAccessService = struct {
     fn didHide(self: *QuickAccessService) void {
         self.widget.description_hover.hide();
         if (self.widget.controller.hide()) {
-            if (self.host.return_focus) |focus| focus(self.host.context);
+            if (self.host.layout_service) |layout| layout.focus();
         }
         self.on_hide.fire({}) catch {};
     }

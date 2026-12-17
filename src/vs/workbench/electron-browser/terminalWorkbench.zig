@@ -1850,8 +1850,7 @@ pub const TerminalWorkbench = struct {
                 .keybindings = &self.window_keybindings.current,
                 .report_error = quickReportError,
                 .cancel_popups = quickCancelPopups,
-                .active_container = quickActiveContainer,
-                .return_focus = quickReturnFocus,
+                .layout_service = self.layout.interface().base,
                 .file_icon_theme = currentFileIconTheme,
             },
         );
@@ -4150,21 +4149,6 @@ fn quickReportError(context: *anyopaque, message: []const u8) void {
     if (self.activeTab()) |tab| {
         tab.editor.setMessage("Quick open: {s}", .{message});
     }
-}
-
-fn quickActiveContainer(context: *anyopaque) ?*ui.Node {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    return self.layout.getContainer(null);
-}
-
-fn quickReturnFocus(context: *anyopaque) void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    self.layout_api.focusPart(switch (self.focus) {
-        .editor, .breadcrumbs => .editor,
-        .sidebar => .sidebar,
-        .statusbar => .statusbar,
-        else => .panel,
-    });
 }
 
 fn quickCancelPopups(context: *anyopaque) void {
