@@ -317,7 +317,6 @@ pub const CommandContribution = struct {
         files_changed: *const fn (*anyopaque, []const FileChange) void,
         request_frame: *const fn (*anyopaque) void,
         refresh: *const fn (*anyopaque) void,
-        selected_resource: *const fn (*anyopaque) ?*scm.ISCMResource,
     };
 
     pub const Services = struct {
@@ -1859,10 +1858,7 @@ pub const CommandContribution = struct {
         const repository = if (resource_group) |group| blk: {
             if (!std.mem.eql(u8, group.provider.provider_id, "git") or !matchesResourceGroup(group.id, group_id)) return error.InvalidScmResource;
             break :blk self.model.repositoryForRoot(group.provider.root_path orelse return error.NoRepository) orelse return error.NoRepository;
-        } else if (self.host.selected_resource(self.host.context)) |resource|
-            self.model.getRepository(resource.source_path) orelse self.model.repository orelse return error.NoRepository
-        else
-            self.model.repository orelse return error.NoRepository;
+        } else self.model.repository orelse return error.NoRepository;
         const group = for (repository.interface().groups()) |candidate| {
             if (matchesResourceGroup(candidate.id, group_id)) break candidate;
         } else return;
@@ -2467,9 +2463,17 @@ pub const CommandContribution = struct {
 
     fn ResourceCommand(comptime action: scm.ResourceAction) type {
         return struct {
-            fn run(context: *anyopaque, _: ServicesAccessor) !void {
+            fn run(context: *anyopaque, accessor: ServicesAccessor) !void {
                 const self: *CommandContribution = @ptrCast(@alignCast(context));
-                self.runResourceAction(action, self.host.selected_resource(self.host.context) orelse return);
+                const uri = try activeUri(accessor) orelse return;
+                const resource = try self.getSCMResource(uri) orelse return;
+                const group = resource.resource_group.id;
+                switch (action) {
+                    .unstage => if (!matchesResourceGroup(group, "index")) return,
+                    .discard => if (!matchesResourceGroup(group, "working") and !matchesResourceGroup(group, "untracked")) return,
+                    else => {},
+                }
+                self.runResourceAction(action, resource);
             }
 
             fn runWithArgument(context: *anyopaque, accessor: ServicesAccessor, argument: CommandArgument) !void {

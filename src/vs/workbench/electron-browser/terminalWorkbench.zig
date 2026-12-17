@@ -178,7 +178,6 @@ const extensions_workbench_service = @import("../contrib/extensions/browser/exte
 
 const extensions_viewlet = @import("../contrib/extensions/browser/extensionsViewlet.zig");
 const workbench_desktop_main = @import("../workbench.desktop.main.zig");
-const scm_common = @import("../contrib/scm/common/scm.zig");
 
 const scm_history_view_mod = @import("../contrib/scm/browser/scmHistoryViewPane.zig");
 const sidebar_view_state_mod = @import("../browser/parts/views/sidebarViewState.zig");
@@ -1062,13 +1061,6 @@ pub const TerminalWorkbench = struct {
                             }
                         }
                     }.refresh,
-                    .selected_resource = struct {
-                        fn selected(context: *anyopaque) ?*scm_common.ISCMResource {
-                            const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                            const view = host.scm.changes orelse return null;
-                            return view.selectedResource();
-                        }
-                    }.selected,
                 },
             },
         });

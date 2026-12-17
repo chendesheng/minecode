@@ -18,6 +18,7 @@ pub fn Tests(comptime Window: type, comptime factory: anytype, comptime git: typ
             try tmp.dir.writeFile(io, .{ .sub_path = "app.js", .data = "hello" });
             try tmp.dir.writeFile(io, .{ .sub_path = "other.js", .data = "other" });
             try std.testing.expect(try git.runGitTest(allocator, root, &.{ "add", "app.js", "other.js" }));
+            try std.testing.expect(try git.runGitTest(allocator, root, &.{ "-c", "user.name=testuser", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-m", "initial commit" }));
             try tmp.dir.writeFile(io, .{ .sub_path = "app.js", .data = "hello world" });
             const path = try std.fs.path.join(allocator, &.{ root, "app.js" });
             defer allocator.free(path);
@@ -29,6 +30,9 @@ pub fn Tests(comptime Window: type, comptime factory: anytype, comptime git: typ
             try wb.initSidebar(root);
             try git.init(wb);
 
+            try wb.commands.execute("git.stage");
+            const repository = wb.git_extension.model.repository.?;
+            try std.testing.expectEqual(0, repository.groups[1].resources.items.len);
             const uri = std.Uri{ .scheme = "file", .path = .{ .raw = path } };
             try std.testing.expect(try wb.commands.platform.executeWithArgument("git.openChange", CommandArgument.from(std.Uri, &uri)));
             try git.pumpDiffForTests(wb);
@@ -49,6 +53,15 @@ pub fn Tests(comptime Window: type, comptime factory: anytype, comptime git: typ
             const original = comparison.widget.original_editor.model.uri();
             try std.testing.expect(try wb.commands.platform.executeWithArgument("git.openFile", CommandArgument.from(std.Uri, &original)));
             try std.testing.expectEqualStrings(path, wb.activeTab().?.file_input.?.document.path);
+
+            // No SCM selection. Resolve the active working file like the
+            // no-argument keybinding commands in CommandCenter.
+            try wb.commands.execute("git.stage");
+            try std.testing.expectEqual(1, repository.groups[1].resources.items.len);
+            try std.testing.expectEqual(0, repository.groups[2].resources.items.len);
+            try wb.commands.execute("git.unstage");
+            try std.testing.expectEqual(0, repository.groups[1].resources.items.len);
+            try std.testing.expectEqual(1, repository.groups[2].resources.items.len);
         }
     };
 }
