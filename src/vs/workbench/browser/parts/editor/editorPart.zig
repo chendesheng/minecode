@@ -4,8 +4,9 @@
 // The browser part owns the DOM grid widget, the group views and their sash
 // controls. This port keeps the group registry, the oriented split tree from
 // `src/vs/base/browser/ui/grid/grid.zig`, branch demotion when a group
-// collapses, and the sash hit-test/resize math. Group rendering and tab
-// interaction are adapted by the terminal host in `src/vs/workbench/electron-browser/terminalHost.zig`.
+// collapses, and the sash hit-test/resize math. The terminal part receives
+// editor focus transitions and clips the active group's fallback caret
+// to the registered part bounds. DOM controls supply their own caret.
 //
 // `GroupView` is a comptime parameter with this contract:
 //
@@ -81,9 +82,8 @@ pub fn EditorPart(comptime GroupView: type) type {
         /// Last viewport assigned by `layout`; sash resizes reuse it.
         viewport: ui.Rect = .{},
         window: ?*@import("../../../../base/common/windowDispatch.zig").Queue = null,
-        ui_window: ?*ui.Window = null,
+        editor_focused: bool = true,
         cursor_provider: ?ui.Window.CursorRegistration = null,
-        cursor_host: ?CursorHost = null,
         tab_navigation: ?struct {
             layout: layout_service.IWorkbenchLayoutService,
             editors: @import("../../../../editor/browser/services/codeEditorService.zig").ICodeEditorService,
@@ -92,16 +92,16 @@ pub fn EditorPart(comptime GroupView: type) type {
         pane_registry: ?*@import("editorPaneRegistry.zig").Registry = null,
         title_host: ?@import("editorTitleControl.zig").Host = null,
 
-        pub const CursorHost = struct {
-            context: *anyopaque,
-            has_editor_focus: *const fn (*anyopaque) bool,
-            editor_visible: *const fn (*anyopaque) bool,
-            editor_rect: *const fn (*anyopaque) ui.Rect,
-            viewport_cols: *const fn (*anyopaque) usize,
-        };
-
         pub fn attachPresentation(self: *Self, win: *ui.Window, services: anytype) !void {
+            self.detachCursor();
             try self.base.bindPresentation(win, self, services, 40, beforePaint);
+            if (@hasDecl(GroupView, "activeTab")) {
+                self.cursor_provider = try win.addCursorProvider(.{
+                    .context = self,
+                    .resolve = resolveCursor,
+                    .priority = -100,
+                });
+            }
             self.watermark_shortcuts = services.shortcuts;
             self.title_host = .{ .menus = services.menu_service, .context_keys = services.context_keys, .window = win };
             self.modal.registry = services.commands;
@@ -148,40 +148,28 @@ pub fn EditorPart(comptime GroupView: type) type {
             }
         }
 
-        pub fn attachUiWindow(self: *Self, window: ?*ui.Window, cursor_host: ?CursorHost) void {
-            if (self.cursor_provider) |reg| {
-                self.cursor_provider = null;
-                if (self.ui_window) |prev| prev.removeCursorProvider(reg);
-            }
-            self.ui_window = window;
-            self.cursor_host = cursor_host;
-            if (comptime @hasDecl(GroupView, "activeTab")) {
-                if (window) |win| {
-                    if (cursor_host != null) {
-                        self.cursor_provider = win.addCursorProvider(.{
-                            .context = self,
-                            .resolve = resolveCursor,
-                            .priority = -100,
-                        }) catch null;
-                    }
-                }
-            }
+        fn detachCursor(self: *Self) void {
+            const registration = self.cursor_provider orelse return;
+            self.cursor_provider = null;
+            if (self.base.ui_window) |win| win.removeCursorProvider(registration);
         }
 
         fn resolveCursor(context: *anyopaque) ui.Window.CursorResult {
             if (comptime !@hasDecl(GroupView, "activeTab")) return .pass;
             const self: *Self = @ptrCast(@alignCast(context));
-            const host = self.cursor_host orelse return .pass;
-            if (!host.has_editor_focus(host.context) or !host.editor_visible(host.context)) return .pass;
+            if (!self.editor_focused or !self.visible) return .pass;
             const pane = self.activeView() orelse return .suppress;
             const active = pane.activeTab() orelse return .suppress;
             const cell = active.cursorCell() orelse return .suppress;
             const row = pane.rect.y.snap() + pane.chromeHeight() + cell.row;
             const col = pane.rect.x.snap() + cell.col;
-            const rect = host.editor_rect(host.context);
             if (self.modal.view == pane) {
                 if (row >= pane.rect.bottom().snap() or col >= pane.rect.right().snap()) return .suppress;
-            } else if (row < rect.y.snap() or row >= rect.bottom().snap() or col >= host.viewport_cols(host.context)) return .suppress;
+            } else {
+                const rect = self.base.bounds orelse return .suppress;
+                const win = self.base.ui_window orelse return .suppress;
+                if (row < rect.y.snap() or row >= rect.bottom().snap() or col >= win.document().cols) return .suppress;
+            }
             // Read the style from the same pane that owns the caret. Multi-diff
             // tabs keep an unmounted placeholder view.
             const view = if (active.activeDiffWidget()) |diff| diff.focusedView() else active.view;
@@ -268,9 +256,7 @@ pub fn EditorPart(comptime GroupView: type) type {
         // only if no other part or control has taken it during startup.
         fn restoreGroupFocus(context: *anyopaque) !void {
             const self: *Self = @ptrCast(@alignCast(context));
-            if (!self.visible) return;
-            const host = self.cursor_host orelse return;
-            if (!host.has_editor_focus(host.context)) return;
+            if (!self.visible or !self.editor_focused or self.base.ui_window == null) return;
             if (self.activeView()) |view| view.setEmptyGroupFocus(true);
         }
 
@@ -315,7 +301,7 @@ pub fn EditorPart(comptime GroupView: type) type {
         }
 
         pub fn deinit(self: *Self) void {
-            self.attachUiWindow(null, null);
+            self.detachCursor();
             self.sashes.deinit(self.allocator);
             self.when_restored.deinit(self.allocator);
             self.on_did_change_group_maximized.deinit();
@@ -361,6 +347,7 @@ pub fn EditorPart(comptime GroupView: type) type {
         /// Terminal adapter for EditorPart's DOM focus tracker. Invoke only
         /// for part focus, active-editor, or overlay focus events.
         pub fn setEditorFocus(self: *Self, focused: bool) void {
+            self.editor_focused = focused;
             const active = self.activeView();
             for (self.group_views.items) |pane| {
                 const group_focused = focused and active == pane;
@@ -1065,9 +1052,8 @@ pub fn EditorPart(comptime GroupView: type) type {
             if (hit.tab.pointerElement(event.kind)) |element| if (element.contains(node)) return;
             const active = group.group == self.service.activeGroup();
             if (!active and event.kind != .down and event.kind != .wheel) return;
-            const focus_gained = event.kind == .down and if (self.cursor_host) |host| !host.has_editor_focus(host.context) else false;
-            if (event.kind == .down and (!active or focus_gained)) group.focus();
-            if (event.kind == .move) if (self.ui_window) |win| {
+            if (event.kind == .down and (!active or !self.editor_focused)) group.focus();
+            if (event.kind == .move) if (self.base.ui_window) |win| {
                 win.pointer = hit.tab.pointerAt(hit.event.x, hit.event.y) catch .default;
             };
 

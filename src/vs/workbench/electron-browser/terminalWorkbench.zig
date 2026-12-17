@@ -852,7 +852,6 @@ pub const TerminalWorkbench = struct {
             },
         };
         self.part.attachWindow(&self.window_events);
-        self.part.attachUiWindow(surface, editorCursorHost(self));
         try self.part.attachPresentation(surface, .{
             .context_keys = &self.core.context_keys,
             .menu_service = &self.menu_service,
@@ -4809,33 +4808,6 @@ fn quickAccessRenderHost(workbench: *TerminalWorkbench) QuickAccessService.Rende
         .container = &workbench.layout.main_container,
         .border_capabilities = Host.borderCapabilities,
         .open_to_bottom = Host.openToBottom,
-    };
-}
-
-fn editorCursorHost(workbench: *TerminalWorkbench) editor_part.EditorPart(GroupPane).CursorHost {
-    const Host = struct {
-        fn get(context: *anyopaque) *TerminalWorkbench {
-            return @ptrCast(@alignCast(context));
-        }
-        fn hasEditorFocus(context: *anyopaque) bool {
-            return get(context).focus == .editor;
-        }
-        fn editorVisible(context: *anyopaque) bool {
-            return get(context).layout.isVisible(.editor);
-        }
-        fn editorRect(context: *anyopaque) ui.Rect {
-            return get(context).geometry().workbenchGridLayout().editor;
-        }
-        fn viewportCols(context: *anyopaque) usize {
-            return get(context).cols;
-        }
-    };
-    return .{
-        .context = workbench,
-        .has_editor_focus = Host.hasEditorFocus,
-        .editor_visible = Host.editorVisible,
-        .editor_rect = Host.editorRect,
-        .viewport_cols = Host.viewportCols,
     };
 }
 
