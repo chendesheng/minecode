@@ -685,6 +685,7 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             workbench.ui_window.document().dispatchEvent(&down);
             var enter = ui.KeyEvent{ .key = .enter };
             workbench.ui_window.document().dispatchEvent(&enter);
+            try std.testing.expect(workbench.activeTab().?.editor.hasTextFocus());
             try std.testing.expectEqualStrings(
                 "utf8_with_bom",
                 workbench.activeTab().?.editor.getEncoding(),
@@ -697,6 +698,7 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             try std.testing.expect(try clickStatusEntry(workbench, "status.editor.eol"));
             workbench.ui_window.document().dispatchEvent(&down);
             workbench.ui_window.document().dispatchEvent(&enter);
+            try std.testing.expect(workbench.activeTab().?.editor.hasTextFocus());
             try std.testing.expect(!workbench.quick_access.isOpen());
             try std.testing.expectEqual(EOL.CRLF, workbench.activeTab().?.editor.model.getEOL());
             try std.testing.expectEqualStrings(
@@ -711,6 +713,7 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             }
             try std.testing.expectEqualStrings("zig", workbench.quick_access.inputService().pickerRef().activeItem().?.id);
             workbench.ui_window.document().dispatchEvent(&enter);
+            try std.testing.expect(workbench.activeTab().?.editor.hasTextFocus());
             try std.testing.expectEqualStrings("zig", workbench.activeTab().?.editor.languageId());
             try std.testing.expectEqualStrings(
                 "Zig",
@@ -723,6 +726,7 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
                 workbench.ui_window.document().dispatchEvent(&typed);
             }
             workbench.ui_window.document().dispatchEvent(&enter);
+            try std.testing.expect(workbench.activeTab().?.editor.hasTextFocus());
             const selections = try workbench.activeTab().?.editor.getSelections();
             defer allocator.free(selections);
             try std.testing.expectEqual(@as(usize, 2), selections[0].startLineNumber);
@@ -731,6 +735,7 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             try std.testing.expect(try clickStatusEntry(workbench, "status.editor.indentation"));
             workbench.ui_window.document().dispatchEvent(&down);
             workbench.ui_window.document().dispatchEvent(&enter);
+            try std.testing.expect(workbench.activeTab().?.editor.hasTextFocus());
             try std.testing.expect(!workbench.activeTab().?.editor.model.getOptions().insertSpaces);
             try std.testing.expectEqualStrings(
                 "Tab Size: 4",
