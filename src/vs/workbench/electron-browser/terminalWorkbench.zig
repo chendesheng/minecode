@@ -875,12 +875,7 @@ pub const TerminalWorkbench = struct {
                 .io = self.io,
                 .snapshot_io = self.worker_io,
                 .opening = &self.editor_opening,
-                .statusbar = &self.statusbar_api,
                 .quick_input = self.quick_access.inputService(),
-                .configuration = &self.configuration_api,
-                .editors = &self.editor_api,
-                .dialogs = &self.dialog_api,
-                .layout = &self.layout_api,
                 .file_changes = self.disk_resource_provider.externalChanges(),
             },
         });

@@ -69,27 +69,22 @@ pub const CommandContribution = struct {
     io: std.Io,
     snapshot_io: std.Io,
     quick_input: *QuickInputService,
-    configuration: *const IConfigurationService,
-    editors: *const IEditorService,
+    configuration: *const IConfigurationService = undefined,
+    editors: *const IEditorService = undefined,
     opening: *EditorOpening,
-    statusbar: *const IStatusbarService,
-    dialogs: *const dialogs.IDialogService,
+    statusbar: *const IStatusbarService = undefined,
+    dialogs: *const dialogs.IDialogService = undefined,
     publish_arena: std.heap.ArenaAllocator,
     publish_root: ?[]const u8 = null,
     picking_fetch: bool = false,
-    layout: *const @import("../../../vs/workbench/services/layout/browser/layoutService.zig").IWorkbenchLayoutService,
+    layout: *const @import("../../../vs/workbench/services/layout/browser/layoutService.zig").IWorkbenchLayoutService = undefined,
     file_changes: IFileChangeListener,
 
     pub const Services = struct {
         io: std.Io,
         snapshot_io: std.Io,
         quick_input: *QuickInputService,
-        configuration: *const IConfigurationService,
-        editors: *const IEditorService,
         opening: *EditorOpening,
-        statusbar: *const IStatusbarService,
-        dialogs: *const dialogs.IDialogService,
-        layout: *const @import("../../../vs/workbench/services/layout/browser/layoutService.zig").IWorkbenchLayoutService,
         file_changes: IFileChangeListener,
     };
 
@@ -100,15 +95,21 @@ pub const CommandContribution = struct {
             .io = services.io,
             .snapshot_io = services.snapshot_io,
             .quick_input = services.quick_input,
-            .configuration = services.configuration,
-            .editors = services.editors,
             .opening = services.opening,
-            .statusbar = services.statusbar,
-            .dialogs = services.dialogs,
             .publish_arena = std.heap.ArenaAllocator.init(allocator),
-            .layout = services.layout,
             .file_changes = services.file_changes,
         };
+    }
+
+    /// The palette needs stable action contexts before startup. Resolve the
+    /// window services when the workbench container is ready, before any
+    /// extension can activate or the terminal starts delivering commands.
+    pub fn bindServices(accessor: ServicesAccessor, self: *CommandContribution) !void {
+        self.configuration = try accessor.get(@import("../../../vs/platform/configuration/common/configuration.zig").configuration_service_id);
+        self.editors = try accessor.get(@import("../../../vs/workbench/services/editor/common/editorService.zig").editor_service_id);
+        self.statusbar = try accessor.get(@import("../../../vs/workbench/services/statusbar/browser/statusbar.zig").statusbar_service_id);
+        self.dialogs = try accessor.get(dialogs.dialog_service_id);
+        self.layout = try accessor.get(@import("../../../vs/workbench/services/layout/browser/layoutService.zig").layout_service_id);
     }
 
     fn openResourceChange(self: *CommandContribution, resource: *repository_mod.GitScmResource) !void {

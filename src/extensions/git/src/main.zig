@@ -10,7 +10,6 @@ const trust = @import("../../../vs/workbench/services/workspaces/common/workspac
 
 const dialogs = @import("../../../vs/platform/dialogs/common/dialogs.zig");
 const files = @import("../../../vs/platform/files/common/files.zig");
-const editor = @import("../../../vs/workbench/services/editor/common/editorService.zig");
 const config = @import("../../../vs/platform/configuration/common/configuration.zig");
 const CommandContribution = @import("commands.zig").CommandContribution;
 const scm_common = @import("../../../vs/workbench/contrib/scm/common/scm.zig");
@@ -37,7 +36,6 @@ fn registerBuiltins(accessor: @import("../../../vs/platform/instantiation/common
     extension.views = try accessor.get(scm_common.scm_view_service_id);
     extension.workspace = try accessor.get(workspace.workspace_context_service_id);
     extension.trust_requests = (try accessor.get(@import("../../../vs/platform/workspace/common/workspaceTrust.zig").workspace_trust_request_service_id)).*;
-    extension.editors = (try accessor.get(editor.editor_service_id)).*;
     extension.file_service = (try accessor.get(files.file_service_id)).*;
     extension.options = .{
         .io = extension.commands.io,
@@ -49,7 +47,7 @@ fn registerBuiltins(accessor: @import("../../../vs/platform/instantiation/common
             .helpers = if (environment) |env| .{
                 .environ = env.environ,
                 .map = env.map,
-                .editors = extension.editors,
+                .editors = extension.commands.editors.*,
                 .input = extension.commands.quick_input,
             } else null,
         },
@@ -84,7 +82,6 @@ pub const GitExtension = struct {
     views: *scm_common.ISCMViewService = undefined,
     workspace: *workspace.WorkspaceContextService = undefined,
     trust_requests: @import("../../../vs/platform/workspace/common/workspaceTrust.zig").IWorkspaceTrustRequestService = undefined,
-    editors: editor.IEditorService = undefined,
     file_service: files.IFileService = undefined,
     options: Model.OpenOptions = undefined,
     prompts: std.StringHashMapUnmanaged(*Prompt) = .empty,
@@ -141,7 +138,7 @@ pub const GitExtension = struct {
         self.options.host.context = self;
         self.options.host.open_resource = openResource;
         self.options.scan_repository = scan;
-        try self.model.bindWorkspace(self.workspace, self.editors, .{ .context = self, .open_repository = scan, .close_repository = close, .init_repository = initRepository, .configuration_changed = configure });
+        try self.model.bindWorkspace(self.workspace, self.commands.editors.*, .{ .context = self, .open_repository = scan, .close_repository = close, .init_repository = initRepository, .configuration_changed = configure });
         try configure(self);
     }
 
