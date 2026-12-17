@@ -112,8 +112,9 @@ Keep existing child processes for the PTY host and extension host.
   CSS and tests. Record the first differing method and its effect. Classify
   each responsibility as a browser API, upstream application behavior,
   native service binding or Minecode-only product behavior.
-  The [pager review](workbench-shell-inventory.md#pager-declaration-review)
-  covers all 66 declarations across the two retired pager files.
+  The [declaration reviews](workbench-shell-inventory.md#application-declaration-review)
+  cover 56 app, 103 workbench, 65 service adapter and 66 pager declarations.
+  The original window accounts for the other 879 declarations.
 - [x] Capture the command palette, menus, keybindings, startup and disposal
   order, representative terminal frames, focus and drag behavior. Record the
   build flags, terminal size, fixture contents and platform for performance
@@ -1003,6 +1004,11 @@ Make each checker change in the same change as the corresponding migration.
 - [ ] Move owner-specific cases into their matching upstream test paths and
   register them in the owning layer roots. Preserve terminal integration
   scenarios and all existing behavior assertions.
+  The TUI root instantiates 11 Problems cases in `markersView.test.zig`,
+  18 Search cases in `searchView.test.zig` and 26 more Git extension
+  cases in `extensions/git/src/test/smoke.test.zig`. Git fixtures use
+  the real window queue and temporary repositories. Tests for generic
+  sidebar title actions and for SCM lists without Git stay separate.
   Mounted query controls, independent Search Editor startup and the
   submission label event run in `searchEditorModel.test.zig` through the
   TUI root. Side-by-side and diff input lifetimes run in their respective
@@ -2555,3 +2561,14 @@ would start the search. The regression now drives the window until
 completion and inspects the model inside the label listener. At
 `a2658c088`, `zig build test-tui -Dtest-filter=searchEditorModel -Dfast-dev -j3 --summary all`
 passed 93/93 steps and four tests.
+
+### Mounted test relocation on 2026-12-17
+
+On macOS arm64 with Zig 0.17.1, the first batch rejected a Workbench
+import in the Problems suite and shadowed names in Git. The shared
+window fixture now exposes the options type. At `316eae9df`,
+`zig build check-tests check-workbench -Dfast-dev -j3 --summary all`
+passed 124/124 steps. Comparing the four affected suites against
+`e2e417e20` found the same 436 named cases with the same multiplicities.
+This checks compilation, boundaries and case retention. The feature
+tests themselves still need the release run.
