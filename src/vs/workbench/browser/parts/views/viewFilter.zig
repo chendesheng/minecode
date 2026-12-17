@@ -38,6 +38,7 @@ pub const FilterWidget = struct {
     holder: *ui.Node = undefined,
     controls: *ui.Node = undefined,
     badge: *ui.Node = undefined,
+    more_filters_checked: bool = false,
     badge_text: std.ArrayList(u8) = .empty,
     badge_foreground: ui.Color = undefined,
     badge_background: ui.Color = undefined,
@@ -110,6 +111,12 @@ pub const FilterWidget = struct {
     pub fn blur(self: *FilterWidget) void {
         self.pending_focus = false;
         if (self.input.currentNode()) |node| node.blur();
+    }
+
+    pub fn checkMoreFilters(self: *FilterWidget, checked: bool) void {
+        if (self.more_filters_checked == checked) return;
+        self.more_filters_checked = checked;
+        self.update() catch {};
     }
 
     pub fn updateBadge(self: *FilterWidget, message: ?[]const u8) void {

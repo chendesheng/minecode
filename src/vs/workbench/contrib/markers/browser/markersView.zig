@@ -322,6 +322,7 @@ pub const MarkersView = struct {
     /// Marker text filter consumed by both tree and table projections.
     pub fn restoreFilter(self: *MarkersView, filter_text: []const u8) !void {
         try self.filter_widget.restoreText(filter_text);
+        self.checkMoreFilters();
         try self.updateFilter();
     }
 
@@ -362,7 +363,14 @@ pub const MarkersView = struct {
         self.notifyChanged();
     }
 
+    fn checkMoreFilters(self: *MarkersView) void {
+        self.filter_widget.checkMoreFilters(!self.filters.get(.show_errors) or
+            !self.filters.get(.show_warnings) or !self.filters.get(.show_infos) or
+            self.filters.get(.excluded_files) or self.filters.get(.active_file));
+    }
+
     fn onFiltersChanged(field: MarkersFilters.Change, self: *MarkersView) !void {
+        self.checkMoreFilters();
         if (field == .active_file) return self.refreshFilterProjection();
         try self.updateFilter();
     }
