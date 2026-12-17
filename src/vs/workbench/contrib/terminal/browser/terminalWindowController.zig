@@ -495,9 +495,10 @@ pub const Controller = struct {
     }
 
     fn panelRect(self: *const Controller) ui.Rect {
-        const panel = self.host.panel_part;
-        if (!panel.isVisible() or panel.pane.active_id == null) return .{};
-        return panel.base.bounds orelse .{};
+        // Use the same inner bounds as PanelPart's title and body. The
+        // outer grid rectangle includes the glyph border on some terminals.
+        const geometry = self.host.layout.terminal_geometry orelse return .{};
+        return geometry.panelRect();
     }
 
     pub fn syncSize(self: *Controller) void {
