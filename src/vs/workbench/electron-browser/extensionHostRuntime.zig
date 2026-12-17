@@ -18,20 +18,14 @@ const SignalSubscription = @import("../../base/common/event.zig").SignalSubscrip
 const extension_service = @import("../services/extensions/common/extensions.zig");
 const Emitter = @import("../../base/common/event.zig").Emitter;
 const ServiceCollection = @import("../../platform/instantiation/common/serviceCollection.zig").ServiceCollection;
-const INotificationService = @import("../../platform/notification/common/notification.zig").INotificationService;
-const ExtensionsRegistry = @import("../services/extensions/common/extensionsRegistry.zig").ExtensionsRegistry;
-
+/// Borrow the window's typed main-thread endpoints across process restarts.
+/// Process paths and activation requests are resolved afresh at each start.
 pub const RuntimeHost = struct {
-    context: *anyopaque,
     allocator: std.mem.Allocator,
-    io: std.Io,
     ui_window: *ui.Window,
-    window_events: *dispatch.Queue,
     services: *ServiceCollection,
-    extension_points: *ExtensionsRegistry,
-    notifications: INotificationService,
     configuration: *const ?*ConfigurationService,
-    extension_host_services: *const fn (context: *anyopaque) ExtensionServices,
+    api: ExtensionServices,
 };
 
 const process_log = @import("../../platform/log/common/processLog.zig");
@@ -60,7 +54,7 @@ pub const WindowExtensionHost = struct {
 
     pub fn start(self: *WindowExtensionHost, options: Options) !void {
         if (self.runtime != null or self.fallback != null or self.host != null) return;
-        const native = self.runtime_host;
+        const native = &self.runtime_host;
         const enabled = if (options.service) |service| service.enabledDescriptions().len != 0 else options.catalog.len != 0;
         if (!enabled) process_log.infoLog(self.log, "extension host disabled: no enabled extensions installed", .{});
         const data_dir = options.user_data_dir orelse {
@@ -70,15 +64,15 @@ pub const WindowExtensionHost = struct {
         if (enabled) {
             const script = try std.fs.path.join(native.allocator, &.{ options.runtime_dir, "extensionHost.mjs" });
             defer native.allocator.free(script);
-            std.Io.Dir.cwd().access(native.io, script, .{}) catch {
+            std.Io.Dir.cwd().access(native.api.common.io, script, .{}) catch {
                 process_log.report(self.log, "extension host disabled: installed extensionHost.mjs is missing; run `zig build host` (details in README)", .{});
                 return;
             };
-            std.Io.Dir.cwd().createDirPath(native.io, data_dir) catch {};
+            std.Io.Dir.cwd().createDirPath(native.api.common.io, data_dir) catch {};
         }
         if (options.service) |service| {
             self.runtime = .{
-                .runtime_host = native,
+                .runtime_host = native.*,
                 .service = service,
                 .host = &self.host,
                 .user_data_dir = data_dir,
@@ -90,17 +84,17 @@ pub const WindowExtensionHost = struct {
         }
         if (!enabled) return;
         const paths = if (options.service) |service|
-            try abstract.resolveEnabledPaths(native.allocator, native.io, service.enabledDescriptions(), options.runtime_dir)
+            try abstract.resolveEnabledPaths(native.allocator, native.api.common.io, service.enabledDescriptions(), options.runtime_dir)
         else
-            try abstract.resolveCatalogPaths(native.allocator, native.io, options.catalog, options.runtime_dir);
+            try abstract.resolveCatalogPaths(native.allocator, native.api.common.io, options.catalog, options.runtime_dir);
         defer abstract.freePaths(native.allocator, paths);
         if (self.runtime) |*runtime| {
             runtime.startAsync(paths, self, onStatus) catch |err| onStatus(self, false, err);
         } else {
             self.fallback = Extensions.AsyncStart.start(
                 native.allocator,
-                native.io,
-                native.extension_host_services(native.context),
+                native.api.common.io,
+                native.api,
                 paths,
                 data_dir,
                 options.runtime_dir,
@@ -122,7 +116,7 @@ pub const WindowExtensionHost = struct {
         const self: *WindowExtensionHost = @ptrCast(@alignCast(context.?));
         if (started) {
             process_log.infoLog(self.log, "startup: extension-host-ready={d}ms", .{
-                std.Io.Timestamp.now(self.runtime_host.io, .awake).toMilliseconds() - self.start_ms,
+                std.Io.Timestamp.now(self.runtime_host.api.common.io, .awake).toMilliseconds() - self.start_ms,
             });
         } else if (err) |e| process_log.report(self.log, "extension host disabled: {s}", .{@errorName(e)});
     }
@@ -167,7 +161,7 @@ pub const ExtensionHostRuntime = struct {
         if (self.runtime_host.services.has(extension_service.extension_service_id)) return error.ExtensionHostAlreadyAttached;
         try self.service.recordRuntime();
         self.on_will_stop = .init(self.runtime_host.allocator);
-        self.reconcile_task = .{ .queue = self.runtime_host.window_events, .context = self, .run = reconcile };
+        self.reconcile_task = .{ .queue = self.runtime_host.api.window, .context = self, .run = reconcile };
         errdefer self.detach();
         self.extension_api = self.interface();
         _ = try self.runtime_host.services.set(extension_service.extension_service_id, &self.extension_api);
@@ -190,8 +184,8 @@ pub const ExtensionHostRuntime = struct {
         self.on_start = callback;
         self.pending_start = try Extensions.AsyncStart.start(
             self.runtime_host.allocator,
-            self.runtime_host.io,
-            self.runtime_host.extension_host_services(self.runtime_host.context),
+            self.runtime_host.api.common.io,
+            self.runtime_host.api,
             paths,
             self.user_data_dir,
             self.runtime_dir,
@@ -226,7 +220,7 @@ pub const ExtensionHostRuntime = struct {
         } else {
             if (was_restarting) {
                 self.clearRestartInventory();
-                self.runtime_host.notifications.err(.{ .text = "Failed to restart extension host." });
+                self.runtime_host.api.notification.err(.{ .text = "Failed to restart extension host." });
                 self.runtime_host.ui_window.requestPresentation();
             }
             if (self.on_start) |cb| cb(self.on_start_context, false, err);
@@ -282,7 +276,7 @@ pub const ExtensionHostRuntime = struct {
         const runtime = self.service.runtime orelse return false;
         if (!runtime.hasChanges(self.service.enabledDescriptions())) return false;
         const allocator = self.runtime_host.allocator;
-        const paths = abstract.resolveEnabledPaths(allocator, self.runtime_host.io, self.service.enabledDescriptions(), self.runtime_dir) catch return false;
+        const paths = abstract.resolveEnabledPaths(allocator, self.runtime_host.api.common.io, self.service.enabledDescriptions(), self.runtime_dir) catch return false;
         defer abstract.freePaths(allocator, paths);
         var snapshot = abstract.RuntimeInventory.init(allocator, self.service.enabledDescriptions()) catch return false;
         const result = host.applyDescriptionDelta(paths, .{ .context = self, .complete = deltaComplete }) catch {
@@ -331,7 +325,7 @@ pub const ExtensionHostRuntime = struct {
         errdefer self.clearStopped();
         errdefer self.clearRestartInventory();
         const allocator = self.runtime_host.allocator;
-        const io = self.runtime_host.io;
+        const io = self.runtime_host.api.common.io;
         const paths = if (apply_updates)
             try abstract.resolveEnabledPaths(allocator, io, self.service.enabledDescriptions(), self.runtime_dir)
         else if (self.service.runtime) |*runtime|
@@ -378,7 +372,7 @@ pub const ExtensionHostRuntime = struct {
             try self.startAsync(paths, self.on_start_context, self.on_start);
             return;
         }
-        try abstract.doHandleExtensionPoints(self.runtime_host.extension_points, null, &.{});
+        try abstract.doHandleExtensionPoints(self.runtime_host.api.extension_points, null, &.{});
         if (self.runtime_host.configuration.*) |configuration| try configuration.reload();
         self.acceptRestartInventory();
         try self.service.setRuntimeStatusService(null);

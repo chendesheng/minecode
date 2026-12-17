@@ -1606,23 +1606,12 @@ pub const TerminalWorkbench = struct {
     }
 
     pub fn extensionHostRuntimeHost(self: *TerminalWorkbench) @import("./extensionHostRuntime.zig").RuntimeHost {
-        const Adapter = struct {
-            fn services(context: *anyopaque) @import("../api/browser/extensionHostServices.zig").Services {
-                const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                return host.extensionHostServices();
-            }
-        };
         return .{
-            .context = self,
             .allocator = self.allocator,
-            .io = self.io,
             .ui_window = self.ui_window,
-            .window_events = &self.window_events,
             .services = &self.services,
-            .extension_points = &self.extension_points,
-            .notifications = self.notification_api,
             .configuration = &self.configuration,
-            .extension_host_services = Adapter.services,
+            .api = self.extensionHostServices(),
         };
     }
 

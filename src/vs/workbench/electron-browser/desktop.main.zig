@@ -705,16 +705,16 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     // resources notify the extension host when disposed, so release them
     // before the host is destroyed. The host in turn still borrows workbench
     // services during teardown, so the workbench must outlive it.
-    var extension_host = @import("./extensionHostRuntime.zig").WindowExtensionHost{
-        .runtime_host = workbench.extensionHostRuntimeHost(),
-        .log = log_service,
-        .start_ms = startup_start_ms,
-    };
+    var extension_host: ?@import("./extensionHostRuntime.zig").WindowExtensionHost = null;
     defer workbench.deinit();
-    defer if (extension_host.host) |ext| {
-        workbench.markers_controller.quickfix.deinit();
-        ext.deinit();
-    };
+    defer {
+        if (extension_host) |*launch| {
+            if (launch.host) |ext| {
+                workbench.markers_controller.quickfix.deinit();
+                ext.deinit();
+            }
+        }
+    }
 
     const probe_result = terminal_session.finishProbe(
         allocator,
@@ -827,17 +827,24 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     });
 
     // The streaming pager only needs the built-in modal runtimes.
-    defer extension_host.detach();
-    if (!args.pager) try extension_host.start(.{
-        .service = ext_bootstrap.service,
-        .catalog = if (ext_bootstrap.declarative) |catalog| catalog.extensions else &.{},
-        .user_data_dir = profile.user_data_dir,
-        .runtime_dir = runtime_dir,
-        .proposal_policy = .{
-            .enabled_extensions = args.proposedApiIds(),
-            .enable_all = args.enablesAllProposedApi(),
-        },
-    });
+    defer if (extension_host) |*launch| launch.detach();
+    if (!args.pager) {
+        extension_host = .{
+            .runtime_host = workbench.extensionHostRuntimeHost(),
+            .log = log_service,
+            .start_ms = startup_start_ms,
+        };
+        try extension_host.?.start(.{
+            .service = ext_bootstrap.service,
+            .catalog = if (ext_bootstrap.declarative) |catalog| catalog.extensions else &.{},
+            .user_data_dir = profile.user_data_dir,
+            .runtime_dir = runtime_dir,
+            .proposal_policy = .{
+                .enabled_extensions = args.proposedApiIds(),
+                .enable_all = args.enablesAllProposedApi(),
+            },
+        });
+    }
     infoLog(log_service, "startup: extension-host={d}ms", .{
         std.Io.Timestamp.now(io, .awake).toMilliseconds() - startup_start_ms,
     });
