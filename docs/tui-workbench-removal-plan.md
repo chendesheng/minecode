@@ -12,8 +12,9 @@ to the mounted panes. See the [native host](#native-host-and-resolver-checks-on-
 [editor navigation](#editor-navigation-checks-on-2026-12-17),
 [extension runtime](#untitled-and-extension-runtime-checks-on-2026-12-17),
 [Markdown settings](#markdown-preview-checks-on-2026-12-17),
-[picker focus](#quick-input-blur-checks-on-2026-12-17) and
-[model registration and settings](#model-registration-and-settings-checks-on-2026-12-17) checks
+[picker focus](#quick-input-blur-checks-on-2026-12-17),
+[model registration and settings](#model-registration-and-settings-checks-on-2026-12-17)
+and [group input](#group-input-checks-on-2026-12-17) checks
 for later desktop changes.
 
 **How to read the checklist** — 54 of 56 boxes are checked. The
@@ -31,7 +32,7 @@ also track work outside the checkbox count.
 | Desktop startup | DesktopMain.open, typed Workbench.startup, editor restoration and NativeWindow creation. IWorkbenchHost and workbenchHost.zig have been removed. | Split remaining service construction, feature callbacks and launch setup |
 | Feature owners | Editor and model subscriptions, workspace symbols, JSON and Markdown activation, untitled editor matching, Explorer and Outline construction, composite mounting, Git activation, merge actions | Language associations, configuration consumer bindings and other Phase 4 rows |
 | Rendering | Part-owned presentation hooks, registered overlays and cursor providers. The terminal frame entry delegates to ui.Window. | Finish event-driven updates to retained elements and editor hit testing |
-| Input | Dialog, menu and Quick Input capture, window keybindings, per-group tab selection, group transfers, pane input and terminal reports | Remove remaining pane coordinate adapters |
+| Input | Dialog, menu and Quick Input capture, window keybindings, per-group tab selection, group transfers, pane input and terminal reports | Remove the nested diff and Multi Diff coordinate adapters |
 | Launch and pager | CLI, reload loop, TerminalHostLoop.run, native wait-file lifetime, separate streaming and Git patch owners | Linux and Windows verification |
 
 The source inventory uses Minecode `77bfe5bd2` and the pinned
@@ -860,7 +861,7 @@ on allocations and input latency at the next release checkpoint.
 - [x] Publish hardware caret geometry from the focused control.
   Code editors and terminal instances supply local DOM carets. Box
   paint applies offsets and clipping, including in nested diff panes.
-  EditorPart and Tab no longer translate coordinates. Menus, dialogs,
+  EditorPart and Tab no longer translate caret coordinates. Menus, dialogs,
   breadcrumbs pickers and focused notifications retain suppression only.
 - [x] Menus, dialogs and drag previews own their window overlay
   registrations. The host calls `ui.Window.render` without frame-specific
@@ -972,12 +973,14 @@ prepass have been removed. The terminal loop now owns input dispatch,
 suspend handling and frame requests. It drains suspended handlers while
 the native bindings are still valid. The document targets the active element or
 viewport root. WindowKeybindings keeps its listener across resolver changes.
-EditorPart handles Tab at the mounted container. Text and diff panes apply
+Each EditorGroupView handles Tab on its mounted container. Text and diff panes apply
 native defaults after bubbling, while Markdown and registered panes listen
 on their bodies. Multi Diff header controls activate the bound item directly.
 The UI window targets pointer capture, the modal backdrop or the hit box
 in that order. The host normalizes terminal release reports and passes
-window gestures to the queue. Composite pane coordinate conversion remains.
+window gestures to the queue. [Group event delivery](workbench-shell-inventory.md#group-pointer-and-tab-dispatch)
+uses the mounted box. Search results use the mounted editor listener.
+Nested diff and Multi Diff surfaces still require a local event.
 
 ### Phase 7 — Finish process launch and retire the shell
 
@@ -3226,3 +3229,19 @@ including the model replay, filtering and disposal test.
   exceptions. `test-workbench -Dtest-filter=SettingsWatcher` passed four
   cases including both watcher tests. These focused runs used `-Dfast-dev
   -j2`. The full TUI suite and installed scenarios predate these fixes.
+
+### Group input checks on 2026-12-17
+
+At `6cb3c8e1c`, `zig build check check-workbench test-tui -Dtest-workers=4
+-Dfast-dev -j2 --summary all` passed 2,732 cases with 96 skips, one
+failure and zero production exceptions on macOS arm64. This includes
+the Git and hover fixes above and window pointer delivery to both diff
+gutters and the Settings modal.
+
+The Search Editor context toggle failed at `searchEditorModel.test.zig:183`
+in a focused Debug run. The hit was the toggle, but the group listener
+redirected the press into results after the target detached during focus.
+At `7cea694e2` the results editor receives its own DOM mouse events.
+`zig build check check-workbench test-tui -Dtest-filter='search editor'
+-Dfast-dev -j2 --summary all` passed 117 steps and both filtered cases
+with zero production exceptions. The full batch was not repeated.

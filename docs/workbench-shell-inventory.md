@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `677d294b9`.
+This snapshot covers the 2026-12-17 working tree based on `7cea694e2`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -540,6 +540,39 @@ lines 190–205) uses focus and selection to style graph SVGs. Neither
 stylesheet determines activation order. The lifecycle tests above do
 not establish visual parity for row actions or graph strokes.
 
+### Group pointer and Tab dispatch
+
+In `editorGroupView.ts`, `layout` assigns the editor container its own
+bounds under the title. `focus` focuses the pane and then fires the group
+event. Browser mouse handlers register on their view nodes. The terminal
+formerly walked from the hit node to a group CSS class, searched every
+group for that node, then subtracted the group origin and title rows.
+
+Each mounted group now receives events with its own listener context.
+`editorGroupView.zig` reads the editor container’s `boundingRect` before
+activation. `editorPane.zig` still translates events for embedded diff
+and Multi Diff surfaces. Direct DOM controls receive the
+original event. The existing `editor_instance` height and container styles
+supply the box. The mounted diff hover test dispatches window movements
+across both gutters, and the Settings modal test checks query focus.
+
+In the pin, `SearchEditor.createEditor` mounts the query and result
+containers as siblings. `SearchWidget` emits `onDidToggleContext`, which
+reruns the query without resetting the cursor. The native query and results
+share a top inset instead of the flex column in `searchEditor.css`. Group
+focus could detach the toggle during capture and cause the results handler
+to claim its press. Results now use the ordinary mounted editor listener.
+The form receives its own press through the retained path. The test in
+`searchEditorModel.test.zig` verifies focus, context count, pending work
+and the resulting lines.
+
+The same group owns the native Tab default after bubbling. It offers
+focus to the pane first and uses `BaseFocusAction` in `navigationActions.ts`
+for part traversal when Tab moves focus. The terminal uses this default
+for the browser’s sequential focus step. `textEditorPane.test.zig` covers
+resource-specific and global focus mode. `workbench.test.zig` checks
+cancellation by an editor keydown listener.
+
 ### Markdown preview input
 
 The old pane adapter translated the group rectangle and called the
@@ -550,7 +583,7 @@ and double-click source navigation. Its `preview.ts` message handler checks
 the active resource. These handlers depend on the target and the current
 preview, independently of how the theme styles the link.
 
-`EditorPart.onPaneMouse` now yields to the mounted preview body before
+`EditorGroupView.onPaneMouse` yields to the mounted preview body before
 group coordinate conversion. `ViewBody.mountWithListener` preserves the
 listener on reparenting. `Surface.onMouse` rejects an obsolete body after
 a source switch. Only the extension translates virtual row coordinates.
@@ -975,7 +1008,7 @@ the base widget. Neither owns workbench list commands or their settings.
 | Group changes | EditorPart reports grid order changes to EditorGroupView. The mounted empty container receives focus before keyboard input. | Split, move, remove, restore and watermark shortcuts |
 | Extension input | BuiltinExtensionHost shares a window registry with its children. EditorPane selects the focused text control. The view relays keydown through ViewController. BuiltinExtensionHost listens on the active editor and detaches with its mouse subscription. | Registration removal during delivery, Vim, Helix, canceled keydown and Tab |
 | Focus hints | A desktop action binds F4. Closing the overlay restores focus and applies the chosen action. The controller applies word selection and closes on the window resize event. | Remapping, wheel dismissal, word selection and both Multi Diff fold glyphs |
-| Pane input | Registered panes and Markdown listen on their mounted bodies. Text and diff panes apply uncanceled keydown as a native default. EditorPart owns Tab traversal at the editor boundary. The receiving editor inserts each decoded paste as one edit. The editor selection listener sends the delta directly to the extension host. The preview delegate owns clipboard and link actions. Search Editor lays out the query form on mount, resize, height and theme changes. Its focused inputs update before paint. | Preview links, selection copy, side-by-side navigation and inactive query rejection |
+| Pane input | Registered panes and Markdown listen on their mounted bodies. Text and diff panes apply uncanceled keydown as a native default. Each EditorGroupView registers Tab traversal on its own editor container. The receiving editor inserts each decoded paste as one edit. The editor selection listener sends the delta directly to the extension host. The preview delegate owns clipboard and link actions. Search Editor lays out the query form on mount, resize, height and theme changes. Its focused inputs update before paint. | Preview links, selection copy, side-by-side navigation and inactive query rejection |
 | Composite opening | PaneCompositePartService delegates to SidebarPart and PanelPart. Layout reveals a hidden part before opening. A synchronous nested restore returns to the original caller. Menu and drag actions reveal moved views. ViewDescriptorService saves moves. | Hidden sidebar and panel, opening a different composite, preserveFocus, restoration |
 | Late language activation | Delayed language and marker decoration singletons serve Problems and Outline. Model events update decorations. DocumentSymbolsOutline observes the provider registry even before activation. | Early diagnostics, deferred quick fixes, Markdown outline created before activation, transient model removal |
 | Search model lifetime | SearchResult borrows the window launch directory and binds existing and newly registered models synchronously through IModelService. FileMatch observes edits and model disposal. SearchWindow still collects open paths and manages highlights through groups. | Inactive model, relative paths and late registration |
