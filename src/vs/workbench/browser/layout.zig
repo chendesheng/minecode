@@ -13,6 +13,7 @@ const grid = @import("../../base/browser/ui/grid/grid.zig");
 const split_view = @import("../../base/browser/ui/splitview/splitview.zig");
 const config_keys = @import("../../platform/configuration/common/configuration.zig");
 const zen = @import("workbench.zenMode.contribution.zig");
+const configuration_mod = @import("../services/configuration/browser/configurationService.zig");
 const layout_service = @import("../services/layout/browser/layoutService.zig");
 const WorkspaceContextService = @import("../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService;
 
@@ -251,7 +252,9 @@ pub const Layout = struct {
     // its part geometry for subsequent resize commands.
     terminal_geometry: ?TerminalGeometry = null,
     /// Port of `LayoutStateKeys.ZEN_MODE_ACTIVE` / `ZEN_MODE_EXIT_INFO`.
-    zen_host: ?ZenModeHost = null,
+    focus_host: ?FocusHost = null,
+    configuration_binding: ?*configuration_mod.ConfigurationServiceBinding = null,
+    editor_configuration: ?*@import("parts/editor/textEditor.zig").TextEditorConfiguration = null,
     notification_service: ?@import("../../platform/notification/common/notification.zig").INotificationService = null,
     configured_statusbar_visible: bool = true,
     zen_hide_line_numbers: bool = false,
@@ -389,7 +392,7 @@ pub const Layout = struct {
 
     fn hasFocusContext(context: *anyopaque, part: Parts) bool {
         const self: *Layout = @ptrCast(@alignCast(context));
-        const host = self.zen_host orelse return false;
+        const host = self.focus_host orelse return false;
         return host.get_focused_part(host.context) == part;
     }
 
@@ -398,7 +401,7 @@ pub const Layout = struct {
         // The active editor group can restore an editor hidden by a
         // maximized panel when it receives focus.
         if (part != .editor and !self.isVisible(part)) return;
-        const host = self.zen_host orelse return;
+        const host = self.focus_host orelse return;
         host.focus_part(host.context, part);
     }
 
@@ -1111,7 +1114,6 @@ pub const Layout = struct {
     /// Apply the stored visibility before zen mode so leaving a restored zen
     /// session can reopen the panes recorded in ZEN_MODE_EXIT_INFO.
     fn restorePartState(self: *Layout, state: WorkspaceState) !void {
-        const host = self.zen_host orelse return error.LayoutNotInitialized;
         if (state.@"panel.position") |position| {
             self.panel_position_explicit = true;
             try self.movePanelPosition(position);
@@ -1139,7 +1141,7 @@ pub const Layout = struct {
         self.main_editor_centered = state.@"workbench.editor.centered";
         self.zen_mode_exit_info = state.@"workbench.zenMode.exitInfo";
         if (state.@"workbench.zenMode.active") {
-            self.setZenModeActive(!host.get_configuration(host.context).restore);
+            self.setZenModeActive(!self.getZenModeConfiguration().restore);
             try self.toggleZenMode(false, true);
         }
         if (self.isMainEditorCentered()) try self.centerMainEditorLayout(true, true);
@@ -1200,17 +1202,35 @@ pub const Layout = struct {
         self.zen_mode_active = active;
     }
 
-    /// The host supplies terminal focus, configured part visibility and the
-    /// editor option overrides. Layout orders part and editor transitions.
-    pub const ZenModeHost = struct {
+    pub const FocusHost = struct {
         context: *anyopaque,
-        get_configuration: *const fn (*anyopaque) zen.ZenModeConfiguration,
-        get_centered_options: *const fn (*anyopaque) CenteredEditorOptions,
-        configured_visible: *const fn (*anyopaque, Parts) bool,
         get_focused_part: *const fn (*anyopaque) Parts,
         focus_part: *const fn (*anyopaque, Parts) void,
-        apply_line_numbers: *const fn (*anyopaque, bool) void,
     };
+
+    fn configurationService(self: *const Layout) ?*configuration_mod.ConfigurationService {
+        return (self.configuration_binding orelse return null).service;
+    }
+
+    fn workspaceRoot(self: *const Layout) ?[]const u8 {
+        const config = self.configurationService() orelse return null;
+        const folders = config.workspace.getWorkspace().folders.items;
+        return if (folders.len == 0) null else folders[0].resource;
+    }
+
+    fn getZenModeConfiguration(self: *const Layout) zen.ZenModeConfiguration {
+        return zen.load(self.configurationService(), self.workspaceRoot());
+    }
+
+    fn activityBarConfigured(self: *const Layout) bool {
+        const geometry = self.terminal_geometry orelse return self.isVisible(.activitybar);
+        return geometry.sidebar_part.shouldShowActivityBar();
+    }
+
+    pub fn syncActivityBarVisibility(self: *Layout) !void {
+        const hidden = self.isZenModeActive() and self.getZenModeConfiguration().hide_activity_bar;
+        try self.setPartHidden(hidden or !self.activityBarConfigured(), .activitybar);
+    }
 
     fn toggleZenModeContext(context: *anyopaque) anyerror!void {
         const self: *Layout = @ptrCast(@alignCast(context));
@@ -1218,10 +1238,10 @@ pub const Layout = struct {
     }
 
     pub fn toggleZenMode(self: *Layout, skip_layout: bool, restoring: bool) !void {
-        const host = self.zen_host orelse return error.LayoutNotInitialized;
+        const host = self.focus_host orelse return error.LayoutNotInitialized;
         const focused = host.get_focused_part(host.context);
         self.setZenModeActive(!self.isZenModeActive());
-        const config = host.get_configuration(host.context);
+        const config = self.getZenModeConfiguration();
         if (self.isZenModeActive()) {
             if (!restoring) self.zen_mode_exit_info = .{
                 .transitionedToCenteredEditorLayout = !self.isMainEditorCentered() and config.center_layout,
@@ -1232,7 +1252,7 @@ pub const Layout = struct {
             try self.setPartHidden(true, .sidebar);
             if (config.hide_activity_bar) try self.setPartHidden(true, .activitybar);
             if (config.hide_status_bar) try self.setPartHidden(true, .statusbar);
-            if (config.hide_line_numbers) self.setZenLineNumbers(host, true);
+            if (config.hide_line_numbers) self.setZenLineNumbers(true);
             if (self.terminal_geometry) |geometry| {
                 if (geometry.part.part_options.show_tabs != config.show_tabs)
                     self.zen_tabs = try geometry.part.enforcePartOptions(config.show_tabs);
@@ -1247,40 +1267,39 @@ pub const Layout = struct {
             const info = self.zen_mode_exit_info;
             if (info.wasVisible.panel) try self.setPartHidden(false, .panel);
             if (info.wasVisible.sideBar) try self.setPartHidden(false, .sidebar);
-            try self.setPartHidden(!host.configured_visible(host.context, .activitybar), .activitybar);
+            try self.setPartHidden(!self.activityBarConfigured(), .activitybar);
             try self.setPartHidden(!self.configured_statusbar_visible, .statusbar);
             if (info.transitionedToCenteredEditorLayout) try self.centerMainEditorLayout(false, true);
             if (info.handleNotificationsDoNotDisturbMode) {
                 if (self.notification_service) |service| try service.setFilter(.{ .global = .OFF });
             }
-            self.setZenLineNumbers(host, false);
+            self.setZenLineNumbers(false);
         }
         if (!skip_layout) try self.on_did_change.fire({});
         host.focus_part(host.context, if (self.isVisible(focused)) focused else .editor);
         try self.fireZenModeChanged();
     }
 
-    fn setZenLineNumbers(self: *Layout, host: ZenModeHost, hidden: bool) void {
+    fn setZenLineNumbers(self: *Layout, hidden: bool) void {
         self.zen_hide_line_numbers = hidden;
-        host.apply_line_numbers(host.context, hidden);
+        if (self.editor_configuration) |editor| editor.setZenLineNumbers(hidden);
     }
 
     /// A replacement configuration service applies every setting. Individual
     /// updates take the same affectsConfiguration branches as layout.ts.
     pub fn onZenModeConfigurationChange(self: *Layout, change: ?config_keys.Change) !void {
         if (!self.isZenModeActive()) return;
-        const host = self.zen_host orelse return error.LayoutNotInitialized;
-        const config = host.get_configuration(host.context);
+        const config = self.getZenModeConfiguration();
         const settings = layout_service.ZenModeSettings;
         if (affects(change, settings.hide_activity_bar) or affects(change, layout_service.LayoutSettings.activity_bar_location))
-            try self.setPartHidden(config.hide_activity_bar or !host.configured_visible(host.context, .activitybar), .activitybar);
+            try self.setPartHidden(config.hide_activity_bar or !self.activityBarConfigured(), .activitybar);
         if (affects(change, settings.hide_status_bar)) try self.setPartHidden(config.hide_status_bar, .statusbar);
         if (affects(change, settings.silent_notifications) and self.zen_mode_exit_info.handleNotificationsDoNotDisturbMode) {
             if (self.notification_service) |service| try service.setFilter(.{ .global = if (config.silent_notifications) .ERROR else .OFF });
         }
         if (affects(change, settings.center_layout))
             try self.centerMainEditorLayout(config.center_layout, true);
-        if (affects(change, settings.hide_line_numbers)) self.setZenLineNumbers(host, config.hide_line_numbers);
+        if (affects(change, settings.hide_line_numbers)) self.setZenLineNumbers(config.hide_line_numbers);
         if (affects(change, settings.show_tabs)) {
             if (self.terminal_geometry) |geometry| {
                 const override = try geometry.part.enforcePartOptions(config.show_tabs);
@@ -1328,7 +1347,7 @@ pub const Layout = struct {
     };
 
     pub fn centerMainEditorLayout(self: *Layout, active: bool, skip_layout: bool) !void {
-        const options: CenteredEditorOptions = if (self.zen_host) |host| host.get_centered_options(host.context) else .{};
+        const options: CenteredEditorOptions = if (self.terminal_geometry) |geometry| .fromEditorPart(geometry.part, self.configurationService()) else .{};
         self.main_editor_centered = active;
         const disable = options.auto_resize and ((options.multiple_columns and !options.maximized_group) or options.complex_editor);
         const effective = active and !disable;

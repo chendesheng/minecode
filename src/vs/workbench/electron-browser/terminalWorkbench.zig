@@ -91,7 +91,6 @@ const EditorStatus = editor_status_mod.EditorStatus;
 const workspace_context = @import("../services/workspaces/common/workspaceContextService.zig");
 const WorkspaceContextService = workspace_context.WorkspaceContextService;
 const configuration_mod = @import("../services/configuration/browser/configurationService.zig");
-const zen_mode_contribution = @import("../browser/workbench.zenMode.contribution.zig");
 
 const ConfigurationService = configuration_mod.ConfigurationService;
 const contributions_mod = @import("../common/contributions.zig");
@@ -1675,14 +1674,12 @@ pub const TerminalWorkbench = struct {
         errdefer self.dialog_handler.destroy();
         try self.dialog_handler.attachWindow(self.ui_window, &self.ui_window.pointer);
         try @import("../workbench.common.main.zig").registerEditorStylesheets(self.ui_window.document());
-        self.layout.zen_host = .{
+        self.layout.configuration_binding = &self.configuration_binding;
+        self.layout.editor_configuration = &self.editor_configuration;
+        self.layout.focus_host = .{
             .context = self,
-            .get_configuration = readZenModeConfiguration,
-            .get_centered_options = centeredEditorOptions,
-            .configured_visible = configuredPartVisible,
             .get_focused_part = focusedLayoutPart,
             .focus_part = focusLayoutPart,
-            .apply_line_numbers = applyZenLineNumbers,
         };
         errdefer self.core.dispose();
         self.titlebar_part = TitlebarPart.init(self.allocator);
@@ -2396,7 +2393,7 @@ pub const TerminalWorkbench = struct {
 
     pub fn setSidebarVisible(self: *TerminalWorkbench, visible: bool) !void {
         try self.layout.setPartHidden(!visible, .sidebar);
-        if (visible) try self.syncActivityBarVisibility();
+        if (visible) try self.layout.syncActivityBarVisibility();
     }
 
     fn onGridChanged(_: void, self: *TerminalWorkbench) !void {
@@ -2694,7 +2691,6 @@ pub const TerminalWorkbench = struct {
         _ = try self.activity_bar_part.setActive(id);
         _ = try self.sidebar_part.openPaneCompositeWithFocus(id, focus);
         try self.setSidebarVisible(true);
-        try self.syncActivityBarVisibility();
         self.layout.layout();
         // CompositePart.showComposite lays out the active body before focus.
         _ = try self.sidebar_part.pane.layoutActiveComposite(self.sidebar_part.compositeLayout(self.geometry(), self.theme_controller.theme_palette));
@@ -3965,49 +3961,12 @@ pub const TerminalWorkbench = struct {
         self.activity_bar_part.setCompact(values.activity_bar_compact) catch {};
         self.sidebar_part.setLayoutSettings(values) catch {};
         self.layout.setPartHidden(!TitlebarPart.activityActionsEnabled(values.activity_bar_location), .titlebar) catch {};
-        self.syncActivityBarVisibility() catch {};
+        self.layout.syncActivityBarVisibility() catch {};
         self.layout.layout();
-    }
-
-    /// Port of `SidebarPart.onDidChangeActivityBarLocation`: the rail is shown
-    /// while the side bar does not host the composite bar. Zen mode hides the
-    /// rail independently of the configured location.
-    fn syncActivityBarVisibility(self: *TerminalWorkbench) !void {
-        const hidden_by_zen = self.layout.isZenModeActive() and self.zenModeConfiguration().hide_activity_bar;
-        const show = !hidden_by_zen and self.sidebar_part.shouldShowActivityBar();
-        try self.layout.setPartHidden(!show, .activitybar);
-    }
-
-    /// Port of `getZenModeConfiguration` in `layout.ts`.
-    fn zenModeConfiguration(self: *TerminalWorkbench) zen_mode_contribution.ZenModeConfiguration {
-        return zen_mode_contribution.load(self.configuration, self.workspaceRoot());
     }
 
     pub fn toggleZenMode(self: *TerminalWorkbench, skip_layout: bool, restoring: bool) !void {
         try self.layout.toggleZenMode(skip_layout, restoring);
-    }
-
-    fn readZenModeConfiguration(context: *anyopaque) zen_mode_contribution.ZenModeConfiguration {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        return self.zenModeConfiguration();
-    }
-
-    fn centeredEditorOptions(context: *anyopaque) Layout.CenteredEditorOptions {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        return .fromEditorPart(self.part, self.configuration);
-    }
-
-    fn configuredPartVisible(context: *anyopaque, part: layout_service_mod.Parts) bool {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        return switch (part) {
-            .activitybar => self.sidebar_part.shouldShowActivityBar(),
-            else => self.layout.isVisible(part),
-        };
-    }
-
-    fn applyZenLineNumbers(context: *anyopaque, hidden: bool) void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        self.editor_configuration.setZenLineNumbers(hidden);
     }
 
     fn focusedLayoutPart(context: *anyopaque) layout_service_mod.Parts {
