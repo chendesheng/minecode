@@ -1697,12 +1697,6 @@ pub const TerminalWorkbench = struct {
             fn ensureConfigurationReady(context: *anyopaque) void {
                 get(context).ensureConfigurationReady();
             }
-            fn closeActive(context: *anyopaque) !void {
-                try get(context).forceCloseActive();
-            }
-            fn closeActiveGroup(context: *anyopaque) !void {
-                try get(context).forceCloseActiveGroup();
-            }
         };
         return .{
             .context = self,
@@ -1721,8 +1715,6 @@ pub const TerminalWorkbench = struct {
             .configuration = &self.configuration,
             .configuration_api = self.configuration_api,
             .ensure_configuration_ready = Host.ensureConfigurationReady,
-            .force_close_active = Host.closeActive,
-            .force_close_active_group = Host.closeActiveGroup,
             .group_actions = &self.group_actions,
             .clipboard = self.clipboard_api,
         };
@@ -2693,30 +2685,6 @@ pub const TerminalWorkbench = struct {
     pub fn closeActive(self: *TerminalWorkbench) !bool {
         try self.group_actions.closeActiveEditor();
         return false;
-    }
-
-    /// Closes the active tab without the dirty confirmation.
-    pub fn forceCloseActive(self: *TerminalWorkbench) !void {
-        self.part.cancelSashDrag();
-        self.editor_drop_target.clearTabDrag();
-        const pane = self.activePane() orelse return;
-        const tab = pane.activeTab() orelse return;
-        try self.performCloseTab(pane, tab);
-    }
-
-    /// Force-closes every tab in the active group without the dirty
-    /// confirmation. `:q!` uses this; the group is removed when it empties and
-    /// another group remains.
-    pub fn forceCloseActiveGroup(self: *TerminalWorkbench) !void {
-        self.part.cancelSashDrag();
-        self.editor_drop_target.clearTabDrag();
-        const pane = self.activePane() orelse return;
-        const tab_count = pane.tabs.items.len;
-        var index: usize = 0;
-        while (index < tab_count) : (index += 1) {
-            const tab = pane.activeTab() orelse break;
-            try self.performCloseTab(pane, tab);
-        }
     }
 
     /// The group owns dirty-close confirmation; the host supplies disposal

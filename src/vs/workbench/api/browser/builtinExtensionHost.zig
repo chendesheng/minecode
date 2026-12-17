@@ -101,8 +101,6 @@ pub const Services = struct {
     configuration: *const ?*ConfigurationService,
     configuration_api: IConfigurationService,
     ensure_configuration_ready: *const fn (*anyopaque) void,
-    force_close_active: *const fn (*anyopaque) anyerror!void,
-    force_close_active_group: *const fn (*anyopaque) anyerror!void,
     group_actions: *@import("../../browser/parts/editor/editorActions.zig").GroupActions,
     clipboard: IClipboardService,
 };
@@ -752,12 +750,12 @@ fn setWindowMessage(context: *anyopaque, text: []const u8) void {
 
 fn forceCloseActive(context: *anyopaque) anyerror!void {
     const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
-    try self.services.force_close_active(self.services.context);
+    try self.services.group_actions.forceCloseActive();
 }
 
 fn forceCloseActiveGroup(context: *anyopaque) anyerror!void {
     const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
-    try self.services.force_close_active_group(self.services.context);
+    try self.services.group_actions.forceCloseActiveGroup();
 }
 
 fn openPath(context: *anyopaque, path: []const u8) anyerror!void {

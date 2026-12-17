@@ -610,6 +610,29 @@ pub const GroupActions = struct {
         try self.closeEditor(pane, tab);
     }
 
+    /// Minecode's modal extensions can explicitly discard the active editor
+    /// or group. Skip confirmation, preserving normal removal and focus.
+    pub fn forceCloseActive(self: *GroupActions) !void {
+        try self.forceClose(false);
+    }
+
+    pub fn forceCloseActiveGroup(self: *GroupActions) !void {
+        try self.forceClose(true);
+    }
+
+    fn forceClose(self: *GroupActions, all_in_group: bool) !void {
+        self.part.cancelSashDrag();
+        self.transfer.clear_drag(self.transfer.copy.context);
+        const pane = self.part.activeView() orelse return;
+        const count = if (all_in_group) pane.tabs.items.len else 1;
+        for (0..count) |_| {
+            // Closing the last tab can remove the group and focus its neighbor.
+            if (self.part.activeView() != pane) break;
+            const tab = pane.activeTab() orelse break;
+            try self.close_host.close_tab(self.close_host.context, pane, tab);
+        }
+    }
+
     pub fn revertAndCloseActiveEditor(self: *GroupActions) !void {
         const pane = self.part.activeView() orelse return;
         const tab = pane.activeTab() orelse return;
