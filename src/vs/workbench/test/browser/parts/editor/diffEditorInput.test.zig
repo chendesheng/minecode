@@ -127,7 +127,7 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             defer arena.deinit();
             const scratch = arena.allocator();
             const path = try std.fs.path.join(scratch, &.{ root, "file.txt" });
-            const uri = @import("../extensions/git/src/uri.zig");
+            const uri = git_fixture.uri;
             const original = try uri.toGitUri(scratch, path, "HEAD~1");
             const modified = try uri.toGitUri(scratch, path, "HEAD");
             const missing = try uri.toGitUri(scratch, path, "refs/heads/missing");

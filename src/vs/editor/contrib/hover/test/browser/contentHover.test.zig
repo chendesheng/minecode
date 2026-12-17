@@ -459,10 +459,10 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
 
             workbench.setCellBorderCapabilities(ui.cell_border.parseReply("\x1bP1+bcell-border;ok;1;pen,rect,round,outside,radius\x1b\\").?);
             try renderFrame(workbench, &out.writer);
-            const native = workbench.ui_window.grid();
+            const grid = workbench.ui_window.grid();
             var joints: u8 = 0;
-            for (0..native.rows) |y| {
-                for (0..native.cols) |x| joints |= native.borderSetAt(x, y).joints;
+            for (0..grid.rows) |y| {
+                for (0..grid.cols) |x| joints |= grid.borderSetAt(x, y).joints;
             }
             const corner = ui.cell_border.Joint;
             try std.testing.expectEqual(corner.top_left | corner.top_right | corner.bottom_left | corner.bottom_right, joints);

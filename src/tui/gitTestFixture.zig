@@ -2,6 +2,7 @@
 const std = @import("std");
 const time_compat = @import("../vs/base/common/timeCompat.zig");
 const TerminalWorkbench = @import("../vs/workbench/electron-browser/terminalWorkbench.zig").TerminalWorkbench;
+pub const uri = @import("../extensions/git/src/uri.zig");
 const repository_mod = @import("../extensions/git/src/repository.zig");
 
 comptime {
