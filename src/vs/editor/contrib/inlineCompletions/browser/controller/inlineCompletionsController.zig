@@ -193,7 +193,7 @@ pub const InlineCompletionsController = struct {
                 keys.selection.set(.{ .boolean = !self.editor.modelSelection().isEmpty() });
             }
         }
-        surface.invalidate();
+        surface.layoutContentWidget(surface.ghost_text.widget());
         return true;
     }
 
@@ -206,7 +206,7 @@ pub const InlineCompletionsController = struct {
         if (view.ViewBinding.currentView(self.editor)) |surface| {
             if (surface.ghost_text.text() != null) {
                 surface.ghost_text.clear();
-                surface.invalidate();
+                surface.layoutContentWidget(surface.ghost_text.widget());
                 host.refresh(host.context);
             }
         }

@@ -402,6 +402,10 @@ pub const GhostText = struct {
 
     pub fn interface(self: *GhostText) editor_view.IGhostText {
         const Adapter = struct {
+            fn contentWidget(context: *anyopaque) browser.IContentWidget {
+                const s: *GhostText = @ptrCast(@alignCast(context));
+                return s.widget();
+            }
             fn isVisible(context: *anyopaque) bool {
                 const s: *GhostText = @ptrCast(@alignCast(context));
                 return s.isVisible();
@@ -448,6 +452,7 @@ pub const GhostText = struct {
             }
         };
         return .{ .context = self, .vtable = &.{
+            .widget = Adapter.contentWidget,
             .is_visible = Adapter.isVisible,
             .mode = Adapter.mode,
             .range = Adapter.range,

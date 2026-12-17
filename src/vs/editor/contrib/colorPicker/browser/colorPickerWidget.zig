@@ -103,7 +103,7 @@ pub const ColorPickerWidget = struct {
         self.editor.standalone_color_picker_focused = true;
         try self.editor.on_did_change_standalone_color_picker_focused.fire(true);
         if (self.node) |node| _ = node.focus();
-        if (self.attached) |v| v.invalidate();
+        if (self.attached) |v| v.layoutContentWidget(self.interface());
     }
     pub fn show(self: *@This(), d: Data) !void {
         try self.hide();
@@ -165,7 +165,7 @@ pub const ColorPickerWidget = struct {
     }
     fn render(self: *@This()) !void {
         self.redraw = true;
-        if (self.attached) |v| v.invalidate();
+        if (self.attached) |v| v.layoutContentWidget(self.interface());
     }
     fn changeColor(self: *@This()) !void {
         try self.request(.{ .editor = self.editor, .data = self.data, .color = self.model.color });

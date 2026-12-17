@@ -47,6 +47,7 @@ pub const IGhostText = struct {
     pub const Mode = enum { completion, edit };
 
     pub const VTable = struct {
+        widget: *const fn (*anyopaque) editorBrowser.IContentWidget,
         is_visible: *const fn (*anyopaque) bool,
         mode: *const fn (*anyopaque) Mode,
         range: *const fn (*anyopaque) ?Range,
@@ -59,6 +60,10 @@ pub const IGhostText = struct {
         show_edit: *const fn (*anyopaque, Range, []const u8) anyerror!bool,
         accept: *const fn (*anyopaque) anyerror!bool,
     };
+
+    pub fn widget(self: IGhostText) editorBrowser.IContentWidget {
+        return self.vtable.widget(self.context);
+    }
 
     pub fn isVisible(self: IGhostText) bool {
         return self.vtable.is_visible(self.context);
