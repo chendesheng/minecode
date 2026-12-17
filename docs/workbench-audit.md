@@ -80,6 +80,25 @@ to the editor label event. The terminal instance emits this event when
 either computed string changes. Icon and primary status events from the
 browser instance remain separate gaps.
 
+### Tab selection and modal commands
+
+The pin's `MultiEditorTabsControl` keeps `lastSingleSelectSelectedEditor`
+on each strip. Minecode used one anchor on EditorDropTarget. Starting at
+the middle tab, Shift-clicking the last, visiting a second split and
+Shift-clicking the first selected all three. The expected range contains
+only the first two. The mounted control now removes the contiguous
+selection on the far side of the anchor as in `selectEditorsBetween`.
+Each group title stores the anchor because the terminal shares its
+listener object. The model's close event releases the input reference.
+Tab presses and arrow keys use GroupActions without a drop-target or
+window activation callback.
+
+The built-in extension host also calls GroupActions for relative tab
+switching. `OpenNextEditorInGroup` and `OpenPreviousEditorInGroup`
+wrap within one group. The modal extensions' force-close is a product
+command that skips dirty confirmation. It cancels sash and tab drags
+and keeps the ordinary group removal and focus path.
+
 ### Editor input label events
 
 The pinned `common/editor/editorGroupModel.ts` forwards an input label

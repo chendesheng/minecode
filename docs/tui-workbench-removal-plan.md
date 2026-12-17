@@ -2574,3 +2574,14 @@ passed 124/124 steps. Comparing the four affected suites against
 `e2e417e20` found the same 436 named cases with the same multiplicities.
 This checks compilation, boundaries and case retention. The feature
 tests themselves still need the release run.
+
+### Group input checkpoint on 2026-12-17
+
+The first two-group test bypassed pointer capture and left the drag
+armed. With desktop pointer delivery at `efc39a6bf`, Shift-clicking
+back across the original anchor selected three tabs instead of two.
+At `7bbf7f43a` on macOS arm64 with Zig 0.17.1,
+`zig build check-workbench check-tests test-tui -Dtest-filter=group -Dfast-dev -j3 --summary all`
+passed 130/130 steps and 78 tests. The [tab selection audit](workbench-audit.md#tab-selection-and-modal-commands)
+covers the fix and force-close behavior. This batch did not rerun the
+installed application.

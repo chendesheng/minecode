@@ -1594,6 +1594,10 @@ window without changing selection. A status prompt receives focus when
 activated and keeps the same input node when the label is painted.
 Paste belongs to the receiving editor. It uses the decoded event payload
 and forms a single undoable edit even if focus changed after paste start.
+Each editor group retains its own Shift-click selection anchor.
+Selecting tabs in another split leaves the first group's anchor intact.
+Closing the anchor releases it. Group-relative tab switching and the
+modal extensions' explicit force-close operations use GroupActions.
 Editor and panel tab drags use window pointer capture in place of browser
 drag events. The [shell inventory](workbench-shell-inventory.md) identifies
 the remaining native pointer and view callbacks. The window queue
