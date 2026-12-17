@@ -2606,27 +2606,10 @@ pub const View = struct {
             break;
         }
 
-        // Whole-line diff/quick-diff backgrounds are cell colors because the
-        // terminal has no CSS. The ported `DecorationsOverlay` supplies the
-        // class list per visible view line.
-        const line_backgrounds = try self.allocator.alloc(?ui.Color, text_height);
-        defer self.allocator.free(line_backgrounds);
-        @memset(line_backgrounds, null);
-        if (top <= total) {
-            if (text_height > 0 and scroll_decoration.isVisible(top, self.terminal_view_host.options.get(.scrollbar).use_shadows)) {
-                line_backgrounds[0] = scroll_decoration.shadowColor(
-                    themedColor(self.theme_colors, "scrollbar.shadow", .{ 0, 0, 0 }),
-                );
-            }
-            const end_view_line = @min(total, editor.visibleViewRange().endLineNumber -| 1);
-            var view_line = top;
-            while (view_line <= end_view_line) : (view_line += 1) {
-                if (lineBackground(self.terminal_view_host.decorationsForLine(view_line), self.theme_colors)) |background| {
-                    if (editor.visibleRowOfViewLine(view_line)) |row| line_backgrounds[row] = background;
-                }
-            }
-        }
-
+        const shadow = if (top <= total and scroll_decoration.isVisible(top, self.terminal_view_host.options.get(.scrollbar).use_shadows))
+            scroll_decoration.shadowColor(themedColor(self.theme_colors, "scrollbar.shadow", .{ 0, 0, 0 }))
+        else
+            null;
         try self.paintBlocks(doc, block_root, chrome_host_ptr, gutter, text_width, text_height);
         try self.terminal_view_host.paintViewport(.{
             .doc = doc,
@@ -2642,7 +2625,9 @@ pub const View = struct {
             .cursor = cursor,
             .style_fn = .{ .context = self, .apply = paintStyleThunk },
             .decoration_bits_fn = decorationBits,
-            .line_backgrounds = line_backgrounds,
+            .line_background = lineBackground,
+            .palette = self.theme_colors,
+            .scroll_shadow = shadow,
             .selected_flag = CellFlag.selected,
             .secondary_cursor_flag = CellFlag.secondary_cursor,
             .background_color = self.currentLineBackground(),

@@ -1008,9 +1008,10 @@ pub const TerminalViewHost = struct {
         cursor: Position,
         style_fn: ViewLine.PartStyleFn,
         decoration_bits_fn: ?*const fn (classes: []const u8) u32,
-        /// Per-visible-row whole-line backgrounds, indexed by `view_line - top`.
-        /// A decoration background wins over the current-line highlight.
-        line_backgrounds: []const ?ui.Color = &.{},
+        /// Resolve prepared decoration classes as each visible line paints.
+        line_background: *const fn ([]const decorations_overlay_mod.LineDecoration, ?IColorTheme) ?ui.Color,
+        palette: ?IColorTheme,
+        scroll_shadow: ?ui.Color,
         /// Current-line border painted on the cell-border plane, when supported.
         current_line_border: ?ui.Color = null,
         selected_flag: u32,
@@ -1058,7 +1059,8 @@ pub const TerminalViewHost = struct {
         // ViewLine paints those cells as underlined spaces because they have
         // no text run of their own.
         var flags_len = @max(line_width, 1);
-        for (self.decorationsForLine(view_line)) |decoration| {
+        const decorations = self.decorationsForLine(view_line);
+        for (decorations) |decoration| {
             const range = decoration.cell_range orelse continue;
             const end = if (range.end == std.math.maxInt(usize))
                 @min(args.width_cells, editor.scrollLeft() +| args.text_width)
@@ -1122,24 +1124,26 @@ pub const TerminalViewHost = struct {
             args.secondary_cursor_flag,
         );
 
-        const row = editor.visibleRowOfViewLine(view_line) orelse std.math.maxInt(usize);
-        const guides = try self.renderLineGuides(args, view_line, model_line, output_index, row);
+        var guides: []ViewLine.Guide = &.{};
+        var decoration_background: ?ui.Color = null;
+        if (editor.visibleRowOfViewLine(view_line)) |row| {
+            if (row < args.text_height) {
+                guides = try self.renderLineGuides(args, view_line, model_line, output_index);
+                decoration_background = args.line_background(decorations, args.palette);
+                if (row == 0 and decoration_background == null) decoration_background = args.scroll_shadow;
+            }
+        }
         const current_line = self.getCurrentLineHighlight(view_line);
         const is_cursor_line = if (current_line) |highlight|
             highlight.highlight and highlight.in_content
         else
             view_line == args.cursor.lineNumber;
 
-        const decoration_background = if (row < args.line_backgrounds.len)
-            args.line_backgrounds[row]
-        else
-            null;
-
         return .{
             .flags = flags,
             .background = decoration_background orelse (if (is_cursor_line) args.background_color else null),
             .base_background = args.base_background,
-            .decorations = self.decorationsForLine(view_line),
+            .decorations = decorations,
             .folded_ellipsis = output_index == 0 and line_width < args.text_width and
                 self.foldingShowsEllipsis(model_line),
             .folded_ellipsis_style = args.ellipsis_style,
@@ -1160,8 +1164,7 @@ pub const TerminalViewHost = struct {
     /// Terminal counterpart of ViewOverlayLine.renderLine. Vertical indent
     /// and bracket guides share cells with rulers. Preserve overlay order
     /// and only project guides onto the first wrapped row's leading space.
-    fn renderLineGuides(self: *TerminalViewHost, args: *const ViewportPaintArgs, view_line: usize, model_line: usize, output_index: usize, row: usize) ![]ViewLine.Guide {
-        if (row >= args.text_height) return &.{};
+    fn renderLineGuides(self: *TerminalViewHost, args: *const ViewportPaintArgs, view_line: usize, model_line: usize, output_index: usize) ![]ViewLine.Guide {
         const editor = self.editor;
         var guides: std.ArrayList(ViewLine.Guide) = .empty;
         errdefer guides.deinit(self.allocator);
