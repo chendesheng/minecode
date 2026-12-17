@@ -47,3 +47,48 @@ test "documentsAndEditors: the document resource is the model URI" {
     try std.testing.expectEqualStrings(try std_uri.resourceKey(a, document_uri), try std_uri.resourceKey(a, editor_uri));
     try std.testing.expectEqualStrings(try std_uri.fsPath(editor.model.uri(), a), document_path);
 }
+
+test "documentsAndEditors: in-process language clients see restored and live documents until detach" {
+    const Resolver = @import("../../../services/textmodelResolver/common/textModelResolverService.zig").TextModelResolverService;
+    const Document = @import("../../../../editor/common/services/editorDocument.zig").EditorDocument;
+    const Client = struct {
+        seen: [2]?*Document = .{ null, null },
+        count: usize = 0,
+
+        fn attach(self: *@This(), document: *Document) void {
+            if (self.count < self.seen.len) self.seen[self.count] = document;
+            self.count += 1;
+        }
+    };
+    const allocator = std.testing.allocator;
+    var queue: @import("../../../../base/common/windowDispatch.zig").Queue = .{ .io = std.testing.io };
+    var resolver = Resolver.init(allocator, std.testing.io, &queue);
+    defer resolver.deinit();
+    var restored = try resolver.createResolvedModelReference(try std.Uri.parse("test:/restored.json"), "restored.json", "{}", true);
+    defer restored.dispose();
+    const models = resolver.modelService();
+    const before = models.on_model_added.listenerCount();
+    var client = Client{};
+    {
+        const subscription = try documents.observeDocuments(models, allocator, &client, Client.attach);
+        defer subscription.dispose();
+        try std.testing.expectEqual(before + 1, models.on_model_added.listenerCount());
+        try std.testing.expectEqual(1, client.count);
+        try std.testing.expectEqual(Resolver.documentOf(restored), client.seen[0].?);
+        var live = try resolver.createResolvedModelReference(try std.Uri.parse("test:/live.md"), "live.md", "# Live", true);
+        defer live.dispose();
+        try std.testing.expectEqual(2, client.count);
+        try std.testing.expectEqual(Resolver.documentOf(live), client.seen[1].?);
+
+        const model = live.object.textEditorModel;
+        const simple = model.isForSimpleWidget;
+        model.isForSimpleWidget = true;
+        defer model.isForSimpleWidget = simple;
+        try models.on_model_added.fire(live.object);
+        try std.testing.expectEqual(2, client.count);
+    }
+    try std.testing.expectEqual(before, models.on_model_added.listenerCount());
+    var later = try resolver.createResolvedModelReference(try std.Uri.parse("test:/after.md"), "after.md", "", true);
+    defer later.dispose();
+    try std.testing.expectEqual(2, client.count);
+}
