@@ -2954,6 +2954,34 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             }
         }
 
+        test "Workbench: git scm integration keeps source control across view remounts" {
+            const a = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            const root = buffer[0..try tmp.dir.realPath(io, &buffer)];
+            if (!try runGitTest(a, root, &.{"init"})) return error.SkipZigTest;
+            const window = try TestWindow.init(a, io, &.{}, 100, 30);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.setWorkspaceFolders(&.{root});
+            try git_fixture.init(wb);
+            const provider = wb.git_extension.model.repository orelse return error.TestExpectedRepository;
+            const repository = wb.scm.service_api.?.getRepository(provider.id) orelse return error.TestExpectedRepository;
+            repository.input.setValue("draft", true);
+            const quick = wb.scm.quick_diff_api.?;
+            for (0..2) |_| {
+                wb.scm.unmountViews();
+                try std.testing.expectEqual(repository, wb.scm.service_api.?.getRepository(provider.id).?);
+                try std.testing.expectEqual(2, quick.providers().len);
+                try wb.scm.mount();
+                try std.testing.expectEqualStrings("draft", provider.input.?.value());
+                try std.testing.expectEqual(repository, wb.scm.view_service_api.?.activeRepository().?.repository);
+                try std.testing.expectEqual(2, quick.providers().len);
+            }
+        }
+
         test "Workbench: git scm integration stays empty without the Git extension" {
             const a = std.testing.allocator;
             const io = std.testing.io;
