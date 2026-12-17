@@ -7,7 +7,8 @@ const ui = @import("ui");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 
-fn read(io: Io, stream: Io.File, buffer: []u8) !usize {
+/// Reads the next block of piped data. Zero signals EOF.
+pub fn read(io: Io, stream: Io.File, buffer: []u8) !usize {
     return stream.readStreaming(io, &.{buffer}) catch |err| switch (err) {
         error.EndOfStream => 0,
         else => return err,
@@ -15,8 +16,8 @@ fn read(io: Io, stream: Io.File, buffer: []u8) !usize {
 }
 
 /// A piped input that is connected to an interactive stdout. The owner reads
-/// subsequent blocks from `keyboard` (the controlling terminal) while the
-/// stream's first block is already in `buffer[0..first]`.
+/// subsequent blocks from stdin into the same buffer after consuming
+/// `buffer[0..first]`. Only UI input comes from `keyboard`.
 pub const Input = struct {
     keyboard: Io.File,
     buffer: []u8,

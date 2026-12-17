@@ -4,7 +4,7 @@
 // Git extension; this owner binds the session to text model, editor and
 // window-queue services. The controlling terminal is exclusively for UI input.
 const std = @import("std");
-const ui = @import("ui");
+const stdin = @import("../../../../platform/environment/node/stdin.zig");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const patch = @import("../../../../../extensions/git/src/patch.zig");
@@ -17,15 +17,6 @@ const EditorInvocation = @import("../../../electron-browser/window.zig").EditorI
 const dispatch = @import("../../../../base/common/windowDispatch.zig");
 const strings = @import("../../../../base/common/strings.zig");
 const tokenizer = @import("../../../services/textMate/browser/textMateTokenizationFeature.zig");
-
-fn read(io: Io, stream: Io.File, buffer: []u8) !usize {
-    return stream.readStreaming(io, &.{buffer}) catch |err| switch (err) {
-        error.EndOfStream => 0,
-        else => return err,
-    };
-}
-
-pub const Input = @import("../../../../platform/environment/node/stdin.zig").Input;
 
 const Text = struct {
     decoder: strings.AnsiDecoder = .{},
@@ -84,7 +75,7 @@ pub const Page = struct {
     activation: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     close_task: dispatch.Task = .{},
 
-    pub fn open(a: Allocator, io: Io, source: *Input, models: ITextModelService, editors: IEditorService) !Page {
+    pub fn open(a: Allocator, io: Io, source: *const stdin.Input, models: ITextModelService, editors: IEditorService) !Page {
         var text: Text = .{};
         errdefer text.output.deinit(a);
         const first = try text.decode(a, source.buffer[0..source.first]);
@@ -136,7 +127,7 @@ pub const Page = struct {
 
     fn readNext(self: *Page) anyerror!usize {
         defer self.task.post();
-        return read(self.io, self.stream, self.buffer);
+        return stdin.read(self.io, self.stream, self.buffer);
     }
 
     fn complete(context: *anyopaque, _: i64, _: bool) bool {

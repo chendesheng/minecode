@@ -7,6 +7,7 @@ const ui = @import("ui");
 const input = ui.input;
 const app = @import("../vs/workbench/electron-browser/desktop.main.zig");
 const View = @import("../vs/editor/standalone/browser/terminalEditorView.zig").View;
+const stdin = @import("../vs/platform/environment/node/stdin.zig");
 const pager = @import("../vs/workbench/contrib/files/browser/pager.zig");
 const terminal_workbench = @import("../vs/workbench/electron-browser/terminalHost.zig");
 const TerminalHostLoop = terminal_workbench.TerminalHostLoop;
@@ -1052,7 +1053,7 @@ test "app: pager opens a focused read-only workbench editor with modal cursor mo
         defer window.deinit();
         const wb = window.workbench;
         var bytes = "first\nsecond\nthird\nfourth".*;
-        var source = pager.Input{ .keyboard = .stdin(), .buffer = &bytes, .first = bytes.len };
+        var source = stdin.Input{ .keyboard = .stdin(), .buffer = &bytes, .first = bytes.len };
         var page = try pager.Page.open(a, io, &source, wb.text_model_api, wb.editor_api);
         defer page.deinit();
         const runtime = try Runtime.init(a, wb.builtin_host);
@@ -1113,7 +1114,7 @@ test "app: pager opens streamed git diff and git show in the native read-only co
         const wb = window.workbench;
         try wb.setUserSettingsPaths(&.{settings});
         var bytes = if (commit) "commit ".* else "diff --".*;
-        var source = pager.Input{ .keyboard = .stdin(), .buffer = &bytes, .first = bytes.len };
+        var source = stdin.Input{ .keyboard = .stdin(), .buffer = &bytes, .first = bytes.len };
         var page = try pager.Page.open(a, io, &source, wb.text_model_api, wb.editor_api);
         defer page.deinit();
         try wb.layout_api.toggleZenMode();

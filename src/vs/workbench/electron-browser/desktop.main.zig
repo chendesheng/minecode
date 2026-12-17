@@ -355,6 +355,7 @@ pub fn classifyPaths(
 // Terminal renderer bootstrap: the window lifecycle and input delivery that
 // upstream DesktopMain.open owns. Retained here temporarily while feature
 // ownership moves to the portable workbench owners.
+const stdin = @import("../../platform/environment/node/stdin.zig");
 const pager = @import("../contrib/files/browser/pager.zig");
 const word_character_classifier = @import("../../editor/common/core/wordCharacterClassifier.zig");
 const ui = @import("ui");
@@ -653,7 +654,7 @@ fn openInitialEditors(
     folders: []const []const u8,
     merge_request: ?MergeOperands,
     restored: bool,
-    source: *?pager.Input,
+    source: *?stdin.Input,
     page: *?pager.Page,
     merge_editor: *MergeEditor,
 ) !void {
@@ -697,7 +698,7 @@ fn openInitialEditors(
 
 pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const NativeParsedArgs, profile: *const vscode_profile.Profile, paths: []const []const u8, installed_extensions: []const u8, executable_dir: []const u8, log_service: ?log_module.ILogger, reload_state: *const ReloadState, next_reload_state: *ReloadState, invocation: ?*native_window.EditorInvocation) !u8 {
     const io = init.io;
-    var source = if (args.pager) try pager.Input.open(allocator, io) else null;
+    var source = if (args.pager) try stdin.Input.open(allocator, io) else null;
     if (args.pager and source == null) return 0;
     defer if (source) |*stream| stream.deinit(allocator, io);
     const startup_start_ms = std.Io.Timestamp.now(io, .awake).toMilliseconds();
