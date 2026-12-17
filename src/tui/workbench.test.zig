@@ -17244,9 +17244,11 @@ test "Markdown client follows workspace and configuration events without an edit
     const markdown = wb.language_extensions.markdown_extension.?.adapter.features;
     try std.testing.expectEqual(0, markdown.workspace_folders.len);
     try wb.workspace.addFolder(root);
+    try std.testing.expectEqual(@as(f64, 1), wb.context_keys.getValue("workspaceFolderCount").number);
     try std.testing.expectEqual(1, markdown.workspace_folders.len);
     try std.testing.expectEqualStrings(root, markdown.workspace_folders[0]);
     try wb.setWorkspaceFolders(&.{});
+    try std.testing.expectEqual(@as(f64, 0), wb.context_keys.getValue("workspaceFolderCount").number);
     try std.testing.expectEqual(0, markdown.workspace_folders.len);
     try wb.setUserConfigurationValue("markdown.preferredMdPathExtensionStyle", .{ .string = "removeExtension" });
     try std.testing.expectEqual(.remove_extension, markdown.preferred_md_path_extension_style);

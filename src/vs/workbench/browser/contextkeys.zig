@@ -1,6 +1,8 @@
 // Port of the layout, working-copy and window context bindings in
 // `src/vs/workbench/browser/contextkeys.ts`. A terminal has one main window.
 const contextkeys = @import("../../platform/contextkey/common/contextkey.zig");
+const workspace = @import("../services/workspaces/common/workspaceContextService.zig");
+const SignalSubscription = @import("../../base/common/event.zig").SignalSubscription;
 const services = @import("../services/layout/browser/layoutService.zig");
 const working_copy = @import("../services/workingCopy/common/workingCopyService.zig");
 const descriptors = @import("../../platform/instantiation/common/descriptors.zig");
@@ -14,7 +16,6 @@ const ModelLanguageChangedEvent = @import("../../editor/common/textModelEvents.z
 /// Terminal adaptation of the browser's scoped focus/context services. One
 /// native window supplies these values on actual focus and editor events.
 pub const WindowContextState = struct {
-    workspace_folder_count: usize = 0,
     can_toggle_readonly: bool = false,
     active_editor: ?*Editor,
     active_diff: bool = false,
@@ -256,6 +257,8 @@ pub const WorkbenchContextKeysHandler = struct {
     code_action_provider_listener: ?usize = null,
     quick_diff_context_listener: ?usize = null,
     allocator: std.mem.Allocator,
+    context_service: *workspace.WorkspaceContextService,
+    folders_listener: SignalSubscription = undefined,
     working_copy_service: working_copy.IWorkingCopyService,
     dirty_working_copies: contextkeys.IContextKey,
     in_zen_mode: contextkeys.IContextKey,
@@ -279,6 +282,7 @@ pub const WorkbenchContextKeysHandler = struct {
         .dependencies = &.{
             descriptors.dependency(contextkeys.context_key_service_id),
             descriptors.dependency(services.layout_service_id),
+            descriptors.dependency(workspace.workspace_context_service_id),
             descriptors.dependency(working_copy.working_copy_service_id),
         },
     };
@@ -292,6 +296,7 @@ pub const WorkbenchContextKeysHandler = struct {
         self.* = .{
             .allocator = allocator,
             .layout_service = layout,
+            .context_service = try accessor.get(workspace.workspace_context_service_id),
             .window_keys = try WindowContextKeys.init(keys),
             .working_copy_service = copies,
             .dirty_working_copies = try keys.createKey("dirtyWorkingCopies", .{ .boolean = false }),
@@ -326,6 +331,9 @@ pub const WorkbenchContextKeysHandler = struct {
         errdefer layout.on_did_change_panel_position.unlisten(self.position_listener);
         self.alignment_listener = try layout.on_did_change_panel_alignment.listen(self, onPanelAlignment);
         errdefer layout.on_did_change_panel_alignment.unlisten(self.alignment_listener);
+        try self.updateWorkspaceFolderCountContextKey();
+        self.folders_listener = try self.context_service.on_did_change_workspace_folders.listenSignal(self, updateWorkspaceFolderCountContextKey);
+        errdefer self.folders_listener.dispose();
         self.dirty_listener = try copies.on_did_change_dirty.listen(self, onDidChangeDirty);
         return self;
     }
@@ -341,6 +349,7 @@ pub const WorkbenchContextKeysHandler = struct {
         self.allocator.free(self.diff_original_uri_owned);
         self.allocator.free(self.diff_modified_uri_owned);
         if (self.active_editor) |editor| self.detachEditor(editor);
+        self.folders_listener.dispose();
         self.working_copy_service.on_did_change_dirty.unlisten(self.dirty_listener);
         self.layout_service.on_did_change_panel_position.unlisten(self.position_listener);
         self.layout_service.on_did_change_panel_alignment.unlisten(self.alignment_listener);
@@ -359,6 +368,10 @@ pub const WorkbenchContextKeysHandler = struct {
         allocator.free(old);
     }
 
+    fn updateWorkspaceFolderCountContextKey(self: *@This()) !void {
+        self.window_keys.workspace_folder_count.set(.{ .number = @floatFromInt(self.context_service.getWorkspace().folders.items.len) });
+    }
+
     pub fn updateWindowContext(self: *@This(), state: WindowContextState) void {
         self.language_visible = state.language_visible;
         self.bindEditor(state.active_editor) catch {};
@@ -366,7 +379,6 @@ pub const WorkbenchContextKeysHandler = struct {
         const explorer_active = std.mem.eql(u8, state.active_activity, "explorer");
         const search_active = std.mem.eql(u8, state.active_activity, "search");
         const scm_active = std.mem.eql(u8, state.active_activity, "scm");
-        keys.workspace_folder_count.set(.{ .number = @floatFromInt(state.workspace_folder_count) });
         keys.can_toggle_readonly.set(.{ .boolean = state.can_toggle_readonly });
         keys.editor_focus.set(.{ .boolean = state.editor_focused });
         keys.text_compare_editor_active.set(.{ .boolean = state.active_diff });
