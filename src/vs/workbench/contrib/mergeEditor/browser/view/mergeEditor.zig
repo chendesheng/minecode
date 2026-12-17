@@ -29,7 +29,9 @@ pub const MergeEditor = struct {
     /// install a merge scope or leave model listeners on the ordinary tab.
     pub fn setInput(self: *MergeEditor, resources: MergeEditorInput.Resources, opening: *EditorOpening, editors: IEditorService, context: keys.IContextKeyService) !void {
         if (self.tab != null) return error.InvalidMergeResult;
-        try resources.ensureResultFile(opening.io);
+        self.input = .{ .resources = resources };
+        errdefer self.input.deinit();
+        try self.input.ensureResultFile(opening.io);
         try opening.openPathWithOptions(resources.result, .{ .force_text = true });
         const group = opening.part.activeView() orelse return error.InvalidMergeResult;
         const tab = group.activeTab() orelse return error.InvalidMergeResult;
@@ -38,8 +40,6 @@ pub const MergeEditor = struct {
             !text_files.samePath(opening.allocator, opening.io, file.document.path, resources.result))
             return error.InvalidMergeResult;
 
-        self.input = .{ .resources = resources };
-        errdefer self.input.deinit();
         _ = try self.input.resolve(opening.allocator, opening.io, file.document, if (opening.configuration) |config| config.* else null);
         self.is_merge = try context.createKey("isMergeEditor", .{ .boolean = false });
         errdefer self.is_merge.dispose();

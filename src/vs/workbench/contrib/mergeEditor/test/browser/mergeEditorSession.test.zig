@@ -145,17 +145,19 @@ test "merge editor creates a missing result and preserves existing data" {
     var buffer: [Io.Dir.max_path_bytes]u8 = undefined;
     const dir = buffer[0..try tmp.dir.realPath(io, &buffer)];
     const result = try std.fs.path.join(a, &.{ dir, "result.txt" });
-    const resources = @import("../../browser/mergeEditorInput.zig").MergeEditorInput.Resources{
+    const MergeEditorInput = @import("../../browser/mergeEditorInput.zig").MergeEditorInput;
+    const resources = MergeEditorInput.Resources{
         .input1 = "left",
         .input2 = "right",
         .base = "base",
         .result = result,
     };
+    const input = MergeEditorInput{ .resources = resources };
     try std.testing.expectError(error.FileNotFound, tmp.dir.statFile(io, "result.txt", .{}));
-    try resources.ensureResultFile(io);
+    try input.ensureResultFile(io);
     try std.testing.expectEqual(0, (try tmp.dir.statFile(io, "result.txt", .{})).size);
     try tmp.dir.writeFile(io, .{ .sub_path = "result.txt", .data = "resolved" });
-    try resources.ensureResultFile(io);
+    try input.ensureResultFile(io);
     try std.testing.expectEqualStrings("resolved", try tmp.dir.readFile(io, "result.txt", &buffer));
 }
 

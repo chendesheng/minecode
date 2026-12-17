@@ -8,30 +8,25 @@ const Document = @import("../../../../editor/browser/widget/codeEditor/codeEdito
 const IConfigurationService = @import("../../../../platform/configuration/common/configuration.zig").IConfigurationService;
 
 pub const MergeEditorInput = struct {
-    pub const Resources = struct {
-        base: []const u8,
-        input1: []const u8,
-        input2: []const u8,
-        result: []const u8,
-
-        /// The terminal merge editor needs a file-backed document even for
-        /// a new output. Never truncate an output supplied by another writer.
-        pub fn ensureResultFile(self: Resources, io: std.Io) !void {
-            const cwd = std.Io.Dir.cwd();
-            if (cwd.statFile(io, self.result, .{}) catch |err| switch (err) {
-                error.FileNotFound => null,
-                else => return err,
-            }) |_| return;
-            const file = cwd.createFile(io, self.result, .{ .exclusive = true }) catch |err| switch (err) {
-                error.PathAlreadyExists => return,
-                else => return err,
-            };
-            file.close(io);
-        }
-    };
+    pub const Resources = @import("../../../common/editor.zig").IResourceMergeEditorInput;
 
     resources: Resources,
     input_model: ?*Session = null,
+
+    /// The terminal merge editor needs a file-backed document even for
+    /// a new output. Never truncate an output supplied by another writer.
+    pub fn ensureResultFile(self: MergeEditorInput, io: std.Io) !void {
+        const cwd = std.Io.Dir.cwd();
+        if (cwd.statFile(io, self.resources.result, .{}) catch |err| switch (err) {
+            error.FileNotFound => null,
+            else => return err,
+        }) |_| return;
+        const file = cwd.createFile(io, self.resources.result, .{ .exclusive = true }) catch |err| switch (err) {
+            error.PathAlreadyExists => return,
+            else => return err,
+        };
+        file.close(io);
+    }
 
     pub fn resolve(self: *MergeEditorInput, allocator: std.mem.Allocator, io: std.Io, result: *Document, configuration: ?IConfigurationService) !*Session {
         if (self.input_model) |model| return model;

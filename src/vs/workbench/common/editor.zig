@@ -11,6 +11,15 @@ const std = @import("std");
 const Position = @import("../../editor/common/core/position.zig").Position;
 const Selection = @import("../../editor/common/core/selection.zig").Selection;
 
+/// Local resource subset of IResourceMergeEditorInput. Names and
+/// descriptions for the inputs are derived from the two file paths.
+pub const IResourceMergeEditorInput = struct {
+    input1: []const u8,
+    input2: []const u8,
+    base: []const u8,
+    result: []const u8,
+};
+
 /// Port of IResourceMultiDiffEditorInput. The source is optional for
 /// caller-supplied resource pairs; the concrete input owns a generated URI.
 pub const IMultiDiffEditorResource = struct {
