@@ -40,8 +40,6 @@ pub const SCMContribution = struct {
     view_options: ?Options = null,
     view_model: ?*ViewContainerModel = null,
     container: ?*pane_container.ViewPaneContainer = null,
-    sidebar: ?*SidebarPart = null,
-    view_descriptors: ?*ViewDescriptorService = null,
     service: ?*SCMService = null,
     service_api: ?*scm.ISCMService = null,
     view_service: ?*SCMViewService = null,
@@ -145,7 +143,10 @@ pub const SCMContribution = struct {
             self.configuration_listener = try changes.listenDisposable(self, onDidChangeConfiguration);
         }
         self.applyViewConfiguration();
-        // The service can already contain providers when services bind.
+        const registration = options.descriptors.getViewContainerById("scm") orelse return error.UnknownViewContainer;
+        self.view_model = try options.descriptors.getOrRegisterViewContainerModel(registration);
+        try options.sidebar.pane.registerCompositeFactory(registration.id, .{ .context = self, .create = createComposite });
+        // Bind any repositories registered before the desktop services.
         // Bind the same listeners for native and extension-host repositories.
         self.repository_added = try api.on_did_add_repository.listenDisposable(self, repositoryAdded);
         self.repository_removed = try api.on_did_remove_repository.listenDisposable(self, repositoryRemoved);
@@ -191,25 +192,22 @@ pub const SCMContribution = struct {
         quick_input: *@import("../../../../platform/quickinput/browser/quickInputService.zig").QuickInputService,
     };
 
-    /// Changes is available before provider discovery. Graph follows the history provider.
-    fn attachContainer(self: *SCMContribution, sidebar: *SidebarPart, descriptors: *ViewDescriptorService, has_history: bool) !void {
-        if (self.container != null) return error.ContainerAlreadyExists;
-        const registration = descriptors.getViewContainerById("scm") orelse return error.UnknownViewContainer;
-        const model = try self.allocator.create(ViewContainerModel);
-        errdefer self.allocator.destroy(model);
-        model.* = ViewContainerModel.init(self.allocator, .{ .id = registration.id, .title = registration.title, .icon = "" });
-        errdefer model.deinit();
-        descriptors.setViewAvailable("changes", true);
-        descriptors.setViewAvailable("graph", has_history);
+    fn createComposite(context: *anyopaque) !void {
+        const self: *SCMContribution = @ptrCast(@alignCast(context));
+        if (self.container == null) try self.mount();
+    }
+
+    /// ViewDescriptorService keeps the model and its saved state even when
+    /// neither view has been created. Only the sidebar owns the mounted body.
+    fn attachContainer(self: *SCMContribution, sidebar: *SidebarPart) !void {
+        const model = self.view_model orelse return error.ViewsNotRegistered;
+        const container = try pane_container.ViewPaneContainer.init(self.allocator, sidebar.io, model, null);
         errdefer {
-            descriptors.setViewAvailable("changes", false);
-            descriptors.setViewAvailable("graph", false);
+            container.deinit();
+            self.allocator.destroy(container);
         }
-        const container = try sidebar.createViewPaneContainer(descriptors, model, null);
-        self.sidebar = sidebar;
-        self.view_descriptors = descriptors;
+        try sidebar.registerViewPaneContainer(container);
         self.container = container;
-        self.view_model = model;
         container.setContainerMenuAction(.{ .id = "workbench.scm.action.showMenu", .label = "More Actions", .icon = terminal_icon.codicon(codicons.Codicon.ellipsis, "…") });
     }
 
@@ -272,7 +270,7 @@ pub const SCMContribution = struct {
         history.file_icon_listener = try themes.onDidFileIconThemeChange.listenSignal(history, scm_history.SCMHistoryViewPane.onFileIconThemeChanged);
         try history.registerList(options.lists);
         history.attachHoverWindow(options.surface);
-        try self.attachContainer(options.sidebar, options.descriptors, history.provider != null);
+        try self.attachContainer(options.sidebar);
         self.applyProviderState();
     }
 
@@ -349,7 +347,7 @@ pub const SCMContribution = struct {
             if (provider.input_box_placeholder) |placeholder| repository.input.setPlaceholder(placeholder);
         }
         if (self.changes) |view| view.activeChanged();
-        if (self.view_descriptors) |descriptors| {
+        if (self.view_options) |options| {
             var any_history = false;
             if (self.context_keys) |keys| {
                 any_history = switch (keys.getContextKeyValue("scm.historyProviderCount")) {
@@ -362,7 +360,7 @@ pub const SCMContribution = struct {
                     break;
                 };
             }
-            descriptors.setViewAvailable("graph", any_history);
+            options.descriptors.setViewAvailable("graph", any_history);
         }
         if (self.container) |container| container.updateTitleArea();
     }
@@ -380,16 +378,11 @@ pub const SCMContribution = struct {
     /// Unmount the views without closing any extension-owned repository.
     pub fn unmountViews(self: *SCMContribution) void {
         const allocator = self.allocator;
-        if (self.container) |container| self.sidebar.?.disposeViewPaneContainer(self.view_descriptors.?, container);
-        if (self.view_model) |model| {
-            model.deinit();
-            allocator.destroy(model);
-        }
-        self.container = null;
-        self.view_model = null;
-        if (self.view_descriptors) |descriptors| {
-            descriptors.setViewAvailable("changes", false);
-            descriptors.setViewAvailable("graph", false);
+        if (self.container) |container| {
+            self.view_options.?.sidebar.unregisterViewPaneContainer(container);
+            container.deinit();
+            allocator.destroy(container);
+            self.container = null;
         }
         if (self.active_autorun) |reaction| reaction.destroy();
         if (self.history) |view| {
@@ -403,9 +396,7 @@ pub const SCMContribution = struct {
         self.active_autorun = null;
         self.changes = null;
         self.history = null;
-        self.sidebar = null;
         self.sidebar_menus = null;
-        self.view_descriptors = null;
     }
 
     pub fn refreshActiveRepository(self: *SCMContribution) void {
@@ -537,6 +528,7 @@ pub const SCMContribution = struct {
     }
 
     pub fn deinit(self: *SCMContribution) void {
+        if (self.view_options) |options| options.sidebar.pane.unregisterCompositeFactory("scm");
         self.unmountViews();
         if (self.configuration_listener) |listener| listener.dispose();
         if (self.quick_diff_model_service) |models| models.setRepositoryResources(null) catch {};
@@ -596,7 +588,7 @@ pub fn registerViews(registry: *@import("../../../common/views.zig").ViewsRegist
     // Repository-list view remains unported; native provider availability
     // replaces the upstream SCM context-key when expressions.
     try registry.registerViews(&.{
-        .{ .id = "changes", .ctor_descriptor = Factory.bind(owner, SCMContribution.changesPane), .view_id = scm_view.SCMViewPane.ID, .name = "Changes", .order = 1, .weight = 40, .available = false },
+        .{ .id = "changes", .ctor_descriptor = Factory.bind(owner, SCMContribution.changesPane), .view_id = scm_view.SCMViewPane.ID, .name = "Changes", .order = 1, .weight = 40 },
         .{ .id = "graph", .ctor_descriptor = Factory.bind(owner, SCMContribution.historyPane), .view_id = scm_history.SCMHistoryViewPane.ID, .name = "Graph", .order = 2, .weight = 40, .available = false },
     }, "scm");
 }
