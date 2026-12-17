@@ -1571,14 +1571,6 @@ pub const TerminalWorkbench = struct {
     }
 
     pub fn builtinExtensionServices(self: *TerminalWorkbench) @import("../api/browser/builtinExtensionHost.zig").Services {
-        const Host = struct {
-            fn get(context: *anyopaque) *TerminalWorkbench {
-                return @ptrCast(@alignCast(context));
-            }
-            fn ensureConfigurationReady(context: *anyopaque) void {
-                get(context).ensureConfigurationReady();
-            }
-        };
         return .{
             .context = self,
             .io = self.io,
@@ -1593,9 +1585,7 @@ pub const TerminalWorkbench = struct {
             .editor_status = self.editor_status.?,
             .quick_input = self.quick_access.inputService(),
             .language_features = &self.language_extensions.features,
-            .configuration = &self.configuration,
-            .configuration_api = self.configuration_api,
-            .ensure_configuration_ready = Host.ensureConfigurationReady,
+            .configuration = self.configuration_api,
             .group_actions = &self.group_actions,
             .clipboard = self.clipboard_api,
         };
@@ -1605,9 +1595,6 @@ pub const TerminalWorkbench = struct {
         const Adapter = struct {
             fn get(context: *anyopaque) *TerminalWorkbench {
                 return @ptrCast(@alignCast(context));
-            }
-            fn ensureConfigurationReady(context: *anyopaque) void {
-                get(context).ensureConfigurationReady();
             }
             fn contextKeys(context: *anyopaque) !*context_key_mod.ContextKeyService {
                 return &get(context).context_keys;
@@ -1649,9 +1636,7 @@ pub const TerminalWorkbench = struct {
             .model_service = self.model_service_api,
             .simple_browser = &self.simple_browser,
             .extension_points = &self.extension_points,
-            .ensure_configuration_ready = Adapter.ensureConfigurationReady,
             .context_keys = Adapter.contextKeys,
-            .configuration = self.configuration_api,
             .workspace = self.workspace,
             .trust_requests = self.trust_request_api,
             .terminal_completions = &self.terminal_controller.suggest.service,
@@ -2319,21 +2304,6 @@ pub const TerminalWorkbench = struct {
         const config = self.configuration orelse return;
         try registerDeclarativeDefaults(catalog, config.registry);
         try config.reload();
-    }
-
-    /// Ensures the workspace configuration service exists. Extension
-    /// contributions are registered before the host starts, so this can run
-    /// before the first settings path/workspace folder is installed.
-    pub fn ensureConfigurationReady(self: *TerminalWorkbench) void {
-        self.ensureConfiguration() catch {};
-    }
-
-    /// Effective configuration data for the extension host's
-    /// `$initializeConfiguration` payload.
-    pub fn configurationData(self: *TerminalWorkbench, arena: Allocator) !std.json.Value {
-        self.ensureConfigurationReady();
-        const config = self.configuration orelse return .null;
-        return config.getConfigurationData(arena);
     }
 
     /// Opens a diff between two refs of `path`. `working` uses the open buffer

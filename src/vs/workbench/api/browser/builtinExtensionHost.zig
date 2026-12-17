@@ -53,7 +53,6 @@ const EditorOpening = @import("../../services/editor/browser/editorService.zig")
 const HistoryService = @import("../../services/history/browser/historyService.zig").HistoryService;
 const CommandRegistry = @import("../../browser/commands.zig").CommandRegistry;
 const QuickInputService = @import("../../../platform/quickinput/browser/quickInputService.zig").QuickInputService;
-const ConfigurationService = @import("../../services/configuration/browser/configurationService.zig").ConfigurationService;
 const IConfigurationService = @import("../../../platform/configuration/common/configuration.zig").IConfigurationService;
 const LanguageFeaturesService = @import("../../../editor/common/services/languageFeaturesService.zig").LanguageFeaturesService;
 const TerminalInstance = @import("../../contrib/terminal/browser/terminalInstance.zig").TerminalInstance;
@@ -98,9 +97,7 @@ pub const Services = struct {
     editor_status: *@import("../../browser/parts/editor/editorStatus.zig").EditorStatus,
     quick_input: *QuickInputService,
     language_features: *const ?*LanguageFeaturesService,
-    configuration: *const ?*ConfigurationService,
-    configuration_api: IConfigurationService,
-    ensure_configuration_ready: *const fn (*anyopaque) void,
+    configuration: IConfigurationService,
     group_actions: *@import("../../browser/parts/editor/editorActions.zig").GroupActions,
     clipboard: IClipboardService,
 };
@@ -733,8 +730,7 @@ fn sendTerminalText(context: *anyopaque, id: usize, text: []const u8) void {
 
 fn updateUserConfiguration(context: *anyopaque, key: []const u8, value: ?std.json.Value) !void {
     const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
-    self.services.ensure_configuration_ready(self.services.context);
-    try self.services.configuration_api.requestUpdateValue(key, value, .USER);
+    try self.services.configuration.requestUpdateValue(key, value, .USER);
 }
 
 fn setWindowMessage(context: *anyopaque, text: []const u8) void {
@@ -782,18 +778,12 @@ fn getTextDocument(context: *anyopaque, path: []const u8) ?*TextModel {
 
 fn getBool(context: *anyopaque, key: []const u8, default: bool) bool {
     const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
-    const configuration = self.services.configuration.* orelse return default;
-    return configuration.getBool(key, default);
+    return self.services.configuration.getBool(key, default);
 }
 
 fn getString(context: *anyopaque, key: []const u8) ?[]const u8 {
     const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
-    const configuration = self.services.configuration.* orelse return null;
-    const value = configuration.getValue(key, .{}) orelse return null;
-    return switch (value.*) {
-        .string => |text| text,
-        else => null,
-    };
+    return self.services.configuration.getString(key);
 }
 
 fn historyGoBack(context: *anyopaque) anyerror!bool {

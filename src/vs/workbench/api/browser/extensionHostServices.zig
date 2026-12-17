@@ -53,9 +53,7 @@ pub const Services = struct {
     model_service: @import("../../../editor/common/services/modelService.zig").IModelService,
     simple_browser: *SimpleBrowserManager,
     extension_points: *@import("../../services/extensions/common/extensionsRegistry.zig").ExtensionsRegistry,
-    ensure_configuration_ready: *const fn (*anyopaque) void,
     context_keys: *const fn (*anyopaque) anyerror!*ContextKeyService,
-    configuration: @import("../../../platform/configuration/common/configuration.zig").IConfigurationService,
     workspace: *@import("../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService,
     trust_requests: @import("../../../platform/workspace/common/workspaceTrust.zig").IWorkspaceTrustRequestService,
     terminal_completions: *@import("../../contrib/terminalContrib/suggest/browser/terminalCompletionService.zig").TerminalCompletionService,
@@ -72,8 +70,6 @@ pub const Services = struct {
     }
 
     pub fn configurationData(self: Services, arena: std.mem.Allocator) !std.json.Value {
-        self.ensure_configuration_ready(self.common.context);
-        const config = self.common.configuration.* orelse return .null;
-        return config.getConfigurationData(arena);
+        return self.common.configuration.getConfigurationData(arena);
     }
 };

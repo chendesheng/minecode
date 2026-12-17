@@ -691,8 +691,6 @@ pub const Extensions = struct {
         const self = try allocator.create(Extensions);
         errdefer allocator.destroy(self);
 
-        services.ensure_configuration_ready(services.common.context);
-
         self.* = .{
             .allocator = allocator,
             .io = io,
@@ -968,7 +966,7 @@ pub const Extensions = struct {
             actor.point_descriptions = null;
         };
         try extension_service.doHandleExtensionPoints(self.services.extension_points, previous, current);
-        if (self.services.common.configuration.*) |config| try config.reload();
+        try self.services.common.configuration.reloadConfiguration();
     }
 
     const PendingDescriptionDelta = struct {
@@ -1338,8 +1336,7 @@ pub const Extensions = struct {
 
     fn configurationValue(context: *anyopaque, key: []const u8) ?*const @import("../../../platform/configuration/common/configuration.zig").Value {
         const self: *Extensions = @ptrCast(@alignCast(context));
-        const service = self.services.common.configuration.* orelse return null;
-        return service.getValue(key, .{});
+        return self.services.common.configuration.getValue(key);
     }
 
     fn diagnosticsModelFor(context: *anyopaque, resource: markers_mod.Resource) ?*TextModel {
@@ -2101,7 +2098,7 @@ pub const Extensions = struct {
             error.InitializeConfigurationRejected,
         );
 
-        if (self.configuration_actor) |*actor| try actor.bindConfiguration(self.services.configuration, self.services.workspace);
+        if (self.configuration_actor) |*actor| try actor.bindConfiguration(self.services.common.configuration, self.services.workspace);
 
         // MainThreadDocumentsAndEditors publishes existing model state before
         // extension activation. Otherwise provider registration during startup
@@ -2200,7 +2197,7 @@ pub const Extensions = struct {
             else => return err,
         };
 
-        if (self.configuration_actor) |*actor| try actor.bindConfiguration(self.services.configuration, self.services.workspace);
+        if (self.configuration_actor) |*actor| try actor.bindConfiguration(self.services.common.configuration, self.services.workspace);
         try self.syncDocumentModels();
 
         var delta: std.json.ObjectMap = .empty;
