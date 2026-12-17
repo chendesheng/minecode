@@ -244,7 +244,7 @@ pub const ActivityBarPart = struct {
         try self.base.fireChange();
     }
 
-    pub fn bindConfiguration(self: *ActivityBarPart, binding: *@import("../../../services/configuration/browser/configurationService.zig").ConfigurationServiceBinding) !void {
+    pub fn bindConfiguration(self: *ActivityBarPart, binding: *@import("../../../services/configuration/browser/configurationService.zig").ConfigurationService) !void {
         const key = @import("../../../services/layout/browser/layoutService.zig").LayoutSettings.activity_bar_compact;
         try self.base.bindSettings(binding, ActivityBarPart, &.{key}, struct {
             fn apply(part: *ActivityBarPart, config: anytype, root: ?[]const u8) !void {

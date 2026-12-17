@@ -506,7 +506,7 @@ pub const SidebarPart = struct {
         return @max(default_width, optimal_width);
     }
 
-    pub fn bindConfiguration(self: *SidebarPart, binding: *@import("../../../services/configuration/browser/configurationService.zig").ConfigurationServiceBinding) !void {
+    pub fn bindConfiguration(self: *SidebarPart, binding: *@import("../../../services/configuration/browser/configurationService.zig").ConfigurationService) !void {
         const settings = layout_service.LayoutSettings;
         try self.base.bindSettings(binding, SidebarPart, &.{
             settings.activity_bar_location, settings.activity_bar_auto_hide, settings.always_show_header_actions,

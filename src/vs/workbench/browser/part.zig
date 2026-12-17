@@ -27,7 +27,7 @@ pub const Part = struct {
     content_area: ?*ui.Node = null,
     create_content_area: ?*const fn (*Part, *ui.Node) anyerror!*ui.Node = null,
     layout_contents: ?*const fn (*Part) void = null,
-    settings: ?*configuration.ConfigurationServiceBinding = null,
+    settings: ?*configuration.ConfigurationService = null,
     settings_listener: ?@import("../../base/common/event.zig").SignalSubscription = null,
     theme_listener: ?@import("../../base/common/event.zig").SignalSubscription = null,
     registration: IDisposable = .none,
@@ -203,11 +203,11 @@ pub const Part = struct {
     }
 
     /// Keep subscriptions on the part across workspace/profile replacements.
-    /// An empty key list signals a new model. Detach has no values to apply.
-    pub fn bindSettings(self: *Part, binding: *configuration.ConfigurationServiceBinding, comptime Owner: type, comptime keys: []const []const u8, comptime apply: anytype) !void {
+    /// Read initial settings directly and handle keyless reloads as full changes.
+    pub fn bindSettings(self: *Part, binding: *configuration.ConfigurationService, comptime Owner: type, comptime keys: []const []const u8, comptime apply: anytype) !void {
         const Listener = struct {
             fn changed(change: config_keys.Change, base: *Part) !void {
-                const config = base.settings.?.service orelse return;
+                const config = base.settings orelse return;
                 if (change.keys.len > 0) {
                     for (keys) |key| {
                         if (config_keys.affectsConfiguration(change, key)) break;
@@ -218,7 +218,7 @@ pub const Part = struct {
                 try apply(owner, config, if (folders.len == 0) null else folders[0].resource);
             }
         };
-        const listener = try binding.on_did_change_configuration.listenDisposable(self, Listener.changed);
+        const listener = try binding.change_emitter.listenDisposable(self, Listener.changed);
         if (self.settings_listener) |old| old.dispose();
         self.settings_listener = listener;
         self.settings = binding;

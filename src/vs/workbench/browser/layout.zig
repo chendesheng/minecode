@@ -289,7 +289,7 @@ pub const Layout = struct {
     terminal_geometry: ?TerminalGeometry = null,
     /// Port of `LayoutStateKeys.ZEN_MODE_ACTIVE` / `ZEN_MODE_EXIT_INFO`.
     focus_host: ?FocusHost = null,
-    configuration_binding: ?*configuration_mod.ConfigurationServiceBinding = null,
+    configuration_service: ?*configuration_mod.ConfigurationService = null,
     configuration_listener: ?SignalSubscription = null,
     editor_configuration: ?*@import("parts/editor/textEditor.zig").TextEditorConfiguration = null,
     notification_service: ?@import("../../platform/notification/common/notification.zig").INotificationService = null,
@@ -366,7 +366,7 @@ pub const Layout = struct {
     pub fn dispose(self: *Layout) void {
         if (self.configuration_listener) |listener| listener.dispose();
         self.configuration_listener = null;
-        self.configuration_binding = null;
+        self.configuration_service = null;
         self.zen_tabs.dispose();
         self.zen_tabs = .none;
         self.workbench_grid.sashes.deinit(self.allocator);
@@ -1306,16 +1306,16 @@ pub const Layout = struct {
         focus_part: *const fn (*anyopaque, Parts) void,
     };
 
-    pub fn bindConfiguration(self: *Layout, binding: *configuration_mod.ConfigurationServiceBinding) !void {
-        const listener = try binding.on_did_change_configuration.listenDisposable(self, onConfigurationChange);
+    pub fn bindConfiguration(self: *Layout, binding: *configuration_mod.ConfigurationService) !void {
+        const listener = try binding.change_emitter.listenDisposable(self, onConfigurationChange);
         if (self.configuration_listener) |old| old.dispose();
         self.configuration_listener = listener;
-        self.configuration_binding = binding;
-        if (binding.service != null) try self.updateLayoutConfiguration(null);
+        self.configuration_service = binding;
+        try self.updateLayoutConfiguration(null);
     }
 
     fn onConfigurationChange(change: config_keys.Change, self: *Layout) !void {
-        if (self.configurationService() == null) return;
+        if (self.configuration_service == null) return;
         try self.updateLayoutConfiguration(if (change.keys.len == 0) null else change);
     }
 
@@ -1324,7 +1324,7 @@ pub const Layout = struct {
         if (affects(change, settings.sidebar_position) or affects(change, settings.panel_opens_maximized) or
             affects(change, settings.status_bar_visible) or affects(change, settings.activity_bar_location))
         {
-            const values = layout_service.LayoutSettingsValues.load(self.configurationService(), self.workspaceRoot());
+            const values = layout_service.LayoutSettingsValues.load(self.configuration_service, self.workspaceRoot());
             self.panel_opens_maximized = values.panel_opens_maximized;
             if (change == null) try self.initializePanelPosition(values.panel_position);
             if (affects(change, settings.status_bar_visible)) try self.setStatusBarConfiguration(values.status_bar_visible);
@@ -1345,18 +1345,14 @@ pub const Layout = struct {
             affects(change, settings.status_bar_visible)) self.layout();
     }
 
-    fn configurationService(self: *const Layout) ?*configuration_mod.ConfigurationService {
-        return (self.configuration_binding orelse return null).service;
-    }
-
     fn workspaceRoot(self: *const Layout) ?[]const u8 {
-        const config = self.configurationService() orelse return null;
+        const config = self.configuration_service orelse return null;
         const folders = config.workspace.getWorkspace().folders.items;
         return if (folders.len == 0) null else folders[0].resource;
     }
 
     fn getZenModeConfiguration(self: *const Layout) zen.ZenModeConfiguration {
-        return zen.load(self.configurationService(), self.workspaceRoot());
+        return zen.load(self.configuration_service, self.workspaceRoot());
     }
 
     fn activityBarConfigured(self: *const Layout) bool {
@@ -1484,7 +1480,7 @@ pub const Layout = struct {
     };
 
     pub fn centerMainEditorLayout(self: *Layout, active: bool, skip_layout: bool) !void {
-        const options: CenteredEditorOptions = if (self.terminal_geometry) |geometry| .fromEditorPart(geometry.part, self.configurationService()) else .{};
+        const options: CenteredEditorOptions = if (self.terminal_geometry) |geometry| .fromEditorPart(geometry.part, self.configuration_service) else .{};
         self.main_editor_centered = active;
         const disable = options.auto_resize and ((options.multiple_columns and !options.maximized_group) or options.complex_editor);
         const effective = active and !disable;

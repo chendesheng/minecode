@@ -157,12 +157,12 @@ pub const DesktopMain = struct {
         // Configuration listeners can re-enter layout during this transition.
         try window.bindConfiguration(configuration);
         configuration.watchSettings(window.file_service_api, window.async_io) catch {};
-        try window.part.bindPartOptions(&window.configuration_binding);
-        try window.activity_bar_part.bindConfiguration(&window.configuration_binding);
-        try window.panel_part.bindConfiguration(&window.configuration_binding);
-        try window.sidebar_part.bindConfiguration(&window.configuration_binding);
+        try window.part.bindPartOptions(configuration);
+        try window.activity_bar_part.bindConfiguration(configuration);
+        try window.panel_part.bindConfiguration(configuration);
+        try window.sidebar_part.bindConfiguration(configuration);
         // The grid reads the configured part constraints on changes.
-        try window.layout.bindConfiguration(&window.configuration_binding);
+        try window.layout.bindConfiguration(configuration);
     }
 
     pub fn startup(window: *Workbench) !*@import("../../platform/instantiation/common/instantiationService.zig").InstantiationService {

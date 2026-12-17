@@ -27,7 +27,6 @@ const ui = @import("ui");
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
 const layout_service = @import("../../../services/layout/browser/layoutService.zig");
 const editor_options = @import("editor.zig");
-const ConfigurationBinding = @import("../../../services/configuration/browser/configurationService.zig").ConfigurationServiceBinding;
 const configuration = @import("../../../../platform/configuration/common/configuration.zig");
 const Disposable = @import("../../../../base/common/lifecycle.zig").IDisposable;
 const ConfigurationService = @import("../../../services/configuration/browser/configurationService.zig").ConfigurationService;
@@ -69,7 +68,7 @@ pub fn EditorPart(comptime GroupView: type) type {
         visible: bool = true,
         part_options: editor_options.EditorPartOptions = .{},
         on_did_change_editor_part_options: Emitter(editor_options.EditorPartOptionsChange),
-        part_configuration: ?*ConfigurationBinding = null,
+        part_configuration: ?*ConfigurationService = null,
         part_configuration_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
         enforced_part_options: std.ArrayList(*EnforcedPartOptions) = .empty,
         allocator: Allocator,
@@ -296,8 +295,8 @@ pub fn EditorPart(comptime GroupView: type) type {
             self.allocator.destroy(self);
         }
 
-        pub fn bindPartOptions(self: *Self, binding: *ConfigurationBinding) !void {
-            const sub = try binding.on_did_change_configuration.listenDisposable(self, onConfigurationUpdated);
+        pub fn bindPartOptions(self: *Self, binding: *ConfigurationService) !void {
+            const sub = try binding.change_emitter.listenDisposable(self, onConfigurationUpdated);
             if (self.part_configuration_listener) |listener| listener.dispose();
             self.part_configuration_listener = sub;
             self.part_configuration = binding;
@@ -345,7 +344,7 @@ pub fn EditorPart(comptime GroupView: type) type {
 
         pub fn handleChangedPartOptions(self: *Self) void {
             const old = self.part_options;
-            const config = if (self.part_configuration) |binding| binding.service else null;
+            const config = self.part_configuration;
             const enforced = self.enforced_part_options.getLastOrNull();
             self.watermark_enabled = if (config) |service| service.getBool(@import("editorGroupWatermark.zig").settings_key, true) else true;
             self.part_options.label_format = getLabelFormat(config);

@@ -414,7 +414,7 @@ pub const PanelPart = struct {
         return self.getViewPaneContainer(self.pane.active_id orelse return null);
     }
 
-    pub fn bindConfiguration(self: *PanelPart, binding: *@import("../../../services/configuration/browser/configurationService.zig").ConfigurationServiceBinding) !void {
+    pub fn bindConfiguration(self: *PanelPart, binding: *@import("../../../services/configuration/browser/configurationService.zig").ConfigurationService) !void {
         const key = @import("../../../services/layout/browser/layoutService.zig").LayoutSettings.panel_show_labels;
         try self.base.bindSettings(binding, PanelPart, &.{key}, struct {
             fn apply(part: *PanelPart, config: anytype, root: ?[]const u8) !void {
