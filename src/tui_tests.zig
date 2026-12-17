@@ -26,6 +26,7 @@ comptime {
     _ = @import("./vs/workbench/services/editor/test/browser/modalEditorGroup.test.zig").Tests(@import("./vs/workbench/electron-browser/terminalHost.zig").TerminalWorkbench, @import("./vs/editor/standalone/browser/terminalEditorView.zig").View.createWorkbenchHandle);
     _ = @import("./vs/workbench/services/editor/test/browser/editorService.test.zig").Tests(@import("./vs/workbench/electron-browser/terminalHost.zig").TerminalWorkbench, @import("./vs/editor/standalone/browser/terminalEditorView.zig").View.createWorkbenchHandle);
     _ = @import("./vs/workbench/contrib/preferences/test/browser/settingsEditor2.test.zig").Tests(@import("./vs/workbench/electron-browser/terminalHost.zig"), @import("./vs/editor/standalone/browser/terminalEditorView.zig").View.createWorkbenchHandle);
+    _ = @import("./vs/workbench/contrib/preferences/test/browser/preferencesContribution.test.zig").Tests(@import("./vs/workbench/electron-browser/terminalHost.zig"), @import("./vs/editor/standalone/browser/terminalEditorView.zig").View.createWorkbenchHandle);
     _ = @import("./vs/workbench/test/browser/parts/editor/multiEditorTabsControl.test.zig").Tests(@import("./vs/workbench/electron-browser/terminalHost.zig").TerminalWorkbench, @import("./vs/editor/standalone/browser/terminalEditorView.zig").View.createWorkbenchHandle);
     _ = @import("./tui/workbench.test.zig");
     _ = @import("./vs/workbench/contrib/markers/browser/markersView.zig");
