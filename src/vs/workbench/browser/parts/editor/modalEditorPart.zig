@@ -20,6 +20,7 @@ pub fn ModalEditorPart(comptime GroupView: type) type {
         const Self = @This();
         pub const Bounds = struct { x: usize, y: usize, width: usize, height: usize };
         view: ?*GroupView = null,
+        modal_key: ?@import("../../../../platform/contextkey/common/contextkey.zig").IContextKey = null,
         backdrop: ?*ui.Node = null,
         window: ?*dispatch.Queue = null,
         registry: ?*CommandRegistry = null,
@@ -45,7 +46,13 @@ pub fn ModalEditorPart(comptime GroupView: type) type {
             return root;
         }
 
+        // The entire modal shares one scope, including its title actions.
+        pub fn setFocused(self: *Self, focused: bool) void {
+            if (self.modal_key) |key| key.set(.{ .boolean = focused and self.view != null });
+        }
+
         pub fn detach(self: *Self) void {
+            self.setFocused(false);
             self.stopDrag();
             if (self.header) |header| header.root.remove();
             self.header = null;

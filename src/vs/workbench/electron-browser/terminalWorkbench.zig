@@ -3098,8 +3098,6 @@ pub const TerminalWorkbench = struct {
         const target = Editor.fromInterface(self.code_editor_api.getFocusedCodeEditor() orelse self.code_editor_api.getActiveCodeEditor());
         handler.updateWindowContext(.{
             .active_editor = target,
-            .editor_part_modal = self.part.modal.view != null and self.focus == .editor,
-            .editor_focused = self.focus == .editor,
             .resource_scheme = if (terminal_editor) "vscode-terminal" else if (target) |editor| editor.model.uri().scheme else "file",
         });
     }
@@ -3351,7 +3349,7 @@ pub const TerminalWorkbench = struct {
 
     fn updatePartFocus(self: *TerminalWorkbench) !void {
         const blocked = self.isDialogOpen() or self.quick_access.isOpen() or self.accessible_view.visible();
-        self.part.setEditorFocus(!blocked and self.focus == .editor);
+        self.part.setEditorFocus(self.focus == .editor, blocked);
         self.panel_part.setFocused(!blocked and self.panel_part.pane.activeCompositeFocused());
         self.terminal_controller.syncFocusedInstance(blocked);
         self.updateContextKeys();

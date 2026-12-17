@@ -5979,6 +5979,7 @@ test "Workbench: Settings modal routes clicks and Escape over an empty group" {
     try std.testing.expectEqual(1, keys.items.len);
     try std.testing.expect(dispatchWindowKey(wb, &keys.items[0]));
     const view = wb.part.modal.view orelse return error.MissingModal;
+    try std.testing.expect(wb.context_keys.getValue("editorPartModal").boolean);
     // A queued key belongs to the new search field before its first paint.
     const settings = @import("../vs/workbench/contrib/preferences/browser/settingsEditor2.zig").fromTab(wb.activeTab().?).?;
     try std.testing.expect(dispatchWindowKey(wb, &.{ .key = .{ .char = 'z' } }));
@@ -6041,6 +6042,7 @@ test "Workbench: Settings modal routes clicks and Escape over an empty group" {
     try std.testing.expect(dispatchWindowKey(wb, &.{ .key = .escape }));
     try std.testing.expect(wb.part.modal.view == null);
     try std.testing.expectEqual(main, wb.activePane().?);
+    try std.testing.expect(!wb.context_keys.getValue("editorPartModal").boolean);
     try wb.commands.execute("workbench.action.openSettings2");
     try renderFrame(wb, &out.writer);
     try dispatchWindowPointer(wb, .{ .kind = .down, .button = .left, .x = 0, .y = 0 });

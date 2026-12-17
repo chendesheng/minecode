@@ -19,15 +19,11 @@ const Editor = @import("../../editor/browser/widget/codeEditor/codeEditorWidgetT
 /// native window supplies these values on actual focus and editor events.
 pub const WindowContextState = struct {
     active_editor: ?*Editor,
-    editor_part_modal: bool = false,
-    editor_focused: bool,
     resource_scheme: []const u8,
 };
 
 const WindowContextKeys = struct {
     workspace_folder_count: contextkeys.IContextKey,
-    editor_focus: contextkeys.IContextKey,
-    editor_part_modal: contextkeys.IContextKey,
     editor_text_focus: contextkeys.IContextKey,
     text_input_focus: contextkeys.IContextKey,
     editor_tab_moves_focus: contextkeys.IContextKey,
@@ -65,9 +61,7 @@ const WindowContextKeys = struct {
 
     fn init(service: contextkeys.IContextKeyService) !WindowContextKeys {
         return .{
-            .editor_focus = try service.createKey("editorFocus", .{ .boolean = false }),
             .workspace_folder_count = try service.createKey("workspaceFolderCount", .{ .number = 0 }),
-            .editor_part_modal = try service.createKey("editorPartModal", .{ .boolean = false }),
             .editor_has_code_lens_provider = try service.createKey("editorHasCodeLensProvider", .{ .boolean = false }),
             .editor_has_code_actions_provider = try service.createKey("editorHasCodeActionsProvider", .{ .boolean = false }),
             .supported_code_actions = try service.createKey("supportedCodeAction", .{ .string = "" }),
@@ -252,8 +246,6 @@ pub const WorkbenchContextKeysHandler = struct {
     pub fn updateWindowContext(self: *@This(), state: WindowContextState) void {
         self.bindEditor(state.active_editor) catch {};
         const keys = self.window_keys;
-        keys.editor_focus.set(.{ .boolean = state.editor_focused });
-        keys.editor_part_modal.set(.{ .boolean = state.editor_part_modal });
         keys.resource_scheme.set(.{ .string = state.resource_scheme });
     }
 

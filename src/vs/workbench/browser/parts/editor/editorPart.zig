@@ -91,6 +91,7 @@ pub fn EditorPart(comptime GroupView: type) type {
         viewport: ui.Rect = .{},
         window: ?*@import("../../../../base/common/windowDispatch.zig").Queue = null,
         editor_focused: bool = true,
+        focus_key: ?@import("../../../../platform/contextkey/common/contextkey.zig").IContextKey = null,
         cursor_provider: ?ui.Window.CursorRegistration = null,
         tab_navigation: ?struct {
             layout: layout_service.IWorkbenchLayoutService,
@@ -113,6 +114,8 @@ pub fn EditorPart(comptime GroupView: type) type {
             self.watermark_shortcuts = services.shortcuts;
             self.title_host = .{ .menus = services.menu_service, .context_keys = services.context_keys, .window = win };
             self.modal.registry = services.commands;
+            self.focus_key = try services.context_keys.createKey("editorFocus", .{ .boolean = false });
+            self.modal.modal_key = try services.context_keys.createKey("editorPartModal", .{ .boolean = false });
             self.tab_navigation = .{
                 .layout = services.layout_service.interface(),
                 .editors = services.code_editor_service,
@@ -407,7 +410,10 @@ pub fn EditorPart(comptime GroupView: type) type {
 
         /// Terminal adapter for EditorPart's DOM focus tracker. Invoke only
         /// for part focus, active-editor, or overlay focus events.
-        pub fn setEditorFocus(self: *Self, focused: bool) void {
+        pub fn setEditorFocus(self: *Self, owns_focus: bool, blocked: bool) void {
+            // Quick input retains the invoking part's command context while
+            // its own field takes text focus.
+            const focused = owns_focus and !blocked;
             self.editor_focused = focused;
             const active = self.activeView();
             for (self.group_views.items) |pane| {
@@ -421,6 +427,8 @@ pub fn EditorPart(comptime GroupView: type) type {
                     if (@hasDecl(@typeInfo(@TypeOf(tab)).pointer.child, "setEditorFocused")) tab.setEditorFocused(active_tab) else _ = tab.view.setFocused(active_tab);
                 }
             }
+            if (self.focus_key) |key| key.set(.{ .boolean = owns_focus });
+            self.modal.setFocused(owns_focus);
         }
 
         const navigation = @import("../../../services/editor/common/editorService.zig");
