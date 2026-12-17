@@ -207,7 +207,7 @@ pub const AbstractCloseAllAction = struct {
         }
         if (reveal_pane) |pane| part.service.activateGroup(pane.group);
         if (part.activeView()) |pane| if (pane.activeTab()) |tab| try tab.ensureControllers();
-        host.restoreFocus(null);
+        host.restoreFocus();
 
         const pending = try part.allocator.create(AbstractCloseAllAction);
         errdefer part.allocator.destroy(pending);
@@ -241,7 +241,7 @@ pub const AbstractCloseAllAction = struct {
     fn resolve(self: *AbstractCloseAllAction, result: dialogs.ConfirmResult) !void {
         const host = self.host;
         if (result == .CANCEL) {
-            host.restoreFocus(null);
+            host.restoreFocus();
             return;
         }
         if (result == .SAVE) return self.saveNext();
@@ -298,7 +298,7 @@ pub const AbstractCloseAllAction = struct {
         self.part.service.activateGroup(pane.group);
         try pane.activateTab(tab);
         try tab.ensureControllers();
-        self.host.restoreFocus(tab);
+        self.host.restoreFocus();
     }
 
     fn doCloseAll(self: *AbstractCloseAllAction) !void {
@@ -328,7 +328,7 @@ pub const AbstractCloseAllAction = struct {
                 self.part.collapseGroup(pane, host);
             }
         }
-        self.host.restoreFocus(null);
+        self.host.restoreFocus();
     }
 };
 

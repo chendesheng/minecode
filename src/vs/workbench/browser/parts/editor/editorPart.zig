@@ -828,7 +828,6 @@ pub fn EditorPart(comptime GroupView: type) type {
             copy: GroupView.CopyEditorHost,
             move: GroupView.MoveEditorHost,
             drop_target: IEditorDropTarget,
-            focus_editor: *const fn (*anyopaque) void,
         };
 
         /// Save and confirmation callbacks can outlive the originating
@@ -861,15 +860,15 @@ pub fn EditorPart(comptime GroupView: type) type {
                 return pane.activeTab();
             }
 
-            pub fn restoreFocus(ctx: CloseContext, tab: ?View) void {
-                ctx.transfer.focus_editor(ctx.transfer.move.context);
-                const target = tab orelse ctx.activePaneTab() orelse return;
-                target.focusEditor();
+            pub fn restoreFocus(ctx: CloseContext) void {
+                // A dialog or save can outlive the editor it was opened for.
+                // Focus the currently mounted pane, including the empty group.
+                if (ctx.part.activeView()) |pane| pane.focus();
             }
 
             pub fn reportError(ctx: CloseContext, err: anyerror) void {
                 if (ctx.activePaneTab()) |tab| tab.editor.setMessage("Close failed: {s}", .{@errorName(err)});
-                ctx.restoreFocus(null);
+                ctx.restoreFocus();
             }
         };
 
@@ -1039,14 +1038,9 @@ pub fn EditorPart(comptime GroupView: type) type {
 
             const copied = try new_pane.copyEditor(tab, .{ .pinned = true, .active = true }, host.copy);
             keep_view = true;
-
-            if (if (self.activeView()) |view| view.activeTab() else null) |active| {
-                try active.ensureControllers();
-                try active.refresh();
-                active.focusEditor();
-            }
-            host.focus_editor(host.move.context);
-            _ = copied;
+            try copied.ensureControllers();
+            try copied.refresh();
+            new_pane.focus();
         }
 
         /// Mount the active panes before paint and before an input target

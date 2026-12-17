@@ -2428,7 +2428,6 @@ pub const TerminalWorkbench = struct {
             .copy = self.copyEditorHost(),
             .move = .{ .context = self, .lifecycle = self.paneLifecycle(), .focus_editor = focusEditorAfterTransfer },
             .drop_target = self.editor_drop_target.interface(),
-            .focus_editor = focusWindowEditor,
         };
     }
 
@@ -2792,11 +2791,6 @@ fn quickCancelPopups(context: *anyopaque) void {
     if (self.activeTab()) |tab| {
         tab.cancelEditorPopups();
     }
-}
-
-fn focusWindowEditor(context: *anyopaque) void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    self.focusEditor();
 }
 
 fn reportPortMessage(context: *anyopaque, message: []const u8) void {

@@ -873,7 +873,7 @@ pub fn EditorGroupView(comptime View: type) type {
             self.group.service.activateGroup(self.group);
             try self.activateTab(tab);
             try tab.ensureControllers();
-            host.restoreFocus(tab);
+            host.restoreFocus();
 
             const Confirmation = CloseConfirmation(@TypeOf(host));
             const pending = try self.allocator.create(Confirmation);
@@ -959,7 +959,7 @@ pub fn EditorGroupView(comptime View: type) type {
                         self.pane.group.service.activateGroup(self.pane.group);
                         try self.pane.activateTab(tab);
                         try tab.ensureControllers();
-                        host.restoreFocus(tab);
+                        host.restoreFocus();
                         self.refs += 1;
                         errdefer self.release();
                         _ = try file_dialogs.showSaveConfirm(self.allocator, self.dialog_service, &.{input.getName()}, .{
@@ -985,7 +985,7 @@ pub fn EditorGroupView(comptime View: type) type {
                             return;
                         }
                         if (self.pane.doHandleCloseConfirmation(tab, result)) {
-                            host.restoreFocus(tab);
+                            host.restoreFocus();
                             self.finish(false);
                             return;
                         }
@@ -1006,7 +1006,7 @@ pub fn EditorGroupView(comptime View: type) type {
                     const tab = self.tabs[self.next - 1];
                     if (host.isAlive(self.pane, tab)) {
                         if (saveVeto(tab, result)) {
-                            host.restoreFocus(tab);
+                            host.restoreFocus();
                             self.finish(false);
                             return;
                         }
@@ -1037,7 +1037,7 @@ pub fn EditorGroupView(comptime View: type) type {
                         try host.closeTab(self.pane, tab);
                     }
                     if (active) |tab| if (host.isAlive(self.pane, tab)) try host.closeTab(self.pane, tab);
-                    if (!self.options.preserve_focus) host.restoreFocus(null);
+                    if (!self.options.preserve_focus) host.restoreFocus();
                 }
             };
         }
@@ -1054,7 +1054,7 @@ pub fn EditorGroupView(comptime View: type) type {
                     const self: *@This() = @ptrCast(@alignCast(context));
                     const host = self.host;
                     if (!host.isAlive(self.pane, self.tab)) {
-                        host.restoreFocus(null);
+                        host.restoreFocus();
                         return;
                     }
                     const input = self.tab.editorInput();
@@ -1064,14 +1064,14 @@ pub fn EditorGroupView(comptime View: type) type {
                         return;
                     }
                     if (self.pane.doHandleCloseConfirmation(self.tab, result)) {
-                        host.restoreFocus(self.tab);
+                        host.restoreFocus();
                         return;
                     }
                     host.closeTab(self.pane, self.tab) catch |err| {
                         host.reportError(err);
                         return;
                     };
-                    host.restoreFocus(null);
+                    host.restoreFocus();
                 }
 
                 fn saveCompleted(context: *anyopaque, result: anyerror!bool) void {
@@ -1080,14 +1080,14 @@ pub fn EditorGroupView(comptime View: type) type {
                     const host = self.host;
                     if (!host.isAlive(self.pane, self.tab)) return;
                     if (saveVeto(self.tab, result)) {
-                        host.restoreFocus(self.tab);
+                        host.restoreFocus();
                         return;
                     }
                     host.closeTab(self.pane, self.tab) catch |err| {
                         host.reportError(err);
                         return;
                     };
-                    host.restoreFocus(null);
+                    host.restoreFocus();
                 }
 
                 fn release(self: *@This()) void {
