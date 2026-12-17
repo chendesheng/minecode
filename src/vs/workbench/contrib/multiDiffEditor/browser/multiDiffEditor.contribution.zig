@@ -100,10 +100,7 @@ pub const MultiDiffEditorOpening = struct {
         if (self.findMultiDiffTab(input.source_uri)) |existing| {
             try existing.pane.activateTab(existing.tab);
             self.opening.part.service.activateGroup(existing.pane.group);
-            if (!preserve_focus) {
-                existing.tab.focusEditor();
-                self.opening.host.focus_editor(self.opening.host.context);
-            }
+            if (!preserve_focus) existing.pane.focus();
             return;
         }
         const group = if (target) |id| self.opening.part.service.getGroup(id) orelse return error.GroupPaneMissing else self.opening.part.service.activeGroup();
@@ -131,11 +128,8 @@ pub const MultiDiffEditorOpening = struct {
         added_model = false;
         self.opening.configureNewTab(tab);
         tab.layoutCells(dims.width, dims.height);
-        if (!preserve_focus) {
-            tab.focusEditor();
-            self.opening.host.focus_editor(self.opening.host.context);
-        }
-        self.opening.host.request_frame(self.opening.host.context);
+        if (!preserve_focus) pane.focus();
+        self.opening.ui_window.requestPresentation();
     }
 
     pub fn setMultiDiffWorkspace(self: *MultiDiffEditorOpening, workspace: *@import("../../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService) void {
@@ -350,7 +344,7 @@ pub const MultiDiffEditorOpening = struct {
             const input = self.input;
             try self.applyResolved(resources);
             if (input.last_resolution_failure) |failure| opening.setStatusHint("Some changed files could not be resolved: {s}", .{@errorName(failure)}) else opening.clearStatusHint();
-            opening.host.request_frame(opening.host.context);
+            opening.ui_window.requestPresentation();
         }
         fn applyResolved(self: *SourceBinding, resources: []const multi_diff_input.ResolvedResourceItem) !void {
             const opening = self.opening;

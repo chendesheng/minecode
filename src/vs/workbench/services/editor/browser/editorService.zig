@@ -449,7 +449,7 @@ pub const EditorService = struct {
             try existing.pane.activateTab(tab);
             self.part.service.activateGroup(existing.pane.group);
             tab.layoutCells(dims.width, dims.height);
-            tab.focusEditor();
+            existing.pane.focus();
             return;
         }
 
@@ -504,7 +504,7 @@ pub const EditorService = struct {
         );
         if (!opened.result.is_new) {
             pane.syncActivePane();
-            if (pane.tabForInput(opened.result.editor)) |existing| existing.focusEditor();
+            if (pane.tabForInput(opened.result.editor) != null) pane.focus();
             return;
         }
 
@@ -514,7 +514,7 @@ pub const EditorService = struct {
             opening.configureNewTab(tab);
         }
         tab.layoutCells(dims.width, dims.height);
-        tab.focusEditor();
+        pane.focus();
     }
 
     pub fn findDiffTab(self: EditorService, path: []const u8, left_label: []const u8, right_label: []const u8) ?struct { pane: *GroupView, tab: *Tab } {
@@ -775,11 +775,7 @@ pub const EditorOpening = struct {
     editor_configuration: *@import("../../../browser/parts/editor/textEditor.zig").TextEditorConfiguration,
     diff_editor_registry: editor_pane.DiffWidget.ContributionRegistry,
     language_features: *const ?*LanguageFeaturesService,
-    host: struct {
-        context: *anyopaque,
-        focus_editor: *const fn (*anyopaque) void,
-        request_frame: *const fn (*anyopaque) void,
-    },
+    ui_window: *ui.Window,
     multi_diff_opener: ?MultiDiffOpening = null,
     untitled: @import("../../untitled/common/untitledTextEditorService.zig").UntitledTextEditorService = .{},
     clipboard_comparisons: usize = 0,
@@ -851,7 +847,7 @@ pub const EditorOpening = struct {
                     }
                 } else owner.handleDeletedFile(pair.target, null) catch {};
             }
-            owner.host.request_frame(owner.host.context);
+            owner.ui_window.requestPresentation();
             return true;
         }
     };
@@ -1262,7 +1258,7 @@ pub const EditorOpening = struct {
         const self: *EditorOpening = @ptrCast(@alignCast(context));
         var pending = self.pending_diff_models.?;
         self.pending_diff_models = null;
-        defer self.host.request_frame(self.host.context);
+        defer self.ui_window.requestPresentation();
         defer pending.resolution.dispose();
         const source = pending.source;
         source.finishResolution(self, &pending.resolution, failure) catch |err| {
@@ -1314,7 +1310,6 @@ pub const EditorOpening = struct {
             return true;
         };
         self.clearStatusHint();
-        self.host.focus_editor(self.host.context);
         return true;
     }
 
@@ -1498,10 +1493,7 @@ pub const EditorOpening = struct {
         mounted = true;
         self.configureTab(tab);
         try pane.activateTab(tab);
-        if (!options.preserve_focus) {
-            self.host.focus_editor(self.host.context);
-            tab.focusEditor();
-        }
+        if (!options.preserve_focus) pane.focus();
         try self.history.add(path);
         self.pruneTabs(pane.group.id);
     }
@@ -1516,8 +1508,7 @@ pub const EditorOpening = struct {
         if (!opened.result.is_new) {
             if (pane.tabForInput(opened.result.editor)) |tab| {
                 try pane.activateTab(tab);
-                tab.focusEditor();
-                self.host.focus_editor(self.host.context);
+                pane.focus();
             }
             return;
         }
@@ -1538,8 +1529,7 @@ pub const EditorOpening = struct {
         mounted = true;
         self.configureNewTab(tab);
         tab.ensureControllers() catch {};
-        tab.focusEditor();
-        self.host.focus_editor(self.host.context);
+        pane.focus();
     }
 
     // The group finder has already chosen the neighbour. Reuse a mounted
@@ -1700,7 +1690,7 @@ pub const EditorOpening = struct {
                 if (!self.samePath(item.resource, item.editor.resource orelse continue)) return error.ReplacementNotSupported;
                 const resolver = self.editor_resolver orelse return error.ReplacementNotSupported;
                 try resolver.resolveTextEditor(group_id, old.input, id);
-                self.host.request_frame(self.host.context);
+                self.ui_window.requestPresentation();
                 continue;
             }
             if (!item.options.force_text) return error.ReplacementNotSupported;
@@ -1842,7 +1832,7 @@ pub const EditorOpening = struct {
                 const path = resource_uri.path(resource, scratch.allocator()) catch return false;
                 self.requestOpenResourceUriAt(resource, std.fs.path.basename(path), pending.selection) catch |err| self.setStatusHint("Open failed: {s}", .{@errorName(err)});
             }
-            self.host.request_frame(self.host.context);
+            self.ui_window.requestPresentation();
             return true;
         }
     };
@@ -1907,7 +1897,7 @@ pub const EditorOpening = struct {
         defer self.allocator.free(pending.label);
         self.clearStatusHint();
         self.finishResourceOpen(result, pending.label, pending.options) catch |err| self.setStatusHint("Open failed: {s}", .{@errorName(err)});
-        self.host.request_frame(self.host.context);
+        self.ui_window.requestPresentation();
     }
 
     fn finishResourceOpen(self: *EditorOpening, result: @import("../../../../editor/common/services/resolverService.zig").ModelReferenceResult, label: []const u8, options: OpenOptions) !void {
@@ -2045,7 +2035,7 @@ pub const EditorOpening = struct {
             // FSEvents can report a pre-existing path as ADDED on its first
             // event because it has no initial directory snapshot. For an open
             // editor that is a content change just like UPDATED.
-            self.host.request_frame(self.host.context);
+            self.ui_window.requestPresentation();
             for (self.part.group_views.items) |pane| {
                 for (pane.tabs.items) |tab| {
                     if (tab.isImage()) {

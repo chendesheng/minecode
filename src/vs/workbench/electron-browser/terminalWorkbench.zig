@@ -905,11 +905,7 @@ pub const TerminalWorkbench = struct {
             .language_features = &self.language_extensions.features,
             .statusbar = &self.statusbar_api,
             .reload_jobs = .init(allocator),
-            .host = .{
-                .context = self,
-                .focus_editor = focusWindowEditor,
-                .request_frame = requestWorkbenchFrame,
-            },
+            .ui_window = self.ui_window,
         };
         self.multi_diff_opening = .{
             .opening = &self.editor_opening,
