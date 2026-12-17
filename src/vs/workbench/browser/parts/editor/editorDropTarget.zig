@@ -307,6 +307,35 @@ pub const EditorDropTarget = struct {
     drop_preview: ?*ui.Node = null,
     last_tab_click: ?tab_bar.TabClick = null,
     before_paint: ?ui.Window.BeforePaintRegistration = null,
+    add_listener: ?usize = null,
+    remove_listener: ?usize = null,
+    move_listeners: std.AutoHashMapUnmanaged(*GroupPane, usize) = .empty,
+
+    /// The terminal may retain capture or a double-click target after a
+    /// command starts a move. Release them while the source still owns the tab.
+    pub fn registerListeners(self: *EditorDropTarget) !void {
+        self.add_listener = try self.part.on_did_add_group.listen(self, onAddGroup);
+        self.remove_listener = try self.part.on_did_remove_group.listen(self, onRemoveGroup);
+        for (self.part.group_views.items) |pane| try onAddGroup(pane, self);
+    }
+
+    fn onAddGroup(pane: *GroupPane, self: *EditorDropTarget) !void {
+        const entry = try self.move_listeners.getOrPut(self.allocator, pane);
+        if (entry.found_existing) return;
+        errdefer _ = self.move_listeners.remove(pane);
+        entry.value_ptr.* = try pane.on_will_move_editor.listen(self, onWillMoveEditor);
+    }
+
+    fn onRemoveGroup(pane: *GroupPane, self: *EditorDropTarget) !void {
+        if (self.move_listeners.fetchRemove(pane)) |entry| pane.on_will_move_editor.unlisten(entry.value);
+    }
+
+    fn onWillMoveEditor(event: @import("../../../common/editor.zig").IEditorWillMoveEvent, self: *EditorDropTarget) !void {
+        const group = self.part.service.getGroup(event.group_id) orelse return;
+        const pane = self.part.viewForGroup(group) orelse return;
+        const tab = pane.tabForInput(event.editor) orelse return;
+        self.invalidateDragTab(pane, tab);
+    }
 
     pub fn tabDrag(self: *EditorDropTarget) tab_bar.TabDrag {
         return .{
@@ -343,6 +372,11 @@ pub const EditorDropTarget = struct {
     }
 
     pub fn deinit(self: *EditorDropTarget) void {
+        if (self.add_listener) |id| self.part.on_did_add_group.unlisten(id);
+        if (self.remove_listener) |id| self.part.on_did_remove_group.unlisten(id);
+        var listeners = self.move_listeners.iterator();
+        while (listeners.next()) |entry| entry.key_ptr.*.on_will_move_editor.unlisten(entry.value_ptr.*);
+        self.move_listeners.deinit(self.allocator);
         self.stopPresentation();
         self.clearTabDrag();
         self.destroyDragNodes();

@@ -731,15 +731,13 @@ pub fn EditorGroupView(comptime View: type) type {
 
         pub const MoveEditorHost = struct {
             context: *anyopaque,
-            will_move: *const fn (*anyopaque, *Self, View) void,
             discard: *const fn (*anyopaque, View) void,
             focus_editor: *const fn (*anyopaque) void,
         };
 
         /// Upstream moveEditor/doMoveOrCopyEditorAcrossGroups: open in the
-        /// target before closing the source. The terminal host only handles
-        /// drag cancellation, the losing pane's external registrations and
-        /// terminal focus after a transfer.
+        /// target before closing the source. The terminal drop target listens
+        /// for the source event to release pointer capture before the open.
         pub fn moveEditor(self: *Self, dest: *Self, tab: View, options: @import("../../../common/editor/editorGroupModel.zig").EditorOpenOptions, host: MoveEditorHost) !View {
             if (self == dest) {
                 if (options.index) |index| {
@@ -755,7 +753,6 @@ pub fn EditorGroupView(comptime View: type) type {
                 .editor = tab.editorInput(),
                 .target = dest.group.id,
             });
-            host.will_move(host.context, self, tab);
             // Open first, like upstream `doMoveOrCopyEditorAcrossGroups`: when the
             // target already shows a matching input (split copies have distinct
             // inputs over one model) the model reuses that editor and the moved

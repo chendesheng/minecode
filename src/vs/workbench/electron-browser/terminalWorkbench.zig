@@ -842,6 +842,7 @@ pub const TerminalWorkbench = struct {
             .drag_task = self.editor_drop_target.dragTask(&self.window_events),
         };
         errdefer self.editor_drop_target.deinit();
+        try self.editor_drop_target.registerListeners();
         self.services = .init(allocator);
         std.mem.swap(ServiceCollection, services, &self.services);
         errdefer self.services.deinit();
@@ -2496,7 +2497,7 @@ pub const TerminalWorkbench = struct {
     fn groupTransferHost(self: *TerminalWorkbench) @import("../browser/parts/editor/editorPart.zig").EditorPart(GroupPane).TransferHost {
         return .{
             .copy = self.copyEditorHost(),
-            .move = .{ .context = self, .will_move = willMoveEditor, .discard = discardTransferPane, .focus_editor = focusEditorAfterTransfer },
+            .move = .{ .context = self, .discard = discardTransferPane, .focus_editor = focusEditorAfterTransfer },
             .drop_target = &self.editor_drop_target,
             .focus_editor = focusWindowEditor,
         };
@@ -2614,11 +2615,6 @@ pub const TerminalWorkbench = struct {
         self.editor_opening.unregisterWorkingCopy(tab);
         self.requestFrame();
         tab.deinit();
-    }
-
-    fn willMoveEditor(context: *anyopaque, source: *GroupPane, tab: *Tab) void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        self.editor_drop_target.invalidateDragTab(source, tab);
     }
 
     fn discardTransferPane(context: *anyopaque, tab: *Tab) void {
