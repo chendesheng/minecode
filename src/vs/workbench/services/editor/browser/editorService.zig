@@ -1709,7 +1709,6 @@ pub const EditorOpening = struct {
             }
             const tab = replacement orelse return error.EditorOpeningUnavailable;
             if (tab == old or tab.file_input == null) return error.ReplacementNotSupported;
-            self.group_actions.transfer.move.will_move(self.group_actions.transfer.move.context, destination, old);
             try self.part.closeEditorWithContext(destination, old, .REPLACE, self.group_actions.transfer);
             if (sticky) _ = try group.model.stick(tab.input) else if (!item.options.pinned and !already_open and !tab.input.isDirty()) _ = try group.model.unpin(tab.input);
             _ = try group.model.moveEditor(tab.input, @intCast(index));

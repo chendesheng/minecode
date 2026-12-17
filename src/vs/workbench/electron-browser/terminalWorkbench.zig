@@ -2505,18 +2505,7 @@ pub const TerminalWorkbench = struct {
         return .{
             .copy = self.copyEditorHost(),
             .move = .{ .context = self, .will_move = willMoveEditor, .discard = discardTransferPane, .focus_editor = focusEditorAfterTransfer },
-            .invalidate_pane = struct {
-                fn run(context: *anyopaque, pane: *GroupPane) void {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    host.editor_drop_target.invalidateDragPane(pane);
-                }
-            }.run,
-            .clear_drag = struct {
-                fn run(context: *anyopaque) void {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    host.editor_drop_target.clearTabDrag();
-                }
-            }.run,
+            .drop_target = &self.editor_drop_target,
             .focus_editor = focusWindowEditor,
         };
     }
@@ -2615,8 +2604,7 @@ pub const TerminalWorkbench = struct {
     }
 
     fn performCloseTab(self: *TerminalWorkbench, pane: *GroupPane, tab: *Tab) !void {
-        self.editor_drop_target.invalidateDragTab(pane, tab);
-        try self.part.closeEditor(pane, tab, self.groupTransferHost());
+        try self.part.closeEditor(pane, tab, self.group_actions.transfer);
     }
 
     pub fn toggleExpandGroup(self: *TerminalWorkbench, pane: *GroupPane) void {

@@ -806,8 +806,7 @@ pub fn EditorPart(comptime GroupView: type) type {
         pub const TransferHost = struct {
             copy: GroupView.CopyEditorHost,
             move: GroupView.MoveEditorHost,
-            invalidate_pane: *const fn (*anyopaque, *GroupView) void,
-            clear_drag: *const fn (*anyopaque) void,
+            drop_target: *@import("editorDropTarget.zig").EditorDropTarget,
             focus_editor: *const fn (*anyopaque) void,
         };
 
@@ -818,7 +817,7 @@ pub fn EditorPart(comptime GroupView: type) type {
 
         pub fn collapseGroup(self: *Self, pane: *GroupView, host: TransferHost) void {
             if (pane.group.model.count() != 0 or self.service.count() <= 1) return;
-            host.invalidate_pane(host.copy.context, pane);
+            host.drop_target.invalidateDragPane(pane);
             if (self.maximized_group == pane) self.setMaximizedGroup(null);
             _ = self.collapseView(pane);
         }
@@ -845,6 +844,7 @@ pub fn EditorPart(comptime GroupView: type) type {
         }
 
         pub fn closeEditorWithContext(self: *Self, pane: *GroupView, tab: anytype, context: editor_mod.EditorCloseContext, host: TransferHost) !void {
+            host.drop_target.invalidateDragTab(pane, tab);
             const pinned = pane.group.model.isPinned(.{ .editor = tab.input });
             const result = try pane.group.model.closeEditor(tab.input, context, true) orelse return;
             _ = pane.removeTab(tab);
@@ -887,7 +887,7 @@ pub fn EditorPart(comptime GroupView: type) type {
         }
 
         pub fn destroyGroup(self: *Self, pane: *GroupView, host: TransferHost) void {
-            host.invalidate_pane(host.copy.context, pane);
+            host.drop_target.invalidateDragPane(pane);
             while (pane.tabs.items.len > 0) {
                 const tab = pane.tabs.items[0];
                 _ = pane.group.model.closeEditor(tab.input, .UNKNOWN, true) catch {};
@@ -960,7 +960,7 @@ pub fn EditorPart(comptime GroupView: type) type {
         pub fn splitEditor(self: *Self, source: *GroupView, direction: GroupDirection, host: TransferHost) !void {
             self.cancelSashDrag();
             self.setMaximizedGroup(null);
-            host.clear_drag(host.copy.context);
+            host.drop_target.clearTabDrag();
             const tab = source.activeTab() orelse return;
 
             const orientation: Orientation = switch (direction) {
