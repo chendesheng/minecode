@@ -4,6 +4,7 @@ const ui = @import("ui");
 pub const Delegate = struct {
     context: *anyopaque,
     render: *const fn (*anyopaque, *ui.Node) anyerror!void,
+    layout: ?*const fn (*anyopaque, *ui.Node) anyerror!void = null,
     on_hide: *const fn (*anyopaque) void,
     /// ContextView.onDOMEvent, bound for the lifetime of this delegate.
     /// The terminal view covers the viewport so an outside press can

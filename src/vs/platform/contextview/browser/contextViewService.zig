@@ -5,13 +5,11 @@ const ui = @import("ui");
 const api = @import("contextView.zig");
 
 pub const ContextViewService = struct {
-    pub const before_paint_order: i32 = 86;
-
-    layout_service: @import("../../layout/browser/layoutService.zig").ILayoutService,
+    const layout = @import("../../layout/browser/layoutService.zig");
+    layout_service: layout.ILayoutService,
+    layout_listener: ?@import("../../../base/common/event.zig").SignalSubscription = null,
     element: ?*ui.Node = null,
     delegate: ?api.Delegate = null,
-    ui_window: ?*ui.Window = null,
-    before_paint: ?ui.Window.BeforePaintRegistration = null,
 
     pub fn interface(self: *@This()) api.IContextViewService {
         return .{ .context = self, .show = show, .hide = hide };
@@ -42,31 +40,21 @@ pub const ContextViewService = struct {
         if (delegate.on_dom_event) |listener| try view.addEventListener(listener);
         self.delegate = delegate;
         errdefer hide(self);
-        if (ui.Window.windowOf(parent.ownerDocument())) |win| {
-            self.ui_window = win;
-            self.before_paint = win.addBeforePaint(.{
-                .context = self,
-                .run = beforePaint,
-                .order = before_paint_order,
-            }) catch null;
-        }
+        if (delegate.layout != null)
+            self.layout_listener = try self.layout_service.on_did_layout_container.listenDisposable(self, onDidLayoutContainer);
         try delegate.render(delegate.context, view);
     }
 
-    fn beforePaint(context: *anyopaque) anyerror!void {
-        const self: *@This() = @ptrCast(@alignCast(context));
+    fn onDidLayoutContainer(_: layout.ContainerLayout, self: *@This()) !void {
         const delegate = self.delegate orelse return;
-        const view = self.element orelse return;
-        try delegate.render(delegate.context, view);
+        const relayout = delegate.layout orelse return;
+        try relayout(delegate.context, self.element orelse return);
     }
 
     fn hide(context: *anyopaque) void {
         const self: *@This() = @ptrCast(@alignCast(context));
-        if (self.before_paint) |reg| {
-            self.before_paint = null;
-            if (self.ui_window) |win| win.removeBeforePaint(reg);
-        }
-        self.ui_window = null;
+        if (self.layout_listener) |listener| listener.dispose();
+        self.layout_listener = null;
         const delegate = self.delegate orelse return;
         self.delegate = null;
         if (delegate.on_dom_event) |listener| _ = self.element.?.removeEventListener(listener);
