@@ -1,6 +1,9 @@
 // Port of src/vs/workbench/browser/parts/views/viewFilter.ts.
 // The terminal reveals a one-row control on demand. InputBox owns editing,
 // selection and the native caret. The panel supplies layout and colors.
+// MenuWorkbenchToolBar has a single navigation dropdown here. The
+// terminal presents its menu through ContextMenuService on key-down
+// or mouse-down. The retained button is the toolbar tab stop.
 const std = @import("std");
 const ui = @import("ui");
 const css = @import("media/views_css.zig");
@@ -21,9 +24,24 @@ pub fn registerFilterMenu(registry: *actions.MenuRegistry) !void {
     });
 }
 
+const menus = @import("../../../../platform/actions/common/menuService.zig");
+const context_menu = @import("../../../../platform/contextview/browser/contextMenuService.zig");
+const ThemeColors = @import("../../themeColors.zig").ThemeColors;
+
 pub const FilterWidget = struct {
+    pub const ToolbarServices = struct {
+        menu: *menus.MenuService,
+        popup: context_menu.IContextMenuService,
+        keys: contextkey.IContextKeyService,
+        view_id: []const u8,
+    };
     pub const delay_ms = 300;
     const Placement = struct { parent: *ui.Node, bounds: ui.Rect, content: ui.Rect };
+    toolbar_services: ?ToolbarServices = null,
+    toolbar: ?*menus.Menu = null,
+    scope: ?*contextkey.ScopedContextKeyService = null,
+    button: ?*ui.Node = null,
+    palette: ?*const ThemeColors = null,
     allocator: std.mem.Allocator,
     input: ui.InputBox,
     history: std.array_list.Managed([]u8),
@@ -59,6 +77,7 @@ pub const FilterWidget = struct {
     pub fn deinit(self: *FilterWidget) void {
         self.delayed_filter_update.schedule(null);
         self.blur();
+        self.disposeToolbar();
         if (self.element) |element| {
             element.remove();
             element.release();
@@ -111,6 +130,7 @@ pub const FilterWidget = struct {
     pub fn blur(self: *FilterWidget) void {
         self.pending_focus = false;
         if (self.input.currentNode()) |node| node.blur();
+        if (self.button) |button| button.blur();
     }
 
     pub fn checkMoreFilters(self: *FilterWidget, checked: bool) void {
@@ -127,7 +147,8 @@ pub const FilterWidget = struct {
         self.update() catch {};
     }
 
-    pub fn layout(self: *FilterWidget, parent: *ui.Node, bounds: ui.Rect, content: ui.Rect, foreground: ui.Color, background: ui.Color, badge_foreground: ui.Color, badge_background: ui.Color) void {
+    pub fn layout(self: *FilterWidget, parent: *ui.Node, bounds: ui.Rect, content: ui.Rect, foreground: ui.Color, background: ui.Color, badge_foreground: ui.Color, badge_background: ui.Color, palette: ?*const ThemeColors) void {
+        self.palette = palette;
         self.badge_foreground = badge_foreground;
         self.badge_background = badge_background;
         self.placement = .{ .parent = parent, .bounds = bounds, .content = content };
@@ -171,20 +192,82 @@ pub const FilterWidget = struct {
             .mouse_move = onMouse,
             .wheel = onMouse,
         });
+        try root.addEventListener(.{ .context = self, .focus_out = onFocusOut });
+        if (self.toolbar_services) |services| try self.createToolbar(root, services);
+        errdefer self.disposeToolbar();
         _ = try parent.appendChild(root);
         self.element = root.retain();
     }
 
+    fn createToolbar(self: *FilterWidget, root: *ui.Node, services: ToolbarServices) !void {
+        const scope = try services.keys.createScoped(root);
+        self.scope = scope;
+        errdefer self.disposeToolbar();
+        scope.setValue("view", .{ .string = services.view_id });
+        const menu = try services.menu.createMenu(self.allocator, view_filter_menu, scope.asContext());
+        self.toolbar = menu;
+        _ = try menu.onDidChange.listen(self, onMenuChanged);
+        const button = try root.ownerDocument().createElement(.div);
+        _ = try root.appendChild(button);
+        try button.addClass(css.Class.action_label);
+        try button.setAttribute("role", "button");
+        try button.setAttribute("aria-haspopup", "menu");
+        button.setFocusable(true);
+        try button.setTabIndex(0);
+        try button.addEventListener(.{
+            .context = self,
+            .key_down = onToolbarKey,
+            .mouse_down = onToolbarPress,
+            .focus = onToolbarFocus,
+            .blur = onToolbarFocus,
+        });
+        self.button = button;
+    }
+
+    fn disposeToolbar(self: *FilterWidget) void {
+        if (self.toolbar) |menu| {
+            menu.deinit();
+            self.allocator.destroy(menu);
+        }
+        self.toolbar = null;
+        if (self.scope) |scope| scope.deinit();
+        self.scope = null;
+        self.button = null;
+    }
+
+    fn moreFilters(self: *FilterWidget) ?*const menus.SubmenuItemAction {
+        const menu = self.toolbar orelse return null;
+        for (menu.getActions()) |group| {
+            for (group.actions) |action| {
+                if (std.mem.eql(u8, action.id(), "submenuitem." ++ view_filter_submenu.id))
+                    return menus.SubmenuItemAction.from(action);
+            }
+        }
+        return null;
+    }
+
+    fn onMenuChanged(_: void, self: *FilterWidget) !void {
+        try self.update();
+    }
+
+    fn toolbarFocused(self: *FilterWidget) bool {
+        const button = self.button orelse return false;
+        return button.ownerDocument().focusedElement() == button;
+    }
+
     fn update(self: *FilterWidget) !void {
-        if (!self.pending_focus and !self.hasFocus()) return;
+        if (!self.pending_focus and !self.hasFocus() and !self.toolbarFocused()) return;
         const where = self.placement orelse return;
         const width = where.content.w.snap();
-        const show_controls = width >= css.indent + 20;
+        if (self.element == null) try self.create(where.parent, width -| css.indent);
+        const action = self.moreFilters();
+        const show_button = action != null and width >= css.indent + 5;
+        const button_width: usize = if (show_button) 3 else 0;
+        const show_controls = width >= css.indent + 20 + button_width;
         const badge_width = @import("../../../../base/browser/ui/domText.zig").textCellWidth(self.badge_text.items);
-        const available = width -| css.indent -| @as(usize, if (show_controls) 13 else 0);
+        const available = width -| button_width -| css.indent -| @as(usize, if (show_controls) 13 else 0);
         const show_badge = badge_width > 0 and width >= css.small_width and available > badge_width + 4;
         const field_width = if (show_badge) available - badge_width - 4 else available;
-        if (self.element == null) try self.create(where.parent, field_width);
         const root = self.element.?;
         if (root.parent != where.parent) _ = try where.parent.appendChild(root);
         try root.setStyle(.{
@@ -205,9 +288,26 @@ pub const FilterWidget = struct {
         if (show_badge) try self.badge.setTextContent(self.badge_text.items);
         try self.controls.setStyle(.{
             .display = if (show_controls) null else .none,
-            .left = .{ .cells = @floatFromInt(width -| 11) },
+            .left = .{ .cells = @floatFromInt(width -| button_width -| 11) },
             .width = .{ .cells = 10 },
         });
+        if (self.button) |button| {
+            if (!show_button and self.toolbarFocused()) self.pending_focus = true;
+            const checked = self.more_filters_checked;
+            const colors = self.palette;
+            try button.setStyle(.{
+                .display = if (show_button) null else .none,
+                .left = .{ .cells = @floatFromInt(width -| button_width) },
+                .color = if (checked and colors != null) colors.?.color("inputOption.activeForeground", .{ 255, 255, 255 }) else self.input.color,
+                .background = if (checked and colors != null) colors.?.color("inputOption.activeBackground", .{ 0, 85, 125 }) else self.input.background,
+            });
+            if (checked) try button.addClass(css.Class.checked) else button.removeClass(css.Class.checked);
+            if (show_button) {
+                const icon = @import("../../../../platform/theme/common/iconPresentation.zig").codicon(@import("../../../../base/common/codicons.zig").Codicon.filter, "+");
+                try button.setTextContent(if (colors) |palette| palette.icon(icon) else icon.fallback);
+                try button.setAttribute("aria-label", action.?.title);
+            }
+        }
         try self.input.render(field_width);
         if (self.pending_focus) {
             self.pending_focus = false;
@@ -227,7 +327,56 @@ pub const FilterWidget = struct {
         const self = from(context);
         self.history_index = null;
         self.focus_key.reset();
-        if (self.element) |root| root.setStyleField(.display, .none) catch {};
+    }
+
+    fn onFocusOut(context: ?*anyopaque, event: *ui.FocusEvent) void {
+        const root = from(context).element orelse return;
+        if (event.related_target) |next| if (root.contains(next)) return;
+        root.setStyleField(.display, .none) catch {};
+    }
+
+    fn onToolbarFocus(context: ?*anyopaque, _: *ui.FocusEvent) void {
+        const self = from(context);
+        const button = self.button orelse return;
+        if (self.toolbarFocused()) {
+            button.addClass(css.Class.focused) catch {};
+        } else button.removeClass(css.Class.focused);
+    }
+
+    fn showDropdown(self: *FilterWidget, press: bool) !void {
+        const button = self.button orelse return;
+        const services = self.toolbar_services orelse return;
+        const menu = try context_menu.Menu.init(self.allocator, @as(u8, 0), struct {
+            fn run(_: *u8, _: []const u8) !void {}
+        }.run);
+        errdefer menu.deinit();
+        // The popup owns a separate resolution. Context changes refresh
+        // the live toolbar and can release its action arena during a command.
+        try menu.appendMenuActions(services.menu, view_filter_submenu, self.scope.?.asContext(), false);
+        try services.popup.showContextMenu(menu, .rect(button.boundingRect(), press));
+    }
+
+    fn onToolbarPress(context: ?*anyopaque, event: *ui.MouseEvent) void {
+        if (event.button != .left or event.default_prevented) return;
+        const self = from(context);
+        event.preventDefault();
+        event.stopPropagation();
+        if (self.button.?.focus()) self.showDropdown(true) catch {};
+    }
+
+    fn onToolbarKey(context: ?*anyopaque, event: *ui.KeyEvent) void {
+        const self = from(context);
+        if (event.default_prevented or event.mods.ctrl or event.mods.alt) return;
+        if (event.key == .backtab or (event.key == .tab and event.mods.shift)) {
+            self.focus();
+        } else if (event.key == .enter or (event.key == .char and event.key.char == ' ')) {
+            self.showDropdown(false) catch {};
+        } else switch (event.key) {
+            .home, .end, .left, .right => {},
+            else => return,
+        }
+        event.preventDefault();
+        event.stopPropagation();
     }
 
     fn onChange(context: ?*anyopaque, _: []const u8) void {
@@ -270,6 +419,13 @@ pub const FilterWidget = struct {
             return;
         }
         if (event.mods.ctrl or event.mods.alt) return;
+        if (event.key == .tab and !event.mods.shift and self.moreFilters() != null) {
+            if (self.button.?.focus()) {
+                event.stopPropagation();
+                event.preventDefault();
+            }
+            return;
+        }
         if (event.key != .up and event.key != .down) return;
         self.navigateFilterHistory(if (event.key == .up) -1 else 1) catch {};
         event.stopPropagation();

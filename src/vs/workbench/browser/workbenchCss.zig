@@ -46,6 +46,8 @@ test "workbench css: registers the part and search sheets" {
     try std.testing.expectEqual(1, main.z_index.?);
     const filter = doc.classStyle(@backingInt(views.Class.viewpane_filter)).?;
     try std.testing.expectEqual(ui.Position.absolute, filter.position.?);
+    try std.testing.expect(doc.classStyle(@backingInt(views.Class.checked)).?.bold.?);
+    try std.testing.expect(doc.classStyle(@backingInt(views.Class.focused)).?.reverse.?);
     const header = doc.classStyle(@backingInt(pane_viewlet.Class.pane_header)).?;
     try std.testing.expectEqual(ui.Display.flex, header.display.?);
     const drop = doc.classStyle(@backingInt(editor_drop_target.Class.editor_drop_overlay)).?;

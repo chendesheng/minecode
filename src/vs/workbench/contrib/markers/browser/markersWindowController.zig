@@ -78,6 +78,7 @@ pub const Controller = struct {
             options.color("input.background", .{ 60, 60, 60 }),
             options.color("badge.foreground", .{ 255, 255, 255 }),
             options.color("badge.background", .{ 77, 77, 77 }),
+            options.palette,
         );
     }
 
@@ -126,6 +127,12 @@ pub const Controller = struct {
         }
         const workspace = try accessor.get(@import("../../../services/workspaces/common/workspaceContextService.zig").workspace_context_service_id);
         const configuration_api = (try accessor.get(configuration.configuration_service_id)).*;
+        self.view.?.filter_widget.toolbar_services = .{
+            .menu = try accessor.get(@import("../../../../platform/actions/common/menuService.zig").menu_service_id),
+            .popup = (try accessor.get(@import("../../../../platform/contextview/browser/contextMenuService.zig").context_menu_service_id)).*,
+            .keys = keys,
+            .view_id = @import("../common/markers.zig").Markers.MARKERS_VIEW_ID,
+        };
         try self.view.?.bindConfiguration(workspace, configuration_api);
         self.view.?.layout_service = (try accessor.get(@import("../../../services/layout/browser/layoutService.zig").layout_service_id)).*;
         self.view.?.labels = (try accessor.get(@import("../../../../platform/label/common/label.zig").label_service_id)).*;
