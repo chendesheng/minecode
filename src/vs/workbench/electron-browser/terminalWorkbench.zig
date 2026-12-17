@@ -160,7 +160,6 @@ const terminal_service_mod = @import("../contrib/terminal/browser/terminalServic
 const terminal_actions = @import("../contrib/terminal/browser/terminalActions.zig");
 const terminal_window_controller = @import("../contrib/terminal/browser/terminalWindowController.zig");
 const task_terminal_host = @import("../contrib/tasks/browser/taskTerminalHost.zig");
-const inlay_hints_menu = @import("../../editor/contrib/inlayHints/browser/inlayHintsMenu.zig");
 const focus_hints_controller = @import("../contrib/hints/browser/focusHintsController.zig");
 const git_mod = @import("../../../extensions/git/src/git.zig");
 const scm_contribution = @import("../contrib/scm/browser/scm.contribution.zig");
@@ -258,7 +257,6 @@ pub const TerminalWorkbench = struct {
     opener: @import("../../editor/browser/services/openerService.zig").OpenerService = undefined,
     opener_api: @import("../../platform/opener/common/opener.zig").IOpenerService = undefined,
     keybinding_labels: @import("../../platform/keybinding/common/keybinding.zig").CommandKeybindingLabels = undefined,
-    inlay_menu: @import("../../editor/contrib/inlayHints/browser/inlayHintsController.zig").LabelMenu = undefined,
     provider_command_api: @import("../../editor/common/languages.zig").CommandHost = undefined,
     bulk_edit_api: @import("../../editor/browser/services/bulkEditService.zig").IBulkEditService,
     model_service_api: @import("../../editor/common/services/modelService.zig").IModelService,
@@ -1426,11 +1424,9 @@ pub const TerminalWorkbench = struct {
         };
         self.opener_api = self.opener.interface();
         self.keybinding_labels = .{ .context = @ptrCast(&self.window_keybindings.current), .lookup = keybinding_service.lookupCommandLabel };
-        self.inlay_menu = .{ .context = self, .show = inlayHintMenu };
         _ = try self.services.set(@import("../../platform/opener/common/opener.zig").opener_service_id, &self.opener_api);
         _ = try self.services.set(@import("../../platform/actions/common/menuService.zig").menu_service_id, &self.menu_service);
         _ = try self.services.set(@import("../../platform/keybinding/common/keybinding.zig").command_labels_id, &self.keybinding_labels);
-        _ = try self.services.set(@import("../../editor/contrib/inlayHints/browser/inlayHintsController.zig").label_menu_id, &self.inlay_menu);
         self.provider_command_api = self.commands.commandHost();
         _ = try self.services.set(@import("../../editor/common/languages.zig").provider_command_host_id, &self.provider_command_api);
         _ = try self.services.set(@import("../../editor/browser/services/bulkEditService.zig").bulk_edit_service_id, &self.bulk_edit_api);
@@ -2718,31 +2714,6 @@ pub const TerminalWorkbench = struct {
         outlines.notifyOutlineChanged();
     }
 
-    fn inlayHintMenu(
-        context: *anyopaque,
-        _: *@import("../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor,
-        part: *const @import("../../editor/contrib/inlayHints/browser/inlayHints.zig").RenderedInlayHintLabelPart,
-        x: usize,
-        y: usize,
-    ) void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        const tab = self.activeTab() orelse return;
-        const surface = tab.view.surfaceContext();
-        inlay_hints_menu.show(.{
-            .context = self,
-            .allocator = self.allocator,
-            .opener = self.opener_api,
-            .commands = self.commands.commandHost(),
-            .context_menu = self.context_menu_api,
-            .open_navigation = openInlayNavigationHost,
-        }, part, surface.x + x, surface.y + y);
-    }
-
-    fn openInlayNavigationHost(context: *anyopaque, location: @import("../../editor/common/languages.zig").Location, kind: @import("../../editor/contrib/inlayHints/browser/inlayHintsMenu.zig").NavigationKind, force_peek: bool) anyerror!bool {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        return self.openInlayNavigation(location, kind, force_peek);
-    }
-
     fn stickyHasDefinition(context: *anyopaque, position: @import("../../editor/common/core/position.zig").Position) bool {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         const tab = self.activeTab() orelse return false;
@@ -2770,44 +2741,6 @@ pub const TerminalWorkbench = struct {
         }
         if (links.len == 0) return;
         if (tab.editor.getContribution(ReferencesController)) |controller| controller.navigate(links, position);
-    }
-
-    const InlayNavigation = @import("../../editor/contrib/inlayHints/browser/inlayHintsMenu.zig").NavigationKind;
-
-    fn openInlayNavigation(self: *TerminalWorkbench, location: @import("../../editor/common/languages.zig").Location, kind: InlayNavigation, force_peek: bool) !bool {
-        const tab = self.activeTab() orelse return false;
-        if (!tab.editor.hasModel()) return false;
-        var arena = std.heap.ArenaAllocator.init(self.allocator);
-        defer arena.deinit();
-        const current = std_uri.resourceKey(arena.allocator(), tab.editor.model.uri()) catch return false;
-        if (!std.mem.eql(u8, current, location.uri)) return false;
-        const features = self.language_features orelse return false;
-        const symbols = @import("../../editor/contrib/gotoSymbol/browser/goToSymbol.zig");
-        const position = location.range.getStartPosition();
-        const links = switch (kind) {
-            .definition => try symbols.getDefinitionsAtPosition(self.allocator, &features.definition_provider, tab.editor.model, position, false, .None),
-            .type_definition => try symbols.getTypeDefinitionsAtPosition(self.allocator, &features.type_definition_provider, tab.editor.model, position, false, .None),
-            .implementation => try symbols.getImplementationsAtPosition(self.allocator, &features.implementation_provider, tab.editor.model, position, false, .None),
-            .references => try symbols.getReferencesAtPosition(self.allocator, &features.reference_provider, tab.editor.model, position, true, false, .None),
-        };
-        defer {
-            for (links) |link| self.allocator.free(link.uri);
-            self.allocator.free(links);
-        }
-        if (links.len == 0) return false;
-        const controller = tab.editor.getContribution(ReferencesController) orelse return false;
-        if (force_peek) {
-            const title = switch (kind) {
-                .definition => "Definitions",
-                .type_definition => "Type Definitions",
-                .implementation => "Implementations",
-                .references => "References",
-            };
-            controller.show(links, location.range.getStartPosition(), title);
-        } else {
-            controller.navigate(links, location.range.getStartPosition());
-        }
-        return true;
     }
 
     fn attachLanguageContributionServices(self: *TerminalWorkbench, tab: *Tab) void {

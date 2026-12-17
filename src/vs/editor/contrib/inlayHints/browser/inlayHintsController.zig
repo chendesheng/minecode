@@ -25,25 +25,16 @@ const ScrollEvent = @import("../../../../base/common/scrollable.zig").ScrollEven
 const IDisposable = @import("../../../../base/common/lifecycle.zig").IDisposable;
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
 const Options = @import("../../../common/config/editorOptions.zig").EditorInlayHintsOptions;
-const opener_mod = @import("../../../../platform/opener/common/opener.zig");
 
 const ViewBinding = @import("../../../browser/widget/codeEditor/terminalEditorView.zig").ViewBinding;
 const View = @import("../../../browser/widget/codeEditor/terminalEditorView.zig").IEditorView;
-pub const LabelMenu = struct {
-    context: *anyopaque,
-    show: *const fn (*anyopaque, *Editor, *const Part, usize, usize) void,
-};
-pub const label_menu_id = @import("../../../../platform/instantiation/common/instantiation.zig").ServiceIdentifier(LabelMenu, "inlayHintLabelMenu");
 pub const Services = struct {
     registry: *Registry,
     window: *dispatch.Queue,
-    opener: opener_mod.IOpenerService,
     commands: languages.CommandHost,
-    /// Workbench hook for the label-location/command context menu.
-    show_context_menu: ?*const fn (context: *anyopaque, editor: *Editor, part: *const Part, x: usize, y: usize) void = null,
-    menu_context: ?*anyopaque = null,
 };
 pub const InlayHintsController = struct {
+    const Click = union(enum) { insert, navigate: bool, menu: struct { x: usize, y: usize } };
     pub const ID = "editor.contrib.InlayHints";
     editor: *Editor,
     view_listeners: ?ViewBinding.Listeners = null,
@@ -73,7 +64,7 @@ pub const InlayHintsController = struct {
     provider_listeners: std.ArrayList(ProviderListener) = .empty,
     click_pending: ?IDisposable = null,
     click_part: ?*Part = null,
-    click_insert: bool = false,
+    click: Click = .insert,
     click_starting: bool = false,
     inline_resolve: ?anyerror!?languages.InlayHint = null,
     last_click_part: ?*Part = null,
@@ -104,8 +95,7 @@ pub const InlayHintsController = struct {
 
     fn resolveServices(accessor: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor, window: *dispatch.Queue) !Services {
         const features = try accessor.get(@import("../../../common/services/languageFeatures.zig").language_features_service_id);
-        const menu = try accessor.get(label_menu_id);
-        return .{ .registry = features.inlay_hints_provider, .window = window, .opener = (try accessor.get(opener_mod.opener_service_id)).*, .commands = (try accessor.get(languages.provider_command_host_id)).*, .show_context_menu = menu.show, .menu_context = menu.context };
+        return .{ .registry = features.inlay_hints_provider, .window = window, .commands = (try accessor.get(languages.provider_command_host_id)).* };
     }
 
     fn onView(self: *InlayHintsController) !void {
@@ -464,9 +454,9 @@ pub const InlayHintsController = struct {
         }
         if (event.event.button == .right) {
             if (event.event.kind == .down) {
-                if (self.services) |services| if (services.show_context_menu) |show| {
-                    show(services.menu_context.?, self.editor, part.?, event.event.x, event.event.y);
-                };
+                const view = self.mounted_view orelse return;
+                const surface = view.surfaceContext();
+                self.resolveClick(part.?, .{ .menu = .{ .x = surface.x + event.event.x, .y = surface.y + event.event.y } });
                 event.event.preventDefault();
             }
             return;
@@ -481,13 +471,14 @@ pub const InlayHintsController = struct {
             }
             if (event.event.kind == .up) {
                 event.event.preventDefault();
-                self.resolveClick(clicked, false);
+                const gesture = @import("../../gotoSymbol/browser/link/clickLinkGesture.zig").ClickLinkGesture;
+                self.resolveClick(clicked, .{ .navigate = gesture.sideBySide(event, self.editor.contribution_options.multi_cursor_modifier) });
             }
         } else if (event.event.kind == .up) {
             const now = time.milliTimestamp(self.editor.clockIo());
             if (self.last_click_part == clicked and now - self.last_click_ms <= 400) {
                 self.last_click_part = null;
-                self.resolveClick(clicked, true);
+                self.resolveClick(clicked, .insert);
                 event.event.preventDefault();
             } else {
                 self.last_click_part = clicked;
@@ -500,11 +491,11 @@ pub const InlayHintsController = struct {
         self.click_pending = null;
         self.click_part = null;
     }
-    fn resolveClick(self: *InlayHintsController, part: *Part, insert: bool) void {
+    fn resolveClick(self: *InlayHintsController, part: *Part, click: Click) void {
         self.cancelClick();
         if (self.active == null or self.model == null or self.model.?.getVersionId() != self.active_version) return;
         self.click_part = part;
-        self.click_insert = insert;
+        self.click = click;
         if (!part.item.resolved) if (part.item.provider.resolve_inlay_hint) |resolve| {
             self.click_starting = true;
             const request = resolve(part.item.provider.context, self.active.?.arena.allocator(), self.model.?.interface(), part.item.hint, .{ .context = self, .complete = clickReady }) catch {
@@ -534,10 +525,27 @@ pub const InlayHintsController = struct {
             part.item.resolved = true;
         }
         const services = self.services orelse return;
-        if (self.click_insert) {
-            locations.applyTextEdits(self.editor, part.item.hint.text_edits) catch {};
-            self.schedule();
-        } else if (part.index < part.item.hint.label.len) locations.openPart(self.editor.allocator, part.item.hint.label[part.index], services.opener, services.commands) catch {};
+        if (part.index >= part.item.hint.label.len) return;
+        const label = part.item.hint.label[part.index];
+        switch (self.click) {
+            .insert => {
+                locations.applyTextEdits(self.editor, part.item.hint.text_edits) catch {};
+                self.schedule();
+            },
+            .menu => |point| {
+                const instantiation = self.editor.contribution_services orelse return;
+                instantiation.invokeFunction(locations.showGoToContextMenu, .{ self.editor, part, point.x, point.y }) catch |err|
+                    self.editor.setMessage("Cannot open hint menu: {s}", .{@errorName(err)});
+            },
+            .navigate => |side| {
+                if (label.location) |location| {
+                    const instantiation = self.editor.contribution_services orelse return;
+                    instantiation.invokeFunction(locations.goToDefinitionWithLocation, .{ self.editor, location, side }) catch |err|
+                        self.editor.setMessage("Navigation failed: {s}", .{@errorName(err)});
+                } else if (label.command) |command| services.commands.execute(services.commands.context, command) catch |err|
+                    std.log.scoped(.inlay).warn("Command failed: {s}", .{@errorName(err)});
+            },
+        }
     }
 };
 
@@ -577,14 +585,12 @@ pub fn EditorTests(comptime editor_factory: type) type {
             defer registration.dispose();
 
             const NoopHost = struct {
-                fn open(_: *anyopaque, _: @import("../../../../base/common/stdUri.zig").Components, _: ?@import("../../../../platform/editor/common/editor.zig").ITextEditorSelection) void {}
                 fn execute(_: *anyopaque, _: languages.Command) anyerror!void {}
             };
             const controller = editor.getContribution(InlayHintsController) orelse return error.MissingInlayHintsController;
             try controller.bind(.{
                 .registry = &registry,
                 .window = &queue,
-                .opener = .{ .context = @ptrFromInt(@alignOf(usize)), .open_resource = NoopHost.open },
                 .commands = .{ .context = @ptrFromInt(@alignOf(usize)), .execute = NoopHost.execute },
             }, .{});
             try controller.begin();
