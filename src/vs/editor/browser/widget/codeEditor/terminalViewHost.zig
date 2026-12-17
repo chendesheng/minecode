@@ -698,6 +698,14 @@ pub const TerminalViewHost = struct {
         if (self.first_frame) self.editor.emitCurrentViewState();
         self.first_frame = false;
 
+        // Resolve the same viewport collection ViewLines will read while
+        // this frame still owns the render request. Lazy providers can emit
+        // a decoration change on first use (e.g. bracket colorization).
+        // The line pass consumes that change in this frame.
+        if (view_lines.shouldRender()) {
+            _ = try self.decorations.getDecorationsViewportData(viewport.visibleRange);
+        }
+
         // The ported `View` owns the render pass: it prepares content
         // overlays, renders `ViewLines`, collects dirty parts and clears
         // their dirty bits. The terminal paints from the structured line
