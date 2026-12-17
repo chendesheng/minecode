@@ -33,7 +33,7 @@ pub const properties = [_]registry.PropertySchema{
         .value_type = "string",
         .enum_values = &.{ .{ .string = "cards" }, .{ .string = "noCards" } },
         .enum_descriptions = &.{ "Use the compact card-based variant.", "Use the compact variant without cards." },
-        .default = .{ .string = "noCards" },
+        .default = .{ .string = @tagName(defaultMultiDiffEditorExperimentalVariant) },
         .agents_window_default = .{ .string = "cards" },
         .scope = .WINDOW,
         .tags = &.{"experimental"},
@@ -93,9 +93,9 @@ pub const Preferences = struct {
     pub fn create(allocator: Allocator, config: configuration.IConfigurationService, store: storage.IStorageService) !*Preferences {
         const self = try allocator.create(Preferences);
         const available = config.getBool(multiDiffEditorExperimentalFileListSetting, false);
-        const variant_config = try platformObservable.observableConfigValueString(allocator, config, multiDiffEditorExperimentalVariantSetting, "cards", null);
+        const variant_config = try platformObservable.observableConfigValueString(allocator, config, multiDiffEditorExperimentalVariantSetting, @tagName(defaultMultiDiffEditorExperimentalVariant), null);
         errdefer variant_config.destroy();
-        const initial_state: State = .{ .variant = .cards, .enabled = false, .view_mode = .list, .position = .right };
+        const initial_state: State = .{ .variant = defaultMultiDiffEditorExperimentalVariant, .enabled = false, .view_mode = .list, .position = .right };
         const state_observable = try observableModule.observableValue(State, void, allocator, "MultiDiffEditor.Preferences", initial_state, null);
         self.* = .{
             .allocator = allocator,
