@@ -467,6 +467,8 @@ pub const TerminalWorkbench = struct {
         try self.icon_registry.seedCatalog();
         self.theme_controller = .{
             .host = themeLifecycleHost(self),
+            .extension_points = &self.extension_points,
+            .register_colors = @import("../workbench.common.main.zig").registerColors,
             .on_did_change_colors = .init(allocator),
             .on_did_change_icons = .init(allocator),
             .icon_presentation = .{ .registry = &self.icon_registry },
@@ -2859,13 +2861,6 @@ fn statusFocusEditor(context: *anyopaque) void {
     self.focusEditor();
 }
 
-fn themePrepareService(context: *anyopaque, service: *theme_service_mod.ThemeService) anyerror!void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    try @import("../contrib/preferences/common/settingsEditorColorRegistry.zig").register(service.colors);
-    try service.registerExtensionPoints(&self.extension_points);
-    service.setFileIconThemeRegistry(self.extension_points.catalog);
-}
-
 fn themeAttachService(context: *anyopaque, service: *theme_service_mod.ThemeService) anyerror!void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     try self.sidebar_part.base.bindTheme(&service.onDidColorThemeChange);
@@ -2893,7 +2888,6 @@ fn themeLifecycleHost(workbench: *TerminalWorkbench) theme_controller_mod.Host {
         .worker_io = &workbench.worker_io,
         .async_io = &workbench.async_io,
         .window_events = &workbench.window_events,
-        .prepare_theme_service = themePrepareService,
         .attach_theme_service = themeAttachService,
         .ensure_configuration = themeEnsureConfiguration,
         .request_frame = themeRequestFrame,

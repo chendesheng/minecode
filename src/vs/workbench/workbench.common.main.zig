@@ -9,6 +9,10 @@ const MenuRegistry = @import("../platform/actions/common/actions.zig").MenuRegis
 const snippet_contribution = @import("contrib/snippets/browser/snippets.service.contribution.zig");
 pub const EditorFeatures = editor_all.EditorFeatures;
 
+/// Preferences editors import their color registrations as module side
+/// effects upstream. Register them in the window's own color registry.
+pub const registerColors = @import("contrib/preferences/common/settingsEditorColorRegistry.zig").register;
+
 pub fn registerExtensionPoints(points: *@import("services/extensions/common/extensionsRegistry.zig").ExtensionsRegistry) !void {
     try snippet_contribution.registerExtensionPoint(points);
 }

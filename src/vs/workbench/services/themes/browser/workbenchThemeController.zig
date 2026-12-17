@@ -48,7 +48,6 @@ pub const Host = struct {
     worker_io: *const Io,
     async_io: *const Io,
     window_events: *dispatch.Queue,
-    prepare_theme_service: *const fn (*anyopaque, *ThemeService) anyerror!void,
     attach_theme_service: *const fn (*anyopaque, *ThemeService) anyerror!void,
     ensure_configuration: *const fn (*anyopaque) void,
     request_frame: *const fn (*anyopaque) void,
@@ -57,6 +56,8 @@ pub const Host = struct {
 pub const Controller = struct {
     host: Host,
     configuration: *const config.IConfigurationService,
+    extension_points: *extensions_registry.ExtensionsRegistry,
+    register_colors: *const fn (*@import("../../../../platform/theme/common/colorUtils.zig").ColorRegistry) anyerror!void,
     configuration_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     icon_presentation: IconPresentation,
     theme_service: ?*ThemeService = null,
@@ -97,7 +98,9 @@ pub const Controller = struct {
         if (self.theme_service) |service| return service;
         const service = try ThemeService.createDefault(self.host.allocator, self.host.worker_io.*, null);
         errdefer service.deinit();
-        try self.host.prepare_theme_service(self.host.context, service);
+        try self.register_colors(service.colors);
+        try service.registerExtensionPoints(self.extension_points);
+        service.setFileIconThemeRegistry(self.extension_points.catalog);
         service.attachWindow(.{ .io = self.host.async_io.*, .window = self.host.window_events, .scheme = self.scheme_host.interface() });
         _ = try service.onDidColorThemeChange.listen(self, onColorThemeChanged);
         _ = try service.onDidFileIconThemeChange.listenSignal(self, onFileIconThemeChanged);
