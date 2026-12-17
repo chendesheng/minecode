@@ -36,6 +36,7 @@ pub const IQuickAccessController = struct {
 };
 
 pub const Provider = struct {
+    context_key: ?[]const u8 = null,
     context: *anyopaque,
     prefix: []const u8,
     placeholder: []const u8 = "",
@@ -51,6 +52,7 @@ pub const Provider = struct {
 };
 
 pub const ProviderDescriptor = struct {
+    context_key: ?[]const u8 = null,
     context: *anyopaque,
     prefix: []const u8,
     ctor: *const fn (*anyopaque, std.mem.Allocator) anyerror!Provider,

@@ -88,7 +88,8 @@ pub const QuickAccessController = struct {
     pub fn getOrInstantiateProvider(self: *QuickAccessController, value: []const u8) !?Provider {
         const descriptor = self.registry.getQuickAccessProvider(value) orelse return null;
         if (self.map_provider_to_descriptor.get(descriptor)) |provider| return provider;
-        const provider = try descriptor.ctor(descriptor.context, self.allocator);
+        var provider = try descriptor.ctor(descriptor.context, self.allocator);
+        provider.context_key = descriptor.context_key;
         errdefer if (provider.dispose) |dispose| dispose(provider.context);
         try self.map_provider_to_descriptor.put(self.allocator, descriptor, provider);
         return provider;
@@ -133,6 +134,7 @@ pub const QuickAccessController = struct {
         if (value_copy.len > 0) try self.picker.value.appendSlice(self.picker.allocator, value_copy);
         self.picker.setPlaceholder(options.placeholder orelse if (provider) |p| p.placeholder else "");
         self.visible_provider = provider;
+        self.picker.context_key = if (provider) |p| p.context_key else null;
         self.active_prefix = if (provider) |p| p.prefix else "";
         self.picker.page_size = 10;
 
@@ -278,7 +280,7 @@ test "QuickAccessController: provider switching and hide" {
     var registry = Registry.init(std.testing.allocator);
     defer registry.deinit();
 
-    _ = try registry.registerQuickAccessProvider(.{ .context = &provider_state, .prefix = "", .ctor = State.create });
+    _ = try registry.registerQuickAccessProvider(.{ .context = &provider_state, .prefix = "", .context_key = "testProvider", .ctor = State.create });
     {
         const controller = try QuickAccessController.init(std.testing.allocator, std.testing.io, &registry, .{
             .context = &presenter_state,
@@ -292,6 +294,7 @@ test "QuickAccessController: provider switching and hide" {
         try std.testing.expect(controller.isVisible());
         try std.testing.expectEqual(@as(usize, 1), provider_state.provides);
         try std.testing.expectEqualStrings("Default", controller.picker.activeItem().?.label);
+        try std.testing.expectEqualStrings("testProvider", controller.picker.context_key.?);
 
         try controller.picker.setValue("d");
         try std.testing.expectEqual(@as(usize, 1), provider_state.refreshes);

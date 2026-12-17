@@ -13,7 +13,7 @@ pub const Search = struct {
     symbols: *@import("../common/search.zig").WorkspaceSymbolProviderRegistry,
 
     pub fn register(self: *Search, registry: *quick.Registry) !void {
-        _ = try registry.registerQuickAccessProvider(.{ .context = self, .prefix = anything.AnythingQuickAccessProvider.PREFIX, .ctor = createAnything });
+        _ = try registry.registerQuickAccessProvider(.{ .context = self, .prefix = anything.AnythingQuickAccessProvider.PREFIX, .context_key = "inFilesPicker", .ctor = createAnything });
         _ = try registry.registerQuickAccessProvider(.{ .context = self, .prefix = SymbolsQuickAccessProvider.PREFIX, .ctor = createSymbols });
     }
 
