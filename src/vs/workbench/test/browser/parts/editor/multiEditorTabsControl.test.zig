@@ -529,7 +529,6 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
             const workbench = workbench_window.workbench;
             defer workbench_window.deinit();
             try workbench.setUserSettingsPaths(&.{settings});
-            workbench.ensureConfigurationReady();
             var out: std.Io.Writer.Allocating = .init(allocator);
             defer out.deinit();
             try workbench.ui_window.render(&out.writer, .{});

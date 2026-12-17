@@ -373,7 +373,6 @@ test "Workbench: watermark tips respond to resized panes, settings, and keybindi
     try std.testing.expect(std.mem.indexOf(u8, short, "Toggle Terminal") == null);
     try std.testing.expect(std.mem.indexOf(u8, short, "▗▄██▙▄▖") == null);
 
-    workbench.ensureConfigurationReady();
     try workbench.setUserConfigurationValue(editor_group_watermark.settings_key, .{ .bool = false });
     try workbench.resize(90, 32);
     try renderFrame(workbench, &out.writer);
@@ -640,7 +639,6 @@ test "Workbench: declarative markdown configuration applies to open tabs" {
     defer workbench_window.deinit();
     workbench.setDeclarativeExtensions(&registry);
 
-    workbench.ensureConfigurationReady();
     const key = "diffEditor.ignoreTrimWhitespace";
     const markdown = @import("../vs/platform/configuration/common/configuration.zig").Overrides{ .override_identifier = "markdown" };
     try std.testing.expectEqual(false, workbench.configuration.?.getValue(key, markdown).?.bool);
@@ -660,7 +658,6 @@ test "Workbench: extension configuration contributions reload as one delta" {
     const window = try TestWindow.init(a, std.testing.io, &.{}, 40, 9);
     defer window.deinit();
     const workbench = window.workbench;
-    workbench.ensureConfigurationReady();
     const config = workbench.configuration.?;
     const Change = @import("../vs/platform/configuration/common/configuration.zig").Change;
     const Listener = struct {
@@ -722,7 +719,6 @@ test "Workbench: resource tab focus option is ORed with the global toggle" {
     defer window.deinit();
     const wb = window.workbench;
     try wb.setUserSettingsPaths(&.{settings});
-    wb.ensureConfigurationReady();
     const tab = wb.activeTab().?;
     try std.testing.expectEqualStrings("plaintext", tab.editor.languageId());
     try std.testing.expect(!wb.tab_focus.getTabFocusMode());
@@ -1600,7 +1596,6 @@ test "Workbench: splitEditor follows openSideBySideDirection" {
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
     try workbench.setUserSettingsPaths(&.{settings_path});
-    workbench.ensureConfigurationReady();
     try workbench.setUserConfigurationValue("workbench.editor.openSideBySideDirection", .{ .string = "down" });
     try std.testing.expectEqual(editor_groups.GroupDirection.DOWN, workbench.group_actions.preferredSideBySideDirection());
 
@@ -2250,7 +2245,6 @@ test "Workbench: zen tab actions are only available in zen mode" {
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
     try workbench.setUserSettingsPaths(&.{settings_path});
-    workbench.ensureConfigurationReady();
 
     const menu_id = @import("../vs/platform/actions/common/actions.zig").menu_ids.CommandPalette;
     const keys = &workbench.context_keys;
@@ -6715,14 +6709,12 @@ test "terminal command overrides follow changes and detach on configuration repl
     const wb = window.workbench;
     const controller = &wb.terminal_controller;
     try wb.setUserSettingsPaths(&.{settings});
-    wb.ensureConfigurationReady();
     try std.testing.expect(!controller.skipsShell("workbench.action.quickOpen"));
     try std.testing.expect(controller.skipsShell("test.add"));
     try wb.configuration.?.updateValue("terminal.integrated.commandsToSkipShell", null, .USER);
     try std.testing.expect(controller.skipsShell("workbench.action.quickOpen"));
     try std.testing.expect(!controller.skipsShell("test.add"));
     try wb.setUserSettingsPaths(&.{});
-    wb.ensureConfigurationReady();
     try std.testing.expect(controller.skipsShell("workbench.action.quickOpen"));
 }
 
@@ -7673,7 +7665,6 @@ test "Workbench: Explorer resource navigator centralizes keyboard and pointer op
     defer window.deinit();
     const wb = window.workbench;
     try wb.setUserSettingsPaths(&.{settings_path});
-    wb.ensureConfigurationReady();
     try wb.initSidebar(root);
     pumpSidebarForTests(wb);
     wb.focusSidebar();
@@ -8266,7 +8257,6 @@ test "Workbench: markdown side preview reuses a group below and survives closing
     const settings = try seedFile(allocator, io, &tmp, "settings.json", "{\"workbench.editor.openSideBySideDirection\":\"down\"}");
     defer allocator.free(settings);
     try wb.setUserSettingsPaths(&.{settings});
-    wb.ensureConfigurationReady();
     const source_group = wb.activePane().?;
     const below = try wb.group_actions.newEmptyGroup(.DOWN);
     wb.service.activateGroup(source_group.group);
@@ -8437,7 +8427,6 @@ test "Workbench: clicking a pane body focuses its group" {
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
     try workbench.setUserSettingsPaths(&.{settings_path});
-    workbench.ensureConfigurationReady();
     try workbench.commands.execute("workbench.action.splitEditorRight");
     try std.testing.expectEqual(@as(usize, 2), workbench.groupCount());
 
@@ -8467,7 +8456,6 @@ test "Workbench: clicking a pane body focuses its group" {
 
     // `workbench.editor.showTabs: single` hides a one-tab strip; the body press
     // must still focus the group (the regression this guards).
-    workbench.ensureConfigurationReady();
     try workbench.setUserConfigurationValue("workbench.editor.showTabs", .{ .string = "single" });
     try std.testing.expect(!first.tabs_visible and !second.tabs_visible);
     try renderFrame(workbench, &out.writer);
@@ -9140,7 +9128,6 @@ test "Workbench: multiSelectModifier configuration updates registered list mouse
     defer window.deinit();
     const wb = window.workbench;
     try wb.setUserSettingsPaths(&.{settings_path});
-    wb.ensureConfigurationReady();
     try wb.initSidebar(root);
     pumpSidebarForTests(wb);
     wb.focusSidebar();
@@ -9189,7 +9176,6 @@ test "Workbench: horizontalScrolling configuration updates registered list views
     defer window.deinit();
     const wb = window.workbench;
     try wb.setUserSettingsPaths(&.{settings_path});
-    wb.ensureConfigurationReady();
     try wb.initSidebar(root);
     pumpSidebarForTests(wb);
     wb.focusSidebar();
@@ -9225,7 +9211,6 @@ test "Workbench: wheel scroll sensitivity configuration updates registered list 
     defer window.deinit();
     const wb = window.workbench;
     try wb.setUserSettingsPaths(&.{settings_path});
-    wb.ensureConfigurationReady();
     try wb.initSidebar(root);
     pumpSidebarForTests(wb);
     wb.focusSidebar();
@@ -9260,7 +9245,6 @@ test "Workbench: shared workbench.tree settings update AbstractTree owners" {
     defer window.deinit();
     const wb = window.workbench;
     try wb.setUserSettingsPaths(&.{settings_path});
-    wb.ensureConfigurationReady();
     try wb.initSidebar(root);
     pumpSidebarForTests(wb);
     wb.focusSidebar();
@@ -9362,7 +9346,6 @@ test "Workbench: tree find state, filter, commands and default settings" {
     const wb = window.workbench;
     const keys = wb.context_keys.interface();
     try wb.setUserSettingsPaths(&.{settings_path});
-    wb.ensureConfigurationReady();
     try wb.initSidebar(root);
     pumpSidebarForTests(wb);
     wb.focusSidebar();
@@ -11951,7 +11934,6 @@ test "Diff editor commands: collapse toggle follows the workspace setting" {
     const wb = window.workbench;
     try wb.setUserSettingsPaths(&.{settings});
     try wb.setWorkspaceFolders(&.{std.fs.path.dirname(path).?});
-    wb.ensureConfigurationReady();
     try wb.editors.openSnapshotDiff(wb.view_factory, io, null, path, "one\ntwo\n", "ONE\ntwo\nthree\n", "commit-a", "commit-b");
     const widget = wb.activeTab().?.diff.?.widget;
     try std.testing.expect(widget.currentOptions().hide_unchanged_regions);
@@ -12144,7 +12126,6 @@ test "Diff editor commands resolve the active snapshot pane through their servic
     const settings = try seedFile(allocator, io, &tmp, "settings.json", "{}");
     defer allocator.free(settings);
     try wb.setUserSettingsPaths(&.{settings});
-    wb.ensureConfigurationReady();
 
     try wb.editors.openSnapshotDiff(wb.view_factory, io, null, path, "one\ntwo\n", "ONE\ntwo\nthree\n", "commit-a", "commit-b");
     const tab = wb.activeTab().?;
@@ -13087,7 +13068,6 @@ test "Diff editor commands: refactor auto-save saves only affected mounted and u
     defer window.deinit();
     const wb = window.workbench;
     try wb.setUserSettingsPaths(&.{settings_path});
-    wb.ensureConfigurationReady();
     const Model = @import("../vs/editor/common/model/textModel.zig").TextModel;
     var first: ?*Model = null;
     var unrelated: ?*Editor = null;
@@ -13207,7 +13187,6 @@ test "Diff editor commands: whitespace hint and timeout prompt use effective con
     defer window.deinit();
     const wb = window.workbench;
     try wb.setUserSettingsPaths(&.{settings});
-    wb.ensureConfigurationReady();
     try wb.editors.openSnapshotDiff(wb.view_factory, io, null, path, "a \n", "a\n", "Original", "Modified");
     const tab = wb.activeTab().?;
     const widget = tab.diff.?.widget;
@@ -13268,7 +13247,6 @@ test "Diff editor commands: retained title menu exposes navigation, toggles and 
     defer window.deinit();
     const wb = window.workbench;
     try wb.setUserSettingsPaths(&.{settings});
-    wb.ensureConfigurationReady();
     try wb.editors.openSnapshotDiff(wb.view_factory, io, null, path, "old\na\nb\nc\nd\ne\nf\ng\nlast", "new\na\nb\nc\nd\ne\nf\ng\nLAST", "old", "new");
     const pane = wb.activePane().?;
     const widget = pane.activeTab().?.diff.?.widget;
@@ -13602,7 +13580,6 @@ test "Diff editor commands: legacy collapse configuration migrates at Eventually
     defer window.deinit();
     const wb = window.workbench;
     try wb.setUserSettingsPaths(&.{settings});
-    wb.ensureConfigurationReady();
     try wb.editors.openSnapshotDiff(wb.view_factory, io, null, path, "one\ntwo\nthree\n", "ONE\ntwo\nthree\n", "left", "right");
     const widget = wb.activeTab().?.diff.?.widget;
     try std.testing.expect(!widget.currentOptions().hide_unchanged_regions);
@@ -13632,7 +13609,6 @@ test "Diff editor commands: registered accessibility help presents read-only nav
     defer window.deinit();
     const wb = window.workbench;
     try wb.setUserSettingsPaths(&.{settings});
-    wb.ensureConfigurationReady();
     try wb.editors.openSnapshotDiff(wb.view_factory, io, null, path, "one\ntwo\nthree\n", "ONE\ntwo\nthree\n", "left", "right");
     const widget = wb.activeTab().?.diff.?.widget;
     widget.setFocus(.original);
@@ -14086,7 +14062,6 @@ test "Workbench: serialize and restore multiple diff layout debug log follows th
     const window = try TestWindow.init(a, io, &.{}, 120, 25);
     defer window.deinit();
     const wb = window.workbench;
-    wb.ensureConfigurationReady();
     try wb.editor_api.openMultiDiffResources(.{ .multiDiffSource = try std.Uri.parse("multi-diff-editor:layout-debug"), .resources = &.{.{ .modified = try std.Uri.parse(encoded) }} });
     const source_group = wb.activePane().?;
     const multi = multi_diff_editor_mod.fromTab(wb.activeTab().?) orelse return error.TestExpectedMultiDiffTab;
@@ -14238,7 +14213,6 @@ test "Diff editor glyph hover follows real pane mouse targets, settings and boun
     defer window.deinit();
     const wb = window.workbench;
     try wb.setUserSettingsPaths(&.{settings});
-    wb.ensureConfigurationReady();
     try wb.setUserConfigurationValue("editor.hover.delay", .{ .integer = 10 });
     try wb.editors.openSnapshotDiff(wb.view_factory, io, null, path, "one\ntwo\nthree\n", "one\nchanged\nthree\n", "Original", "Modified");
     const tab = wb.activeTab().?;
@@ -15493,7 +15467,6 @@ test "Workbench: workbench.editor.navigationScope selects the history stack" {
     const wb = wb_window.workbench;
     defer wb_window.deinit();
     try wb.setUserSettingsPaths(&.{settings});
-    wb.ensureConfigurationReady();
 
     try wb.setUserConfigurationValue("workbench.editor.navigationScope", .{ .string = "editorGroup" });
     try wb.configuration.?.reload();
@@ -16950,7 +16923,6 @@ test "Workbench: markdown validation publishes and clears markers" {
     const workbench_window = try TestWindow.init(allocator, io, &.{path}, 100, 24);
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
-    workbench.ensureConfigurationReady();
     try tmp.dir.writeFile(io, .{ .sub_path = "settings.json", .data = "{}\n" });
     var settings_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const settings_length = try tmp.dir.realPathFile(io, "settings.json", &settings_buffer);
@@ -16998,7 +16970,6 @@ test "Workbench: deinit with active markdown diagnostics unregisters marker list
     const workbench_window = try TestWindow.init(allocator, io, &.{path}, 100, 24);
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
-    workbench.ensureConfigurationReady();
     try tmp.dir.writeFile(io, .{ .sub_path = "settings.json", .data = "{}\n" });
     var settings_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const settings_length = try tmp.dir.realPathFile(io, "settings.json", &settings_buffer);
@@ -17044,7 +17015,6 @@ test "Workbench: watched markdown target change revalidates open document diagno
     const workbench_window = try TestWindow.init(allocator, io, &.{path}, 100, 24);
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
-    workbench.ensureConfigurationReady();
     try tmp.dir.writeFile(io, .{ .sub_path = "settings.json", .data = "{}\n" });
     var settings_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const settings_length = try tmp.dir.realPathFile(io, "settings.json", &settings_buffer);
@@ -17218,7 +17188,6 @@ test "Workbench: markdown links open beside when configured" {
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
     try workbench.setWorkspaceFolders(&.{root});
-    workbench.ensureConfigurationReady();
     try tmp.dir.writeFile(io, .{ .sub_path = "settings.json", .data = "{\"markdown.links.openLocation\": \"beside\"}\n" });
     var settings_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const settings_length = try tmp.dir.realPathFile(io, "settings.json", &settings_buffer);
@@ -17615,7 +17584,6 @@ fn checkAutomaticTaskPermission(setting: ?[]const u8, expected_runs: usize, expe
     const service = try wb.task_host.?.getService();
     const previous = service.on_did_state_change.listenerCount();
     try wb.setUserSettingsPaths(&.{settings});
-    wb.ensureConfigurationReady();
     const Probe = struct {
         runs: usize = 0,
         fn run(context: *anyopaque, _: std.mem.Allocator, _: std.json.Value) !?*@import("../vs/workbench/contrib/terminal/browser/terminalInstance.zig").TerminalInstance {

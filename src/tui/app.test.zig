@@ -843,7 +843,6 @@ test "app: reload with Hot Exit disabled can be cancelled" {
     const window = try TestWindow.initWithOptions(a, io, &.{path}, 60, 20, .{ .working_copy_backups = &backups, .initial_user_settings_paths = &.{settings} }, null);
     defer window.deinit();
     const wb = window.workbench;
-    wb.ensureConfigurationReady();
     try wb.activeTab().?.editor.insertText("dirty ");
     try wb.commands.execute("workbench.action.reloadWindow");
     try std.testing.expect(wb.isDialogOpen());
@@ -885,7 +884,6 @@ test "app: reload joins configured autosave before taking backups" {
     const window = try TestWindow.initWithOptions(a, io, &.{path}, 60, 20, .{ .working_copy_backups = &backups, .initial_user_settings_paths = &.{settings} }, null);
     defer window.deinit();
     const wb = window.workbench;
-    wb.ensureConfigurationReady();
     try wb.activeTab().?.editor.insertText("saved ");
     try wb.commands.execute("workbench.action.reloadWindow");
     const deadline = time_compat.milliTimestamp(io) + 5000;

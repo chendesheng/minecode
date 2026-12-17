@@ -577,6 +577,11 @@ pub fn MountedTests(comptime Window: type, comptime factory: anytype) type {
             try std.testing.expect(wb.activeTab() == null);
             const service = wb.configuration orelse return error.ConfigurationNotInitialized;
             try std.testing.expectEqual(service, wb.configuration_binding.service.?);
+            var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+            defer arena.deinit();
+            const data = try wb.extensionHostServices().configurationData(arena.allocator());
+            const defaults = data.object.get("defaults").?.object.get("contents").?;
+            try std.testing.expect(defaults.object.get("files").?.object.get("exclude").?.object.get("**/.git").?.bool);
             const exclude = service.getValue("files.exclude", .{}).?;
             try std.testing.expect(exclude.object.get("**/.git").?.bool);
         }

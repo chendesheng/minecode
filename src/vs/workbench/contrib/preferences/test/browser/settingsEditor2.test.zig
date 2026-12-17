@@ -381,7 +381,6 @@ pub fn Tests(comptime Host: type, comptime createView: anytype) type {
             defer window.deinit();
             const wb = window.workbench;
             try wb.setUserSettingsPaths(&.{settings});
-            wb.ensureConfigurationReady();
             try wb.editors.openSnapshotDiff(wb.view_factory, io, null, path, "one\n", "two\n", "left", "right");
             try std.testing.expect(wb.context_keys.getValue("textCompareEditorActive").boolean);
             try std.testing.expect(wb.context_keys.getValue("textCompareEditorVisible").boolean);

@@ -839,7 +839,6 @@ pub fn Tests(comptime Host: type, comptime createView: anytype, comptime native:
             const wb = window.workbench;
             const keys = wb.context_keys.interface();
             try wb.setUserSettingsPaths(&.{settings_path});
-            wb.ensureConfigurationReady();
             try std.testing.expectEqualStrings("tree", keys.getContextKeyValue("problemsViewMode").string);
 
             try wb.setUserConfigurationValue(markers_common.MARKERS_VIEW_MODE_SETTING, .{ .string = "table" });
@@ -1148,7 +1147,6 @@ pub fn Tests(comptime Host: type, comptime createView: anytype, comptime native:
             const settings_path = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}/settings.json", .{tmp.sub_path});
             defer allocator.free(settings_path);
             try workbench.setUserSettingsPaths(&.{settings_path});
-            workbench.ensureConfigurationReady();
             var exclude_value = try std.json.parseFromSlice(std.json.Value, allocator, "{\"**/diag-table.txt\":true}", .{});
             defer exclude_value.deinit();
             try workbench.setUserConfigurationValue("files.exclude", exclude_value.value);
