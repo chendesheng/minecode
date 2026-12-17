@@ -304,6 +304,45 @@ const window_fixture = @import("../../../../test/browser/workbenchTestServices.z
 pub fn MountedTests(comptime Desktop: type, comptime createView: anytype) type {
     const TestWindow = window_fixture.TestWindow(Desktop.TerminalWorkbench, createView);
     return struct {
+        test "historyService: back and forward are editor group aware" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const index = try seedFile(allocator, io, &tmp, "index.txt", "index");
+            defer allocator.free(index);
+            const other = try seedFile(allocator, io, &tmp, "other.html", "other");
+            defer allocator.free(other);
+            const window = try TestWindow.init(allocator, io, &.{index}, 100, 24);
+            defer window.deinit();
+            const wb = window.workbench;
+            const first = wb.activePane().?;
+            const original = wb.activeTab().?;
+            try wb.commands.execute("workbench.action.splitEditor");
+            const second = wb.activePane().?;
+            const duplicate = wb.activeTab().?;
+            try std.testing.expect(first != second);
+            try wb.editor_api.openEditor(other, .{ .pinned = true });
+            const last = wb.activeTab().?;
+            try std.testing.expect(last != duplicate);
+
+            wb.focusStatusBar();
+            try std.testing.expectEqual(.statusbar, wb.focus);
+            try wb.commands.execute("workbench.action.navigateBack");
+            try std.testing.expectEqual(.editor, wb.focus);
+            try std.testing.expectEqual(second, wb.activePane().?);
+            try std.testing.expectEqual(duplicate, wb.activeTab().?);
+            try wb.commands.execute("workbench.action.navigateBack");
+            try std.testing.expectEqual(first, wb.activePane().?);
+            try std.testing.expectEqual(original, wb.activeTab().?);
+            try wb.commands.execute("workbench.action.navigateForward");
+            try std.testing.expectEqual(second, wb.activePane().?);
+            try std.testing.expectEqual(duplicate, wb.activeTab().?);
+            try wb.commands.execute("workbench.action.navigateForward");
+            try std.testing.expectEqual(second, wb.activePane().?);
+            try std.testing.expectEqual(last, wb.activeTab().?);
+        }
+
         test "HistoryService records active editor changes before a frame and detaches old pane listeners" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
