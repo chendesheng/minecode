@@ -748,6 +748,7 @@ pub const BreadcrumbsControlCollection = struct {
     ui_window: ?*ui.Window = null,
     cursor_provider: ?ui.Window.CursorRegistration = null,
     host: CollectionHost,
+    file_icons: *const file_icon_mod.FileIconThemeData = &.{},
     active_editor: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     context_keys: ?struct {
         possible: contextkey.IContextKey,
@@ -788,7 +789,6 @@ pub const BreadcrumbsControlCollection = struct {
 
     pub const CollectionHost = struct {
         context: *anyopaque,
-        file_icon_theme: *const fn (*anyopaque) file_icon_mod.FileIconThemeData,
         editors: *const @import("../../../services/editor/common/editorService.zig").IEditorService,
         commands: *const @import("../../../../platform/commands/common/commands.zig").CommandRegistry,
         layout_service: *const @import("../../../services/layout/browser/layoutService.zig").IWorkbenchLayoutService,
@@ -1065,7 +1065,7 @@ pub const BreadcrumbsControlCollection = struct {
             .io = self.io,
             .arena = arena,
             .open_file = openFile,
-            .file_icon_theme = pickerFileIconTheme,
+            .file_icons = self.file_icons,
             .did_hide = pickerDidHide,
         }, .{
             .context = self,
@@ -1162,11 +1162,6 @@ pub const BreadcrumbsControlCollection = struct {
         const self: *BreadcrumbsControlCollection = @ptrCast(@alignCast(context));
         try outline.reveal(element, .{});
         self.host.layout_service.focusPart(.editor);
-    }
-
-    fn pickerFileIconTheme(context: *anyopaque) file_icon_mod.FileIconThemeData {
-        const self: *BreadcrumbsControlCollection = @ptrCast(@alignCast(context));
-        return self.host.file_icon_theme(self.host.context);
     }
 
     pub fn showEditorTypePicker(self: *BreadcrumbsControlCollection, pane: *GroupPane, anchor_x: usize, opening_press: bool) !void {
@@ -1424,7 +1419,7 @@ pub const BreadcrumbsControlFactory = struct {
         const self: *BreadcrumbsControlFactory = @ptrCast(@alignCast(context));
         const tab = self.currentTab() orelse return null;
         if (tab.editor.path.len == 0) return null;
-        const icons = self.owner.host.file_icon_theme(self.owner.host.context);
+        const icons = self.owner.file_icons;
         return icons.forFile(std.fs.path.basename(tab.editor.path), tab.editor.languageId());
     }
     fn symbolIcon(_: *anyopaque, kind: ?u32) []const u8 {

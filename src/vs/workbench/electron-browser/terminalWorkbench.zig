@@ -52,7 +52,6 @@ const FileEditorInput = @import("../contrib/files/browser/editors/fileEditorInpu
 const editor_factory = @import("../common/editor/editorFactory.zig");
 const tui_editor_mod = @import("../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig");
 const Editor = tui_editor_mod.Editor;
-const file_icon = @import("../services/themes/browser/fileIconThemeData.zig");
 
 const activity_bar_mod = @import("../browser/parts/activitybar/activitybarPart.zig");
 const TitlebarPart = @import("../browser/parts/titlebar/titlebarPart.zig").TitlebarPart;
@@ -794,7 +793,6 @@ pub const TerminalWorkbench = struct {
         errdefer self.context_view_service.deinit();
         try self.breadcrumbs.init(allocator, self.io, self.part, self.workspace, outlines, .{
             .context = self,
-            .file_icon_theme = currentFileIconTheme,
             .editors = &self.editor_api,
             .commands = &self.commands.platform,
             .layout_service = &self.layout_api,
@@ -1081,6 +1079,8 @@ pub const TerminalWorkbench = struct {
         errdefer self.sidebar_part.base.unbindTheme();
         try self.panel_part.base.bindTheme(&themes.onDidColorThemeChange);
         errdefer self.panel_part.base.unbindTheme();
+        self.breadcrumbs.file_icons = &themes.current_file_icon_theme;
+        self.quick_access.file_icons = &themes.current_file_icon_theme;
         self.search_window.file_icons = &themes.current_file_icon_theme;
         self.multi_diff_opening.services.file_icons = &themes.current_file_icon_theme;
         const icons = &themes.onDidFileIconThemeChange;
@@ -1529,7 +1529,6 @@ pub const TerminalWorkbench = struct {
                 .report_error = quickReportError,
                 .cancel_popups = quickCancelPopups,
                 .layout_service = self.layout.interface().base,
-                .file_icon_theme = currentFileIconTheme,
             },
         );
         errdefer self.quick_access.deinit();
@@ -2332,15 +2331,6 @@ pub const TerminalWorkbench = struct {
         self.part.toggleExpandGroup(pane);
     }
 
-    fn getFileIconTheme(self: *const TerminalWorkbench) file_icon.FileIconThemeData {
-        return if (self.theme_controller.theme_service) |service| service.getFileIconTheme() else .{};
-    }
-
-    pub fn themeColor(self: *const TerminalWorkbench, id: []const u8, fallback: [3]u8) ui.Color {
-        const palette = self.theme_controller.theme_palette orelse return .{ .r = fallback[0], .g = fallback[1], .b = fallback[2] };
-        return palette.color(id, fallback);
-    }
-
     fn onDidUpdateKeybindings(_: void, self: *TerminalWorkbench) !void {
         self.requestFrame();
     }
@@ -2573,11 +2563,6 @@ fn accessibilityKeybindingLabel(context: *anyopaque, arena: Allocator, id: []con
 fn accessibilityVisibilityChanged(context: *anyopaque) void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     self.updatePartFocus() catch {};
-}
-
-fn currentFileIconTheme(context: *anyopaque) file_icon.FileIconThemeData {
-    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    return host.getFileIconTheme();
 }
 
 fn quickReportError(context: *anyopaque, message: []const u8) void {

@@ -201,7 +201,7 @@ pub const FileHost = struct {
     /// workbench resets when a new picker opens.
     arena: Allocator,
     open_file: *const fn (context: *anyopaque, path: []const u8) anyerror!void,
-    file_icon_theme: *const fn (context: *anyopaque) file_icon_mod.FileIconThemeData,
+    file_icons: *const file_icon_mod.FileIconThemeData = &.{},
     did_hide: ?*const fn (*anyopaque) void = null,
 };
 
@@ -590,7 +590,7 @@ pub const FilePicker = struct {
         // Match the Explorer row: an expanded folder uses the open-folder glyph,
         // a collapsed folder the closed one. File icons keep their per-file glyph.
         if (col < inner_width) {
-            const icons = self.host.file_icon_theme(self.host.context);
+            const icons = self.host.file_icons;
             const name = std.fs.path.basename(item.path);
             if (if (item.is_dir) icons.forFolder(name, !node.collapsed) else icons.forFile(name, null)) |icon| {
                 var buffer: [4]u8 = undefined;

@@ -88,8 +88,7 @@ fn fileIconFor(theme: file_icon_mod.FileIconThemeData, name: []const u8) ?widget
 
 fn resolveFileIcon(context: *anyopaque, name: []const u8) ?widget_mod.FileIcon {
     const self: *QuickAccessService = @ptrCast(@alignCast(context));
-    const theme: file_icon_mod.FileIconThemeData = if (self.host.file_icon_theme) |get| get(self.host.context) else .{};
-    return fileIconFor(theme, name);
+    return fileIconFor(self.file_icons.*, name);
 }
 
 test "quick access: resolves picker styles and themed/fallback file icons" {
@@ -159,9 +158,6 @@ pub const Host = struct {
     report_error: *const fn (context: *anyopaque, message: []const u8) void,
     layout_service: ?@import("../../../../platform/layout/browser/layoutService.zig").ILayoutService = null,
     cancel_popups: *const fn (context: *anyopaque) void,
-    /// The workbench file-icon theme for file rows (labels, associations and
-    /// colors), matching editor tabs and the Explorer.
-    file_icon_theme: ?*const fn (context: *anyopaque) file_icon_mod.FileIconThemeData = null,
 };
 
 pub const Options = struct {
@@ -170,6 +166,7 @@ pub const Options = struct {
 };
 
 pub const QuickAccessService = struct {
+    file_icons: *const file_icon_mod.FileIconThemeData = &.{},
     allocator: Allocator,
     io: Io,
     workspace: *WorkspaceContextService,
