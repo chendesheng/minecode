@@ -25024,6 +25024,7 @@ test "Workbench: editor-type picker Set Default for '*.md', hiddenEditorTypes, s
     try std.testing.expectEqualStrings("Text Editor", control.editor_type_label.?);
 
     // Alt-activating Markdown Preview opens it in a side group while keeping Text Editor in original group.
+    try second_tab.editor.setSelection(.{ .startLineNumber = 1, .startColumn = 2, .endLineNumber = 1, .endColumn = 5 });
     try renderFrame(wb, &out.writer);
     const hit3 = control.editor_type_hit.?;
     try std.testing.expect(dispatchDomPointer(wb, &.{ .kind = .down, .button = .left, .x = hit3.start + 1, .y = breadcrumb_y }));
@@ -25034,6 +25035,7 @@ test "Workbench: editor-type picker Set Default for '*.md', hiddenEditorTypes, s
     try std.testing.expect(side_pane != pane);
     try std.testing.expect(side_pane.activeTab().?.markdown_preview != null);
     try std.testing.expect(second_tab.markdown_preview == null);
+    try std.testing.expectEqualDeep(second_tab.editor.getSelection(), side_pane.activeTab().?.editor.getSelection());
 }
 
 test "Workbench: build progress joins matching tasks and handles termination before inactive" {

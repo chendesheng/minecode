@@ -10,6 +10,16 @@ const Selection = @import("../../../../editor/common/core/selection.zig").Select
 /// Upstream's `TEXT_EDITOR_SELECTION_THRESHOLD`.
 const selection_threshold = 10;
 
+/// Match the source before borrowing the active pane's selection. A menu
+/// can stay open across a change of editor in the same group.
+pub fn fillActiveEditorSelection(allocator: Allocator, group: anytype, expected: *@import("../../../common/editor/editorInput.zig").EditorInput, options: editor.EditorOptions) !editor.EditorOptions {
+    const active = group.activeTab() orelse return options;
+    if (!expected.matches(.{ .input = active.input })) return options;
+    const selection = try active.getSelection(allocator) orelse return options;
+    defer selection.dispose();
+    return selection.restore(options);
+}
+
 pub const EditorPartOptions = struct {
     show_tabs: @import("../../../services/layout/browser/layoutService.zig").EditorTabsMode = .multiple,
     breadcrumbs_enabled: bool = false,

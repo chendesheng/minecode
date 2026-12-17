@@ -784,7 +784,8 @@ pub const BreadcrumbsControlCollection = struct {
     pub const CollectionHost = struct {
         context: *anyopaque,
         file_icon_theme: *const fn (*anyopaque) file_icon_mod.FileIconThemeData,
-        open_file: *const fn (*anyopaque, []const u8) anyerror!void,
+        editors: *const @import("../../../services/editor/common/editorService.zig").IEditorService,
+        commands: *const @import("../../../../platform/commands/common/commands.zig").CommandRegistry,
         layout_service: *const @import("../../../services/layout/browser/layoutService.zig").IWorkbenchLayoutService,
         focus_breadcrumbs: *const fn (*anyopaque) void,
         in_chord_mode: ?*const fn (*anyopaque) bool = null,
@@ -798,9 +799,6 @@ pub const BreadcrumbsControlCollection = struct {
         /// Recomputes the derived focus context keys when a picker opens or
         /// closes; the workbench owns the `breadcrumbsPickerFocus` key.
         context_changed: ?*const fn (*anyopaque) void = null,
-        reopen_editor_with: ?*const fn (*anyopaque, GroupIdentifier, ?usize, []const u8) anyerror!void = null,
-        open_editor_to_side: ?*const fn (*anyopaque, GroupIdentifier, []const u8, []const u8) anyerror!void = null,
-        open_resource: ?*const fn (*anyopaque, []const u8) anyerror!void = null,
     };
 
     pub fn init(self: *BreadcrumbsControlCollection, allocator: Allocator, io: std.Io, part: *EditorPart, workspace: *WorkspaceContextService, outline_service: OutlineServiceRef, host: CollectionHost) !void {
@@ -1155,7 +1153,7 @@ pub const BreadcrumbsControlCollection = struct {
 
     fn openFile(context: *anyopaque, path: []const u8) anyerror!void {
         const self: *BreadcrumbsControlCollection = @ptrCast(@alignCast(context));
-        try self.host.open_file(self.host.context, path);
+        try self.host.editors.requestOpenEditor(path, .{}, .active);
         self.host.layout_service.focusPart(.editor);
     }
 
@@ -1184,52 +1182,21 @@ pub const BreadcrumbsControlCollection = struct {
         var available = (try editor_type_picker.getAvailableEditorTypes(self.allocator, info, resolver, hidden)) orelse return;
         defer available.deinit();
 
-        const PickerMenuContext = struct {
-            collection: *BreadcrumbsControlCollection,
-            group_id: GroupIdentifier,
-            editor_index: ?usize,
-            resource: []const u8,
-            resolver: IEditorResolverService,
-
-            fn run(_: *@This(), _: []const u8) anyerror!void {}
-
-            fn focusOnHide(ptr: *anyopaque) void {
-                const ctx: *@This() = @ptrCast(@alignCast(ptr));
-                ctx.collection.host.layout_service.focusPart(.editor);
-            }
-
-            fn reopen(ptr: *anyopaque, editor_id: []const u8) anyerror!void {
-                const ctx: *@This() = @ptrCast(@alignCast(ptr));
-                const cb = ctx.collection.host.reopen_editor_with orelse return;
-                try cb(ctx.collection.host.context, ctx.group_id, ctx.editor_index, editor_id);
-            }
-
-            fn openToSide(ptr: *anyopaque, editor_id: []const u8) anyerror!void {
-                const ctx: *@This() = @ptrCast(@alignCast(ptr));
-                const cb = ctx.collection.host.open_editor_to_side orelse return;
-                try cb(ctx.collection.host.context, ctx.group_id, ctx.resource, editor_id);
-            }
-
-            fn setDefault(ptr: *anyopaque, resource: []const u8, editor_id: []const u8, for_diff_editor: bool) anyerror!void {
-                const ctx: *@This() = @ptrCast(@alignCast(ptr));
-                try ctx.resolver.setDefaultEditor(resource, editor_id, for_diff_editor);
-            }
-
-            fn openResource(ptr: *anyopaque, resource: []const u8) anyerror!void {
-                const ctx: *@This() = @ptrCast(@alignCast(ptr));
-                const cb = ctx.collection.host.open_resource orelse return;
-                try cb(ctx.collection.host.context, resource);
-            }
-        };
-
+        const PickerMenuContext = editor_type_picker.EditorTypeActions;
         const editor_index = pane.group.model.indexOf(.{ .input = active_tab.input });
         const menu = try context_menus.Menu.init(self.allocator, PickerMenuContext{
-            .collection = self,
+            .part = self.part,
+            .layout = self.host.layout_service,
+            .editors = self.host.editors,
+            .registry = self.host.commands,
+            .source = active_tab.input,
             .group_id = pane.group.id,
             .editor_index = editor_index,
             .resource = "",
             .resolver = resolver,
-        }, PickerMenuContext.run);
+        }, struct {
+            fn run(_: *PickerMenuContext, _: []const u8) anyerror!void {}
+        }.run);
         errdefer menu.deinit();
 
         const ctx = menu.getActionsContext(PickerMenuContext).?;
@@ -1241,13 +1208,7 @@ pub const BreadcrumbsControlCollection = struct {
             &available,
             info.is_singleton,
             info.can_open_to_side,
-            .{
-                .context = ctx,
-                .reopen_active_editor_with = PickerMenuContext.reopen,
-                .open_to_side = PickerMenuContext.openToSide,
-                .set_default_editor = PickerMenuContext.setDefault,
-                .open_resource = if (self.host.open_resource != null) PickerMenuContext.openResource else null,
-            },
+            ctx.host(),
         );
         try menu.appendActions(actions);
 

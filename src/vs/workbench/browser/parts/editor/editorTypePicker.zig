@@ -43,6 +43,77 @@ pub const AvailableEditorTypes = struct {
     }
 };
 
+/// The menu owns the resource and editor IDs. Re-resolve the group when
+/// invoking an action since the user may have switched editors meanwhile.
+pub const EditorTypeActions = struct {
+    const commands = @import("../../../../platform/commands/common/commands.zig");
+    const editor_commands = @import("editorCommands.zig");
+    const Tab = @import("editorPane.zig").Tab;
+    const Group = @import("editorGroupView.zig").EditorGroupView(*Tab);
+
+    part: *@import("editorPart.zig").EditorPart(Group),
+    group_id: @import("../../../common/editor.zig").GroupIdentifier,
+    editor_index: ?usize,
+    source: *const @import("../../../common/editor/editorInput.zig").EditorInput,
+    resource: []const u8,
+    resolver: IEditorResolverService,
+    editors: *const @import("../../../services/editor/common/editorService.zig").IEditorService,
+    registry: *const commands.CommandRegistry,
+    layout: *const @import("../../../services/layout/browser/layoutService.zig").IWorkbenchLayoutService,
+
+    pub fn host(self: *@This()) ActionHost {
+        return .{ .context = self, .reopen_active_editor_with = reopen, .open_to_side = openToSide, .set_default_editor = setDefault, .open_resource = openResource };
+    }
+
+    pub fn focusOnHide(ptr: *anyopaque) void {
+        const self: *@This() = @ptrCast(@alignCast(ptr));
+        self.layout.focusPart(.editor);
+    }
+
+    fn reopen(ptr: *anyopaque, editor_id: []const u8) anyerror!void {
+        const self: *@This() = @ptrCast(@alignCast(ptr));
+        const args = editor_commands.ReopenActiveEditorWithArgs{
+            .editor_id = editor_id,
+            .group_id = self.group_id,
+            .editor_index = self.editor_index,
+        };
+        _ = try self.registry.executeWithArgument(editor_commands.REOPEN_ACTIVE_EDITOR_WITH_COMMAND_ID, commands.CommandArgument.from(editor_commands.ReopenActiveEditorWithArgs, &args));
+    }
+
+    fn openToSide(ptr: *anyopaque, editor_id: []const u8) anyerror!void {
+        const self: *@This() = @ptrCast(@alignCast(ptr));
+        const group = self.part.service.getGroup(self.group_id) orelse return error.GroupNotFound;
+        const view = self.part.viewForGroup(group) orelse return error.GroupNotFound;
+        self.part.service.activateGroup(group);
+        var options = @import("../../../services/editor/common/editorService.zig").OpenOptions{
+            .pinned = true,
+            .preserve_focus = false,
+            .override_editor_id = editor_id,
+        };
+        if (self.editor_index) |index| {
+            if (group.model.getEditorByIndex(index)) |input| {
+                if (input == self.source) {
+                    const restored = try @import("editor.zig").fillActiveEditorSelection(self.part.allocator, view, input, .{});
+                    if (restored.selection) |selection| {
+                        options.selection_model = @import("../../../../editor/common/core/range.zig").Range.fromPositions(selection.getStartPosition(), selection.getEndPosition());
+                    }
+                }
+            }
+        }
+        try self.editors.requestOpenEditor(self.resource, options, .side);
+    }
+
+    fn setDefault(ptr: *anyopaque, resource: []const u8, editor_id: []const u8, for_diff_editor: bool) anyerror!void {
+        const self: *@This() = @ptrCast(@alignCast(ptr));
+        try self.resolver.setDefaultEditor(resource, editor_id, for_diff_editor);
+    }
+
+    fn openResource(ptr: *anyopaque, resource: []const u8) anyerror!void {
+        const self: *@This() = @ptrCast(@alignCast(ptr));
+        try self.editors.requestOpenEditor(resource, .{}, .active);
+    }
+};
+
 pub const ActionHost = struct {
     context: *anyopaque,
     reopen_active_editor_with: *const fn (*anyopaque, editor_id: []const u8) anyerror!void,

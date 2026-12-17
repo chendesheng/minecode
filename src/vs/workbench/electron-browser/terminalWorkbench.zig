@@ -875,12 +875,8 @@ pub const TerminalWorkbench = struct {
         try self.breadcrumbs.init(allocator, self.io, self.part, self.workspace, outlines, .{
             .context = self,
             .file_icon_theme = currentFileIconTheme,
-            .open_file = struct {
-                fn run(context: *anyopaque, path: []const u8) anyerror!void {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    host.requestOpenPath(path);
-                }
-            }.run,
+            .editors = &self.editor_api,
+            .commands = &self.commands.platform,
             .layout_service = &self.layout_api,
             .in_chord_mode = struct {
                 fn active(context: *anyopaque) bool {
@@ -904,14 +900,6 @@ pub const TerminalWorkbench = struct {
                 fn run(context: *anyopaque) void {
                     const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
                     host.updateContextKeys();
-                }
-            }.run,
-            .reopen_editor_with = reopenEditorWithArgs,
-            .open_editor_to_side = openEditorTypeToSide,
-            .open_resource = struct {
-                fn run(context: *anyopaque, path: []const u8) anyerror!void {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    host.requestOpenPath(path);
                 }
             }.run,
         });
@@ -3935,33 +3923,6 @@ pub const TerminalWorkbench = struct {
             }
         }
         return null;
-    }
-
-    fn reopenEditorWithArgs(context: *anyopaque, group_id: @import("../common/editor.zig").GroupIdentifier, editor_index: ?usize, editor_id: []const u8) !void {
-        const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        const editor_commands = @import("../browser/parts/editor/editorCommands.zig");
-        const commands = @import("../../platform/commands/common/commands.zig");
-        const args = editor_commands.ReopenActiveEditorWithArgs{
-            .editor_id = editor_id,
-            .group_id = group_id,
-            .editor_index = editor_index,
-        };
-        _ = try host.commands.platform.executeWithArgument(
-            editor_commands.REOPEN_ACTIVE_EDITOR_WITH_COMMAND_ID,
-            commands.CommandArgument.from(editor_commands.ReopenActiveEditorWithArgs, &args),
-        );
-    }
-
-    fn openEditorTypeToSide(context: *anyopaque, group_id: @import("../common/editor.zig").GroupIdentifier, resource: []const u8, editor_id: []const u8) !void {
-        const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        if (host.service.getGroup(group_id)) |group| host.service.activateGroup(group);
-        try host.editor_opening.requestOpenEditor(resource, .{
-            .pinned = true,
-            .preserve_focus = false,
-            .override_editor_id = editor_id,
-        }, .side);
-        host.updateContextKeys();
-        host.requestFrame();
     }
 
     fn executeReopenActiveEditorWith(context: *anyopaque, argument: @import("../../platform/commands/common/commands.zig").CommandArgument) !void {
