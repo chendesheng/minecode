@@ -211,7 +211,9 @@ pub const ViewsService = struct {
             if (std.mem.eql(u8, last, id)) self.sidebar.pane.last_active_id = self.sidebar.pane.active_id;
         }
         if (was_active and self.sidebar.visible) {
-            if (self.sidebar.pane.active_id) |next| _ = self.sidebar.openPaneComposite(next) catch false;
+            // PaneCompositePart.onDidDeregister opens the replacement without
+            // requesting focus. Removal can also run during window disposal.
+            if (self.sidebar.pane.active_id) |next| _ = self.sidebar.openPaneCompositeWithFocus(next, false) catch false;
         }
         self.sidebar.updateCompositeBar() catch {};
     }
