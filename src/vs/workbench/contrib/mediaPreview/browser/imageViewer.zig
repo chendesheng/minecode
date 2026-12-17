@@ -9,9 +9,9 @@
 // terminal cells instead of CSS pixels; the scale itself still means "1 is the
 // image's natural pixel size".
 //
-// Browser-only omissions, documented in README.md and docs/terminal-ui.md:
-// `image-rendering: pixelated`, pinch gestures, clipboard copy, context menus,
-// and DOM focus/modifier tracking.
+// ImagePreviewPane tracks focus and press modifiers, including modified
+// wheel reports. Native touch gestures, pixelated rendering, clipboard
+// image copy and context menus remain open. See docs/terminal-ui.md.
 
 const std = @import("std");
 

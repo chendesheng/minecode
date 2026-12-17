@@ -5,9 +5,17 @@ retired. The executable has no production import of `src/tui/`. The
 [ownership ledger](workbench-shell-inventory.md) lists the remaining desktop
 adapters, their direct importers and the tests covering each extraction.
 The [macOS release follow-up](#macos-release-follow-up-at-37ed11b92)
-covers the SCM and focus fixes, 86 installed scenarios and performance. Remaining review work includes
-method-level comparisons behind the grouped inventory, regression coverage
-for those differences and moving owner-specific tests out of the TUI suite.
+covers the SCM and focus fixes, 86 installed scenarios and performance.
+The [later input checks](#registered-pane-input-at-5ed258d34) cover changes
+to the mounted panes.
+
+**How to read the checklist** — 53 of 56 boxes are checked. The three
+open items span the [baseline review](#phase-0--establish-the-baseline)
+and [test migration](#architecture-checks-and-test-migration). The
+inventory groups 1,169 declarations. Method comparisons and regressions
+are incomplete within those groups. Phases 6–8 use prose exit criteria.
+The table below and the [release criteria](#verification-and-release-criteria)
+also track work outside the checkbox count.
 
 | Area | Implemented | Still open |
 | --- | --- | --- |
@@ -1136,7 +1144,8 @@ Make each checker change in the same change as the corresponding migration.
   mounted cases follow `diffEditorCommandsService.test.zig`. The five
   restored Multi Diff scenarios follow the SCM resolver, input, file list
   and layout debug suites. All 25 still use the TUI root and desktop test
-  window. The remaining 316 cases in `src/tui/workbench.test.zig` include
+  window. The image editor, viewer and media input suites now own five
+  more cases plus a new fallback button test. The remaining 311 cases in `src/tui/workbench.test.zig` include
   integration scenarios and owner-specific tests still to classify.
 - [x] The benchmark default and help use `src/vs/workbench/browser/workbench.zig`.
 - [x] Run the before/after comparison with the same fixed baseline input.
@@ -3002,3 +3011,18 @@ zero production exceptions. The mounted Extension Details test now targets
 the dependency link through the window. The viewer test checks focus
 before zoom, press modifiers and the wheel factor. The installed results
 above predate these listener changes.
+
+### Installed Markdown and image preview checks
+
+On macOS arm64 at `665804580`, a fresh `zig build test-e2e-local
+-Dtest-workers=4 --prefix "$prefix" -- --suite offline --test markdown
+--artifacts-dir "$artifacts"` passed the installed Markdown script,
+including multi-click selection, scroll synchronization, disclosures
+and external links. This is one installed scenario after the listener
+changes. The 86-case result remains tied to `37ed11b92`.
+
+After the image tests moved, `zig build test-tui -Dtest-filter=image
+-Dtest-workers=4 -Dfast-dev -j2 --summary all` at `455f83f55` passed 93
+steps with 46 passes and one skip. The new fallback button case releases
+outside the button, confirms the image survives, then clicks inside to
+reopen the same input as text.
