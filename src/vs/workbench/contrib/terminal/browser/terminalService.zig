@@ -236,7 +236,7 @@ pub const TerminalService = struct {
         _ = self.group.detach(index);
     }
 
-    pub fn moveToTerminalView(self: *TerminalService, pane: *GroupView, tab: *Tab, host: GroupView.CloseContext) !void {
+    pub fn moveToTerminalView(self: *TerminalService, pane: *GroupView, tab: *Tab, host: EditorPart.CloseContext) !void {
         const input = @import("terminalEditorInput.zig").TerminalEditorInput.get(tab.input) orelse return;
         try self.group.instances.ensureUnusedCapacity(self.group.allocator, 1);
         try self.editor.instances.ensureUnusedCapacity(self.editor.allocator, 1);

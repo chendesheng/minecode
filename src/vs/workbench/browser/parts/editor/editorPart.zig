@@ -810,6 +810,49 @@ pub fn EditorPart(comptime GroupView: type) type {
             focus_editor: *const fn (*anyopaque) void,
         };
 
+        /// Save and confirmation callbacks can outlive the originating
+        /// group. Keep the editor part and its transfer bindings alive at
+        /// window scope and recheck membership before dereferencing a pane.
+        pub const CloseContext = struct {
+            const View = *@import("editorPane.zig").Tab;
+
+            part: *Self,
+            transfer: *const TransferHost,
+
+            pub fn isAlive(ctx: CloseContext, pane: *GroupView, tab: View) bool {
+                for (ctx.part.group_views.items) |candidate| {
+                    if (candidate == pane) return candidate.indexOfTab(tab) != null;
+                }
+                return false;
+            }
+
+            pub fn closeTab(ctx: CloseContext, pane: *GroupView, tab: View) !void {
+                try ctx.part.closeEditor(pane, tab, ctx.transfer.*);
+            }
+
+            pub fn prepareDialog(ctx: CloseContext) void {
+                ctx.part.cancelSashDrag();
+                ctx.transfer.drop_target.clearTabDrag();
+                ctx.transfer.drop_target.last_tab_click = null;
+            }
+
+            fn activePaneTab(ctx: CloseContext) ?View {
+                const pane = ctx.part.activeView() orelse return null;
+                return pane.activeTab();
+            }
+
+            pub fn restoreFocus(ctx: CloseContext, tab: ?View) void {
+                ctx.transfer.focus_editor(ctx.transfer.copy.context);
+                const target = tab orelse ctx.activePaneTab() orelse return;
+                target.focusEditor();
+            }
+
+            pub fn reportError(ctx: CloseContext, err: anyerror) void {
+                if (ctx.activePaneTab()) |tab| tab.editor.setMessage("Close failed: {s}", .{@errorName(err)});
+                ctx.restoreFocus(null);
+            }
+        };
+
         fn focusGroupView(group: *GroupView) !void {
             if (group.activeTab()) |tab| try tab.ensureControllers();
             group.focus();

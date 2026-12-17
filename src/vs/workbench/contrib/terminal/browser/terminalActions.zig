@@ -160,7 +160,7 @@ pub const TerminalActionServices = struct {
     tabbed_view: *TerminalTabbedView,
     input: *quick_input.QuickInputService,
     dialogs: DialogService,
-    close_context: GroupView.CloseContext,
+    close_context: EditorPart.CloseContext,
     ensure_service: *const fn (*anyopaque) anyerror!*TerminalService,
     reveal_panel: *const fn (*anyopaque) anyerror!void,
     reveal_editor: *const fn (*anyopaque, bool) anyerror!void,

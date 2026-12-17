@@ -137,7 +137,7 @@ pub const AbstractCloseAllAction = struct {
 
     allocator: std.mem.Allocator,
     part: *EditorPart,
-    host: GroupView.CloseContext,
+    host: EditorPart.CloseContext,
     targets: []Target,
     history: ?*HistoryService = null,
     collapse_host: ?EditorPart.TransferHost = null,
@@ -147,7 +147,7 @@ pub const AbstractCloseAllAction = struct {
     advancing_save: bool = false,
     save_failed: bool = false,
 
-    fn run(part: *EditorPart, dialog_service: dialogs.IDialogService, host: GroupView.CloseContext, mode: Mode, history: ?*HistoryService, collapse_host: ?EditorPart.TransferHost) !void {
+    fn run(part: *EditorPart, dialog_service: dialogs.IDialogService, host: EditorPart.CloseContext, mode: Mode, history: ?*HistoryService, collapse_host: ?EditorPart.TransferHost) !void {
         if (dialog_service.hasDialog()) return;
         const active = part.activeView();
         const active_tab = if (active) |pane| pane.activeTab() else null;
@@ -342,7 +342,7 @@ pub const GroupActions = struct {
     dialog_service: *const dialogs.IDialogService,
     history: *HistoryService,
 
-    pub fn closeContext(self: *const GroupActions) GroupView.CloseContext {
+    pub fn closeContext(self: *const GroupActions) EditorPart.CloseContext {
         return .{ .part = self.part, .transfer = &self.transfer };
     }
 
