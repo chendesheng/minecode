@@ -1679,7 +1679,7 @@ pub const TerminalWorkbench = struct {
             },
         );
         errdefer self.quick_access.deinit();
-        try self.quick_access.attachWindow(self.ui_window, quickAccessRenderHost(self));
+        try self.quick_access.attachWindow(self.ui_window);
         try self.quick_access.widget.attachList(&self.lists);
         try self.terminal_controller.attachQuickAccess(self.quick_access, &self.commands, self.instantiation);
         self.quick_access.widget.input.copy_support = &self.copy_support;
@@ -3702,27 +3702,6 @@ fn focusHintsHost(workbench: *TerminalWorkbench) focus_hints_controller.Host {
         .focus_area = focusHintsFocusArea,
         .events = &workbench.window_events,
         .report_error = reportInputFailure,
-    };
-}
-
-fn quickAccessRenderHost(workbench: *TerminalWorkbench) QuickAccessService.RenderHost {
-    const Host = struct {
-        fn get(context: *anyopaque) *TerminalWorkbench {
-            return @ptrCast(@alignCast(context));
-        }
-        fn borderCapabilities(context: *anyopaque) ui.cell_border.Capabilities {
-            const w = get(context);
-            return if (w.part.cell_borders) w.part.cell_border_capabilities else .{};
-        }
-        fn openToBottom(context: *anyopaque) bool {
-            return get(context).preferredSideBySideDirection() == .DOWN;
-        }
-    };
-    return .{
-        .context = workbench,
-        .container = &workbench.layout.main_container,
-        .border_capabilities = Host.borderCapabilities,
-        .open_to_bottom = Host.openToBottom,
     };
 }
 

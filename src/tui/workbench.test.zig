@@ -319,11 +319,14 @@ test "Workbench: empty editor renders the watermark and runs its shortcuts" {
     try std.testing.expect(up_key.default_prevented);
     try std.testing.expectEqual(commands_row, watermark.root.ownerDocument().focusedElement().?);
     var enter_key = ui.KeyEvent{ .key = .enter };
+    try std.testing.expect(workbench.quick_access.before_paint == null);
     doc.dispatchEvent(&enter_key);
     try std.testing.expect(enter_key.default_prevented);
+    try std.testing.expect(workbench.quick_access.before_paint != null);
     try std.testing.expect(workbench.quick_access.isOpen());
     var escape = ui.KeyEvent{ .key = .escape };
     workbench.ui_window.document().dispatchEvent(&escape);
+    try std.testing.expect(workbench.quick_access.before_paint == null);
 
     const hit = search_row.firstChild().?.prev.?.boundingRect();
     var mouse = ui.MouseEvent{ .kind = .move, .x = hit.x.snap(), .y = hit.y.snap() };

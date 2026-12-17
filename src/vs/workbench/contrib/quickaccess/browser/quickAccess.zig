@@ -192,14 +192,6 @@ pub const QuickAccessService = struct {
     on_hide: @import("../../../../base/common/event.zig").Emitter(void),
     ui_window: ?*ui.Window = null,
     before_paint: ?ui.Window.BeforePaintRegistration = null,
-    render_host: ?RenderHost = null,
-
-    pub const RenderHost = struct {
-        context: *anyopaque,
-        container: *const ?*ui.Node,
-        border_capabilities: *const fn (*anyopaque) ui.cell_border.Capabilities,
-        open_to_bottom: *const fn (*anyopaque) bool,
-    };
 
     pub fn init(
         allocator: Allocator,
@@ -233,7 +225,6 @@ pub const QuickAccessService = struct {
         self.file_session_active = false;
         self.ui_window = null;
         self.before_paint = null;
-        self.render_host = null;
         self.on_show = .init(allocator);
         errdefer self.on_show.deinit();
         self.on_hide = .init(allocator);
@@ -356,21 +347,21 @@ pub const QuickAccessService = struct {
 
     fn detachWindow(self: *QuickAccessService) void {
         if (self.ui_window) |window| _ = window.document().removeEventListener(self.listeners());
-        if (self.before_paint) |reg| {
-            self.before_paint = null;
-            if (self.ui_window) |prev| prev.removeBeforePaint(reg);
-        }
+        self.stopPresentation();
         self.ui_window = null;
-        self.render_host = null;
     }
 
-    pub fn attachWindow(self: *QuickAccessService, win: *ui.Window, render_host: ?RenderHost) !void {
+    pub fn attachWindow(self: *QuickAccessService, win: *ui.Window) !void {
         self.detachWindow();
         try win.document().addEventListener(self.listeners());
         self.ui_window = win;
-        self.render_host = render_host;
         errdefer self.detachWindow();
-        if (render_host != null) {
+        if (self.isOpen()) try self.startPresentation();
+    }
+
+    fn startPresentation(self: *QuickAccessService) !void {
+        const win = self.ui_window orelse return;
+        if (self.before_paint == null) {
             self.before_paint = try win.addBeforePaint(.{
                 .context = self,
                 .run = beforePaint,
@@ -379,13 +370,24 @@ pub const QuickAccessService = struct {
         }
     }
 
+    fn stopPresentation(self: *QuickAccessService) void {
+        self.animation.schedule(null);
+        const token = self.before_paint orelse return;
+        self.before_paint = null;
+        self.ui_window.?.removeBeforePaint(token);
+    }
+
+    fn applyWidgetOptions(self: *QuickAccessService) void {
+        if (self.ui_window) |win| self.widget.caps = if (win.cellBorders()) win.border_capabilities else .{};
+        const groups = @import("../../../services/editor/common/editorGroupsService.zig");
+        self.widget.open_to_bottom = groups.preferredSideBySideGroupDirection(if (self.host.configuration) |service| service.* else null) == .DOWN;
+    }
+
     fn beforePaint(context: *anyopaque) anyerror!void {
         const self: *QuickAccessService = @ptrCast(@alignCast(context));
-        if (!self.isOpen()) return;
-        const host = self.render_host orelse return;
-        const container = host.container.* orelse return;
-        self.widget.caps = host.border_capabilities(host.context);
-        self.widget.open_to_bottom = host.open_to_bottom(host.context);
+        const layout = self.host.layout_service orelse return;
+        const container = layout.activeContainer() orelse return;
+        self.applyWidgetOptions();
         try self.render(container);
     }
 
@@ -624,6 +626,9 @@ pub const QuickAccessService = struct {
     fn showWidget(self: *QuickAccessService, picker: *QuickPick) !void {
         self.widget.resetInteraction();
         self.host.cancel_popups(self.host.context);
+        try self.startPresentation();
+        errdefer self.stopPresentation();
+        self.applyWidgetOptions();
         if (self.host.layout_service) |layout| {
             if (layout.activeContainer()) |parent| {
                 _ = try self.widget.render(parent, picker, time_compat.milliTimestamp(self.io));
@@ -640,6 +645,7 @@ pub const QuickAccessService = struct {
     }
 
     fn didHide(self: *QuickAccessService) void {
+        self.stopPresentation();
         self.widget.description_hover.hide();
         if (self.widget.controller.hide()) {
             if (self.host.layout_service) |layout| layout.focus();
