@@ -174,30 +174,70 @@ test "getEditorMatches matches untitled resources by the extension of their lang
     var config = TestConfiguration.init(allocator);
     defer config.deinit();
 
-    const Resolver = struct {
-        fn getExt(_: ?*anyopaque, resource: []const u8) ?[]const u8 {
-            return if (std.mem.eql(u8, resource, "untitled:Untitled-1")) ".md" else null;
-        }
-    };
-    var service = EditorResolverService.init(allocator, config.interface(), .{ .get_extension = Resolver.getExt });
-    defer service.deinit();
+    const Resolver = @import("../../../textmodelResolver/common/textModelResolverService.zig").TextModelResolverService;
+    const Untitled = @import("../../../untitled/common/untitledTextEditorService.zig").UntitledTextEditorService;
+    var window: @import("../../../../../base/common/windowDispatch.zig").Queue = .{ .io = std.testing.io };
+    var models = Resolver.init(allocator, std.testing.io, &window);
+    defer models.deinit();
+    var untitled: Untitled = .{};
+    var markdown = try untitled.create(allocator, models.interface(), "", "testMarkdown");
+    defer markdown.dispose();
+    var search = try untitled.create(allocator, models.interface(), "", "testSearch");
+    defer search.dispose();
+    var readme = try models.interface().createModelFromText(try std.Uri.parse("untitled:/repo/README"), "/repo/README", "", "testMarkdown", false);
+    defer readme.dispose();
+    for ([_]@TypeOf(markdown){ markdown, readme }) |ref| {
+        try Resolver.documentOf(ref).language_service.registerLanguage(.{ .id = "testMarkdown", .extensions = &.{ ".tmd", ".other" } });
+    }
+    try Resolver.documentOf(search).language_service.registerLanguage(.{ .id = "testSearch", .extensions = &.{".tsearch"} });
 
-    const md_reg = try service.registerEditor("*.md", .{
-        .id = "vscode.markdown.preview.editor",
-        .label = "Markdown Preview",
+    var service = EditorResolverService.init(allocator, config.interface(), models.modelService());
+    defer service.deinit();
+    const md_reg = try service.registerEditor("*.tmd", .{
+        .id = "test.markdownEditor",
+        .label = "Test Markdown Editor",
         .priority = common.toRegisteredEditorPriorityInfo(.option),
     }, .{}, false);
     defer md_reg.dispose();
+    const readme_reg = try service.registerEditor("README", .{
+        .id = "test.readmeEditor",
+        .label = "Test Readme Editor",
+        .priority = common.toRegisteredEditorPriorityInfo(.option),
+    }, .{}, false);
+    defer readme_reg.dispose();
+    const search_reg = try service.registerEditor("*.tsearch", .{
+        .id = "test.searchEditor",
+        .label = "Test Search Editor",
+        .priority = common.toRegisteredEditorPriorityInfo(.default),
+    }, .{ .can_support_resource = struct {
+        fn supports(_: ?*anyopaque, resource: []const u8) bool {
+            return std.mem.eql(u8, common.extnameAny(resource), ".tsearch");
+        }
+    }.supports }, false);
+    defer search_reg.dispose();
 
-    var untitled_md = try service.getEditorMatches(allocator, "untitled:Untitled-1", .{});
-    defer untitled_md.deinit();
-    try std.testing.expectEqual(@as(usize, 2), untitled_md.matches.len);
-    try std.testing.expectEqualStrings("*.md", untitled_md.defaultRule().association_pattern);
+    const Case = struct { resource: []const u8, pattern: []const u8, option: ?[]const u8 };
+    for ([_]Case{
+        .{ .resource = "untitled:/Untitled-1", .pattern = "*.tmd", .option = "test.markdownEditor" },
+        .{ .resource = "untitled:/Untitled-2", .pattern = "*.tsearch", .option = null },
+        .{ .resource = "untitled:/repo/README", .pattern = "*", .option = "test.readmeEditor" },
+        .{ .resource = "untitled:/Untitled-42", .pattern = "*", .option = null },
+    }) |case| {
+        var matches = try service.getEditorMatches(allocator, case.resource, .{});
+        defer matches.deinit();
+        try std.testing.expectEqualStrings(case.pattern, matches.defaultRule().association_pattern);
+        try std.testing.expectEqualStrings(DEFAULT_EDITOR_ASSOCIATION.id, matches.matches[0].editor.id);
+        try std.testing.expectEqual(@as(usize, if (case.option != null) 2 else 1), matches.matches.len);
+        if (case.option) |id| try std.testing.expectEqualStrings(id, matches.matches[1].editor.id);
+    }
 
-    var untitled_plain = try service.getEditorMatches(allocator, "untitled:Untitled-2", .{});
-    defer untitled_plain.deinit();
-    try std.testing.expectEqual(@as(usize, 1), untitled_plain.matches.len);
-    try std.testing.expectEqualStrings("*", untitled_plain.defaultRule().association_pattern);
+    try service.setDefaultEditor("untitled:/Untitled-1", "test.markdownEditor", false);
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const associations = try service.getAllUserAssociations(arena.allocator());
+    try std.testing.expectEqual(@as(usize, 1), associations.len);
+    try std.testing.expectEqualStrings("*.tmd", associations[0].filename_pattern.?);
+    try std.testing.expectEqualStrings("test.markdownEditor", associations[0].view_type);
 }
 
 test "setDefaultEditor removes the association when restoring the natural registered default" {
