@@ -18,10 +18,10 @@ const ClosingBracketKind = @import("../../../../common/languages/supports/langua
 const defaultWordRegExp = @import("../../../../common/core/wordHelper.zig").defaultWordRegExp;
 const IndentRulesSupport = @import("../../../../common/languages/supports/indentRules.zig").IndentRulesSupport;
 
-const indent_utils = @import("../../../../contrib/indentation/common/indentUtils.zig");
-const indentation = @import("../../../../contrib/indentation/common/indentation.zig");
+const indent_utils = @import("../../common/indentUtils.zig");
+const indentation = @import("../../common/indentation.zig");
 const ISingleEditOperation = @import("../../../../common/core/editOperation.zig").ISingleEditOperation;
-const indentation_browser = @import("../../../../contrib/indentation/browser/indentation.zig");
+const indentation_browser = @import("../../browser/indentation.zig");
 const IndentationToSpacesCommand = indentation_browser.IndentationToSpacesCommand;
 const IndentationToTabsCommand = indentation_browser.IndentationToTabsCommand;
 const TestModel = @import("../../../../test/common/port/testSupport.zig").TestModel;
@@ -207,4 +207,58 @@ test "indentation: utility helpers and option changes" {
 
     indentation_browser.detectIndentation(ctx.model);
     try std.testing.expect(ctx.model.getOptions().tabSize >= 1);
+}
+
+const ui = @import("ui");
+
+pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, comptime window_fixture: type) type {
+    const TestWindow = window_fixture.TestWindow(Desktop.TerminalWorkbench, createView);
+    const Workbench = Desktop.TerminalWorkbench;
+    const seedFile = window_fixture.seedFile;
+    return struct {
+        test "Remaining commands: indentation pick changes model settings" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try seedFile(allocator, io, &tmp, "indent.txt", "alpha");
+            defer allocator.free(path);
+            const window = try TestWindow.init(allocator, io, &.{path}, 80, 20);
+            defer window.deinit();
+            const wb = window.workbench;
+            const editor = wb.activeTab().?.editor;
+            const waitForPicker = struct {
+                fn run(workbench: *Workbench) !void {
+                    try std.testing.expect(!workbench.quick_access.isPickOpen());
+                    for (0..24) |_| {
+                        if (workbench.quick_access.isPickOpen()) return;
+                        _ = workbench.window_events.dispatch(std.math.maxInt(i64));
+                    }
+                    return error.MissingTabSizePicker;
+                }
+            }.run;
+            try wb.commands.execute("editor.action.indentUsingTabs");
+            try waitForPicker(wb);
+            const picker = wb.quick_access.inputService().pickerRef();
+            try std.testing.expectEqualStrings("4", picker.activeItem().?.id);
+            picker.setActiveIndex(1);
+            var enter = ui.KeyEvent{ .key = .enter };
+            wb.ui_window.document().dispatchEvent(&enter);
+            try std.testing.expect(!editor.model.getOptions().insertSpaces);
+            try std.testing.expectEqual(@as(usize, 2), editor.model.getOptions().indentSize);
+            try wb.commands.execute("editor.action.changeTabDisplaySize");
+            try waitForPicker(wb);
+            picker.setActiveIndex(5);
+            wb.ui_window.document().dispatchEvent(&enter);
+            try std.testing.expectEqual(@as(usize, 6), editor.model.getOptions().tabSize);
+            try std.testing.expectEqual(@as(usize, 2), editor.model.getOptions().indentSize);
+            try std.testing.expect(!editor.model.getOptions().insertSpaces);
+            try wb.commands.execute("editor.action.indentUsingSpaces");
+            try waitForPicker(wb);
+            picker.setActiveIndex(2);
+            wb.ui_window.document().dispatchEvent(&enter);
+            try std.testing.expect(editor.model.getOptions().insertSpaces);
+            try std.testing.expectEqual(@as(usize, 3), editor.model.getOptions().tabSize);
+        }
+    };
 }

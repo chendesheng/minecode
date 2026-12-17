@@ -10,7 +10,7 @@ const CursorCollection = @import("../../../../common/cursor/cursorCollection.zig
 const TextModelCursorSimpleModel = @import("../../../../common/cursor/textModelCursorSimpleModel.zig").TextModelCursorSimpleModel;
 const IdentityCoordinatesConverter = @import("../../../../common/coordinatesConverter.zig").IdentityCoordinatesConverter;
 const TestModel = @import("../../../../test/common/port/testSupport.zig").TestModel;
-const multicursor = @import("../../../../contrib/multicursor/browser/multicursor.zig");
+const multicursor = @import("../../browser/multicursor.zig");
 
 fn expectSelections(actual: ?[]const Selection, expected: []const Selection) !void {
     try std.testing.expect(actual != null);
@@ -182,4 +182,48 @@ test "multicursor: empty selection searches whole words case sensitively" {
         Selection.init(1, 1, 1, 4),
         Selection.init(3, 1, 3, 4),
     });
+}
+
+pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, comptime native: type, comptime window_fixture: type) type {
+    const TestWindow = window_fixture.TestWindow(Desktop.TerminalWorkbench, createView);
+    const finishConfigurationUpdates = native.finishConfigurationUpdates;
+    const seedFile = window_fixture.seedFile;
+    return struct {
+        test "Missing commands: multi cursor selection and focus use the active editor" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try seedFile(allocator, io, &tmp, "cursors.txt", "one\none\none");
+            defer allocator.free(path);
+            const settings = try seedFile(allocator, io, &tmp, "settings.json", "{}");
+            defer allocator.free(settings);
+            const window = try TestWindow.init(allocator, io, &.{path}, 80, 20);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.setUserSettingsPaths(&.{settings});
+            const editor = wb.activeTab().?.editor;
+            try editor.setCursorPosition(.{ .lineNumber = 2, .column = 2 });
+            try wb.commands.execute("editor.action.addCursorsToBottom");
+            try std.testing.expectEqual(@as(usize, 2), editor.cursorCount());
+            try wb.commands.execute("editor.action.focusNextCursor");
+            try std.testing.expectEqual(@as(usize, 3), editor.modelCursorPosition().lineNumber);
+            try wb.commands.execute("editor.action.focusPreviousCursor");
+            try std.testing.expectEqual(@as(usize, 2), editor.modelCursorPosition().lineNumber);
+            try wb.commands.execute("removeSecondaryCursors");
+            try wb.commands.execute("editor.action.addCursorsToTop");
+            try std.testing.expectEqual(@as(usize, 2), editor.cursorCount());
+            try wb.commands.execute("removeSecondaryCursors");
+            try editor.setSelection(.{ .startLineNumber = 1, .startColumn = 1, .endLineNumber = 3, .endColumn = 4 });
+            try wb.commands.execute("editor.action.insertCursorAtEndOfEachLineSelected");
+            try std.testing.expectEqual(@as(usize, 3), editor.cursorCount());
+            try wb.commands.execute("workbench.action.toggleMultiCursorModifier");
+            try finishConfigurationUpdates(wb);
+            const keys = &wb.context_keys;
+            try std.testing.expectEqualStrings("ctrlCmd", keys.getValue("config.editor.multiCursorModifier").string);
+            try wb.commands.execute("workbench.action.toggleMultiCursorModifier");
+            try finishConfigurationUpdates(wb);
+            try std.testing.expectEqualStrings("alt", keys.getValue("config.editor.multiCursorModifier").string);
+        }
+    };
 }

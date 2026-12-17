@@ -54,3 +54,38 @@ test "cursorWordPartRight - basic" {
         try std.testing.expectEqual(column, position.column);
     }
 }
+
+pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, comptime window_fixture: type) type {
+    const TestWindow = window_fixture.TestWindow(Desktop.TerminalWorkbench, createView);
+    const seedFile = window_fixture.seedFile;
+    return struct {
+        test "Missing commands: word and word part edits use model commands" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try seedFile(allocator, io, &tmp, "words.txt", "alpha beta\ncamelCase");
+            defer allocator.free(path);
+            const window = try TestWindow.init(allocator, io, &.{path}, 80, 20);
+            defer window.deinit();
+            const wb = window.workbench;
+            const editor = wb.activeTab().?.editor;
+            try editor.setCursorPosition(.{ .lineNumber = 1, .column = 11 });
+            try wb.commands.execute("deleteWordLeft");
+            const remaining = try editor.model.getLineContent(1);
+            defer remaining.deinit();
+            try std.testing.expectEqualStrings("alpha ", remaining.items);
+            try wb.commands.execute("undo");
+            try editor.setCursorPosition(.{ .lineNumber = 1, .column = 1 });
+            try wb.commands.execute("cursorWordEndRight");
+            try std.testing.expectEqual(@as(usize, 6), editor.modelCursorPosition().column);
+            try editor.setCursorPosition(.{ .lineNumber = 2, .column = 1 });
+            try wb.commands.execute("cursorWordPartRight");
+            try std.testing.expectEqual(@as(usize, 6), editor.modelCursorPosition().column);
+            try wb.commands.execute("deleteWordPartRight");
+            const part = try editor.model.getLineContent(2);
+            defer part.deinit();
+            try std.testing.expectEqualStrings("camel", part.items);
+        }
+    };
+}
