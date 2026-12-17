@@ -408,6 +408,7 @@ pub const SCMViewService = struct {
         return .{
             .context = self,
             .active_repository = self.observable(),
+            .repositories_fn = repositories,
             .visible_repositories_fn = visibleRepositories,
             .on_did_change_visible_repositories = &self.on_did_change_visible_repositories,
             .focused_repository_fn = focusedRepositoryThunk,
@@ -416,6 +417,18 @@ pub const SCMViewService = struct {
             .on_did_change_active_repository = &self.on_did_change_active_repository,
             .on_did_focus_repository = &self.on_did_focus_repository,
         };
+    }
+
+    fn repositories(context: *anyopaque, allocator: std.mem.Allocator) ![]const *scm.ISCMRepository {
+        const self: *SCMViewService = @ptrCast(@alignCast(context));
+        var result: std.ArrayList(*scm.ISCMRepository) = .empty;
+        errdefer result.deinit(allocator);
+        for (self.scm_service.repositories()) |repository| {
+            if (repository.provider.is_hidden) continue;
+            const registered = self.scm_service.getRepository(repository.id) orelse continue;
+            try result.append(allocator, registered);
+        }
+        return result.toOwnedSlice(allocator);
     }
 
     fn focusedRepositoryThunk(context: *anyopaque) ?*scm.ISCMRepository {

@@ -244,6 +244,7 @@ pub const VisibleRepositoryChange = struct {
 };
 
 pub const ISCMViewService = struct {
+    repositories_fn: ?*const fn (*anyopaque, std.mem.Allocator) anyerror![]const *ISCMRepository = null,
     visible_repositories_fn: ?*const fn (*anyopaque) []const ISCMRepository = null,
     on_did_change_visible_repositories: ?*Emitter(VisibleRepositoryChange) = null,
 
@@ -256,6 +257,13 @@ pub const ISCMViewService = struct {
     /// Port-only host adapter; portable consumers read `active_repository`.
     on_did_change_active_repository: *Emitter(?ActiveRepository),
     on_did_focus_repository: *Emitter(?*ISCMRepository),
+
+    /// Caller owns the array. Entries borrow the current SCM registration.
+    /// Includes unselected repositories, unlike visibleRepositories.
+    pub fn repositories(self: ISCMViewService, allocator: std.mem.Allocator) ![]const *ISCMRepository {
+        const get = self.repositories_fn orelse return &.{};
+        return get(self.context, allocator);
+    }
 
     pub fn visibleRepositories(self: ISCMViewService) []const ISCMRepository {
         const get = self.visible_repositories_fn orelse return &.{};

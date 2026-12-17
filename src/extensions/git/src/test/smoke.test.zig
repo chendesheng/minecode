@@ -3191,6 +3191,11 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
                 try wb.setUserConfigurationValue("scm.repositories.selectionMode", .{ .string = "single" });
                 try std.testing.expectEqual(@as(usize, 2), wb.scm.service_api.?.repositoryCount());
                 try std.testing.expectEqual(@as(usize, 1), scm_view_service.visibleRepositories().len);
+                const selectable = try scm_view_service.repositories(a);
+                defer a.free(selectable);
+                try std.testing.expectEqual(2, selectable.len);
+                try std.testing.expectEqual(first_scm, selectable[0]);
+                try std.testing.expectEqual(second_scm, selectable[1]);
                 try std.testing.expectEqualStrings(first_scm.id, scm_view_service.visibleRepositories()[0].id);
                 try std.testing.expectEqual(subscriptions - 1, second_group.on_did_change_resources.listenerCount());
                 try std.testing.expectEqual(first_provider.count(), wb.scm.activity.?.count);
