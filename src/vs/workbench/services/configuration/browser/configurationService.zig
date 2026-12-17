@@ -1512,9 +1512,12 @@ test "SettingsWatcher: an older read cannot override an explicit settings write"
     watcher.requestAsyncReload();
     const job = watcher.reload_job orelse return error.MissingReload;
     try std.testing.expect(job.future.await(io) == .sources);
+    const ready = job.completion.at orelse return error.MissingCompletion;
     try service.updateValue(key, .{ .bool = false }, .USER);
     try std.testing.expectEqual(false, service.interface().getBool(key, true));
-    _ = window.dispatch(std.Io.Timestamp.now(io, .real).toMilliseconds());
+    // Watch setup can have queued its own readiness notification first.
+    while (watcher.reload_job != null and window.nextTimeout(ready, 1) == 0) _ = try window.dispatchChecked(ready);
+    try std.testing.expect(watcher.reload_job == null);
     try std.testing.expectEqual(false, service.interface().getBool(key, true));
 }
 
