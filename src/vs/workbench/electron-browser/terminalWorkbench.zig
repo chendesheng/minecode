@@ -517,8 +517,6 @@ pub const TerminalWorkbench = struct {
         self.textmate_background = null;
         self.rows = surface.document().rows;
         self.terminal_controller.initInPlace(terminalWindowHost(self), options.pty_host);
-        self.terminal_controller.attachWindow(surface);
-        errdefer self.terminal_controller.attachWindow(null);
         errdefer self.terminal_controller.suggest.service.deinit();
         self.native_listeners = .{};
         self.list_focus_subscription = null;

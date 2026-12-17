@@ -2,7 +2,8 @@
 // SplitView is measured in cells. PanelPart supplies the title area.
 // The tab list, toolbar and vertical dividers share the window document
 // with the emulator text runs. Mouse reporting to the PTY uses coordinates
-// relative to the targeted pane.
+// relative to the targeted pane. The active emulator publishes its caret
+// in cells relative to the focused terminal container.
 
 const std = @import("std");
 const ui = @import("ui");
@@ -683,6 +684,8 @@ pub const TerminalTabbedView = struct {
         const terminal_bg = if (palette) |colors| colors.colorOr("terminal.background", panel_bg) else panel_bg;
         try self.mount(parent);
         const container = try self.terminals.layout(l.terminal.x.snap(), l.terminal.y.snap(), l.terminal.w.snap(), l.terminal.h.snap(), terminal_bg);
+        const doc = container.ownerDocument();
+        if (paint) doc.clearTextCursor(container);
         // A pane is visible only while its active group's split contains it.
         // Hide first and let the loop below restore the retained nodes that
         // are still in that range; no terminal output nodes are recreated.
@@ -702,7 +705,20 @@ pub const TerminalTabbedView = struct {
                     var buf: [32]u8 = undefined;
                     try node.setAttribute("data-index", try std.fmt.bufPrint(&buf, "{d}", .{index}));
                     try node.setStyle(.{ .position = .absolute, .left = .{ .cells = @floatFromInt(pane.x.snap() -| l.terminal.x.snap()) }, .top = .{ .cells = @floatFromInt(pane.y.snap() -| l.terminal.y.snap()) }, .width = .{ .cells = @floatCast(pane.floatW()) }, .height = .{ .cells = @floatCast(pane.floatH()) }, .overflow = .hidden, .pointer = .text });
-                    if (paint) try terminal_view.render(&service.at(index).?.emulator, node, 0, 0, pane.w.snap(), pane.h.snap());
+                    if (paint) {
+                        const emulator = &service.at(index).?.emulator;
+                        try terminal_view.render(emulator, node, 0, 0, pane.w.snap(), pane.h.snap());
+                        if (index == service.group.active and doc.focusedElement() == container) {
+                            if (terminal_view.cursorCell(emulator, pane)) |cursor| {
+                                doc.text_cursor = .{
+                                    .owner = container,
+                                    .column = cursor.col - l.terminal.x.snap(),
+                                    .row = cursor.row - l.terminal.y.snap(),
+                                    .shape = .block,
+                                };
+                            }
+                        }
+                    }
                 }
             }
         }

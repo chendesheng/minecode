@@ -10139,6 +10139,20 @@ test "Workbench: wheel scrolls the terminal viewport without moving focus" {
     const content = workbench.terminal_controller.tabbed_view.layoutForService(workbench.geometry().panelRect(), service).terminal;
     const local_rect = ui.Rect.fromFloats(0, 0, content.floatW(), content.floatH());
 
+    var frame = std.Io.Writer.Allocating.init(allocator);
+    defer frame.deinit();
+    instance.emulator.feed("\x1b[2;3H");
+    try renderFrame(workbench, &frame.writer);
+    try std.testing.expectEqual(ui.screen.TextCursor{
+        .col = content.x.snap() + 2,
+        .row = content.y.snap() + 1,
+        .shape = .block,
+    }, workbench.ui_window.textCursor().?);
+    instance.emulator.feed("\x1b[?25l");
+    try renderFrame(workbench, &frame.writer);
+    try std.testing.expect(workbench.ui_window.resolveCursor() == null);
+    instance.emulator.feed("\x1b[?25h\x1b[H");
+
     var line_buffer: [64]u8 = undefined;
     var index: usize = 0;
     while (index < 60) : (index += 1) {

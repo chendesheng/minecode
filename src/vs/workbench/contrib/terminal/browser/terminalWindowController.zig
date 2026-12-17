@@ -41,7 +41,6 @@ const TerminalInstance = terminal_service_mod.TerminalInstance;
 const terminal_configuration = @import("../common/terminalConfiguration.zig");
 const terminal_actions = @import("terminalActions.zig");
 const terminal_panel = @import("terminalTabbedView.zig");
-const terminal_renderer = @import("terminalRenderer.zig");
 const TerminalEditorInput = @import("terminalEditorInput.zig").TerminalEditorInput;
 const TerminalContextKeysHandler = @import("terminalContextKeys.zig").TerminalContextKeysHandler;
 const terminal_suggest = @import("../../terminalContrib/suggest/browser/terminal.suggest.contribution.zig");
@@ -94,8 +93,6 @@ pub const Controller = struct {
     focus_subscription: ?SignalSubscription = null,
     output_subscription: ?SignalSubscription = null,
     readiness_loop: ?*ui.HostLoop = null,
-    ui_window: ?*ui.Window = null,
-    cursor_provider: ?ui.Window.CursorRegistration = null,
 
     pub fn initInPlace(self: *Controller, host: Host, pty_host_enabled: bool) void {
         self.* = .{
@@ -156,31 +153,7 @@ pub const Controller = struct {
         }
     }
 
-    pub fn attachWindow(self: *Controller, window: ?*ui.Window) void {
-        if (self.ui_window == window) return;
-        if (self.cursor_provider) |reg| {
-            self.cursor_provider = null;
-            if (self.ui_window) |prev| prev.removeCursorProvider(reg);
-        }
-        self.ui_window = window;
-        if (window) |win| {
-            self.cursor_provider = win.addCursorProvider(.{
-                .context = self,
-                .resolve = resolveCursor,
-                .priority = -100,
-            }) catch null;
-        }
-    }
-
-    fn resolveCursor(context: *anyopaque) ui.Window.CursorResult {
-        const self: *Controller = @ptrCast(@alignCast(context));
-        if (!self.host.panel_part.hasCompositeFocus(TERMINAL_CONTAINER_ID)) return .pass;
-        const cursor = self.cursorCell() orelse return .suppress;
-        return .{ .caret = .{ .row = cursor.row, .col = cursor.col, .shape = .block } };
-    }
-
     pub fn deinit(self: *Controller) void {
-        self.attachWindow(null);
         self.detachReadiness();
         self.tabbed_view.deinit(self.host.allocator);
         if (self.service) |service| {
@@ -538,15 +511,6 @@ pub const Controller = struct {
             false,
         ) catch return;
         self.host.layout.layoutSashes(self.tabbed_view.toolbarWidth(rect, service)) catch {};
-    }
-
-    pub fn cursorCell(self: *const Controller) ?terminal_renderer.Cursor {
-        if (!self.terminalVisible()) return null;
-        const service = self.service orelse return null;
-        const instance = service.active() orelse return null;
-        if (self.tabbed_view.tab_list.focused) return null;
-        const content = self.tabbed_view.layoutForService(self.host.panel_rect(self.host.context), service).terminal;
-        return terminal_renderer.cursorCell(&instance.emulator, service.group.paneRect(content, service.group.active));
     }
 
     pub fn mouseHost(self: *Controller) terminal_panel.TerminalTabbedView.MouseHost {
