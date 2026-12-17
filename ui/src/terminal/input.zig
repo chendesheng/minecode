@@ -46,21 +46,32 @@ pub fn decode(allocator: std.mem.Allocator, input: []const u8) !std.ArrayList(It
 }
 
 pub fn decodeWithRemainder(allocator: std.mem.Allocator, input: []const u8) !DecodeResult {
-    var tokenized = try tokenize(allocator, input);
-    defer tokenized.tokens.deinit(allocator);
-
-    var result: std.ArrayList(Item) = .empty;
+    // Count complete tokens before allocating the event stream. A paste
+    // stays one text run, even when it spans a large part of the input.
+    var capacity: usize = 0;
+    const consumed = try tokenize(allocator, input, &capacity);
+    var result = try std.ArrayList(Item).initCapacity(allocator, capacity);
     errdefer result.deinit(allocator);
+    _ = try tokenize(allocator, input, &result);
+    return .{ .items = result, .consumed = consumed };
+}
 
-    for (tokenized.tokens.items) |token| {
-        switch (token) {
-            .string => |text| try decodeString(allocator, &result, text, false),
-            .paste => |text| try decodeString(allocator, &result, text, true),
-            .key => |key| try result.append(allocator, .{ .key = key }),
-            .csi => |csi| try decodeCsi(allocator, &result, csi),
-        }
+/// Emit each complete token directly into the event stream. Only the current
+/// escape sequence needs storage while the decoder scans the input.
+fn emit(allocator: std.mem.Allocator, result: anytype, token: Token) !void {
+    if (@TypeOf(result) == *usize) {
+        result.* += switch (token) {
+            .string => |text| std.unicode.utf8CountCodepoints(text) catch text.len,
+            else => 1,
+        };
+        return;
     }
-    return .{ .items = result, .consumed = tokenized.consumed };
+    switch (token) {
+        .string => |text| try decodeString(allocator, result, text, false),
+        .paste => |text| try decodeString(allocator, result, text, true),
+        .key => |key| try result.append(allocator, .{ .key = key }),
+        .csi => |csi| try decodeCsi(allocator, result, csi),
+    }
 }
 
 /// Decodes the keyboard events in `input`, dropping mouse and focus reports. Keyboard-only
@@ -185,11 +196,6 @@ fn isFinalCharForEscSequence(chr: u8) bool {
     return 0x30 <= chr and chr <= 0x7e;
 }
 
-const Tokenized = struct {
-    tokens: std.ArrayList(Token),
-    consumed: usize,
-};
-
 const State = enum {
     normal,
     esc,
@@ -209,11 +215,8 @@ const State = enum {
     apc,
 };
 
-fn tokenize(allocator: std.mem.Allocator, input: []const u8) !Tokenized {
+fn tokenize(allocator: std.mem.Allocator, input: []const u8, result: anytype) !usize {
     var state: State = .normal;
-    var result: std.ArrayList(Token) = .empty;
-    errdefer result.deinit(allocator);
-
     var last_pos: usize = 0;
     var pos: usize = 0;
     var sequence_start: ?usize = null;
@@ -226,7 +229,7 @@ fn tokenize(allocator: std.mem.Allocator, input: []const u8) !Tokenized {
             .normal => {
                 if (chr == ESC) {
                     if (last_pos < pos) {
-                        try result.append(allocator, .{ .string = input[last_pos..pos] });
+                        try emit(allocator, result, .{ .string = input[last_pos..pos] });
                     }
                     sequence_start = pos;
                     state = .esc;
@@ -236,7 +239,7 @@ fn tokenize(allocator: std.mem.Allocator, input: []const u8) !Tokenized {
             .esc => {
                 if (chr == ESC) {
                     // Deliver the first Escape and start the next sequence.
-                    try result.append(allocator, .{ .key = .{ .key = .escape } });
+                    try emit(allocator, result, .{ .key = .{ .key = .escape } });
                     sequence_start = pos;
                     last_pos = pos + 1;
                 } else if (chr == '[') {
@@ -262,7 +265,7 @@ fn tokenize(allocator: std.mem.Allocator, input: []const u8) !Tokenized {
                     last_pos = pos + 1;
                 } else if (isFinalCharForEscSequence(chr) or chr == '/') {
                     // ESC Z is Alt+Shift+Z. Only ESC [ Z is backtab.
-                    try result.append(allocator, .{ .key = .{ .key = .{ .char = chr }, .mods = .{ .alt = true } } });
+                    try emit(allocator, result, .{ .key = .{ .key = .{ .char = chr }, .mods = .{ .alt = true } } });
                     state = .normal;
                     last_pos = pos + 1;
                 } else if (isIntermediateChar(chr)) {
@@ -281,11 +284,11 @@ fn tokenize(allocator: std.mem.Allocator, input: []const u8) !Tokenized {
                         'S' => .f4,
                         else => unreachable,
                     };
-                    try result.append(allocator, .{ .key = .{ .key = key } });
+                    try emit(allocator, result, .{ .key = .{ .key = key } });
                     last_pos = pos + 1;
                 } else {
                     // The terminal may also send ESC O for Alt+Shift+O.
-                    try result.append(allocator, .{ .key = .{ .key = .{ .char = 'O' }, .mods = .{ .alt = true } } });
+                    try emit(allocator, result, .{ .key = .{ .key = .{ .char = 'O' }, .mods = .{ .alt = true } } });
                     last_pos = pos;
                     pos -= 1;
                 }
@@ -308,7 +311,7 @@ fn tokenize(allocator: std.mem.Allocator, input: []const u8) !Tokenized {
                         paste_start = sequence_start;
                         sequence_start = null;
                     } else {
-                        try result.append(allocator, current);
+                        try emit(allocator, result, current);
                         state = .normal;
                     }
                     last_pos = pos + 1;
@@ -318,7 +321,7 @@ fn tokenize(allocator: std.mem.Allocator, input: []const u8) !Tokenized {
                 if (isFinalChar(chr)) {
                     current.csi.intermediate = input[last_pos..pos];
                     current.csi.final = chr;
-                    try result.append(allocator, current);
+                    try emit(allocator, result, current);
                     state = .normal;
                 }
             },
@@ -329,19 +332,19 @@ fn tokenize(allocator: std.mem.Allocator, input: []const u8) !Tokenized {
                         .intermediate = input[last_pos..pos],
                         .final = chr,
                     };
-                    try result.append(allocator, current);
+                    try emit(allocator, result, current);
                     state = .normal;
                 }
             },
             .bracketed_paste => {
                 if (pos + 6 <= input.len and std.mem.eql(u8, input[pos .. pos + 6], "\x1b[201~")) {
-                    try result.append(allocator, .{
+                    try emit(allocator, result, .{
                         .csi = .{ .parameters = "200", .intermediate = "", .final = '~' },
                     });
                     if (last_pos < pos) {
-                        try result.append(allocator, .{ .paste = input[last_pos..pos] });
+                        try emit(allocator, result, .{ .paste = input[last_pos..pos] });
                     }
-                    try result.append(allocator, .{
+                    try emit(allocator, result, .{
                         .csi = .{ .parameters = "201", .intermediate = "", .final = '~' },
                     });
                     state = .normal;
@@ -387,7 +390,7 @@ fn tokenize(allocator: std.mem.Allocator, input: []const u8) !Tokenized {
     var consumed = input.len;
     switch (state) {
         // A lone ESC has no following byte to close a sequence; report the key.
-        .esc => try result.append(allocator, .{ .string = input[pos - 1 .. pos] }),
+        .esc => try emit(allocator, result, .{ .string = input[pos - 1 .. pos] }),
         // A trailing partial sequence must be decoded again when the rest of
         // its bytes arrive. Typing its tail as text would turn a split SGR
         // mouse report such as `ESC [ <35;...M` into `<35;...M` in the editor.
@@ -399,11 +402,11 @@ fn tokenize(allocator: std.mem.Allocator, input: []const u8) !Tokenized {
         .bracketed_paste => consumed = paste_start orelse input.len,
         else => {
             if (last_pos < pos) {
-                try result.append(allocator, .{ .string = input[last_pos..pos] });
+                try emit(allocator, result, .{ .string = input[last_pos..pos] });
             }
         },
     }
-    return .{ .tokens = result, .consumed = consumed };
+    return consumed;
 }
 
 fn parseFirst(params: []const u8) ?usize {
