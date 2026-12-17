@@ -125,6 +125,27 @@ before opening a single-view composite. The terminal still allows an
 explicit composite open for an empty preview, uses the alias `terminal`,
 and lacks debugger availability gating and cross-location view movement.
 
+The pinned `PaneCompositePartService.openPaneComposite` forwards the
+request to the registered part. The terminal now follows
+`AbstractPaneCompositePart.doOpenPaneComposite` by revealing a hidden part
+before mounting a body. During that reveal a nested synchronous restore
+acknowledges the request and leaves the actual open to the outer call.
+The browser returns a shared promise. ViewDescriptorService persists a
+move after emitting the change. The terminal Move View menu and activity
+drop handlers reveal the destination. A descriptor event alone leaves
+focus unchanged.
+
+The workbench follows `workbench.common.main.ts` and
+`languageFeaturesService.ts` for delayed marker decoration and language
+registry lifetime. `DocumentSymbolsOutline` receives the registry when
+created and observes provider additions as in the pin. Activating an
+extension no longer broadcasts an Outline creator change. Problems
+acquires the same registry on mount. The compiled extension owner releases
+providers after the editor controls and before root singleton disposal.
+Models outside the resolver can still use explicit registration.
+The terminal maps Markdown preview external URLs to the opener service
+and leaves command links disabled.
+
 The shared entry point follows `snippets.service.contribution.ts` for
 delayed registration. The registry accepts users before creation, and
 `SnippetsService` attaches its handler through the Restored barrier as in

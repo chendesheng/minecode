@@ -931,6 +931,15 @@ fails at runtime.
 
 ## Language features and built-in extensions
 
+The shared workbench registers delayed language feature and marker
+decoration services. Problems and Outline can use those services before
+compiled extensions activate. Document symbols follow provider events.
+Decorations attach to existing models and follow model creation and
+disposal. The desktop's LanguageExtensions owner starts the JSON client
+binding, activates providers for normal startup or the first Markdown
+preview link, and unregisters them before root service disposal. The
+desktop still supplies the settings loader and native resolver.
+
 The native build installs the pinned built-in manifests and declarative assets
 under `share/minecode/extensions` beside the `bin` directory.
 Startup scans this catalog for languages, grammars, snippets and color themes.

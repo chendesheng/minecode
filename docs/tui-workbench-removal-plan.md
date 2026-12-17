@@ -9,7 +9,7 @@ adapters, their direct importers and the tests covering each extraction.
 | --- | --- | --- |
 | Browser and services | UI queue, timers, capture, window listeners, presentation hooks, descriptors, singleton registry and strict startup | Remove application-specific native forwarding and finish extension transport readiness |
 | Desktop startup | DesktopMain.open, typed Workbench.startup, editor restoration and NativeWindow creation. IWorkbenchHost and workbenchHost.zig have been removed. | Split remaining service construction, feature callbacks and launch setup |
-| Feature owners | Editor and model subscriptions, Explorer and Outline construction, composite mounting, Git activation, merge actions | Client startup, native service bindings and other Phase 4 rows |
+| Feature owners | Editor and model subscriptions, Explorer and Outline construction, composite mounting, Git activation, merge actions | Native resolver, configuration and theme bindings and other Phase 4 rows |
 | Rendering | Part-owned presentation hooks, registered overlays and cursor providers. The terminal frame entry delegates to ui.Window. | Finish event-driven updates to retained elements and editor hit testing |
 | Input | Dialog, menu and Quick Input capture, window keybindings, tab drag cancellation, pane input and terminal reports | Remove remaining pane coordinate adapters |
 | Launch and pager | CLI, reload loop, TerminalHostLoop.run, native wait-file lifetime, separate streaming and Git patch owners | Cross-platform verification and repeat performance checks |
@@ -398,7 +398,12 @@ status-bar instance binding, the editor range-highlight decoration and the
 marker-change listener lifetime. The window passes its live view host when the
 panel first reveals the view.
 
-The editor entry point owns provider registration and disposal. Code and
+The editor entry point owns provider registration and disposal.
+The root instantiation service owns the delayed language feature and
+marker decoration services. Problems can observe the selected model
+before extension activation. Marker decorations follow existing, added
+and removed models. Standalone and embedded controls retain explicit
+registration while attached. Code and
 diff editor registration events cover new and restored controls, including
 both sides of a comparison. DocumentSemanticTokensFeature observes the
 theme service directly. Outline follows active pane and control changes,
@@ -419,9 +424,11 @@ delayed service. The desktop supplies a local extension resource loader,
 the Markdown manifest settings and compiled language extension startup.
 JSON attaches after NativeWindow construction. The existing model stream
 covers documents created during restoration. Provider registration rolls
-back on failure before the window publishes its borrowed references.
-The preview's client lookup, the configuration binding and native resolver
-still need narrower contracts.
+back on failure. LanguageExtensions owns the provider set and shares
+activation between normal startup and the Markdown preview link resolver.
+The preview uses IOpenerService for external links with commands disabled.
+Activation still takes a native resolver, workspace symbols, worker I/O
+and a callback to load settings.
 
 Editor type actions use the selected group’s editor service and resolver.
 The Markdown extension registers its text provider and owns disposal.
@@ -445,8 +452,13 @@ when Explorer is visible. FilesFilter consumes the editor service's
 visible inputs and configuration events. OutlineView resolves the shared Outline registry on first use. Empty
 breadcrumb controls defer the same lookup until a model is needed.
 DocumentSymbolsOutlineCreator resolves the registry, configuration and
-symbol model service at Eventually. The model service binds its timers
-during construction. The sidebar and panel register
+symbol model service at Eventually. Each outline resolves the language and
+marker services when created and observes symbol provider registrations
+without a global Outline refresh. The model service binds its timers
+during construction. PaneCompositePartService forwards opens to the
+registered part. A hidden part reveals itself through Layout and blocks
+nested restoration until the outer open can mount the requested body.
+The sidebar and panel register
 their bodies with PaneCompositePart. Switching composites detaches retained
 content. Reopening Refactor Preview reuses its original button listeners.
 Panel focus is identified by the focused composite. Registered descriptors
@@ -2374,3 +2386,17 @@ completion. Per-result realpath calls suspended progress delivery.
 `9a3aa4dec` preserves the sentinel on the owned directory allocation.
 The earlier complete offline, streaming pager and
 timing results remain scoped to their recorded revisions.
+
+### Composite and language lifetime checkpoint on 2026-12-17
+
+At `86b34ee96` the macOS fast-dev TUI batch passed 2,425 tests with
+96 skips, including the inactive Search result regression. At
+`fdc80db6a` the combined fast-dev compile, test compilation and workbench
+architecture checks passed 127 of 127 steps.
+
+The editor and TUI batch at `78fe78482` passed 4,675 tests with 106 skips
+and one failure. The live editor list case still expected the diff
+breadcrumb factory to be absent until provider activation. The delayed
+registry now allows it to attach with the other diff contributions.
+`c371d6875` removes late attachment and checks the original factory
+survives activation. That assertion awaits the next runtime batch.
