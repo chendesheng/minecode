@@ -1530,6 +1530,7 @@ pub const OutlineView = struct {
             .context = self,
             .mount = outlinePaneMount,
             .render_body = outlinePaneRenderBody,
+            .get_view = Input.getView,
             .handle_key = Input.key,
             .set_focused = struct {
                 fn run(context: *anyopaque, focused: bool) void {

@@ -497,6 +497,7 @@ pub const SCMContribution = struct {
                     try view.render(rect, focused, .{ .show_header = false });
                 }
             }.run,
+            .get_view = ChangesInput.getView,
             .handle_key = ChangesInput.key,
             .set_focused = struct {
                 fn run(context: *anyopaque, focused: bool) void {
@@ -547,6 +548,7 @@ pub const SCMContribution = struct {
                     try view.render(rect, focused);
                 }
             }.run,
+            .get_view = HistoryInput.getView,
             .handle_key = HistoryInput.key,
             .set_focused = struct {
                 fn run(context: *anyopaque, focused: bool) void {

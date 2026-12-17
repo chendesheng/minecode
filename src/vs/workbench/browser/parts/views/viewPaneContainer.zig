@@ -28,6 +28,9 @@ pub const Pane = struct {
     id: []const u8,
     title: []const u8,
     context: *anyopaque,
+    /// A contributed pane normally is the view. A lazy owner supplies
+    /// the same resolver used by its input listeners.
+    get_view: ?*const fn (*anyopaque) ?*anyopaque = null,
     mount: ?*const fn (*anyopaque, *ui.Node) anyerror!void = null,
     render_body: *const fn (context: *anyopaque, rect: ui.Rect, focused: bool) anyerror!void,
     set_icon_presenter: ?*const fn (*anyopaque, ?@import("../../../../platform/theme/common/iconPresentation.zig").IIconPresenter) void = null,
@@ -65,6 +68,10 @@ pub const Pane = struct {
     /// boundary so replacing it never leaves a stale listener.
     pub fn Input(comptime T: type, comptime resolve: fn (*anyopaque) ?*T) type {
         return struct {
+            pub fn getView(ctx: *anyopaque) ?*anyopaque {
+                return resolve(ctx) orelse return null;
+            }
+
             pub fn key(ctx: *anyopaque, event: *ui.KeyEvent) anyerror!bool {
                 const view = resolve(ctx) orelse return false;
                 return view.handleBodyKey(event);
@@ -360,6 +367,18 @@ pub const ViewPaneContainer = struct {
         }
         self.updateBodyVisibility();
         self.updateTitleArea();
+    }
+
+    /// Resolve on demand. Lazy owners can replace their view while the
+    /// pane stays mounted, including during a workspace switch.
+    pub fn getView(self: *const ViewPaneContainer, id: []const u8) ?*anyopaque {
+        if (self.fixed_header) |header| {
+            if (std.mem.eql(u8, header.id, id)) return header.context;
+        }
+        const descriptor = self.model.activeViewDescriptor(id) orelse return null;
+        const pane = &self.panes.items[self.paneIndex(descriptor.id) orelse return null];
+        if (pane.get_view) |get| return get(pane.context);
+        return pane.context;
     }
 
     pub fn setPaneTitle(self: *ViewPaneContainer, id: []const u8, title: []const u8) void {

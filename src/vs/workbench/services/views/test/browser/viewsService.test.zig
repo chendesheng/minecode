@@ -115,6 +115,10 @@ pub fn Tests(comptime Window: type, comptime factory: @import("../../../../brows
             try std.testing.expect(keys.getContextKeyValue("view.outline.visible").boolean);
             try std.testing.expectEqual(view, service.getViewWithId(OutlinePane).?);
             try std.testing.expectEqual(view, service.getActiveViewWithId(OutlinePane).?);
+            const panes = window.workbench.explorer.container.?;
+            try std.testing.expect(panes.getView(OutlinePane.ID) == @as(*anyopaque, view));
+            try std.testing.expect(panes.getView("explorer") == @as(*anyopaque, window.workbench.explorer.view.?));
+            try std.testing.expect(panes.getView("changes") == null);
             try std.testing.expect(service.isViewVisible(OutlinePane.ID));
             try service.closeView(OutlinePane.ID);
             try std.testing.expect(!keys.getContextKeyValue("view.outline.visible").boolean);
@@ -146,6 +150,7 @@ pub fn Tests(comptime Window: type, comptime factory: @import("../../../../brows
             try std.testing.expect(service.getActiveViewWithId(OutlinePane) == null);
             try std.testing.expectEqual(view, service.getViewWithId(OutlinePane).?);
             try window.workbench.setWorkspaceFolders(&.{});
+            try std.testing.expect(panes.getView("explorer") == null);
             try std.testing.expect(service.getViewWithId(SearchView) == null);
             try std.testing.expect(!keys.getContextKeyValue("view." ++ SearchView.ID ++ ".visible").boolean);
             _ = (try service.openView(SearchView, true)).?;

@@ -124,6 +124,7 @@ pub const ExplorerViewPaneContainer = struct {
             .context = self,
             .mount = explorerPaneMount,
             .render_body = explorerPaneRenderBody,
+            .get_view = Input.getView,
             .handle_key = Input.key,
             .set_focused = struct {
                 fn run(context: *anyopaque, focused: bool) void {
