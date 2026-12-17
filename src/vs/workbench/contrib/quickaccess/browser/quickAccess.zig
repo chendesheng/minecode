@@ -320,7 +320,7 @@ pub const QuickAccessService = struct {
         // The terminal InputBox consumes unknown chords at target. Offer the
         // configured Quit binding to the resolver once during capture. Keep
         // Ctrl+P and other picker navigation local.
-        if (self.host.keybindings) |owner| if (owner.current) |bindings| {
+        if (self.host.keybindings) |owner| if (owner.get() catch null) |bindings| {
             if (bindings.softDispatch(event.*).commandId) |id| {
                 if (std.mem.eql(u8, id, "workbench.action.quit")) {
                     _ = bindings.dispatch(event.*);

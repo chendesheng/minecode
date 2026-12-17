@@ -1774,6 +1774,9 @@ test "Workbench: quit binding respects user overrides while quick access is open
     try std.testing.expect(dispatchWindowKey(workbench, &alt_q));
     try std.testing.expect(!workbench.lifecycle.will_shutdown);
     try std.testing.expect(workbench.isQuickAccessOpen());
+    // Reload can invalidate the resolver while the picker owns capture.
+    try workbench.window_keybindings.updateResolver();
+    try std.testing.expect(workbench.window_keybindings.current == null);
     const alt_x = ui.KeyEvent{ .key = .{ .char = 'x' }, .mods = .{ .alt = true } };
     try std.testing.expect(dispatchWindowKey(workbench, &alt_x));
     try std.testing.expect(workbench.lifecycle.will_shutdown);
