@@ -9,7 +9,7 @@ fn expectLine(model: anytype, line: usize, expected: []const u8) !void {
     try std.testing.expectEqualStrings(expected, content.items);
 }
 
-const TestWindow = @import("../vs/workbench/test/browser/workbenchTestServices.zig").TestWindow(@import("../vs/workbench/electron-browser/terminalHost.zig").TerminalWorkbench, @import("../vs/editor/standalone/browser/terminalEditorView.zig").View.createWorkbenchHandle);
+const TestWindow = window_fixture.TestWindow(@import("../vs/workbench/electron-browser/terminalHost.zig").TerminalWorkbench, @import("../vs/editor/standalone/browser/terminalEditorView.zig").View.createWorkbenchHandle);
 const DesktopMain = @import("../vs/workbench/electron-browser/desktop.main.zig").DesktopMain;
 const createEditorHandle = @import("../vs/editor/standalone/browser/terminalEditorView.zig").View.createWorkbenchHandle;
 const git_fixture = @import("gitTestFixture.zig");
@@ -142,23 +142,9 @@ fn closeQuickAccess(workbench: *Workbench) !void {
     try std.testing.expect(!workbench.isQuickAccessOpen());
 }
 
-fn frameText(allocator: Allocator, grid: *const ui.CellGrid) ![]u8 {
-    var text: std.ArrayList(u8) = .empty;
-    errdefer text.deinit(allocator);
-    var row: usize = 0;
-    while (row < grid.rows) : (row += 1) {
-        const line = try grid.rowText(allocator, row);
-        defer allocator.free(line);
-        try text.appendSlice(allocator, line);
-        try text.append(allocator, '\n');
-    }
-    return text.toOwnedSlice(allocator);
-}
+const frameText = window_fixture.frameText;
 
-fn grid_attr_italic(grid: *const ui.CellGrid, col: usize, row: usize) bool {
-    if (row >= grid.rows or col >= grid.cols) return false;
-    return grid.attrs[row * grid.cols + col] & ui.cell.Attr.italic != 0;
-}
+const grid_attr_italic = window_fixture.grid_attr_italic;
 
 fn paneTextAlloc(allocator: Allocator, pane: *@import("../vs/workbench/contrib/mediaPreview/browser/imagePreviewPane.zig").ImagePreviewPane) ![]u8 {
     const root = pane.body.element orelse return allocator.alloc(u8, 0);
@@ -171,10 +157,7 @@ const waitForContributions = TestWindow.waitForContributions;
 const restoreContributions = TestWindow.restoreContributions;
 const eventuallyContributions = TestWindow.eventuallyContributions;
 
-fn dispatchWindowKey(workbench: *Workbench, key: *const ui.KeyEvent) bool {
-    var event = key.*;
-    return ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &event, null);
-}
+const dispatchWindowKey = TestWindow.dispatchWindowKey;
 
 // A native editor default (such as Home) can still run after the window
 // declined the shortcut. Only the listener cancels the keydown.
@@ -15606,7 +15589,8 @@ test "Workbench: SCM headers toggle on click and Load More pages the history" {
     try std.testing.expectEqual(@as(usize, 4), view.rows.items.len);
 }
 
-const seedFile = @import("../vs/workbench/test/browser/workbenchTestServices.zig").seedFile;
+const window_fixture = @import("../vs/workbench/test/browser/workbenchTestServices.zig");
+const seedFile = window_fixture.seedFile;
 
 fn pumpSidebarForTests(workbench: *Workbench) void {
     const sidebar = workbench.explorer.view orelse return;
@@ -15617,27 +15601,16 @@ fn pumpSidebarForTests(workbench: *Workbench) void {
     }
 }
 
-fn dispatchWindowPointer(workbench: *Workbench, sample: ui.MouseEvent) !void {
-    var event = sample;
-    _ = try workbench.ui_window.dispatchMouseAt(&event);
-}
+const dispatchWindowPointer = TestWindow.dispatchWindowPointer;
 
-// Keep the caller's sample intact for tests that reuse coordinates.
-fn dispatchDomPointer(workbench: *Workbench, sample: *const ui.MouseEvent) bool {
-    var event = sample.*;
-    _ = workbench.ui_window.dispatchMouseAt(&event) catch return false;
-    return event.document != null;
-}
+const dispatchDomPointer = TestWindow.dispatchDomPointer;
 
 fn dispatchTabPointer(workbench: *Workbench, mouse: *const ui.MouseEvent) bool {
     var event = mouse.*;
     return workbench.window_events.dispatchPointerInput(workbench.ui_window, &event) catch false;
 }
 
-fn dispatchCapturedPointer(workbench: *Workbench, mouse: *const ui.MouseEvent) bool {
-    defer workbench.window_events.endPointerInput();
-    return workbench.window_events.beginPointerInput(.fromMouse(mouse.*));
-}
+const dispatchCapturedPointer = TestWindow.dispatchCapturedPointer;
 
 fn sendDragMouse(workbench: *Workbench, report: usize, x: usize, y: usize, release: bool) !void {
     var buf: [64]u8 = undefined;
@@ -18390,21 +18363,7 @@ test "Diff editor commands: retained title menu exposes navigation, toggles and 
     try std.testing.expectEqual(pane, wb.activePane().?);
 }
 
-fn chooseContextMenuItem(wb: *Workbench, label: []const u8) !void {
-    const service = &wb.context_menu_service;
-    try std.testing.expect(service.handleKey(&.{ .key = .home }));
-    const count = service.current.?.items.items.len;
-    for (0..count) |_| {
-        if (service.current.?.popup.?.focusedItem()) |item| {
-            if (std.mem.eql(u8, item.label, label)) {
-                try std.testing.expect(service.handleKey(&.{ .key = .enter }));
-                return;
-            }
-        }
-        try std.testing.expect(service.handleKey(&.{ .key = .down }));
-    }
-    return error.TestUnexpectedResult;
-}
+const chooseContextMenuItem = TestWindow.chooseContextMenuItem;
 
 test "Workbench: editor title context uses picked tab keys and sticky pinning" {
     const allocator = std.testing.allocator;

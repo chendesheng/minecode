@@ -17,6 +17,24 @@ pub fn seedFile(allocator: std.mem.Allocator, io: std.Io, tmp: *std.testing.TmpD
     return path;
 }
 
+pub fn frameText(allocator: std.mem.Allocator, grid: *const ui.CellGrid) ![]u8 {
+    var text: std.ArrayList(u8) = .empty;
+    errdefer text.deinit(allocator);
+    var row: usize = 0;
+    while (row < grid.rows) : (row += 1) {
+        const line = try grid.rowText(allocator, row);
+        defer allocator.free(line);
+        try text.appendSlice(allocator, line);
+        try text.append(allocator, '\n');
+    }
+    return text.toOwnedSlice(allocator);
+}
+
+pub fn grid_attr_italic(grid: *const ui.CellGrid, col: usize, row: usize) bool {
+    if (row >= grid.rows or col >= grid.cols) return false;
+    return grid.attrs[row * grid.cols + col] & ui.cell.Attr.italic != 0;
+}
+
 pub fn TestWindow(comptime Window: type, comptime factory: @import("../../browser/parts/editor/editorPane.zig").EditorViewFactory) type {
     return struct {
         const Self = @This();
@@ -38,6 +56,44 @@ pub fn TestWindow(comptime Window: type, comptime factory: @import("../../browse
 
         pub fn createFileSerializer(wb: *Window) @import("../../contrib/files/browser/editors/fileEditorInputTerminal.zig").FileEditorSerializer {
             return .{ .allocator = wb.allocator, .io = wb.io, .undo_store = wb.text_model_resolver.undo_store };
+        }
+
+        pub fn dispatchWindowKey(workbench: *Window, key: *const ui.KeyEvent) bool {
+            var event = key.*;
+            return ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &event, null);
+        }
+
+        pub fn dispatchWindowPointer(workbench: *Window, sample: ui.MouseEvent) !void {
+            var event = sample;
+            _ = try workbench.ui_window.dispatchMouseAt(&event);
+        }
+
+        // Keep the caller's sample intact for tests that reuse coordinates.
+        pub fn dispatchDomPointer(workbench: *Window, sample: *const ui.MouseEvent) bool {
+            var event = sample.*;
+            _ = workbench.ui_window.dispatchMouseAt(&event) catch return false;
+            return event.document != null;
+        }
+
+        pub fn dispatchCapturedPointer(workbench: *Window, mouse: *const ui.MouseEvent) bool {
+            defer workbench.window_events.endPointerInput();
+            return workbench.window_events.beginPointerInput(.fromMouse(mouse.*));
+        }
+
+        pub fn chooseContextMenuItem(wb: *Window, label: []const u8) !void {
+            const service = &wb.context_menu_service;
+            try std.testing.expect(service.handleKey(&.{ .key = .home }));
+            const count = service.current.?.items.items.len;
+            for (0..count) |_| {
+                if (service.current.?.popup.?.focusedItem()) |item| {
+                    if (std.mem.eql(u8, item.label, label)) {
+                        try std.testing.expect(service.handleKey(&.{ .key = .enter }));
+                        return;
+                    }
+                }
+                try std.testing.expect(service.handleKey(&.{ .key = .down }));
+            }
+            return error.TestUnexpectedResult;
         }
 
         pub fn dispatchOverlayPointer(workbench: *Window, event: *ui.MouseEvent) !bool {

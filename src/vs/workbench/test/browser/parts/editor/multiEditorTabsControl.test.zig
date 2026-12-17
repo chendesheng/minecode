@@ -464,11 +464,7 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
     const seedFile = fixture.seedFile;
     const EditorInput = @import("../../../../common/editor/editorInput.zig").EditorInput;
     return struct {
-        fn dispatchDomPointer(workbench: *Workbench, sample: *const ui.MouseEvent) bool {
-            var event = sample.*;
-            _ = workbench.ui_window.dispatchMouseAt(&event) catch return false;
-            return event.document != null;
-        }
+        const dispatchDomPointer = TestWindow.dispatchDomPointer;
 
         test "Workbench: duplicate tab labels show their directories" {
             const allocator = std.testing.allocator;
