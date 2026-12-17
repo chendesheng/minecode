@@ -13502,11 +13502,14 @@ test "Workbench: extensions panel lists, filters, opens and disables; markdown s
     try renderFrame(workbench, &out.writer);
     const link = detail.layout.?.links[0];
     try std.testing.expectEqualStrings("minecode-extension-id:pub.system-ext", link.href);
-    try std.testing.expect(try detail.handleMouse(&.{ .kind = .down, .button = .left, .x = 1 + link.start, .y = 7 + link.row }));
+    const link_origin = detail.body.?.boundingRect();
+    const link_x = link_origin.x.snap() + 1 + link.start;
+    const link_y = link_origin.y.snap() + 7 + link.row;
+    try dispatchWindowPointer(workbench, .{ .kind = .down, .button = .left, .x = link_x, .y = link_y });
     // Link activation is a click (release), not a press; the latter may
     // still become a text-selection drag.
     try std.testing.expect(workbench.activeTab().? == active);
-    try std.testing.expect(try detail.handleMouse(&.{ .kind = .up, .button = .left, .x = 1 + link.start, .y = 7 + link.row }));
+    try dispatchWindowPointer(workbench, .{ .kind = .up, .button = .left, .x = link_x, .y = link_y });
     // Opening a preview is deferred past the originating mouse handler.
     try std.testing.expect(workbench.activeTab().? == active);
     const deadline = time_compat.milliTimestamp(io) + 2_000;

@@ -776,7 +776,27 @@ pub const ExtensionEditor = struct {
         };
     }
 
-    pub fn handleMouse(self: *ExtensionEditor, event: *const ui.MouseEvent) !bool {
+    fn onMouse(context: ?*anyopaque, event: *ui.MouseEvent) void {
+        if (event.default_prevented) return;
+        const self: *ExtensionEditor = @ptrCast(@alignCast(context.?));
+        const body = self.body orelse return;
+        const origin = body.boundingRect();
+        var local = event.*;
+        local.x -|= origin.x.snap();
+        local.y -|= origin.y.snap();
+        if (event.kind == .move) if (event.document.?.defaultView()) |window| {
+            window.pointer = (self.pointerAt(local.x, local.y) catch null) orelse .default;
+        };
+        // The virtual document owns text selection, including link activation
+        // after a release without a drag. Suppress a second DOM selection.
+        event.preventDefault();
+        event.stopPropagation();
+        _ = self.handleDocumentMouse(&local) catch |err| {
+            std.log.warn("Extension editor input failed: {s}", .{@errorName(err)});
+        };
+    }
+
+    fn handleDocumentMouse(self: *ExtensionEditor, event: *const ui.MouseEvent) !bool {
         if (event.kind == .down and event.button == .left) {
             const area: @TypeOf(self.selection_area) = if (self.additionalWidth() > 0 and event.x > self.bodyWidth()) .additional else .body;
             if (!event.mods.shift or area != self.selection_area) self.selection.clear();
@@ -898,7 +918,15 @@ pub const ExtensionEditor = struct {
             return;
         }
         const body = try parent.ownerDocument().createElement(.div);
-        try body.addEventListener(.{ .context = self, .key_down = onKeyDown });
+        try body.addEventListener(.{
+            .context = self,
+            .key_down = onKeyDown,
+            .mouse_down = onMouse,
+            .mouse_move = onMouse,
+            .mouse_up = onMouse,
+            .click = onMouse,
+            .wheel = onMouse,
+        });
         _ = try parent.appendChild(body);
         self.body = body.retain();
     }
