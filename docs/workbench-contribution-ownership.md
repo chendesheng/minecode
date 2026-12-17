@@ -75,7 +75,13 @@ registrations, markers and semantic tokens. The
 at registration. Neither changes the phase counts above.
 
 [ExplorerViewPaneContainer](../src/vs/workbench/contrib/files/browser/explorerViewlet.zig)
-owns the Explorer model and pane descriptors.
+owns the Explorer model, view and pane descriptors. It resolves the
+tree when the descriptor becomes visible and replaces its roots on
+workspace changes. Extensions installs a factory on its registered
+composite. A successful open retains the lists and search header.
+ViewsService resolves the current pane through its descriptor. A
+contributed container borrows its model from ViewDescriptorService
+until deregistration.
 [OutlineView](../src/vs/workbench/contrib/outline/browser/outlinePane.zig)
 creates its pane lazily. SidebarPart and PanelPart register their containers
 with [PaneCompositePart](../src/vs/workbench/browser/parts/paneCompositePart.zig).

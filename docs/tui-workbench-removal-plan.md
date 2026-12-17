@@ -405,8 +405,12 @@ back on failure before the window publishes its borrowed references.
 The preview's client lookup, the configuration binding and native resolver
 still need narrower contracts.
 
-ExplorerViewPaneContainer owns the model and movable pane descriptors,
-OutlineView resolves the shared Outline registry on first use. Empty
+ExplorerViewPaneContainer owns the Explorer instance, model and movable
+pane descriptors. Layout reserves the sidebar width before creating a view.
+A hidden sidebar or a restored Search leaves Explorer unconstructed. A
+workspace folder change releases the old tree and only restarts loading
+when Explorer is visible. FilesFilter consumes the editor service's
+visible inputs and configuration events. OutlineView resolves the shared Outline registry on first use. Empty
 breadcrumb controls defer the same lookup until a model is needed.
 DocumentSymbolsOutlineCreator resolves the registry, configuration and
 symbol model service at Eventually. The model service binds its timers
@@ -430,13 +434,16 @@ without waiting for paint. SCM keeps its local layout aliases but
 identifies Changes and Graph by their registered IDs in service events.
 The Output service observes its view directly. Tasks, extensions and
 channel selection use the same reveal path with caller-selected focus.
-Desktop composition still supplies factory options, sidebar slots and
+Desktop composition still supplies factory options and
 an Output link opener. Search resolves its registered single view on
 first mount. Replacing the workspace releases that view and its service.
 Search Editor can run first and share the service on later reveal.
 The sidebar delivers Search focus and blur directly to the body.
-Extensions uses shared list panes. Its fixed search header and the
-container-level lookup are distinct from those list bodies.
+Extensions constructs its search field and list panes on first open.
+Its fixed search header provides the container-level lookup. ViewsService
+resolves shared panes from the active descriptor and the current container.
+The desktop pointer table and the parallel contributed-view map are gone.
+Contributed containers reuse the descriptor model across unmounts.
 SCMContribution mounts and unregisters Changes and Graph independently
 of Git activation. Group menus follow the visible repository lifetime.
 The Git provider supplies the input command and an observable action

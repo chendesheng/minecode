@@ -1830,7 +1830,11 @@ remains separate from the service's optional delegate.
   through the upstream-shaped `FilesFilter`
   (`src/vs/workbench/contrib/files/browser/views/explorerViewer.zig`): it
   evaluates `files.exclude` per workspace root, applies `!` exceptions and
-  keeps the folders that lead to an exception visible. Entries matched by
+  keeps the folders that lead to an exception visible. An excluded file
+  and its ancestors can remain visible under the closest workspace root
+  while that file is active in any editor group. Inactive tabs do not
+  affect the filter. The view subscribes to changes in visible editors
+  and exclusion settings. Entries matched by
   `.gitignore`/`.ignore` are hidden through the ported `IgnoreFile`
   (`src/vs/workbench/services/search/common/ignoreFile.zig`), including nested
   ignore files and `!` negations; the ignore files themselves stay visible.
@@ -2405,8 +2409,10 @@ remains separate from the service's optional delegate.
   and shared containers. It sets `view.<id>.visible` before the public
   event and clears `focusedView` only when the corresponding view blurs.
   The context service retains generated names for the window lifetime.
-  Search registers a merged single-view body. Extensions uses shared
-  panes for its lists and a separate slot for the container-level lookup.
+  Search registers a merged single-view body. Explorer and Extensions
+  create their trees and lists on first reveal. The Extensions search
+  header supplies the container-level lookup. Shared panes resolve the
+  current view on demand, even after a workspace or provider change.
   `Ctrl-J`
   toggles the panel, `Ctrl-Shift-M` opens/focuses Problems, `Ctrl-Shift-U`
   toggles Output, `Ctrl-Shift-Y` toggles Debug Console and `Alt-Shift-T`

@@ -512,9 +512,22 @@ markers and configuration changes for Outline and breadcrumbs. ViewContainerMode
 
 ViewPaneContainer emits title-area updates from its descriptor and pane events. SidebarPart collects the merged view toolbar and registered container overflow; Search owns its title updates on composite open. SCM registers its own overflow rather than the native window filtering feature-specific command IDs.
 
-ViewsService now resolves registered view IDs, their descriptor containers, active composites and visible bodies through the view descriptor, layout and pane-composite services. The native window registers borrowed view slots instead of branching on contribution IDs; open and close use the same view-container path for moved views. The upstream alternate-window layout modes/auxiliary-bar keybinding test remains unported because neither has a terminal part.
+ViewsService resolves registered view IDs through the descriptor,
+layout and pane-composite services. Shared panes use ViewPaneContainer.getView
+and merged bodies use their view factory. The fixed Extensions header
+provides the terminal container lookup. Graph and Changes retain stored
+layout aliases while exposing their public IDs. A contributed container
+can be hidden, mounted and removed without duplicating its model.
+The auxiliary bar and alternate-window layout modes remain unported.
 
-ExplorerView now handles active-editor reveal through the editor service event and its body-visibility callback. Resource-scoped autoReveal configuration follows IConfigurationService, including configuration-source replacements; the editor opening service and native navigation no longer call Explorer directly. View theme changes are applied on creation and theme events instead of reassigning the palette on every paint.
+ExplorerViewPaneContainer creates its tree on reveal. Layout reserves
+the sidebar independently. The Explorer model follows local path
+components using the disk provider's casing policy. FilesFilter listens
+for visible editor and configuration changes. An excluded file in a
+background tab no longer keeps its parents in the filtered tree.
+ExplorerView handles active-editor reveal through the editor service
+and body visibility. The view reads the current theme on creation and
+receives subsequent theme changes.
 
 Shared Action2 and menu registration now lives in `workbench.common.main.zig`, the explicit Zig equivalent of upstream side-effect imports. The native window supplies only bound contribution instances and extension descriptors, preserving palette order. Existing tab rendering/hit tests (including the baseline close-button setting case) now run at `src/vs/workbench/test/browser/parts/editor/multiEditorTabsControl.test.zig` without exposing private implementation constants.
 
