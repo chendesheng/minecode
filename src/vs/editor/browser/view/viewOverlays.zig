@@ -8,6 +8,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const rendering_context = @import("./renderingContext.zig");
 const view_layer = @import("./viewLayer.zig");
+const ViewPart = @import("./viewPart.zig").ViewPart;
 const dynamic_overlay = @import("./dynamicViewOverlay.zig");
 const viewContext = @import("../../common/viewModel/viewContext.zig");
 const viewport_data = @import("../../common/viewLayout/viewLinesViewportData.zig");
@@ -65,22 +66,43 @@ pub const ViewOverlayLine = struct {
 
 pub const ViewOverlays = struct {
     allocator: Allocator,
-    context: *ViewContext,
+    base: ViewPart,
+    // The text projection uses ViewOverlayLine. Terminal cells instead
+    // consume the prepared typed ranges in the line and margin painters.
+    output: ?*StringBuilder = null,
     dynamic_overlays: std.array_list.Managed(*DynamicViewOverlay),
     lines: VisibleLinesCollection(ViewOverlayLine),
     is_focused: bool = false,
 
-    pub fn init(allocator: Allocator, context: *ViewContext) !*ViewOverlays {
-        const self = try allocator.create(ViewOverlays);
-        errdefer allocator.destroy(self);
+    pub fn init(self: *ViewOverlays, allocator: Allocator, context: *ViewContext) void {
         self.* = .{
             .allocator = allocator,
-            .context = context,
+            .base = undefined,
             .dynamic_overlays = std.array_list.Managed(*DynamicViewOverlay).init(allocator),
-            .lines = undefined,
+            .lines = VisibleLinesCollection(ViewOverlayLine).init(allocator, context.view_layout, .{ .context = self, .create = createLine }),
         };
-        self.lines = VisibleLinesCollection(ViewOverlayLine).init(allocator, context.view_layout, .{ .context = self, .create = createLine });
-        return self;
+        self.base.initWithHandlerContext(context, self, .{
+            .onConfigurationChanged = onConfigurationChanged,
+            .onFlushed = onFlushed,
+            .onFocusChanged = onFocusChanged,
+            .onLinesChanged = onLinesChanged,
+            .onLinesDeleted = onLinesDeleted,
+            .onLinesInserted = onLinesInserted,
+            .onScrollChanged = onScrollChanged,
+            .onTokensChanged = onTokensChanged,
+            .onZonesChanged = onZonesChanged,
+        }, preparePart, renderPart);
+        self.base.should_render_children = shouldRenderChildren;
+    }
+
+    fn preparePart(part: *ViewPart, ctx: *RenderingContext) void {
+        const self: *ViewOverlays = @fieldParentPtr("base", part);
+        self.prepareRender(ctx);
+    }
+
+    fn renderPart(part: *ViewPart, ctx: *RestrictedRenderingContext) !void {
+        const self: *ViewOverlays = @fieldParentPtr("base", part);
+        if (self.output) |out| try self.render(ctx, out);
     }
 
     fn createLine(context: *anyopaque) anyerror!ViewOverlayLine {
@@ -89,73 +111,85 @@ pub const ViewOverlays = struct {
     }
 
     pub fn deinit(self: *ViewOverlays) void {
-        for (self.lines.lines.lines.items) |*line| line.deinit(self.allocator);
+        self.base.deinit();
+        self.lines.lines.flush();
         self.lines.deinit();
         self.dynamic_overlays.deinit();
-        self.allocator.destroy(self);
     }
 
-    pub fn addDynamicOverlay(self: *ViewOverlays, overlay: *DynamicViewOverlay) void {
-        self.dynamic_overlays.append(overlay) catch {};
+    pub fn addDynamicOverlay(self: *ViewOverlays, overlay: *DynamicViewOverlay) !void {
+        try self.dynamic_overlays.append(overlay);
     }
 
-    pub fn shouldRender(self: *ViewOverlays) bool {
-        return shouldRenderChildren(self.dynamic_overlays.items);
-    }
-
-    pub fn shouldRenderChildren(children: []const *DynamicViewOverlay) bool {
-        for (children) |overlay| {
+    fn shouldRenderChildren(part: *const ViewPart) bool {
+        const self: *const ViewOverlays = @fieldParentPtr("base", part);
+        for (self.dynamic_overlays.items) |overlay| {
             if (overlay.handler.shouldRender()) return true;
         }
         return false;
     }
 
-    pub fn onConfigurationChanged(self: *ViewOverlays, event: *const viewEvents.ViewConfigurationChangedEvent) bool {
+    pub fn forceShouldRender(self: *ViewOverlays) void {
+        for (self.dynamic_overlays.items) |overlay| overlay.handler.forceShouldRender();
+    }
+
+    fn onConfigurationChanged(context: *anyopaque, event: *const viewEvents.ViewConfigurationChangedEvent) bool {
+        const self: *ViewOverlays = @ptrCast(@alignCast(context));
         return self.lines.onConfigurationChanged(event);
     }
 
-    pub fn onFlushed(self: *ViewOverlays, event: *const viewEvents.ViewFlushedEvent) bool {
+    fn onFlushed(context: *anyopaque, event: *const viewEvents.ViewFlushedEvent) bool {
+        const self: *ViewOverlays = @ptrCast(@alignCast(context));
         return self.lines.onFlushed(event);
     }
 
-    pub fn onFocusChanged(self: *ViewOverlays, event: *const viewEvents.ViewFocusChangedEvent) bool {
+    fn onFocusChanged(context: *anyopaque, event: *const viewEvents.ViewFocusChangedEvent) bool {
+        const self: *ViewOverlays = @ptrCast(@alignCast(context));
         self.is_focused = event.isFocused;
         return true;
     }
 
-    pub fn onLinesChanged(self: *ViewOverlays, event: *const viewEvents.ViewLinesChangedEvent) bool {
+    fn onLinesChanged(context: *anyopaque, event: *const viewEvents.ViewLinesChangedEvent) bool {
+        const self: *ViewOverlays = @ptrCast(@alignCast(context));
         return self.lines.onLinesChanged(event);
     }
 
-    pub fn onLinesDeleted(self: *ViewOverlays, event: *const viewEvents.ViewLinesDeletedEvent) !bool {
-        return self.lines.onLinesDeleted(event);
+    fn onLinesDeleted(context: *anyopaque, event: *const viewEvents.ViewLinesDeletedEvent) bool {
+        const self: *ViewOverlays = @ptrCast(@alignCast(context));
+        return self.lines.onLinesDeleted(event) catch {
+            self.lines.lines.flush();
+            return true;
+        };
     }
 
-    pub fn onLinesInserted(self: *ViewOverlays, event: *const viewEvents.ViewLinesInsertedEvent) !bool {
-        return self.lines.onLinesInserted(event);
+    fn onLinesInserted(context: *anyopaque, event: *const viewEvents.ViewLinesInsertedEvent) bool {
+        const self: *ViewOverlays = @ptrCast(@alignCast(context));
+        return self.lines.onLinesInserted(event) catch {
+            self.lines.lines.flush();
+            return true;
+        };
     }
 
-    pub fn onScrollChanged(self: *ViewOverlays, event: *const viewEvents.ViewScrollChangedEvent) bool {
+    fn onScrollChanged(context: *anyopaque, event: *const viewEvents.ViewScrollChangedEvent) bool {
+        const self: *ViewOverlays = @ptrCast(@alignCast(context));
         // Upstream `ViewOverlays.onScrollChanged` always requests a redraw in
         // addition to the line collection's own result.
         _ = self.lines.onScrollChanged(event);
         return true;
     }
 
-    pub fn onTokensChanged(self: *ViewOverlays, event: *const viewEvents.ViewTokensChangedEvent) bool {
+    fn onTokensChanged(context: *anyopaque, event: *const viewEvents.ViewTokensChangedEvent) bool {
+        const self: *ViewOverlays = @ptrCast(@alignCast(context));
         return self.lines.onTokensChanged(event);
     }
 
-    pub fn onZonesChanged(self: *ViewOverlays, event: *const viewEvents.ViewZonesChangedEvent) bool {
+    fn onZonesChanged(context: *anyopaque, event: *const viewEvents.ViewZonesChangedEvent) bool {
+        const self: *ViewOverlays = @ptrCast(@alignCast(context));
         return self.lines.onZonesChanged(event);
     }
 
     pub fn prepareRender(self: *ViewOverlays, context: *const RenderingContext) void {
-        prepareChildren(self.dynamic_overlays.items, context);
-    }
-
-    pub fn prepareChildren(children: []const *DynamicViewOverlay, context: *const RenderingContext) void {
-        for (children) |overlay| {
+        for (self.dynamic_overlays.items) |overlay| {
             if (!overlay.handler.shouldRender()) continue;
             overlay.prepareRender(context);
             overlay.handler.onDidRender();
@@ -303,7 +337,8 @@ test "view overlays concatenate dynamic overlays per line" {
     const allocator = std.testing.allocator;
     var configuration = editor_configuration.IEditorConfiguration{ .is_simple_widget = false, .context_menu_id = actions.menu_ids.EditorContext };
     var context = ViewContext.init(&configuration, theme, model);
-    const overlays = try ViewOverlays.init(allocator, &context);
+    var overlays: ViewOverlays = undefined;
+    overlays.init(allocator, &context);
     defer overlays.deinit();
     const scroll_event = viewEvents.ViewScrollChangedEvent{
         .scrollWidth = 0,
@@ -315,12 +350,12 @@ test "view overlays concatenate dynamic overlays per line" {
         .scrollHeightChanged = false,
         .scrollTopChanged = true,
     };
-    try std.testing.expect(overlays.onScrollChanged(&scroll_event));
+    try std.testing.expect(ViewOverlays.onScrollChanged(&overlays, &scroll_event));
 
     var first = Overlay{ .base = undefined, .text = "A" };
     first.base.init(&context, .{}, Overlay.prepare, Overlay.render);
     defer first.base.deinit();
-    overlays.addDynamicOverlay(&first.base);
+    try overlays.addDynamicOverlay(&first.base);
 
     const offsets = [_]f64{ 0, 20 };
     const viewport = @import("../../common/viewLayout/viewLinesViewportData.zig").ViewportData{
@@ -347,27 +382,28 @@ test "view overlays concatenate dynamic overlays per line" {
             }
         }.f,
     };
-    const rendering = RenderingContext.init(layout, &viewport, view_lines);
-    const restricted = restricted_context_from(rendering);
+    var rendering = RenderingContext.init(layout, &viewport, view_lines);
+    var restricted = restricted_context_from(rendering);
     var sb = try StringBuilder.init(allocator, 32);
     defer sb.deinit();
 
-    overlays.prepareRender(&rendering);
+    overlays.output = &sb;
+    overlays.base.prepareRender(&rendering);
     try std.testing.expectEqual(@as(usize, 1), first.prepared);
-    try overlays.render(&restricted, &sb);
+    try overlays.base.render(&restricted);
     try std.testing.expectEqualStrings("AA", sb.build());
 
     var second = Overlay{ .base = undefined, .text = "B" };
     second.base.init(&context, .{}, Overlay.prepare, Overlay.render);
     defer second.base.deinit();
-    overlays.addDynamicOverlay(&second.base);
+    try overlays.addDynamicOverlay(&second.base);
     sb.reset();
-    try overlays.render(&restricted, &sb);
+    try overlays.base.render(&restricted);
     try std.testing.expectEqualStrings("ABAB", sb.build());
 
     first.text = "C";
     sb.reset();
-    try overlays.render(&restricted, &sb);
+    try overlays.base.render(&restricted);
     try std.testing.expectEqualStrings("CBCB", sb.build());
 }
 

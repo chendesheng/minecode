@@ -1925,10 +1925,10 @@ pub fn EditorTests(comptime editor_factory: type) type {
             // Both decoration overlays are registered and expose the prepared data.
             var found_line_decorations = false;
             var found_whole_line = false;
-            for (host.view.margin_overlays.items) |overlay| {
+            for (host.view.margin_overlays.dynamic_overlays.items) |overlay| {
                 if (overlay == &host.line_decorations.base) found_line_decorations = true;
             }
-            for (host.view.content_overlays.items) |overlay| {
+            for (host.view.content_overlays.dynamic_overlays.items) |overlay| {
                 try std.testing.expect(overlay != &host.line_decorations.base);
                 if (overlay == &host.decorations_overlay.base) found_whole_line = true;
             }

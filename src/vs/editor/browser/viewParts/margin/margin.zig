@@ -29,7 +29,6 @@ const events = @import("../../../common/viewEvents.zig");
 const ViewContext = @import("../../../common/viewModel/viewContext.zig").ViewContext;
 const ViewPart = @import("../../view/viewPart.zig").ViewPart;
 const ViewOverlays = @import("../../view/viewOverlays.zig").ViewOverlays;
-const DynamicViewOverlay = @import("../../view/dynamicViewOverlay.zig").DynamicViewOverlay;
 const rendering = @import("../../view/renderingContext.zig");
 const RetainedViewPartHost = editorBrowser.RetainedViewPartHost;
 /// Borrowed terminal gutter geometry and line projection for the current render.
@@ -126,7 +125,7 @@ const QuickDiffMarker = struct {
 /// and rebuilds only that row's box subtree. Geometry changes reset the row set.
 pub const TerminalMargin = struct {
     base: ViewPart = undefined,
-    overlays: ?*const std.array_list.Managed(*DynamicViewOverlay) = null,
+    overlays: ?*const ViewOverlays = null,
     glyphs: *const GlyphMarginWidgets = undefined,
     target: ?RenderTarget = null,
     allocator: std.mem.Allocator,
@@ -218,7 +217,7 @@ pub const TerminalMargin = struct {
 
     // The terminal projects MarginViewOverlays and the glyph widgets onto
     // the same rows. Collect the margin before either clears its request.
-    pub fn attach(self: *TerminalMargin, context: *ViewContext, overlays: *const std.array_list.Managed(*DynamicViewOverlay), glyphs: *const GlyphMarginWidgets) void {
+    pub fn attach(self: *TerminalMargin, context: *ViewContext, overlays: *const ViewOverlays, glyphs: *const GlyphMarginWidgets) void {
         self.overlays = overlays;
         self.glyphs = glyphs;
         self.base.init(context, .{
@@ -249,13 +248,10 @@ pub const TerminalMargin = struct {
 
     fn shouldRenderChildren(part: *const ViewPart) bool {
         const self: *const TerminalMargin = @fieldParentPtr("base", part);
-        return self.glyphs.base.shouldRender() or ViewOverlays.shouldRenderChildren(self.overlays.?.items);
+        return self.glyphs.base.shouldRender() or self.overlays.?.base.shouldRender();
     }
 
-    fn prepareRender(part: *ViewPart, ctx: *rendering.RenderingContext) void {
-        const self: *TerminalMargin = @fieldParentPtr("base", part);
-        ViewOverlays.prepareChildren(self.overlays.?.items, ctx);
-    }
+    fn prepareRender(_: *ViewPart, _: *rendering.RenderingContext) void {}
 
     fn renderPart(part: *ViewPart, _: *rendering.RestrictedRenderingContext) anyerror!void {
         const self: *TerminalMargin = @fieldParentPtr("base", part);

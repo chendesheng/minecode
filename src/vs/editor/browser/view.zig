@@ -58,8 +58,8 @@ pub const View = struct {
     /// Parts collected after the text pass and prepared/rendered by the host
     /// in the upstream coordinated-rendering stages.
     pending_parts: std.array_list.Managed(*ViewPart),
-    content_overlays: std.array_list.Managed(*DynamicViewOverlay),
-    margin_overlays: std.array_list.Managed(*DynamicViewOverlay),
+    content_overlays: ViewOverlays,
+    margin_overlays: ViewOverlays,
     is_focused: bool = false,
     handler: ViewEventHandler = .{},
     render_scheduled: bool = true,
@@ -76,8 +76,8 @@ pub const View = struct {
             .view_zones = view_zones_mod.ViewZones.init(allocator),
             .view_parts = std.array_list.Managed(*ViewPart).init(allocator),
             .pending_parts = std.array_list.Managed(*ViewPart).init(allocator),
-            .content_overlays = std.array_list.Managed(*DynamicViewOverlay).init(allocator),
-            .margin_overlays = std.array_list.Managed(*DynamicViewOverlay).init(allocator),
+            .content_overlays = undefined,
+            .margin_overlays = undefined,
         };
         // Upstream registers the `View` handler first so it can update the
         // shared view context (theme, layout) before the other parts read it.
@@ -85,6 +85,8 @@ pub const View = struct {
         context.addEventHandler(&self.handler);
         self.overlay_widgets.view_layout = context.view_layout;
         self.view_lines.init(allocator, context);
+        self.content_overlays.init(allocator, context);
+        self.margin_overlays.init(allocator, context);
     }
 
     pub fn deinit(self: *View) void {
@@ -105,12 +107,20 @@ pub const View = struct {
         try self.view_parts.append(part);
     }
 
+    fn addOverlay(self: *View, group: *ViewOverlays, overlay: *DynamicViewOverlay) !void {
+        // Register each container in construction order with its first child.
+        const first = group.dynamic_overlays.items.len == 0;
+        if (first) try self.view_parts.ensureUnusedCapacity(1);
+        try group.addDynamicOverlay(overlay);
+        if (first) self.view_parts.appendAssumeCapacity(&group.base);
+    }
+
     pub fn addContentOverlay(self: *View, overlay: *DynamicViewOverlay) !void {
-        try self.content_overlays.append(overlay);
+        try self.addOverlay(&self.content_overlays, overlay);
     }
 
     pub fn addMarginOverlay(self: *View, overlay: *DynamicViewOverlay) !void {
-        try self.margin_overlays.append(overlay);
+        try self.addOverlay(&self.margin_overlays, overlay);
     }
 
     pub fn getViewLines(self: *View) *ViewLines {
@@ -270,12 +280,12 @@ pub const View = struct {
     }
 
     /// View.render(now, everything) forces every part for a full redraw.
-    /// Dynamic overlays are separate from ViewPart in the cell renderer.
+    /// A full redraw also rebuilds the prepared dynamic overlay ranges.
     pub fn forceShouldRender(self: *View) void {
         self.view_lines.forceShouldRender();
         for (self.view_parts.items) |part| part.handler.forceShouldRender();
-        for (self.content_overlays.items) |overlay| overlay.handler.forceShouldRender();
-        for (self.margin_overlays.items) |overlay| overlay.handler.forceShouldRender();
+        self.content_overlays.forceShouldRender();
+        self.margin_overlays.forceShouldRender();
         self.scheduleRender();
     }
 
@@ -305,8 +315,7 @@ pub const View = struct {
     fn hasDirtyParts(self: *const View) bool {
         if (self.view_lines.shouldRender()) return true;
         for (self.view_parts.items) |part| if (part.shouldRender()) return true;
-        // Dynamic overlays are registered separately in the terminal view.
-        return ViewOverlays.shouldRenderChildren(self.content_overlays.items);
+        return false;
     }
 
     /// Upstream coordinated-rendering stage 2: render the text lines and
@@ -321,11 +330,9 @@ pub const View = struct {
         try self.getViewPartsToRender();
     }
 
-    /// Upstream coordinated-rendering stage 3: prepare the content overlays
-    /// and collected view parts.
+    /// Upstream coordinated-rendering stage 3: prepare the collected view parts.
     pub fn prepareRender(self: *View, viewport: *const ViewportData) void {
         var rendering = RenderingContext.init(self.context.view_layout, viewport, self.view_lines.interface());
-        ViewOverlays.prepareChildren(self.content_overlays.items, &rendering);
         for (self.pending_parts.items) |part| part.prepareRender(&rendering);
     }
 
@@ -729,6 +736,7 @@ test "view fans configuration and focus events out to parts and overlays" {
     const focus_event = view_events.ViewFocusChangedEvent{ .isFocused = true };
     fixture.view_model.dispatchFocus(&focus_event);
     try testing.expectEqual(@as(usize, 1), part.focus_events);
+    try testing.expect(view.content_overlays.is_focused and view.margin_overlays.is_focused);
 }
 
 test "view exposes line widths, cell offsets and width cache reset" {
