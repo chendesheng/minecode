@@ -623,7 +623,7 @@ fn openInitialEditors(
             for (request.files) |file| {
                 try workbench.editor_opening.openPathWithOptions(file.path, .{
                     .force_text = file.force_text,
-                    .selection_utf16 = if (file.selection) |pos| .init(pos.line, pos.column) else null,
+                    .selection_utf16 = if (file.selection) |pos| .init(pos.start_line_number, pos.start_column) else null,
                 });
             }
         }

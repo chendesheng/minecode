@@ -19,11 +19,7 @@ pub fn appendDefaultPath(allocator: Allocator, paths: *std.ArrayList([]const u8)
 /// Local subset of WindowsMainService.getPathsToOpen. Strings and lists
 /// borrow the launch arena, or the previous window's state during reload.
 pub const PathsToOpen = struct {
-    pub const File = struct {
-        path: []const u8,
-        selection: ?struct { line: usize, column: usize } = null,
-        force_text: bool = false,
-    };
+    pub const File = @import("../../window/common/window.zig").IPath;
     pub const Diff = struct { original: []const u8, modified: []const u8 };
     pub const Merge = struct {
         input1: []const u8,
@@ -139,7 +135,7 @@ fn classifyPaths(
         try files.append(allocator, .{
             .path = path,
             .selection = if (stat != null and line != 0)
-                .{ .line = line, .column = @max(parsed.column orelse 1, 1) }
+                .point(line, @max(parsed.column orelse 1, 1))
             else
                 null,
             .force_text = options.editor,
@@ -262,11 +258,11 @@ test "local launch resolves goto before classifying folders and keeps one-based 
     try std.testing.expectEqual(1, request.folders.len);
     try std.testing.expectEqual(4, request.files.len);
     for (request.files) |file| try std.testing.expectEqualStrings(file_path, file.path);
-    try std.testing.expectEqual(33, request.files[0].selection.?.line);
-    try std.testing.expectEqual(34, request.files[0].selection.?.column);
-    try std.testing.expectEqual(7, request.files[1].selection.?.line);
-    try std.testing.expectEqual(1, request.files[1].selection.?.column);
-    try std.testing.expectEqual(1, request.files[2].selection.?.column);
+    try std.testing.expectEqual(33, request.files[0].selection.?.start_line_number);
+    try std.testing.expectEqual(34, request.files[0].selection.?.start_column);
+    try std.testing.expectEqual(7, request.files[1].selection.?.start_line_number);
+    try std.testing.expectEqual(1, request.files[1].selection.?.start_column);
+    try std.testing.expectEqual(1, request.files[2].selection.?.start_column);
     try std.testing.expect(request.files[3].selection == null);
     const alternate = try PathsToOpen.extractPathsFromCLI(a, io, &.{ paths[0], file_path, paths[2], paths[3], paths[4] }, .{ .goto = true });
     try std.testing.expect(!std.mem.eql(u8, request.empty_window_id, alternate.empty_window_id));
