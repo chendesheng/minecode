@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `a288e763d`.
+This snapshot covers the 2026-12-17 working tree based on `19cb3974d`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -538,6 +538,25 @@ row action visibility. The SCM stylesheet (`contrib/scm/browser/media/scm.css`,
 lines 190–205) uses focus and selection to style graph SVGs. Neither
 stylesheet determines activation order. The lifecycle tests above do
 not establish visual parity for row actions or graph strokes.
+
+### Markdown preview input
+
+The old pane adapter translated the group rectangle and called the
+preview delegate even when the window had already targeted its body.
+The pin registers document listeners in
+`extensions/markdown-language-features/preview-src/index.ts` for links
+and double-click source navigation. Its `preview.ts` message handler checks
+the active resource. These handlers depend on the target and the current
+preview, independently of how the theme styles the link.
+
+`EditorPart.onPaneMouse` now yields to the mounted preview body before
+group coordinate conversion. `ViewBody.mountWithListener` preserves the
+listener on reparenting. `Surface.onMouse` rejects an obsolete body after
+a source switch. Only the extension translates virtual row coordinates.
+The window resolves the pointer from the rendered link or text box.
+The mounted preview cases send presses, motion, releases and wheel events
+through the window. Browser navigation and OS selection are represented
+by the opener service and virtual selection provider.
 
 ## Migration ledger
 

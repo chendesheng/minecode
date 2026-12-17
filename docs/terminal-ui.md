@@ -1504,10 +1504,12 @@ breadcrumbs, breadcrumb picker, terminal tabs, notifications, quick pick,
 dialogs and views are DOM nodes and declare their own pointers. The sash cursors come from the hand-ported `sash_css.zig`
 sheet, which also styles the find widget's resize node. For sidebar and editor
 sashes the workbench paints the `sash.hoverBorder` color on the divider when
-hovered or grabbed. `app.zig` resets the shape to `default` before routing each
-mouse move and calls `Workbench.updateMousePointer` for the pane
-under the pointer (`Tab.pointerAt` covers the editor, Markdown preview,
-image pane and diff widget). A side preview occupies a regular editor group.
+hovered or grabbed. `Window.dispatchMouseAt` resets the shape before each
+move. If the control leaves the default shape, the window reads the pointer
+from the hit box after dispatch. Markdown links and text use this path.
+The preview body converts the original window sample to its virtual row
+coordinates. Composite panes that still handle local events can supply a
+shape through `Tab.pointerAt`. A side preview occupies a regular editor group.
 The editor grid positions its divider and the UI box tree hit-tests it.
 
 A native keydown starts at the focused element. A forwarded key can also

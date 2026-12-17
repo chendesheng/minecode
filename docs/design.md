@@ -1651,9 +1651,10 @@ plain-text view without Markdown, avatars, nested hovers or commands.
 
 The retained terminal editor element and the panel tabbed view send input
 to the same live TerminalInstance. The VT encoder replaces browser xterm
-input handling and resets its held button on focus change. Markdown preview
-links and source clicks go through the current preview delegate, replacing
-the extension webview message transport. The preview receives clipboard
+input handling and resets its held button on focus change. The Markdown
+preview body receives key, wheel and pointer events. It maps window cells
+to its virtual rows and sends completed links and source clicks to the
+current preview delegate, replacing the extension webview message transport. The preview receives clipboard
 access from its manager. Search Editor focuses the query on opening and
 receives events through the mounted form before the next paint. Expanding
 the pattern inputs emits a height change and updates the results inset
