@@ -98,12 +98,11 @@ pub const GotoDefinitionAtPositionEditorContribution = struct {
 
     fn gotoDefinition(accessor: @import("../../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor, self: *@This(), side: bool) !void {
         const navigation = accessor.get(commands.SymbolNavigationActionHost.service_id) catch return;
-        if (navigation.host.active_editor(navigation.host.context) != self.editor) return;
         var action = commands.definition;
         action.mute_message = true;
         action.open_to_side = side;
         action.open_in_peek = !side and self.editor.contribution_options.definition_link_opens_in_peek and !self.editor.in_reference_search_editor;
-        _ = try navigation.runEditorCommand(&action);
+        _ = try navigation.runInEditor(self.editor, &action);
     }
 
     pub fn startFindDefinition(self: *@This(), p: Position) !void {

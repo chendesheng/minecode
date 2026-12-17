@@ -390,8 +390,11 @@ pub const SymbolNavigationActionHost = struct {
     }
 
     pub fn runEditorCommand(self: *SymbolNavigationActionHost, action: *const ActionDescriptor) !bool {
+        return self.runInEditor(self.activeEditor() orelse return false, action);
+    }
+
+    pub fn runInEditor(self: *SymbolNavigationActionHost, editor: *Editor, action: *const ActionDescriptor) !bool {
         self.cancelNavigation();
-        const editor = self.activeEditor() orelse return false;
         const features = self.language_features.* orelse return false;
         if (self.quick_input.isVisible()) self.quick_input.hide();
 
