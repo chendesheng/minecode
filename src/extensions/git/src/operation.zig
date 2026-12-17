@@ -80,6 +80,12 @@ pub const Operation = struct {
     ref_label: ?[]const u8 = null,
 };
 
+/// OperationResult is borrowed during synchronous event delivery.
+pub const OperationResult = struct {
+    operation: Operation,
+    failure: ?anyerror = null,
+};
+
 pub fn checkout(ref_label: ?[]const u8) Operation {
     return .{ .kind = .checkout, .blocking = true, .show_progress = true, .ref_label = ref_label };
 }

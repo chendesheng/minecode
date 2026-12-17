@@ -2,7 +2,7 @@
 // Git runs in process. Only the optional JS API consumer crosses the RPC
 // boundary. Host restarts detach listeners without closing repositories.
 const rpc = @import("../../services/extensions/common/rpcProtocol.zig");
-const Kind = @import("../../../../extensions/git/src/operation.zig").Kind;
+const OperationResult = @import("../../../../extensions/git/src/operation.zig").OperationResult;
 const std = @import("std");
 const api = @import("../../../../extensions/git/src/api/api1.zig");
 const Repository = @import("../../../../extensions/git/src/repository.zig").Repository;
@@ -68,8 +68,8 @@ pub const MainThreadGitExtensionService = struct {
             try self.owner.send(self.owner.context, "_minecode.git.input", &.{ .{ .string = self.repo.root }, .{ .string = input.value() } });
         }
 
-        fn operationEnded(kind: Kind, self: *Listener) !void {
-            const event: []const u8 = switch (kind) {
+        fn operationEnded(result: OperationResult, self: *Listener) !void {
+            const event: []const u8 = switch (result.operation.kind) {
                 .commit => "commit",
                 .checkout, .checkout_tracking => "checkout",
                 else => return,

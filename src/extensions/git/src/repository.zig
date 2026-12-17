@@ -564,7 +564,7 @@ pub const Repository = struct {
     on_resources: Emitter(void),
     on_change: Emitter(void),
     on_did_run_git_status: Emitter(void),
-    on_did_run_operation: Emitter(operation_mod.Kind),
+    on_did_run_operation: Emitter(operation_mod.OperationResult),
     on_did_change_input: Emitter(void),
     input_subscription: ?@import("../../../vs/base/common/event.zig").SignalSubscription = null,
     on_did_change_original_resource: Emitter(std.Uri),
@@ -636,7 +636,7 @@ pub const Repository = struct {
             .on_resources = Emitter(void).init(allocator),
             .on_change = Emitter(void).init(allocator),
             .on_did_run_git_status = Emitter(void).init(allocator),
-            .on_did_run_operation = Emitter(operation_mod.Kind).init(allocator),
+            .on_did_run_operation = Emitter(operation_mod.OperationResult).init(allocator),
             .on_did_change_input = Emitter(void).init(allocator),
             .on_did_change_original_resource = Emitter(std.Uri).init(allocator),
             .on_groups = Emitter(void).init(allocator),
@@ -890,7 +890,10 @@ pub const Repository = struct {
         // The handler can suspend here while joining a watcher status request.
         queued.handler.complete(queued.handler.context, result);
         self.operations.end(queued.operation);
-        self.on_did_run_operation.fire(queued.operation.kind) catch {};
+        self.on_did_run_operation.fire(.{
+            .operation = queued.operation,
+            .failure = if (result) |_| null else |err| err,
+        }) catch {};
         self.operation_job = null;
         std.heap.page_allocator.destroy(job);
         queued.destroy(self.allocator);
