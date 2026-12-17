@@ -228,6 +228,11 @@ test "Search View: result body is DOM and keeps focus, hover and status link out
             search_view.open_in_editor_rect.y.snap(),
         ));
     }
+    try std.testing.expect(!search_view.controller.last_focus_input);
+    search_view.onVisibilityChanged(false);
+    try std.testing.expect(search_view.hovered_row == null);
+    try std.testing.expect(!search_view.results_hovered);
+    try std.testing.expect(search_view.controller.last_focus_input);
 }
 
 test "Search View: shared result tree expands and collapses retained rows" {

@@ -232,6 +232,10 @@ pub const SearchView = struct {
         return self.panel_focused;
     }
 
+    pub fn onVisibilityChanged(self: *SearchView, visible: bool) void {
+        if (!visible) self.last_focus_input = true;
+    }
+
     pub fn focusView(self: *SearchView) void {
         self.panel_focused = true;
         if (self.last_focus_input or !self.hasSearchResults()) {

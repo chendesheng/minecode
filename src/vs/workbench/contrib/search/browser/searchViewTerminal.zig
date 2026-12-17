@@ -1320,6 +1320,11 @@ pub const SearchView = struct {
         return true;
     }
 
+    pub fn onVisibilityChanged(self: *SearchView, visible: bool) void {
+        self.controller.onVisibilityChanged(visible);
+        if (!visible) self.clearHover();
+    }
+
     pub fn clearHover(self: *SearchView) void {
         self.hovered_row = null;
         self.results_hovered = false;
@@ -2589,7 +2594,7 @@ pub const SearchWindow = struct {
     pub fn compositeBody(self: *SearchWindow) composite.CompositeBody {
         return .{
             .context = self,
-            .single_view = .{ .id = SearchView.ID, .context = self, .get = getView },
+            .single_view = .{ .id = SearchView.ID, .context = self, .get = getView, .set_visible = setBodyVisible },
             .mount = mountBody,
             .layout_controls = layoutControls,
             .layout = layoutBody,
@@ -2632,6 +2637,11 @@ pub const SearchWindow = struct {
     fn focusBody(context: *anyopaque) void {
         const self: *SearchWindow = @ptrCast(@alignCast(context));
         if (self.view) |view| view.focus();
+    }
+
+    fn setBodyVisible(context: *anyopaque, visible: bool) void {
+        const self: *SearchWindow = @ptrCast(@alignCast(context));
+        if (self.view) |view| view.onVisibilityChanged(visible);
     }
 
     fn setBodyFocused(context: *anyopaque, focused: bool) void {

@@ -391,6 +391,8 @@ pub const ViewPaneContainer = struct {
         self.visible = visible;
         if (!visible) {
             self.setFocused(false);
+            self.clearHover();
+            self.sash_hovered = null;
             self.cancelHeaderDrag();
             self.cancelSashDrag();
             if (self.element) |element| element.remove();

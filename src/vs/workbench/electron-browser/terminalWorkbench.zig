@@ -2400,10 +2400,6 @@ pub const TerminalWorkbench = struct {
 
     fn openActivity(self: *TerminalWorkbench, id: []const u8, focus: bool) !void {
         if (self.sidebar_part.activity_bar == null) try self.prepareSidebarFromWorkspace();
-        // Switching the visible view container invalidates the hover state
-        // painted by the previous one.
-        self.clearSidebarViewHover();
-        if (self.activeSidebarViewContainer()) |container| container.cancelHeaderDrag();
         _ = try self.activity_bar_part.setActive(id);
         _ = try self.sidebar_part.openPaneCompositeWithFocus(id, focus);
         try self.setSidebarVisible(true);
@@ -3163,11 +3159,6 @@ pub const TerminalWorkbench = struct {
     fn focusEditorAfterTransfer(context: *anyopaque) void {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         self.setFocus(.editor);
-    }
-
-    pub fn clearSidebarViewHover(self: *TerminalWorkbench) void {
-        if (self.activeSidebarViewContainer()) |container| container.clearHover();
-        if (self.search_window.view) |view| view.clearHover();
     }
 
     pub fn activeSidebarViewContainer(self: *const TerminalWorkbench) ?*view_pane_container_mod.ViewPaneContainer {
