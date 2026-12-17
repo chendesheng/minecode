@@ -18849,3 +18849,32 @@ test "Workbench: Git diff reads the resolved working document without a file tab
     try std.testing.expectEqual(reference.object.textEditorModel, diff.widget.modified_editor.model);
     try expectLine(diff.widget.modified_editor.model, 1, "live text");
 }
+
+test "Workbench: copying a terminal editor opens an independent session in the target group" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const window = try TestWindow.init(allocator, io, &.{}, 120, 28);
+    defer window.deinit();
+    const wb = window.workbench;
+    const service = try TerminalService.init(allocator, io, .{ .launch = launchTestTerminal });
+    try wb.terminal_controller.attachService(service);
+    wb.commands.execute(terminal_ids.new) catch |err| switch (err) {
+        error.PtyOpenFailed => return error.SkipZigTest,
+        else => return err,
+    };
+    const instance = service.active().?;
+    try wb.commands.execute(terminal_ids.move_to_editor);
+    const source = wb.activePane().?;
+    const original = source.activeTab().?;
+    const target = try wb.part.addGroup(source, .RIGHT);
+    const copy = try target.copyEditor(original, .{ .pinned = true }, wb.group_actions.transfer.copy);
+    try std.testing.expectEqual(copy, target.activeTab().?);
+    try std.testing.expectEqual(original, source.activeTab().?);
+    const Input = @import("../vs/workbench/contrib/terminal/browser/terminalEditorInput.zig").TerminalEditorInput;
+    try std.testing.expect(Input.instanceOf(copy.input).? != instance);
+    try std.testing.expectEqual(2, wb.terminal_controller.count());
+    try wb.group_actions.closeEditor(target, copy);
+    try std.testing.expectEqual(1, wb.terminal_controller.count());
+    try std.testing.expectEqual(instance, Input.instanceOf(original.input).?);
+}
