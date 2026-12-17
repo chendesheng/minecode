@@ -990,7 +990,7 @@ pub const Picker = struct {
     file: ?*FilePicker = null,
     outline: ?*OutlinePicker = null,
     file_host: FileHost,
-    chords: ?struct { context: *anyopaque, active: *const fn (*anyopaque) bool } = null,
+    keybindings: ?*@import("../../../services/keybinding/browser/keybindingService.zig").WindowKeybindings = null,
     outline_host: OutlineHost,
     theme: ?*const theme_colors_mod.ThemeColors = null,
     /// Focus ownership reported to `IListService`. The shared `list.*` commands
@@ -1665,7 +1665,7 @@ pub const Picker = struct {
         const self: *Picker = @ptrCast(@alignCast(ctx.?));
         // Let the original event bubble to the window keybinding service.
         // A chord continuation takes precedence over tree navigation.
-        if (self.chords) |chords| if (chords.active(chords.context)) return;
+        if (self.keybindings) |bindings| if (bindings.inChordMode()) return;
         if (self.handleKey(event)) {
             event.preventDefault();
             event.stopPropagation();

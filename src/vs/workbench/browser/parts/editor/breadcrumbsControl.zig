@@ -794,7 +794,7 @@ pub const BreadcrumbsControlCollection = struct {
         commands: *const @import("../../../../platform/commands/common/commands.zig").CommandRegistry,
         layout_service: *const @import("../../../services/layout/browser/layoutService.zig").IWorkbenchLayoutService,
         focus_breadcrumbs: *const fn (*anyopaque) void,
-        in_chord_mode: ?*const fn (*anyopaque) bool = null,
+        keybindings: ?*@import("../../../services/keybinding/browser/keybindingService.zig").WindowKeybindings = null,
         editor_resolver: ?IEditorResolverService = null,
         context_view: ?@import("../../../../platform/contextview/browser/contextView.zig").IContextViewService = null,
         context_menu: ?context_menus.IContextMenuService = null,
@@ -1075,7 +1075,7 @@ pub const BreadcrumbsControlCollection = struct {
             .did_hide = pickerDidHide,
         });
         self.picker = picker;
-        if (self.host.in_chord_mode) |in_chord_mode| picker.chords = .{ .context = self.host.context, .active = in_chord_mode };
+        picker.keybindings = self.host.keybindings;
         picker.setThemeColors(self.theme);
         try picker.registerList(self.host.list_service);
         const anchor_y = pane.rect.y.snap() + pane.titleHeight();

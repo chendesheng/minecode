@@ -43,7 +43,6 @@ const Io = std.Io;
 const ui = @import("ui");
 const list_service = @import("../../platform/list/browser/listService.zig");
 const list_search_mod = @import("../../platform/list/browser/listSearch.zig");
-const keybinding_resolver = @import("../../platform/keybinding/common/keybindingResolver.zig");
 const editor_drop_target = @import("../browser/parts/editor/editorDropTarget.zig");
 const editor_group_view = @import("../browser/parts/editor/editorGroupView.zig");
 const editor_part = @import("../browser/parts/editor/editorPart.zig");
@@ -483,7 +482,13 @@ pub const TerminalWorkbench = struct {
         surface.setCellBorders(false);
         surface.border_capabilities = .{};
         self.focus = .editor;
-        self.list_search_controller = .{ .host = listSearchHost(self) };
+        self.list_search_controller = .{ .host = .{
+            .context = &self.window_keybindings,
+            .lists = &self.lists,
+            .window = self.ui_window,
+            .resolve_key = keybinding_service.WindowKeybindings.resolveKey,
+            .context_keys = &self.context_keys,
+        } };
         self.explorer.folders_listener = null;
         self.explorer.container = null;
         self.explorer.view = null;
@@ -581,7 +586,7 @@ pub const TerminalWorkbench = struct {
         self.action_widget_api = self.action_widget_service.interface();
         errdefer self.action_widget_service.deinit();
         try self.action_widget_service.bindContextKeys(self.context_keys.interface());
-        self.accessible_view = .init(allocator, io, view_factory, .{ .context = self, .request_frame = requestWorkbenchFrame, .lookup_keybinding = accessibilityKeybindingLabel, .visibility_changed = accessibilityVisibilityChanged, .resolve_key = resolveWindowKey, .window = &self.window_events });
+        self.accessible_view = .init(allocator, io, view_factory, .{ .context = self, .request_frame = requestWorkbenchFrame, .lookup_keybinding = accessibilityKeybindingLabel, .visibility_changed = accessibilityVisibilityChanged, .keybindings = &self.window_keybindings, .window = &self.window_events });
         errdefer self.accessible_view.deinit();
         try self.accessible_view.bindContextKeys(self.context_keys.interface());
         try @import("../workbench.common.main.zig").registerAccessibleViews(&self.accessible_view.registry);
@@ -795,13 +800,7 @@ pub const TerminalWorkbench = struct {
             .editors = &self.editor_api,
             .commands = &self.commands.platform,
             .layout_service = &self.layout_api,
-            .in_chord_mode = struct {
-                fn active(context: *anyopaque) bool {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    const keybindings = host.window_keybindings.get() catch return false;
-                    return keybindings.inChordMode();
-                }
-            }.active,
+            .keybindings = &self.window_keybindings,
             .focus_breadcrumbs = struct {
                 fn run(context: *anyopaque) void {
                     const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
@@ -2579,21 +2578,6 @@ fn reportEditorMessage(context: *anyopaque, message: []const u8) bool {
 fn statusFocusEditor(context: *anyopaque) void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     self.focusEditor();
-}
-
-fn resolveWindowKey(context: *anyopaque, event: ui.KeyEvent) ?keybinding_resolver.ResultKind {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    return (self.window_keybindings.get() catch return null).softDispatch(event).kind;
-}
-
-fn listSearchHost(workbench: *TerminalWorkbench) list_search_mod.Host {
-    return .{
-        .context = workbench,
-        .lists = &workbench.lists,
-        .window = workbench.ui_window,
-        .resolve_key = resolveWindowKey,
-        .context_keys = &workbench.context_keys,
-    };
 }
 
 fn reportInputFailure(context: *anyopaque, err: anyerror) void {

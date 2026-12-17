@@ -258,7 +258,7 @@ pub const AccessibleViewService = struct {
         request_frame: *const fn (*anyopaque) void,
         window: ?*@import("../../../../base/common/windowDispatch.zig").Queue = null,
         visibility_changed: *const fn (*anyopaque) void,
-        resolve_key: *const fn (*anyopaque, ui.KeyEvent) ?@import("../../../../platform/keybinding/common/keybindingResolver.zig").ResultKind,
+        keybindings: *@import("../../../services/keybinding/browser/keybindingService.zig").WindowKeybindings,
         lookup_keybinding: *const fn (*anyopaque, std.mem.Allocator, []const u8) anyerror!?[]const u8,
     };
 
@@ -472,8 +472,8 @@ pub const AccessibleViewService = struct {
         const self: *AccessibleViewService = @ptrCast(@alignCast(context.?));
         if (event.default_prevented or self.current == null) return;
         if (event.key != .escape) {
-            if (self.host.resolve_key(self.host.context, event.*)) |kind| {
-                if (kind != .NoMatchingKb) return;
+            if (self.host.keybindings.softDispatch(event.*)) |result| {
+                if (result.kind != .NoMatchingKb) return;
             }
         }
         if (self.handleKey(event) catch true) {

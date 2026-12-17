@@ -138,7 +138,7 @@ pub const WindowKeybindings = struct {
     }
 
     pub fn interface(self: *WindowKeybindings) KeybindingDispatch {
-        return .{ .context = self, .dispatch = dispatchEditor, .soft_dispatch = softDispatch, .lookup = lookupEditor };
+        return .{ .context = self, .dispatch = dispatchEditor, .soft_dispatch = softDispatchEditor, .lookup = lookupEditor };
     }
 
     fn executeEditorCommand(ctx: *anyopaque, command_id: []const u8) !void {
@@ -161,9 +161,21 @@ pub const WindowKeybindings = struct {
         return (try self.getEditorResolver()).service.lookupKeybinding(allocator, command_id, false);
     }
 
-    fn softDispatch(ctx: *anyopaque, event: input.KeyEvent) ?resolver_module.ResolutionResult {
+    fn softDispatchEditor(ctx: *anyopaque, event: input.KeyEvent) ?resolver_module.ResolutionResult {
         const self: *WindowKeybindings = @ptrCast(@alignCast(ctx));
+        return self.softDispatch(event);
+    }
+
+    pub fn softDispatch(self: *WindowKeybindings, event: input.KeyEvent) ?resolver_module.ResolutionResult {
         return (self.get() catch return null).softDispatch(event);
+    }
+
+    pub fn resolveKey(ctx: *anyopaque, event: input.KeyEvent) ?resolver_module.ResultKind {
+        return (softDispatchEditor(ctx, event) orelse return null).kind;
+    }
+
+    pub fn inChordMode(self: *WindowKeybindings) bool {
+        return (self.get() catch return false).inChordMode();
     }
 
     pub fn get(self: *WindowKeybindings) !*KeybindingService {
