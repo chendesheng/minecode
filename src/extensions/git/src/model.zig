@@ -448,16 +448,24 @@ pub const Model = struct {
         for (try event.nativeFileChanges(a)) |change| {
             const marker = std.mem.find(u8, change.resource, std.fs.path.sep_str ++ ".git") orelse continue;
             const root = std.fs.path.dirname(change.resource[0 .. marker + 5]) orelse continue;
-            if (self.possible_paths.contains(root) or self.getRepository(change.resource) != null) continue;
+            if (self.getRepository(change.resource) != null) continue;
             for (binding.workspace.getWorkspace().folders.items) |folder| {
                 if (!try git_util.isDescendant(a, folder.resource, root)) continue;
-                const copy = try self.allocator.dupe(u8, root);
-                errdefer self.allocator.free(copy);
-                try self.possible_paths.put(self.allocator, copy, {});
-                self.possible_task.schedule(time.milliTimestamp(self.possible_task.queue.?.io) + 500);
+                try self.eventuallyScanPossibleGitRepository(root, time.milliTimestamp(self.possible_task.queue.?.io));
                 break;
             }
         }
+    }
+
+    fn eventuallyScanPossibleGitRepository(self: *Model, root: []const u8, now: i64) !void {
+        // Git init can write multiple files under the same .git directory.
+        // The set deduplicates roots, while every event restarts the debounce.
+        if (!self.possible_paths.contains(root)) {
+            const copy = try self.allocator.dupe(u8, root);
+            errdefer self.allocator.free(copy);
+            try self.possible_paths.put(self.allocator, copy, {});
+        }
+        self.possible_task.schedule(now + 500);
     }
 
     fn scanPossibleRepositories(context: *anyopaque, _: i64, _: bool) bool {
@@ -1198,6 +1206,20 @@ pub const Model = struct {
         self.* = init(self.allocator);
     }
 };
+
+test "Model waits for the last change within a possible Git repository" {
+    var window = WindowQueue{ .io = std.testing.io };
+    var model = Model.init(std.testing.allocator);
+    defer model.deinit();
+    model.possible_task = .{ .queue = &window, .context = &model, .run = Model.scanPossibleRepositories };
+    try model.eventuallyScanPossibleGitRepository("added", 1000);
+    try model.eventuallyScanPossibleGitRepository("added", 1400);
+    try std.testing.expectEqual(1, model.possible_paths.count());
+    try std.testing.expectEqual(400, window.nextTimeout(1500, 1000));
+    try std.testing.expectEqual(0, window.nextTimeout(1900, 1000));
+    model.cancelDiscovery();
+    try std.testing.expectEqual(1000, window.nextTimeout(1900, 1000));
+}
 
 test "Model disposal cancels in-flight repository discovery before publishing" {
     const testing = std.testing;
