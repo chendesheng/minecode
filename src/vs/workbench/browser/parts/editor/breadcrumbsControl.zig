@@ -785,11 +785,9 @@ pub const BreadcrumbsControlCollection = struct {
         context: *anyopaque,
         file_icon_theme: *const fn (*anyopaque) file_icon_mod.FileIconThemeData,
         open_file: *const fn (*anyopaque, []const u8) anyerror!void,
-        request_render: *const fn (*anyopaque) void,
-        focus_editor: *const fn (*anyopaque) void,
+        layout_service: *const @import("../../../services/layout/browser/layoutService.zig").IWorkbenchLayoutService,
         focus_breadcrumbs: *const fn (*anyopaque) void,
         in_chord_mode: ?*const fn (*anyopaque) bool = null,
-        layout_changed: *const fn (*anyopaque) void,
         editor_resolver: ?IEditorResolverService = null,
         context_view: ?@import("../../../../platform/contextview/browser/contextView.zig").IContextViewService = null,
         context_menu: ?context_menus.IContextMenuService = null,
@@ -814,6 +812,10 @@ pub const BreadcrumbsControlCollection = struct {
             self.editor_reg_listener = try resolver.on_did_change_editor_registrations.listen(self, onEditorRegistrationsChanged);
         }
         for (part.group_views.items) |pane| try self.addGroup(pane);
+    }
+
+    fn requestPresentation(self: *BreadcrumbsControlCollection) void {
+        if (self.ui_window) |window| window.requestPresentation();
     }
 
     pub fn attachWindow(self: *BreadcrumbsControlCollection, window: ?*ui.Window) void {
@@ -891,7 +893,7 @@ pub const BreadcrumbsControlCollection = struct {
         while (it.next()) |entry| {
             if (entry.*.control) |control| try control.updateEditorTypeControl();
         }
-        self.host.request_render(self.host.context);
+        self.requestPresentation();
     }
 
     fn onConfigurationChanged(change: configuration_types.Change, self: *BreadcrumbsControlCollection) !void {
@@ -905,12 +907,12 @@ pub const BreadcrumbsControlCollection = struct {
             self.closePicker();
             var it = self.factories.valueIterator();
             while (it.next()) |entry| try entry.*.sync();
-            self.host.layout_changed(self.host.context);
+            self.host.layout_service.layout();
         } else {
             var it = self.factories.valueIterator();
             while (it.next()) |entry| if (entry.*.control) |control| try control.updateEditorTypeControl();
         }
-        self.host.request_render(self.host.context);
+        self.requestPresentation();
     }
 
     fn onAddGroup(pane: *GroupPane, self: *BreadcrumbsControlCollection) !void {
@@ -973,7 +975,7 @@ pub const BreadcrumbsControlCollection = struct {
         control.setFocused(true);
         try control.widget.emitFocus(count - 1);
         if (select) _ = try control.selectIndex(count - 1);
-        self.host.request_render(self.host.context);
+        self.requestPresentation();
     }
 
     const Action2 = @import("../../../../platform/actions/common/actions.zig").Action2;
@@ -1064,13 +1066,11 @@ pub const BreadcrumbsControlCollection = struct {
             .arena = arena,
             .open_file = openFile,
             .file_icon_theme = pickerFileIconTheme,
-            .request_render = pickerRequestRender,
             .did_hide = pickerDidHide,
         }, .{
             .context = self,
             .arena = arena,
             .reveal = revealOutline,
-            .request_render = pickerRequestRender,
             .did_hide = pickerDidHide,
         });
         self.picker = picker;
@@ -1106,7 +1106,7 @@ pub const BreadcrumbsControlCollection = struct {
                 },
             });
         }
-        self.host.request_render(self.host.context);
+        self.requestPresentation();
         self.updateContext();
         if (self.host.context_changed) |changed| changed(self.host.context);
     }
@@ -1145,9 +1145,9 @@ pub const BreadcrumbsControlCollection = struct {
         if (self.host.context_view) |service| service.hideContextView();
         if (!self.suspended) {
             if (self.activeControl()) |control| {
-                if (control.isFocused()) self.host.focus_editor(self.host.context);
+                if (control.isFocused()) self.host.layout_service.focusPart(.editor);
             }
-            self.host.request_render(self.host.context);
+            self.requestPresentation();
         }
         self.updateContext();
         if (self.host.context_changed) |changed| changed(self.host.context);
@@ -1156,23 +1156,18 @@ pub const BreadcrumbsControlCollection = struct {
     fn openFile(context: *anyopaque, path: []const u8) anyerror!void {
         const self: *BreadcrumbsControlCollection = @ptrCast(@alignCast(context));
         try self.host.open_file(self.host.context, path);
-        self.host.focus_editor(self.host.context);
+        self.host.layout_service.focusPart(.editor);
     }
 
     fn revealOutline(context: *anyopaque, outline: *IOutline, element: *anyopaque) anyerror!void {
         const self: *BreadcrumbsControlCollection = @ptrCast(@alignCast(context));
         try outline.reveal(element, .{});
-        self.host.focus_editor(self.host.context);
+        self.host.layout_service.focusPart(.editor);
     }
 
     fn pickerFileIconTheme(context: *anyopaque) file_icon_mod.FileIconThemeData {
         const self: *BreadcrumbsControlCollection = @ptrCast(@alignCast(context));
         return self.host.file_icon_theme(self.host.context);
-    }
-
-    fn pickerRequestRender(context: *anyopaque) void {
-        const self: *BreadcrumbsControlCollection = @ptrCast(@alignCast(context));
-        self.host.request_render(self.host.context);
     }
 
     pub fn showEditorTypePicker(self: *BreadcrumbsControlCollection, pane: *GroupPane, anchor_x: usize, opening_press: bool) !void {
@@ -1200,7 +1195,7 @@ pub const BreadcrumbsControlCollection = struct {
 
             fn focusOnHide(ptr: *anyopaque) void {
                 const ctx: *@This() = @ptrCast(@alignCast(ptr));
-                ctx.collection.host.focus_editor(ctx.collection.host.context);
+                ctx.collection.host.layout_service.focusPart(.editor);
             }
 
             fn reopen(ptr: *anyopaque, editor_id: []const u8) anyerror!void {
@@ -1340,11 +1335,11 @@ pub const BreadcrumbsControlFactory = struct {
                 self.input = input;
                 self.editor_id = editor_id;
                 try control.update();
-                owner.host.request_render(owner.host.context);
+                owner.requestPresentation();
             } else if (!optionalStrEql(self.editor_id, editor_id)) {
                 self.editor_id = editor_id;
                 try control.updateEditorTypeControl();
-                owner.host.request_render(owner.host.context);
+                owner.requestPresentation();
             }
             if (!std.meta.eql(control.settings, owner.settings)) try control.setSettings(owner.settings);
             return;
@@ -1375,7 +1370,7 @@ pub const BreadcrumbsControlFactory = struct {
         self.control = control;
         self.input = input;
         self.editor_id = editor_id;
-        owner.host.request_render(owner.host.context);
+        owner.requestPresentation();
     }
 
     fn activateGroup(context: *anyopaque, focus_bar: bool) void {
@@ -1383,7 +1378,7 @@ pub const BreadcrumbsControlFactory = struct {
         const host = self.owner.host;
         self.owner.part.service.activateGroup(self.pane.group);
         if (focus_bar) host.focus_breadcrumbs(host.context);
-        host.request_render(host.context);
+        self.owner.requestPresentation();
     }
 
     fn onFocusChanged(_: bool, self: *BreadcrumbsControlFactory) !void {
@@ -1498,11 +1493,11 @@ pub const BreadcrumbsControlFactory = struct {
     }
     fn requestRender(context: *anyopaque) void {
         const self: *BreadcrumbsControlFactory = @ptrCast(@alignCast(context));
-        self.owner.host.request_render(self.owner.host.context);
+        self.owner.requestPresentation();
     }
     fn focusEditor(context: *anyopaque) void {
         const self: *BreadcrumbsControlFactory = @ptrCast(@alignCast(context));
-        self.owner.host.focus_editor(self.owner.host.context);
+        self.owner.host.layout_service.focusPart(.editor);
     }
 };
 

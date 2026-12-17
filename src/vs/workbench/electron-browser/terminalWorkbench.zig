@@ -881,8 +881,7 @@ pub const TerminalWorkbench = struct {
                     host.requestOpenPath(path);
                 }
             }.run,
-            .request_render = requestWorkbenchFrame,
-            .focus_editor = focusActiveEditorFromView,
+            .layout_service = &self.layout_api,
             .in_chord_mode = struct {
                 fn active(context: *anyopaque) bool {
                     const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
@@ -895,12 +894,6 @@ pub const TerminalWorkbench = struct {
                     const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
                     host.setFocus(.breadcrumbs);
                     host.statusbar.main_part.clearFocus();
-                }
-            }.run,
-            .layout_changed = struct {
-                fn run(context: *anyopaque) void {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    host.layout.layout();
                 }
             }.run,
             .editor_resolver = self.editor_resolver_api,
@@ -4083,11 +4076,6 @@ fn openTestingLocation(context: *anyopaque, item: std.json.Value) !void {
 fn requestWorkbenchFrame(context: *anyopaque) void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     self.requestFrame();
-}
-
-fn focusActiveEditorFromView(context: *anyopaque) void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    self.focusActiveEditor();
 }
 
 fn navigationActiveEditor(context: *anyopaque) ?*Editor {

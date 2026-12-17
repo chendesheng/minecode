@@ -203,7 +203,6 @@ pub const FileHost = struct {
     open_file: *const fn (context: *anyopaque, path: []const u8) anyerror!void,
     file_icon_theme: *const fn (context: *anyopaque) file_icon_mod.FileIconThemeData,
     did_hide: ?*const fn (*anyopaque) void = null,
-    request_render: *const fn (context: *anyopaque) void,
 };
 
 pub const OutlineHost = struct {
@@ -211,7 +210,6 @@ pub const OutlineHost = struct {
     arena: Allocator,
     reveal: *const fn (context: *anyopaque, outline: *outline_mod.IOutline, element: *anyopaque) anyerror!void,
     did_hide: ?*const fn (*anyopaque) void = null,
-    request_render: *const fn (context: *anyopaque) void,
 };
 
 const FileTree = async_tree_mod.AsyncDataTree(FileInput, *const FileNode);

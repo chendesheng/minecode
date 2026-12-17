@@ -93,7 +93,6 @@ test "breadcrumbsPicker: file tree expands folders inline" {
             const icons: *const file_icon.FileIconThemeData = @ptrCast(@alignCast(context));
             return icons.*;
         }
-        fn render(_: *anyopaque) void {}
     };
     const json = try std.json.parseFromSlice(std.json.Value, allocator,
         \\{"iconDefinitions":{"_git":{}},"folderNamesExpanded":{"a-dir":"_git"}}
@@ -108,7 +107,6 @@ test "breadcrumbsPicker: file tree expands folders inline" {
         .arena = arena.allocator(),
         .open_file = State.open,
         .file_icon_theme = State.iconTheme,
-        .request_render = State.render,
     });
     defer file_picker.deinit();
 
@@ -212,7 +210,6 @@ test "breadcrumbsPicker: dispatched DOM targets drive hover and activation" {
         fn iconTheme(_: *anyopaque) file_icon.FileIconThemeData {
             return .{};
         }
-        fn render(_: *anyopaque) void {}
     };
     var context: u8 = 0;
     var arena = std.heap.ArenaAllocator.init(allocator);
@@ -223,7 +220,6 @@ test "breadcrumbsPicker: dispatched DOM targets drive hover and activation" {
         .arena = arena.allocator(),
         .open_file = State.open,
         .file_icon_theme = State.iconTheme,
-        .request_render = State.render,
     });
     defer file_picker.deinit();
 
@@ -282,7 +278,6 @@ test "breadcrumbsPicker: scrollByPage controls scrollbar track clicks" {
         fn icon(_: *anyopaque) file_icon.FileIconThemeData {
             return .{};
         }
-        fn render(_: *anyopaque) void {}
     };
     var context: u8 = 0;
     var arena = std.heap.ArenaAllocator.init(allocator);
@@ -293,7 +288,6 @@ test "breadcrumbsPicker: scrollByPage controls scrollbar track clicks" {
         .arena = arena.allocator(),
         .open_file = State.open,
         .file_icon_theme = State.icon,
-        .request_render = State.render,
     });
     defer file_picker.deinit();
     try file_picker.showDirectory(root, null);
@@ -346,7 +340,6 @@ test "breadcrumbsPicker: registered list runs the Vim list navigation" {
         fn icon(_: *anyopaque) file_icon.FileIconThemeData {
             return .{};
         }
-        fn render(_: *anyopaque) void {}
     };
     const OutlineState = struct {
         revealed: usize = 0,
@@ -354,7 +347,6 @@ test "breadcrumbsPicker: registered list runs the Vim list navigation" {
             const state: *@This() = @ptrCast(@alignCast(context));
             state.revealed += 1;
         }
-        fn render(_: *anyopaque) void {}
     };
     const Fixture = struct {
         var token: u8 = 0;
@@ -400,12 +392,10 @@ test "breadcrumbsPicker: registered list runs the Vim list navigation" {
         .arena = arena.allocator(),
         .open_file = FileState.open,
         .file_icon_theme = FileState.icon,
-        .request_render = FileState.render,
     }, .{
         .context = &outline_state,
         .arena = arena.allocator(),
         .reveal = OutlineState.reveal,
-        .request_render = OutlineState.render,
     });
     var popup_deinited = false;
     defer if (!popup_deinited) popup.deinit();
@@ -498,7 +488,6 @@ test "breadcrumbsPicker: outline rows keep a trailing ellipsis" {
         }
         fn reveal(_: *anyopaque, _: *outline_mod.IOutline, _: *anyopaque) anyerror!void {}
         fn revealElement(_: *anyopaque, _: *anyopaque, _: outline_mod.RevealOptions) anyerror!void {}
-        fn requestRender(_: *anyopaque) void {}
         fn breadcrumbElements(_: *anyopaque) []const outline_mod.BreadcrumbsOutlineElement {
             return &.{};
         }
@@ -515,7 +504,6 @@ test "breadcrumbsPicker: outline rows keep a trailing ellipsis" {
         .context = @ptrCast(&context),
         .arena = arena.allocator(),
         .reveal = Fixture.reveal,
-        .request_render = Fixture.requestRender,
     });
     defer outline_picker.deinit();
     var outline = outline_mod.IOutline{
@@ -567,7 +555,6 @@ test "breadcrumbsPicker: cell borders round the DOM frame" {
         fn iconTheme(_: *anyopaque) file_icon.FileIconThemeData {
             return .{};
         }
-        fn render(_: *anyopaque) void {}
     };
     var context: u8 = 0;
     var arena = std.heap.ArenaAllocator.init(allocator);
@@ -578,7 +565,6 @@ test "breadcrumbsPicker: cell borders round the DOM frame" {
         .arena = arena.allocator(),
         .open_file = State.open,
         .file_icon_theme = State.iconTheme,
-        .request_render = State.render,
     });
     defer file_picker.deinit();
 
