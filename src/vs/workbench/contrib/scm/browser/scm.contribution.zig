@@ -324,7 +324,10 @@ pub const SCMContribution = struct {
     fn onDidChangeConfiguration(change: configuration.Change, self: *SCMContribution) !void {
         if (configuration.affectsConfiguration(change, "scm") or configuration.affectsConfiguration(change, "git") or
             configuration.affectsConfiguration(change, "explorer.decorations") or configuration.affectsConfiguration(change, "workbench.tree.renderIndentGuides"))
+        {
             self.applyViewConfiguration();
+            if (self.view_options) |options| options.surface.requestPresentation();
+        }
     }
 
     fn applyViewConfiguration(self: *SCMContribution) void {

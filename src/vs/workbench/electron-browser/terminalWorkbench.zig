@@ -2277,7 +2277,6 @@ pub const TerminalWorkbench = struct {
         try self.markdown_previews.attachConfiguration(self.configuration.?);
         if (self.search_window.view) |view| try view.attachConfiguration(self.configuration.?);
         if (self.core.notification_controller) |controller| try controller.attachConfiguration(self.configuration);
-        try self.configuration.?.onDidChangeConfiguration(self, onWorkbenchConfigurationChange);
         try self.terminal_controller.setConfiguration(self.configuration.?);
         self.settings_watcher = SettingsWatcher.init(self.allocator, self.io, self.configuration.?, self.file_service_api, &self.window_events) catch null;
         if (self.settings_watcher) |watcher| {
@@ -2285,15 +2284,6 @@ pub const TerminalWorkbench = struct {
         }
         try self.breadcrumbs.attachServices(self.workspace, self.configuration);
         try self.configuration_migrations.bind(self.configuration);
-    }
-
-    fn onWorkbenchConfigurationChange(change: configuration_mod.Change, self: *TerminalWorkbench) !void {
-        const config = @import("../../platform/configuration/common/configuration.zig");
-        if (config.affectsConfiguration(change, "scm") or config.affectsConfiguration(change, "git") or
-            config.affectsConfiguration(change, "explorer.decorations") or config.affectsConfiguration(change, "workbench.tree.renderIndentGuides"))
-        {
-            self.requestFrame();
-        }
     }
 
     pub fn workingCopyService(self: *TerminalWorkbench) *WorkingCopyService {

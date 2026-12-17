@@ -22210,7 +22210,7 @@ test "Workbench: JSON settings refresh diagnostics on open tabs without polling"
     try std.testing.expect(wb.language_extensions.json.?.client != null);
     try std.testing.expect(json_features.errorCount(editor.document) > 0);
 
-    // Disable validation via configuration update -> triggers onWorkbenchConfigurationChange -> clears diagnostics
+    // Disabling validation clears the diagnostics through the language client.
     try wb.configuration_api.updateValue("json.validate.enable", .{ .bool = false }, .USER);
     const deadline2 = time_compat.milliTimestamp(io) + 5000;
     while (json_features.errorCount(editor.document) > 0 and time_compat.milliTimestamp(io) < deadline2) {
