@@ -65,7 +65,17 @@ below remain tied to `7c1892da9`.
   and registration order can differ from workspace folder order. After
   correcting both tests at `c522bc104`, the same TUI flags with
   `-Dtest-filter='git scm integration'` passed all 16 cases. The full
-  TUI suite was not repeated after those test edits.
+  TUI suite was not repeated until the next batch.
+* At `dc040a90e` the new Test Explorer case expected column five in a
+  UTF-8 line starting with an emoji. The pinned opener reads column one
+  for the Testing command’s colon fragment. Debug also exposed a shutdown
+  crash in `ViewsService.disposeCustomContainer` when sidebar replacement
+  requested focus after breadcrumb disposal. At `70ba27210`,
+  `zig build check check-workbench test-tui -Dtest-workers=4 -Dfast-dev -j3`
+  passed all 117 steps with 2,496 tests passed, 96 skipped and zero
+  production exceptions. This includes Test Explorer, sidebar replacement
+  and Git view remounts. The platform parser case awaits the next platform
+  suite.
 
 ## End state
 
@@ -571,6 +581,13 @@ Git resource commands now use the active editor or an explicit URI.
 Graph listens for ref changes after repository operations. Escape from
 either SCM view restores editor focus through layout. Completion still
 reads status and refs synchronously.
+Test Explorer now routes leaf opens through `vscode.revealTest`. Testing
+still constructs its service eagerly and lacks decoration tracking,
+filtered reveal and error peek integration. Sidebar deregistration opens
+the replacement without requesting focus.
+
+Git command services bind after workbench startup and before activation.
+Repository owns the SCM and Quick Diff registrations across view remounts.
 The Git extension resolves dependencies, owns its model, commands and
 filesystem provider and starts and stops active-repository tracking. The
 desktop supplies native launch options and still connects editor providers,

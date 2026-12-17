@@ -786,8 +786,14 @@ MainThreadTesting connects extension controllers to the window's shared test
 collection, profile service and result service. The Testing contribution
 mounts a Test Explorer pane through the same view registry and pane container
 as other contributions; collection/result events update its tree and context
-keys. The native host opens source locations using the shared URI and UTF-16
-range conversion. Run and failed-rerun actions use the test service's owned
+keys. Opening a leaf runs `vscode.revealTest` with tree focus preserved.
+The command looks up the item in ITestService and reveals directories
+through Explorer. For files it passes the original range start to the
+opener. The pinned Testing command formats a colon between line and
+column, while `extractSelection` only parses a comma there. This opens
+the requested line at its first column. Tracking moved tests through
+decorations, revealing filtered items and closing error peeks remain open.
+Run and failed-rerun actions use the test service's owned
 asynchronous requests. The resolved-run cancellation source is keyed by run
 ID, so cancellation reaches the original run-handler RPC token and the
 extension's test tracker. Execute Using Profile selects a matching non-debug
@@ -2550,7 +2556,11 @@ remains separate from the service's optional delegate.
   of repositories remain unported.
   The tests and diff benchmarks use the same Git activation path as the app.
   The SCM contribution (`scm.contribution.zig`) owns
-  the Changes/Graph views, SCM service and quick-diff controllers. The SCM sidebar
+  the Changes/Graph views, SCM service and quick-diff controllers. Each
+  Git repository registers its source control, listens to its input and
+  owns the two Quick Diff registrations for visible repositories. Views
+  observe existing repositories and service events. Unmounting a view
+  preserves the draft input and provider registrations. The SCM sidebar
   (`src/vs/workbench/contrib/scm/browser/scmViewPane.zig`) ports the Changes
   view: with one repository the resource groups sit at the top level, while
   `scm.alwaysShowRepositories` adds the repository header (whose count follows

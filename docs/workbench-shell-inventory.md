@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `c522bc104`.
+This snapshot covers the 2026-12-17 working tree based on `70ba27210`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -11,10 +11,10 @@ Paths are relative to `src/vs/workbench/`.
 | File | Lines | Responsibility | Remaining work |
 | --- | ---: | --- | --- |
 | `browser/workbench.zig` | 333 | Strict instantiation, registry startup, context-key handler, lifecycle listeners, part construction, notifications, layout and restore | Separate the cell geometry and editor listener dependencies still reached through Layout |
-| `electron-browser/desktop.main.zig` | 885 | DesktopMain.open, launch setup, restore and reload, initial editor requests | Finish separating launch-only service setup from the renderer |
+| `electron-browser/desktop.main.zig` | 886 | DesktopMain.open, launch setup, restore and reload, initial editor requests | Finish separating launch-only service setup from the renderer |
 | `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
 | `electron-browser/terminalHost.zig` | 292 | Readiness, decoded input, suspend, resize, presentation and image reports | Keep terminal report normalization at the boundary |
-| `electron-browser/terminalWorkbench.zig` | 2799 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
+| `electron-browser/terminalWorkbench.zig` | 2775 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
 
 The production import graph has no `src/tui/` exceptions. The earlier
 `terminalServices.zig` adapter and `browser/workbenchHost.zig` have been
@@ -534,6 +534,7 @@ entry and the generic workbench test fixture.
 | Panel body lifetime | PaneCompositePart creates Output, Debug Console and Refactor Preview on demand. Each factory owns its view and releases it during part disposal. The preview contribution handles completion. | First reveal, switching, restore, preview cancellation and teardown with an active themed panel |
 | Focus and view visibility | ViewsService publishes focusedView and `view.<id>.visible` from panel and shared pane events. ContextKeyService retains generated names. SCM emits registered view IDs. | Reused key buffers, late blur, collapse, registration disposal, panel restore and Graph clicks |
 | Output channels | OutputService reveals channels and observes body visibility. Output actions and the mounted view share a picker. | Task log focus, active channel reopen, extension channel selection and saving the original channel |
+| Test Explorer | The leaf open event invokes `vscode.revealTest` through the command service. The handler resolves the item, file service and opener. Test Explorer and Test Results request UI presentation directly. | `testingExplorerView.test.zig` exercises parent and leaf activation, encoded paths, range fragments, focus and disposal. `viewsService.test.zig` covers focus during replacement. |
 | Shared view lookup | ViewPaneContainer resolves live views using the public descriptor ID and stored layout alias. Extensions constructs its lists and search header through a composite factory. ViewDescriptorService owns contributed models until deregistration. | Retry after failure, first open, retained header, Graph moves, Testing controller and panel remount |
 | Explorer filter | FilesFilter listens to visible editor and settings changes. EditorService iterates one active input per group. ExplorerItem follows path components. | Mixed case, trailing separators, nested workspace, tab switches, configuration reload and listener disposal |
 | Panel view lookup | ViewsService resolves the active descriptor and the live single-view body. PaneCompositePart tracks the focused composite. | Problems on first mount, preview lookup before and after activation, Debug Console and Output focus |
@@ -571,7 +572,7 @@ entry and the generic workbench test fixture.
 | Problems filter toolbar | FilterWidget binds the scoped dropdown. MarkersView owns the five filter options and their aggregate checked state. | Keyboard and mouse selection, filter state and focus return |
 | Editor and terminal caret | The focused editor root publishes its primary ViewCursor. TerminalRenderer supplies the active split or terminal editor caret. UI box paint applies offsets and clipping. | UI clip and blur, terminal cursor position and hide, split editor placement |
 | Repository selection | `scm.setActiveProvider` creates RepositoryPicker through the instantiation service. ISCMViewService supplies non-hidden repositories including those outside the current view selection. Quick Input owns the interaction. The picker retains copied labels and checks registration before pinning. | Hosted unregister while open, Git multi-root pin and Auto |
-| Git activation dependencies | `extensions/git/src/main.zig` owns the model, commands and filesystem provider. Model tracks SCMViewService selection while enabled. Desktop supplies native options. | Git activation, SCM and Git pager scenarios |
+| Git activation dependencies | `extensions/git/src/main.zig` owns the model, commands and filesystem provider. CommandContribution resolves services at startup. Model tracks SCMViewService selection while enabled. Each Git Repository owns its SCM registration and Quick Diff handles. Desktop supplies native options. | Git activation, SCM view remount with a live draft, and Git pager scenarios |
 | Dialog and global keys | The window identifies modal layers. Dialog capture precedes focused controls and the window keybinding listener. WindowKeybindings keeps the subscription when the user file changes and rebuilds its resolver on demand. | Modal interception, bubbling and shortcut tests |
 | Editor bindings and watermark | Editor defaults and clipboard shortcuts register in `editor.all`. WindowKeybindings owns the editor target, both resolver lifetimes and the change event. EditorGroupWatermark owns its subscription. | Both diff sides, scoped soft dispatch, unchanged reload, invalidation order, watermark label and release |
 | Search mounting | The Search descriptor resolves the registered body on first reveal. Search Editor shares the workspace service independently. The sidebar transfers body focus. | First Search Editor query, workspace replacement, repeated focus, switching away and reopening |

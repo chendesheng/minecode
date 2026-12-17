@@ -510,13 +510,23 @@ event's delete membership and case rules, including deleted parents.
 EditorOpening still reloads clean inputs and preserves dirty content.
 Internal move and delete operations keep their working copy subscriptions.
 
+Test Explorer opens leaves through `vscode.revealTest`. The pinned
+`testing.contribution.ts` emits `L2:3`, which `opener.ts` reads as line
+two, column one. The terminal preserves that result and tree focus.
+The former sidebar fallback explicitly requested focus during deregistration.
+That could re-enter the disposed breadcrumbs collection during shutdown.
+Like `PaneCompositePart.registerListeners`, replacement now leaves focus alone.
+
 Git owns activation and the lifetime of its model, commands, provider and
 SCM selection listener. The native registration order and disabled state are
 described in [design](design.md). Plain stdin and Git patch reconstruction
 remain independent of extension activation.
 
-SCMContribution resolves view services and mounts both lists before a
-repository is available. Each visible repository owns group subscriptions.
+SCMContribution mounts both lists and observes SCMService additions and
+removals. It also attaches to providers present when the views mount.
+Native Git resolves ISCMService and IQuickDiffService through the container.
+Its Repository owns the registrations, including input cleanup before
+source control disposal, as in the compiled equivalent of MainThreadSCM. Each visible repository owns group subscriptions.
 The inline slot reads the scoped menu as in `menus.ts` and forwards the
 group to the registered action. The native Git provider uses the same
 accept-command and observable button contracts as MainThreadSCM.
@@ -914,7 +924,7 @@ Show All Commands resolves the quick input service through its Action2 handler.
 * Focus is now delivered at active editor/group changes, quick input show/hide, explicit part focus, modal dialog transitions, search input focus changes, and terminal active-instance/tab-list focus events. EditorPart updates the editor views; TerminalInstance emits its PTY focus sequence. The host no longer calls a focus synchronization method before rendering. A regression opens and switches editors, quick input and the status bar without painting a frame.
 * Git Model resolves working/index/commit snapshot resources and Repository chooses the original/modified refs for each SCM resource. EditorService now owns diff pane reuse and opening, including group activation, model registration and error cleanup. Regression coverage reopens the partially staged file from SCM and verifies the existing index-to-working diff is reused.
 * Git CommandContribution owns stage/unstage (including renamed paths and unborn HEAD), resource/diff opening and the discard dialog result. It resolves the current repository after confirmation and reports changes to the disk provider. Graph uses ViewChanges and the history multi-diff resolver for commits. For files it opens a single provider revision or a pair through IEditorService. DiffEditorInput starts both model references before starting comparison and cancels pending references on replacement. The single-file discard/cancel, stage and unstage regression uses a temporary repository. Bulk clean, trash and checkout-conflict dialogs remain unported.
-* The SCM contribution owns the SCM service, Changes and Graph views, and quick-diff storage, service and editor controller. It accepts generic SCM and quick-diff providers. The desktop still supplies view construction options. Native Git supplies checkout and sync commands, and SCMActiveRepositoryController consumes provider statusBarCommands. SCMService retains live provider references instead of stale copied metadata. MainThreadSCM receives input visibility, placeholder and branch actions from the extension. SCMContribution applies provider and configuration events to the views. The Git command contribution owns the existing smart-commit subset, commit validation, deduplicating selected paths and post-commit remote action ordering. Branch-protection prompts remain open. The SCMActiveRepositoryController now owns the count badge and listens directly to provider resource and configuration events. With one active repository, focused badge mode retains the count when the sidebar is hidden, matching the upstream active-repository selection rather than sidebar focus.
+* The SCM contribution owns the SCM service, Changes and Graph views, and quick-diff storage, service and editor controller. The providers register through the SCM and Quick Diff services. The desktop still supplies view construction options. Native Git supplies checkout and sync commands, and SCMActiveRepositoryController consumes provider statusBarCommands. SCMService retains live provider references instead of stale copied metadata. MainThreadSCM receives input visibility, placeholder and branch actions from the extension. SCMContribution applies provider and configuration events to the views. The Git command contribution owns the existing smart-commit subset, commit validation, deduplicating selected paths and post-commit remote action ordering. Branch-protection prompts remain open. The SCMActiveRepositoryController now owns the count badge and listens directly to provider resource and configuration events. With one active repository, focused badge mode retains the count when the sidebar is hidden, matching the upstream active-repository selection rather than sidebar focus.
 * Git discovery, CLI initialization, repository and Git-service delegate ownership now live in the native extension Model (extensions/git/src/model.zig); the single-root discovery behavior is preserved. Parent-repository consent, ignored/unsafe repository tracking and multiple open repositories remain unported.
 * Markdown and image preview view controllers and their asynchronous rendering/image ownership now live in their contribution directories. The terminal host supplies the ui image runtime and cell geometry. These features no longer require editorPane to import src/tui.
 * TextDiffEditor reads its diff configuration through IConfigurationService rather than the shell.
