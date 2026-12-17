@@ -4825,9 +4825,6 @@ fn terminalWindowHost(workbench: *TerminalWorkbench) terminal_window_controller.
         fn updatePartFocus(context: *anyopaque) anyerror!void {
             try get(context).updatePartFocus();
         }
-        fn ensureGlobalService(context: *anyopaque) anyerror!*keybinding_service.KeybindingService {
-            return get(context).ensureGlobalService();
-        }
     };
     return .{
         .context = workbench,
@@ -4852,7 +4849,7 @@ fn terminalWindowHost(workbench: *TerminalWorkbench) terminal_window_controller.
         .layout_all = Adapter.layoutAll,
         .update_part_focus = Adapter.updatePartFocus,
         .theme_palette = &workbench.theme_controller.theme_palette,
-        .ensure_global_service = Adapter.ensureGlobalService,
+        .keybindings = &workbench.window_keybindings,
         .report_error = reportInputFailure,
     };
 }

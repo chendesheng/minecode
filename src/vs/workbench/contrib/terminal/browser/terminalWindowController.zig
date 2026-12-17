@@ -73,7 +73,7 @@ pub const Host = struct {
     update_part_focus: *const fn (*anyopaque) anyerror!void,
     theme_palette: *const ?*const ThemeColors,
     report_error: *const fn (*anyopaque, anyerror) void,
-    ensure_global_service: *const fn (*anyopaque) anyerror!*@import("../../../services/keybinding/browser/keybindingService.zig").KeybindingService,
+    keybindings: *@import("../../../services/keybinding/browser/keybindingService.zig").WindowKeybindings,
 };
 
 pub const Controller = struct {
@@ -297,7 +297,7 @@ pub const Controller = struct {
 
     fn keybindings(context: *anyopaque) !*@import("../../../services/keybinding/browser/keybindingService.zig").KeybindingService {
         const self: *Controller = @ptrCast(@alignCast(context));
-        return self.host.ensure_global_service(self.host.context);
+        return self.host.keybindings.get();
     }
 
     fn reportError(context: *anyopaque, err: anyerror) void {
