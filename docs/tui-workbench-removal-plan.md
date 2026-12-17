@@ -105,7 +105,9 @@ Keep existing child processes for the PTY host and extension host.
   arguments. One of 1,098 generic candidates refers to the UI window.
   The 33 rows without references had no identified direct caller.
 - [ ] Trace downstream invocations through stored callbacks and vtables.
-  A registration site alone cannot establish invocation order or disposal.
+  The [invocation index](workbench-shell-inventory.md#downstream-callback-sites)
+  covers the original service bindings. A registration site alone cannot
+  establish invocation order or disposal.
 - [ ] For each row, read the upstream registration, implementation, callers,
   CSS and tests. Record the first differing method and its effect. Classify
   each responsibility as a browser API, upstream application behavior,

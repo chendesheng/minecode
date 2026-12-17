@@ -1,0 +1,53 @@
+file,line,name,binding_line,slot,via,invocations
+workbenchServices.zig,30,ensureThemeService,40,ensure_theme_service,,vs/workbench/contrib/themes/browser/themes.contribution.zig:162
+workbenchServices.zig,33,openExtensionSearch,41,open_extension_search,vs/workbench/contrib/themes/browser/themes.contribution.zig:172,vs/workbench/contrib/themes/browser/themes.contribution.zig:173
+workbenchServices.zig,51,ensureService,98,ensure_service,,vs/workbench/contrib/terminal/browser/terminalActions.zig:270 278 285 291 336
+workbenchServices.zig,54,revealPanel,99,reveal_panel,,vs/workbench/contrib/terminal/browser/terminalActions.zig:241 265 273 280 322 372 383 398 409 421 | vs/workbench/contrib/terminal/browser/terminalTabbedView.zig:285
+workbenchServices.zig,57,revealEditor,100,reveal_editor,,vs/workbench/contrib/terminal/browser/terminalActions.zig:235 249 287 295 390 | vs/workbench/contrib/terminal/browser/terminalTabbedView.zig:544
+workbenchServices.zig,60,hidePanel,101,hide_panel,,vs/workbench/contrib/terminal/browser/terminalActions.zig:371
+workbenchServices.zig,63,panelActive,102,panel_active,,vs/workbench/contrib/terminal/browser/terminalActions.zig:370
+workbenchServices.zig,66,panelRect,103,panel_rect,,vs/workbench/contrib/terminal/browser/terminalActions.zig:300 410 424
+workbenchServices.zig,69,panelFocused,104,panel_focused,,vs/workbench/contrib/terminal/browser/terminalActions.zig:370
+workbenchServices.zig,72,editorFocused,105,editor_focused,,vs/workbench/contrib/terminal/browser/terminalActions.zig:378 416
+workbenchServices.zig,75,focusedTerminal,106,focused_terminal,,vs/workbench/contrib/terminal/browser/terminalActions.zig:327 403
+workbenchServices.zig,78,focusPanel,107,focus_panel,,vs/workbench/contrib/terminal/browser/terminalActions.zig:301 425 | vs/workbench/contrib/terminal/browser/terminalTabbedView.zig:461 525
+workbenchServices.zig,81,layout,108,layout,,vs/workbench/contrib/terminal/browser/terminalActions.zig:218 292
+workbenchServices.zig,84,panelInstancesRemoved,110,panel_instances_removed,,vs/workbench/contrib/terminal/browser/terminalActions.zig:254 419 | vs/workbench/contrib/terminal/browser/terminalTabbedView.zig:279
+workbenchServices.zig,119,languageFeatures,174,language_features,,vs/workbench/api/browser/builtinExtensionHost.zig:371 457 | vs/workbench/api/browser/extensionHostAdapter.zig:1195
+workbenchServices.zig,122,configuration,175,configuration,,vs/workbench/api/browser/builtinExtensionHost.zig:659 665 | vs/workbench/api/browser/extensionHostAdapter.zig:989 1388 | vs/workbench/api/browser/extensionHostServices.zig:79
+workbenchServices.zig,125,launchTerminal,176,launch_terminal,,vs/workbench/api/browser/builtinExtensionHost.zig:594
+workbenchServices.zig,128,terminalInstance,177,terminal_instance,,vs/workbench/api/browser/builtinExtensionHost.zig:600 606
+workbenchServices.zig,132,updateConfiguration,178,update_configuration,,vs/workbench/api/browser/builtinExtensionHost.zig:611
+workbenchServices.zig,137,statusHint,179,status_hint,vs/workbench/api/browser/extensionHostAdapter.zig:809,vs/workbench/api/browser/builtinExtensionHost.zig:622 | vs/workbench/api/browser/extensionHostAdapter.zig:1383 | vs/workbench/api/browser/mainThreadAuthentication.zig:205 214
+workbenchServices.zig,140,closeActive,180,force_close_active,,vs/workbench/api/browser/builtinExtensionHost.zig:627
+workbenchServices.zig,143,closeActiveGroup,181,force_close_active_group,,vs/workbench/api/browser/builtinExtensionHost.zig:632
+workbenchServices.zig,146,openPath,182,open_path,,vs/workbench/api/browser/builtinExtensionHost.zig:637 | vs/workbench/api/browser/extensionHostAdapter.zig:1703 2039 3286
+workbenchServices.zig,149,switchTab,183,switch_tab,,vs/workbench/api/browser/builtinExtensionHost.zig:648 | vs/workbench/api/browser/extensionHostAdapter.zig:3273 3278
+workbenchServices.zig,152,startWordHints,184,start_word_hints,vs/workbench/api/browser/builtinExtensionHost.zig:642,vs/workbench/api/browser/builtinExtensionHost.zig:643
+workbenchServices.zig,155,historyBack,185,history_back,,vs/workbench/api/browser/builtinExtensionHost.zig:675
+workbenchServices.zig,158,historyForward,186,history_forward,,vs/workbench/api/browser/builtinExtensionHost.zig:680
+workbenchServices.zig,161,recordNavigation,187,record_navigation,,vs/workbench/api/browser/builtinExtensionHost.zig:685
+workbenchServices.zig,198,ensureConfigurationReady,283,ensure_configuration_ready,,vs/workbench/api/browser/extensionHostAdapter.zig:697
+workbenchServices.zig,201,contextKeys,284,context_keys,,vs/workbench/api/browser/extensionHostAdapter.zig:771 851 3295 4030 4238 4391 4554 5008 5039 6152 6371 10317
+workbenchServices.zig,204,configurationData,286,configuration_data,,vs/workbench/api/browser/extensionHostAdapter.zig:2079 2142 2236
+workbenchServices.zig,207,workspaceFolderPath,288,workspace_folder_path,,vs/workbench/api/browser/extensionHostAdapter.zig:2765
+workbenchServices.zig,210,ensureTerminalService,289,ensure_terminal_service,,vs/workbench/api/browser/extensionHostAdapter.zig:857 3083
+workbenchServices.zig,213,showTerminal,290,show_terminal,,vs/workbench/api/browser/extensionHostAdapter.zig:1266
+workbenchServices.zig,216,hideTerminal,291,hide_terminal,,vs/workbench/api/browser/extensionHostAdapter.zig:1271
+workbenchServices.zig,219,disposeTerminal,292,dispose_terminal,,vs/workbench/api/browser/extensionHostAdapter.zig:1276
+workbenchServices.zig,222,hasEditorFocus,295,has_editor_focus,,vs/workbench/api/browser/extensionHostAdapter.zig:1378
+workbenchServices.zig,225,closePath,296,close_path,,
+workbenchServices.zig,228,closeActive,297,close_active,,vs/workbench/api/browser/extensionHostAdapter.zig:3206
+workbenchServices.zig,231,splitActive,298,split_active,,vs/workbench/api/browser/extensionHostAdapter.zig:3201
+workbenchServices.zig,234,moveActiveEditor,299,move_active_editor,,vs/workbench/api/browser/extensionHostAdapter.zig:3216
+workbenchServices.zig,237,activateIndex,300,activate_index,,vs/workbench/api/browser/extensionHostAdapter.zig:3223 3226
+workbenchServices.zig,240,showHover,301,show_hover,,vs/workbench/api/browser/extensionHostAdapter.zig:2921
+workbenchServices.zig,243,gotoSymbol,302,goto_symbol,,vs/workbench/api/browser/extensionHostAdapter.zig:2929
+workbenchServices.zig,246,runLspAction,303,run_lsp_action,,vs/workbench/api/browser/extensionHostAdapter.zig:2940
+workbenchServices.zig,314,services,332,extension_host_services,,vs/workbench/electron-browser/extensionHostRuntime.zig:88
+workbenchServices.zig,317,requestFrame,333,request_frame,,vs/workbench/electron-browser/extensionHostRuntime.zig:114 124 278
+workbenchServices.zig,320,reloadConfiguration,334,reload_configuration,,vs/workbench/electron-browser/extensionHostRuntime.zig:274
+workbenchServices.zig,394,openExtensionEditor,371,open_extension,,vs/workbench/contrib/extensions/browser/extensionsViews.zig:931
+workbenchServices.zig,351,requestFrame,372,request_frame,,vs/workbench/contrib/extensions/browser/extensionsViews.zig:806
+workbenchServices.zig,354,showStatus,373,status,,vs/workbench/contrib/extensions/browser/extensionsViews.zig:794 965
+workbenchServices.zig,357,themePalette,376,get,vs/workbench/contrib/extensions/browser/extensionsViews.zig:810,vs/workbench/contrib/extensions/browser/extensionsList.zig:37

@@ -94,6 +94,24 @@ at line 5634 delegates to `GroupActions.previousEditor`. The call on line
 33 declarations was identified. A blank cell cannot rule out dynamic
 use. Confirm call paths and lifetimes before closing a migration.
 
+### Downstream callback sites
+
+[Invocation index](workbench-shell-invocations.csv) records source locations
+at `77bfe5bd2`. Join `file`, `line` and `name` to the declaration index.
+`binding_line` identifies the assignment in the same file. `via` records
+intermediate references such as an optional function unwrapped into a
+local. `invocations` groups calls by path relative to `src/`. These are
+possible call sites per binding. They do not establish runtime frequency
+or ordering.
+
+The 52 bindings in `workbenchServices.zig` have 113 call sites. The
+extension host forwards the status callback to Accounts at
+`extensionHostAdapter.zig:809`. The theme getter reaches the list through
+`extensionsViews.zig:810`. The two frame requests serve the extension host
+runtime and the Extensions view respectively. Detaching the view releases
+its attachment at lines 385–392 of the services file. No invocation was
+found for the `close_path` binding at line 296.
+
 ## Direct importers
 
 These are explicit Zig imports. Paths here are relative to `src/`, with
