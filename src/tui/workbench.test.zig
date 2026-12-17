@@ -9773,14 +9773,16 @@ test "Workbench: double click still pins after a jittery drag starts" {
     try std.testing.expect(pane.group.model.isPinned(.{ .editor = workbench.activeTab().?.input }));
 }
 
-test "Workbench: symbol anchor resolves another document without changing the source cursor" {
+test "Workbench: symbol navigation anchor resolves another document without changing the source cursor" {
     const a = std.testing.allocator;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     const source = try seedFile(a, io, &tmp, "source.txt", "one\nsecond");
     defer a.free(source);
-    const target = try seedFile(a, io, &tmp, "anchor.txt", "first\n😀 target");
+    const seeded = try seedFile(a, io, &tmp, "anchor.txt", "first\n😀 target");
+    defer a.free(seeded);
+    const target = try tmp.dir.realPathFileAlloc(io, "anchor.txt", a);
     defer a.free(target);
     const uri = try std_uri.resourceKeyFromComponents(a, .{ .scheme = "file", .path = target });
     defer a.free(uri);
@@ -9825,12 +9827,14 @@ test "Workbench: symbol anchor resolves another document without changing the so
     try std.testing.expect(wb.activeTab().?.editor == editor);
 }
 
-test "Workbench: showReferences resumes after opening the requested file" {
+test "Workbench: symbol navigation showReferences resumes after opening the requested file" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const path = try seedFile(allocator, io, &tmp, "unopened.txt", "first\n😀 target");
+    const seeded = try seedFile(allocator, io, &tmp, "unopened.txt", "first\n😀 target");
+    defer allocator.free(seeded);
+    const path = try tmp.dir.realPathFileAlloc(io, "unopened.txt", allocator);
     defer allocator.free(path);
     const window = try TestWindow.init(allocator, io, &.{}, 90, 24);
     defer window.deinit();
