@@ -18812,6 +18812,7 @@ test "Workbench: status bar navigation uses upstream context-key command registr
     try std.testing.expect(!dispatchWindowShortcut(wb, &.{ .key = .home }));
     wb.focusStatusBar();
     try std.testing.expect(context.getContextKeyValue("statusBarFocused").boolean);
+    try std.testing.expect(context.getContextKeyValue("statusBarFocus").boolean);
     try std.testing.expect(dispatchWindowShortcut(wb, &.{ .key = .end }));
     const last = wb.statusbar.main_part.focusedHandle().?;
     try std.testing.expect(dispatchWindowShortcut(wb, &.{ .key = .home }));
@@ -18825,6 +18826,7 @@ test "Workbench: status bar navigation uses upstream context-key command registr
     try wb.commands.execute("workbench.statusBar.clearFocus");
     try std.testing.expectEqual(Focus.editor, wb.focus);
     try std.testing.expect(!context.getContextKeyValue("statusBarFocused").boolean);
+    try std.testing.expect(!context.getContextKeyValue("statusBarFocus").boolean);
 }
 
 fn findPanelTitleActionCell(wb: *Workbench, id: []const u8) ?usize {

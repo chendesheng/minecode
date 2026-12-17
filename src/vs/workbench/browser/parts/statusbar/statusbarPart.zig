@@ -131,7 +131,10 @@ const NodeEntry = struct {
 
 const Part = @import("../../part.zig").Part;
 
+const context_keys = @import("../../../../platform/contextkey/common/contextkey.zig");
+
 pub const StatusbarPart = struct {
+    focus_keys: ?[2]context_keys.IContextKey = null,
     base: Part,
     visible: bool = true,
 
@@ -257,8 +260,19 @@ pub const StatusbarPart = struct {
         if (self.ui_window) |window| window.requestPresentation();
     }
 
+    /// The terminal projects the status bar's scoped keys into the window
+    /// while the part owns focus, including between entry selections.
+    pub fn bindContextKeys(self: *StatusbarPart, keys: context_keys.IContextKeyService) !void {
+        self.focus_keys = .{
+            try keys.createKey("statusBarFocused", .{ .boolean = false }),
+            try keys.createKey("statusBarFocus", .{ .boolean = false }),
+        };
+        self.setPartFocused(self.render_options.part_focused);
+    }
+
     pub fn setPartFocused(self: *StatusbarPart, focused: bool) void {
         self.render_options.part_focused = focused;
+        if (self.focus_keys) |keys| for (keys) |key| key.set(.{ .boolean = focused });
     }
 
     fn beforePaint(context: *anyopaque) !void {
