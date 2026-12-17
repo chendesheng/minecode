@@ -73,21 +73,28 @@ pub const ReferencesController = struct {
         var target = link;
         target.uri = uri;
         self.dismiss();
-        self.openReference(target);
+        self.openSelectedReference(target);
     }
 
-    fn openReference(self: *Self, link: LocationLink) void {
+    fn openSelectedReference(self: *Self, link: LocationLink) void {
         const services = self.editor.contribution_services orelse return;
         const editors = services.invokeFunction(struct {
             fn get(accessor: @import("../../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor) !*editor_service.ICodeEditorService {
                 return accessor.get(editor_service.code_editor_service_id);
             }
         }.get, .{}) catch return;
-        editors.openCodeEditor(.{
-            .resource = std.Uri.parse(link.uri) catch return,
+        openReference(editors, link, false, true) catch |err| std.log.scoped(.references).warn("Cannot open reference: {s}", .{@errorName(err)});
+    }
+
+    /// An explicit reference open selects the match. A direct symbol jump
+    /// uses SymbolNavigationAction._openReference and collapses to its start.
+    pub fn openReference(editors: *const editor_service.ICodeEditorService, link: LocationLink, side_by_side: bool, pinned: bool) !void {
+        try editors.openCodeEditor(.{
+            .resource = try std.Uri.parse(link.uri),
             .selection = link.target_selection_range,
             .selection_utf16 = link.target_selection_range_utf16,
-            .pinned = true,
-        }) catch |err| std.log.scoped(.references).warn("Cannot open reference: {s}", .{@errorName(err)});
+            .side_by_side = side_by_side,
+            .pinned = pinned,
+        });
     }
 };

@@ -10108,6 +10108,8 @@ test "Workbench: LSP navigation, references and symbol picker" {
     try std.testing.expectEqual(@as(usize, 3), reference_picker.items.items.len);
     reference_picker.accept();
     try std.testing.expectEqual(@as(usize, 1), tab.editor.modelCursorPosition().lineNumber);
+    try std.testing.expectEqual(1, tab.editor.getSelection().startColumn);
+    try std.testing.expectEqual(6, tab.editor.getSelection().endColumn);
 
     try tab.editor.setCursorPosition(Position.init(3, 1));
     try workbench.commands.execute("references-view.findReferences");

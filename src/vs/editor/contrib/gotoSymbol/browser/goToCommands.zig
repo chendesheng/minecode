@@ -834,7 +834,7 @@ pub const SymbolNavigationActionHost = struct {
         self.pending_references = null;
         const index = itemIndex(item.id, "ref:") orelse return;
         if (index >= model.references.len) return;
-        self.navigateToReference(&model.references[index], self.pending_open_side) catch |err| {
+        ReferencesController.openReference(self.editors, model.references[index].link, self.pending_open_side, true) catch |err| {
             if (self.activeEditor()) |editor| editor.setMessage("Navigation failed: {s}", .{@errorName(err)});
         };
     }
