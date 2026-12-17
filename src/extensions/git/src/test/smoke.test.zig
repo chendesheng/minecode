@@ -36,12 +36,19 @@ pub fn Tests(comptime Window: type, comptime factory: anytype, comptime git: typ
             const comparison = tab.diff orelse return error.MissingComparison;
             try std.testing.expectEqualStrings(path, comparison.model.modified_path);
             try std.testing.expectEqualStrings("Working Tree", comparison.model.modified_label);
+            try comparison.widget.modified_editor.setSelection(.init(1, 2, 1, 5));
             try wb.commands.execute("git.openFile");
+            const selection = wb.activeTab().?.editor.getSelection();
+            try std.testing.expectEqual(2, selection.startColumn);
+            try std.testing.expectEqual(5, selection.endColumn);
             try std.testing.expectEqualStrings(path, wb.activeTab().?.file_input.?.document.path);
 
             try wb.commands.execute("git.openChange");
             try git.pumpDiffForTests(wb);
             try std.testing.expectEqual(tab, wb.activeTab().?);
+            const original = comparison.widget.original_editor.model.uri();
+            try std.testing.expect(try wb.commands.platform.executeWithArgument("git.openFile", CommandArgument.from(std.Uri, &original)));
+            try std.testing.expectEqualStrings(path, wb.activeTab().?.file_input.?.document.path);
         }
     };
 }

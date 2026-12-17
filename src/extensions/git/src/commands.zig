@@ -318,7 +318,6 @@ pub const CommandContribution = struct {
         request_frame: *const fn (*anyopaque) void,
         refresh: *const fn (*anyopaque) void,
         selected_resource: *const fn (*anyopaque) ?*scm.ISCMResource,
-        open_active_diff: *const fn (*anyopaque) anyerror!void,
     };
 
     pub const Services = struct {
@@ -2197,8 +2196,42 @@ pub const CommandContribution = struct {
         self.runResourceAction(.open_change, try self.getSCMResource(uri) orelse return);
     }
 
-    fn openFile(self: *CommandContribution) !void {
-        try self.host.open_active_diff(self.host.context);
+    fn openFile(context: *anyopaque, accessor: ServicesAccessor) !void {
+        const self: *CommandContribution = @ptrCast(@alignCast(context));
+        try self.openFileUri(accessor, null);
+    }
+
+    fn openFileUri(self: *CommandContribution, accessor: ServicesAccessor, argument: ?std.Uri) !void {
+        const service = @import("../../../vs/editor/browser/services/codeEditorService.zig");
+        const editors = try accessor.get(service.code_editor_service_id);
+        const active = editors.getFocusedCodeEditor() orelse editors.getActiveCodeEditor();
+        const previous = if (active) |control| control.getModel() else null;
+        const uri = argument orelse (previous orelse return).uri();
+        if (argument == null) {
+            if (try self.getSCMResource(uri)) |resource| {
+                if (resource.decorations.strike_through) return;
+            }
+        }
+        var scratch = std.heap.ArenaAllocator.init(self.allocator);
+        defer scratch.deinit();
+        const arena = scratch.allocator();
+        const std_uri = @import("../../../vs/base/common/stdUri.zig");
+        // Terminal comparisons without a provider have a virtual file URI.
+        const path = if (argument == null and std.mem.eql(u8, uri.scheme, "vscode-diff"))
+            try std_uri.fsPath(uri, arena)
+        else
+            try filePath(arena, uri) orelse return;
+
+        // Capture the selection before opening replaces the active editor.
+        var options = @import("../../../vs/workbench/services/editor/common/editorService.zig").OpenOptions{};
+        if (previous) |model| {
+            const previous_path = try std_uri.path(model.uri(), arena);
+            if (std.mem.eql(u8, previous_path, path)) {
+                const selection = active.?.getSelection();
+                options.selection_model = .init(selection.startLineNumber, selection.startColumn, selection.endLineNumber, selection.endColumn);
+            }
+        }
+        try self.editors.openEditor(path, options);
     }
 
     fn actionDescriptor(self: *CommandContribution, id: []const u8, title: []const u8, comptime run: anytype, comptime args: anytype) platform_actions.Action2 {
@@ -2439,8 +2472,11 @@ pub const CommandContribution = struct {
                 self.runResourceAction(action, self.host.selected_resource(self.host.context) orelse return);
             }
 
-            fn runWithArgument(context: *anyopaque, _: ServicesAccessor, argument: CommandArgument) !void {
+            fn runWithArgument(context: *anyopaque, accessor: ServicesAccessor, argument: CommandArgument) !void {
                 const self: *CommandContribution = @ptrCast(@alignCast(context));
+                if (action == .open_file) {
+                    if (argument.as(std.Uri)) |uri| return self.openFileUri(accessor, uri.*);
+                }
                 if (action == .open_change) {
                     if (argument.as(std.Uri)) |uri| {
                         self.runResourceAction(action, try self.getSCMResource(uri.*) orelse return);
@@ -2472,7 +2508,12 @@ pub const CommandContribution = struct {
         change.command.icon = "compare-changes";
         change.run_with_argument_fn = ResourceCommand(.open_change).runWithArgument;
         change.menus = &.{.{ .id = platform_actions.menu_ids.SCMResourceContext, .group = "inline", .order = 1, .when = &change_visible, .omit_precondition = true }};
-        var file = self.actionDescriptor("git.openFile", "Open File", openFile, .{});
+        var file = platform_actions.Action2{
+            .command = .{ .id = "git.openFile", .title = "Open File", .category = "Source Control", .precondition = &git_command_visible },
+            .f1 = true,
+            .context = self,
+            .run_fn = openFile,
+        };
         file.run_with_argument_fn = ResourceCommand(.open_file).runWithArgument;
         return .{
             change,

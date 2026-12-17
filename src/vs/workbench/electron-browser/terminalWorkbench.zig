@@ -1069,14 +1069,6 @@ pub const TerminalWorkbench = struct {
                             return view.selectedResource();
                         }
                     }.selected,
-                    .open_active_diff = struct {
-                        fn open(context: *anyopaque) !void {
-                            const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                            const tab = host.activeTab() orelse return;
-                            const diff = tab.diff orelse return;
-                            try host.openPath(diff.model.modified_path);
-                        }
-                    }.open,
                 },
             },
         });
