@@ -2609,8 +2609,11 @@ remains separate from the service's optional delegate.
   entry. The SCM activity controller renders the commands as `status.scm.0`,
   `status.scm.1`, ... and re-reads them when the active provider's metadata
   changes; with more than one repository it also renders `▣ <provider>`
-  (`▣*` when pinned), whose `scm.setActiveProvider` picker pins Auto or a
-  repository. Codicons are single-cell glyphs. The terminal checkout picker
+  (`▣*` when pinned). The `scm.setActiveProvider` picker offers Auto
+  and every non-hidden repository, even outside the current view selection.
+  Auto unpins the repository. The picker owns its display text while open
+  and ignores a selection whose provider has been removed. Repository
+  icons in this picker remain unported. Codicons are single-cell glyphs. The terminal checkout picker
   keeps its command rows above the
   filtered refs instead of moving them below, and Force Checkout deletes
   untracked files without a trash step. Blocking Git work does not run on the
@@ -3237,8 +3240,8 @@ disposing a view body.
 - Mouse input is wired through the library: SGR reports in mode 1003/1006 become
   `ui.MouseEvent`s, `Window.elementFromPoint` hit-tests the box tree, and a
   press focuses the element under the cell. The terminal loop stamps
-  `MouseEvent.detail` with `ui.ClickTracker` (same cell/button within 500 ms);
-  a left double-click is detail 2 and a triple click detail >= 3, and the
+  `MouseEvent.detail` with `ui.ClickTracker` (same cell/button within 500 ms).
+  Window blur resets the sequence. A left double-click is detail 2 and a triple click detail >= 3, and the
   document emits the separate `dblclick` event after even click counts.
   Selectable text and one-line inputs select a word on detail 2 and a
   paragraph on detail >= 3, with a drag extending by that granularity.

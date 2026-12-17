@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `350caf245`.
+This snapshot covers the 2026-12-17 working tree based on `c522bc104`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -11,10 +11,10 @@ Paths are relative to `src/vs/workbench/`.
 | File | Lines | Responsibility | Remaining work |
 | --- | ---: | --- | --- |
 | `browser/workbench.zig` | 333 | Strict instantiation, registry startup, context-key handler, lifecycle listeners, part construction, notifications, layout and restore | Separate the cell geometry and editor listener dependencies still reached through Layout |
-| `electron-browser/desktop.main.zig` | 951 | DesktopMain.open, launch setup, restore and reload, launch options, input delivery | Finish separating launch-only service setup from the renderer |
+| `electron-browser/desktop.main.zig` | 885 | DesktopMain.open, launch setup, restore and reload, initial editor requests | Finish separating launch-only service setup from the renderer |
 | `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
-| `electron-browser/terminalHost.zig` | 243 | Readiness, decoding, resize, presentation and image reports | Keep terminal report normalization at the boundary |
-| `electron-browser/terminalWorkbench.zig` | 2811 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
+| `electron-browser/terminalHost.zig` | 292 | Readiness, decoded input, suspend, resize, presentation and image reports | Keep terminal report normalization at the boundary |
+| `electron-browser/terminalWorkbench.zig` | 2799 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
 
 The production import graph has no `src/tui/` exceptions. The earlier
 `terminalServices.zig` adapter and `browser/workbenchHost.zig` have been
@@ -72,7 +72,7 @@ their presentation and hit targets.
 | 375, 732 | Application | `WindowsMainService.getPathsToOpen` resolves local operands before launching the renderer. Minecode requires the exact operand count and no folders. `Layout.resolveEditorsToOpen` chooses merge, diff or ordinary files. `MergeEditorInput` creates a missing output exclusively on open because the session needs a file-backed document. | Local launch comparison, reload and merge output tests |
 | 847–852, 862 | Native | `WindowExtensionHost.start` handles the native catalog and process completions through `onStatus` and `onCatalogStart`. Detach precedes window destruction. | Extension transport, local extension host |
 | 952, 1041 | Browser | A window clock and scheduled presentation replace browser frame timing. The first frame uses `TerminalHostLoop.render` without forcing the active tab. | First frame and input batches |
-| 1049, 1055, 1057–1058, 1070–1078 | Native | `InputDelivery.dispatch` owns queued text until delivery. `handle` stamps clicks, installs the event context and sends focus, keyboard or mouse input to the window. | Window pointer input, decoded key cancellation |
+| 1049, 1055, 1057–1058, 1070–1078 | Native | `TerminalHostLoop.dispatchInput` owns text until the handler returns. `handleInput` stamps clicks, resets them on blur, scopes the event context and sends focus, keyboard or mouse input to the window. There is no desktop input receiver. | Window pointer input, decoded key cancellation |
 | 1050–1054, 1066 | Application | Shutdown, merge, extension and modal runtime slots left the input receiver. Lifecycle, command and extension owners handle requests. | Merge input, extension input, dialog and global keys |
 | 1056 | Native | The old refresh pointer no longer forces an editor repaint. The window presentation request coalesces input. | First frame and input batches |
 | 1060 | Application | The terminal idle deadline calls `TerminalHostLoop.restore` for deferred contributions. Lifecycle barriers still order startup. | Delayed services |
@@ -570,6 +570,7 @@ entry and the generic workbench test fixture.
 | Bracket matching | The editor contribution owns the deadline and decoration collection. Paint reads the resulting view lines. | Delay, focus, configuration, enclosing pairs, overview and colorization |
 | Problems filter toolbar | FilterWidget binds the scoped dropdown. MarkersView owns the five filter options and their aggregate checked state. | Keyboard and mouse selection, filter state and focus return |
 | Editor and terminal caret | The focused editor root publishes its primary ViewCursor. TerminalRenderer supplies the active split or terminal editor caret. UI box paint applies offsets and clipping. | UI clip and blur, terminal cursor position and hide, split editor placement |
+| Repository selection | `scm.setActiveProvider` creates RepositoryPicker through the instantiation service. ISCMViewService supplies non-hidden repositories including those outside the current view selection. Quick Input owns the interaction. The picker retains copied labels and checks registration before pinning. | Hosted unregister while open, Git multi-root pin and Auto |
 | Git activation dependencies | `extensions/git/src/main.zig` owns the model, commands and filesystem provider. Model tracks SCMViewService selection while enabled. Desktop supplies native options. | Git activation, SCM and Git pager scenarios |
 | Dialog and global keys | The window identifies modal layers. Dialog capture precedes focused controls and the window keybinding listener. WindowKeybindings keeps the subscription when the user file changes and rebuilds its resolver on demand. | Modal interception, bubbling and shortcut tests |
 | Editor bindings and watermark | Editor defaults and clipboard shortcuts register in `editor.all`. WindowKeybindings owns the editor target, both resolver lifetimes and the change event. EditorGroupWatermark owns its subscription. | Both diff sides, scoped soft dispatch, unchanged reload, invalidation order, watermark label and release |

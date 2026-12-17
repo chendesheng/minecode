@@ -432,6 +432,19 @@ otherwise. Escape before the first paint restores editor focus. As in
 When the invoker disappears, `Layout.focus` targets the maximized panel
 or the active editor group.
 
+The pinned `scm.setActiveProvider` command creates `RepositoryPicker`
+through the instantiation service. The terminal previously used a command
+bound to SCMContribution and borrowed provider strings until acceptance.
+The picker now copies its displayed values, reads unhidden repositories
+from ISCMViewService and checks the registration before pinning. Auto is
+available even when no providers exist. The per-provider picker icons
+remain open.
+
+The native loop dispatches decoded input and drains its handlers before
+releasing its suspend and error bindings. `ui.Window.requestPresentation`
+coalesces requests from the input batch. `TerminalHostLoop.render` consumes
+the request before painting so a hook can schedule another frame.
+
 The local launcher follows `WindowsMainService.doResolveFilePath` by
 parsing line and column before stat. It sends three file lists through
 the in-process window request. `Layout.resolveEditorsToOpen` chooses a

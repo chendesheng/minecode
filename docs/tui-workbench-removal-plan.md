@@ -58,6 +58,14 @@ below remain tied to `7c1892da9`.
   The filter includes the mounted merge retry and layout precedence
   cases. The unfiltered launch suite has not run since the file lists
   changed.
+* At `060b39ffa`, `zig build check check-workbench test-tui -Dfast-dev
+  -Dtest-workers=4 -j3` reported zero production exceptions, 2,492 passes,
+  96 skips and two failures in new SCM assertions. The input and command
+  palette cases passed. An open pick has an active item before acceptance,
+  and registration order can differ from workspace folder order. After
+  correcting both tests at `c522bc104`, the same TUI flags with
+  `-Dtest-filter='git scm integration'` passed all 16 cases. The full
+  TUI suite was not repeated after those test edits.
 
 ## End state
 
@@ -916,7 +924,9 @@ extension host yields reserved shortcuts to the resolver. InputBox and
 SCM Graph let unused shortcuts bubble. A decoded paste goes to its
 receiving editor in one edit. Shutdown follows the native window request.
 `InputDelivery.route`, `dispatchFocusedDomKey` and the global shortcut
-prepass have been removed. The document targets the active element or
+prepass have been removed. The terminal loop now owns input dispatch,
+suspend handling and frame requests. It drains suspended handlers while
+the native bindings are still valid. The document targets the active element or
 viewport root. WindowKeybindings keeps its listener across resolver changes.
 EditorPart handles Tab at the mounted container. Text and diff panes apply
 native defaults after bubbling, while Markdown and registered panes listen
