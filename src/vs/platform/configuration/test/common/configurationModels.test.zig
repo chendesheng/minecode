@@ -500,3 +500,32 @@ test "removeValue leaves unknown nested keys untouched" {
     // Upstream keeps descendant keys in the keys list when a parent is removed.
     try std.testing.expectEqual(@as(usize, 1), model.getKeys().len);
 }
+
+test "configuration: compare and delete workspace folder configuration" {
+    const allocator = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    var added = configuration_models.ConfigurationChange.init(arena.allocator());
+    var removed = configuration_models.ConfigurationChange.init(arena.allocator());
+    {
+        var model = try configuration_models.ConfigurationModel.fromJson(allocator,
+            \\{"editor.lineNumbers":"off","editor.fontSize":12,"[typescript]":{"editor.wordWrap":"off"}}
+        );
+        defer model.deinit();
+        try added.compare(null, &model);
+        try removed.compare(&model, null);
+        // Multiple layers contribute each key once to a combined event.
+        try removed.compare(&model, null);
+    }
+    for ([_]*const configuration_models.ConfigurationChange{ &added, &removed }) |change| {
+        try std.testing.expectEqual(3, change.keys.items.len);
+        try std.testing.expectEqualStrings("editor.lineNumbers", change.keys.items[0]);
+        try std.testing.expectEqualStrings("editor.fontSize", change.keys.items[1]);
+        try std.testing.expectEqualStrings("[typescript]", change.keys.items[2]);
+        try std.testing.expectEqual(1, change.overrides.items.len);
+        const entry = change.overrides.items[0];
+        try std.testing.expectEqualStrings("typescript", entry.identifier);
+        try std.testing.expectEqual(1, entry.keys.len);
+        try std.testing.expectEqualStrings("editor.wordWrap", entry.keys[0]);
+    }
+}
