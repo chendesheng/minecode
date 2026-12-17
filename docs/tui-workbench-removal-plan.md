@@ -3088,3 +3088,16 @@ pair and failed compilation. After updating the comparison and adding
 the no-folder transition, `zig build test-tui -Dtest-filter=readcrumb
 -Dtest-workers=4 -Dfast-dev -j2 --summary all` passed all 18 tests at
 `17d60f0d1`. See [workspace and profile changes](workbench-shell-inventory.md#workspace-and-profile-changes).
+
+### Window keybinding checks on 2026-12-17
+
+The [method review](workbench-shell-inventory.md#keybinding-lookup-and-invalidation)
+covers updates, command labels and Quit while Quick Input has focus.
+On macOS arm64, the same combined fast-dev command as the workspace
+checks at `909f1ddb8` passed 2,729 TUI tests with 96 skips. The build
+failed the architecture check because the keybinding service imported
+the concrete editor service through the watermark dependency cycle.
+At `56eded7a5`, the editor supplies a shortcut lookup callback.
+`zig build check-workbench check check-tests -Dfast-dev -j2 --summary all`
+passed 127/127 steps with zero production exceptions. This follow-up
+compiled the tests without running them.

@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `17d60f0d1`.
+This snapshot covers the 2026-12-17 working tree based on `56eded7a5`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -14,7 +14,7 @@ Paths are relative to `src/vs/workbench/`.
 | `electron-browser/desktop.main.zig` | 885 | DesktopMain.open, launch setup, restore and reload, initial editor requests | Finish separating launch-only service setup from the renderer |
 | `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
 | `electron-browser/terminalHost.zig` | 292 | Readiness, decoded input, suspend, resize, presentation and image reports | Keep terminal report normalization at the boundary |
-| `electron-browser/terminalWorkbench.zig` | 2684 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
+| `electron-browser/terminalWorkbench.zig` | 2630 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
 
 The production import graph has no `src/tui/` exceptions. The earlier
 `terminalServices.zig` adapter and `browser/workbenchHost.zig` have been
@@ -284,7 +284,7 @@ that a window owns the corresponding feature.
 | 5828 | Application | Reopening closed editors resolves the history service in the registered action. |
 | 5853–5910, 6582–6613 | Application | The old window refreshed unrelated context keys on focus, list, scroll and activity events. Scoped services, parts, lists and tree controls now update their keys. Desktop dialog and part focus bindings remain. |
 | 6005–6009, 6056–6195, 7110 | Application | The shell used to refresh all open views on a theme change. WorkbenchThemeController and the icon presenter deliver theme changes to consumers. The controller registers theme sources and installs document colors before publishing the palette. |
-| 6014–6048, 6203–6221 | Application | KeybindingService and editor scopes resolve removals, overrides and command context. The concrete window still wires keybinding updates and global access. |
+| 6014–6048, 6203–6221 | Application | KeybindingService and editor scopes resolve removals, overrides and command context. WindowKeybindings subscribes to the profile and supplies both resolvers. The desktop binds the active editor lookup. |
 | 6242–6248, 6894 | Native | Reload, shutdown and suspend requests cross the desktop lifetime boundary. |
 | 6254, 6305–6311, 6353 | Browser | Sash cancellation and hover clearing follow capture and leave events. The desktop still cancels pointer interactions. EditorDropTarget clears tab and breadcrumb hover at drag start. |
 | 6328–6334, 6926 | Application | Title controls and ViewPaneContainer resolve scoped actions. MultiEditorTabsControl reports action failures through the status service. |
@@ -616,6 +616,20 @@ keeps the window context stable and swaps the workspace data.
 | `setWorkspaceFolders` (2850), `replaceWorkspace` (2865) | Reattaching services disposed the breadcrumb controls, picker and outline. In the pin, `BreadcrumbsModel._onDidChangeWorkspaceFolders` recomputes file info and calls the existing control through `onDidUpdate`. | Each model subscribes to the workspace service. The terminal resolves the relative CLI path against a relative root and keeps the canonical path for other roots. The picker owns its folder inputs. `breadcrumbModel.test.zig` checks the update count and disposal. `breadcrumbsControl.test.zig` changes and removes the root before presentation. |
 | `setUserConfigurationValue` (2933), `setUserSettingsPaths` (2938) | A settings path change tore down listeners, watchers and the service. Profile updates now replace the settings inputs on the existing service. | The controller reads the initial notification position through `IConfigurationService` and subscribes during construction. The layout test checks service identity, changes and reset for the shared center, status and toast position. |
 | `ensureConfiguration` (2976) | The window used to reattach existing consumers, including Search and notifications. At startup those objects do not yet exist. The pin constructs SearchView with configuration and creates notification handlers during Workbench rendering. | `SearchView.init` installs one listener on the same service passed into its controller. Disposal removes it. The notification factory resolves configuration through the accessor. Other initial bindings remain in `TerminalWorkbench.bindConfiguration`. |
+
+## Keybinding lookup and invalidation
+
+The input and label changes use existing widget styles. The pin's
+`platform/keybinding/test/common/abstractKeybindingService.test.ts` exercises
+dispatch and soft dispatch. The mounted tests below also exercise the
+terminal's two resolver scopes and Quick Input capture.
+
+| Baseline method and line | First difference from the pin and effect | Owner and coverage |
+| --- | --- | --- |
+| `workbenchWindow.lookupCommandLabel` (4791) | The old callback returned nothing without a cached service, then took the first matching item. `AbstractKeybindingService.lookupKeybinding` asks the resolver for the primary binding in context. Hover and code actions could miss a user override after reload. | `WindowKeybindings.commandLabels` shares lookup with menus. The mounted command-label test in `quickAccess.test.zig` checks a user binding before input, after invalidation and for an unknown command. |
+| `onUserKeybindingsChanged`, `disposeKeybindingServices`, `applyKeybindingConsumers` (6031–6048), `ensureGlobalService` and `ensureEditorService` (6203–6221) | The window scanned groups to invalidate watermarks and reached into Search. The pinned `KeybindingService.updateResolver` drops its cache before firing the event. `EditorGroupWatermark` subscribes while showing shortcuts. | `WindowKeybindings` receives the context service, clears both scopes before publishing and schedules presentation through the UI window. The list-focus override case in `workbench.test.zig` observes both empty slots in the callback. `editorGroupWatermark.test.zig` covers displayed shortcuts. |
+| `lookupCommandBinding`, `quickLookupKeycaps`, `accessibilityKeybindingLabel` (7052–7067) | The desktop formatted shortcuts for three consumers. The pin's `commandsQuickAccess.ts` and `accessibleView.ts` query the service inside the provider and Accessible View. | The provider formats terminal keycaps and Accessible View asks for an ARIA label. The window resolver tries the primary binding first. `EditorService.lookupShortcut` keeps the terminal fallback for an active tab outside diff and multi-diff. The mounted row-button test checks the Ctrl+Alt+B override. |
+| `workbench.handleQuitKeybinding` (1199) | The shell intercepted Quit before delivery. The pin processes keyboard events through registered listeners. Terminal Quick Input captures unknown keys, so the picker must offer Quit to the resolver while retaining its own navigation. A cached-slot check lost Quit after reload. | `QuickAccessService.onKeyDown` consults the lazy resolver. The mounted Quit test removes Alt+Q, invalidates the resolver with the picker open and verifies Alt+X starts shutdown. |
 
 ## Mounted test classification
 
