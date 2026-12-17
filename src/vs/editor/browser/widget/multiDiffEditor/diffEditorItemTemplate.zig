@@ -124,7 +124,10 @@ pub const DiffEditorItemTemplate = struct {
     // Virtualized headers outlive their model. Detach the current item
     // before this template returns to the pool.
     bound_item: ?*model.DocumentDiffItemViewModel = null,
-    pending_mouse_action: ?ItemAction = null,
+    header_action: ?struct {
+        context: *anyopaque,
+        run: *const fn (*anyopaque, *model.DocumentDiffItemViewModel, ItemAction, *ui.MouseEvent) anyerror!void,
+    } = null,
 
     pub const Binding = struct {
         item: *model.DocumentDiffItemViewModel,
@@ -438,7 +441,7 @@ pub const DiffEditorItemTemplate = struct {
             if (button.enabled) {
                 _ = button.node.focus();
                 button.binding.pending_toolbar_index = button.index;
-                button.binding.template.pending_mouse_action = .toolbar_action;
+                button.binding.template.runHeaderAction(.toolbar_action, event);
             }
             event.preventDefault();
             event.stopPropagation();
@@ -609,7 +612,6 @@ pub const DiffEditorItemTemplate = struct {
             self.blurHeader();
             self.hide();
             self.template.bound_item = null;
-            self.template.pending_mouse_action = null;
             self.template.allocator.destroy(self);
         }
         pub fn setScrollLeft(self: *Binding, left: usize) void {
@@ -711,7 +713,9 @@ pub const DiffEditorItemTemplate = struct {
             const rect = node.boundingRect();
             return .{ .x = rect.x.snap(), .y = rect.y.snap() };
         }
-        pub fn dispatchHeaderMouse(self: *Binding, event: *ui.MouseEvent, row: usize) !?ItemAction {
+        // Only isolated widgets need a hit test. A mounted header receives
+        // the window event at its actual disclosure, row or toolbar button.
+        pub fn dispatchHeaderMouse(self: *Binding, event: *ui.MouseEvent, row: usize) !void {
             const template = self.template;
             var local = event.*;
             const window = template.root.ownerDocument().defaultView().?;
@@ -721,9 +725,6 @@ pub const DiffEditorItemTemplate = struct {
             local.y = bounds.y.snap() + row;
             if (try window.elementFromPoint(local.x, local.y)) |target| template.root.ownerDocument().dispatchMouse(target, &local);
             if (local.default_prevented) event.preventDefault();
-            const action = template.pending_mouse_action;
-            template.pending_mouse_action = null;
-            return action;
         }
         /// The binary placeholder is focusable, but only its Open Diff
         /// button invokes the action on pointer input.
@@ -909,11 +910,19 @@ pub const DiffEditorItemTemplate = struct {
             .color = self.color("foreground", .{ 204, 204, 204 }),
         });
     }
+    fn runHeaderAction(self: *Self, action: ItemAction, event: *ui.MouseEvent) void {
+        const handler = self.header_action orelse return;
+        const item = self.bound_item orelse return;
+        handler.run(handler.context, item, action, event) catch |err| {
+            std.log.warn("Multi Diff header action failed: {s}", .{@errorName(err)});
+        };
+    }
+
     fn collapseClick(context: ?*anyopaque, event: *ui.MouseEvent) void {
         const self: *Self = @ptrCast(@alignCast(context.?));
         if (event.button == .left) {
             _ = self.collapse_button.focus();
-            self.pending_mouse_action = .collapse;
+            self.runHeaderAction(.collapse, event);
             event.preventDefault();
             event.stopPropagation();
         }
@@ -922,7 +931,7 @@ pub const DiffEditorItemTemplate = struct {
         const self: *Self = @ptrCast(@alignCast(context.?));
         if (event.button == .left) {
             _ = self.actions.focus();
-            self.pending_mouse_action = .open_file;
+            self.runHeaderAction(.open_file, event);
             event.preventDefault();
             event.stopPropagation();
         }
@@ -931,7 +940,7 @@ pub const DiffEditorItemTemplate = struct {
         const self: *Self = @ptrCast(@alignCast(context.?));
         if (event.button == .left and self.config.variant.headerClickToCollapse) {
             _ = self.root.focus();
-            self.pending_mouse_action = .collapse;
+            self.runHeaderAction(.collapse, event);
             event.preventDefault();
         }
     }

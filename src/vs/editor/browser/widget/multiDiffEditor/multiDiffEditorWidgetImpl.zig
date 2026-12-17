@@ -371,7 +371,9 @@ pub const MultiDiffEditorWidgetImpl = struct {
         const self: *Self = @ptrCast(@alignCast(context));
         var host = self.host;
         host.parent = self.body.element.?;
-        return Template.create(self.allocator, self.io, &self.config, self.queue, host);
+        const template = try Template.create(self.allocator, self.io, &self.config, self.queue, host);
+        template.header_action = .{ .context = self, .run = onHeaderAction };
+        return template;
     }
     fn saveTemplateData(self: *Self, binding: *Binding) !void {
         const selections = if (binding.editor) |editor| try editor.modified_editor.getSelections() else null;
@@ -915,6 +917,17 @@ pub const MultiDiffEditorWidgetImpl = struct {
         const item = source.activeDiffItem() orelse return;
         try self.runItemAction(item, .open_file);
     }
+    fn onHeaderAction(context: *anyopaque, item: *model.DocumentDiffItemViewModel, action: item_template.ItemAction, event: *ui.MouseEvent) !void {
+        const self: *Self = @ptrCast(@alignCast(context));
+        const binding = self.bindingFor(item) orelse return;
+        if (binding.hasHeaderFocus()) try self.focusItemWithHeader(item, true);
+        if (action == .toolbar_action) {
+            return binding.runToolbarAction(@import("../../../../platform/contextview/browser/contextMenuService.zig").Anchor.mouse(event));
+        }
+        try self.runItemAction(item, action);
+        if (action == .collapse and !item.collapsed()) try self.focusItem(item);
+    }
+
     fn runItemAction(self: *Self, item: *model.DocumentDiffItemViewModel, action: item_template.ItemAction) !void {
         const doc = item.documentDiffItem;
         switch (action) {
@@ -984,20 +997,8 @@ pub const MultiDiffEditorWidgetImpl = struct {
                 }
                 const item = binding.item;
                 if (event.kind == .down) try item.setActive();
-                const header_action = try binding.dispatchHeaderMouse(event, row - header.start);
-                if (event.kind == .down and binding.hasHeaderFocus()) try self.focusItemWithHeader(item, true);
-                if (header_action) |action| {
-                    if (action == .toolbar_action) {
-                        var absolute = event.*;
-                        absolute.x += self.origin_x;
-                        absolute.y += self.origin_y;
-                        try binding.runToolbarAction(@import("../../../../platform/contextview/browser/contextMenuService.zig").Anchor.mouse(&absolute));
-                    } else {
-                        try self.runItemAction(item, action);
-                        if (action == .collapse and !item.collapsed()) try self.focusItem(item);
-                    }
-                    return true;
-                }
+                if (event.is_trusted and event.current_target != null) return false;
+                try binding.dispatchHeaderMouse(event, row - header.start);
                 return event.default_prevented;
             }
             const body = binding.bodyRange();
