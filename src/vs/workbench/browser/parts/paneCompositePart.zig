@@ -67,8 +67,6 @@ pub const CompositeBody = struct {
     /// Native controls can have separate focus targets for tabs, panes and
     /// toolbar buttons. They choose which presses transfer keyboard focus.
     handles_pointer_focus: bool = false,
-    /// Some terminal composites register before their lazy view is created.
-    has_view: ?*const fn (*anyopaque) bool = null,
 
     /// The merged single-view body supplies the same live view to layout
     /// and IViewsService. Lazy factories may populate the slot during mount.
@@ -90,7 +88,6 @@ pub const CompositeBody = struct {
 
     fn hasView(self: CompositeBody) bool {
         if (self.single_view) |view| return view.get(view.context) != null;
-        if (self.has_view) |has_view| return has_view(self.context);
         return true;
     }
 
