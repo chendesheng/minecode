@@ -125,6 +125,14 @@ pub const CompositeBody = struct {
 };
 
 pub const PaneCompositeDescriptor = struct {
+    /// Terminal equivalent of the registry constructor descriptor. Its
+    /// owner registers the composite body on the first successful open.
+    pub const Factory = struct {
+        context: *anyopaque,
+        create: *const fn (*anyopaque) anyerror!void,
+    };
+
+    factory: ?Factory = null,
     id: []const u8,
     name: []const u8,
     order: usize = 0,
@@ -585,6 +593,31 @@ pub const PaneCompositePart = struct {
         }
     }
 
+    pub fn registerCompositeFactory(self: *PaneCompositePart, id: []const u8, factory: PaneCompositeDescriptor.Factory) !void {
+        for (self.pane_composites.items) |*descriptor| {
+            if (!std.mem.eql(u8, descriptor.id, id)) continue;
+            if (descriptor.factory != null) return error.DuplicateCompositeFactory;
+            descriptor.factory = factory;
+            return;
+        }
+        return error.UnregisteredContainer;
+    }
+
+    pub fn unregisterCompositeFactory(self: *PaneCompositePart, id: []const u8) void {
+        for (self.pane_composites.items) |*descriptor| {
+            if (std.mem.eql(u8, descriptor.id, id)) {
+                descriptor.factory = null;
+                return;
+            }
+        }
+    }
+
+    fn createComposite(self: *PaneCompositePart, descriptor: PaneCompositeDescriptor) !void {
+        const factory = descriptor.factory orelse return;
+        if (self.bodies.contains(descriptor.id)) return;
+        try factory.create(factory.context);
+    }
+
     pub fn getPaneComposite(self: *const PaneCompositePart, id: []const u8) ?PaneCompositeDescriptor {
         for (self.pane_composites.items) |descriptor| {
             if (std.mem.eql(u8, descriptor.id, id)) return descriptor;
@@ -644,6 +677,7 @@ pub const PaneCompositePart = struct {
 
         // `CompositePart.doOpenComposite` updates the title before showing.
         self.updateTitle(descriptor.id, descriptor.name, null);
+        try self.createComposite(descriptor);
         try self.showComposite(descriptor.id);
         self.active_id = descriptor.id;
         self.last_active_id = descriptor.id;

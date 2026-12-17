@@ -132,10 +132,6 @@ pub const ExtensionsViewPaneContainer = struct {
         try self.recommended.setService(service);
     }
 
-    pub fn list(self: *ExtensionsViewPaneContainer) *ExtensionsListView {
-        return self.view;
-    }
-
     fn hasToken(query: []const u8, token: []const u8) bool {
         var words = std.mem.tokenizeAny(u8, query, " \t\r\n");
         while (words.next()) |word| if (std.ascii.eqlIgnoreCase(word, token)) return true;
@@ -270,7 +266,6 @@ pub const WindowController = struct {
     host: Host,
     service: ?*service_mod.ExtensionsWorkbenchService = null,
     view: ?*ExtensionsViewPaneContainer = null,
-    list: ?*ExtensionsListView = null,
 
     pub fn setService(self: *WindowController, service: *service_mod.ExtensionsWorkbenchService) void {
         if (self.service) |old| if (old != service) old.detachWindow();
@@ -285,7 +280,12 @@ pub const WindowController = struct {
         if (self.view) |contribution| contribution.setService(service) catch {};
     }
 
-    pub fn attach(self: *WindowController) !void {
+    pub fn register(self: *WindowController) !void {
+        try self.host.sidebar_part.pane.registerCompositeFactory(model.VIEW_ID, .{ .context = self, .create = createComposite });
+    }
+
+    fn createComposite(context: *anyopaque) !void {
+        const self: *WindowController = @ptrCast(@alignCast(context));
         if (self.view != null) return;
         if (self.service) |service| {
             service.attachWindow(self.host.window_events);
@@ -315,16 +315,15 @@ pub const WindowController = struct {
             },
         );
         self.view = contribution;
-        self.list = contribution.list();
     }
 
     pub fn detach(self: *WindowController) void {
+        self.host.sidebar_part.pane.unregisterCompositeFactory(model.VIEW_ID);
         if (self.service) |service| service.detachWindow();
         if (self.view) |contribution| {
             contribution.deinit();
             self.view = null;
         }
-        self.list = null;
     }
 
     pub fn openSearchErased(context: *anyopaque, query: []const u8) anyerror!void {

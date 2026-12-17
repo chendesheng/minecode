@@ -10,6 +10,38 @@ const CompositeLayout = pane.CompositeLayout;
 const CompositeBarPosition = pane.CompositeBarPosition;
 const OpenEvent = pane.OpenEvent;
 
+test "paneCompositePart: retry failed creation and reuse a registered body" {
+    var part = PaneCompositePart.init(std.testing.allocator, "sidebar", "sidebar", .sidebar);
+    defer part.deinit();
+    const Probe = struct {
+        part: *PaneCompositePart,
+        attempts: usize = 0,
+
+        fn create(context: *anyopaque) !void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.attempts += 1;
+            if (self.attempts == 1) return error.TestCreationFailed;
+            try self.part.registerBody("lazy", .{ .context = self, .layout = layout });
+        }
+
+        fn layout(_: *anyopaque, _: *ui.Node, _: CompositeLayout) !bool {
+            return true;
+        }
+    };
+    var probe = Probe{ .part = &part };
+    try part.addPaneComposite(.{ .id = "lazy", .name = "Lazy" });
+    try part.registerCompositeFactory("lazy", .{ .context = &probe, .create = Probe.create });
+    try std.testing.expectEqual(0, probe.attempts);
+    try std.testing.expectError(error.TestCreationFailed, part.openPaneComposite("lazy", false));
+    try std.testing.expect(part.active_id == null);
+    _ = try part.openPaneComposite("lazy", false);
+    _ = try part.hideActiveComposite();
+    _ = try part.openPaneComposite("lazy", true);
+    try std.testing.expectEqual(2, probe.attempts);
+    part.unregisterCompositeFactory("lazy");
+    try std.testing.expect(part.getPaneComposite("lazy").?.factory == null);
+}
+
 test "paneCompositePart: switching detaches hidden content and reuses the same DOM" {
     const allocator = std.testing.allocator;
     var window = try ui.Window.init(allocator, .{ .cols = 20, .rows = 4 });

@@ -19,12 +19,15 @@ pub fn Tests(comptime Window: type, comptime factory: @import("../../../../brows
             defer window.deinit();
             const Extensions = @import("../../../../contrib/extensions/browser/extensionsViews.zig").ExtensionsListView;
             const service = window.workbench.views_api;
+            try window.workbench.initSidebarFromWorkspace();
             try std.testing.expect(service.getViewWithId(Extensions) == null);
+            try std.testing.expect(window.workbench.sidebar_part.getViewPaneContainer(Extensions.ID) == null);
             const view = (try service.openView(Extensions, true)).?;
             try std.testing.expectEqual(view, service.getActiveViewWithId(Extensions).?);
             try service.closeView(Extensions.ID);
             try std.testing.expect(service.getActiveViewWithId(Extensions) == null);
             try std.testing.expectEqual(view, service.getViewWithId(Extensions).?);
+            try std.testing.expectEqual(view, (try service.openView(Extensions, false)).?);
         }
 
         test "ViewsService: contributions reuse the descriptor model across mounts" {

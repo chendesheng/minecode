@@ -21469,8 +21469,8 @@ test "Workbench: extensions panel lists, filters, opens and disables; markdown s
     pumpSidebarForTests(workbench);
 
     try std.testing.expect(try workbench.showActivityById("extensions"));
-    try std.testing.expect(workbench.extensions_controller.list != null);
-    const view = workbench.extensions_controller.list.?;
+    const ExtensionsListView = @import("../vs/workbench/contrib/extensions/browser/extensionsViews.zig").ExtensionsListView;
+    const view = workbench.views_api.getActiveViewWithId(ExtensionsListView) orelse return error.ExpectedExtensionsView;
     var extension_list_registered = false;
     for (workbench.lists.lists.items) |entry| {
         if (entry.widget.focus == &view.paged_list.?.focus) {
