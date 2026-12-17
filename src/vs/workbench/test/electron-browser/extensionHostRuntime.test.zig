@@ -305,9 +305,9 @@ pub fn Tests(comptime Workbench: type) type {
                 time_compat.sleepMillis(io, 10);
             }
             if (!host.?.activation_times.contains("fixture.live-startup")) return error.LiveLanguageExtensionNotActivated;
-            if (!workbench.language_features.?.hover_provider.has(editor.model)) return error.LiveHoverProviderNotRegistered;
+            if (!workbench.language_extensions.features.?.hover_provider.has(editor.model)) return error.LiveHoverProviderNotRegistered;
             const Position = @import("../../../editor/common/core/position.zig").Position;
-            const providers = try workbench.language_features.?.hover_provider.ordered(allocator, editor.model, false);
+            const providers = try workbench.language_extensions.features.?.hover_provider.ordered(allocator, editor.model, false);
             defer allocator.free(providers);
             // Upstream awaits the provider's promise. Exercise the asynchronous RPC
             // with normal window dispatch, not the legacy synchronous test harness

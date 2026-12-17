@@ -49,6 +49,8 @@ pub fn registerDesktopActions(commands: *CommandRegistry, instantiation: *Instan
 /// language feature registry. Each extension starts its own worker on demand.
 /// Registration is transactional because activation can follow restoration.
 pub const LanguageExtensions = struct {
+    editor_features: ?*common.EditorFeatures = null,
+    features: ?*@import("../editor/common/services/languageFeaturesService.zig").LanguageFeaturesService = null,
     json: ?JsonLanguageRuntime = null,
     markdown_extension: ?markdown.Extension = null,
 
@@ -62,7 +64,9 @@ pub const LanguageExtensions = struct {
         try JsonLanguageRuntime.startClient(accessor, &self.json.?, worker_io, resolver, binding);
     }
 
-    pub fn activate(accessor: Accessor, self: *LanguageExtensions, io: std.Io, worker_io: std.Io, resolver: *Resolver, symbols: *Symbols) !*common.EditorFeatures {
+    pub fn activate(accessor: Accessor, self: *LanguageExtensions, io: std.Io, worker_io: std.Io, resolver: *Resolver, symbols: *Symbols, quickfix: *@import("contrib/markers/browser/markersQuickFix.zig").Controller) !void {
+        if (self.editor_features != null) return;
+        const outlines = try @import("services/outline/browser/outline.zig").getOutlineService(accessor);
         const instantiation = try accessor.get(@import("../platform/instantiation/common/instantiationService.zig").instantiation_service_id);
         const window = instantiation.idle_queue orelse return error.MissingWindowQueue;
         const providers = try common.createEditorFeatures(accessor, instantiation.allocator, io);
@@ -84,7 +88,10 @@ pub const LanguageExtensions = struct {
         });
         errdefer self.markdown_extension.?.deinit();
         try common.EditorFeatures.registerServices(accessor, providers);
-        return providers;
+        self.editor_features = providers;
+        self.features = &providers.features;
+        quickfix.bindLanguageFeatures(providers.api);
+        outlines.notifyOutlineChanged();
     }
 
     pub fn markdownClient(self: *LanguageExtensions) !*@import("services/language/common/markdownLanguageClient.zig").Client {
@@ -94,6 +101,14 @@ pub const LanguageExtensions = struct {
 
     pub fn stopListening(self: *LanguageExtensions) void {
         if (self.json) |*client| client.detach();
+    }
+
+    pub fn shutdown(self: *LanguageExtensions) void {
+        if (self.editor_features) |providers| providers.shutdown();
+    }
+
+    pub fn disposeTokens(self: *LanguageExtensions) void {
+        if (self.editor_features) |providers| providers.disposeTokens();
     }
 
     pub fn deactivate(self: *LanguageExtensions) void {
@@ -107,6 +122,12 @@ pub const LanguageExtensions = struct {
         self.json = null;
         if (self.markdown_extension) |*extension| extension.deinit();
         self.markdown_extension = null;
+    }
+
+    pub fn disposeProviders(self: *LanguageExtensions) void {
+        if (self.editor_features) |providers| providers.deinit();
+        self.editor_features = null;
+        self.features = null;
     }
 };
 

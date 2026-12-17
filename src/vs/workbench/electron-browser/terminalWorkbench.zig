@@ -139,14 +139,12 @@ const extensions_registry = @import("../services/extensions/common/extensionsReg
 const configuration_extension_point = @import("../api/common/configurationExtensionPoint.zig");
 const editor_input = @import("../common/editor/editorInput.zig");
 const EditorInput = editor_input.EditorInput;
-const LanguageFeaturesService = @import("../../editor/common/services/languageFeaturesService.zig").LanguageFeaturesService;
 const go_to_commands = @import("../../editor/contrib/gotoSymbol/browser/goToCommands.zig");
 const goto_symbol_quick_access = @import("../contrib/codeEditor/browser/quickaccess/gotoSymbolQuickAccess.zig");
 const MarkdownPreviewManager = @import("../../../extensions/markdown-language-features/src/preview/previewManager.zig").MarkdownPreviewManager;
 const ImagePreviewEditorInput = @import("../contrib/mediaPreview/browser/imagePreviewEditorInput.zig").ImagePreviewEditorInput;
 const std_uri = @import("../../base/common/stdUri.zig");
 const MarkerService = @import("../../platform/markers/common/markerService.zig").MarkerService;
-const EditorFeatures = @import("../workbench.common.main.zig").EditorFeatures;
 const Position = @import("../../editor/common/core/position.zig").Position;
 const terminal_service_mod = @import("../contrib/terminal/browser/terminalService.zig");
 const terminal_actions = @import("../contrib/terminal/browser/terminalActions.zig");
@@ -392,8 +390,6 @@ pub const TerminalWorkbench = struct {
     language_catalog: ?*@import("../services/language/common/languageCatalog.zig").WorkbenchLanguageCatalog = null,
     language_catalog_api: ?*const @import("../../editor/common/services/languageCatalog.zig").LanguageCatalog = null,
     language_extensions: workbench_desktop_main.LanguageExtensions,
-    language_features: ?*LanguageFeaturesService = null,
-    editor_features: ?*EditorFeatures,
     marker_service: MarkerService,
     focus: Focus = .editor,
     input_failure: ?*?anyerror,
@@ -622,12 +618,10 @@ pub const TerminalWorkbench = struct {
         if (self.extension_points.catalog) |registry| self.language_catalog.?.setDeclarative(registry) catch {};
         self.language_catalog_api = self.language_catalog.?.interface();
         self.text_model_resolver.language_catalog = self.language_catalog_api;
-        self.language_features = null;
         // Files configuration and tasks need diagnostics before Ready.
         // Editors borrow the same store until their decorations are disposed.
         self.marker_service = .init(allocator);
         errdefer self.marker_service.deinit();
-        self.editor_features = null;
         self.workspace = if (options.initial_workspace_folders.len > 0)
             try WorkspaceContextService.initWithFolders(allocator, "workspace", options.initial_workspace_folders)
         else
@@ -973,7 +967,7 @@ pub const TerminalWorkbench = struct {
             .text_model_resolver = &self.text_model_resolver,
             .history = &self.history,
             .language_catalog = &self.language_catalog_api,
-            .language_features = &self.language_features,
+            .language_features = &self.language_extensions.features,
             .statusbar = &self.statusbar_api,
             .reload_jobs = .init(allocator),
             .host = .{
@@ -1102,7 +1096,7 @@ pub const TerminalWorkbench = struct {
             .allocator = allocator,
             .arena = std.heap.ArenaAllocator.init(allocator),
             .quick_input = self.quick_access.inputService(),
-            .language_features = &self.language_features,
+            .language_features = &self.language_extensions.features,
             .editors = &self.code_editor_api,
             .models = self.model_service_api,
             .workspace = self.workspace.getWorkspace(),
@@ -1704,7 +1698,7 @@ pub const TerminalWorkbench = struct {
             .statusbar = &self.statusbar,
             .editor_status = self.editor_status.?,
             .quick_input = self.quick_access.inputService(),
-            .language_features = &self.language_features,
+            .language_features = &self.language_extensions.features,
             .configuration = &self.configuration,
             .configuration_api = self.configuration_api,
             .ensure_configuration_ready = Host.ensureConfigurationReady,
@@ -1995,7 +1989,7 @@ pub const TerminalWorkbench = struct {
         self.search_window.destroy();
         self.deinitShellModels();
         self.icon_registry.deinit();
-        if (self.editor_features) |features| features.shutdown();
+        self.language_extensions.shutdown();
         self.theme_controller.deinit();
         self.language_extensions.deactivate();
         self.quick_access.deinit();
@@ -2045,7 +2039,7 @@ pub const TerminalWorkbench = struct {
         self.workspace.deinit();
         self.preferences.deinit();
         if (self.configuration_registry) |registry| registry.deinit();
-        if (self.editor_features) |features| features.disposeTokens();
+        self.language_extensions.disposeTokens();
         self.tab_focus.deinit();
         self.text_model_resolver.deinit();
         if (self.language_catalog) |catalog| catalog.deinit();
@@ -2072,7 +2066,7 @@ pub const TerminalWorkbench = struct {
         self.ui_window.setImageRuntime(null);
         self.images.deinit();
         self.extension_points.deinit();
-        if (self.editor_features) |features| features.deinit();
+        self.language_extensions.disposeProviders();
         self.marker_service.deinit();
         self.editor_opening.deinit();
         self.editor_panes.deinit();
@@ -2471,16 +2465,10 @@ pub const TerminalWorkbench = struct {
 
     /// Shared by normal startup and the first Markdown preview request.
     pub fn enableLanguageFeatures(self: *TerminalWorkbench) !void {
-        if (self.language_features != null) return;
         try self.ensureConfiguration();
-        const outlines = try self.instantiation.invokeFunction(outline.getOutlineService, .{});
-        const providers = try self.instantiation.invokeFunction(workbench_desktop_main.LanguageExtensions.activate, .{
-            &self.language_extensions, self.io, self.worker_io, &self.text_model_resolver, &self.quick_access.workspace_symbols,
+        try self.instantiation.invokeFunction(workbench_desktop_main.LanguageExtensions.activate, .{
+            &self.language_extensions, self.io, self.worker_io, &self.text_model_resolver, &self.quick_access.workspace_symbols, &self.markers_controller.quickfix,
         });
-        self.editor_features = providers;
-        self.language_features = &providers.features;
-        self.markers_controller.quickfix.bindLanguageFeatures(providers.api);
-        outlines.notifyOutlineChanged();
     }
 
     /// Applies declarative language/grammar contributions to the open tabs and

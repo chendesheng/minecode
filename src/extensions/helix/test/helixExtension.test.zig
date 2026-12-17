@@ -247,7 +247,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                     return .{ .items = &.{.{ .label = "alphabet", .insert_text = "alphabet" }} };
                 }
             };
-            const registration = try workbench.language_features.?.completion_provider.register(.{ .language = "*" }, .{
+            const registration = try workbench.language_extensions.features.?.completion_provider.register(.{ .language = "*" }, .{
                 .context = workbench,
                 .provide_completion_items = Completion.provide,
             });

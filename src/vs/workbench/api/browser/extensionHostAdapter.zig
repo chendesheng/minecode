@@ -3436,7 +3436,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const editor = workbench.activeTab().?.editor;
             const model = editor.model;
             try std.testing.expectEqualStrings("javascript", model.getLanguageId());
-            const features = workbench.language_features.?;
+            const features = workbench.language_extensions.features.?;
             const ProviderEvent = struct {
                 registered: bool = false,
                 fn changed(count: usize, self: *@This()) !void {
@@ -3607,7 +3607,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             if (csharp) {
                 try std.testing.expectEqualStrings("csharp", model.getLanguageId());
                 const startup_deadline = time_compat.milliTimestamp(io) + 180_000;
-                const providers = &workbench.language_features.?.hover_provider;
+                const providers = &workbench.language_extensions.features.?.hover_provider;
                 while (!providers.has(model) and time_compat.milliTimestamp(io) < startup_deadline) {
                     try dispatchTestWindow(workbench);
                 }
@@ -3619,7 +3619,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                     try dispatchTestWindow(workbench);
                 }
                 if (!signal.found) {
-                    std.log.warn("Gallery {s}: language = {s}, completion provider registered = {}", .{ id, model.getLanguageId(), workbench.language_features.?.completion_provider.has(model) });
+                    std.log.warn("Gallery {s}: language = {s}, completion provider registered = {}", .{ id, model.getLanguageId(), workbench.language_extensions.features.?.completion_provider.has(model) });
                     const actual = try markers.read(allocator, .{ .resource = resource });
                     defer allocator.free(actual);
                     for (actual) |marker| std.log.warn("Gallery {s} diagnostic: {s}", .{ id, marker.message });
@@ -3634,7 +3634,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                     }
                 }
                 try std.testing.expect(signal.found);
-                try std.testing.expect(workbench.language_features.?.completion_provider.has(model));
+                try std.testing.expect(workbench.language_extensions.features.?.completion_provider.has(model));
             }
             if (additional_check) |check| try check(host, workbench);
         }
@@ -4012,7 +4012,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const io = std.testing.io;
             const editor = wb.activeTab().?.editor;
             const model = editor.model;
-            const features = wb.language_features.?;
+            const features = wb.language_extensions.features.?;
             const position = try gallerySymbolPosition(model, 4, "Double");
             wb.layout_api.layout();
             try expectGalleryHover(wb, position, "Double");
@@ -4341,7 +4341,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 time_compat.sleepMillis(io, 10);
             }
             if (!lens_selected) {
-                std.log.warn("Go CodeLens: enabled={}, registry={}, picker={}", .{ lens.enabled, wb.language_features.?.code_lens_provider.has(editor.model), picker.isVisible() });
+                std.log.warn("Go CodeLens: enabled={}, registry={}, picker={}", .{ lens.enabled, wb.language_extensions.features.?.code_lens_provider.has(editor.model), picker.isVisible() });
                 if (lens.model) |loaded| for (loaded.lenses.items) |entry| {
                     std.log.warn("Go lens at line {d}: {s}", .{ entry.symbol.range.startLineNumber, if (entry.symbol.command) |command| command.title else "unresolved" });
                 };
@@ -5027,10 +5027,10 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const model = editor.model;
             const HoverController = @import("../../../editor/contrib/hover/browser/contentHoverController.zig").ContentHoverController;
             const deadline = time_compat.milliTimestamp(io) + 90_000;
-            while (!wb.language_features.?.hover_provider.has(model) and time_compat.milliTimestamp(io) < deadline) {
+            while (!wb.language_extensions.features.?.hover_provider.has(model) and time_compat.milliTimestamp(io) < deadline) {
                 try dispatchTestWindow(wb);
             }
-            try std.testing.expect(wb.language_features.?.hover_provider.has(model));
+            try std.testing.expect(wb.language_extensions.features.?.hover_provider.has(model));
             try editor.setCursorPosition(position);
             try wb.commands.execute("editor.action.showHover");
             const hover = editor.getInstantiatedContribution(HoverController).?;
@@ -5070,7 +5070,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const allocator = std.testing.allocator;
             const editor = wb.activeTab().?.editor;
             const model = editor.model;
-            const features = wb.language_features.?;
+            const features = wb.language_extensions.features.?;
             // Roslyn supplies range tokens and hints for the visible viewport.
             wb.layout_api.layout();
             try paintRepositoryEditor(wb);
@@ -5777,7 +5777,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             // Native word/snippet providers can match before the extension
             // language client has registered its deferred provider.
             const registration_deadline = time_compat.milliTimestamp(io) + 60_000;
-            const registry = &wb.language_features.?.completion_provider;
+            const registry = &wb.language_extensions.features.?.completion_provider;
             var pending: ?@import("../../../editor/common/languages/completion.zig").CompletionRequest = null;
             while (time_compat.milliTimestamp(io) < registration_deadline) {
                 const providers = try registry.ordered(std.testing.allocator, editor.model, false);
@@ -6390,7 +6390,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             defer extension_host.deinit();
 
             const deadline = time_compat.milliTimestamp(std.testing.io) + 10_000;
-            const features = workbench.language_features.?;
+            const features = workbench.language_extensions.features.?;
             const model = workbench.activeTab().?.editor.model;
             // A mirrored active editor is not an activation barrier. These
             // fixture assertions require *all* eager provider registrations.
@@ -7129,7 +7129,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const workbench = window.workbench;
             try workbench.enableLanguageFeatures();
             const editor = workbench.activeTab().?.editor;
-            const registry = &workbench.language_features.?.code_lens_provider;
+            const registry = &workbench.language_extensions.features.?.code_lens_provider;
             try std.testing.expect(!registry.has(editor.model));
             const extension_paths = &[_]Extensions.ExtensionPath{.{ .path = "host/test-fixtures/slow-startup", .is_under_development = true }};
             // The aborted case exercises the same owner teardown used by
@@ -7238,7 +7238,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             defer extension_host.deinit();
             const model = workbench.activeTab().?.editor.model;
             const editor = workbench.activeTab().?.editor;
-            const features = workbench.language_features.?;
+            const features = workbench.language_extensions.features.?;
             const startup = time_compat.milliTimestamp(std.testing.io) + 20000;
             while (time_compat.milliTimestamp(std.testing.io) < startup) {
                 _ = extension_host.pump();
@@ -7753,7 +7753,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const tab = wb.activeTab().?;
             const diff = tab.diff.?.widget;
             try std.testing.expectEqual(diff.modified_editor, extensions.active.?.editor);
-            const features = wb.language_features.?;
+            const features = wb.language_extensions.features.?;
             const token = @import("../../../base/common/cancellation.zig").CancellationToken.None;
             const deadline = time_compat.milliTimestamp(std.testing.io) + 10_000;
             while (time_compat.milliTimestamp(std.testing.io) < deadline) {
@@ -7815,7 +7815,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const WordHighlighterContribution = @import("../../../editor/contrib/wordHighlighter/browser/wordHighlighter.zig").WordHighlighterContribution;
             const original = diff.original_editor.getContribution(WordHighlighterContribution).?;
             const modified = diff.modified_editor.getContribution(WordHighlighterContribution).?;
-            const features = wb.language_features.?;
+            const features = wb.language_extensions.features.?;
             try std.testing.expectEqual(features, diff.original_editor.language_features.?);
             try std.testing.expectEqual(features, diff.modified_editor.language_features.?);
             const registered_editors = wb.code_editor_api.listCodeEditors();
@@ -7986,7 +7986,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const modified = diff.modified_editor.getContribution(HoverController).?;
             original.updateSettings(.{ .delay = 60, .sticky = false });
             modified.updateSettings(.{ .delay = 60, .sticky = false });
-            const features = wb.language_features.?;
+            const features = wb.language_extensions.features.?;
             const deadline = time_compat.milliTimestamp(std.testing.io) + 10_000;
             // Both diff documents must be mirrored before the extension can
             // provide a hover. Dispatch the real model/task queue as well as
@@ -8286,7 +8286,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try wb.enableLanguageFeatures();
             const extensions = try Extensions.init(a, io, wb.extensionHostServices(), &.{.{ .path = "host/test-fixtures/language-features", .is_under_development = true, .explicit_proposed_api = true }}, ".cache-ext/data-multi-diff-fixture", "host/dist");
             defer extensions.deinit();
-            const features = wb.language_features.?;
+            const features = wb.language_extensions.features.?;
             const deadline = time_compat.milliTimestamp(std.testing.io) + 10_000;
             while (time_compat.milliTimestamp(std.testing.io) < deadline) {
                 _ = extensions.pump();
@@ -8602,7 +8602,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const literal_call = try repositorySourcePosition(model, "Range.init(1, 2, 1, 3)");
             const extension_host = try Extensions.init(allocator, io, workbench.extensionHostServices(), &.{.{ .path = extension_path }}, data_path, "host/dist");
             defer extension_host.deinit();
-            const features = workbench.language_features.?;
+            const features = workbench.language_extensions.features.?;
 
             const deadline = time_compat.milliTimestamp(std.testing.io) + 60_000;
             while ((!model.hasCompleteSemanticTokens() or !features.hover_provider.has(model) or !features.completion_provider.has(model)) and time_compat.milliTimestamp(std.testing.io) < deadline) {
@@ -8926,7 +8926,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }
             const model = workbench.activeTab().?.editor.model;
             try std.testing.expectEqualStrings("zig", model.getLanguageId());
-            const features = workbench.language_features.?;
+            const features = workbench.language_extensions.features.?;
             const token = @import("../../../base/common/cancellation.zig").CancellationToken.None;
             const deadline = time_compat.milliTimestamp(std.testing.io) + 30_000;
             var hover_received = false;
@@ -9342,7 +9342,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             defer extension_host.deinit();
 
             const marker_service = &workbench.marker_service;
-            const features = workbench.language_features.?;
+            const features = workbench.language_extensions.features.?;
             const tab = workbench.activeTab().?;
             const model = tab.editor.model;
             var resource = try markers_mod.Resource.fromUri(allocator, model.uri());
@@ -9722,7 +9722,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 var arena = std.heap.ArenaAllocator.init(allocator);
                 defer arena.deinit();
                 const a = arena.allocator();
-                const providers = try workbench.language_features.?.completion_provider.ordered(a, model, false);
+                const providers = try workbench.language_extensions.features.?.completion_provider.ordered(a, model, false);
                 for (providers) |provider| {
                     const provide = provider.provide_completion_items_deferred orelse continue;
                     var probe: Probe = .{};

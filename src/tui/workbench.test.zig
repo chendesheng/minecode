@@ -3377,7 +3377,7 @@ test "Workbench: diagnostics outlive language activation and populate restored P
     const window = try TestWindow.init(std.testing.allocator, std.testing.io, &.{}, 90, 16);
     defer window.deinit();
     const wb = window.workbench;
-    try std.testing.expect(wb.language_features == null);
+    try std.testing.expect(wb.language_extensions.features == null);
     const service = &wb.marker_service;
     const resource = markers_mod.Resource{ .scheme = "file", .path = "/early.txt" };
     try service.changeOne("task", resource, &.{.{ .severity = markers_mod.MarkerSeverity.Warning, .message = "early" }}, null);
@@ -3388,7 +3388,7 @@ test "Workbench: diagnostics outlive language activation and populate restored P
     try wb.showProblems();
     try std.testing.expect(wb.markers_controller.view.?.service == service);
     try wb.enableLanguageFeatures();
-    try std.testing.expect(wb.editor_features.?.markers == service);
+    try std.testing.expect(wb.language_extensions.editor_features.?.markers == service);
     try std.testing.expectEqual(1, service.getStatistics().warnings);
     try service.changeOne("task", resource, &.{}, null);
     try std.testing.expect(wb.activity_service.getContainerBadgeDescription(PROBLEMS_CONTAINER_ID) == null);
@@ -3893,7 +3893,7 @@ test "Workbench: Problems quick fixes cancel on marker removal and disposal" {
         }
     };
     var provider: Provider = .{};
-    const registration = try wb.language_features.?.code_action_provider.register(.{ .language = "*" }, .{ .context = &provider, .provide_code_actions = Provider.provide, .request_code_actions = Provider.request, .provided_kinds = &.{"quickfix"} });
+    const registration = try wb.language_extensions.features.?.code_action_provider.register(.{ .language = "*" }, .{ .context = &provider, .provide_code_actions = Provider.provide, .request_code_actions = Provider.request, .provided_kinds = &.{"quickfix"} });
     defer registration.dispose();
     try wb.showProblems();
     try std.testing.expectEqual(1, provider.calls);
@@ -3953,7 +3953,7 @@ test "Workbench: Problems quick fixes discover, list and apply" {
     var provider: Provider = .{};
     try wb.commands.registerCommand(.{ .id = "test.quickFixRun", .context = &provider, .run = Provider.run }, .{ .id = "test.quickFixRun", .title = "Run quick fix" }, .{ .show_in_palette = false });
     defer wb.commands.unregister("test.quickFixRun");
-    const registration = try wb.language_features.?.code_action_provider.register(.{ .language = "*" }, .{ .context = &provider, .provide_code_actions = Provider.provide, .provided_kinds = &.{"quickfix"} });
+    const registration = try wb.language_extensions.features.?.code_action_provider.register(.{ .language = "*" }, .{ .context = &provider, .provide_code_actions = Provider.provide, .provided_kinds = &.{"quickfix"} });
     defer registration.dispose();
 
     try wb.showProblems();
@@ -9913,7 +9913,7 @@ test "Workbench: symbol navigation anchor resolves another document without chan
         }
     };
     var probe = Probe{};
-    const registration = try wb.language_features.?.definition_provider.register(.{ .language = "*" }, .{ .context = &probe, .provide_definition = Probe.definition });
+    const registration = try wb.language_extensions.features.?.definition_provider.register(.{ .language = "*" }, .{ .context = &probe, .provide_definition = Probe.definition });
     defer registration.dispose();
     const editor = wb.activeTab().?.editor;
     try editor.setCursorPosition(.init(1, 2));
@@ -10021,7 +10021,7 @@ test "Workbench: LSP navigation, references and symbol picker" {
     defer workbench_window.deinit();
     try eventuallyContributions(workbench);
     try workbench.enableLanguageFeatures();
-    const features = workbench.language_features.?;
+    const features = workbench.language_extensions.features.?;
     var context: usize = 0;
     const definition_registration = try features.definition_provider.register(.{ .language = "*" }, .{
         .context = &context,
@@ -10146,7 +10146,7 @@ test "Workbench: LSP no-result message keeps the word" {
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
     try workbench.enableLanguageFeatures();
-    const features = workbench.language_features.?;
+    const features = workbench.language_extensions.features.?;
     var context: u8 = 0;
     const registration = try features.definition_provider.register(.{ .language = "*" }, .{
         .context = &context,
@@ -10190,7 +10190,7 @@ test "Workbench: F12 and Shift+F12 dispatch through keybindings" {
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
     try workbench.enableLanguageFeatures();
-    const features = workbench.language_features.?;
+    const features = workbench.language_extensions.features.?;
     var context: u8 = 0;
     const definition_registration = try features.definition_provider.register(.{ .language = "*" }, .{
         .context = &context,
@@ -10253,7 +10253,7 @@ test "Workbench: same-file navigation reuses the current editor across path form
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
     try workbench.enableLanguageFeatures();
-    const registration = try workbench.language_features.?.definition_provider.register(.{ .language = "*" }, .{
+    const registration = try workbench.language_extensions.features.?.definition_provider.register(.{ .language = "*" }, .{
         .context = &context,
         .provide_definition = Fake.definition,
     });
@@ -12144,7 +12144,7 @@ test "Workbench: breadcrumb symbol filtering survives editor group focus changes
     try eventuallyContributions(workbench);
     try workbench.setUserSettingsPaths(&.{settings});
     try workbench.enableLanguageFeatures();
-    const registration = try workbench.language_features.?.document_symbol_provider.register(.{ .language = "*" }, .{
+    const registration = try workbench.language_extensions.features.?.document_symbol_provider.register(.{ .language = "*" }, .{
         .context = workbench,
         .provide_document_symbols = Symbols.provide,
     });
@@ -17431,11 +17431,11 @@ test "Code editor service publishes registration changes after updating live edi
     try std.testing.expect(widget.breadcrumbs_factory == null);
     try wb.enableLanguageFeatures();
     try std.testing.expect(widget.breadcrumbs_factory != null);
-    const paste = wb.editor_features.?.paste_drop.?;
+    const paste = wb.language_extensions.editor_features.?.paste_drop.?;
     try std.testing.expect(paste.findBinding(widget.original_editor) != null);
     try std.testing.expect(paste.findBinding(widget.modified_editor) != null);
-    try std.testing.expectEqual(wb.language_features, widget.original_editor.language_features);
-    try std.testing.expectEqual(wb.language_features, widget.modified_editor.language_features);
+    try std.testing.expectEqual(wb.language_extensions.features, widget.original_editor.language_features);
+    try std.testing.expectEqual(wb.language_extensions.features, widget.modified_editor.language_features);
     try wb.commands.execute("workbench.action.closeAllEditors");
     try std.testing.expectEqual(0, paste.bindingCount());
     try std.testing.expectEqual(1, probe.diff_removed);
@@ -17445,7 +17445,7 @@ test "Code editor service publishes registration changes after updating live edi
     try wb.commands.execute("workbench.action.splitEditor");
     try std.testing.expectEqual(2, paste.bindingCount());
     try std.testing.expect(paste.findBinding(wb.activeTab().?.editor) != null);
-    try std.testing.expectEqual(wb.language_features, wb.activeTab().?.editor.language_features);
+    try std.testing.expectEqual(wb.language_extensions.features, wb.activeTab().?.editor.language_features);
     try std.testing.expectEqual(&wb.marker_service, wb.activeTab().?.editor.marker_service);
 }
 
@@ -17654,7 +17654,7 @@ test "Diff editor commands: CodeLens action uses the active provider context and
     defer provider.changed.deinit();
     try wb.commands.registerCommand(.{ .id = "test.runLens", .context = &provider, .run = Provider.run }, .{ .id = "test.runLens", .title = "Run lens" }, .{ .show_in_palette = false });
     defer wb.commands.unregister("test.runLens");
-    const registration = try wb.language_features.?.code_lens_provider.register(.{ .language = "*" }, .{ .context = &provider, .provide_code_lenses = Provider.provide, .on_did_change = &provider.changed, .request_resolve_code_lens = Provider.requestResolve });
+    const registration = try wb.language_extensions.features.?.code_lens_provider.register(.{ .language = "*" }, .{ .context = &provider, .provide_code_lenses = Provider.provide, .on_did_change = &provider.changed, .request_resolve_code_lens = Provider.requestResolve });
     var registered = true;
     defer if (registered) registration.dispose();
     for (0..24) |_| _ = wb.window_events.dispatch(std.math.maxInt(i64));
@@ -17756,7 +17756,7 @@ test "Diff editor commands: Quick Fix queries the focused real model and execute
     var provider: Provider = .{};
     try wb.commands.registerCommand(.{ .id = "test.runCodeAction", .context = &provider, .run = Provider.run }, .{ .id = "test.runCodeAction", .title = "Run quick fix" }, .{ .show_in_palette = false });
     defer wb.commands.unregister("test.runCodeAction");
-    const registration = try wb.language_features.?.code_action_provider.register(.{ .language = "*" }, .{ .context = &provider, .provide_code_actions = Provider.provide, .provided_kinds = Provider.kinds });
+    const registration = try wb.language_extensions.features.?.code_action_provider.register(.{ .language = "*" }, .{ .context = &provider, .provide_code_actions = Provider.provide, .provided_kinds = Provider.kinds });
     defer registration.dispose();
     try std.testing.expect(widget.modified_editor.has_code_action_provider);
     try std.testing.expect(widget.original_editor.has_code_action_provider);
@@ -20935,7 +20935,7 @@ test "Workbench: Git activation keeps command and provider bindings through enab
     try git_fixture.init(wb);
     const extension = &wb.git_extension;
     try std.testing.expect(extension.base != null);
-    try std.testing.expectEqual(&wb.language_features.?.folding_range_provider, extension.base.?.features.folding_range_provider);
+    try std.testing.expectEqual(&wb.language_extensions.features.?.folding_range_provider, extension.base.?.features.folding_range_provider);
     const model = &extension.model;
     const changed = wb.scm.view_service_api.?.on_did_change_active_repository;
     const initial = changed.listenerCount();
@@ -21417,7 +21417,7 @@ test "Diff editor commands: marker hover queries the full diagnostic and transfe
     var provider: Provider = .{};
     try wb.commands.registerCommand(.{ .id = "test.markerQuickFix", .context = &provider, .run = Provider.run }, .{ .id = "test.markerQuickFix", .title = "Fix diagnostic" }, .{ .show_in_palette = false });
     defer wb.commands.unregister("test.markerQuickFix");
-    const registered = try wb.language_features.?.code_action_provider.register(.{ .language = "*" }, .{ .context = &provider, .provide_code_actions = Provider.provide, .request_code_actions = Provider.request, .provided_kinds = &.{ "quickfix", "refactor" } });
+    const registered = try wb.language_extensions.features.?.code_action_provider.register(.{ .language = "*" }, .{ .context = &provider, .provide_code_actions = Provider.provide, .request_code_actions = Provider.request, .provided_kinds = &.{ "quickfix", "refactor" } });
     defer registered.dispose();
     const range = Range.init(1, 2, 2, 4);
     for ([_]*Editor{ diff.original_editor, diff.modified_editor }) |editor| {
@@ -21702,7 +21702,7 @@ test "Diff editor commands: accessible hover uses the focused real pane and upda
     try wb.editors.openSnapshotDiff(wb.view_factory, io, null, path, "original", "modified", "Original", "Modified");
     const diff = wb.activeTab().?.diff.?.widget;
     var provider: Provider = .{ .original = diff.originalModel() };
-    const registration = try wb.language_features.?.hover_provider.register(.{ .language = "*" }, .{ .context = &provider, .provide_hover = Provider.provide });
+    const registration = try wb.language_extensions.features.?.hover_provider.register(.{ .language = "*" }, .{ .context = &provider, .provide_hover = Provider.provide });
     defer registration.dispose();
     var frame: std.Io.Writer.Allocating = .init(a);
     defer frame.deinit();
@@ -22176,7 +22176,7 @@ test "Workbench: JSON lazy activation, completion, and formatting use the window
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();
     var probe: Probe = .{ .owner = std.Thread.getCurrentId() };
-    const providers = try wb.language_features.?.completion_provider.ordered(a, editor.model, false);
+    const providers = try wb.language_extensions.features.?.completion_provider.ordered(a, editor.model, false);
     defer a.free(providers);
     var json_provider: ?Completion.CompletionItemProvider = null;
     for (providers) |provider| {
@@ -24646,7 +24646,7 @@ test "Remaining commands: symbol peek and open to side use provider targets" {
         }
     };
     var context: usize = 0;
-    const registration = try wb.language_features.?.definition_provider.register(.{ .language = "*" }, .{ .context = &context, .provide_definition = Fake.definition });
+    const registration = try wb.language_extensions.features.?.definition_provider.register(.{ .language = "*" }, .{ .context = &context, .provide_definition = Fake.definition });
     defer registration.dispose();
     const editor = wb.activeTab().?.editor;
     const keys = &wb.context_keys;
@@ -25756,14 +25756,14 @@ test "Workbench: language hover preserves provider content and copies only the s
     try renderFrame(wb, &frame.writer);
     try editor.setCursorPosition(Position.init(1, 2));
     const controller = editor.getContribution(HoverController).?;
-    try std.testing.expect(!wb.language_features.?.hover_provider.has(editor.model));
+    try std.testing.expect(!wb.language_extensions.features.?.hover_provider.has(editor.model));
     try std.testing.expect(try wb.commands.platform.execute("editor.action.showHover"));
     try std.testing.expect(!controller.isVisible());
     controller.hideContentHover();
 
     // The exact markdown payload returned by ZLS 0.17.0 for a Zig type keyword.
     var zls: Provider = .{ .contents = &.{.{ .value = "```zig\ntype\n```\n```zig\n(type)\n```" }} };
-    const registration = try wb.language_features.?.hover_provider.register(.{ .language = "zig" }, .{ .context = &zls, .provide_hover = Provider.provide });
+    const registration = try wb.language_extensions.features.?.hover_provider.register(.{ .language = "zig" }, .{ .context = &zls, .provide_hover = Provider.provide });
     defer registration.dispose();
     try std.testing.expect(try wb.commands.platform.execute("editor.action.showHover"));
     const widget = controller.widget().widget;
@@ -25785,7 +25785,7 @@ test "Workbench: language hover preserves provider content and copies only the s
 
     controller.hideContentHover();
     var extra: Provider = .{ .contents = &.{.{ .value = "Second provider documentation" }} };
-    const extra_registration = try wb.language_features.?.hover_provider.register(.{ .language = "zig" }, .{ .context = &extra, .provide_hover = Provider.provide });
+    const extra_registration = try wb.language_extensions.features.?.hover_provider.register(.{ .language = "zig" }, .{ .context = &extra, .provide_hover = Provider.provide });
     defer extra_registration.dispose();
     try std.testing.expect(try wb.commands.platform.execute("editor.action.showHover"));
     try renderFrame(wb, &frame.writer);
@@ -25870,7 +25870,7 @@ test "Workbench: markdown selection in hover excludes controls and copies partia
     const wb = window.workbench;
     try wb.enableLanguageFeatures();
     var provider: u8 = 0;
-    const registration = try wb.language_features.?.hover_provider.register(.{ .language = "zig" }, .{ .context = &provider, .provide_hover = Provider.provide });
+    const registration = try wb.language_extensions.features.?.hover_provider.register(.{ .language = "zig" }, .{ .context = &provider, .provide_hover = Provider.provide });
     defer registration.dispose();
     const editor = wb.activeTab().?.editor;
     var frame: std.Io.Writer.Allocating = .init(a);
