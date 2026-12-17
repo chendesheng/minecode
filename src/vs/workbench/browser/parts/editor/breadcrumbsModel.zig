@@ -22,7 +22,8 @@ const files = @import("../../../../platform/files/common/files.zig");
 const FileKind = files.FileKind;
 const workspace_mod = @import("../../../../platform/workspace/common/workspace.zig");
 const WorkbenchState = workspace_mod.WorkbenchState;
-const WorkspaceContextService = @import("../../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService;
+const context = @import("../../../services/workspaces/common/workspaceContextService.zig");
+const WorkspaceContextService = context.WorkspaceContextService;
 const outline_mod = @import("../../../services/outline/browser/outline.zig");
 const IOutlineService = outline_mod.IOutlineService;
 const OutlineEditor = outline_mod.OutlineEditor;
@@ -76,9 +77,23 @@ const FileInfo = struct {
     is_relative: bool = false,
 };
 
+/// Both path spellings belong to the input. A relative CLI workspace can
+/// match its original spelling while an absolute root matches the model URI.
+pub const Resource = struct {
+    path: []const u8,
+    relative_path: ?[]const u8 = null,
+
+    fn displayPath(self: Resource, workspace: *WorkspaceContextService) []const u8 {
+        if (self.relative_path) |path| {
+            if (workspace.isInsideWorkspace(path)) return path;
+        }
+        return self.path;
+    }
+};
+
 pub const BreadcrumbsModel = struct {
     allocator: Allocator,
-    resource: []const u8,
+    resource: Resource,
     workspace: *WorkspaceContextService,
     settings: Settings,
     outline_service: ?IOutlineService,
@@ -88,11 +103,23 @@ pub const BreadcrumbsModel = struct {
     outline: ?*IOutline = null,
     outline_listener: ?Emitter(OutlineChangeEvent).ListenerId = null,
     service_listener: ?Emitter(void).ListenerId = null,
+    folder_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     on_did_update: Emitter(void),
 
     pub fn init(
         allocator: Allocator,
         resource: []const u8,
+        workspace: *WorkspaceContextService,
+        settings: Settings,
+        outline_service: ?IOutlineService,
+        editor: ?OutlineEditor,
+    ) !*BreadcrumbsModel {
+        return initResource(allocator, .{ .path = resource }, workspace, settings, outline_service, editor);
+    }
+
+    pub fn initResource(
+        allocator: Allocator,
+        resource: Resource,
         workspace: *WorkspaceContextService,
         settings: Settings,
         outline_service: ?IOutlineService,
@@ -114,12 +141,14 @@ pub const BreadcrumbsModel = struct {
         errdefer self.deinitSlices();
 
         try self.initFilePathInfo();
+        self.folder_listener = try workspace.on_did_change_workspace_folders.listenDisposable(self, onDidChangeWorkspaceFolders);
         self.bindToEditor();
         try self.rebuildElements();
         return self;
     }
 
     fn deinitSlices(self: *BreadcrumbsModel) void {
+        if (self.folder_listener) |listener| listener.dispose();
         self.unbind();
         for (self.file_info.path.items) |*element| element.deinit(self.allocator);
         self.file_info.path.deinit();
@@ -140,13 +169,31 @@ pub const BreadcrumbsModel = struct {
         return self.file_info.is_relative;
     }
 
-    /// Re-resolves the path (workspace folders changed) and rebuilds the
-    /// element list.
-    pub fn refresh(self: *BreadcrumbsModel) !void {
-        for (self.file_info.path.items) |*element| element.deinit(self.allocator);
-        self.file_info.path.clearRetainingCapacity();
-        try self.initFilePathInfo();
-        try self.rebuildElements();
+    fn onDidChangeWorkspaceFolders(_: context.WorkspaceFoldersChangeEvent, self: *BreadcrumbsModel) !void {
+        try self.updateFileInfo();
+    }
+
+    fn updateFileInfo(self: *BreadcrumbsModel) !void {
+        // Elements borrow the path entries. Keep both previous arrays alive
+        // until the replacement has been built and listeners have consumed it.
+        var previous = self.file_info;
+        var elements = self.elements;
+        self.file_info = .{ .path = std.array_list.Managed(FileElement).init(self.allocator) };
+        self.elements = std.array_list.Managed(Element).init(self.allocator);
+        const allocator = self.allocator;
+        defer {
+            for (previous.path.items) |*item| item.deinit(allocator);
+            previous.path.deinit();
+            elements.deinit();
+        }
+        {
+            errdefer {
+                std.mem.swap(FileInfo, &previous, &self.file_info);
+                std.mem.swap(std.array_list.Managed(Element), &elements, &self.elements);
+            }
+            try self.initFilePathInfo();
+            try self.rebuildElements();
+        }
         try self.on_did_update.fire({});
     }
 
@@ -167,7 +214,7 @@ pub const BreadcrumbsModel = struct {
     }
 
     fn initFilePathInfo(self: *BreadcrumbsModel) !void {
-        const resource = self.resource;
+        const resource = self.resource.displayPath(self.workspace);
         if (resource.len == 0) return;
 
         const folder = self.workspace.getWorkspaceFolder(resource);
@@ -200,8 +247,10 @@ pub const BreadcrumbsModel = struct {
             if (includeWorkspaceRoot(state, folder_count, workspace_folder.resource, resource)) {
                 const label = try self.allocator.dupe(u8, workspace_folder.name);
                 errdefer self.allocator.free(label);
+                const root = try self.allocator.dupe(u8, workspace_folder.resource);
+                errdefer self.allocator.free(root);
                 try self.file_info.path.insert(0, .{
-                    .path = try self.allocator.dupe(u8, workspace_folder.resource),
+                    .path = root,
                     .kind = .ROOT_FOLDER,
                     .label = label,
                 });

@@ -22,8 +22,8 @@ test "BreadcrumbsControl: labels and item kinds from a path model" {
 
     const HostImpl = struct {
         var resource: []const u8 = "/repo/src/file.ts";
-        fn activeResource(_: *anyopaque) ?[]const u8 {
-            return resource;
+        fn activeResource(_: *anyopaque) ?control_mod.Resource {
+            return .{ .path = resource };
         }
         fn activeLanguage(_: *anyopaque) []const u8 {
             return "typescript";
@@ -100,8 +100,8 @@ test "BreadcrumbsControl: focus, selection and escape return focus to the editor
     const State = struct {
         var focused_editor: usize = 0;
         var opened: usize = 0;
-        fn activeResource(_: *anyopaque) ?[]const u8 {
-            return "/repo/src/file.ts";
+        fn activeResource(_: *anyopaque) ?control_mod.Resource {
+            return .{ .path = "/repo/src/file.ts" };
         }
         fn activeLanguage(_: *anyopaque) []const u8 {
             return "typescript";
@@ -193,9 +193,9 @@ test "BreadcrumbsControl: editor-type dropdown appears for markdown files and ha
         editor_id: []const u8 = DEFAULT_EDITOR_ASSOCIATION.id,
         opened_anchor_x: ?usize = null,
 
-        fn activeResource(ctx: *anyopaque) ?[]const u8 {
+        fn activeResource(ctx: *anyopaque) ?control_mod.Resource {
             const self: *@This() = @ptrCast(@alignCast(ctx));
-            return self.resource;
+            return .{ .path = self.resource };
         }
         fn activeLanguage(ctx: *anyopaque) []const u8 {
             const self: *@This() = @ptrCast(@alignCast(ctx));

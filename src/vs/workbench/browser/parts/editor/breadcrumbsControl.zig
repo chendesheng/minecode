@@ -33,6 +33,7 @@ const IOutline = outline_mod.IOutline;
 const OutlineServiceRef = outline_mod.OutlineServiceRef;
 const model_mod = @import("breadcrumbsModel.zig");
 const BreadcrumbsModel = model_mod.BreadcrumbsModel;
+pub const Resource = model_mod.Resource;
 const FileElement = model_mod.FileElement;
 const OutlineElement2 = model_mod.OutlineElement2;
 const Element = model_mod.Element;
@@ -69,7 +70,7 @@ pub const Selection = union(enum) {
 
 pub const Host = struct {
     context: *anyopaque,
-    active_resource: *const fn (context: *anyopaque) ?[]const u8,
+    active_resource: *const fn (context: *anyopaque) ?Resource,
     active_language: *const fn (context: *anyopaque) []const u8,
     outline_editor: *const fn (context: *anyopaque) ?OutlineEditor,
     file_icon: *const fn (context: *anyopaque) ?file_icon_mod.Icon,
@@ -276,10 +277,10 @@ pub const BreadcrumbsControl = struct {
             return;
         };
 
-        const needs_model = self.model == null or !std.mem.eql(u8, self.model.?.resource, resource);
+        const needs_model = self.model == null or !std.mem.eql(u8, self.model.?.resource.path, resource.path);
         if (needs_model) {
             self.disposeModel();
-            const model = try BreadcrumbsModel.init(
+            const model = try BreadcrumbsModel.initResource(
                 self.allocator,
                 resource,
                 self.workspace,
@@ -1082,11 +1083,17 @@ pub const BreadcrumbsControlCollection = struct {
             .file => |file| if (file.kind == .ROOT_FOLDER) {
                 var folders = std.array_list.Managed(picker_mod.FolderRef).init(arena);
                 for (self.workspace.getWorkspace().folders.items) |folder| {
-                    try folders.append(.{ .path = folder.resource, .name = folder.name });
+                    // As with the browser tree, an open picker keeps its input
+                    // even if the workspace replaces these folders.
+                    try folders.append(.{
+                        .path = try arena.dupe(u8, folder.resource),
+                        .name = try arena.dupe(u8, folder.name),
+                    });
                 }
                 try picker.showFileWorkspace(folders.items, file.path, anchor, anchor_y);
             } else {
-                try picker.showFileDirectory(picker_mod.inputDirectory(file), file.path, anchor, anchor_y);
+                const directory = try arena.dupe(u8, picker_mod.inputDirectory(file));
+                try picker.showFileDirectory(directory, file.path, anchor, anchor_y);
             },
             .outline => |outline| try picker.showOutline(outline.outline, if (outline.placeholder) null else outline.element, anchor, anchor_y),
         }
@@ -1390,20 +1397,20 @@ pub const BreadcrumbsControlFactory = struct {
         try self.owner.showEditorTypePicker(self.pane, anchor_x, opening_press);
     }
 
-    fn activeResource(context: *anyopaque) ?[]const u8 {
+    fn activeResource(context: *anyopaque) ?Resource {
         const self: *BreadcrumbsControlFactory = @ptrCast(@alignCast(context));
         const tab = self.currentTab() orelse return null;
         // EditorResourceAccessor uses the primary (modified) input. A file
         // input can retain a relative CLI argument, whereas its text model
         // owns the resolved native file URI for the lifetime of the input.
         const file = if (tab.diff) |diff| diff.modified_input.fileInput() else tab.file_input;
-        const document = (file orelse return tab.editor.path).document;
+        const document = (file orelse return .{ .path = tab.editor.path }).document;
         const uri = document.model.uri();
-        if (!std.mem.eql(u8, uri.scheme, "file")) return document.path;
-
-        // A relative workspace and its inputs already share a path base.
-        if (!std.fs.path.isAbsolute(document.path) and self.owner.workspace.isInsideWorkspace(document.path)) return document.path;
-        return uri.path.raw;
+        if (!std.mem.eql(u8, uri.scheme, "file")) return .{ .path = document.path };
+        return .{
+            .path = uri.path.raw,
+            .relative_path = if (std.fs.path.isAbsolute(document.path)) null else document.path,
+        };
     }
     fn activeLanguage(context: *anyopaque) []const u8 {
         const self: *BreadcrumbsControlFactory = @ptrCast(@alignCast(context));

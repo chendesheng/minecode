@@ -1988,7 +1988,6 @@ pub const TerminalWorkbench = struct {
                 self.terminal_controller.syncWorkspace();
                 return err;
             };
-            try self.breadcrumbs.attachServices(self.workspace, configuration);
             try self.configuration_migrations.bind(configuration);
         } else {
             self.workspace.swapWorkspace(replacement);
