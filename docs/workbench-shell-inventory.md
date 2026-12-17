@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `1f5c4386d`.
+This snapshot covers the 2026-12-17 working tree based on `afbcca7f5`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -13,7 +13,7 @@ Paths are relative to `src/vs/workbench/`.
 | `browser/workbench.zig` | 333 | Strict instantiation, registry startup, context-key handler, lifecycle listeners, part construction, notifications, layout and restore | Separate the cell geometry and editor listener dependencies still reached through Layout |
 | `electron-browser/desktop.main.zig` | 885 | DesktopMain.open, launch setup, restore and reload, initial editor requests | Finish separating launch-only service setup from the renderer |
 | `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
-| `electron-browser/terminalHost.zig` | 292 | Readiness, decoded input, suspend, resize, presentation and image reports | Keep terminal report normalization at the boundary |
+| `electron-browser/terminalHost.zig` | 257 | Readiness, decoded input, suspend, resize, presentation and image reports | Keep terminal report normalization at the boundary |
 | `electron-browser/terminalWorkbench.zig` | 2610 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
 
 The production import graph has no `src/tui/` exceptions. The earlier
@@ -97,7 +97,7 @@ their own styles, focus targets and hit regions.
 | 34 | Browser | The browser supplies the main window document. `initUiWindow` creates one retained root before part creation. | First frame and input batches |
 | 42–46, 51–61, 74–84, 88, 95 | Native | Electron's main loop supplies wakeups and input buffering. `TerminalHostLoop` binds the writer and keyboard to the UI host loop and owns shutdown of those bindings. | First frame and input batches |
 | 65–69 | Browser | Browser frame callbacks wake automatically. The host forwards the UI window's frame request to the loop so a scheduled frame needs no new key. | Surface preparation |
-| 47, 49, 114–208 | Native | Terminal process events arrive via IPC upstream. The controller registers descriptor readiness with the host. POSIX waits on descriptors and the Windows PTY still requires a timed wake while active. | Terminal panel |
+| 47, 49, 114–208 | Native | Terminal process events arrive via IPC upstream. The PTY client registers its socket or Windows pipe deadline. Process IDs select the receiving instance. | Terminal panel |
 | 214–220 | Native | Browser resize updates geometry. The host applies the terminal size, reports available pixel measurements and resets terminal output on resize. | Image measurements, terminal panel |
 | 227–254 | Native | The browser supplies keyboard and paste events. The UI decoder consumes terminal bytes, keeping incomplete sequences for the next read. | First frame and input batches |
 | 258, 267 | Browser | Browser paint follows event delivery. The old render path also prepared features. Host and fixture now present the retained UI window and the host flushes its writer. | Surface preparation |
@@ -642,6 +642,18 @@ and publishes only changes. These methods have no associated styles.
 | --- | --- | --- |
 | `openWindowTarget` (2854) | `WorkbenchHostService.doOpenWindow` sends openables to the native process. The shell dispatched file and workspace requests itself. | `WorkbenchHostService.openWindow` launches files through the terminal launcher. A typed workspace callback retains in-process switching, including names and configuration. `fileCommands.test.zig` records the requested file without launching a terminal and opens a named folder from a workspace file. Workspace replacement and view teardown still run on the desktop. |
 | `requestReload` (6242), `requestQuit` (6248) | Pinned `reload` and `shutdown` send native requests. The shell patched one callback onto an existing interface and supplied the other at construction. | The native host now supplies both. An existing dialog blocks either request. The single-process adapter invokes the lifecycle service with the original reason. `NativeWindow` observes completed shutdown after vetoes and joiners. The dirty Ctrl-W test observes zero before-shutdown events while the save dialog is open. The reload tests in `app.test.zig` cover cancellation, autosave and backup restoration. |
+
+## Terminal transport readiness
+
+The pinned `PtyHostService` forwards data and exit events with process IDs.
+`LocalTerminalBackend` looks up each ID in its PTY map. There are no styles
+on this path. The pinned `ptyHostService.test.ts` covers listener disposal
+on restart. Reconnecting a running terminal across reload is still open.
+
+| Baseline method and line in workbench.zig | First difference and effect | Owner and coverage |
+| --- | --- | --- |
+| `wait` (95), `hostPollingRequired` (114), `waitPosix` (121) | The window rebuilt the descriptor list and inspected terminal state to shorten Windows waits. A connected named pipe can signal before a frame is available. | `PtyHostService.attachReadiness` arms the socket or a cancellable queue task when connected. The Windows task peeks before reading and waits 16 ms on idle. The in-process POSIX fallback updates registrations on instance changes. The IPC test detaches, reattaches and delivers child output and exit via the native loop. |
+| `pumpPtyHost` (151) | The shell scanned all instances after a read. A frame for another ID consumed inside `waitResponse` could stay buffered until an unrelated wakeup. | `PtyHostService.dispatch` queues only the matching process from both read paths. `TerminalInstance` drains data before exit and detaches the task on reuse or disposal. `ptyHostService.test.zig` interleaves a second spawn with data and exit. `terminalInstance.test.zig` checks the replacement process and its exit code. |
 
 ## Mounted test classification
 

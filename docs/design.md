@@ -1478,16 +1478,15 @@ Regular face is downloaded/cached in CI rather than checked in.
   extension-owned PTYs and test seams. Window-reload reconnection of a live
   host is the next milestone; the host currently has the lifetime of its
   workbench.
-- Windows named-pipe handles are not readable `WaitForMultipleObjects`
-  targets: a connected client handle is reported signaled even when no frame
-  is queued, and waiting on it made the window loop enter a blocking frame
-  read and freeze as soon as the pty host started. The window loop therefore
-  keeps the host pipe out of the wait and drives `ptyHostService.poll` from
-  its read deadline. `poll` peeks with `PeekNamedPipe` (transport
-  `Connection.pendingBytes`) and returns without reading while the host is
-  idle; a closed peer fails the peek and still stops the window. The deadline
-  shortens to 16 ms while a host process or terminal instance exists so
-  terminal output stays timely.
+- The PTY client registers the POSIX socket once on connection and removes
+  it when the loop detaches. Its process map routes both data and exit frames
+  by ID, including frames read during another spawn. The receiving terminal
+  drains buffered output before exit. Reuse cancels the old notification.
+- A connected Windows named pipe can signal before it has a frame. Waiting
+  directly on the pipe can block the window in a read. The client instead
+  schedules a window task that checks `Connection.pendingBytes` with
+  `PeekNamedPipe`. It waits 16 ms when idle and schedules another turn
+  immediately after a frame. A closed peer reports failure to the host.
 - The Windows console input handle has the same readiness trap as the named
   pipe: `WaitForSingleObject` reports it signaled for every queued
   `INPUT_RECORD`, including window-buffer-size and menu records that the VT

@@ -7,7 +7,9 @@ adapters, their direct importers and the tests covering each extraction.
 The [macOS release follow-up](#macos-release-follow-up-at-37ed11b92)
 covers the SCM and focus fixes, 86 installed scenarios and performance.
 The [later input checks](#registered-pane-input-at-5ed258d34) cover changes
-to the mounted panes.
+to the mounted panes. See the [native host](#native-host-and-resolver-checks-on-2026-12-17)
+and [PTY transport](#pty-transport-checks-on-2026-12-17) checks for the
+latest desktop changes.
 
 **How to read the checklist** — 54 of 56 boxes are checked. The
 [mounted test migration](#architecture-checks-and-test-migration)
@@ -20,7 +22,7 @@ also track work outside the checkbox count.
 
 | Area | Implemented | Still open |
 | --- | --- | --- |
-| Browser and services | UI queue, timers, capture, window listeners, presentation hooks, descriptors, singleton registry and strict startup | Remove application-specific native forwarding and finish extension transport readiness |
+| Browser and services | UI queue, timers, capture, presentation, descriptors, strict startup, PTY transport registration and process delivery | Review remaining extension transport bindings and verify the named-pipe deadline on Windows |
 | Desktop startup | DesktopMain.open, typed Workbench.startup, editor restoration and NativeWindow creation. IWorkbenchHost and workbenchHost.zig have been removed. | Split remaining service construction, feature callbacks and launch setup |
 | Feature owners | Editor and model subscriptions, Explorer and Outline construction, composite mounting, Git activation, merge actions | Native resolver, configuration consumer bindings and other Phase 4 rows |
 | Rendering | Part-owned presentation hooks, registered overlays and cursor providers. The terminal frame entry delegates to ui.Window. | Finish event-driven updates to retained elements and editor hit testing |
@@ -274,10 +276,10 @@ The UI HostLoop has disposable descriptor registrations
 covered by `ui/tests/terminal_host.zig`). POSIX terminal instances now register their output and
 exit descriptors from `TerminalService.attachReadiness` (refreshed on group and
 editor instance changes, with input-triggered write-interest updates), and the
-terminal host loop no longer scans instances per wait. The POSIX pty-host pipe
-is also registered from TerminalService; Windows keeps its short deadline
-poll of that named-pipe transport (the handle is not pollable there) without
-scanning terminal instances. The extension transport uses a reader thread for
+terminal host loop no longer scans instances per wait. PtyHostService registers the shared POSIX
+socket on connection. On Windows it schedules a queue task to check
+the named pipe. Both read paths notify the process selected by the
+frame ID, including while another terminal is starting. The extension transport uses a reader thread for
 local sockets and named pipes. Before attachment the worker waits for
 complete frames, EOF or cancellation under the queue mutex. The reader
 then posts the window task, including for frames received during handoff.
@@ -3111,3 +3113,26 @@ This run covers the [native host requests](workbench-shell-inventory.md#native-h
 including the modal shutdown guard, and the revised editor shortcut
 callback. Installed application and performance results above still
 refer to their stated revisions.
+
+### PTY transport checks on 2026-12-17
+
+See the [method review](workbench-shell-inventory.md#terminal-transport-readiness)
+for ownership of reads, cancellation and process selection. The checks
+below used macOS arm64 and Zig 0.17.1.
+
+* At `aa8f338b8`, `zig build check check-workbench test-platform
+  test-workbench -Dtest-filter=host -Dtest-workers=4 -Dfast-dev -j2
+  --summary all` passed 127/127 steps, 38 tests and two skips.
+* At `afbcca7f5`, `zig build check check-workbench check-tests test-platform
+  test-workbench test-tui -Dtest-filter=terminal -Dtest-workers=4 -Dfast-dev
+  -j2 --summary all` passed 143/143 steps, 630 tests and 80 skips with
+  zero production exceptions. The mounted cases include simultaneous editor
+  and panel exits, final output ordering and terminal reuse.
+* A fresh package at `afbcca7f5` built successfully. Selecting the
+  Linux-only `tasks` case on macOS stopped the runner before execution.
+  `zig build test-e2e-local -Dtest-workers=4 -j2 --prefix "$prefix" --
+  --suite offline --test terminal --test hot-exit-reload --test quick-input
+  --test git-pager --artifacts-dir "$artifacts"` passed all four selected
+  cases. The full offline suite and benchmarks remain at their earlier
+  checkpoints. The Windows pipe deadline and Linux task script still
+  need their native runs.
