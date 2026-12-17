@@ -104,3 +104,60 @@ test "StatusbarItem: renders inline codicons in Nerd Font, plain and product-the
     const themed_nodes = try item.build(&doc, .{}, .{});
     try std.testing.expectEqualStrings("\u{ec6f} main", themed_nodes.text.textData());
 }
+
+pub fn Tests(comptime Window: type, comptime factory: @import("../../../../browser/parts/editor/editorPane.zig").EditorViewFactory) type {
+    return struct {
+        const TestWindow = @import("../../workbenchTestServices.zig").TestWindow(Window, factory);
+
+        test "StatusbarItem: switching commands forwards arguments once and reports failures without an editor" {
+            const State = struct {
+                hits: usize = 0,
+
+                fn run(_: *anyopaque) !void {
+                    return error.MissingArgument;
+                }
+
+                fn runWithArgument(ctx: *anyopaque, arg: @import("../../../../../platform/commands/common/commands.zig").CommandArgument) !void {
+                    const self: *@This() = @ptrCast(@alignCast(ctx));
+                    const args = arg.as(std.json.Value) orelse return error.InvalidArgument;
+                    if (args.* != .array or args.array.items.len != 1) return error.InvalidArgument;
+                    const value = args.array.items[0];
+                    if (value != .string or !std.mem.eql(u8, "argument", value.string)) return error.InvalidArgument;
+                    self.hits += 1;
+                }
+            };
+            const allocator = std.testing.allocator;
+            var args = std.json.Array.init(allocator);
+            defer args.deinit();
+            try args.append(.{ .string = "argument" });
+            var state = State{};
+            const window = try TestWindow.init(allocator, std.testing.io, &.{}, 100, 8);
+            defer window.deinit();
+            const wb = window.workbench;
+            try std.testing.expect(wb.activeTab() == null);
+            const id = "test.statusbar.argument";
+            try wb.commands.registerCommand(.{ .id = id, .context = &state, .run = State.run, .run_with_argument = State.runWithArgument }, .{ .id = id, .title = "Status Command" }, .{});
+            var entry = statusbar.StatusbarEntry{
+                .name = "Test",
+                .text = "CMD",
+                .tooltip = "Test tooltip",
+                .command = .{ .id = id, .json_arguments = .{ .array = args } },
+            };
+            const accessor = try wb.statusbar.addEntry(entry, id, .right, .{ .number = 50 });
+            const part = &wb.statusbar.main_part;
+            const notifications = &wb.notification_service.model.notifications;
+            const initial = notifications.items.len;
+            try std.testing.expect(try part.executeEntry(accessor.handle));
+            entry.command = .{ .id = statusbar.toggle_tooltip_command_id };
+            accessor.update(entry);
+            try std.testing.expect(try part.executeEntry(accessor.handle));
+            try std.testing.expectEqual(1, state.hits);
+            try std.testing.expectEqual(initial, notifications.items.len);
+            entry.command = .{ .id = id };
+            accessor.update(entry);
+            try std.testing.expect(try part.executeEntry(accessor.handle));
+            try std.testing.expectEqual(initial + 1, notifications.items.len);
+            try std.testing.expectEqual(@import("../../../../../base/common/severity.zig").Severity.Error, notifications.items[0].severity);
+        }
+    };
+}
