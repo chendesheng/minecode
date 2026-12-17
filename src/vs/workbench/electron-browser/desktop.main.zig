@@ -338,42 +338,6 @@ pub fn workspaceStoragePath(
     return storage_mod.workspaceStatePath(allocator, io, profile, workspace_folders.items, session_path, "state.vscdb");
 }
 
-/// A terminal launch always has a working directory, so a command line with no
-/// paths opens it as the workspace folder. Upstream `code` shows an empty
-/// window instead. `--session` restores its own editor group and keeps the
-/// empty-workspace fallback for a session file that does not exist yet.
-pub fn appendDefaultPath(allocator: Allocator, paths: *std.ArrayList([]const u8), session_path: ?[]const u8) !void {
-    if (paths.items.len != 0 or session_path != null) return;
-    try paths.append(allocator, ".");
-}
-
-/// Splits the command-line paths into workspace folders (existing directories)
-/// and files. A path that does not exist stays a file so opening it reports
-/// the missing-file error instead of silently becoming a folder.
-pub fn classifyPaths(
-    allocator: Allocator,
-    io: Io,
-    cwd_path: []const u8,
-    paths: []const []const u8,
-    folders: *std.ArrayList([]u8),
-    files: *std.ArrayList([]const u8),
-) !void {
-    const cwd = Io.Dir.cwd();
-    for (paths) |path| {
-        const stat = cwd.statFile(io, path, .{}) catch |err| switch (err) {
-            error.FileNotFound => null,
-            else => return err,
-        };
-        if (stat) |info| {
-            if (info.kind == .directory) {
-                try folders.append(allocator, try std.fs.path.resolveAlloc(allocator, &.{ cwd_path, path }));
-                continue;
-            }
-        }
-        try files.append(allocator, path);
-    }
-}
-
 // Terminal renderer bootstrap: the window lifecycle and input delivery that
 // upstream DesktopMain.open owns. Retained here temporarily while feature
 // ownership moves to the portable workbench owners.
@@ -740,7 +704,7 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
 
     if (reloading) {
         for (reload_state.folders) |folder| try folders.append(allocator, try allocator.dupe(u8, folder));
-    } else try classifyPaths(allocator, io, cwd_path, paths, &folders, &files);
+    } else try @import("../../platform/windows/electron-main/windowsMainService.zig").classifyPaths(allocator, io, cwd_path, paths, &folders, &files);
 
     if (args.editor and folders.items.len != 0) return error.ExpectedFile;
 

@@ -40,52 +40,6 @@ const terminal_markdown_preview = @import("../extensions/markdown-language-featu
 const reload_status = desktop_main.reload_status;
 const ReloadState = desktop_main.ReloadState;
 const SessionOnShutdown = desktop_main.SessionOnShutdown(std.meta.Child(@FieldType(Workbench, "part")));
-const appendDefaultPath = desktop_main.appendDefaultPath;
-const classifyPaths = desktop_main.classifyPaths;
-
-test "app: a path-less command line opens the current directory" {
-    var paths: std.ArrayList([]const u8) = .empty;
-    defer paths.deinit(std.testing.allocator);
-
-    try appendDefaultPath(std.testing.allocator, &paths, null);
-    try std.testing.expectEqual(@as(usize, 1), paths.items.len);
-    try std.testing.expectEqualStrings(".", paths.items[0]);
-
-    // An explicit path is never replaced.
-    try appendDefaultPath(std.testing.allocator, &paths, null);
-    try std.testing.expectEqual(@as(usize, 1), paths.items.len);
-
-    // `--session` supplies its own editor group even without a path.
-    var session_paths: std.ArrayList([]const u8) = .empty;
-    defer session_paths.deinit(std.testing.allocator);
-    try appendDefaultPath(std.testing.allocator, &session_paths, "session.json");
-    try std.testing.expectEqual(@as(usize, 0), session_paths.items.len);
-}
-
-test "app: a path-less command line resolves the current directory as a folder" {
-    const io = std.testing.io;
-    var cwd_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    const cwd_len = Io.Dir.cwd().realPath(io, &cwd_buffer) catch 0;
-    const cwd_path = cwd_buffer[0..cwd_len];
-    try std.testing.expect(cwd_len != 0);
-
-    var paths: std.ArrayList([]const u8) = .empty;
-    defer paths.deinit(std.testing.allocator);
-    try appendDefaultPath(std.testing.allocator, &paths, null);
-
-    var folders: std.ArrayList([]u8) = .empty;
-    defer {
-        for (folders.items) |folder| std.testing.allocator.free(folder);
-        folders.deinit(std.testing.allocator);
-    }
-    var files: std.ArrayList([]const u8) = .empty;
-    defer files.deinit(std.testing.allocator);
-
-    try classifyPaths(std.testing.allocator, io, cwd_path, paths.items, &folders, &files);
-    try std.testing.expectEqual(@as(usize, 1), folders.items.len);
-    try std.testing.expectEqual(@as(usize, 0), files.items.len);
-    try std.testing.expect(std.fs.path.isAbsolute(folders.items[0]));
-}
 
 test "app: first frame renders an SVG image preview without a mounted text view" {
     if (!ui.image_decode.magickwand_available) return error.SkipZigTest;

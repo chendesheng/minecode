@@ -5,6 +5,7 @@
 //! benchmarks that still need one monolithic test binary.
 
 comptime {
+    _ = @import("./vs/platform/windows/electron-main/windowsMainService.zig");
     _ = @import("./vs/platform/opener/test/common/opener.test.zig");
     _ = @import("./vs/platform/terminal/common/terminal.zig");
     _ = @import("./vs/platform/terminal/common/environmentVariableCollection.zig");

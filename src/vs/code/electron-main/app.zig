@@ -174,7 +174,7 @@ pub fn main(init: std.process.Init, launcher: Launcher) !u8 {
     var paths: std.ArrayList([]const u8) = .empty;
     defer paths.deinit(allocator);
     try paths.appendSlice(allocator, args.positionals);
-    if (!args.pager) try desktop_main.appendDefaultPath(allocator, &paths, args.session);
+    if (!args.pager) try @import("../../platform/windows/electron-main/windowsMainService.zig").appendDefaultPath(allocator, &paths, args.session);
     infoLog(log_service, "starting: session={s} paths={d}", .{
         args.session orelse "-",
         paths.items.len,
