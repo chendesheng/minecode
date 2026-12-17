@@ -167,36 +167,59 @@ test "FilesFilter: an open editor keeps excluded files and parents visible" {
 
     var root_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const root_path = try absoluteRoot(&tmp, io, &root_buffer);
-    const context = try WorkspaceContextService.initWithFolders(allocator, "test", &.{root_path});
+    const nested_path = try std.fs.path.join(allocator, &.{ root_path, "dist", "nested" });
+    defer allocator.free(nested_path);
+    const context = try WorkspaceContextService.initWithFolders(allocator, "test", &.{ root_path, nested_path });
     defer context.deinit();
     const configuration = try ConfigurationService.init(allocator, io, context, .{});
     defer configuration.deinit();
 
-    const root = try ExplorerItem.create(allocator, root_path, "root", null, true);
-    defer root.destroy();
+    const model = try explorer.ExplorerModel.init(allocator, io, context);
+    defer model.deinit();
+    const root = model.roots.items[0];
     const dist = try createChild(allocator, root, "dist", true);
     const app = try createChild(allocator, dist, "app.js", false);
 
-    var filter = FilesFilter.init(allocator, io, configuration);
-    defer filter.deinit();
-
-    const OpenState = struct {
-        open_path: []const u8,
-        fn isOpen(callback_context: *anyopaque, resource: []const u8) bool {
-            const self: *@This() = @ptrCast(@alignCast(callback_context));
-            return std.mem.eql(u8, self.open_path, resource) or
-                (std.mem.startsWith(u8, self.open_path, resource) and
-                    self.open_path.len > resource.len and
-                    (self.open_path[resource.len] == '/' or self.open_path[resource.len] == '\\'));
+    const EditorInput = @import("../../../../common/editor/editorInput.zig").EditorInput;
+    const IEditorService = @import("../../../../services/editor/common/editorService.zig").IEditorService;
+    const Visible = struct {
+        fn next(ctx: *anyopaque, index: *usize) ?*EditorInput {
+            if (index.* > 0) return null;
+            index.* += 1;
+            return @ptrCast(@alignCast(ctx));
         }
     };
-    var open_state = OpenState{ .open_path = app.resource };
-    filter.setOpenEditorQuery(.{ .context = &open_state, .is_open = OpenState.isOpen });
+    var input = EditorInput.init(allocator, "file");
+    defer input.deinit();
+    input.resource = app.resource;
+    var changes = @import("../../../../../base/common/event.zig").Emitter(void).init(allocator);
+    defer changes.deinit();
+    var service: IEditorService = undefined;
+    service.context = &input;
+    service.next_visible_editor = Visible.next;
+    service.on_did_visible_editors_change = &changes;
+    {
+        var filter = FilesFilter.init(allocator, io, configuration);
+        defer filter.deinit();
 
-    try std.testing.expect(filter.filter(dist, .visible));
-    try std.testing.expect(dist.is_excluded);
-    try std.testing.expect(filter.filter(app, .visible));
-    try std.testing.expect(app.is_excluded);
+        try filter.attachEditors(model, &service);
+        try filter.attachEditors(model, &service);
+        try std.testing.expectEqual(1, changes.listenerCount());
+
+        try std.testing.expect(filter.filter(dist, .visible));
+        try std.testing.expect(dist.is_excluded);
+        try std.testing.expect(filter.filter(app, .visible));
+        try std.testing.expect(app.is_excluded);
+
+        // The same file under a more specific workspace root must not reveal
+        // the excluded item in the outer tree.
+        const nested = try createChild(allocator, dist, "nested", true);
+        const child = try createChild(allocator, nested, "app.js", false);
+        input.resource = child.resource;
+        try std.testing.expect(!filter.filter(nested, .visible));
+        try std.testing.expect(!filter.filter(child, .visible));
+    }
+    try std.testing.expectEqual(0, changes.listenerCount());
 }
 
 test "FilesFilter: configuration changes invalidate cached root filters" {

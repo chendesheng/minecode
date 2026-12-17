@@ -14,8 +14,8 @@
 //   `.gitignore`/`.ignore` reads run on the async Io through
 //   `ExplorerDataSource`; `prepare` remains a synchronous fallback for model
 //   tests, replacing the browser's `processIgnoreFile` and file watcher;
-// - the open-editor exception is an optional callback because the terminal
-//   Explorer does not import the editor service;
+// - the local Explorer model supplies closest-root lookup. Visible editors
+//   are borrowed from IEditorService for the duration of each query;
 // - `files.exclude` sibling clauses (`{ when: ... }`) are evaluated through
 //   the `hasSibling` query, like upstream; the terminal query reads the
 //   parent's resolved children.
@@ -51,16 +51,11 @@ pub const IgnoreFileContents = struct {
     contents: []const u8,
 };
 
-/// Optional open-editor query. Upstream keeps excluded files visible while they
-/// are open in an editor; the terminal host supplies that set through this
-/// callback instead of importing the editor service.
-pub const OpenEditorQuery = struct {
-    context: *anyopaque,
-    is_open: *const fn (context: *anyopaque, resource: []const u8) bool,
-};
+const IEditorService = @import("../../../../services/editor/common/editorService.zig").IEditorService;
+const EditorInput = @import("../../../../common/editor/editorInput.zig").EditorInput;
+const paths = @import("../../../../../platform/files/common/files.zig");
 
-/// Emitted when a newly visited ignore file changes the filter. The terminal
-/// Explorer does not watch ignore files yet, so the callback is optional.
+/// Changes to excludes, ignore files or editor visibility refresh the tree.
 pub const ChangeCallback = struct {
     context: *anyopaque,
     callback: *const fn (context: *anyopaque) void,
@@ -84,7 +79,11 @@ pub const FilesFilter = struct {
     /// Excluded folders that are shown because an exception could match
     /// beneath them, mirroring upstream `foldersLeadingToExceptions`.
     folders_leading_to_exceptions: std.AutoHashMap(*ExplorerItem, void),
-    open_editor: ?OpenEditorQuery = null,
+    editors: ?*const IEditorService = null,
+    model: ?*explorer.ExplorerModel = null,
+    visible_listener: ?@import("../../../../../base/common/event.zig").SignalSubscription = null,
+    // Input identity only. An input that left the visible set can already be disposed.
+    editors_affecting_filter: std.AutoHashMapUnmanaged(*EditorInput, void) = .empty,
     on_change: ?ChangeCallback = null,
 
     const RootFilter = struct {
@@ -109,6 +108,8 @@ pub const FilesFilter = struct {
     }
 
     pub fn deinit(self: *FilesFilter) void {
+        if (self.visible_listener) |listener| listener.dispose();
+        self.editors_affecting_filter.deinit(self.allocator);
         var roots = self.roots.valueIterator();
         while (roots.next()) |root_filter| {
             root_filter.*.parsed.deinit();
@@ -121,8 +122,38 @@ pub const FilesFilter = struct {
         self.folders_leading_to_exceptions.deinit();
     }
 
-    pub fn setOpenEditorQuery(self: *FilesFilter, query: ?OpenEditorQuery) void {
-        self.open_editor = query;
+    pub fn attachEditors(self: *FilesFilter, model: *explorer.ExplorerModel, editors: *const IEditorService) !void {
+        const listener = try editors.on_did_visible_editors_change.listenSignal(self, onVisibleEditorsChanged);
+        if (self.visible_listener) |old| old.dispose();
+        self.visible_listener = listener;
+        self.editors = editors;
+        self.model = model;
+    }
+
+    fn onVisibleEditorsChanged(self: *FilesFilter) !void {
+        var editors = self.editors.?.visibleEditors();
+        var should_fire = false;
+        while (editors.next()) |editor| {
+            const item = self.model.?.findClosest(editor.resource orelse continue) orelse continue;
+            if (item.is_excluded) {
+                should_fire = true;
+                break;
+            }
+        }
+        var affected = self.editors_affecting_filter.keyIterator();
+        while (affected.next()) |editor| {
+            var visible = self.editors.?.visibleEditors();
+            while (visible.next()) |input| {
+                if (editor.* == input) break;
+            } else {
+                should_fire = true;
+                break;
+            }
+        }
+        if (should_fire) {
+            self.editors_affecting_filter.clearRetainingCapacity();
+            if (self.on_change) |callback| callback.callback(callback.context);
+        }
     }
 
     pub fn setOnChange(self: *FilesFilter, callback: ?ChangeCallback) void {
@@ -260,9 +291,18 @@ pub const FilesFilter = struct {
         }
 
         item.is_excluded = true;
-        // Upstream re-shows an excluded file (and its parents) while an editor
-        // has it open.
-        return self.isOpenEditor(item);
+        const service = self.editors orelse return false;
+        var visible = service.visibleEditors();
+        while (visible.next()) |editor| {
+            const resource = editor.resource orelse continue;
+            if (!paths.pathEqual(resource, item.resource, explorer.ignore_path_case) and
+                !paths.isParent(resource, item.resource, explorer.ignore_path_case)) continue;
+            const folder = self.model.?.context.getWorkspaceFolder(item.resource) orelse return false;
+            if (!paths.pathEqual(folder.resource, item.root().resource, explorer.ignore_path_case)) return false;
+            self.editors_affecting_filter.put(self.allocator, editor, {}) catch return true;
+            return true;
+        }
+        return false;
     }
 
     /// Upstream `isIgnored`: whether the resource is hidden by an ignore file
@@ -293,11 +333,6 @@ pub const FilesFilter = struct {
             parent = value.parent;
         }
         return null;
-    }
-
-    fn isOpenEditor(self: *FilesFilter, item: *ExplorerItem) bool {
-        const query = self.open_editor orelse return false;
-        return query.is_open(query.context, item.resource);
     }
 
     fn rootFilter(self: *FilesFilter, root: *ExplorerItem) !*RootFilter {

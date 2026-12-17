@@ -535,8 +535,15 @@ pub const Sidebar = struct {
             );
             _ = try self.resource_navigator.?.navigator.on_did_open.listen(self, onResourceNavigatorOpen);
         }
+        try self.files_filter.attachEditors(self.model, editors);
+        self.files_filter.setOnChange(.{ .context = self, .callback = onFilterChanged });
         self.editor_listener = try editors.on_did_active_editor_change.listenSignal(self, selectActiveFile);
         try self.selectActiveFile();
+    }
+
+    fn onFilterChanged(context: *anyopaque) void {
+        const self: *Sidebar = @ptrCast(@alignCast(context));
+        _ = self.tree.updateChildren(null, true, false) catch return;
     }
 
     pub fn selectActiveFile(self: *Sidebar) !void {
@@ -766,12 +773,6 @@ pub const Sidebar = struct {
             if (!on_twistie and !expand_on_click) return null;
         }
         return self.toggle(item);
-    }
-
-    /// Supplies the open-editor query used by the ported `FilesFilter` to
-    /// keep excluded open files and their parents visible.
-    pub fn setOpenEditorQuery(self: *Sidebar, query: ?explorer_viewer.OpenEditorQuery) void {
-        self.files_filter.setOpenEditorQuery(query);
     }
 
     pub fn refreshCreatedResource(self: *Sidebar, path: []const u8, folder: bool) !void {

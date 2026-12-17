@@ -4268,6 +4268,49 @@ test "Workbench: opens a folder workspace with no initial tabs" {
     try std.testing.expectEqualStrings("folder_file.txt", workbench.activeTab().?.input.getName());
 }
 
+test "Workbench: Explorer exclusions track visible group editors across tab switches" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, ".minecode");
+    try tmp.dir.writeFile(io, .{ .sub_path = ".minecode/settings.json", .data =
+        \\{"files.exclude":{"hidden.txt":true},"explorer.excludeGitIgnore":false}
+    });
+    try tmp.dir.writeFile(io, .{ .sub_path = "hidden.txt", .data = "hidden" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "other.txt", .data = "visible" });
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const root = buffer[0..try tmp.dir.realPath(io, &buffer)];
+    const hidden = try std.fs.path.join(allocator, &.{ root, "hidden.txt" });
+    defer allocator.free(hidden);
+    const other = try std.fs.path.join(allocator, &.{ root, "other.txt" });
+    defer allocator.free(other);
+    const window = try TestWindow.init(allocator, io, &.{ other, hidden }, 80, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.activateIndex(0);
+    try wb.initSidebar(root);
+    pumpSidebarForTests(wb);
+    const view = wb.explorer.view.?;
+    const item = view.model.findClosest(hidden).?;
+    try std.testing.expect(item.is_excluded);
+    const Row = struct {
+        fn visible(tree: *Sidebar) bool {
+            for (0..tree.count()) |index| {
+                const row = tree.renderedItem(index) orelse continue;
+                if (std.mem.eql(u8, row.name, "hidden.txt")) return true;
+            }
+            return false;
+        }
+    };
+    try std.testing.expect(!Row.visible(view));
+    try wb.activateIndex(1);
+    try std.testing.expect(Row.visible(view));
+    try wb.activateIndex(0);
+    try std.testing.expect(!Row.visible(view));
+    try std.testing.expectEqual(2, wb.tabCount());
+}
+
 test "Workbench: Explorer click keeps list focus and j/k navigation" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

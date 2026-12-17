@@ -2490,24 +2490,6 @@ pub const TerminalWorkbench = struct {
         return false;
     }
 
-    /// Open-editor query for the Explorer filter. A file is visible when it is
-    /// open, and a folder is visible when an open file is below it.
-    fn isPathOpen(context: *anyopaque, resource: []const u8) bool {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        for (self.part.group_views.items) |pane| {
-            for (pane.tabs.items) |tab| {
-                const path = tab.editor.path;
-                if (std.mem.eql(u8, path, resource)) return true;
-                if (std.mem.startsWith(u8, path, resource) and path.len > resource.len and
-                    (path[resource.len] == '/' or path[resource.len] == '\\'))
-                {
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-
     /// Sets the workspace folders and rebuilds the Explorer roots. Upstream
     /// the workspace context service is set by the workbench startup; here the
     /// CLI folder arguments replace the empty workspace.
@@ -2781,7 +2763,6 @@ pub const TerminalWorkbench = struct {
             .palette = self.theme_controller.theme_palette,
             .theme_service = self.theme_controller.theme_service,
         });
-        self.explorer.view.?.setOpenEditorQuery(.{ .context = self, .is_open = isPathOpen });
         try self.extensions_controller.attach();
         self.layoutAll();
     }
