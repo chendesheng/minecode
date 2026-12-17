@@ -771,11 +771,10 @@ pub const EditorOpening = struct {
     text_model_resolver: *TextModelResolverService,
     statusbar: *const @import("../../statusbar/browser/statusbar.zig").IStatusbarService,
     history: *HistoryService,
-    language_catalog: *const ?*const @import("../../../../editor/common/services/languageCatalog.zig").LanguageCatalog,
+    code_editor: @import("../../../browser/parts/editor/textCodeEditor.zig").CodeEditorServices,
     language_features: *const ?*LanguageFeaturesService,
     host: struct {
         context: *anyopaque,
-        configure_editor: *const fn (*anyopaque, *Editor) void,
         configure_tab: *const fn (*anyopaque, *Tab) void,
         configure_diff_widget: ?*const fn (*anyopaque, *editor_pane.DiffWidget) anyerror!void = null,
         focus_editor: *const fn (*anyopaque) void,
@@ -1089,7 +1088,7 @@ pub const EditorOpening = struct {
             for ([_]text_diff_editor_mod.SideInput{ diff.original_input, diff.modified_input }) |side| try self.text_model_resolver.registerDocument(side.resolve(), side.interface().isReadonly());
             try self.configureSingleDiff(diff.widget);
         } else {
-            self.host.configure_editor(self.host.context, tab.editor);
+            try self.code_editor.attach(tab.editor);
             if (tab.file_input != null) try self.text_model_resolver.registerDocument(tab.editor.document, false);
         }
         self.configureNewTab(tab);
@@ -1098,8 +1097,8 @@ pub const EditorOpening = struct {
     /// Fresh, restored and refreshed diff panes configure both actual
     /// sub-editors through the ordinary code-editor service binding.
     fn configureSingleDiff(self: *EditorOpening, widget: *editor_pane.DiffWidget) !void {
-        self.host.configure_editor(self.host.context, widget.original_editor);
-        self.host.configure_editor(self.host.context, widget.modified_editor);
+        try self.code_editor.attach(widget.original_editor);
+        try self.code_editor.attach(widget.modified_editor);
         try self.attachDiffModel(widget.view_model);
     }
 
@@ -1522,7 +1521,7 @@ pub const EditorOpening = struct {
         const tab = try Tab.initResourceFromInput(self.view_factory, self.allocator, input, dimensions.width, dimensions.height);
         var tab_owned = true;
         errdefer if (tab_owned) tab.deinit();
-        self.host.configure_editor(self.host.context, tab.editor);
+        try self.code_editor.attach(tab.editor);
         try tab.view.setStatusBarVisible(false);
         tab.setImageRuntime(self.images);
         try pane.addTab(tab);
@@ -1587,7 +1586,7 @@ pub const EditorOpening = struct {
                 self.allocator.destroy(editor);
             }
         } else try self.text_model_resolver.registerDocument(editor.document, false);
-        self.host.configure_editor(self.host.context, actual);
+        try self.code_editor.attach(actual);
         const service = EditorService{ .part = self.part };
         owned = false; // openTextEditor consumes the editor on all outcomes
         try self.finishTextEditorOpen(path, try service.openTextEditor(self.view_factory, actual, options, self.images, group), options);
@@ -1996,7 +1995,7 @@ pub const EditorOpening = struct {
             path,
             size.width,
             size.height,
-            self.language_catalog.*,
+            self.code_editor.language_catalog.*,
             .{ .reserve_scrollbar = true, .undo_store = try self.text_model_resolver.undoRedoStore() },
         );
         try self.openCreatedTextEditor(path, editor, options, group);

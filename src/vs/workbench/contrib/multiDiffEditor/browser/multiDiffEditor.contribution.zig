@@ -191,8 +191,8 @@ pub const MultiDiffEditorOpening = struct {
 
     fn configureMultiDiffWidget(context: *anyopaque, widget: *editor_pane.DiffWidget) !void {
         const self: *MultiDiffEditorOpening = @ptrCast(@alignCast(context));
-        self.opening.host.configure_editor(self.opening.host.context, widget.original_editor);
-        self.opening.host.configure_editor(self.opening.host.context, widget.modified_editor);
+        try self.opening.code_editor.attach(widget.original_editor);
+        try self.opening.code_editor.attach(widget.modified_editor);
         if (self.opening.host.configure_diff_widget) |configure| try configure(self.opening.host.context, widget);
     }
 

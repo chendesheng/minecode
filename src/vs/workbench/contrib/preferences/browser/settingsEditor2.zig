@@ -2114,7 +2114,7 @@ fn createTab(context: *anyopaque, input: *EditorInput, placement: @import("../..
         return err;
     };
     errdefer tab.deinit();
-    if (opening.language_catalog.*) |catalog| try tab.editor.applyLanguageCatalog(catalog);
+    if (opening.code_editor.language_catalog.*) |catalog| try tab.editor.applyLanguageCatalog(catalog);
     pane.tree.languages = tab.editor.language_service;
     setInputOptions(pane, input);
     pane.factory = factory;

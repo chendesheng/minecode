@@ -892,25 +892,19 @@ pub const TerminalWorkbench = struct {
             .text_model_resolver = &self.text_model_resolver,
             .working_copies = &self.working_copy_service,
             .history = &self.history,
-            .language_catalog = &self.language_catalog_api,
+            .code_editor = .{
+                .labels = self.label_api,
+                .editors = self.code_editor_api,
+                .instantiation = self.instantiation,
+                .keybindings = self.window_keybindings.interface(),
+                .configured_languages = &self.configured_languages,
+                .language_catalog = &self.language_catalog_api,
+            },
             .language_features = &self.language_extensions.features,
             .statusbar = &self.statusbar_api,
             .reload_jobs = .init(allocator),
             .host = .{
                 .context = self,
-                .configure_editor = struct {
-                    fn configure(context: *anyopaque, editor: *Editor) void {
-                        const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        // File lifecycle (encoding/save/working copy) is attached
-                        // by the workbench text model resolver when this editor's
-                        // document is registered.
-                        editor.document.label_service = host.label_api;
-                        editor.attachCodeEditorService(host.code_editor_api, host.instantiation) catch {};
-                        editor.attachKeybindingDispatch(host.window_keybindings.interface());
-                        host.configured_languages.applyToEditor(editor);
-                        if (host.language_catalog_api) |catalog| editor.applyLanguageCatalog(catalog) catch {};
-                    }
-                }.configure,
                 .configure_tab = struct {
                     fn configure(context: *anyopaque, tab: *Tab) void {
                         const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
