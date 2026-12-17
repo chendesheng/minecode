@@ -1710,6 +1710,20 @@ test "Workbench: Ctrl-W on a dirty tab opens the save confirmation" {
     try std.testing.expect(workbench.isDialogOpen());
     try std.testing.expectEqual(@as(usize, 1), workbench.tabCount());
 
+    const Probe = struct {
+        attempts: usize = 0,
+        fn before(_: @import("../vs/workbench/services/lifecycle/common/lifecycle.zig").BeforeShutdownEvent, self: *@This()) !void {
+            self.attempts += 1;
+        }
+    };
+    var probe = Probe{};
+    const listener = try workbench.lifecycle.on_before_shutdown.listenDisposable(&probe, Probe.before);
+    defer listener.dispose();
+    try workbench.host_api.reload();
+    try workbench.host_api.shutdown();
+    try std.testing.expectEqual(0, probe.attempts);
+    try std.testing.expect(workbench.isDialogOpen());
+
     var escape = ui.KeyEvent{ .key = .escape };
     workbench.ui_window.document().dispatchEvent(&escape);
     try std.testing.expect(escape.default_prevented);
