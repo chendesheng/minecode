@@ -2349,6 +2349,14 @@ test "View: cursor presentation follows visibility and editor cursor style" {
     try std.testing.expect(view.cursorPresentation() == null);
 }
 
+fn applyBracketUpdate(view: *View, expected_count: usize) !void {
+    const Controller = @import("../../../editor/contrib/bracketMatching/browser/bracketMatching.zig").BracketMatchingContribution;
+    const contribution = view.editor.getContribution(Controller) orelse return error.MissingBracketController;
+    const update = &contribution.update_brackets_soon;
+    try std.testing.expect(update.poll(update.deadline_ms orelse return error.ExpectedBracketUpdate));
+    try std.testing.expectEqual(expected_count, contribution.decorations.ids.len);
+}
+
 test "View: matching brackets are highlighted while the cursor is on one" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
@@ -2360,8 +2368,10 @@ test "View: matching brackets are highlighted while the cursor is on one" {
 
     const view = try View.init(allocator, editor);
     defer view.deinit();
+    _ = view.setFocused(true);
 
     try editor.setCursorPosition(Position.init(1, 2));
+    try applyBracketUpdate(view, 2);
     try view.refresh();
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
@@ -2375,6 +2385,7 @@ test "View: matching brackets are highlighted while the cursor is on one" {
 
     // Cursor off any bracket clears the highlights.
     try editor.setCursorPosition(Position.init(4, 1));
+    try applyBracketUpdate(view, 0);
     try view.refresh();
     try view.renderAnsi(&out.writer);
     grid = view.surface.grid();
@@ -2383,6 +2394,7 @@ test "View: matching brackets are highlighted while the cursor is on one" {
 
     // A pair spanning lines highlights both brackets.
     try editor.setCursorPosition(Position.init(2, 2));
+    try applyBracketUpdate(view, 2);
     try view.refresh();
     try view.renderAnsi(&out.writer);
     grid = view.surface.grid();
@@ -2401,10 +2413,17 @@ test "View: a focused widget hides bracket highlights" {
 
     const view = try View.init(allocator, editor);
     defer view.deinit();
+    _ = view.setFocused(true);
     try editor.setCursorPosition(Position.init(1, 2));
 
+    try applyBracketUpdate(view, 2);
+    try view.refresh();
     var overlay = TestOverlay{ .focused = true };
     try view.addOverlayWidget(overlay.overlay());
+    try view.refresh();
+    _ = overlay.node.?.focus();
+    try std.testing.expect(!editor.hasViewFocus());
+    try applyBracketUpdate(view, 0);
     try view.refresh();
 
     var out: std.Io.Writer.Allocating = .init(allocator);
@@ -2431,8 +2450,10 @@ test "View: typing an auto-closed bracket highlights the pair" {
 
     const view = try View.init(allocator, editor);
     defer view.deinit();
+    _ = view.setFocused(true);
 
     try editor.typeCharacter("(");
+    try applyBracketUpdate(view, 2);
     try view.refresh();
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
@@ -2457,7 +2478,9 @@ test "View: bracket highlights stay on their wrapped segment" {
 
     const view = try View.init(allocator, editor);
     defer view.deinit();
+    _ = view.setFocused(true);
     try editor.setCursorPosition(Position.init(1, 2));
+    try applyBracketUpdate(view, 2);
     try view.refresh();
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
@@ -2522,7 +2545,9 @@ test "View: bracket highlights include the synthetic wrap indentation" {
 
     const view = try View.init(allocator, editor);
     defer view.deinit();
+    _ = view.setFocused(true);
     try editor.setCursorPosition(Position.init(1, 6));
+    try applyBracketUpdate(view, 2);
     try view.refresh();
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
