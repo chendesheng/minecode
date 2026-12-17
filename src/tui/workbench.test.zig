@@ -6240,7 +6240,9 @@ test "Workbench: Diff Editor settings category and controls update a mounted com
     const widget = wb.activeTab().?.diff.?.widget;
     try wb.commands.execute("workbench.action.openSettings");
     try std.testing.expect(!wb.context_keys.getValue("textCompareEditorActive").boolean);
-    try std.testing.expect(!wb.context_keys.getValue("textCompareEditorVisible").boolean);
+    // The modal owns focus while the comparison remains visible underneath.
+    try std.testing.expect(wb.part.modal.view != null);
+    try std.testing.expect(wb.context_keys.getValue("textCompareEditorVisible").boolean);
     const pane = @import("../vs/workbench/contrib/preferences/browser/settingsEditor2.zig").fromTab(wb.activeTab().?).?;
     try paintSettingsPane(wb, pane, 115, 36);
     const editor = for (pane.toc.rows.items, 0..) |row, i| {
@@ -6336,6 +6338,11 @@ test "Workbench: Diff Editor settings category and controls update a mounted com
     try std.testing.expect(std.mem.indexOf(u8, written, "// preserve") != null);
     try std.testing.expect(std.mem.indexOf(u8, written, "\"diffEditor.renderSideBySide\": false") != null);
     try std.testing.expect(std.mem.indexOf(u8, written, "\"diffEditor.wordWrap\": \"on\"") != null);
+
+    try wb.commands.execute("workbench.action.closeModalEditor");
+    try std.testing.expect(wb.context_keys.getValue("textCompareEditorActive").boolean);
+    try std.testing.expect(!wb.context_keys.getValue("inSettingsEditor").boolean);
+    try std.testing.expect(!wb.context_keys.getValue("settingsSearchHasValue").boolean);
 }
 
 test "Workbench: Settings paints section headings and hovers the entire setting row" {
