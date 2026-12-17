@@ -88,6 +88,15 @@ pub const ServiceCollection = struct {
         return previous;
     }
 
+    /// A native adapter can detach before the collection is destroyed.
+    /// Drop only its borrowed binding, never a replacement or a descriptor.
+    pub fn removeInstance(self: *ServiceCollection, comptime Id: type, instance: *Id.Value) void {
+        const entry = self.get(Id) orelse return;
+        if (entry.value == .instance and entry.value.instance == instance) {
+            _ = self.entries.remove(Id.id);
+        }
+    }
+
     pub fn has(self: *const ServiceCollection, comptime Id: type) bool {
         return self.entries.contains(Id.id);
     }

@@ -85,6 +85,7 @@ pub const WindowExtensionHost = struct {
                 .runtime_dir = options.runtime_dir,
                 .proposal_policy = options.proposal_policy,
             };
+            errdefer self.runtime = null;
             try self.runtime.?.attach();
         }
         if (!enabled) return;
@@ -163,13 +164,15 @@ pub const ExtensionHostRuntime = struct {
     }
 
     pub fn attach(self: *ExtensionHostRuntime) !void {
+        if (self.runtime_host.services.has(extension_service.extension_service_id)) return error.ExtensionHostAlreadyAttached;
         try self.service.recordRuntime();
         self.on_will_stop = .init(self.runtime_host.allocator);
+        self.reconcile_task = .{ .queue = self.runtime_host.window_events, .context = self, .run = reconcile };
+        errdefer self.detach();
         self.extension_api = self.interface();
         _ = try self.runtime_host.services.set(extension_service.extension_service_id, &self.extension_api);
         try self.service.setRuntimeStatusService(if (self.host.*) |host| host.interface() else null);
         self.service.restart_host = .{ .context = self, .restart = restart };
-        self.reconcile_task = .{ .queue = self.runtime_host.window_events, .context = self, .run = reconcile };
         self.description_listener = try self.service.on_did_change_enabled_descriptions.listenSignal(self, descriptionsChanged);
     }
 
@@ -242,6 +245,8 @@ pub const ExtensionHostRuntime = struct {
     }
 
     pub fn detach(self: *ExtensionHostRuntime) void {
+        if (self.on_will_stop == null) return;
+        self.runtime_host.services.removeInstance(extension_service.extension_service_id, &self.extension_api);
         if (self.pending_start) |pending| {
             self.pending_start = null;
             pending.cancel();
