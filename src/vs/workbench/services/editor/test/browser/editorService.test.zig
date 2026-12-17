@@ -213,5 +213,93 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
             try std.testing.expectEqual(2, wb.groupCount());
             try std.testing.expectEqualStrings("second.txt", neighbour.activeTab().?.input.getName());
         }
+
+        test "Code editor service publishes registration changes after updating live editor lists" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try seedFile(allocator, io, &tmp, "registered.txt", "one");
+            defer allocator.free(path);
+            const window = try TestWindow.init(allocator, io, &.{}, 80, 20);
+            defer window.deinit();
+            const wb = window.workbench;
+            const service = wb.code_editor_api;
+            const browser = @import("../../../../../editor/browser/editorBrowser.zig");
+            const Probe = struct {
+                api: @TypeOf(service),
+                added: usize = 0,
+                removed: usize = 0,
+                diff_added: usize = 0,
+                diff_removed: usize = 0,
+
+                fn expectServices(workbench: *Workbench, editor: anytype) !void {
+                    try std.testing.expectEqual(workbench.label_api.context, editor.document.label_service.?.context);
+                    try std.testing.expectEqual(workbench.code_editor_api.context, editor.code_editor_service.?.context);
+                    try std.testing.expectEqual(workbench.instantiation, editor.contribution_services.?);
+                    try std.testing.expectEqual(workbench.window_keybindings.interface().context, editor.keybinding_dispatch.?.context);
+                }
+
+                fn onAdd(editor: browser.ICodeEditor, self: *@This()) !void {
+                    const editors = self.api.listCodeEditors();
+                    try std.testing.expect(browser.ICodeEditor.same(editors[editors.len - 1], editor));
+                    self.added += 1;
+                }
+
+                fn onRemove(editor: browser.ICodeEditor, self: *@This()) !void {
+                    for (self.api.listCodeEditors()) |current| try std.testing.expect(!browser.ICodeEditor.same(current, editor));
+                    self.removed += 1;
+                }
+
+                fn onDiffAdd(editor: browser.IDiffEditor, self: *@This()) !void {
+                    try std.testing.expectEqual(editor.context, self.api.listDiffEditors()[0].context);
+                    self.diff_added += 1;
+                }
+
+                fn onDiffRemove(_: browser.IDiffEditor, self: *@This()) !void {
+                    try std.testing.expectEqual(0, self.api.listDiffEditors().len);
+                    self.diff_removed += 1;
+                }
+            };
+            var probe = Probe{ .api = service };
+            const added = try service.on_code_editor_add.?.listenDisposable(&probe, Probe.onAdd);
+            defer added.dispose();
+            const removed = try service.on_code_editor_remove.?.listenDisposable(&probe, Probe.onRemove);
+            defer removed.dispose();
+            const diff_added = try service.on_diff_editor_add.?.listenDisposable(&probe, Probe.onDiffAdd);
+            defer diff_added.dispose();
+            const diff_removed = try service.on_diff_editor_remove.?.listenDisposable(&probe, Probe.onDiffRemove);
+            defer diff_removed.dispose();
+
+            try wb.openPath(path);
+            try std.testing.expectEqual(1, probe.added);
+            try Probe.expectServices(wb, wb.activeTab().?.editor);
+            try wb.editors.openSnapshotDiff(wb.view_factory, io, null, path, "one", "two", "original", "modified");
+            try std.testing.expectEqual(1, probe.diff_added);
+            const widget = wb.activeTab().?.diff.?.widget;
+            try Probe.expectServices(wb, widget.original_editor);
+            try Probe.expectServices(wb, widget.modified_editor);
+            const breadcrumbs = widget.breadcrumbs_factory orelse return error.MissingDiffBreadcrumbs;
+            try std.testing.expect(wb.language_extensions.editor_features == null);
+            try wb.language_extensions.enable();
+            try std.testing.expect(widget.breadcrumbs_factory.?.context == breadcrumbs.context);
+            const paste = wb.language_extensions.editor_features.?.paste_drop.?;
+            try std.testing.expect(paste.findBinding(widget.original_editor) != null);
+            try std.testing.expect(paste.findBinding(widget.modified_editor) != null);
+            try std.testing.expectEqual(wb.language_extensions.features, widget.original_editor.language_features);
+            try std.testing.expectEqual(wb.language_extensions.features, widget.modified_editor.language_features);
+            try wb.commands.execute("workbench.action.closeAllEditors");
+            try std.testing.expectEqual(0, paste.bindingCount());
+            try std.testing.expectEqual(1, probe.diff_removed);
+            try std.testing.expectEqual(probe.added, probe.removed);
+            try wb.openPath(path);
+            try std.testing.expectEqual(1, paste.bindingCount());
+            try wb.commands.execute("workbench.action.splitEditor");
+            try std.testing.expectEqual(2, paste.bindingCount());
+            try Probe.expectServices(wb, wb.activeTab().?.editor);
+            try std.testing.expect(paste.findBinding(wb.activeTab().?.editor) != null);
+            try std.testing.expectEqual(wb.language_extensions.features, wb.activeTab().?.editor.language_features);
+            try std.testing.expectEqual(&wb.marker_service, wb.activeTab().?.editor.marker_service);
+        }
     };
 }
