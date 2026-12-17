@@ -50,10 +50,17 @@ const Placement = struct {
     height: usize,
 };
 
+// As in contentWidgets.ts, geometry is read for every widget before
+// any widget is rendered or receives its afterRender notification.
+const Widget = struct {
+    actual: IContentWidget,
+    render_data: ?Placement = null,
+};
+
 /// Port of `ViewContentWidgets` (terminal paint boundary).
 pub const ViewContentWidgets = struct {
     allocator: Allocator,
-    widgets: std.ArrayList(IContentWidget),
+    widgets: std.ArrayList(Widget),
     /// Retained containers in insertion (registration) order.
     entries: std.ArrayList(ContentWidgetEntry),
     next_entries: std.ArrayList(ContentWidgetEntry),
@@ -89,11 +96,12 @@ pub const ViewContentWidgets = struct {
     }
 
     pub fn add(self: *ViewContentWidgets, widget: IContentWidget) !void {
-        try self.widgets.append(self.allocator, widget);
+        try self.widgets.append(self.allocator, .{ .actual = widget });
     }
 
     pub fn remove(self: *ViewContentWidgets, id: []const u8) bool {
-        for (self.widgets.items, 0..) |widget, index| {
+        for (self.widgets.items, 0..) |registered, index| {
+            const widget = registered.actual;
             if (!std.mem.eql(u8, widget.get_id(widget.context), id)) continue;
             _ = self.widgets.orderedRemove(index);
             for (self.entries.items, 0..) |entry, entry_index| {
@@ -107,15 +115,15 @@ pub const ViewContentWidgets = struct {
         return false;
     }
 
-    /// Port of `ViewContentWidgets.render`. The caller supplies the text-area
-    /// geometry because the terminal host owns the cell layout.
-    pub fn render(
+    pub fn hasFocusedWidget(self: *const ViewContentWidgets) bool {
+        for (self.widgets.items) |widget| {
+            if (widget.actual.is_focused(widget.actual.context)) return true;
+        }
+        return false;
+    }
+
+    pub fn prepareRender(
         self: *ViewContentWidgets,
-        doc: *ui.Document,
-        tree: *ui.BoxTree,
-        root: *ui.Node,
-        overflowing_root: ?*ui.Node,
-        allow_overflow: bool,
         view_model: IViewModel,
         view_lines: *ViewLines,
         cols: usize,
@@ -123,6 +131,25 @@ pub const ViewContentWidgets = struct {
         text_height: usize,
         gutter: usize,
         scroll_left: usize,
+        allow_overflow: bool,
+    ) void {
+        for (self.widgets.items) |*registered| {
+            const widget = registered.actual;
+            registered.render_data = null;
+            if (text_right == 0) continue;
+            const position = widget.get_position(widget.context) orelse continue;
+            registered.render_data = place(widget, position, view_model, view_lines, cols, text_right, text_height, gutter, scroll_left, allow_overflow);
+        }
+    }
+
+    pub fn render(
+        self: *ViewContentWidgets,
+        doc: *ui.Document,
+        tree: *ui.BoxTree,
+        root: *ui.Node,
+        overflowing_root: ?*ui.Node,
+        allow_overflow: bool,
+        text_right: usize,
     ) !void {
         self.doc = doc;
         self.tree = tree;
@@ -135,23 +162,18 @@ pub const ViewContentWidgets = struct {
         defer self.allocator.free(used);
         @memset(used, false);
 
-        for (self.widgets.items) |widget| {
-            const position = widget.get_position(widget.context);
+        for (self.widgets.items) |registered| {
+            const widget = registered.actual;
             const old_index = self.findEntry(widget.context);
-            if (position == null) {
+            const placement = registered.render_data orelse {
                 self.paintHidden(widget, old_index, used);
                 continue;
-            }
-            const placement = try self.place(widget, position.?, view_model, view_lines, cols, text_right, text_height, gutter, scroll_left, allow_overflow);
-            if (placement == null) {
-                self.paintHidden(widget, old_index, used);
-                continue;
-            }
+            };
             const target_root = if (widget.allow_editor_overflow and allow_overflow)
                 (overflowing_root orelse root)
             else
                 root;
-            const entry = try self.placeEntry(widget, placement.?, target_root, old_index, used);
+            const entry = try self.placeEntry(widget, placement, target_root, old_index, used);
             try self.next_entries.append(self.allocator, entry);
             if (widget.after_render) |after| after(widget.context, ui.Rect.fromFloats(
                 @floatFromInt(entry.left),
@@ -321,7 +343,6 @@ pub const ViewContentWidgets = struct {
     }
 
     fn place(
-        self: *ViewContentWidgets,
         widget: IContentWidget,
         position: editorBrowser.IContentWidgetPosition,
         view_model: IViewModel,
@@ -332,8 +353,7 @@ pub const ViewContentWidgets = struct {
         gutter: usize,
         scroll_left: usize,
         allow_overflow: bool,
-    ) !?Placement {
-        _ = self;
+    ) ?Placement {
         if (position.preference.len == 0) return null;
         const anchors = anchorCoordinates(position, view_model, view_lines, gutter, scroll_left, true) orelse return null;
         const width = @min(widget.width(widget.context, cols), cols);

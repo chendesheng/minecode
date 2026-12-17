@@ -207,6 +207,16 @@ pub const View = struct {
 
     pub fn renderDocumentParts(self: *View, options: DocumentPartsOptions) !void {
         const host = options.host;
+        self.content_widgets.prepareRender(
+            self.context.view_model,
+            &self.view_lines,
+            options.cols,
+            options.text_right,
+            options.text_height,
+            options.gutter,
+            options.scroll_left,
+            options.allow_overflow,
+        );
         try self.view_zones.renderDocument(options.doc, options.zone_content_root, options.zone_margin_root, options.gutter, options.text_right -| options.gutter, options.scroll_left, host);
         try self.margin.render(
             options.doc,
@@ -240,13 +250,7 @@ pub const View = struct {
             options.content_widgets_root,
             options.overflowing_content_widgets_root,
             options.allow_overflow,
-            self.context.view_model,
-            &self.view_lines,
-            options.cols,
             options.text_right,
-            options.text_height,
-            options.gutter,
-            options.scroll_left,
         );
         if (host) |retained| {
             for (self.content_widgets.entries.items) |entry| {

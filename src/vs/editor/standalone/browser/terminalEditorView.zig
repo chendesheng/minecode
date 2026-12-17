@@ -2363,10 +2363,7 @@ pub const View = struct {
         for (self.terminal_view_host.viewRef().overlayWidgets().widgets.items) |overlay| {
             if (overlay.is_focused(overlay.context)) return false;
         }
-        for (self.terminal_view_host.viewRef().contentWidgets().widgets.items) |widget| {
-            if (widget.is_focused(widget.context)) return false;
-        }
-        return true;
+        return !self.terminal_view_host.viewRef().contentWidgets().hasFocusedWidget();
     }
 
     /// Port of upstream `View._flushAccumulatedAndRenderNow`: prepare the

@@ -1268,6 +1268,45 @@ test "View: content widgets try preferences in order and retain their container"
     try std.testing.expectEqual(widget.node.?, view.surface.document().activeElement());
 }
 
+test "View: content widget geometry precedes all afterRender callbacks" {
+    const allocator = std.testing.allocator;
+    const editor = try editor_all.createFromText(allocator, std.testing.io, "a\nb\nc", "test.txt", 30, 5);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const view = try View.init(allocator, editor);
+    defer view.deinit();
+
+    const First = struct {
+        widget: TestContentWidget,
+        second: *TestContentWidget,
+
+        fn after(context: *anyopaque, _: ?ui.Rect) void {
+            const widget: *TestContentWidget = @ptrCast(@alignCast(context));
+            const self: *@This() = @fieldParentPtr("widget", widget);
+            self.second.width_cells = 9;
+        }
+
+        fn id(_: *anyopaque) []const u8 {
+            return "test.first";
+        }
+    };
+    var second = TestContentWidget{ .position = Position.init(2, 1), .width_cells = 5 };
+    var first = First{ .widget = .{ .position = Position.init(1, 1) }, .second = &second };
+    var first_widget = first.widget.widget();
+    first_widget.get_id = First.id;
+    first_widget.after_render = First.after;
+    try view.addContentWidget(first_widget);
+    try view.addContentWidget(second.widget());
+    try view.render(true, false);
+    const widgets = view.terminal_view_host.viewRef().contentWidgets();
+    try std.testing.expectEqual(5, widgets.entries.items[1].width);
+    try std.testing.expectEqual(9, second.width_cells);
+    try view.refresh();
+    try std.testing.expectEqual(9, widgets.entries.items[1].width);
+}
+
 test "View: content widget rebuilds after its document is reset" {
     const allocator = std.testing.allocator;
     const editor = try editor_all.createFromText(allocator, std.testing.io, "abc", "test.txt", 20, 5);
