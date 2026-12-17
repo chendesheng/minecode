@@ -301,7 +301,6 @@ const window_fixture = @import("workbenchTestServices.zig");
 pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, comptime native: type) type {
     const TestWindow = window_fixture.TestWindow(Desktop.TerminalWorkbench, createView);
     const renderFrame = Desktop.renderFrame;
-    const cursorCell = Desktop.cursorCell;
     const clickActivity = TestWindow.clickActivity;
     const frameText = native.frameText;
     const findPanelTitleActionCell = TestWindow.findPanelTitleActionCell;

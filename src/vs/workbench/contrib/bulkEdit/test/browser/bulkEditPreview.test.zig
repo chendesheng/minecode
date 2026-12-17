@@ -977,8 +977,8 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             };
             var probe: Probe = .{};
             try probe.apply(wb, &edits);
-            for ([_]std.Uri{ mounted.uri(), second }, [_][]const u8{ "saved first", "saved second" }) |uri, expected| {
-                const bytes = try wb.file_service_api.readFile(a, uri);
+            for ([_]std.Uri{ mounted.uri(), second }, [_][]const u8{ "saved first", "saved second" }) |resource, expected| {
+                const bytes = try wb.file_service_api.readFile(a, resource);
                 defer a.free(bytes);
                 try std.testing.expectEqualStrings(expected, bytes);
             }
