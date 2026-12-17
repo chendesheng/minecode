@@ -466,7 +466,12 @@ pub const TerminalWorkbench = struct {
         errdefer self.icon_registry.deinit();
         try self.icon_registry.seedCatalog();
         self.theme_controller = .{
-            .host = themeLifecycleHost(self),
+            .allocator = allocator,
+            .worker_io = self.worker_io,
+            .async_io = self.async_io,
+            .window_events = &self.window_events,
+            .window = surface,
+            .load_settings = .{ .context = self, .run = loadSettings },
             .language_catalog = &self.language_catalog,
             .extension_points = &self.extension_points,
             .register_colors = @import("../workbench.common.main.zig").registerColors,
@@ -2867,28 +2872,6 @@ fn reportEditorMessage(context: *anyopaque, message: []const u8) bool {
 fn statusFocusEditor(context: *anyopaque) void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     self.focusEditor();
-}
-
-fn themeEnsureConfiguration(context: *anyopaque) void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    self.ensureConfiguration() catch {};
-}
-
-fn themeRequestFrame(context: *anyopaque) void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    self.requestFrame();
-}
-
-fn themeLifecycleHost(workbench: *TerminalWorkbench) theme_controller_mod.Host {
-    return .{
-        .context = workbench,
-        .allocator = workbench.allocator,
-        .worker_io = &workbench.worker_io,
-        .async_io = &workbench.async_io,
-        .window_events = &workbench.window_events,
-        .ensure_configuration = themeEnsureConfiguration,
-        .request_frame = themeRequestFrame,
-    };
 }
 
 fn resolveWindowKey(context: *anyopaque, event: ui.KeyEvent) ?keybinding_resolver.ResultKind {

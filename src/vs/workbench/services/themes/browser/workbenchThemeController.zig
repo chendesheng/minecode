@@ -1,7 +1,7 @@
-// Terminal window lifecycle for the workbench theme service. Theme service
-// creation/listeners, palette ownership, syntax theme lifetime and icon-theme
-// updates live here; the concrete window supplies a narrow host surface for
-// configuration, extension sources and native frame scheduling.
+// Terminal adaptation of src/vs/workbench/services/themes/browser/workbenchThemeService.ts.
+// The window supplies its queue, worker I/O and UI surface. Theme creation,
+// subscriptions, palette and syntax theme lifetime belong to the controller.
+// Profile settings can still be loaded lazily before opening a picker.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -42,18 +42,16 @@ const ColorSchemeHost = struct {
     }
 };
 
-pub const Host = struct {
-    context: *anyopaque,
-    allocator: Allocator,
-    worker_io: *const Io,
-    async_io: *const Io,
-    window_events: *dispatch.Queue,
-    ensure_configuration: *const fn (*anyopaque) void,
-    request_frame: *const fn (*anyopaque) void,
-};
-
 pub const Controller = struct {
-    host: Host,
+    allocator: Allocator,
+    worker_io: Io,
+    async_io: Io,
+    window_events: *dispatch.Queue,
+    window: *@import("ui").Window,
+    load_settings: struct {
+        context: *anyopaque,
+        run: *const fn (*anyopaque) anyerror!void,
+    },
     configuration: *const config.IConfigurationService,
     extension_points: *extensions_registry.ExtensionsRegistry,
     language_catalog: *const ?*@import("../../language/common/languageCatalog.zig").WorkbenchLanguageCatalog,
@@ -78,7 +76,7 @@ pub const Controller = struct {
         self.configuration_listener = null;
         self.on_did_change_icons.deinit();
         self.on_did_change_colors.deinit();
-        if (self.theme_palette) |palette| self.host.allocator.destroy(palette);
+        if (self.theme_palette) |palette| self.allocator.destroy(palette);
         self.theme_palette = null;
         if (self.syntax_theme_ready) syntax_theme_mod.deinit(&self.syntax_theme);
         self.syntax_theme_ready = false;
@@ -96,12 +94,12 @@ pub const Controller = struct {
 
     pub fn ensureThemeService(self: *Controller) !*ThemeService {
         if (self.theme_service) |service| return service;
-        const service = try ThemeService.createDefault(self.host.allocator, self.host.worker_io.*, null);
+        const service = try ThemeService.createDefault(self.allocator, self.worker_io, null);
         errdefer service.deinit();
         try self.register_colors(service.colors);
         try service.registerExtensionPoints(self.extension_points);
         service.setFileIconThemeRegistry(self.extension_points.catalog);
-        service.attachWindow(.{ .io = self.host.async_io.*, .window = self.host.window_events, .scheme = self.scheme_host.interface() });
+        service.attachWindow(.{ .io = self.async_io, .window = self.window_events, .scheme = self.scheme_host.interface() });
         _ = try service.onDidColorThemeChange.listen(self, onColorThemeChanged);
         _ = try service.onDidFileIconThemeChange.listenSignal(self, onFileIconThemeChanged);
         _ = try service.onDidProductIconThemeChange.listenSignal(self, onProductIconThemeChanged);
@@ -124,7 +122,7 @@ pub const Controller = struct {
     }
 
     pub fn applyThemeSettings(self: *Controller) void {
-        self.host.ensure_configuration(self.host.context);
+        self.load_settings.run(self.load_settings.context) catch {};
         const service = self.ensureThemeService() catch return;
         service.restoreColorTheme();
     }
@@ -132,7 +130,7 @@ pub const Controller = struct {
     /// Ensures the configuration service (and its attached theme service)
     /// exists before a theme picker reads or writes theme settings.
     pub fn ensureThemesForPicker(self: *Controller) !*ThemeService {
-        self.host.ensure_configuration(self.host.context);
+        self.load_settings.run(self.load_settings.context) catch {};
         return self.ensureThemeService();
     }
 
@@ -142,7 +140,7 @@ pub const Controller = struct {
     }
 
     fn onFileIconThemeChanged(self: *Controller) !void {
-        self.host.request_frame(self.host.context);
+        self.window.requestPresentation();
     }
 
     // Minecode chooses glyphs in place of the browser font fallback. A new
@@ -153,7 +151,7 @@ pub const Controller = struct {
         }
         self.syncIconPresentation();
         self.publishIcons();
-        self.host.request_frame(self.host.context);
+        self.window.requestPresentation();
     }
 
     fn syncIconPresentation(self: *Controller) void {
@@ -170,22 +168,22 @@ pub const Controller = struct {
     fn onProductIconThemeChanged(self: *Controller) !void {
         self.syncIconPresentation();
         self.publishIcons();
-        self.host.request_frame(self.host.context);
+        self.window.requestPresentation();
     }
 
     fn onColorThemeChanged(_: void, self: *Controller) !void {
         const service = self.theme_service orelse return;
         self.refreshSyntaxTheme(true);
         self.syncIconPresentation();
-        const palette = try self.host.allocator.create(ThemeColors);
+        const palette = try self.allocator.create(ThemeColors);
         palette.* = ThemeColors.init(service.getActiveTheme());
         palette.icons = self.icon_presentation.interface();
         const previous = self.theme_palette;
         self.theme_palette = palette;
         self.on_did_change_colors.fire(palette) catch {};
         self.publishIcons();
-        if (previous) |old| self.host.allocator.destroy(old);
-        self.host.request_frame(self.host.context);
+        if (previous) |old| self.allocator.destroy(old);
+        self.window.requestPresentation();
     }
 
     fn refreshSyntaxTheme(self: *Controller, loaded: bool) void {
@@ -195,12 +193,12 @@ pub const Controller = struct {
             self.syntax_theme_ready = false;
         }
         if (loaded and service.getActiveTheme().is_loaded) {
-            if (self.syntax_theme.initFromColorThemeData(self.host.allocator, self.host.worker_io.*, service.getActiveTheme())) |_| {
+            if (self.syntax_theme.initFromColorThemeData(self.allocator, self.worker_io, service.getActiveTheme())) |_| {
                 self.syntax_theme_ready = true;
             } else |_| {}
         }
         if (!self.syntax_theme_ready) {
-            self.syntax_theme.init(self.host.allocator, self.host.worker_io.*) catch return;
+            self.syntax_theme.init(self.allocator, self.worker_io) catch return;
             self.syntax_theme_ready = true;
         }
     }
