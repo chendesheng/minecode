@@ -752,18 +752,17 @@ pub const SearchResult = struct {
     heading: *TextSearchHeading,
     query: ?*const TextQuery = null,
     models: ?IModelService = null,
-    io: std.Io,
-    cwd: ?[:0]u8 = null,
+    cwd: ?[]const u8 = null,
     relative_files: std.StringHashMapUnmanaged(*FileMatch) = .empty,
     model_listener: ?@import("../../../../../base/common/event.zig").SignalSubscription = null,
     queue: ?*Queue = null,
     on_change: Emitter(ChangeEvent),
 
-    pub fn bindModels(self: *SearchResult, models: IModelService, queue: *Queue) !void {
-        // Like SearchResult.add in the browser, applying a batch must finish
-        // synchronously. File I/O here can suspend a window handler and let
-        // a subsequent completion overtake the remaining results.
-        self.cwd = try std.Io.Dir.cwd().realPathFileAlloc(self.io, ".", self.allocator);
+    /// SearchResult subscribes synchronously during construction. Borrow
+    /// the launch directory for relative terminal paths. A filesystem
+    /// lookup here could yield to input before the field receives focus.
+    pub fn bindModels(self: *SearchResult, models: IModelService, queue: *Queue, cwd: []const u8) !void {
+        self.cwd = cwd;
         self.models = models;
         self.queue = queue;
         const existing = try models.getModels(self.allocator);
@@ -780,7 +779,6 @@ pub const SearchResult = struct {
         self.* = .{
             .allocator = allocator,
             .id = id,
-            .io = io,
             .heading = try TextSearchHeading.create(allocator, self),
             .on_change = Emitter(ChangeEvent).init(allocator),
         };
@@ -791,7 +789,6 @@ pub const SearchResult = struct {
         if (self.model_listener) |listener| listener.dispose();
         self.heading.deinit();
         self.relative_files.deinit(self.allocator);
-        if (self.cwd) |cwd| self.allocator.free(cwd);
         self.on_change.deinit();
         self.allocator.free(self.id);
         self.allocator.destroy(self);

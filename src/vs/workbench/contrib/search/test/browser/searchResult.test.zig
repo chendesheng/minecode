@@ -88,7 +88,10 @@ fn checkModelBinding(existing: bool, relative: bool) !void {
     var queue = dispatch.Queue{ .io = std.testing.io };
     var resolver = Resolver.init(allocator, std.testing.io, &queue);
     defer resolver.deinit();
-    const root = try std.Io.Dir.cwd().realPathFileAlloc(std.testing.io, ".", allocator);
+    // The launch directory can differ from the test process directory.
+    const cwd = try std.Io.Dir.cwd().realPathFileAlloc(std.testing.io, ".", allocator);
+    defer allocator.free(cwd);
+    const root = try std.fs.path.join(allocator, &.{ cwd, "launch" });
     defer allocator.free(root);
     const path = try std.fs.path.join(allocator, &.{ root, "a.txt" });
     defer allocator.free(path);
@@ -104,7 +107,7 @@ fn checkModelBinding(existing: bool, relative: bool) !void {
     const initial = models.on_model_added.listenerCount();
     {
         defer result.deinit();
-        try result.bindModels(models, &queue);
+        try result.bindModels(models, &queue, root);
         result.setQuery(&query);
         const ranges = [_]search.SearchRange{search.SearchRange.init(0, 0, 0, 3)};
         var raw = try search.TextSearchMatch.init(allocator, "foo", &ranges, .{ .match_lines = 1, .chars_per_line = 1000 });

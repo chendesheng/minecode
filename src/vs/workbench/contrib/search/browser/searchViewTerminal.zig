@@ -2560,6 +2560,7 @@ const NativeEditorBrowser = @import("../../../../editor/browser/editorBrowser.zi
 /// focus/layout/configuration dependencies; the Search view owns its service,
 /// editor factory, activity registration and editor/file query adapters.
 pub const SearchWindow = struct {
+    cwd: []const u8,
     models: @import("../../../../editor/common/services/modelService.zig").IModelService,
     context_keys: *const @import("../../../../platform/contextkey/common/contextkey.zig").IContextKeyService,
     bulk_edit: BulkEditService,
@@ -2769,7 +2770,7 @@ pub const SearchWindow = struct {
         try view.registerList(self.lists);
         try view.attachActivity(self.activity_service);
         try view.attachTitleActions(self.title_pane);
-        try view.model.result.bindModels(self.models, self.window);
+        try view.model.result.bindModels(self.models, self.window, self.cwd);
         view.model.delivery.attach(self.window, view, SearchView.dispatchSearch);
         self.view = view;
     }

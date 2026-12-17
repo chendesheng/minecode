@@ -1044,6 +1044,7 @@ pub const TerminalWorkbench = struct {
         try self.editor_opening.bindWorkingCopyFileService(self.working_copy_file_api, self.file_service_api);
         errdefer self.editor_opening.unbindWorkingCopyFileService();
         self.search_window = .{
+            .cwd = self.environment_api.cwd,
             .models = self.model_service_api,
             .context_keys = &self.core.context_keys,
             .bulk_edit = self.bulk_edit_api,
