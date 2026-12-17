@@ -3335,9 +3335,11 @@ rules, not changes to the ported view pipeline.
 
 ### Workbench layout storage
 
-SidebarPart supplies the default of 28 columns. The pinned Layout uses
-a quarter of the client width capped at 300 pixels. The dynamic default
-remains a porting gap. A saved size takes precedence on startup.
+Layout starts the sidebar at a quarter of the initial client width,
+rounded down to whole columns. The 300 px cap maps to 18 columns and the
+170 px minimum to 10. The grid can display less when the editor needs
+the space. A saved width takes precedence on startup. Resizing the
+window does not reset the sash to a quarter of the new width.
 
 The terminal saves side bar width, panel alignment and the last non-maximized
 panel width and height in terminal cells under

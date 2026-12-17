@@ -59,7 +59,7 @@ pub const SidebarPart = struct {
     focused: bool = false,
     always_show_header_actions: bool = false,
     /// Terminal cells. The layout model keeps the same value.
-    width: usize = 28,
+    width: usize = layout_service.widthInCells(300),
     position: Position = .left,
     /// Upstream `minimumWidth` is 170 px; the terminal minimum is 10 cells.
     minimum_width: usize = layout_service.widthInCells(170),

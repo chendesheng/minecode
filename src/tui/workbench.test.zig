@@ -16201,7 +16201,7 @@ test "workbench restores scoped layout and honors zenMode.restore on reopening" 
         defer storage.deinit();
         try std.testing.expect(try storage.load(true) == null);
         try std.testing.expect(!wb.layout.isZenModeActive());
-        try std.testing.expectEqual(28, wb.sidebar_part.width);
+        try std.testing.expectEqual(18, wb.sidebar_part.width);
         try wb.layout.restoreParts(try storage.load(false), &wb.part.when_restored);
         try std.testing.expectEqual(restore_zen, wb.layout.isZenModeActive());
         try std.testing.expectEqual(restore_zen, wb.layout.isMainEditorCentered());
@@ -16227,6 +16227,18 @@ test "workbench restores scoped layout and honors zenMode.restore on reopening" 
     try std.testing.expect(!wb.geometry().panelShown());
     try std.testing.expectEqual(36, wb.sidebar_part.width);
     try std.testing.expectEqual(12, wb.panel_part.getSize());
+}
+
+test "Layout initializes the sidebar from the client width once" {
+    for ([_]usize{ 32, 60, 71, 72, 120 }, [_]usize{ 10, 15, 17, 18, 18 }) |cols, expected| {
+        const window = try TestWindow.init(std.testing.allocator, std.testing.io, &.{}, cols, 24);
+        defer window.deinit();
+        const wb = window.workbench;
+        try std.testing.expectEqual(expected, wb.layout.size(.sidebar));
+        try std.testing.expectEqual(expected, wb.sidebar_part.width);
+        try wb.resize(140, 24);
+        try std.testing.expectEqual(expected, wb.layout.size(.sidebar));
+    }
 }
 
 test "workbench restores after editor completion or two seconds and eventually waits for idle" {
