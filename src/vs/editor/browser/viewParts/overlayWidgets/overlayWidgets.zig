@@ -96,6 +96,18 @@ pub const ViewOverlayWidgets = struct {
         self.updateMaxMinWidth();
     }
 
+    /// Terminal widget positions can depend on the measured viewport.
+    /// Resolve the registered ID now and read cell coordinates in the part pass.
+    pub fn setWidgetPosition(self: *ViewOverlayWidgets, id: []const u8) bool {
+        for (self.widgets.items) |registered| {
+            const widget = registered;
+            if (!std.mem.eql(u8, widget.get_id(widget.context), id)) continue;
+            self.forceShouldRender();
+            return true;
+        }
+        return false;
+    }
+
     pub fn remove(self: *ViewOverlayWidgets, id: []const u8) bool {
         for (self.widgets.items, 0..) |widget, index| {
             if (std.mem.eql(u8, widget.get_id(widget.context), id)) {

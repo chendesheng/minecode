@@ -275,9 +275,17 @@ pub const IEditorView = struct {
         return self.vtable.addContentWidget(self.context, widget);
     }
 
+    pub fn layoutOverlayWidget(self: *IEditorView, widget: editorBrowser.IOverlayWidget) void {
+        self.terminal_view_host.viewRef().layoutOverlayWidget(widget);
+    }
+
     pub fn removeOverlayWidget(self: *IEditorView, id: []const u8) !void {
         return self.vtable.removeOverlayWidget(self.context, id);
     }
+    pub fn layoutContentWidget(self: *IEditorView, widget: editorBrowser.IContentWidget) void {
+        self.terminal_view_host.viewRef().layoutContentWidget(widget);
+    }
+
     pub fn removeContentWidget(self: *IEditorView, id: []const u8) !void {
         return self.vtable.removeContentWidget(self.context, id);
     }

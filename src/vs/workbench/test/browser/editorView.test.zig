@@ -1100,13 +1100,20 @@ test "View: overlay widget is placed top-right and takes focused keys" {
     view.terminal_view_host.viewRef().scheduleRender();
     try view.render(true, false);
     try std.testing.expect(view.surface.document().activeElement() != mounted);
-    try view.refresh();
+    const browser_view = view.terminal_view_host.viewRef();
+    browser_view.layoutOverlayWidget(overlay.overlay());
+    try std.testing.expect(overlays.base.shouldRender());
+    try std.testing.expect(!browser_view.contentWidgets().base.shouldRender());
+    try view.render(true, false);
     try std.testing.expectEqual(mounted, overlay.node);
     try std.testing.expect(view.surface.document().activeElement() != null);
     try std.testing.expect(view.dispatchKey(&event));
     try std.testing.expectEqual(@as(usize, 1), overlay.keys);
     try view.removeOverlayWidget("test.overlay");
     try std.testing.expectEqual(0, view.terminal_view_host.viewRef().overlayWidgets().entries.items.len);
+    try view.render(true, false);
+    browser_view.layoutOverlayWidget(overlay.overlay());
+    try std.testing.expect(!overlays.base.shouldRender());
     try std.testing.expect(view.surface.document().activeElement() != mounted);
     try view.refresh();
 }
@@ -1374,7 +1381,11 @@ test "View: content widget geometry precedes all afterRender callbacks" {
     try view.render(true, false);
     try std.testing.expectEqual(5, widgets.entries.items[1].width);
     try std.testing.expect(!widgets.base.shouldRender());
-    try view.refresh();
+    const browser_view = view.terminal_view_host.viewRef();
+    browser_view.layoutContentWidget(second.widget());
+    try std.testing.expect(widgets.base.shouldRender());
+    try std.testing.expect(!browser_view.overlayWidgets().base.shouldRender());
+    try view.render(true, false);
     try std.testing.expectEqual(9, widgets.entries.items[1].width);
 }
 

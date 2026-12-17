@@ -126,6 +126,10 @@ pub const View = struct {
         self.scheduleRender();
     }
 
+    pub fn layoutContentWidget(self: *View, widget: IContentWidget) void {
+        if (self.content_widgets.setWidgetPosition(widget.get_id(widget.context))) self.scheduleRender();
+    }
+
     pub fn removeContentWidget(self: *View, id: []const u8) bool {
         if (!self.content_widgets.remove(id)) return false;
         self.scheduleRender();
@@ -136,6 +140,10 @@ pub const View = struct {
     pub fn addOverlayWidget(self: *View, widget: IOverlayWidget) !void {
         try self.overlay_widgets.add(widget);
         self.scheduleRender();
+    }
+
+    pub fn layoutOverlayWidget(self: *View, widget: IOverlayWidget) void {
+        if (self.overlay_widgets.setWidgetPosition(widget.get_id(widget.context))) self.scheduleRender();
     }
 
     pub fn removeOverlayWidget(self: *View, id: []const u8) bool {

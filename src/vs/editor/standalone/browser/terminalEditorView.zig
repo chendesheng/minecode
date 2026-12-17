@@ -859,13 +859,11 @@ pub const View = struct {
     /// keep its context alive until it is removed or the view is destroyed.
     pub fn addOverlayWidget(self: *View, widget: editorBrowser.IOverlayWidget) !void {
         try self.terminal_view_host.viewRef().addOverlayWidget(widget);
-        self.invalidate();
     }
 
     /// Registers a content widget anchored to a model position.
     pub fn addContentWidget(self: *View, widget: editorBrowser.IContentWidget) !void {
         try self.terminal_view_host.viewRef().addContentWidget(widget);
-        self.invalidate();
     }
 
     /// Disabling the standalone status row gives the last row back to editor text.
@@ -931,15 +929,11 @@ pub const View = struct {
     pub const ModelDecorationSink = terminal_decorations.ModelDecorationSink;
 
     pub fn removeOverlayWidget(self: *View, id: []const u8) !void {
-        if (self.terminal_view_host.viewRef().removeOverlayWidget(id)) {
-            self.invalidate();
-        }
+        _ = self.terminal_view_host.viewRef().removeOverlayWidget(id);
     }
 
     pub fn removeContentWidget(self: *View, id: []const u8) !void {
-        if (self.terminal_view_host.viewRef().removeContentWidget(id)) {
-            self.invalidate();
-        }
+        _ = self.terminal_view_host.viewRef().removeContentWidget(id);
     }
 
     pub fn interface(self: *View) editorBrowser.IEditorKeyTarget {
