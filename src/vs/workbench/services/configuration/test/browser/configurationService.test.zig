@@ -78,19 +78,9 @@ test "ConfigurationService: workspace settings override user settings" {
 
     const file_path = try std.fmt.allocPrint(allocator, "{s}/main.zig", .{root});
     defer allocator.free(file_path);
-    var binding = service_mod.ConfigurationServiceBinding.init(allocator);
-    defer binding.deinit();
-    var received = false;
-    const initial = try binding.on_did_change_configuration.listenDisposable(&received, struct {
-        fn changed(change: service_mod.Change, seen: *bool) !void {
-            seen.* = @import("../../../../../platform/configuration/common/configuration.zig").affectsConfiguration(change, "editor.tabSize");
-        }
-    }.changed);
-    defer initial.dispose();
-    try binding.bind(service);
-    try std.testing.expect(received);
-    try std.testing.expectEqual(@as(i64, 4), binding.interface().getValue("editor.tabSize").?.integer);
-    try std.testing.expectEqual(@as(i64, 4), binding.interface().getValueWithOverrides("editor.tabSize", .{ .resource = file_path }).?.integer);
+    const api = service.interface();
+    try std.testing.expectEqual(@as(i64, 4), api.getValue("editor.tabSize").?.integer);
+    try std.testing.expectEqual(@as(i64, 4), api.getValueWithOverrides("editor.tabSize", .{ .resource = file_path }).?.integer);
     const inspected = service.inspect("editor.tabSize", .{ .resource = file_path });
     try std.testing.expectEqual(@as(i64, 2), inspected.user.?.integer);
     try std.testing.expectEqual(@as(i64, 4), inspected.workspace.?.integer);
@@ -580,7 +570,7 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             const wb = window.workbench;
             try std.testing.expect(wb.activeTab() == null);
             const service = wb.configuration orelse return error.ConfigurationNotInitialized;
-            try std.testing.expectEqual(service, wb.configuration_binding.service.?);
+            try std.testing.expectEqual(service.interface().context, wb.configuration_api.context);
             var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
             defer arena.deinit();
             const data = try wb.extensionHostServices().configurationData(arena.allocator());

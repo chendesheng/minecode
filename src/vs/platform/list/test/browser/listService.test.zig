@@ -299,9 +299,7 @@ test "ListService re-reads multiSelectModifier after a configuration reset" {
     try service.bindConfiguration(config_api);
     try std.testing.expect(service.multiple_selection_controller.use_alt_as_multiple_selection_modifier);
 
-    // ConfigurationServiceBinding emits a keyless reset whenever the native
-    // configuration source is replaced, matching a full settings reload. The
-    // reloaded source can have a different value without a per-key change.
+    // A full reload may publish an empty key list. Read the live value.
     config.user.removeValue(mod.multiple_select_modifier_setting_key);
     config_api.on_did_change_configuration.?.fire(.{ .source = .DEFAULT, .keys = &.{} }) catch {};
     try std.testing.expect(!service.multiple_selection_controller.use_alt_as_multiple_selection_modifier);

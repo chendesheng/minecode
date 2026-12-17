@@ -29,7 +29,7 @@ test "TextEditorPaneSelection compares by line proximity" {
 const Tab = @import("editorPane.zig").Tab;
 const GroupPane = @import("editorGroupView.zig").EditorGroupView(*Tab);
 const EditorPart = @import("editorPart.zig").EditorPart(GroupPane);
-const ConfigurationServiceBinding = @import("../../../services/configuration/browser/configurationService.zig").ConfigurationServiceBinding;
+const ConfigurationService = @import("../../../services/configuration/browser/configurationService.zig").ConfigurationService;
 const config = @import("../../../../platform/configuration/common/configuration.zig");
 const terminal_config = @import("../../../../editor/browser/config/terminalEditorConfiguration.zig");
 const RenderLineNumbersType = @import("../../../../editor/common/config/editorOptions.zig").RenderLineNumbersType;
@@ -45,7 +45,7 @@ const text_mate = @import("../../../services/textMate/browser/textMateTokenizati
 pub const TextEditorConfiguration = struct {
     part: *EditorPart,
     io: std.Io,
-    configuration: *ConfigurationServiceBinding,
+    configuration: *ConfigurationService,
     theme: *const ?*ThemeColors,
     tab_focus: ?*@import("../../../../editor/browser/config/tabFocus.zig").TabFocus = null,
     listener: ?SignalSubscription = null,
@@ -56,7 +56,7 @@ pub const TextEditorConfiguration = struct {
     pub fn attach(self: *TextEditorConfiguration) !void {
         if (self.files_configuration) |files| self.readonly_listener = try files.on_did_change_readonly.listenDisposable(self, onReadonlyChanged);
         errdefer if (self.readonly_listener) |listener| listener.dispose();
-        self.listener = try self.configuration.on_did_change_configuration.listenDisposable(self, onConfigurationChanged);
+        self.listener = try self.configuration.change_emitter.listenDisposable(self, onConfigurationChanged);
     }
 
     pub fn deinit(self: *TextEditorConfiguration) void {
@@ -89,7 +89,6 @@ pub const TextEditorConfiguration = struct {
     }
 
     fn onConfigurationChanged(change: config.Change, self: *TextEditorConfiguration) !void {
-        if (self.configuration.service == null) return;
         if (config.affectsConfiguration(change, "files.readonlyInclude") or config.affectsConfiguration(change, "files.readonlyExclude")) try onReadonlyChanged({}, self);
         if (config.affectsConfiguration(change, "editor") or config.affectsConfiguration(change, "diffEditor") or config.affectsConfiguration(change, "accessibility.verbosity.diffEditor") or
             (change.source == .DEFAULT and change.keys.len == 0))
@@ -98,8 +97,7 @@ pub const TextEditorConfiguration = struct {
 
     fn readSetting(context: *anyopaque, key: []const u8, language_id: ?[]const u8, resource: ?[]const u8) ?*const config.Value {
         const self: *TextEditorConfiguration = @ptrCast(@alignCast(context));
-        const service = self.configuration.service orelse return null;
-        return service.getValue(key, .{ .override_identifier = language_id, .resource = resource });
+        return self.configuration.getValue(key, .{ .override_identifier = language_id, .resource = resource });
     }
 
     fn reader(self: *TextEditorConfiguration) terminal_config.Reader {
@@ -132,7 +130,7 @@ pub const TextEditorConfiguration = struct {
     pub fn applyToTab(self: *TextEditorConfiguration, tab: *Tab) void {
         self.applyReadonly(tab);
         if (tab.multi_diff) |multi| {
-            if (self.configuration.service) |service| {
+            {
                 for (0..multi.vtable.count(multi.context)) |entry_index| {
                     const entry = multi.vtable.entry(multi.context, entry_index);
                     const source = entry.item.modified orelse entry.item.original.?;
@@ -140,7 +138,7 @@ pub const TextEditorConfiguration = struct {
                     defer scratch.deinit();
                     const resource = @import("../../../../base/common/stdUri.zig").fsPath(source.uri, scratch.allocator()) catch "";
                     const language = if (source.textModel) |document| document.model.getLanguageId() else null;
-                    var options = @import("textDiffEditor.zig").computeConfigurationForResource(service.interface(), .{ .resource = resource, .override_identifier = language });
+                    var options = @import("textDiffEditor.zig").computeConfigurationForResource(self.configuration.interface(), .{ .resource = resource, .override_identifier = language });
                     options.original_editable = entry.item.options.original_editable;
                     options.read_only = entry.item.options.read_only;
                     entry.item.updateOptions(options) catch {};
@@ -151,11 +149,11 @@ pub const TextEditorConfiguration = struct {
             return;
         }
         if (tab.diff) |diff| {
-            if (self.configuration.service) |service| {
+            {
                 var scratch = std.heap.ArenaAllocator.init(tab.editor.allocator);
                 defer scratch.deinit();
                 const resource = @import("../../../../base/common/stdUri.zig").fsPath(diff.widget.modifiedModel().uri(), scratch.allocator()) catch diff.widget.modified_editor.path;
-                const options = @import("textDiffEditor.zig").computeConfigurationForResource(service.interface(), .{ .resource = resource, .override_identifier = diff.widget.modified_editor.languageId() });
+                const options = @import("textDiffEditor.zig").computeConfigurationForResource(self.configuration.interface(), .{ .resource = resource, .override_identifier = diff.widget.modified_editor.languageId() });
                 if (diff.updateOptions(options) catch false) tab.syncDiffViews();
             }
             const settings = self.reader();
@@ -178,7 +176,7 @@ pub const TextEditorConfiguration = struct {
         _ = tab.view.applyEditorSettings(settings, language_id, resource) catch false;
         if (self.applyTokenization(language_id, resource)) tab.editor.model.tokenization().resetTokenization();
         if (tab.text_editor_header) |header| {
-            if (self.configuration.service) |service| header.configure(header.context, service);
+            header.configure(header.context, self.configuration);
             tab.view.applyLineNumbersOverride(.Off) catch {};
         } else if (self.zen_hide_line_numbers and !tab.isImage()) {
             tab.view.applyLineNumbersOverride(.Off) catch {};

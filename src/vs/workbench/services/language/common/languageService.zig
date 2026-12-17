@@ -4,7 +4,7 @@
 // Terminal adaptations: compiled contributions register explicitly. Most
 // `isValidLanguageExtensionPoint`
 // checks are enforced by the typed `ILanguageExtensionPoint`, and configuration
-// changes are delivered by the stable ConfigurationServiceBinding to each
+// changes are delivered through IConfigurationService to each
 // document language service. `configuration` paths/icon URIs are carried through.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -227,7 +227,6 @@ test "workbench language service: configured associations from files.association
     try testing.expectEqualStrings("foo", language_service.guessLanguageIdByFilepathOrFirstLine("x.foo", null).?);
 }
 
-const ConfigurationServiceBinding = @import("../../configuration/browser/configurationService.zig").ConfigurationServiceBinding;
 const SignalSubscription = @import("../../../../base/common/event.zig").SignalSubscription;
 const ILanguageAssociation = @import("../../../../editor/common/services/languagesAssociations.zig").ILanguageAssociation;
 
@@ -289,12 +288,12 @@ pub const ConfiguredLanguageAssociations = struct {
     const Resolved = @import("../../../../editor/common/services/resolverService.zig").IResolvedTextEditorModel;
     allocator: Allocator,
     models: @import("../../../../editor/common/services/modelService.zig").IModelService,
-    configuration: *ConfigurationServiceBinding,
+    configuration: configuration.IConfigurationService,
     listener: ?SignalSubscription = null,
     added: ?SignalSubscription = null,
 
     pub fn attach(self: *ConfiguredLanguageAssociations) !void {
-        self.listener = try self.configuration.on_did_change_configuration.listenDisposable(self, onConfigurationChanged);
+        if (self.configuration.on_did_change_configuration) |changes| self.listener = try changes.listenDisposable(self, onConfigurationChanged);
         errdefer self.deinit();
         self.added = try self.models.observeModels(self.allocator, self, onModelAdded);
     }
@@ -307,7 +306,6 @@ pub const ConfiguredLanguageAssociations = struct {
     }
 
     fn onConfigurationChanged(change: configuration.Change, self: *ConfiguredLanguageAssociations) !void {
-        if (self.configuration.service == null) return;
         if (!configuration.affectsConfiguration(change, FILES_ASSOCIATIONS_CONFIG) and
             !(change.source == .DEFAULT and change.keys.len == 0)) return;
         const models = try self.models.getModels(self.allocator);
@@ -320,10 +318,9 @@ pub const ConfiguredLanguageAssociations = struct {
     }
 
     fn updateMime(self: *ConfiguredLanguageAssociations, models: []const Resolved, initial: bool) !void {
-        const service = self.configuration.service orelse return;
         var associations: std.ArrayList(ILanguageAssociation) = .empty;
         defer associations.deinit(self.allocator);
-        if (service.getValue(FILES_ASSOCIATIONS_CONFIG, .{})) |value| {
+        if (self.configuration.getValue(FILES_ASSOCIATIONS_CONFIG)) |value| {
             if (value.* == .object) {
                 var it = value.object.iterator();
                 while (it.next()) |entry| {

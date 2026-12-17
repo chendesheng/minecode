@@ -290,7 +290,6 @@ pub const TerminalWorkbench = struct {
     label_api: @import("../../platform/label/common/label.zig").ILabelService,
     configuration: ?*ConfigurationService,
     configuration_migrations: @import("../common/configuration.zig").ConfigurationMigrationWorkbenchContribution,
-    configuration_binding: configuration_mod.ConfigurationServiceBinding,
     editor_configuration: @import("../browser/parts/editor/textEditor.zig").TextEditorConfiguration,
     configured_languages: @import("../services/language/common/languageService.zig").ConfiguredLanguageAssociations,
     configuration_api: @import("../../platform/configuration/common/configuration.zig").IConfigurationService,
@@ -626,8 +625,6 @@ pub const TerminalWorkbench = struct {
         self.configuration_migrations = .init(allocator);
         errdefer self.configuration_migrations.deinit();
         try @import("../workbench.common.main.zig").registerConfigurationMigrations(&self.configuration_migrations.registry);
-        self.configuration_binding = .init(allocator);
-        errdefer self.configuration_binding.deinit();
         errdefer self.theme_controller.deinit();
         self.configuration.?.attachWindow(&self.window_events);
         try self.lists.bindConfiguration(self.configuration_api);
@@ -699,12 +696,12 @@ pub const TerminalWorkbench = struct {
             },
         };
         try self.explorer.create();
-        self.configured_languages = .{ .allocator = allocator, .models = self.model_service_api, .configuration = &self.configuration_binding };
+        self.configured_languages = .{ .allocator = allocator, .models = self.model_service_api, .configuration = self.configuration_api };
         try self.configured_languages.attach();
         errdefer self.configured_languages.deinit();
         self.files_configuration = .{ .allocator = self.allocator, .marker_service = &self.marker_service, .configuration = &self.configuration_api, .workspace = self.workspace, .on_did_change_readonly = .init(self.allocator) };
         errdefer self.files_configuration.deinit();
-        self.editor_configuration = .{ .files_configuration = &self.files_configuration, .part = self.part, .io = self.io, .configuration = &self.configuration_binding, .theme = &self.theme_controller.theme_palette, .tab_focus = &self.tab_focus };
+        self.editor_configuration = .{ .files_configuration = &self.files_configuration, .part = self.part, .io = self.io, .configuration = self.configuration.?, .theme = &self.theme_controller.theme_palette, .tab_focus = &self.tab_focus };
         try self.editor_configuration.attach();
         errdefer self.editor_configuration.deinit();
         self.markdown_previews = .{
@@ -1823,7 +1820,6 @@ pub const TerminalWorkbench = struct {
         self.storage_service.deinit();
         // The cached Settings editor input/model reference the configuration
         // registry; release them with the window, after the panes.
-        self.configuration_binding.deinit();
         for (self.configuration_point_handlers) |handler| handler.dispose();
         self.terminal_controller.clearConfiguration();
         self.preferences.deinit();
@@ -1989,7 +1985,6 @@ pub const TerminalWorkbench = struct {
     }
 
     pub fn bindConfiguration(self: *TerminalWorkbench, configuration: *ConfigurationService) !void {
-        try self.configuration_binding.bind(configuration);
         const themes = try self.theme_controller.ensureThemeService();
         try themes.setConfiguration(configuration);
         try self.workspace_extensions.git.model.setConfiguration(configuration);
