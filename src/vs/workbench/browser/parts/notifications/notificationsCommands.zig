@@ -4,6 +4,8 @@
 // the instantiation service instead of the workbench shell.
 const std = @import("std");
 const ui = @import("ui");
+const layout = @import("../../../services/layout/browser/layoutService.zig");
+const Dimension = @import("../../../../platform/layout/browser/layoutService.zig").Dimension;
 const opener = @import("../../../../platform/opener/common/opener.zig");
 const editor_groups = @import("../../../services/editor/common/editorGroupsService.zig");
 const model = @import("../../../common/notifications.zig");
@@ -36,6 +38,8 @@ pub const Factory = struct {
     pub fn create(self: Factory, allocator: std.mem.Allocator, context_keys: contextkey.IContextKeyService, accessor: instantiation.ServicesAccessor) !*NotificationsController {
         const controller = try NotificationsController.create(allocator, self.service, self.statusbar, self.window, context_keys, try accessor.get(opener.opener_service_id), try accessor.get(editor_groups.editor_groups_service_id));
         errdefer controller.deinit();
+        const layout_service = try accessor.get(layout.layout_service_id);
+        controller.layout_listener = try layout_service.base.on_did_layout_main_container.listenDisposable(controller, NotificationsController.onLayout);
         try controller.attachConfiguration(self.configuration.*);
         return controller;
     }
@@ -64,6 +68,7 @@ pub const NotificationsController = struct {
     host_focus_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     ui_window: ?*ui.Window = null,
     cursor_provider: ?ui.Window.CursorRegistration = null,
+    layout_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     before_paint: ?ui.Window.BeforePaintRegistration = null,
     render_container: ?*ui.Node = null,
     theme: ?*const ThemeColors = null,
@@ -124,6 +129,7 @@ pub const NotificationsController = struct {
     pub fn setThemeColors(self: *NotificationsController, palette: ?*const ThemeColors) void {
         self.theme = palette;
         self.status.setIconPresenter(if (palette) |colors| colors.icons else null);
+        self.scheduleRender();
     }
 
     pub fn attachWindow(self: *NotificationsController, window: ?*ui.Window, container: ?*ui.Node) void {
@@ -135,6 +141,7 @@ pub const NotificationsController = struct {
             self.before_paint = null;
             if (self.ui_window) |prev| prev.removeBeforePaint(reg);
         }
+        self.ui_window = null;
         if (self.render_container != container) self.list.unmount();
         self.ui_window = window;
         self.status.ui_window = window;
@@ -145,18 +152,34 @@ pub const NotificationsController = struct {
                 .resolve = resolveCursor,
                 .priority = 220,
             }) catch null;
-            if (container != null) {
-                self.before_paint = win.addBeforePaint(.{
-                    .context = self,
-                    .run = beforePaint,
-                    .order = 80,
-                }) catch null;
-            }
+            self.scheduleRender();
         }
+    }
+
+    // NotificationsCenter and NotificationsToasts share a terminal list.
+    // Size the toasts when the main container changes, before projecting
+    // their rows. A model event can then use the available height directly.
+    fn onLayout(dimension: Dimension, self: *NotificationsController) !void {
+        self.toasts.layout(@min(dimension.width -| 2, 56), dimension.height -| 2);
+        self.scheduleRender();
+    }
+
+    fn scheduleRender(self: *NotificationsController) void {
+        const window = self.ui_window orelse return;
+        if (self.before_paint != null or self.render_container == null) return;
+        if (!self.center.is_visible and self.toasts.toasts.items.len == 0 and self.list.dom_root == null) return;
+        self.before_paint = window.addBeforePaint(.{
+            .context = self,
+            .run = beforePaint,
+            .order = 80,
+        }) catch return;
+        window.requestPresentation();
     }
 
     fn beforePaint(context: *anyopaque) anyerror!void {
         const self: *NotificationsController = @ptrCast(@alignCast(context));
+        if (self.before_paint) |reg| self.ui_window.?.removeBeforePaint(reg);
+        self.before_paint = null;
         const container = self.render_container orelse return;
         try self.render(container, self.theme);
     }
@@ -168,6 +191,7 @@ pub const NotificationsController = struct {
     }
 
     pub fn deinit(self: *NotificationsController) void {
+        if (self.layout_listener) |listener| listener.dispose();
         self.attachWindow(null, null);
         if (self.host_focus_listener) |listener| listener.dispose();
         self.attachConfiguration(null) catch {};
@@ -209,7 +233,7 @@ pub const NotificationsController = struct {
     }
     fn requestFrame(self: *NotificationsController) void {
         self.focus_key.set(.{ .boolean = (self.center.is_visible and self.center_focus) or self.toasts.focusedItem() != null });
-        if (self.ui_window) |window| window.requestPresentation();
+        self.scheduleRender();
     }
     pub fn show(self: *NotificationsController) void {
         self.toasts.hide();
@@ -235,12 +259,12 @@ pub const NotificationsController = struct {
     fn onConfigurationChange(change: configuration_mod.Change, self: *NotificationsController) !void {
         if (@import("../../../../platform/configuration/common/configuration.zig").affectsConfiguration(change, model.NotificationsSettings.notifications_position)) {
             self.setPosition(model.getNotificationsPosition(self.configuration.?.interface()));
-            self.requestFrame();
         }
     }
     pub fn setPosition(self: *NotificationsController, position: model.NotificationsPosition) void {
         self.position = position;
         self.status.setPosition(position);
+        self.scheduleRender();
     }
     pub fn focusedItem(self: *const NotificationsController) ?*model.NotificationViewItem {
         return if (self.center_focus) self.center.focusedItem() else self.toasts.focusedItem();
@@ -379,15 +403,14 @@ pub const NotificationsController = struct {
         self.requestFrame();
         return true;
     }
-    pub fn render(self: *NotificationsController, parent: *ui.Node, theme: ?*const ThemeColors) !void {
+    fn render(self: *NotificationsController, parent: *ui.Node, theme: ?*const ThemeColors) !void {
         self.list.clear();
-        const width = @min(parent.ownerDocument().cols -| 2, 56);
-        const max_height = parent.ownerDocument().rows -| 2;
+        const width = self.toasts.max_width;
+        const max_height = self.toasts.max_height;
         if (width < 6 or max_height < 1 or (!self.center.is_visible and self.toasts.toasts.items.len == 0)) {
             self.list.unmount();
             return;
         }
-        self.toasts.layout(width, max_height);
         const x: usize = if (self.position == .bottom_left) 1 else parent.ownerDocument().cols -| width -| 1;
         if (self.center.is_visible) {
             const items = self.service.model.notifications.items;

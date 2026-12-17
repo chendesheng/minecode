@@ -16572,8 +16572,15 @@ test "Workbench: notification center and toast input use the mounted list" {
     const handle = try wb.notification_service.model.addNotification(.{ .severity = .Info, .message = .{ .text = "Temporary notice" } });
     defer handle.release();
     _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io) + 1);
-    try controller.render(wb.layout.main_container.?, wb.theme_controller.theme_palette);
+    var output: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer output.deinit();
+    try wb.ui_window.render(&output.writer, .{});
     try std.testing.expect(controller.list.hits.items.len > 0);
+    try std.testing.expect(controller.before_paint == null);
+    const retained = controller.list.dom_root.?.firstChild().?.retain();
+    defer retained.release();
+    try wb.ui_window.render(&output.writer, .{});
+    try std.testing.expect(retained == controller.list.dom_root.?.firstChild());
     const row = controller.list.hits.items[0];
     try std.testing.expect(row.item != null);
     try std.testing.expect(doc.focusedElement() != controller.list.dom_root);
@@ -16636,7 +16643,9 @@ test "Workbench: notification center commands render an actionable notification 
     try wb.commands.execute("notifications.showList");
     try std.testing.expect(controller.center.is_visible);
     try std.testing.expectEqual(true, handle.visible().?);
-    try controller.render(wb.layout.main_container.?, wb.theme_controller.theme_palette);
+    var output: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer output.deinit();
+    try wb.ui_window.render(&output.writer, .{});
     var hit: ?@import("../vs/workbench/browser/parts/notifications/notificationsList.zig").NotificationsList.Hit = null;
     for (controller.list.hits.items) |candidate| if (candidate.action == .primary) {
         hit = candidate;
