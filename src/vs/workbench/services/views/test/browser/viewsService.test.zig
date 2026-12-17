@@ -48,7 +48,12 @@ pub fn Tests(comptime Window: type, comptime factory: @import("../../../../brows
                 for (0..2) |_| {
                     try service.mountContributedPane(id, pane);
                     try std.testing.expect(service.getViewPaneContainer(id).?.model == model);
+                    if (index == 0) {
+                        try std.testing.expect(try wb.sidebar_part.openPaneComposite(id));
+                        wb.focusEditor();
+                    }
                     service.unmountContributedPane(id, pane.id);
+                    if (index == 0) try std.testing.expectEqual(.editor, wb.focus);
                     try std.testing.expect(service.getViewPaneContainer(id) == null);
                     try std.testing.expect(descriptors.getViewContainerByViewId(pane.id) == model);
                 }
