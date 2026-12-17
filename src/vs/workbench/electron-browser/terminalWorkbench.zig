@@ -2040,21 +2040,6 @@ pub const TerminalWorkbench = struct {
         self.references_view_registered = true;
         _ = try self.services.set(@TypeOf(self.symbol_navigation).service_id, &self.symbol_navigation);
         try main.registerEditorNavigationActions(&self.commands, self.instantiation, &self.symbol_navigation, &self.symbol_quick_access, &self.link_opener);
-        try self.commands.platform.register(.{
-            .id = "vscodeMarkdownLanguageservice.rename",
-            .context = self,
-            .run = struct {
-                fn run(_: *anyopaque) !void {
-                    return error.InvalidArguments;
-                }
-            }.run,
-            .run_with_argument = struct {
-                fn run(context: *anyopaque, argument: @import("../../platform/commands/common/commands.zig").CommandArgument) !void {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    try host.renameFromMarkdownCommand(argument);
-                }
-            }.run,
-        });
     }
 
     fn reportMenuError(context: *anyopaque, err: anyerror) void {
@@ -3059,40 +3044,6 @@ pub const TerminalWorkbench = struct {
 
     pub fn executeSymbolNavigation(self: *TerminalWorkbench, action: *const go_to_commands.ActionDescriptor) !bool {
         return self.symbol_navigation.runEditorCommand(action);
-    }
-
-    fn renameFromMarkdownCommand(self: *TerminalWorkbench, argument: @import("../../platform/commands/common/commands.zig").CommandArgument) !void {
-        const value = argument.as(std.json.Value) orelse return error.InvalidArguments;
-        const array = switch (value.*) {
-            .array => |items| items,
-            else => return error.InvalidArguments,
-        };
-        if (array.items.len < 2) return error.InvalidArguments;
-        const uri_text = switch (array.items[0]) {
-            .string => |text| text,
-            else => return error.InvalidArguments,
-        };
-        const position = switch (array.items[1]) {
-            .object => |object| object,
-            else => return error.InvalidArguments,
-        };
-        const line_value = position.get("line") orelse return error.InvalidArguments;
-        const character_value = position.get("character") orelse return error.InvalidArguments;
-        const line: usize = switch (line_value) {
-            .integer => |number| if (number < 0) return error.InvalidArguments else @intCast(number),
-            else => return error.InvalidArguments,
-        };
-        const character: usize = switch (character_value) {
-            .integer => |number| if (number < 0) return error.InvalidArguments else @intCast(number),
-            else => return error.InvalidArguments,
-        };
-        var arena_state = std.heap.ArenaAllocator.init(self.allocator);
-        defer arena_state.deinit();
-        const parsed = std.Uri.parse(uri_text) catch return error.InvalidArguments;
-        const path = try std_uri.fsPath(parsed, arena_state.allocator());
-        const range = Range.init(line + 1, character + 1, line + 1, character + 1);
-        try self.openPathWithOptions(path, .{ .force_text = true, .selection_model = range });
-        try self.commands.execute("editor.action.rename");
     }
 
     fn openLinkUrlCallback(context: *anyopaque, url: []const u8) !void {

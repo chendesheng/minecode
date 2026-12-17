@@ -27,6 +27,7 @@ const configuration = @import("../../../../vs/platform/configuration/common/conf
 const files = @import("../../../../vs/platform/files/common/files.zig");
 const MarkerService = @import("../../../../vs/platform/markers/common/markerService.zig").MarkerService;
 const markers_mod = @import("../../../../vs/platform/markers/common/markers.zig");
+const client_commands = @import("client.zig");
 const platform_commands = @import("../../../../vs/platform/commands/common/commands.zig");
 const ITextModel = @import("../../../../vs/editor/common/model.zig").ITextModel;
 const Range = @import("../../../../vs/editor/common/core/range.zig").Range;
@@ -89,9 +90,11 @@ pub const MarkdownWorkbenchAdapter = struct {
         self.features.setDiagnosticsOptions(self, diagnosticOptions);
         self.features.setDiagnosticsPublisher(self, publishDiagnostics);
         self.features.setCodeActionDiagnostics(self, collectCodeActionDiagnostics);
+        try client_commands.registerCommands(self.commands);
     }
 
     pub fn detach(self: *MarkdownWorkbenchAdapter) void {
+        client_commands.unregisterCommands(self.commands);
         if (self.configuration_listener) |listener| listener.dispose();
         if (self.workspace_listener) |listener| listener.dispose();
         self.configuration_listener = null;
