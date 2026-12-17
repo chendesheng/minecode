@@ -554,3 +554,59 @@ test "ConfigurationService: queued window updates preserve order and publish aft
     // the former whole-tree `std.json.Stringify` writer.
     try std.testing.expect(std.mem.indexOf(u8, text, "\"editor.tabSize\": 9") != null);
 }
+
+// The terminal selects ordered settings files in place of browser profiles.
+pub fn MountedTests(comptime Window: type, comptime factory: anytype) type {
+    const fixture = @import("../../../../test/browser/workbenchTestServices.zig");
+    const TestWindow = fixture.TestWindow(Window, factory);
+    const configuration = @import("../../../../../platform/configuration/common/configuration.zig");
+
+    return struct {
+        test "configuration: switch user settings profiles without losing listeners" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const first = try fixture.seedFile(allocator, io, &tmp, "one.json",
+                \\{"editor.tabSize":2,"scm.countBadge":"off","editor.insertSpaces":true}
+            );
+            defer allocator.free(first);
+            const second = try fixture.seedFile(allocator, io, &tmp, "two.json",
+                \\{"editor.tabSize":6,"editor.insertSpaces":true}
+            );
+            defer allocator.free(second);
+            const window = try TestWindow.init(allocator, io, &.{}, 100, 28);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.setUserSettingsPaths(&.{first});
+            const service = wb.configuration.?;
+            const Observer = struct {
+                calls: usize = 0,
+                precise: bool = true,
+
+                fn changed(change: configuration.Change, self: *@This()) !void {
+                    self.calls += 1;
+                    self.precise = self.precise and configuration.affectsConfiguration(change, "editor.tabSize") and
+                        configuration.affectsConfiguration(change, "scm.countBadge") and
+                        !configuration.affectsConfiguration(change, "editor.insertSpaces");
+                }
+            };
+            var observer = Observer{};
+            const listener = try wb.configuration_api.on_did_change_configuration.?.listenDisposable(&observer, Observer.changed);
+            defer listener.dispose();
+            try wb.setUserSettingsPaths(&.{second});
+            try std.testing.expectEqual(service, wb.configuration.?);
+            try std.testing.expectEqual(1, observer.calls);
+            try std.testing.expect(observer.precise);
+            try std.testing.expectEqual(6, wb.configuration_api.getValue("editor.tabSize").?.integer);
+            try wb.setUserSettingsPaths(wb.user_settings_paths);
+            try std.testing.expectEqual(1, observer.calls);
+            try wb.setUserSettingsPaths(&.{first});
+            try std.testing.expectEqual(2, observer.calls);
+            try std.testing.expect(observer.precise);
+            try std.testing.expectEqualStrings("off", wb.configuration_api.getString("scm.countBadge").?);
+            try wb.setUserConfigurationValue("editor.tabSize", .{ .integer = 8 });
+            try std.testing.expectEqual(8, wb.configuration_api.getValue("editor.tabSize").?.integer);
+        }
+    };
+}
