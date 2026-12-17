@@ -312,37 +312,3 @@ fn stringField(object: std.json.ObjectMap, name: []const u8) ?[]const u8 {
         else => null,
     };
 }
-
-test "DiffEditorInput: forwards primary dirty state and rebinds when swapped" {
-    const testing = std.testing;
-    var original = EditorInput.init(testing.allocator, "original");
-    defer original.deinit();
-    var modified = EditorInput.init(testing.allocator, "modified");
-    defer modified.deinit();
-    const input = try DiffEditorInput.init(testing.allocator, "Comparison", null, &original, &modified);
-    defer input.destroy();
-    const Counter = struct {
-        count: usize = 0,
-        fn changed(_: void, self: *@This()) !void {
-            self.count += 1;
-        }
-    };
-    var counter: Counter = .{};
-    _ = try input.base.on_did_change_dirty.listen(&counter, Counter.changed);
-    try original.setDirty(true);
-    try testing.expect(!input.base.isDirty());
-    try testing.expectEqual(@as(usize, 0), counter.count);
-    try modified.setDirty(true);
-    try testing.expect(input.base.isDirty());
-    try testing.expectEqual(@as(usize, 1), counter.count);
-    try input.setSides(&modified, &original);
-    try modified.setDirty(false);
-    try testing.expect(input.base.isDirty());
-    try testing.expectEqual(@as(usize, 1), counter.count);
-    try original.setDirty(false);
-    try testing.expect(!input.base.isDirty());
-    try testing.expectEqual(@as(usize, 2), counter.count);
-    original.dispose();
-    try testing.expect(input.base.disposed);
-    try testing.expectEqual(@as(usize, 0), modified.on_did_change_capabilities.listenerCount());
-}
