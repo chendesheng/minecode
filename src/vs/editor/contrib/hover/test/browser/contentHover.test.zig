@@ -564,7 +564,11 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             try dispatchWindowPointer(wb, mouse);
             try std.testing.expect(modified_widget.timer.pending == null);
             try wb.setUserConfigurationValue("editor.hover.enabled", .{ .string = "on" });
+            var new_probe = Probe{};
+            var new_listener = try diff.modified_editor.on_did_mouse_event.listenDisposable(&new_probe, Probe.observe);
+            defer new_listener.dispose();
             try dispatchWindowPointer(wb, mouse);
+            try std.testing.expectEqual(@as(usize, 1), new_probe.moves);
             try expectGlyphHoverVisible(wb, modified_widget);
             // Leave the editor through the real document event path.
             var outside = ui.MouseEvent{ .kind = .move, .x = 1, .y = wb.rows - 1 };

@@ -2120,9 +2120,12 @@ pub const View = struct {
     /// The computed pointer shape under an editor-relative cell. Content text
     /// resolves to `.text`; the chrome roots and widget styles override it.
     pub fn pointerAt(self: *View, x: usize, y: usize) !ui.Pointer {
+        // A mounted editor shares the document being hit-tested. Rendering
+        // here can detach the original glyph target during capture before
+        // MouseHandler receives the bubbling move.
+        if (self.mount) |mount| return (try mount.surface.pointerAt(mount.x + x, mount.y + y)) orelse .default;
         try self.ensureRendered();
-        const mount = self.mount orelse return (try self.surface.pointerAt(x, y)) orelse .default;
-        return (try mount.surface.pointerAt(mount.x + x, mount.y + y)) orelse .default;
+        return (try self.surface.pointerAt(x, y)) orelse .default;
     }
 
     pub const CursorPresentation = struct {
