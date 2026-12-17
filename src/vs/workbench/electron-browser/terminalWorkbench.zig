@@ -1945,9 +1945,6 @@ pub const TerminalWorkbench = struct {
             fn ensureConfigurationReady(context: *anyopaque) void {
                 get(context).ensureConfigurationReady();
             }
-            fn statusHint(context: *anyopaque, message: []const u8) void {
-                get(context).statusbar.showHint(message);
-            }
             fn closeActive(context: *anyopaque) !void {
                 try get(context).forceCloseActive();
             }
@@ -1975,7 +1972,6 @@ pub const TerminalWorkbench = struct {
             .configuration = &self.configuration,
             .configuration_api = self.configuration_api,
             .ensure_configuration_ready = Host.ensureConfigurationReady,
-            .status_hint = Host.statusHint,
             .force_close_active = Host.closeActive,
             .force_close_active_group = Host.closeActiveGroup,
             .switch_tab = Host.switchTab,

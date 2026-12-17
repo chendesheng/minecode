@@ -4,6 +4,7 @@ const ext_host_proxy = @import("../common/extHostProxy.zig");
 const Allocator = std.mem.Allocator;
 const CommandRegistry = @import("../../browser/commands.zig").CommandRegistry;
 const QuickInputService = @import("../../../platform/quickinput/browser/quickInputService.zig").QuickInputService;
+const IStatusbarService = @import("../../services/statusbar/browser/statusbar.zig").IStatusbarService;
 const ManageAccountsAction = @import("../../contrib/authentication/browser/actions/manageAccountsAction.zig").ManageAccountsAction;
 const auth = @import("../../services/authentication/common/authentication.zig");
 const auth_service = @import("../../services/authentication/browser/authenticationService.zig");
@@ -20,7 +21,7 @@ pub const Accounts = struct {
     allocator: Allocator,
     commands: *CommandRegistry,
     quick_input: *QuickInputService,
-    status: Status,
+    statusbar: IStatusbarService,
     action: ManageAccountsAction,
     host: *manager.HostManager,
     window: *Window.Queue,
@@ -30,10 +31,9 @@ pub const Accounts = struct {
     changed: bool = false,
     signing_in: ?u32 = null,
     service: *auth_service.AuthenticationService,
-    pub const Status = struct { context: *anyopaque, show: *const fn (*anyopaque, []const u8) void };
 
-    pub fn init(self: *Accounts, allocator: Allocator, commands: *CommandRegistry, quick_input: *QuickInputService, status: Status, host: *manager.HostManager, window: *Window.Queue, extensions: []const manager.ExtensionDescription, storage: storage_mod.IStorageService, trusted: []const []const u8) !void {
-        self.* = .{ .allocator = allocator, .commands = commands, .quick_input = quick_input, .status = status, .host = host, .window = window, .extensions = extensions, .service = undefined, .action = .{
+    pub fn init(self: *Accounts, allocator: Allocator, commands: *CommandRegistry, quick_input: *QuickInputService, statusbar: IStatusbarService, host: *manager.HostManager, window: *Window.Queue, extensions: []const manager.ExtensionDescription, storage: storage_mod.IStorageService, trusted: []const []const u8) !void {
+        self.* = .{ .allocator = allocator, .commands = commands, .quick_input = quick_input, .statusbar = statusbar, .host = host, .window = window, .extensions = extensions, .service = undefined, .action = .{
             .authentication = self.interface(),
             .quick_input = quick_input,
             .window = window,
@@ -202,7 +202,7 @@ pub const Accounts = struct {
     fn signedIn(context: *anyopaque, reply: rpc.Reply) void {
         const self: *Accounts = @ptrCast(@alignCast(context));
         self.signing_in = null;
-        self.status.show(self.status.context, if (reply == .json and field(reply.json, "id") != null) "Signed in" else "Account sign-in did not complete");
+        self.statusbar.showHint(if (reply == .json and field(reply.json, "id") != null) "Signed in" else "Account sign-in did not complete");
         self.changed = true;
     }
 
@@ -211,7 +211,7 @@ pub const Accounts = struct {
         var scratch = std.heap.ArenaAllocator.init(self.allocator);
         defer scratch.deinit();
         try self.service.signOut(scratch.allocator(), provider_id, account_label);
-        self.status.show(self.status.context, "Signed out");
+        self.statusbar.showHint("Signed out");
         self.changed = true;
     }
 

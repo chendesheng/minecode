@@ -28,7 +28,7 @@ pub const Session = struct {
     host_context: *anyopaque,
     has_editor_focus: *const fn (*anyopaque) bool,
     request_frame: *const fn (*anyopaque) void,
-    status_hint: ?*const fn (*anyopaque, []const u8) void = null,
+    statusbar: ?@import("../../services/statusbar/browser/statusbar.zig").IStatusbarService = null,
     actor: ?*features.MainThreadLanguageFeatures = null,
     active_listener: ?usize = null,
     visible_listener: ?usize = null,
@@ -247,7 +247,7 @@ pub const Session = struct {
             self.list_id = id.integer;
             self.item_index = if (item.object.get("idx")) |index| if (index == .integer) index.integer else null else null;
             if (is_edit) {
-                if (self.status_hint) |hint| {
+                if (self.statusbar) |statusbar| {
                     var buffer: [160]u8 = undefined;
                     const message = if (self.provider_name) |name|
                         std.fmt.bufPrint(&buffer, "{s} next edit suggestion on line {d}: Tab to jump/accept, Esc to reject", .{ name, range.startLineNumber }) catch "Next edit suggestion: Tab to jump/accept, Esc to reject"
@@ -255,7 +255,7 @@ pub const Session = struct {
                         std.fmt.bufPrint(&buffer, "Next edit suggestion on line {d}: Tab to jump/accept, Esc to reject", .{range.startLineNumber}) catch "Next edit suggestion: Tab to jump/accept, Esc to reject"
                     else
                         "Next edit suggestion: Tab to accept, Esc to reject";
-                    hint(self.host_context, message);
+                    statusbar.showHint(message);
                 }
             }
             if (self.supports_events) {

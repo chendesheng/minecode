@@ -101,7 +101,6 @@ pub const Services = struct {
     configuration: *const ?*ConfigurationService,
     configuration_api: IConfigurationService,
     ensure_configuration_ready: *const fn (*anyopaque) void,
-    status_hint: *const fn (*anyopaque, []const u8) void,
     force_close_active: *const fn (*anyopaque) anyerror!void,
     force_close_active_group: *const fn (*anyopaque) anyerror!void,
     switch_tab: *const fn (*anyopaque, isize) anyerror!void,
@@ -748,7 +747,7 @@ fn setWindowMessage(context: *anyopaque, text: []const u8) void {
             return;
         }
     }
-    self.services.status_hint(self.services.context, text);
+    self.services.statusbar.showHint(text);
 }
 
 fn forceCloseActive(context: *anyopaque) anyerror!void {

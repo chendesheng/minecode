@@ -738,7 +738,7 @@ pub const Extensions = struct {
             .host_context = self,
             .has_editor_focus = hasEditorFocus,
             .request_frame = requestTerminalFrame,
-            .status_hint = showInlineStatusHint,
+            .statusbar = services.common.statusbar.interface(),
             .host = self.host,
             .arena = .init(allocator),
         };
@@ -793,7 +793,7 @@ pub const Extensions = struct {
             .on_did_activate = extensionServiceActivatedHost,
             .as_browser_uri = extensionServiceBrowserUriHost,
         } };
-        try self.accounts.init(allocator, services.common.commands, services.common.quick_input, .{ .context = services.common.context, .show = services.common.status_hint }, self.host, services.window, self.descriptions, services.storage, &.{});
+        try self.accounts.init(allocator, services.common.commands, services.common.quick_input, services.common.statusbar.interface(), self.host, services.window, self.descriptions, services.storage, &.{});
         errdefer self.accounts.deinit();
         self.task_service.attachExtensionHost(self.descriptions, .{
             .context = self,
@@ -1335,11 +1335,6 @@ pub const Extensions = struct {
     fn hasEditorFocus(context: *anyopaque) bool {
         const self: *Extensions = @ptrCast(@alignCast(context));
         return self.services.has_editor_focus(self.services.common.context);
-    }
-
-    fn showInlineStatusHint(context: *anyopaque, message: []const u8) void {
-        const self: *Extensions = @ptrCast(@alignCast(context));
-        self.services.common.status_hint(self.services.common.context, message);
     }
 
     fn configurationValue(context: *anyopaque, key: []const u8) ?*const @import("../../../platform/configuration/common/configuration.zig").Value {
