@@ -45,7 +45,7 @@ pub fn registerDesktopActions(commands: *CommandRegistry, instantiation: *Instan
     if (builtin.os.tag != .windows) try commands.registerAction(instantiation, desktop_contribution.suspend_action);
 }
 
-/// Compiled language extensions share the desktop's model resolver and
+/// Compiled language extensions share the workbench model service and
 /// language feature registry. Each extension starts its own worker on demand.
 /// Registration is transactional because activation can follow restoration.
 pub const LanguageExtensions = struct {
@@ -62,14 +62,13 @@ pub const LanguageExtensions = struct {
     pub const Options = struct {
         io: std.Io,
         worker_io: std.Io,
-        configuration: *@import("services/configuration/browser/configurationService.zig").ConfigurationServiceBinding,
     };
 
     pub fn start(accessor: Accessor, self: *LanguageExtensions, options: Options) !void {
         const instantiation = try accessor.get(@import("../platform/instantiation/common/instantiationService.zig").instantiation_service_id);
         self.json = @as(JsonLanguageRuntime, undefined);
         errdefer self.json = null;
-        try JsonLanguageRuntime.startClient(accessor, &self.json.?, options.worker_io, options.configuration);
+        try JsonLanguageRuntime.startClient(accessor, &self.json.?, options.worker_io);
         self.options = options;
         self.owner = instantiation;
     }

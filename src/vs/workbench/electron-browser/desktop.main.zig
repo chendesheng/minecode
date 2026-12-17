@@ -155,7 +155,6 @@ pub const DesktopMain = struct {
             desktop_main.LanguageExtensions.Options{
                 .io = window.io,
                 .worker_io = window.worker_io,
-                .configuration = &window.configuration_binding,
             },
         });
         return instantiation;

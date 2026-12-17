@@ -16,7 +16,7 @@ const files = @import("../../../../vs/platform/files/common/files.zig");
 const dispatch = @import("../../../../vs/base/common/windowDispatch.zig");
 const std_uri = @import("../../../../vs/base/common/stdUri.zig");
 const configuration = @import("../../../../vs/platform/configuration/common/configuration.zig");
-const ConfigurationServiceBinding = @import("../../../../vs/workbench/services/configuration/browser/configurationService.zig").ConfigurationServiceBinding;
+const configuration_registry = @import("../../../../vs/platform/configuration/common/configurationRegistry.zig");
 const workspace_context = @import("../../../../vs/workbench/services/workspaces/common/workspaceContextService.zig");
 const instantiation = @import("../../../../vs/platform/instantiation/common/instantiationService.zig");
 const trust_mod = @import("../../../../vs/platform/workspace/common/workspaceTrust.zig");
@@ -32,7 +32,8 @@ pub const JsonLanguageRuntime = struct {
     window_events: *dispatch.Queue,
     workspace: *workspace_context.WorkspaceContextService,
     model_service: models.IModelService,
-    configuration_binding: *ConfigurationServiceBinding,
+    settings: configuration.IConfigurationService,
+    registry: *configuration_registry.ConfigurationRegistry,
     client: ?*json_language.Client = null,
     features: ?*json_features_mod.JsonLanguageFeatures = null,
     activation: ?*Activation = null,
@@ -45,7 +46,7 @@ pub const JsonLanguageRuntime = struct {
 
     // The embedded extension observes shared documents instead of creating
     // a Node client. observeDocuments also delivers models opened by restore.
-    pub fn startClient(accessor: @import("../../../../vs/platform/instantiation/common/instantiation.zig").ServicesAccessor, self: *JsonLanguageRuntime, worker_io: Io, binding: *ConfigurationServiceBinding) !void {
+    pub fn startClient(accessor: @import("../../../../vs/platform/instantiation/common/instantiation.zig").ServicesAccessor, self: *JsonLanguageRuntime, worker_io: Io) !void {
         const owner = try accessor.get(instantiation.instantiation_service_id);
         const service = try accessor.get(files.file_service_id);
         self.* = .{
@@ -55,11 +56,14 @@ pub const JsonLanguageRuntime = struct {
             .workspace = try accessor.get(workspace_context.workspace_context_service_id),
             .trust = (try accessor.get(trust_mod.workspace_trust_management_service_id)).*,
             .model_service = (try accessor.get(models.model_service_id)).*,
-            .configuration_binding = binding,
+            .settings = (try accessor.get(configuration.configuration_service_id)).*,
+            .registry = try accessor.get(configuration_registry.configuration_registry_id),
         };
         errdefer self.detach();
         self.file_listener = try service.on_did_files_change.listenDisposable(self, onDidFilesChange);
-        self.configuration_listener = try self.configuration_binding.on_did_change_configuration.listenDisposable(self, onConfigurationChanged);
+        if (self.settings.on_did_change_configuration) |event| {
+            self.configuration_listener = try event.listenDisposable(self, onConfigurationChanged);
+        }
         self.workspace_listener = try self.workspace.on_did_change_workspace_folders.listenSignal(self, onWorkspaceFoldersChanged);
         if (self.trust.on_did_change_trust) |changes| self.trust_listener = try changes.listenDisposable(self, onDidChangeTrust);
         self.languages = .{ .allocator = self.allocator, .context = self, .on_language = onLanguage };
@@ -159,7 +163,6 @@ pub const JsonLanguageRuntime = struct {
 
     fn configure(self: *JsonLanguageRuntime) void {
         const client = self.client orelse return;
-        const config_service = self.configuration_binding.service orelse return;
 
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
@@ -181,10 +184,10 @@ pub const JsonLanguageRuntime = struct {
             &[_]json_language.JsonSchemaSetting{};
         const mapped = json_settings.mapFromConfiguration(
             alloc,
-            self.configuration_binding.interface(),
+            self.settings,
             folder_uris.items,
             trusted,
-            config_service.registry,
+            self.registry,
             extra_schemas,
         ) catch return;
         client.configure(mapped.options, mapped.schemas, mapped.policy) catch return;
