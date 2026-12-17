@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `b217c64ed`.
+This snapshot covers the 2026-12-17 working tree based on `e3b322af2`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -14,7 +14,7 @@ Paths are relative to `src/vs/workbench/`.
 | `electron-browser/desktop.main.zig` | 1054 | DesktopMain.open, launch setup, restore and reload, launch options, input delivery | Finish separating launch-only service setup from the renderer |
 | `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
 | `electron-browser/terminalHost.zig` | 243 | Readiness, decoding, resize, presentation and image reports | Keep terminal report normalization at the boundary |
-| `electron-browser/terminalWorkbench.zig` | 3826 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
+| `electron-browser/terminalWorkbench.zig` | 3772 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
 
 The production import graph has no `src/tui/` exceptions. The earlier
 `terminalServices.zig` adapter and `browser/workbenchHost.zig` have been
@@ -151,6 +151,8 @@ entry and the generic workbench test fixture.
 | Layout and tabs | Layout owns grid placement, Zen Mode and centered layout. The rail, panel and sidebar observe their settings independently. EditorPart listens to the configuration binding and applies disposable overrides. Groups own the resulting title height. | Zen Mode transitions, ordered disposal, startup settings and modal group layout |
 | Terminal panel | PanelPart provides inner bounds. TerminalTabbedView sizes the PTYs before paint, including after a split or join. | Mounted split sash, hidden-panel capture and glyph frame insets |
 | Sidebar view factories | Registered descriptors build the movable pane adapters. ViewDescriptorService saves models with registered sidebar storage IDs. | Moving a view, restoring saved placement and switching workspaces |
+| Window notification callbacks | The list opens links via IOpenerService and returns focus via IEditorGroupsService. Window layout resizes the toast stack. | Mounted list focus, link activation and row retention cases |
+| Overlay hooks | Quick Input and editor drags register while active. Graph rows use a cancellable hover deadline. | Watermark picker, drop and cancellation, Graph and Quick Pick hover cases |
 | Container layout | Layout emits main, active and container events after updating sashes. ContextView subscribes while shown. | Resize ordering, listener disposal, picker input, retained Accessible View title |
 | Bracket matching | The editor contribution owns the deadline and decoration collection. Paint reads the resulting view lines. | Delay, focus, configuration, enclosing pairs, overview and colorization |
 | Problems filter toolbar | FilterWidget binds the scoped dropdown. MarkersView owns the five filter options and their aggregate checked state. | Keyboard and mouse selection, filter state and focus return |

@@ -1601,6 +1601,19 @@ the title row exists. Mounting that row leaves the picker focused.
 The notification center and toasts share a focusable list. Only opening
 the center, focusing a toast or clicking the list takes keyboard focus.
 Blur clears list focus so a later dismissal leaves the new target alone.
+Otherwise dismissal returns focus through the active group. The list
+subscribes to main container layout, then schedules one update on layout,
+model, focus or theme changes. A link action passes its URI to
+`IOpenerService` with command handling enabled. Literal text stays inert.
+Enter and Space both activate a focused link.
+
+Quick Input registers presentation while visible and gets split direction
+from configuration. Quick Pick descriptions and SCM history items use the
+platform hover delay and the window deadline queue. Once the Graph hover
+is visible, moving directly to another history item skips the delay.
+Keyboard invocation shows it immediately. Leaving the row, clearing the
+graph or clicking cancels pending display. The Graph hover still uses a
+plain-text view without Markdown, avatars, nested hovers or commands.
 
 The retained terminal editor element and the panel tabbed view send input
 to the same live TerminalInstance. The VT encoder replaces browser xterm

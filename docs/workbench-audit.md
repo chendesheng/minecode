@@ -294,6 +294,14 @@ for pending input or theme changes. Accessible View keeps its caption
 mounted while the editor flushes. The single terminal container is
 both main and active.
 
+`NotificationsCenter.layout` and `NotificationsToasts.layout` follow the
+main container. They share one terminal list. Model changes invalidate
+its hit targets, while layout preserves keyboard action identity across
+wrapped links. `NotificationTemplateRenderer.renderMessage` opens explicit
+links with commands enabled. The Zig list delegates to the same opener
+service as the editor. Focus returns through the active group. The
+previous window callbacks stripped URI prefixes and bypassed the opener.
+
 The same layout and reveal path supplies bounds to retained controls.
 The Problems filter follows `FilterViewPane.layoutBody` and
 `MarkersView.reInitialize` for positioning. `viewFilter.zig` mounts

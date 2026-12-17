@@ -622,6 +622,10 @@ on allocations and input latency at the next release checkpoint.
 - [x] Mount ContextView delegates on show. Deliver layout after sash
   endpoints and part geometry are current. Retain the Accessible View
   caption and schedule picker tree updates from input and theme events.
+- [x] Limit editor drag and Quick Input hooks to active sessions. Notify
+  the shared toast and center list from model, layout and focus changes.
+  The Graph hover cancels its pending deadline on click and leaves the
+  frame when dismissed.
 - [ ] Finish moving overlay preparation into the view and controller
   lifecycles. Retain their nodes across frames.
 - [x] The generic host label list and `removeHostLabels` are gone.
@@ -939,8 +943,9 @@ Make each checker change in the same change as the corresponding migration.
   `compositeBar.test.zig` and `paneCompositePart.test.zig` in the
   workbench root. The mounted focus, visibility and Outline lookup
   cases run from `services/views/test/browser/viewsService.test.zig`
-  through the shared TestWindow factory. The mounted keyboard and
-  terminal cases remain in TUI.
+  through the shared TestWindow factory. Mounted notification center,
+  toast and link cases run in `notificationsList.test.zig` from the TUI
+  root. Other mounted keyboard and terminal cases remain in TUI.
 - [x] The benchmark default and help use `src/vs/workbench/browser/workbench.zig`.
 - [x] Run the before/after comparison with the same fixed baseline input.
 - [x] Update [design](design.md), [terminal UI](terminal-ui.md), the

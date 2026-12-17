@@ -990,7 +990,15 @@ pointer on the cell grid. Tab insertion uses `tab.dragAndDropBorder` with a
 cell-edge stroke or a `▏` block glyph. The tint and floating label work with
 both border modes. Escape and terminal focus loss cancel the session. The
 drag image, offsets and overlay transitions use whole cells. The transfer is
-local to the workbench window.
+local to the workbench window. EditorDropTarget attaches its presentation
+hook on drag start and releases it on drag end, including cancellation.
+
+Quick Input owns a presentation hook for its visible lifetime. The
+notification list queues a single update on change. The SCM history
+hover keeps a hook only while shown. It uses the configured workbench
+hover delay and paints plain text beside the sidebar. Keyboard invocation
+does not wait for a pointer deadline.
+
 The full N-ary `Grid` branch model is not ported; the terminal keeps a binary
 oriented split tree, which represents the same guillotine tilings.
 
