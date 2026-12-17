@@ -184,6 +184,15 @@ The split is tracked in the
 [Workbench port audit](workbench-audit.md), the terminal-side substitutions in
 [Terminal UI](terminal-ui.md), and the view ledger in [View audit](view-audit.md).
 
+The root context service retains string values and publishes changes only
+when values differ, including nested arrays and objects. Binding a key
+publishes its default to existing listeners. The focused list supplies
+its tree context. Active and visible editor events drive comparison keys.
+A Settings modal can therefore have focus while a comparison remains
+visible. The terminal shares a command scope across groups and retains
+per-group title menu contexts. It also allows swapping the two retained
+sides of a read-only Git snapshot.
+
 As in VS Code's `Workbench.renderWorkbench`, workbench parts attach elements
 to one document. The host updates the mounted views and calls
 `ui.Window.render` once. Layout, stacking, clipping, hit testing and terminal

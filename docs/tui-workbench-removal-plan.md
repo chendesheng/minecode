@@ -552,9 +552,27 @@ zig build test-tui -Dfast-dev -j4 -Dtest-workers=4 --summary all
 zig build test-tui -Dtest-filter='Workbench: symbol navigation' -Dfast-dev -j4 -Dtest-workers=1 --summary all
 ```
 
-The full TUI suite has not run again after the fixture correction.
-Editor and workbench tests were compile-checked in this batch. Installed
-application, pager and performance results apply to the revisions below.
+**Active editor and command contexts** — The macOS compile and architecture
+checks passed 127/127 steps at `d9439e0eb`. The combined TUI and platform
+run at `df071ab69` caught a Zig reflection error and a missing context
+event when a key first acquired a default. At `63c716e0b`, the platform
+suite passed 889 tests with 3 skipped. The TUI suite passed 2,413 with
+96 skipped and one failure. The new assertion treated a comparison
+under a Settings modal as hidden. It remains visible while Settings is
+active. At `298c3a2f8` the focused rerun passed 2/2, including the return
+to the comparison and clearing the Settings keys on close.
+
+```sh
+zig build check check-workbench test-tui test-platform -Dfast-dev -j4 -Dtest-workers=4 --summary all
+zig build test-tui -Dtest-filter='Diff Editor settings category' -Dfast-dev -j4 -Dtest-workers=1 --summary all
+```
+
+The scoped tree test added after the combined run and the direct diff
+widget model-replacement assertions still need a runtime pass. The full
+release, installed application, pager and performance results below cover
+earlier revisions. In particular, the root context now retains string
+values and suppresses notifications for equal writes. Measure the effect
+on allocations and input latency at the next release checkpoint.
 
 ### Phase 5 — Remove centralized frame preparation
 
