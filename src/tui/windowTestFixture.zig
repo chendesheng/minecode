@@ -111,3 +111,8 @@ pub fn dispatchWindowShortcut(workbench: *Workbench, key: *const ui.KeyEvent) bo
 pub fn setWideSidebar(wb: *Workbench) !void {
     try wb.layout.setSize(.sidebar, 28);
 }
+
+pub fn findPanelTitleRow(allocator: std.mem.Allocator, workbench: *Workbench) ![]u8 {
+    const title = workbench.geometry().panelRect();
+    return workbench.ui_window.grid().rowText(allocator, ui.cell.snap(title.y));
+}
