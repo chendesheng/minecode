@@ -182,6 +182,10 @@ pub const StatusbarPart = struct {
         self.render_revision +%= 1;
     }
 
+    pub fn onIconsChanged(self: *StatusbarPart) !void {
+        self.invalidate();
+    }
+
     pub fn invalidate(self: *StatusbarPart) void {
         self.render_revision +%= 1;
     }

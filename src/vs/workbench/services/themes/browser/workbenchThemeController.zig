@@ -51,7 +51,6 @@ pub const Host = struct {
     prepare_theme_service: *const fn (*anyopaque, *ThemeService) anyerror!void,
     attach_theme_service: *const fn (*anyopaque, *ThemeService) anyerror!void,
     ensure_configuration: *const fn (*anyopaque) void,
-    refresh_icon_entries: *const fn (*anyopaque) void,
     apply_theme_to_parts: *const fn (*anyopaque, ?*const ThemeColors) void,
     request_frame: *const fn (*anyopaque) void,
 };
@@ -160,7 +159,6 @@ pub const Controller = struct {
         const mode = self.configuration.getString(theme_service_mod.ThemeSettings.ICON_MODE) orelse "nerd";
         self.icon_presentation.product_theme = service.getProductIconTheme();
         self.icon_presentation.font_mode = if (std.mem.eql(u8, mode, "plain")) .plain else .nerd;
-        self.host.refresh_icon_entries(self.host.context);
     }
 
     fn publishIcons(self: *Controller) void {

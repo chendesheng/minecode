@@ -34,12 +34,16 @@ pub const Factory = struct {
     statusbar: *Statusbar,
     window: *Queue,
     configuration: *const ?*configuration_mod.ConfigurationService,
+    colors: *@import("../../themeColors.zig").ColorChanges,
+    icons: @import("../../themeColors.zig").IconSource,
 
     pub fn create(self: Factory, allocator: std.mem.Allocator, context_keys: contextkey.IContextKeyService, accessor: instantiation.ServicesAccessor) !*NotificationsController {
         const controller = try NotificationsController.create(allocator, self.service, self.statusbar, self.window, context_keys, try accessor.get(opener.opener_service_id), try accessor.get(editor_groups.editor_groups_service_id));
         errdefer controller.deinit();
         const layout_service = try accessor.get(layout.layout_service_id);
         controller.layout_listener = try layout_service.base.on_did_layout_main_container.listenDisposable(controller, NotificationsController.onLayout);
+        controller.color_listener = try @import("../../themeColors.zig").bind(self.colors, self.icons.palette.*, controller);
+        controller.icon_listener = try self.icons.bindIcons(controller.status);
         try controller.attachConfiguration(self.configuration.*);
         return controller;
     }
@@ -72,6 +76,8 @@ pub const NotificationsController = struct {
     before_paint: ?ui.Window.BeforePaintRegistration = null,
     render_container: ?*ui.Node = null,
     theme: ?*const ThemeColors = null,
+    color_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
+    icon_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     center_visibility: usize,
     toasts_visibility: usize,
     center_listener: usize,
@@ -111,10 +117,6 @@ pub const NotificationsController = struct {
         self.toasts_listener = try toasts.on_did_change.listen(self, changed);
         return self;
     }
-    pub fn setIconPresenter(self: *NotificationsController, icons: ?@import("../../../../platform/theme/common/iconPresentation.zig").IIconPresenter) void {
-        self.status.setIconPresenter(icons);
-    }
-
     pub fn attachHostService(self: *NotificationsController, host: @import("../../../services/host/browser/host.zig").IHostService) !void {
         if (self.host_focus_listener) |listener| listener.dispose();
         self.host_focus_listener = null;
@@ -128,7 +130,6 @@ pub const NotificationsController = struct {
 
     pub fn setThemeColors(self: *NotificationsController, palette: ?*const ThemeColors) void {
         self.theme = palette;
-        self.status.setIconPresenter(if (palette) |colors| colors.icons else null);
         self.scheduleRender();
     }
 
@@ -191,6 +192,8 @@ pub const NotificationsController = struct {
     }
 
     pub fn deinit(self: *NotificationsController) void {
+        if (self.color_listener) |listener| listener.dispose();
+        if (self.icon_listener) |listener| listener.dispose();
         if (self.layout_listener) |listener| listener.dispose();
         self.attachWindow(null, null);
         if (self.host_focus_listener) |listener| listener.dispose();

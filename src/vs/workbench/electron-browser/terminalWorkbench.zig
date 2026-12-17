@@ -1138,6 +1138,8 @@ pub const TerminalWorkbench = struct {
     pub fn registerNativeServices(self: *TerminalWorkbench) !void {
         const notifications = @import("../browser/parts/notifications/notificationsCommands.zig");
         self.notification_factory = .{
+            .colors = &self.theme_controller.on_did_change_colors,
+            .icons = self.theme_controller.iconSource(),
             .service = self.notification_service,
             .statusbar = &self.statusbar,
             .window = &self.window_events,
@@ -1173,6 +1175,7 @@ pub const TerminalWorkbench = struct {
         accessible_colors: ?Subscription = null,
         picker_colors: ?Subscription = null,
         layout_colors: ?Subscription = null,
+        status_icons: ?Subscription = null,
         editor_icons: ?Subscription = null,
         picker_icons: ?Subscription = null,
         breadcrumb_icons: ?Subscription = null,
@@ -1206,6 +1209,7 @@ pub const TerminalWorkbench = struct {
             try part.base.bindColors(changes, palette, part);
         }
         const icons = &(try self.theme_controller.ensureThemeService()).onDidFileIconThemeChange;
+        listeners.status_icons = try self.theme_controller.on_did_change_icons.listenSignal(self.statusbar.main_part, statusbar_mod.StatusbarPart.onIconsChanged);
         listeners.editor_icons = try icons.listenSignal(self.part, @TypeOf(self.part.*).onFileIconThemeChanged);
         listeners.picker_icons = try icons.listenSignal(self.quick_access, QuickAccessService.onFileIconThemeChanged);
         listeners.breadcrumb_icons = try icons.listenSignal(&self.breadcrumbs, breadcrumbs_control_mod.BreadcrumbsControlCollection.onFileIconThemeChanged);
@@ -2817,19 +2821,10 @@ pub const TerminalWorkbench = struct {
         return self.theme_controller.ensureThemesForPicker();
     }
 
-    fn refreshIconEntries(self: *TerminalWorkbench) void {
-        self.statusbar.main_part.invalidate();
-        if (self.theme_controller.theme_palette) |palette| {
-            const icon_presenter = palette.icons;
-            if (self.core.notification_controller) |controller| controller.setIconPresenter(icon_presenter);
-        }
-    }
-
     fn applyThemeToParts(self: *TerminalWorkbench, palette: ?*const theme_colors_mod.ThemeColors) void {
         self.copy_support.feedback = theme_colors_mod.ThemeColors.flashFeedback(palette, &self.window_events);
         editor_contrib_css.registerTheme(self.ui_window.document(), if (palette) |colors| colors.interface() else null) catch {};
         self.applyContextMenuTheme(palette);
-        if (self.core.notification_controller) |controller| controller.setThemeColors(palette);
         const icon_presenter = if (palette) |colors| colors.icons else null;
         if (self.markers_controller.view) |*view| view.setIconPresenter(icon_presenter);
         self.testing_contribution.view.setIconPresenter(icon_presenter);
@@ -3229,11 +3224,6 @@ fn themeEnsureConfiguration(context: *anyopaque) void {
     self.ensureConfiguration() catch {};
 }
 
-fn themeRefreshIconEntries(context: *anyopaque) void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    self.refreshIconEntries();
-}
-
 fn themeApplyToParts(context: *anyopaque, palette: ?*const theme_colors_mod.ThemeColors) void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     self.applyThemeToParts(palette);
@@ -3254,7 +3244,6 @@ fn themeLifecycleHost(workbench: *TerminalWorkbench) theme_controller_mod.Host {
         .prepare_theme_service = themePrepareService,
         .attach_theme_service = themeAttachService,
         .ensure_configuration = themeEnsureConfiguration,
-        .refresh_icon_entries = themeRefreshIconEntries,
         .apply_theme_to_parts = themeApplyToParts,
         .request_frame = themeRequestFrame,
     };
