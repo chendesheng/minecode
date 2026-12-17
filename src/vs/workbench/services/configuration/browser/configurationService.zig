@@ -1481,6 +1481,43 @@ pub const SettingsWatcher = struct {
     }
 };
 
+test "SettingsWatcher: an older read cannot override an explicit settings write" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(io, &path_buffer);
+    const settings_path = try std.fs.path.join(allocator, &.{ path_buffer[0..root_len], "settings.json" });
+    defer allocator.free(settings_path);
+    try tmp.dir.writeFile(io, .{ .sub_path = "settings.json", .data = "{\"diffEditor.useInlineViewWhenSpaceIsLimited\":true}" });
+    const context = try WorkspaceContextService.initWithFolders(allocator, "test", &.{});
+    defer context.deinit();
+    var window = dispatch.Queue{ .io = io };
+    var disk = @import("../../../../platform/files/node/diskFileSystemProvider.zig").DiskFileSystemProvider.init(allocator, io);
+    defer disk.deinit();
+    disk.attachWindow(&window);
+    var files_service = @import("../../../../platform/files/common/fileService.zig").ProviderFileService.init(allocator);
+    defer files_service.deinit();
+    const registration = try files_service.registerProvider("file", disk.interface());
+    defer registration.dispose();
+    const service = try ConfigurationService.init(allocator, io, context, .{ .user_settings_paths = &.{settings_path} });
+    defer service.deinit();
+    service.window = &window;
+    try service.watchSettings(files_service.interface(), io);
+    const watcher = service.settings_watcher.?;
+    const key = "diffEditor.useInlineViewWhenSpaceIsLimited";
+    // Complete the old read, but leave its delivery queued until after
+    // updateValue has written and reloaded the newer file.
+    watcher.requestAsyncReload();
+    const job = watcher.reload_job orelse return error.MissingReload;
+    try std.testing.expect(job.future.await(io) == .sources);
+    try service.updateValue(key, .{ .bool = false }, .USER);
+    try std.testing.expectEqual(false, service.interface().getBool(key, true));
+    _ = window.dispatch(std.Io.Timestamp.now(io, .real).toMilliseconds());
+    try std.testing.expectEqual(false, service.interface().getBool(key, true));
+}
+
 test "SettingsWatcher: reloads when a settings file changes" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
